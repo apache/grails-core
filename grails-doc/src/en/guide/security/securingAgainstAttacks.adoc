@@ -143,3 +143,16 @@ Therefore you must assert that the requesting user is allowed to view the object
 Not doing this is "security through obscurity" which is inevitably breached, just like having a default password of "letmein" and so on.
 
 You must assume that every unprotected URL is publicly accessible one way or another.
+
+
+==== Tenant isolation
+
+With `DISCRIMINATOR` multi-tenancy, the tenants of an application share its tables, and GORM keeps them apart. A query returns only the instances of the current tenant, a collection of a multi-tenant entity holds only those instances, and a saved instance gets the current tenant's id. Only code inside `Tenants.withoutId`, or in a method annotated with `@WithoutTenant`, runs without a tenant and works with the data of every tenant.
+
+Earlier versions had several ways past this isolation, which are now closed:
+
+* GORM treated a tenant id equal to `DEFAULT`, the name of the default connection source, as running without a tenant, also when a `TenantResolver` returned it. GORM for Hibernate then returned the instances of every tenant, and a saved instance could keep a tenant id that was set on it, for example by data binding, so it was written into another tenant or moved there. Request input can lead a resolver to that value. `SubDomainTenantResolver` returns it for a host name without a dot and for the host `DEFAULT.example.com`, and a resolver that returns a name users choose, such as an organization identifier, returns it for an organization named `DEFAULT`.
+* When the resolver returned `null`, as one that reads the tenant from the logged-in user does for an anonymous request, a saved instance kept a tenant id that was set on it.
+* GORM for Hibernate did not restrict every way Hibernate loads instances. A collection of a multi-tenant entity could hold the instances of every tenant when it was loaded lazily or fetched by join, and `load` and `proxy` returned an instance of another tenant.
+
+Tenant isolation keeps the data of tenants apart, but it doesn't decide which tenant a request acts for. The `TenantResolver` does. `SubDomainTenantResolver`, `HttpHeaderTenantResolver` and `CookieTenantResolver` take the tenant from the request, so with them a client can choose any tenant. Where users belong to a tenant, resolve the tenant from the authenticated user, or check that the user belongs to the resolved tenant, for example in an interceptor.
