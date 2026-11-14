@@ -156,3 +156,12 @@ Earlier versions had several ways past this isolation, which are now closed:
 * GORM for Hibernate did not restrict every way Hibernate loads instances. A collection of a multi-tenant entity could hold the instances of every tenant when it was loaded lazily or fetched by join, and `load` and `proxy` returned an instance of another tenant.
 
 Tenant isolation keeps the data of tenants apart, but it doesn't decide which tenant a request acts for. The `TenantResolver` does. `SubDomainTenantResolver`, `HttpHeaderTenantResolver` and `CookieTenantResolver` take the tenant from the request, so with them a client can choose any tenant. Where users belong to a tenant, resolve the tenant from the authenticated user, or check that the user belongs to the resolved tenant, for example in an interceptor.
+
+
+==== Redirects that carry a token
+
+A redirect to a URL taken from the request is most dangerous when the redirect carries a credential. The OAuth login of the Spring Security REST plugin ends with a redirect to the frontend application, with the user's new access token appended to the URL. Whoever receives that URL can call the application's REST API as the user.
+
+The plugin therefore uses the `callback` parameter of `/oauth/authenticate/<provider>` only for the origins listed in `grails.plugin.springsecurity.rest.oauth.allowedCallbackOrigins`, and otherwise redirects to the configured `frontendCallbackUrl`. List only the origins of your own frontend applications. Every page of a listed origin can receive the token, and a page there that redirects on to a URL taken from the request passes it on.
+
+Earlier versions of the plugin, released from the separate Grails Spring Security repository as `grails-spring-security-rest` 7.0.0-M4 to 7.0.2 and 8.0.0-M1, redirected to any URL in the `callback` parameter. A link to `/oauth/authenticate/<provider>` with the URL of another site sent the token of a user who followed it and completed the provider login to that site. The provider login often completes without a prompt when the user is already signed in there. In the versions that are part of Grails, the parameter failed with an error before the URL was stored, until the origin check was added.

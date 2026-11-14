@@ -193,7 +193,7 @@ class RestOauthControllerSpec extends Specification implements TokenGeneratorSup
         'http://[::1%25lo]:8080/welcome?token='           || 'http://config.com/welcome#token=token-value'
     }
 
-    void 'a callback URL of another origin is ignored: #callback'() {
+    void 'the token is not sent to a callback URL of another origin: #callback'() {
         given:
         grailsApplication.config.merge([(ALLOWED_CALLBACK_ORIGINS): ['https://frontend.example.com']])
         stubOauthFlow()
@@ -204,12 +204,16 @@ class RestOauthControllerSpec extends Specification implements TokenGeneratorSup
         where:
         callback << [
                 'https://other.example/?token=',
+                base64('https://other.example/?token='),
+                // URLs that look like the allowed origin but send the browser to other.example
                 'https://frontend.example.com.other.example/?token=',
                 'https://frontend.example.com@other.example/?token=',
                 'https://other.example\\@frontend.example.com/?token=',
                 'https://other.example#@frontend.example.com/?token=',
+                // the allowed origin without a path, query or fragment, so that the token would be appended to the host
                 'https://frontend.example.com',
                 'https://frontend.example.com:443',
+                // the allowed host with another scheme or port, and values that are no absolute http or https URL
                 'http://frontend.example.com/?token=',
                 'https://frontend.example.com:8443/?token=',
                 '//frontend.example.com/?token=',
@@ -219,7 +223,6 @@ class RestOauthControllerSpec extends Specification implements TokenGeneratorSup
                 'javascript:alert(1)//',
                 'Zm9v',
                 'a-b_',
-                base64('https://other.example/?token='),
         ]
     }
 
@@ -296,7 +299,7 @@ class RestOauthControllerSpec extends Specification implements TokenGeneratorSup
         runOauthFlow('https://frontend.example.com/welcome?token=') == 'https://frontend.example.com/welcome?token=token-value'
     }
 
-    void 'the callback parameter is ignored when no origin is allowed'() {
+    void 'the token is not sent to a callback URL when no origin is allowed'() {
         given:
         stubOauthFlow()
 
