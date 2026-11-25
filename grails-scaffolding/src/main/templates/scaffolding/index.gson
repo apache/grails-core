@@ -1,7 +1,7 @@
 import ${fullName}
 
 model {
-	Iterable<${className}> ${propertyName}List
+    Iterable<${className}> ${propertyName}List
 }
 
 json tmpl.${propertyName}(${propertyName}List ?: [])
