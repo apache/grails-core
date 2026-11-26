@@ -1438,3 +1438,7 @@ one at any depth, such as the list `[{"id": 1e-1001}]`. The property gets a type
 a value that cannot be converted. Previously such a number was bound, or converted to the type of the property. A domain
 class action argument whose request body has such a number as its `id` is not looked up either, and is `null`, as when the
 lookup fails. Numbers with a scale of up to 1,000 either way are bound and looked up as before.
+
+==== An aggregate on the right of a comparison in the `@Where` of a data service runs as a subquery
+
+As of Grails 7.0.18, a comparison with an aggregate of the entity, such as `qty > avg(qty)`, in the `@Where` of a data service runs the aggregate as a subquery over the entity, as the same comparison in a `where` query does, with `avg`, `max`, `min`, `sum` and `count` (issue https://github.com/apache/grails-core/issues/16807[#16807]). Such a method failed before, with a `GroovyCastException` or an `SQLGrammarException`, so no working code changes.
