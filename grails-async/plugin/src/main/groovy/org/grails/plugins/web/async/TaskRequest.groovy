@@ -18,6 +18,8 @@
  */
 package org.grails.plugins.web.async
 
+import java.util.concurrent.ConcurrentHashMap
+
 import groovy.transform.CompileStatic
 import groovy.transform.PackageScope
 
@@ -27,6 +29,7 @@ import jakarta.servlet.http.HttpServletRequest
 import jakarta.servlet.http.HttpServletRequestWrapper
 
 import org.grails.web.util.GrailsApplicationAttributes
+import org.grails.web.util.WebUtils
 
 /**
  * The request a task started during a web request is given: a wrapper of the request the task was started during
@@ -40,7 +43,27 @@ import org.grails.web.util.GrailsApplicationAttributes
 @CompileStatic
 class TaskRequest extends HttpServletRequestWrapper {
 
+    // What a view keeps on the request as it renders, which belongs to the thread rendering it, so a task keeps
+    // its own: the web request's out, the page scope, and what GSP, JSP and the layouts keep for the tags the view
+    // calls. The names of the modules grails-async does not depend on are written out
+    private static final Set<String> OWN = Set.of(
+            GrailsApplicationAttributes.OUT,
+            GrailsApplicationAttributes.PAGE_SCOPE,
+            // GSP's output stack, which a tag's out writes through
+            'org.grails.web.encoder.OUTPUT_ENCODING_STACK',
+            // The JSP page context, for JSP tags in GSP
+            'jakarta.servlet.jsp.jspPageContext',
+            // The writers a layout tag captures into
+            'be.ixor.grails.gsptaglib.WRITER_STACK',
+            // The page a layout captures the head and body of
+            'org.apache.grails.web.layout.EmbeddedGrailsLayoutView.GSP_GRAILS_LAYOUT_PAGE',
+            WebUtils.SITEMESH2_PAGE_ATTRIBUTE,
+            'org.grails.plugins.sitemesh3.Sitemesh3CapturedPage')
+
     private final TaskGuard guard
+
+    // The task's own values of those
+    private final Map<String, Object> own = new ConcurrentHashMap<>()
 
     @PackageScope
     final TaskRequestLifecycle lifecycle
@@ -86,36 +109,66 @@ class TaskRequest extends HttpServletRequestWrapper {
     }
 
     /**
-     * The request's attribute, except the web request the request is bound to, which belongs to the thread
-     * processing the request: a task finds its own through {@code GrailsWebRequest.lookup()}.
+     * The request's attribute, except those that belong to the thread processing the request: the web request it
+     * is bound to, which a task finds its own of through {@code GrailsWebRequest.lookup()}, and what a view keeps
+     * as it renders, such as the writer it renders through as the web request's out, its page scope and its
+     * layout, which a task does not share. The task's out is then its response's writer, unless it sets one of its
+     * own, which only it sees.
      */
     @Override
     Object getAttribute(String name) {
-        return name == GrailsApplicationAttributes.WEB_REQUEST ? null : super.getAttribute(name)
+        if (name == GrailsApplicationAttributes.WEB_REQUEST) {
+            return null
+        }
+        if (OWN.contains(name)) {
+            lifecycle.check(this, 'request')
+            return own.get(name)
+        }
+        return super.getAttribute(name)
     }
 
     @Override
     Enumeration<String> getAttributeNames() {
         List<String> names = Collections.list(super.attributeNames)
         names.remove(GrailsApplicationAttributes.WEB_REQUEST)
+        names.removeAll(OWN)
+        names.addAll(own.keySet())
         return Collections.enumeration(names)
     }
 
     /**
-     * Sets the request's attribute, except the web request the request is bound to, which a task does not replace.
+     * Sets the request's attribute, except the web request the request is bound to, which a task does not replace,
+     * and what a view keeps as it renders, which the task keeps for itself.
      */
     @Override
     void setAttribute(String name, Object value) {
-        if (name != GrailsApplicationAttributes.WEB_REQUEST) {
-            super.setAttribute(name, value)
+        if (name == GrailsApplicationAttributes.WEB_REQUEST) {
+            return
         }
+        if (OWN.contains(name)) {
+            lifecycle.check(this, 'request')
+            if (value == null) {
+                own.remove(name)
+            }
+            else {
+                own.put(name, value)
+            }
+            return
+        }
+        super.setAttribute(name, value)
     }
 
     @Override
     void removeAttribute(String name) {
-        if (name != GrailsApplicationAttributes.WEB_REQUEST) {
-            super.removeAttribute(name)
+        if (name == GrailsApplicationAttributes.WEB_REQUEST) {
+            return
         }
+        if (OWN.contains(name)) {
+            lifecycle.check(this, 'request')
+            own.remove(name)
+            return
+        }
+        super.removeAttribute(name)
     }
 
     @Override

@@ -18,6 +18,8 @@
  */
 package org.grails.plugins.web.async
 
+import java.util.function.Consumer
+
 import groovy.transform.CompileStatic
 import groovy.transform.PackageScope
 
@@ -242,6 +244,8 @@ final class TaskStreams {
         // without the lock too
         @Override
         void setReadListener(ReadListener readListener) {
+            // Rejected before it is wrapped, as the container would reject it, so the body stays as it was
+            Objects.requireNonNull(readListener, 'readListener')
             ServletInputStream stream = lifecycle.check(live, what)
             lifecycle.settingReadListener()
             boolean set = false
@@ -466,6 +470,8 @@ final class TaskStreams {
 
         @Override
         void setWriteListener(WriteListener writeListener) {
+            // Rejected before it is wrapped, as the container would reject it, so the output stays as it was
+            Objects.requireNonNull(writeListener, 'writeListener')
             ServletOutputStream stream = before()
             try {
                 stream.setWriteListener(new TaskWriteListener(lifecycle, writeListener))
@@ -565,6 +571,22 @@ final class TaskStreams {
             }
         }
 
+        // Has the live writer print, so what it does as it prints, such as flushing when it flushes automatically,
+        // stays as it is
+        @PackageScope
+        void printing(Consumer<PrintWriter> print) {
+            PrintWriter writer = lifecycle.enter(live, what)
+            try {
+                print.accept(writer)
+            }
+            catch (RuntimeException failure) {
+                throw lifecycle.abandoned(what, failure)
+            }
+            finally {
+                lifecycle.exit()
+            }
+        }
+
         @PackageScope
         boolean liveError() {
             PrintWriter writer = lifecycle.enter(live, what)
@@ -594,6 +616,26 @@ final class TaskStreams {
         @Override
         boolean checkError() {
             return super.checkError() || writer.liveError()
+        }
+
+        // Ending a line and formatting are what a PrintWriter that flushes automatically flushes on, so the live
+        // one does them. Every println ends with this one
+        @Override
+        void println() {
+            writer.printing { PrintWriter live -> live.println() }
+        }
+
+        // printf formats through these
+        @Override
+        PrintWriter format(String format, Object... args) {
+            writer.printing { PrintWriter live -> live.format(format, args) }
+            return this
+        }
+
+        @Override
+        PrintWriter format(Locale locale, String format, Object... args) {
+            writer.printing { PrintWriter live -> live.format(locale, format, args) }
+            return this
         }
     }
 

@@ -95,10 +95,12 @@ final class TaskGuard implements InvocationHandler, TaskRequestLifecycle.Detacha
     }
 
     /**
-     * @return the live object, or null once the request has completed
+     * @return the live object, or null once the request has completed, including when the container has
+     *         recycled it without the lifecycle being told
      */
     Object getLive() {
-        return live
+        // Asking the lifecycle detects a recycled request, which detaches this guard
+        return lifecycle.completed ? null : live
     }
 
     /**

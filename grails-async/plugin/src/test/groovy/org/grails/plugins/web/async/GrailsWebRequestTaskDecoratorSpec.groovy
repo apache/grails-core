@@ -32,6 +32,7 @@ import jakarta.servlet.WriteListener
 import jakarta.servlet.http.HttpServletRequest
 import jakarta.servlet.http.HttpServletRequestWrapper
 import jakarta.servlet.http.HttpServletResponse
+import jakarta.servlet.http.HttpServletResponseWrapper
 import jakarta.servlet.http.Part
 
 import org.springframework.mock.web.DelegatingServletInputStream
@@ -904,6 +905,50 @@ class GrailsWebRequestTaskDecoratorSpec extends Specification {
     }
 
     @Issue('https://github.com/apache/grails-core/issues/15851')
+    void 'unwrapping is the first thing a task does once the container recycled a request whose asynchronous processing completed before the dispatch ended, which #recycling'() {
+        given:
+        MockServletContext servletContext = new MockServletContext()
+        RecyclableRequest live = new RecyclableRequest()
+        live.asyncSupported = true
+        MockHttpServletResponse liveResponse = new MockHttpServletResponse()
+        TaskRequestListener listener = new TaskRequestListener()
+        listener.requestInitialized(new ServletRequestEvent(servletContext, live))
+        GrailsWebMockUtil.bindMockWebRequest(servletContext, live, liveResponse)
+        HttpServletRequestWrapper taskRequest
+        HttpServletResponseWrapper taskResponse
+        Runnable decorated = new GrailsWebRequestTaskDecorator().decorate {
+            taskRequest = (HttpServletRequestWrapper) GrailsWebRequest.lookup().currentRequest
+            taskResponse = (HttpServletResponseWrapper) GrailsWebRequest.lookup().currentResponse
+        }
+        RequestContextHolder.resetRequestAttributes()
+        decorated.run()
+
+        expect: 'while the request is live, unwrapping gives what the container created'
+        taskRequest.request.is(live)
+        taskResponse.response.is(liveResponse)
+
+        when: 'the asynchronous processing completes before the dispatch ends, the container tells the listener while still reporting it as started, and then recycles the request'
+        live.startAsync()
+        live.asyncContext.complete()
+        live.asyncStarted = true
+        listener.requestDestroyed(new ServletRequestEvent(servletContext, live))
+        recycle.call(live)
+
+        then: 'unwrapping, before anything else asks, no longer gives the request or the response'
+        !taskRequest.request.is(live)
+        !taskResponse.response.is(liveResponse)
+        !taskRequest.isWrapperFor(live)
+        !taskResponse.isWrapperFor(liveResponse)
+        failureOf { taskRequest.request.getAttribute('stage') }.message == "$COMPLETED request"
+        failureOf { taskResponse.response.contentType }.message == "$COMPLETED response"
+
+        where:
+        recycling                     | recycle
+        'clears its attributes'       | { RecyclableRequest request -> request.clearAttributes() }
+        'throws as its facade does'   | { RecyclableRequest request -> request.recycled = true }
+    }
+
+    @Issue('https://github.com/apache/grails-core/issues/15851')
     void 'a call a task started before a controller started asynchronous processing is making finishes before that processing completes, even before the dispatch ends'() {
         given:
         MockServletContext servletContext = new MockServletContext()
@@ -1438,17 +1483,20 @@ class GrailsWebRequestTaskDecoratorSpec extends Specification {
         seen.failure.message == "$COMPLETED $failed"
         failureOf { taskRequest.getAttribute('anything') }.message == "$COMPLETED request"
 
-        when: 'the container calls a listener it was given'
+        and: 'the container was given a listener when the call sets one'
+        (live.listener != null) == setsListener
+
+        when: 'the container calls the listener it was given'
         live.listener?.onDataAvailable()
 
         then: 'the task is no longer called'
         0 * _
 
         where:
-        call              | failed         | calling
-        'setReadListener' | 'request body' | { HttpServletRequest request, ServletInputStream body -> body.setReadListener(Mock(ReadListener)) }
-        'isReady'         | 'request body' | { HttpServletRequest request, ServletInputStream body -> body.ready }
-        'startAsync'      | 'request'      | { HttpServletRequest request, ServletInputStream body -> request.startAsync() }
+        call              | failed         | setsListener | calling
+        'setReadListener' | 'request body' | true         | { HttpServletRequest request, ServletInputStream body -> body.setReadListener(Mock(ReadListener)) }
+        'isReady'         | 'request body' | false        | { HttpServletRequest request, ServletInputStream body -> body.ready }
+        'startAsync'      | 'request'      | false        | { HttpServletRequest request, ServletInputStream body -> request.startAsync() }
     }
 
     @Issue('https://github.com/apache/grails-core/issues/15851')
@@ -1472,16 +1520,268 @@ class GrailsWebRequestTaskDecoratorSpec extends Specification {
 
         when:
         decorated.run()
-        liveResponse.listener?.onWritePossible()
 
-        then:
+        then: 'the container was given a listener'
         liveResponse.completedInTime
         seen.failure.message == "$COMPLETED $failed"
+        liveResponse.listener != null
+
+        when: 'the container calls it once the request has completed'
+        liveResponse.listener.onWritePossible()
+
+        then:
         0 * listener._
 
         where:
         call               | failed            | calling
         'setWriteListener' | 'response output' | { HttpServletResponse response, ServletOutputStream output, WriteListener given -> output.setWriteListener(given) }
+    }
+
+    @Issue('https://github.com/apache/grails-core/issues/15851')
+    void 'a task does not write to the out a view set on the request thread, but to its response, while the request is live'() {
+        given: 'a view rendering through a writer it set as the out of the web request, as GSP does'
+        GrailsWebRequest original = GrailsWebMockUtil.bindMockWebRequest()
+        StringWriter rendered = new StringWriter()
+        Writer viewOut = new PrintWriter(rendered)
+        original.setOut(viewOut)
+        Map taken = [:]
+        Runnable decorated = new GrailsWebRequestTaskDecorator().decorate {
+            GrailsWebRequest webRequest = GrailsWebRequest.lookup()
+            taken.attribute = webRequest.currentRequest.getAttribute(GrailsApplicationAttributes.OUT)
+            taken.names = Collections.list(webRequest.currentRequest.attributeNames)
+            taken.out = webRequest.out
+            ((Writer) taken.out).write('from the task')
+            ((Writer) taken.out).flush()
+        }
+        RequestContextHolder.resetRequestAttributes()
+
+        when:
+        decorated.run()
+
+        then: 'the task saw no out of the request thread, and wrote to its response'
+        taken.attribute == null
+        !taken.names.contains(GrailsApplicationAttributes.OUT)
+        ((MockHttpServletResponse) original.currentResponse).contentAsString == 'from the task'
+        rendered.toString() == ''
+
+        and: 'the request thread still renders through its own'
+        original.out.is(viewOut)
+
+        when:
+        original.requestCompleted()
+
+        then: 'a late write fails, and reaches neither'
+        failureOf { ((Writer) taken.out).write('late') }.message == "$COMPLETED response output"
+        ((MockHttpServletResponse) original.currentResponse).contentAsString == 'from the task'
+        rendered.toString() == ''
+    }
+
+    @Issue('https://github.com/apache/grails-core/issues/15851')
+    void 'a writer a task sets as the out of its web request is its own, which neither the request thread nor another task sees'() {
+        given:
+        GrailsWebRequest original = GrailsWebMockUtil.bindMockWebRequest()
+        Writer viewOut = new PrintWriter(new StringWriter())
+        original.setOut(viewOut)
+        Map taken = [:]
+        Runnable setting = new GrailsWebRequestTaskDecorator().decorate({
+            GrailsWebRequest webRequest = GrailsWebRequest.lookup()
+            taken.own = new StringWriter()
+            webRequest.setOut((Writer) taken.own)
+            taken.out = webRequest.out
+            taken.names = Collections.list(webRequest.currentRequest.attributeNames)
+            ((Writer) taken.out).write('buffered')
+        }, original)
+        Runnable other = new GrailsWebRequestTaskDecorator().decorate({
+            taken.otherAttribute = GrailsWebRequest.lookup().currentRequest.getAttribute(GrailsApplicationAttributes.OUT)
+        }, original)
+        RequestContextHolder.resetRequestAttributes()
+
+        when:
+        setting.run()
+        other.run()
+
+        then:
+        taken.out.is(taken.own)
+        taken.own.toString() == 'buffered'
+        taken.names.contains(GrailsApplicationAttributes.OUT)
+        taken.otherAttribute == null
+        original.out.is(viewOut)
+        original.currentRequest.getAttribute(GrailsApplicationAttributes.OUT).is(viewOut)
+    }
+
+    @Issue('https://github.com/apache/grails-core/issues/15851')
+    void 'a task keeps its own #what, and leaves the one a view rendering on the request thread keeps alone'() {
+        given: 'what a view the request thread renders keeps on the request'
+        String outputStack = name
+        GrailsWebRequest original = GrailsWebMockUtil.bindMockWebRequest()
+        Object viewStack = new Object()
+        original.currentRequest.setAttribute(outputStack, viewStack)
+        Map taken = [:]
+        Runnable decorated = new GrailsWebRequestTaskDecorator().decorate {
+            HttpServletRequest request = GrailsWebRequest.lookup().currentRequest
+            taken.request = request
+            taken.before = request.getAttribute(outputStack)
+            taken.own = new Object()
+            request.setAttribute(outputStack, taken.own)
+            taken.after = request.getAttribute(outputStack)
+            request.removeAttribute(outputStack)
+            taken.removed = request.getAttribute(outputStack)
+        }
+        RequestContextHolder.resetRequestAttributes()
+
+        when:
+        decorated.run()
+
+        then:
+        taken.before == null
+        taken.after.is(taken.own)
+        taken.removed == null
+        original.currentRequest.getAttribute(outputStack).is(viewStack)
+
+        when: 'the request completes'
+        original.requestCompleted()
+
+        then: 'the task can no longer use it either'
+        failureOf { ((HttpServletRequest) taken.request).getAttribute(outputStack) }.message == "$COMPLETED request"
+
+        where:
+        what                          | name
+        'output stack'                | 'org.grails.web.encoder.OUTPUT_ENCODING_STACK'
+        'page scope'                  | GrailsApplicationAttributes.PAGE_SCOPE
+        'JSP page context'            | 'jakarta.servlet.jsp.jspPageContext'
+        'layout writer stack'         | 'be.ixor.grails.gsptaglib.WRITER_STACK'
+        'layout page'                 | 'org.apache.grails.web.layout.EmbeddedGrailsLayoutView.GSP_GRAILS_LAYOUT_PAGE'
+        'SiteMesh 2 page'             | '__sitemesh__page'
+        'SiteMesh 3 captured page'    | 'org.grails.plugins.sitemesh3.Sitemesh3CapturedPage'
+    }
+
+    @Issue('https://github.com/apache/grails-core/issues/15851')
+    void '#call through a task flushes a response writer that flushes automatically, as it does without the task'() {
+        given:
+        FlushCountingResponse liveResponse = new FlushCountingResponse()
+        GrailsWebRequest original = GrailsWebMockUtil.bindMockWebRequest(new MockServletContext(), new MockHttpServletRequest(), liveResponse)
+        Map seen = [:]
+        Runnable decorated = new GrailsWebRequestTaskDecorator().decorate {
+            PrintWriter writer = GrailsWebRequest.lookup().currentResponse.writer
+            printing.call(writer)
+            seen.flushes = liveResponse.flushes
+            seen.written = liveResponse.written.toString()
+        }
+        RequestContextHolder.resetRequestAttributes()
+
+        when:
+        decorated.run()
+        original.requestCompleted()
+
+        then: 'the live writer flushed as the task printed, before any explicit flush'
+        seen.flushes > 0
+        seen.written == expected
+
+        where:
+        call                 | printing                                                     || expected
+        'println()'          | { PrintWriter writer -> writer.println() }                   || System.lineSeparator()
+        'println(String)'    | { PrintWriter writer -> writer.println('line') }             || 'line' + System.lineSeparator()
+        'println(int)'       | { PrintWriter writer -> writer.println(42) }                 || '42' + System.lineSeparator()
+        'printf'             | { PrintWriter writer -> writer.printf('%s-%d', 'a', 1) }     || 'a-1'
+        'printf with locale' | { PrintWriter writer -> writer.printf(Locale.ROOT, '%.1f', 1.5d) } || '1.5'
+        'format'             | { PrintWriter writer -> writer.format('%s', 'formatted') }   || 'formatted'
+    }
+
+    @Issue('https://github.com/apache/grails-core/issues/15851')
+    void 'a null #listener is rejected before it is wrapped, and the #stream then takes a valid one'() {
+        given:
+        ListeningRequest live = new ListeningRequest()
+        ListeningResponse liveResponse = new ListeningResponse()
+        GrailsWebMockUtil.bindMockWebRequest(new MockServletContext(), live, liveResponse)
+        Map seen = [:]
+        Runnable decorated = new GrailsWebRequestTaskDecorator().decorate {
+            // One stream, given the null listener and then the valid one
+            Object taken = streamOf.call(GrailsWebRequest.lookup())
+            seen.rejected = failureOf { setting.call(taken, null) }
+            seen.installedAfterNull = installed.call(live, liveResponse)
+            setting.call(taken, Stub(type))
+        }
+        RequestContextHolder.resetRequestAttributes()
+
+        when:
+        decorated.run()
+
+        then: 'the null one never reached the container, and the valid one did'
+        seen.rejected instanceof NullPointerException
+        seen.installedAfterNull == null
+        installed.call(live, liveResponse) != null
+
+        where:
+        listener        | stream            | type          | streamOf                                                                  | setting                                                                      | installed
+        'ReadListener'  | 'request body'    | ReadListener  | { GrailsWebRequest webRequest -> webRequest.currentRequest.inputStream }  | { Object taken, Object given -> ((ServletInputStream) taken).setReadListener((ReadListener) given) }  | { ListeningRequest request, ListeningResponse response -> request.listener }
+        'WriteListener' | 'response output' | WriteListener | { GrailsWebRequest webRequest -> webRequest.currentResponse.outputStream } | { Object taken, Object given -> ((ServletOutputStream) taken).setWriteListener((WriteListener) given) } | { ListeningRequest request, ListeningResponse response -> response.listener }
+    }
+
+    @Issue('https://github.com/apache/grails-core/issues/15851')
+    void 'a read listener a task set is called while the request is live, and no longer once it has completed'() {
+        given:
+        ListeningRequest live = new ListeningRequest()
+        GrailsWebRequest original = GrailsWebMockUtil.bindMockWebRequest(new MockServletContext(), live, new MockHttpServletResponse())
+        ReadListener listener = Mock()
+        Runnable decorated = new GrailsWebRequestTaskDecorator().decorate {
+            GrailsWebRequest.lookup().currentRequest.inputStream.setReadListener(listener)
+        }
+        RequestContextHolder.resetRequestAttributes()
+        decorated.run()
+
+        expect: 'the container was given a listener'
+        live.listener != null
+
+        when: 'the container calls it while the request is live'
+        live.listener.onDataAvailable()
+        live.listener.onAllDataRead()
+        live.listener.onError(new IOException('broken'))
+
+        then: 'each call reaches the task'
+        1 * listener.onDataAvailable()
+        1 * listener.onAllDataRead()
+        1 * listener.onError({ it.message == 'broken' })
+
+        when: 'the request completes, and the container calls it again'
+        original.requestCompleted()
+        live.listener.onDataAvailable()
+        live.listener.onAllDataRead()
+        live.listener.onError(new IOException('late'))
+
+        then:
+        0 * listener._
+    }
+
+    @Issue('https://github.com/apache/grails-core/issues/15851')
+    void 'a write listener a task set is called while the request is live, and no longer once it has completed'() {
+        given:
+        ListeningResponse liveResponse = new ListeningResponse()
+        GrailsWebRequest original = GrailsWebMockUtil.bindMockWebRequest(new MockServletContext(), new MockHttpServletRequest(), liveResponse)
+        WriteListener listener = Mock()
+        Runnable decorated = new GrailsWebRequestTaskDecorator().decorate {
+            GrailsWebRequest.lookup().currentResponse.outputStream.setWriteListener(listener)
+        }
+        RequestContextHolder.resetRequestAttributes()
+        decorated.run()
+
+        expect: 'the container was given a listener'
+        liveResponse.listener != null
+
+        when: 'the container calls it while the request is live'
+        liveResponse.listener.onWritePossible()
+        liveResponse.listener.onError(new IOException('broken'))
+
+        then: 'each call reaches the task'
+        1 * listener.onWritePossible()
+        1 * listener.onError({ it.message == 'broken' })
+
+        when: 'the request completes, and the container calls it again'
+        original.requestCompleted()
+        liveResponse.listener.onWritePossible()
+        liveResponse.listener.onError(new IOException('late'))
+
+        then:
+        0 * listener._
     }
 
     private static void runOnAnotherThread(Runnable task) {
@@ -1729,9 +2029,33 @@ class GrailsWebRequestTaskDecoratorSpec extends Specification {
                 @Override
                 void setWriteListener(WriteListener writeListener) {
                     listener = writeListener
-                    onCall.call()
+                    onCall?.call()
                 }
             }
+        }
+    }
+
+    // A response whose writer flushes automatically, as an application's response wrapper may give, and counts how
+    // often it was flushed
+    static class FlushCountingResponse extends MockHttpServletResponse {
+
+        final StringWriter written = new StringWriter()
+        int flushes
+        private PrintWriter writer
+
+        @Override
+        PrintWriter getWriter() {
+            if (writer == null) {
+                Writer counting = new FilterWriter(written) {
+                    @Override
+                    void flush() {
+                        flushes++
+                        super.flush()
+                    }
+                }
+                writer = new PrintWriter(counting, true)
+            }
+            return writer
         }
     }
 
