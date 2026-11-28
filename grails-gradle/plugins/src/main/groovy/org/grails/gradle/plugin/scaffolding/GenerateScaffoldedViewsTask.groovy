@@ -127,7 +127,8 @@ abstract class GenerateScaffoldedViewsTask extends DefaultTask {
      * Compiled application classes, searched for scaffolded controllers. Fingerprinted by their ABI:
      * no code of a controller is read, so a change to a method body or a private member leaves the
      * pages as they were. What is read of the controllers is an input of its own,
-     * {@link #getProjectControllers()}, since a namespace can be declared by a private field.
+     * {@link #getProjectControllers()}, and so is every declaration of a namespace among the classes,
+     * {@link #getNamespaceDeclarations()}, since a namespace can be declared by a private field.
      */
     @CompileClasspath
     abstract ConfigurableFileCollection getClassesDirs()
@@ -154,6 +155,101 @@ abstract class GenerateScaffoldedViewsTask extends DefaultTask {
                 }
             }
         }
+    }
+
+    /**
+     * Every class of {@link #getClassesDirs()} that declares a static {@code namespace} field or
+     * {@code getNamespace()} accessor, whatever its access, a line each: the place of its directory
+     * among them, its path in it, and what it declares. A controller has the namespace its class or a
+     * supertype declares, and a supertype can come from these classes for a plugin's controller as for
+     * the project's own, where the project has its own copy of the class the plugin's controller
+     * extends. A private declaration is left out of the ABI {@link #getClassesDirs()} are compared by,
+     * so a class that gains or loses one has the pages of a namespace expanded, or no longer expanded,
+     * all the same.
+     *
+     * <p>Read each time the task is fingerprinted: only the classes whose constants mention a
+     * namespace are parsed.</p>
+     *
+     * @since 9.0
+     */
+    @Input
+    List<String> getNamespaceDeclarations() {
+        List<String> declarations = []
+        classesDirs.files.eachWithIndex { File dir, int index ->
+            if (!dir.isDirectory()) {
+                return
+            }
+            List<String> declared = []
+            dir.eachFileRecurse { File f ->
+                if (f.name.endsWith('.class')) {
+                    byte[] bytes = f.bytes
+                    if (mentionsNamespace(bytes)) {
+                        String path = dir.toPath().relativize(f.toPath()).toString().replace(File.separatorChar, '/' as char)
+                        readNamespaceDeclarations(bytes, f.path).each { String declaration ->
+                            declared.add("${index} ${path} ${declaration}".toString())
+                        }
+                    }
+                }
+            }
+            declarations.addAll(declared.sort())
+        }
+        declarations
+    }
+
+    /** The bytes every class that names {@code namespace} or {@code getNamespace} has among its constants. */
+    private static final byte[] NAMESPACE_BYTES = 'amespace'.getBytes('UTF-8')
+
+    private static boolean mentionsNamespace(byte[] bytes) {
+        int last = bytes.length - NAMESPACE_BYTES.length
+        for (int i = 0; i <= last; i++) {
+            int matched = 0
+            while (matched < NAMESPACE_BYTES.length && bytes[i + matched] == NAMESPACE_BYTES[matched]) {
+                matched++
+            }
+            if (matched == NAMESPACE_BYTES.length) {
+                return true
+            }
+        }
+        false
+    }
+
+    /** What a class declares of a namespace, as {@link #hasNamespace} reads it, with the access of each. */
+    private List<String> readNamespaceDeclarations(byte[] bytes, String origin) {
+        List<String> declared = []
+        try {
+            new ClassReader(bytes).accept(new ClassVisitor(Opcodes.ASM9) {
+                @Override
+                FieldVisitor visitField(int access, String name, String descriptor, String signature, Object value) {
+                    if (name == 'namespace' && (access & Opcodes.ACC_STATIC) != 0) {
+                        declared.add("field ${accessOf(access)}".toString())
+                    }
+                    null
+                }
+
+                @Override
+                MethodVisitor visitMethod(int access, String name, String descriptor, String signature, String[] exceptions) {
+                    if (name == 'getNamespace' && descriptor.startsWith('()') && (access & Opcodes.ACC_STATIC) != 0) {
+                        declared.add("accessor ${accessOf(access)}".toString())
+                    }
+                    null
+                }
+            }, ClassReader.SKIP_CODE | ClassReader.SKIP_DEBUG | ClassReader.SKIP_FRAMES)
+        }
+        catch (IllegalArgumentException | IndexOutOfBoundsException e) {
+            logger.info('Could not read {} for a namespace it declares: {}', origin, e.message)
+            declared.add('unreadable')
+        }
+        declared
+    }
+
+    private static String accessOf(int access) {
+        if ((access & Opcodes.ACC_PRIVATE) != 0) {
+            return 'private'
+        }
+        if ((access & Opcodes.ACC_PROTECTED) != 0) {
+            return 'protected'
+        }
+        (access & Opcodes.ACC_PUBLIC) != 0 ? 'public' : 'package'
     }
 
     /**

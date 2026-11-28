@@ -242,6 +242,47 @@ class GroovyPageCompileAvoidanceFunctionalSpec extends GradleSpecification {
         result.task(':compileGroovyPages').outcome == TaskOutcome.SUCCESS
     }
 
+    def "a namespace a class of the project declares in a private field for a plugin's controller expands its namespace's pages"() {
+        given: 'a plugin whose scaffolded controller extends a class the project has a copy of, which is the one loaded'
+        project()
+        new File(projectDir, 'build.gradle').append("""
+            sourceSets { plugin }
+            dependencies { pluginImplementation localGroovy() }
+            def pluginDir = tasks.register('pluginDir', Sync) {
+                from(sourceSets.plugin.output)
+                into(layout.buildDirectory.dir('plugin'))
+            }
+            dependencies { runtimeOnly files(pluginDir) }
+        """)
+        write('src/plugin/resources/META-INF/grails-plugin.xml', '<plugin/>')
+        write('src/plugin/groovy/grails/plugin/scaffolding/annotation/Scaffold.groovy', '''
+            package grails.plugin.scaffolding.annotation
+            import java.lang.annotation.Retention
+            import java.lang.annotation.RetentionPolicy
+            @Retention(RetentionPolicy.RUNTIME)
+            @interface Scaffold { Class value() }
+        ''')
+        write('src/plugin/groovy/Base.groovy', 'class Base { }')
+        write('src/plugin/groovy/WidgetController.groovy', '''
+            import grails.plugin.scaffolding.annotation.Scaffold
+            @Scaffold(Long)
+            class WidgetController extends Base { }
+        ''')
+        write('src/main/groovy/Base.groovy', 'class Base { }')
+        compile('generateScaffoldedViews')
+        assert scaffolded('java.lang.Long').listFiles().any { File copy -> new File(copy, 'show.gsp').isFile() }
+        assert !scaffolded('java.lang.Long').listFiles().any { File copy -> new File(copy, 'admin/show.gsp').isFile() }
+
+        when: 'the copy the project has gains a private field naming a namespace, which its ABI leaves out'
+        write('src/main/groovy/Base.groovy', "class Base { private static String namespace = 'admin' }")
+        BuildResult result = compile('generateScaffoldedViews')
+
+        then: 'the namespace is seen, and the page is expanded for the domain class the plugin scaffolds'
+        result.task(':compileGroovy').outcome == TaskOutcome.SUCCESS
+        result.task(':generateScaffoldedViews').outcome == TaskOutcome.SUCCESS
+        scaffolded('java.lang.Long').listFiles().any { File copy -> new File(copy, 'admin/show.gsp').isFile() }
+    }
+
     def "a change to a scaffolded controller that is not read for its pages leaves them as they were"() {
         given:
         project()
@@ -260,6 +301,9 @@ class GroovyPageCompileAvoidanceFunctionalSpec extends GradleSpecification {
         then:
         result.task(':compileGroovy').outcome == TaskOutcome.SUCCESS
         result.task(':generateScaffoldedViews').outcome == TaskOutcome.UP_TO_DATE
+
+        and: 'the classes, read for the inputs of the task, are read when it is fingerprinted, not as the build is configured'
+        result.output.contains('Configuration cache entry reused')
     }
 
     def "a change to what is read of a scaffolded controller expands its pages again"() {
