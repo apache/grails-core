@@ -225,6 +225,23 @@ class GroovyPageCompileAvoidanceFunctionalSpec extends GradleSpecification {
         skipped << ['an empty directory', 'a missing path']
     }
 
+    def "a library a build adds to the classpath of the pages is compared by content"() {
+        given: 'a library added to the classpath the plugin gives the task'
+        project()
+        new File(projectDir, 'build.gradle').append("""
+            tasks.named('compileGroovyPages') { classpath.from('extra-library') }
+        """)
+        write('extra-library/Extra.groovy', 'one')
+        compile('compileGroovyPages')
+
+        when: 'only the library changes'
+        write('extra-library/Extra.groovy', 'two')
+        BuildResult result = compile('compileGroovyPages')
+
+        then:
+        result.task(':compileGroovyPages').outcome == TaskOutcome.SUCCESS
+    }
+
     def "a change to a scaffolded controller that is not read for its pages leaves them as they were"() {
         given:
         project()

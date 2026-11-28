@@ -412,7 +412,12 @@ abstract class GroovyPageForkCompileTask extends AbstractCompile {
     @Override
     void setClasspath(FileCollection configuration) {
         super.setClasspath(configuration)
-        libraryClasspath.setFrom(configuration.minus(projectClasses))
+        if (configuration == null) {
+            libraryClasspath.setFrom()
+        }
+        else {
+            libraryClasspath.setFrom(configuration.minus(projectClasses))
+        }
     }
 
     @Override
