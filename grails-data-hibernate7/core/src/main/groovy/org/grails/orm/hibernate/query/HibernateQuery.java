@@ -84,6 +84,8 @@ public class HibernateQuery extends Query {
     private final List<HibernateAlias> aliases = new java.util.ArrayList<>();
     private final Set<String> fetchJoinPaths = new LinkedHashSet<>();
     private boolean rowForEachElement;
+    // whether the list that this copy counts the page of selects properties, and so fetches nothing
+    private boolean listSelectsProperties;
     // the orders that clearOrders removed: a count keeps their joins, which decide the rows that a list pages through
     private final List<Order> clearedOrders = new ArrayList<>();
     protected String alias;
@@ -444,6 +446,14 @@ public class HibernateQuery extends Query {
         detachedCriteria.getOrders().clear();
         super.clearOrders();
         return this;
+    }
+
+    /**
+     * Whether this copy counts the page of a list that selects properties. Such a list fetches nothing, so its count
+     * does not join what the query asks to fetch.
+     */
+    boolean isListSelectingProperties() {
+        return listSelectsProperties;
     }
 
     /**
@@ -973,6 +983,8 @@ public class HibernateQuery extends Query {
                     hibernateQuery.aliases.addAll(this.aliases);
                     hibernateQuery.rowForEachElement = this.rowForEachElement;
                     hibernateQuery.clearedOrders.addAll(this.clearedOrders);
+                    hibernateQuery.listSelectsProperties =
+                            !this.projections.getProjectionList().stream().allMatch(Query.DistinctProjection.class::isInstance);
 
                     return hibernateQuery;
                 });

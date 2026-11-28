@@ -157,7 +157,8 @@ public class JpaCriteriaQueryCreator<T> {
         context.setLeftJoinSort(entity.getMappingContext() instanceof HibernateMappingContext mappingContext &&
                 mappingContext.isLeftJoinAssociationSort());
 
-        applyRequestedJoins(cq, root, projectionList.stream().noneMatch(p -> !(p instanceof Query.DistinctProjection)), isEntityCount());
+        applyRequestedJoins(cq, root, projectionList.stream().noneMatch(p -> !(p instanceof Query.DistinctProjection)),
+                isEntityCount() && (hibernateQuery == null || !hibernateQuery.isListSelectingProperties()));
 
         new JpaProjectionAdapter(criteriaBuilder, context, entity).adapt(projections, (AbstractQuery<?>) cq);
         assignGroupBy(cq, context);
@@ -541,10 +542,10 @@ public class JpaCriteriaQueryCreator<T> {
             Expression<?> expression;
             if (sqlProjection != null) {
                 expression = context.getSelectionAlias(sqlProjection.getColumnAlias());
-            } else if (isSelected(propertyName)) {
+            } else if (isSelected(withoutRootPrefix(propertyName))) {
                 // a distinct or grouped query can only be ordered by what it selects, so an order by what a
                 // projection selects sorts by the expression of the projection and not through a join of its own
-                expression = context.getFullyQualifiedExpression(propertyName);
+                expression = context.getFullyQualifiedExpression(withoutRootPrefix(propertyName));
             } else {
                 expression = context.getSortExpression(propertyName, endsWithForeignKey(entity, propertyName, context), countOnly);
             }
