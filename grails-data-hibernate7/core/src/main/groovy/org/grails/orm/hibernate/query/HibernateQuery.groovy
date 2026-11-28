@@ -64,7 +64,6 @@ import org.grails.orm.hibernate.proxy.HibernateProxyHandler
 /**
  * Bridges the Query API with the Hibernate Criteria API
  *
- * @author Graeme Rocher
  * @since 1.0
  */
 @CompileStatic
@@ -391,7 +390,6 @@ class HibernateQuery extends Query {
                 "Cannot query association [${calculatePropertyName(associationName)}] of entity [${this.@entity}]. Property is not an association!".toString())
     }
 
-    @SuppressWarnings('PMD.DataflowAnomalyAnalysis')
     private CriteriaAndAlias getOrCreateAlias(String associationName, String alias) {
         String associationPath = getAssociationPath(associationName)
         String effectiveAlias = (alias == null) ? generateAlias(associationName) : alias
@@ -542,7 +540,7 @@ class HibernateQuery extends Query {
             JpaSubQuery<Tuple> innerSubquery = countQuery.subquery(Tuple)
 
             ConversionService cs = session.mappingContext.conversionService
-            JpaCriteriaQueryCreator<?> creator = new JpaCriteriaQueryCreator<>(projections, cb, (GrailsHibernatePersistentEntity) this.@entity, detachedCriteria, cs)
+            JpaCriteriaQueryCreator<?> creator = new JpaCriteriaQueryCreator<>(projections, cb, (GrailsHibernatePersistentEntity) this.@entity, detachedCriteria, cs, this)
             creator.populateSubquery(innerSubquery)
 
             countQuery.from(innerSubquery)
@@ -860,11 +858,7 @@ class HibernateQuery extends Query {
     }
 
     @Override
-    @SuppressWarnings([
-        'PMD.CloneThrowsCloneNotSupportedException',
-        'CloneDoesntCallSuperClone' // intentional: constructs a fresh instance via the session template
-        // to avoid shallow-copying the live Session and DetachedCriteria state
-    ])
+    @SuppressWarnings('CloneDoesntCallSuperClone')
     HibernateQuery clone() {
         HibernateSession hibernateSession = (HibernateSession) session
         GrailsHibernateTemplate hibernateTemplate =
@@ -878,6 +872,7 @@ class HibernateQuery extends Query {
                 hibernateQuery.offset(this.offset)
             }
             hibernateQuery.detachedCriteria = this.detachedCriteria.clone()
+            hibernateQuery.aliases.addAll(this.aliases)
 
             return hibernateQuery
         })

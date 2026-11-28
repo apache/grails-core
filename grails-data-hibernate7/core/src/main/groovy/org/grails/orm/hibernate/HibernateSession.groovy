@@ -63,11 +63,10 @@ import org.grails.orm.hibernate.query.MutationHqlQuery
 /**
  * Session implementation that wraps a Hibernate {@link org.hibernate.Session}.
  *
- * @author Graeme Rocher
  * @since 1.0
  */
 @CompileStatic
-@SuppressWarnings(['rawtypes', 'PMD.DataflowAnomalyAnalysis', 'PMD.AvoidDuplicateLiterals'])
+@SuppressWarnings('rawtypes')
 class HibernateSession extends AbstractAttributeStoringSession implements QueryAliasAwareSession {
 
     /** The datastore. */
@@ -281,7 +280,6 @@ class HibernateSession extends AbstractAttributeStoringSession implements QueryA
     }
 
     @Override
-    @SuppressWarnings('PMD.DataflowAnomalyAnalysis')
     Serializable getObjectIdentifier(Object instance) {
         if (instance == null) {
             return null
@@ -306,7 +304,6 @@ class HibernateSession extends AbstractAttributeStoringSession implements QueryA
      * @return The total number of records deleted
      */
     @Override
-    @SuppressWarnings('PMD.DataflowAnomalyAnalysis')
     long deleteAll(QueryableCriteria criteria) {
         return getHibernateTemplate().execute({ Session session ->
             JpaQueryBuilder builder = new JpaQueryBuilder(criteria)
@@ -347,7 +344,6 @@ class HibernateSession extends AbstractAttributeStoringSession implements QueryA
      * @return The total number of records updated
      */
     @Override
-    @SuppressWarnings('PMD.DataflowAnomalyAnalysis')
     long updateAll(QueryableCriteria criteria, Map<String, Object> properties) {
         return getHibernateTemplate().execute({ Session session ->
             JpaQueryBuilder builder = new JpaQueryBuilder(criteria)
@@ -379,7 +375,6 @@ class HibernateSession extends AbstractAttributeStoringSession implements QueryA
     }
 
     @Override
-    @SuppressWarnings('PMD.DataflowAnomalyAnalysis')
     List retrieveAll(Class type, Iterable keys) {
         GrailsHibernatePersistentEntity persistentEntity = (GrailsHibernatePersistentEntity) mappingContext.getPersistentEntity(type.name)
         String entityName = persistentEntity.name

@@ -71,7 +71,7 @@ import org.grails.orm.hibernate.cfg.domainbinding.hibernate.GrailsHibernatePersi
 
 import java.util.concurrent.Callable
 
-@SuppressWarnings(['rawtypes', 'unchecked', 'PMD.CloseResource'])
+@SuppressWarnings(['rawtypes', 'unchecked'])
 @CompileStatic
 class ClosureEventListener
         implements PreLoadEventListener,

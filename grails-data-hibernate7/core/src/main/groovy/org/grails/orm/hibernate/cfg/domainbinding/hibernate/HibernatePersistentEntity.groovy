@@ -36,7 +36,6 @@ import org.grails.orm.hibernate.cfg.Mapping
 /**
  * Persistent entity implementation for Hibernate
  *
- * @author Graeme Rocher
  * @since 5.0
  */
 @CompileStatic
@@ -79,7 +78,6 @@ class HibernatePersistentEntity extends AbstractPersistentEntity<Mapping> implem
     }
 
     @Override
-    @SuppressWarnings(['PMD.DataflowAnomalyAnalysis', 'PMD.NullAssignment'])
     HibernatePersistentProperty[] getCompositeIdentity() {
         PersistentProperty<?>[] compositeIdentity = super.getCompositeIdentity()
         if (compositeIdentity == null) {

@@ -39,10 +39,9 @@ import java.lang.reflect.Method
 /**
  * Support reading and writing trait fields with Hibernate 5+
  *
- * @author Graeme Rocher
  * @since 6.1.3
  */
-@SuppressWarnings(['rawtypes', 'PMD.DataflowAnomalyAnalysis'])
+@SuppressWarnings('rawtypes')
 @CompileStatic
 class TraitPropertyAccessStrategy implements PropertyAccessStrategy {
 
@@ -74,11 +73,12 @@ class TraitPropertyAccessStrategy implements PropertyAccessStrategy {
         }
 
         Traits.Implemented traitImplemented = readMethod.getAnnotation(Traits.Implemented)
-        final String traitFieldName
+        String traitFieldName
         if (traitImplemented == null) {
             Traits.TraitBridge traitBridge = readMethod.getAnnotation(Traits.TraitBridge)
             if (traitBridge != null) {
-                traitFieldName = getTraitFieldName(traitBridge.traitClass(), propertyName)
+                Class<?> tc = traitBridge.traitClass()
+                traitFieldName = getTraitFieldName(tc, propertyName)
             }
             else {
                 throw new IllegalStateException("TraitPropertyAccessStrategy used on property [${propertyName}] " +
@@ -108,6 +108,8 @@ class TraitPropertyAccessStrategy implements PropertyAccessStrategy {
             }
         }
         else {
+            // Groovy generates the trait field as private, and Hibernate's field accessors do not make it accessible
+            ReflectionUtils.makeAccessible(field)
             getter = new GetterFieldImpl(containerJavaType, propertyName, field)
             setter = new SetterFieldImpl(containerJavaType, propertyName, field)
         }

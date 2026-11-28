@@ -1,7 +1,7 @@
 /*
  * Copyright 2024-2025 the original author or authors.
  *
- * Licensed under the Apache License, Version 2.0 (the "License");
+ * Licensed under the Apache License, Version 2.0 (the "License")
  * you may not use this file except in compliance with the License.
  * You may obtain a copy of the License at
  *
@@ -70,7 +70,10 @@ class JpaProjectionAdapter {
         for (Query.Projection p : projections) {
             Selection<?> selection = translator.translate(p)
             if (selection != null) {
-                if (query instanceof Subquery && selection.alias == null) {
+                if (query instanceof Subquery && (selection.alias == null || p instanceof SqlProjection)) {
+                    // the column alias of a SQL projection may hold characters, such as a space, that the derived
+                    // table a count selects over cannot carry unquoted in its column list, and nothing reads a
+                    // subquery's selection by that alias, so a generated alias replaces it
                     selection.alias("col_${i++}".toString())
                 }
                 selections.add(selection)

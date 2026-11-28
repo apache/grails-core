@@ -35,7 +35,7 @@ import org.grails.datastore.mapping.proxy.ProxyHandler
 @CompileStatic
 @SuppressWarnings(['ClassStartsWithBlankLine', 'Indentation'])
 @RecordOptions(getAt = false, toList = false, toMap = false, size = false)
-@TupleConstructor(defaults = false)
+@TupleConstructor(defaults = false, namedVariant = false)
 record HibernateQueryExecutor(
         Integer offset,
         Integer maxResults,

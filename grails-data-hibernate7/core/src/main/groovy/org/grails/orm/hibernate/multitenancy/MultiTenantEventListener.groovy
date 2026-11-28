@@ -42,7 +42,6 @@ import org.grails.orm.hibernate.HibernateDatastore
  * (ie {@link
  * org.grails.datastore.mapping.multitenancy.MultiTenancySettings.MultiTenancyMode#DISCRIMINATOR}
  *
- * @author Graeme Rocher
  * @since 6.0
  */
 @CompileStatic

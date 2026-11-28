@@ -54,9 +54,6 @@ import org.grails.orm.hibernate.support.SoftKey
 /**
  * Invokes closure events on domain entities such as beforeInsert, beforeUpdate and beforeDelete.
  *
- * @author Graeme Rocher
- * @author Lari Hotari
- * @author Burt Beckwith
  * @since 2.0
  */
 @CompileStatic
