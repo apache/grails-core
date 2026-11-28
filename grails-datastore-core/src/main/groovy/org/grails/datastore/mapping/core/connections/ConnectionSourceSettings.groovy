@@ -75,6 +75,11 @@ class ConnectionSourceSettings implements Settings {
     Boolean markDirty
 
     /**
+     * Whether to cache auto-timestamp annotation metadata (defaults to true for production, false for development)
+     */
+    Boolean cacheAutoTimestampAnnotations
+
+    /**
      * Whether a sort by a property of an association joins the association with a left join, so that the
      * sort keeps the instances whose association is null. When false, the association is joined with an
      * inner join, which leaves those instances out.
