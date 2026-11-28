@@ -140,6 +140,10 @@ This release carries the changes of <<grails-7-1-8,Grails 7.1.8>>. It has no upg
 
 As of Grails 7.2.6, a `where` query such as `name == 'x' || exists(Club.where { id == t.club }.property('name'))`, where `t` is an alias of the enclosing query declared with `def t = Team`, compiles (issue https://github.com/apache/grails-core/issues/17177[#17177]). It failed to compile with a `NullPointerException` from the Groovy class generator, with `||` and `&&` alike and in a method or a static property. An explicit `or { }` or `and { }` block was not affected.
 
+==== A where query beside a variable named like a criterion runs
+
+A variable or parameter named like a criterion, such as `eq`, `or` or `add`, could take the place of that criterion in a `where` query. Such a query failed with a `MissingMethodException` or a `MissingPropertyException` when it used the value of the variable, as in `title == eq`, and in a `@Transactional` or `@ReadOnly` method also when it didn't. A data service `@Where` method with such a parameter failed in the same way (issue https://github.com/apache/grails-core/issues/17209[#17209]). These queries now run. A `@Where` method parameter named `delegate` is still not supported.
+
 ==== A where query is checked against the class that it queries
 
 With the same change, Grails 7.2.6 no longer checks or builds some queries against the wrong class (issue https://github.com/apache/grails-core/issues/17177[#17177]).

@@ -44,7 +44,6 @@ import static org.codehaus.groovy.ast.tools.GeneralUtils.ctorX
 import static org.codehaus.groovy.ast.tools.GeneralUtils.declS
 import static org.codehaus.groovy.ast.tools.GeneralUtils.returnS
 import static org.codehaus.groovy.ast.tools.GeneralUtils.varX
-import static org.grails.datastore.mapping.reflect.AstUtils.processVariableScopes
 
 /**
  * Abstract implementation for queries annotated with {@link Where}
@@ -110,7 +109,7 @@ abstract class AbstractWhereImplementer extends AbstractReadOperationImplementer
             body.addStatement(
                 buildReturnStatement(domainClassNode, abstractMethodNode, newMethodNode, queryExpression)
             )
-            processVariableScopes(sourceUnit, targetClassNode, newMethodNode)
+            transformer.processQueryMethodVariableScopes(targetClassNode, newMethodNode)
         }
         else {
             AstUtils.error(sourceUnit, annotationNode, '@Where value must be a closure')
