@@ -559,13 +559,13 @@ class StartupProgressSpec extends Specification {
         }
         status()?.phase == 'CREATING_BEANS'
 
-        when: 'the application finishes starting, and every browser it opened has closed'
+        when: 'the application finishes starting'
         Gates.beanCreation.countDown()
         awaitRun()
-        awaitBrowsersClosed()
 
         then: 'no second browser is opened on the application'
         runFailure == null
+        browsersOpened().size() == 1
         opened.readLines().size() == 1
     }
 
@@ -574,12 +574,12 @@ class StartupProgressSpec extends Specification {
         Gates.beanCreation = new CountDownLatch(1)
         File opened = new File(openedDir, 'opened.txt')
 
-        when: 'the application starts without the page but asked to open a browser, and every browser opened so far has closed'
+        when: 'the application starts without the page but asked to open a browser, and is creating its beans'
         start(['grails.startup.progress.enabled': false, 'grails.startup.progress.openBrowser': true] + browser(opened))
         awaitLatch(Gates.beanStarted, 'the slow bean to be created')
-        awaitBrowsersClosed()
 
         then: 'no browser is opened while the application starts'
+        browsersOpened().empty
         !opened.exists()
 
         when: 'the application finishes starting'
@@ -588,6 +588,7 @@ class StartupProgressSpec extends Specification {
 
         then: 'a browser is opened on the application'
         runFailure == null
+        browsersOpened().size() == 1
         conditions.eventually {
             assert opened.exists() && opened.readLines() == ["http://localhost:${port}/".toString()]
         }
@@ -613,13 +614,13 @@ class StartupProgressSpec extends Specification {
             assert status()?.json()?.activity == 'slowStartBean'
         }
 
-        when: 'the restarted application finishes starting, and every browser it opened has closed'
+        when: 'the restarted application finishes starting'
         Gates.beanCreation.countDown()
         awaitRun()
-        awaitBrowsersClosed()
 
         then: 'no second browser was opened'
         runFailure == null
+        browsersOpened().size() == 1
         opened.readLines().size() == 1
     }
 
@@ -694,13 +695,13 @@ class StartupProgressSpec extends Specification {
         given:
         File opened = new File(openedDir, 'opened.txt')
 
-        when: 'the application starts with a browser command but not asked to open it, and every browser opened so far has closed'
+        when: 'the application starts with a browser command but not asked to open it'
         start(['grails.startup.progress.enabled': true] + browser(opened))
         awaitRun()
-        awaitBrowsersClosed()
 
         then:
         runFailure == null
+        browsersOpened().empty
         !opened.exists()
     }
 
@@ -1243,14 +1244,13 @@ class StartupProgressSpec extends Specification {
     }
 
     /**
-     * Waits for every browser this JVM has opened to have closed, so that what the recording browsers wrote is
-     * all they will write. The application opens a browser with a process it has started by the time the step of
-     * the start that opens it returns, so once that step has run, every browser it opened is one of these.
+     * The browsers the application has opened in this feature, as its log says each time it has started one.
+     * It says so in the step of the start that opens the browser, so once a start has got past that step, or has
+     * ended, every browser it opened is in the list. A browser that is in it has been started, not necessarily
+     * done: what a recording browser writes is waited for in its file.
      */
-    private static void awaitBrowsersClosed() {
-        ProcessHandle.current().children().toList().each { ProcessHandle browser ->
-            browser.onExit().get(BOUND.toMillis(), TimeUnit.MILLISECONDS)
-        }
+    private List<String> browsersOpened() {
+        log.toString('UTF-8').readLines().findAll { String line -> line.contains('Opened a browser on ') }
     }
 
     /** Waits for the start to end, as it does whether it fails or not. */
