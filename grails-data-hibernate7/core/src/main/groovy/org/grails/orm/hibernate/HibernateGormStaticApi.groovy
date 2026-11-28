@@ -45,6 +45,7 @@ import jakarta.persistence.criteria.CriteriaQuery
 import jakarta.persistence.criteria.Expression
 import jakarta.persistence.criteria.Root
 
+import org.hibernate.FlushMode
 import org.hibernate.Session
 import org.hibernate.SessionFactory
 import org.hibernate.engine.spi.EntityKey
@@ -52,6 +53,7 @@ import org.hibernate.engine.spi.PersistenceContext
 import org.hibernate.engine.spi.SessionImplementor
 import org.hibernate.jpa.AvailableHints
 import org.hibernate.persister.entity.EntityPersister
+import org.hibernate.query.QueryFlushMode
 
 import org.springframework.core.convert.ConversionService
 import org.springframework.transaction.PlatformTransactionManager
@@ -70,6 +72,7 @@ import org.grails.datastore.mapping.query.api.BuildableCriteria as GrailsCriteri
 import org.grails.datastore.mapping.query.event.PostQueryEvent
 import org.grails.datastore.mapping.query.event.PreQueryEvent
 import org.grails.orm.hibernate.cfg.domainbinding.hibernate.GrailsHibernatePersistentEntity
+import org.grails.orm.hibernate.query.GrailsQueryFlushMode
 import org.grails.orm.hibernate.query.HibernateHqlQueryCreator
 import org.grails.orm.hibernate.query.HibernatePagedResultList
 import org.grails.orm.hibernate.query.MutationHqlQuery
@@ -459,9 +462,9 @@ class HibernateGormStaticApi<D> extends GormStaticApi<D> {
     }
 
     /**
-     * Runs the criteria of {@code findWhere} or {@code findAllWhere} as a detached criteria runs them, and makes
-     * the instances read-only when the {@code readOnly} argument asks for it, as the HQL query of an unsorted call
-     * does. A detached criteria does not read that argument.
+     * Runs the criteria of {@code findWhere} or {@code findAllWhere} as a detached criteria runs them, and applies
+     * the {@code readOnly}, {@code flushMode}, {@code fetchSize} and {@code timeout} arguments, as the HQL query of
+     * an unsorted call does. A detached criteria does not read them.
      */
     private Object withWhereCriteria(Map queryMap, Map<String, Object> args, Closure callable) {
         DetachedCriteria<D> criteria = whereCriteria(queryMap)
@@ -469,15 +472,44 @@ class HibernateGormStaticApi<D> extends GormStaticApi<D> {
             GormQuery query = session.createQuery(persistentClass)
             DynamicFinder.applyDetachedCriteria(query, criteria)
             DynamicFinder.populateArgumentsForCriteria(persistentClass, query, args)
-            if (query instanceof HibernateQuery && args.containsKey(HibernateQueryArgument.READ_ONLY.value())) {
-                ((HibernateQuery) query).setReadOnly(HqlQueryMethods.toBoolean(args.get(HibernateQueryArgument.READ_ONLY.value())))
+            if (query instanceof HibernateQuery) {
+                applyQuerySettings((HibernateQuery) query, args)
             }
             callable.call(query)
         }
     }
 
+    private static void applyQuerySettings(HibernateQuery query, Map<String, Object> args) {
+        if (args.containsKey(HibernateQueryArgument.READ_ONLY.value())) {
+            query.setReadOnly(HqlQueryMethods.toBoolean(args.get(HibernateQueryArgument.READ_ONLY.value())))
+        }
+        if (args.containsKey(HibernateQueryArgument.FLUSH_MODE.value())) {
+            query.setHibernateFlushMode(toFlushMode(args.get(HibernateQueryArgument.FLUSH_MODE.value())))
+        }
+        if (args.containsKey(HibernateQueryArgument.FETCH_SIZE.value())) {
+            query.setFetchSize(HqlQueryMethods.toInteger(args.get(HibernateQueryArgument.FETCH_SIZE.value())))
+        }
+        if (args.containsKey(HibernateQueryArgument.TIMEOUT.value())) {
+            query.setTimeout(HqlQueryMethods.toInteger(args.get(HibernateQueryArgument.TIMEOUT.value())))
+        }
+    }
+
+    /**
+     * The flush mode whose query flush mode is the one that the HQL query reads from a {@code flushMode} argument.
+     */
+    private static FlushMode toFlushMode(Object flushMode) {
+        switch (GrailsQueryFlushMode.mapToHibernateQueryFlushMode(flushMode)) {
+            case QueryFlushMode.FLUSH:
+                return FlushMode.ALWAYS
+            case QueryFlushMode.NO_FLUSH:
+                return FlushMode.MANUAL
+            default:
+                return FlushMode.AUTO
+        }
+    }
+
     private DetachedCriteria<D> whereCriteria(Map queryMap) {
-        DetachedCriteria<D> criteria = new DetachedCriteria<D>(persistentClass).withConnection(getQualifier())
+        DetachedCriteria<D> criteria = new DetachedCriteria<D>(persistentClass)
         queryMap?.each { Object key, Object value ->
             String propertyName = validateWherePropertyName(key.toString())
             criteria = value == null ? criteria.isNull(propertyName) : criteria.eq(propertyName, value)

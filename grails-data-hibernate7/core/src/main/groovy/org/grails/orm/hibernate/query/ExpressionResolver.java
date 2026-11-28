@@ -16,6 +16,9 @@
 package org.grails.orm.hibernate.query;
 
 import java.util.Arrays;
+import java.util.Collections;
+import java.util.IdentityHashMap;
+import java.util.Set;
 
 import jakarta.persistence.criteria.Expression;
 import jakarta.persistence.criteria.From;
@@ -44,6 +47,9 @@ public class ExpressionResolver {
     private final JoinTracker joinTracker;
     // whether an association that only a sort uses is joined with a left join: the leftJoinAssociationSort setting
     private boolean leftJoinSort;
+
+    // the joins that a count made for collections that only a sort uses, which the list reads through their path
+    private final Set<From<?, ?>> sortCollectionJoins = Collections.newSetFromMap(new IdentityHashMap<>());
 
     public ExpressionResolver(AliasRegistry aliasRegistry, JoinTracker joinTracker) {
         this.aliasRegistry = aliasRegistry;
@@ -200,6 +206,9 @@ public class ExpressionResolver {
             }
             // the joins after such a collection are made by the sort, as the path of the list reads them
             From<?, ?> join = afterCollection ? null : queryJoin(from, tokens[i], associationPath);
+            // an earlier order of the count joined the collection as the list reads it, so the rest of the path
+            // is joined as after that collection too
+            afterCollection |= join != null && sortCollectionJoins.contains(join);
             if (join == null) {
                 if (i == tokens.length - 2 && endsWithForeignKey ||
                         model.isCollection() && !joinCollections) {
@@ -209,6 +218,7 @@ public class ExpressionResolver {
                 if (model.isCollection()) {
                     // a sort by a collection leaves out the instances whose collection is empty, as with Hibernate 5
                     join = from.join(tokens[i], JoinType.INNER);
+                    sortCollectionJoins.add(join);
                     afterCollection = true;
                 } else {
                     // with the setting, a left join keeps the instances whose association is null

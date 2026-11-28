@@ -453,6 +453,35 @@ class AssociationSortSpec extends GrailsDataTckSpec<GrailsDataHibernate7TckManag
         'findWhere'    | 'none'      | { Team.findWhere([name: 'Arsenal First Team'], [readOnly: true]) }
     }
 
+    void '#method with #sort applies flushMode ALWAYS as without a sort'() {
+        given: 'a team with a club renamed in the session and not flushed'
+        Team.findByName('Chelsea First Team').name = 'Arsenal First Team'
+
+        expect: 'the query flushes the rename before it runs'
+        query.call() == 2
+
+        where:
+        method         | sort               | query
+        'findAllWhere' | 'no sort'          | { Team.findAllWhere([name: 'Arsenal First Team'], [flushMode: 'ALWAYS']).size() }
+        'findAllWhere' | 'a sort by name'   | { Team.findAllWhere([name: 'Arsenal First Team'], [flushMode: 'ALWAYS', sort: 'name']).size() }
+        'findAllWhere' | 'a sort by a club' | { Team.findAllWhere([name: 'Arsenal First Team'], [flushMode: 'ALWAYS', sort: 'club.name', order: 'desc']).size() }
+    }
+
+    void '#method with #sort reads #argument as without a sort, and rejects a value that is not a number'() {
+        when:
+        query.call()
+
+        then:
+        thrown(NumberFormatException)
+
+        where:
+        method         | argument    | sort        | query
+        'findWhere'    | 'timeout'   | 'no sort'   | { Team.findWhere([name: 'Arsenal First Team'], [timeout: 'soon']) }
+        'findWhere'    | 'timeout'   | 'a sort'    | { Team.findWhere([name: 'Arsenal First Team'], [timeout: 'soon', sort: 'name']) }
+        'findAllWhere' | 'fetchSize' | 'no sort'   | { Team.findAllWhere([name: 'Arsenal First Team'], [fetchSize: 'many']) }
+        'findAllWhere' | 'fetchSize' | 'a sort'    | { Team.findAllWhere([name: 'Arsenal First Team'], [fetchSize: 'many', sort: 'name']) }
+    }
+
     void 'the count of a where query with a projection is the number of rows that the query lists'() {
         expect: 'the join of the sort decides the rows of the count as it decides the rows of the list'
         Team.where { name ==~ '%First%' }.projections { property('name') }.sort('club.name').list().size() == (leftJoinSort ? 4 : 3)
@@ -960,6 +989,57 @@ class AssociationSortSpec extends GrailsDataTckSpec<GrailsDataHibernate7TckManag
 
         and: 'a team is listed once, although the players are joined'
         byPlayer*.name == ['Manchester United First Team', 'Arsenal First Team', 'Chelsea First Team', 'Unattached First Team']
+    }
+
+    void 'the total of #api sorted by the players and then by their contracts counts the rows that it pages through'() {
+        given: 'a player without a contract'
+        final team = new Team(name: 'No Contract Team').save(failOnError: true)
+        new Player(name: 'Zed', team: team).save(failOnError: true, flush: true)
+        manager.session.clear()
+
+        when:
+        final page = query.call()
+
+        then: 'the list reads the contracts through the players with an inner join, so the player without one has no row'
+        page*.name == ['Manchester United First Team', 'Arsenal First Team', 'Chelsea First Team', 'Unattached First Team']
+        page.totalCount == 4
+
+        where:
+        api                | query
+        'a criteria query' | { Team.createCriteria().list(max: 10) { order('players.name'); order('players.contract.salary') } }
+        'a where query'    | { Team.where { name ==~ '%' }.list(max: 10, sort: ['players.name': 'asc', 'players.contract.salary': 'asc']) }
+    }
+
+    void 'the total of a paged where query that selects the names, fetches #fetch and sorts by #sort counts the rows that it lists'() {
+        given: 'a second player for one of the teams'
+        new Player(name: 'Aaron', team: Team.findByName('Chelsea First Team'), contract: new Contract(salary: 1)).save(failOnError: true, flush: true)
+        manager.session.clear()
+
+        when: 'a query that selects a property fetches nothing'
+        final page = Team.where { name ==~ '%' }.projections { property('name') }.list(max: 10, sort: sort, fetch: [(fetch): 'join'])
+
+        then:
+        page.totalCount == page.size()
+
+        where:
+        fetch     | sort
+        'club'    | 'club.name'
+        'players' | 'players.name'
+    }
+
+    void 'a distinct query of #selected ordered by #ordered sorts by what it selects'() {
+        expect:
+        Team.withCriteria {
+            projections {
+                distinct(selected)
+            }
+            order(ordered)
+        } == ['Arsenal', 'Chelsea', 'Manchester United']
+
+        where:
+        selected         | ordered
+        'club.name'      | 'club.name'
+        'club.name'      | 'root.club.name'
     }
 
     void 'an order inside the block of a collection lists each instance once, as the block fetches the collection'() {

@@ -921,8 +921,11 @@ public class HibernateQuery extends Query {
                     hibernateQuery.aliases.addAll(this.aliases);
                     hibernateQuery.rowForEachElement = this.rowForEachElement;
                     hibernateQuery.clearedOrders.addAll(this.clearedOrders);
-                    // the count of a page joins an association that the list fetches and sorts by as the fetch does
-                    hibernateQuery.fetchJoinPaths.addAll(this.fetchJoinPaths);
+                    // the count of a page joins an association that the list fetches and sorts by as the fetch does;
+                    // a list that selects properties fetches nothing
+                    if (this.projections.getProjectionList().stream().allMatch(Query.DistinctProjection.class::isInstance)) {
+                        hibernateQuery.fetchJoinPaths.addAll(this.fetchJoinPaths);
+                    }
 
                     return hibernateQuery;
                 });

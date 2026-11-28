@@ -346,10 +346,10 @@ public class JpaCriteriaQueryCreator<T> {
             Expression<?> expression;
             if (sqlProjection != null) {
                 expression = context.getSelectionAlias(sqlProjection.getColumnAlias());
-            } else if (isSelected(propertyName)) {
+            } else if (isSelected(withoutRootPrefix(propertyName))) {
                 // a distinct or grouped query can only be ordered by what it selects, so an order by what a
                 // projection selects sorts by the expression of the projection and not through a join of its own
-                expression = context.getFullyQualifiedExpression(propertyName);
+                expression = context.getFullyQualifiedExpression(withoutRootPrefix(propertyName));
             } else {
                 if (countOnly && cq != null && isEntityCount()) {
                     joinFetchedAssociation(context.getRoot(), propertyName);
