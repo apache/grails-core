@@ -20,23 +20,20 @@ package grails.gorm.tests
 
 import org.hibernate.criterion.CriteriaSpecification
 import spock.lang.AutoCleanup
-import spock.lang.Shared
 import spock.lang.Specification
+import spock.lang.Unroll
 
 import grails.gorm.annotation.Entity
-import grails.gorm.transactions.Rollback
 import org.grails.orm.hibernate.HibernateDatastore
 
 /**
  * A block on an association of the entity's own class is left-joined by default, and a later block that names an inner
  * join reuses that join: it still asks for an associated entity, so an entity without one is not returned.
  */
-@Rollback
 class CriteriaSelfReferenceInnerJoinSpec extends Specification {
 
-    @Shared
     @AutoCleanup
-    HibernateDatastore datastore = new HibernateDatastore(SelfRefEmployee)
+    HibernateDatastore datastore
 
     private static final List<Map> BLOCKS = [
             [n: 'plain', c: { manager { } }, inner: false],
@@ -49,15 +46,19 @@ class CriteriaSelfReferenceInnerJoinSpec extends Specification {
             [n: 'no block', c: { }, inner: false]
     ]
 
-    void 'three blocks on a self-referencing association, one of them naming an inner join, never return an entity without the association'() {
+    @Unroll
+    void 'three blocks on a self-referencing association, one of them naming an inner join, never return an entity without the association, with the setting #setting'() {
         given:
-        SelfRefEmployee boss = new SelfRefEmployee(name: 'boss').save(flush: true)
-        new SelfRefEmployee(name: 'worker', manager: boss).save(flush: true)
-        new SelfRefEmployee(name: 'orphan').save(flush: true)
+        datastore = new HibernateDatastore(
+                ['dataSource.dbCreate': 'create-drop', 'grails.gorm.leftJoinAssociationInOr': setting], SelfRefEmployee)
         List<String> bad = []
 
         when:
-        BLOCKS.each { Map a -> BLOCKS.each { Map b -> BLOCKS.each { Map c ->
+        SelfRefEmployee.withTransaction {
+            SelfRefEmployee boss = new SelfRefEmployee(name: 'boss').save(flush: true)
+            new SelfRefEmployee(name: 'worker', manager: boss).save(flush: true)
+            new SelfRefEmployee(name: 'orphan').save(flush: true)
+            BLOCKS.each { Map a -> BLOCKS.each { Map b -> BLOCKS.each { Map c ->
             if (!(a.inner || b.inner || c.inner)) return
             Closure one = a.c; Closure two = b.c; Closure three = c.c
             List<String> found
@@ -68,10 +69,14 @@ class CriteriaSelfReferenceInnerJoinSpec extends Specification {
             }
             // 'orphan' and 'boss' have no manager; every block that names an inner join asks for one
             if (found.contains('orphan') || found.contains('boss')) bad << "${a.n} / ${b.n} / ${c.n}: found ${found}".toString()
-        } } }
+            } } }
+        }
 
         then:
         bad == []
+
+        where:
+        setting << [false, true]
     }
 }
 

@@ -82,6 +82,7 @@ import org.grails.orm.hibernate.AbstractHibernateSession;
 import org.grails.orm.hibernate.IHibernateTemplate;
 import org.grails.orm.hibernate.cfg.AbstractGrailsDomainBinder;
 import org.grails.orm.hibernate.cfg.GrailsHibernateUtil;
+import org.grails.orm.hibernate.cfg.HibernateMappingContext;
 import org.grails.orm.hibernate.cfg.Mapping;
 import org.grails.orm.hibernate.proxy.HibernateProxyHandler;
 
@@ -638,6 +639,9 @@ public abstract class AbstractHibernateQuery extends Query {
         String associationPath = join.associationPath;
         boolean collection = getAssociation(associationPath) instanceof ToMany;
         JoinType joinType = getRequestedJoinType(join);
+        // Hibernate fills a collection from the rows of a left join: restrict the join that a block in an or made, so
+        // the collection is not filled with only the elements that the block matches
+        boolean orBranchCollection = collection && joinType == null && leftBlockAliases.contains(join.alias);
         if (joinType == null) {
             // the join of a block that is a branch of an or is a left join, so an entity without the association is kept
             joinType = join.usedByCriteria && !leftBlockAliases.contains(join.alias) ? JoinType.INNER : JoinType.LEFT;
@@ -656,10 +660,16 @@ public abstract class AbstractHibernateQuery extends Query {
             // Hibernate fetches an unrestricted left collection join even with FetchMode.SELECT.
             // Keep this a sort join so limited rows cannot initialize an incomplete collection.
             join.criteria.createAlias(associationPath, join.alias, hibernateJoinType,
-                    pagedIntermediateCollection ? Restrictions.sqlRestriction("1=1") : null);
+                    pagedIntermediateCollection || orBranchCollection ? Restrictions.sqlRestriction("1=1") : null);
         }
         else if (join.detachedCriteria != null) {
-            join.detachedCriteria.createAlias(associationPath, join.alias, hibernateJoinType);
+            if (orBranchCollection) {
+                join.detachedCriteria.createAlias(associationPath, join.alias, hibernateJoinType,
+                        Restrictions.sqlRestriction("1=1"));
+            }
+            else {
+                join.detachedCriteria.createAlias(associationPath, join.alias, hibernateJoinType);
+            }
         }
     }
 
@@ -1339,8 +1349,13 @@ public abstract class AbstractHibernateQuery extends Query {
         return block.alias;
     }
 
+    /**
+     * Whether an association block that is added now is a branch of an or that keeps the instances without the
+     * association, which the <code>grails.gorm.leftJoinAssociationInOr</code> setting requests.
+     */
     boolean isInDisjunction() {
-        return disjunctionDepth > 0;
+        return disjunctionDepth > 0 && getEntity().getMappingContext() instanceof HibernateMappingContext &&
+                ((HibernateMappingContext) getEntity().getMappingContext()).isLeftJoinAssociationInOr();
     }
 
     boolean isLeftBlockAlias(String alias) {

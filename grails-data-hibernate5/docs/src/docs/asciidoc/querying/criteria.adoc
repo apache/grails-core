@@ -131,7 +131,18 @@ def results = c.list {
 
 Here we find all accounts that have either performed transactions in the last 10 days OR have been recently created in the last 10 days.
 
-An account that was recently created and has no transactions is found: an association block that restricts the association is a branch of the `or`, so it does not remove the entities without the association. A block outside an `or`, a block without criteria, and the only branch of an `or` still require the association. So does a block without criteria, or one that names an inner join, that follows a block that named a left join: the left join is shared, and the later block asks for the association.
+By default, an association block is an inner join, also inside an `or`, so an account without transactions is left out even when it was recently created. Set `grails.gorm.leftJoinAssociationInOr` to `true` to keep it: a block that restricts the association is then a branch of the `or` and does not remove the accounts without the association. A where query with `||` over an association follows the same setting.
+
+[source,yaml]
+----
+grails:
+    gorm:
+        leftJoinAssociationInOr: true
+----
+
+With the setting, a block outside an `or`, a block without criteria and a block directly in a `not` still require the association, and a collection that a block in an `or` restricts is not filled from that join: it holds all of its elements.
+
+A block without criteria, or one that names an inner join, requires the association also when it follows a block on the same association that named a left join: the join is shared, and the later block asks for the association.
 
 
 ==== Querying with Projections

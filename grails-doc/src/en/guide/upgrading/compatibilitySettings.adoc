@@ -25,6 +25,14 @@ This page lists every such setting. The upgrade notes of the release that adds a
 |===
 | Setting | What it changes | Added in | Grails 7 default | Grails 8.0 default | Grails 8.1 default (planned) | Removed in
 
+| `grails.gorm.leftJoinAssociationInOr`
+| With `true`, an association block that is a branch of an `or`, and a where query with `||` over an association, keep the instances whose association is `null` or empty for the other branches. With `false`, the association is joined with an inner join, which leaves those instances out. Applies to GORM for Hibernate 5. Explicit `false` logs a startup warning naming Grails 9. See link:upgrading.html#grails-7-2-6[Grails 7.2.6].
+| 7.2.6
+| `false`
+| `false`
+| `true`
+| 9.0.0
+
 | `grails.gorm.leftJoinAssociationSort`
 | With `true`, a sort by a property of an association, such as `Book.list(sort: 'author.name')`, joins the association with a left join, so the sort keeps the instances whose association is `null`. With `false`, it joins the association with an inner join, which leaves those instances out. Applies to GORM for Hibernate. Explicit `false` logs a startup warning naming Grails 9. See link:upgrading.html#grails-7-0-18[Grails 7.0.18].
 | 7.0.18

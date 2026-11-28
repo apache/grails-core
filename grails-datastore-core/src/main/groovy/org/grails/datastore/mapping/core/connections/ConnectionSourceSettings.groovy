@@ -89,6 +89,15 @@ class ConnectionSourceSettings implements Settings {
     boolean leftJoinAssociationSort = false
 
     /**
+     * Whether an association block that is a branch of an or joins the association with a left join, so that
+     * the instances without the association are kept for the other branches. When false, the association is
+     * joined with an inner join, which leaves those instances out.
+     *
+     * @since 7.2.6
+     */
+    boolean leftJoinAssociationInOr = false
+
+    /**
      * Package names that should fail on error
      */
     List<String> failOnErrorPackages = Collections.emptyList()

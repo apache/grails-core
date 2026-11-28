@@ -59,6 +59,7 @@ public class HibernateMappingContext extends AbstractMappingContext {
     private final HibernateMappingFactory mappingFactory;
     private final MappingConfigurationStrategy syntaxStrategy;
     private boolean leftJoinAssociationSort;
+    private boolean leftJoinAssociationInOr;
 
     /**
      * Construct a HibernateMappingContext for the given arguments
@@ -75,6 +76,7 @@ public class HibernateMappingContext extends AbstractMappingContext {
 
         if (settings != null) {
             this.leftJoinAssociationSort = settings.isLeftJoinAssociationSort();
+            this.leftJoinAssociationInOr = settings.isLeftJoinAssociationInOr();
             this.mappingFactory.setDefaultMapping(settings.getDefault().getMapping());
             this.mappingFactory.setDefaultConstraints(settings.getDefault().getConstraints());
         }
@@ -104,6 +106,15 @@ public class HibernateMappingContext extends AbstractMappingContext {
      */
     public boolean isLeftJoinAssociationSort() {
         return leftJoinAssociationSort;
+    }
+
+    /**
+     * @return Whether an association block that is a branch of an or joins the association with a left join,
+     * as the <code>grails.gorm.leftJoinAssociationInOr</code> setting requests
+     * @since 7.2.6
+     */
+    public boolean isLeftJoinAssociationInOr() {
+        return leftJoinAssociationInOr;
     }
 
     /**

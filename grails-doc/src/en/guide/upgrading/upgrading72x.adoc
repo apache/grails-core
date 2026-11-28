@@ -132,3 +132,21 @@ This release carries the changes of <<grails-7-1-7,Grails 7.1.7>>. It has no upg
 === Grails 7.2.5
 
 This release carries the changes of <<grails-7-1-8,Grails 7.1.8>>. It has no upgrade notes of its own.
+
+[[grails-7-2-6]]
+=== Grails 7.2.6
+
+==== GORM for Hibernate 5: setting for an association block inside `or`
+
+An association block written inside `or { }`, such as `or { child { eq('name', 'kid') }; eq('name', 'orphan') }`, joins the association with an inner join, so it leaves out an entity without the association before the other branch can match it (issue https://github.com/apache/grails-core/issues/16924[#16924]). A where query with `||` over an association, such as `Parent.where { child.name == 'kid' || name == 'orphan' }`, does the same. That is unchanged by default. 7.2.6 adds the `grails.gorm.leftJoinAssociationInOr` setting, default `false`; see link:upgrading.html#compatibilitySettings[Compatibility Settings].
+
+With `grails.gorm.leftJoinAssociationInOr: true`:
+
+* The block is a left join, as the criteria guide describes the `or`, and the entities without the association are found by the other branches. A criteria query, a detached criteria, a where query, `count` and the `totalCount` of a paged list can return more rows. Search for association blocks inside `or`, and for where queries with `||` over an association.
+* A block still requires an associated entity that matches it: a null test in the block does not match an entity without the association. A block without criteria and a block outside an `or` require the association as before. So does a block directly in a `not`, also when the `not` holds more than one criterion: only an `or`, such as the one in `not { or { ... } }`, keeps the entities without it.
+* A collection that a block in an `or` restricts is not filled from that join, so it holds all of its elements when it is read.
+
+These changes apply with or without the setting:
+
+* A block that names an inner join, `child(JoinType.INNER_JOIN) { }`, or a block without a join type, now requires the association when it follows a block on the same association that named a left join. A block that names an inner join also requires it after a block on an association of the entity's own class, which is left-joined by default. Such a query returned the entities without the association.
+* The in-memory datastore that unit tests use now returns the rows of Hibernate for an association block without criteria, such as `club { }`: it requires the association of every row, also inside an `or`. Such a block matched no row before.

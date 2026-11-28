@@ -38,7 +38,8 @@ class CriteriaOrAssociationJoinTypeSpec extends Specification {
 
     @Shared
     @AutoCleanup
-    HibernateDatastore datastore = new HibernateDatastore(JoinParent, JoinChild)
+    HibernateDatastore datastore = new HibernateDatastore(
+            ['dataSource.dbCreate': 'create-drop', 'grails.gorm.leftJoinAssociationInOr': true], JoinParent, JoinChild)
 
     private void createParents() {
         new JoinParent(name: 'with', child: new JoinChild(name: 'kid')).save(flush: true)

@@ -38,6 +38,13 @@ import org.apache.grails.data.testing.tck.domains.TestEntity
 @IgnoreIf({ System.getProperty('mongodb.gorm.suite') == 'true' || System.getProperty('neo4j.gorm.suite') == 'true' })
 class CriteriaOrAssociationBlockSpec extends GrailsDataTckSpec {
 
+    void setupSpec() {
+        // GORM for Hibernate makes a block in an or a left join with this setting; the in-memory datastore does so already
+        if (manager.hasProperty('configuration')) {
+            manager.configuration['grails.gorm.leftJoinAssociationInOr'] = true
+        }
+    }
+
     private void createEntities() {
         new TestEntity(name: 'with', child: new ChildEntity(name: 'kid')).save(flush: true)
         new TestEntity(name: 'other', child: new ChildEntity(name: 'stranger')).save(flush: true)

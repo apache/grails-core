@@ -1,6 +1,6 @@
 ---
 name: grails-upgrade
-description: "Upgrades a Grails application to Grails 7.2 (releases 7.0.0 to 7.0.18, 7.1.0 to 7.1.8 and 7.2.0 to 7.2.5). Base version: Grails 6; use it for an application on Grails 6, Grails 7.0, Grails 7.1, or an earlier Grails 7.2 release. An application on Grails 5 or earlier first upgrades to the last Grails 6 release. Covers Java 17, Groovy 4, Spring Boot 3, Spring Framework 6, Jakarta EE packages, Apache coordinates, the Grails BOM, Gradle plugin changes, Micronaut, Spring Security, Quartz, layouts, the SiteMesh 3 integration, JSON rendering, data binding, interceptors, multi-tenancy, URL mappings, scaffolding, audit annotations and exception logging."
+description: "Upgrades a Grails application to Grails 7.2 (releases 7.0.0 to 7.0.18, 7.1.0 to 7.1.8 and 7.2.0 to 7.2.6). Base version: Grails 6; use it for an application on Grails 6, Grails 7.0, Grails 7.1, or an earlier Grails 7.2 release. An application on Grails 5 or earlier first upgrades to the last Grails 6 release. Covers Java 17, Groovy 4, Spring Boot 3, Spring Framework 6, Jakarta EE packages, Apache coordinates, the Grails BOM, Gradle plugin changes, Micronaut, Spring Security, Quartz, layouts, the SiteMesh 3 integration, JSON rendering, data binding, interceptors, multi-tenancy, URL mappings, scaffolding, audit annotations and exception logging."
 license: Apache-2.0
 ---
 
@@ -33,7 +33,7 @@ Activate this skill when:
 The base version of this skill is Grails 6. After this section the skill has one part per release, in ascending order, each under a heading such as "Grails 7.0.0", and a last part, "After the Upgrade". A change sits in the part of the first release that carried it, as in the upgrade guide. A change that adds a configuration setting names the setting and its default.
 
 1. Read the application's current Grails version from `grailsVersion` in `gradle.properties`.
-2. Establish the target version. This skill covers targets up to Grails 7.2.5.
+2. Establish the target version. This skill covers targets up to Grails 7.2.6.
 3. Apply the part of every release after the application's current version, up to and including the target version, in ascending order.
 4. An application on Grails 6 starts at "Grails 7.0.0" and applies every part from there up to and including the target version. An application on Grails 5 or earlier first upgrades to the last Grails 6 release.
 5. A Grails 7.1 or 7.2 release carries changes of the older release lines without a part of its own for them. When the current or the target version is such a release, select the parts as described under "Releases that carry an older line" below.
@@ -1254,6 +1254,18 @@ Content blocks:
 
 - Content blocks work as before. A page declares `<content tag="sidebar">...</content>` and the layout reads it with `<g:pageProperty name="page.sidebar" />`.
 - The GSP preprocessor maps a content block to `<grailsLayout:captureContent tag="...">` at compile time, and the captured buffers are passed to the layout without another HTML parse.
+
+# Grails 7.2.6
+
+## GORM for Hibernate 5: setting for an association block inside `or`
+
+An association block inside `or { }`, and a where query with `||` over an association, join the association with an inner join, so an entity without the association is left out before the other branch can match it. That is unchanged by default. 7.2.6 adds the `grails.gorm.leftJoinAssociationInOr` setting, default `false`.
+
+- Nothing needs to change to keep the previous results of such queries.
+- Search the criteria closures for an association block inside `or`, and where queries for `||` over an association. If the application expects the entities without the association from them, set `grails.gorm.leftJoinAssociationInOr: true` in `application.yml`. With it, a block directly in a `not` still requires the association, and a collection that a block in an `or` restricts holds all of its elements.
+- Explicitly setting it to `false` logs a startup warning naming Grails 9, which removes the setting. The planned default in Grails 8.1 is `true`.
+- With or without the setting, a block that names an inner join, or that names no join type, now requires the association after a block on the same association that named a left join, and a block that names an inner join also does after a block on an association of the entity's own class. To keep the entities without the association, name a left join on the later block too.
+- With or without the setting, the in-memory datastore of unit tests requires the association of every row for a block without criteria, also inside an `or`, as Hibernate does. Such a block matched no row before. Check unit tests that use an empty association block.
 
 # After the Upgrade
 

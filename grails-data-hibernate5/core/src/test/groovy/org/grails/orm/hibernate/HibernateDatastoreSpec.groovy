@@ -66,6 +66,36 @@ class HibernateDatastoreSpec extends Specification {
         false   | true
     }
 
+    void 'startup warns about the removal of an explicitly disabled association-in-or setting'() {
+        given:
+        final config = [(Settings.SETTING_DB_CREATE): 'create-drop']
+        if (setting != null) {
+            config['grails.gorm.leftJoinAssociationInOr'] = setting
+        }
+        final previousErrorStream = System.err
+        final output = new ByteArrayOutputStream()
+        final errorStream = new PrintStream(output, true, 'UTF-8')
+        System.setErr(errorStream)
+
+        when:
+        try {
+            datastore = new HibernateDatastore(config, Book)
+        }
+        finally {
+            System.setErr(previousErrorStream)
+            errorStream.close()
+        }
+
+        then:
+        output.toString('UTF-8').contains('grails.gorm.leftJoinAssociationInOr is explicitly false') == warns
+
+        where:
+        setting | warns
+        null    | false
+        true    | false
+        false   | true
+    }
+
     void "test configure via map"() {
         when:"The map constructor is used"
         def config = Collections.singletonMap(Settings.SETTING_DB_CREATE,  "create-drop")
