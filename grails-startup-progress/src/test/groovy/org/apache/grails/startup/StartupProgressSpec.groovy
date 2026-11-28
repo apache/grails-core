@@ -206,6 +206,10 @@ class StartupProgressSpec extends Specification {
         page.body.contains('"reload":true')
         page.body.contains("Apache Grails ${GrailsEnvironment.grailsVersion}")
 
+        and: 'the page gives a poll ten seconds to be answered, so one on a connection that is never answered is given up and the page polls again'
+        page.body.contains('"pollTimeoutMillis":10000')
+        page.body.contains('config.pollTimeoutMillis')
+
         and: 'a page answering a form post navigates rather than resubmitting the form'
         post.status == 503
         post.body.contains('"reload":false')
