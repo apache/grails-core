@@ -221,9 +221,9 @@ public class DetachedCriteriaTransformer extends ClassCodeVisitorSupport {
      */
     private void recomputeVariableScopes(MethodNode node) {
         if (currentClassNode instanceof InnerClassNode && ((InnerClassNode) currentClassNode).isAnonymous()) {
-            AstUtils.processVariableScopes(sourceUnit, ((InnerClassNode) currentClassNode).getOuterClass(), null);
+            processVariableScopes(((InnerClassNode) currentClassNode).getOuterClass(), null);
         } else {
-            AstUtils.processVariableScopes(sourceUnit, currentClassNode, node);
+            processVariableScopes(currentClassNode, node);
         }
     }
 
@@ -243,6 +243,27 @@ public class DetachedCriteriaTransformer extends ClassCodeVisitorSupport {
         }
     }
 
+    /**
+     * Computes the variable scopes of a class, or of one of its methods, without letting the pass read the calls the
+     * transform wrote as calls on the variables around them. The pass takes a call on the implicit this for a call on a
+     * variable of that name, so the {@code eq} of a query would call a local variable {@code eq}, and it binds a written
+     * {@code delegate} to a variable of that name. The calls of the source were read that way by the compiler already, so
+     * they are not read again.
+     */
+    private void processVariableScopes(ClassNode classNode, MethodNode methodNode) {
+        HiddenCalls hiddenCalls = new HiddenCalls();
+        if (methodNode == null) {
+            hiddenCalls.visitClass(classNode);
+        } else {
+            hiddenCalls.visitMethod(methodNode);
+        }
+        try {
+            AstUtils.processVariableScopes(sourceUnit, classNode, methodNode);
+        } finally {
+            hiddenCalls.restore();
+        }
+    }
+
     @Override
     protected void visitObjectInitializerStatements(ClassNode node) {
         boolean transformedBefore = closureTransformed;
@@ -251,7 +272,7 @@ public class DetachedCriteriaTransformer extends ClassCodeVisitorSupport {
             super.visitObjectInitializerStatements(node);
             if (closureTransformed) {
                 // the initializer blocks of a class become part of its constructors; an anonymous class is scoped with its outer class
-                AstUtils.processVariableScopes(sourceUnit,
+                processVariableScopes(
                         node instanceof InnerClassNode && ((InnerClassNode) node).isAnonymous() ? ((InnerClassNode) node).getOuterClass() : node, null);
             }
         } finally {
@@ -268,7 +289,7 @@ public class DetachedCriteriaTransformer extends ClassCodeVisitorSupport {
             visitFieldNode(node);
             if (closureTransformed) {
                 // as for a method: the initializer of a field is scoped with its class
-                AstUtils.processVariableScopes(sourceUnit, node.getOwner(), null);
+                processVariableScopes(node.getOwner(), null);
             }
         } finally {
             closureTransformed = transformedBefore;
@@ -283,7 +304,7 @@ public class DetachedCriteriaTransformer extends ClassCodeVisitorSupport {
             // the initializer of a property, such as a static where query declared without a modifier, is visited here
             super.visitProperty(node);
             if (closureTransformed) {
-                AstUtils.processVariableScopes(sourceUnit, node.getDeclaringClass(), null);
+                processVariableScopes(node.getDeclaringClass(), null);
             }
         } finally {
             closureTransformed = transformedBefore;
@@ -1495,6 +1516,49 @@ public class DetachedCriteriaTransformer extends ClassCodeVisitorSupport {
     @Override
     protected SourceUnit getSourceUnit() {
         return this.sourceUnit;
+    }
+
+    /** Hides from the variable scope pass the names of the calls it would read as variables, until they are restored. */
+    private class HiddenCalls extends ClassCodeVisitorSupport {
+
+        private final List<Runnable> restorations = new ArrayList<>();
+
+        @Override
+        public void visitMethodCallExpression(MethodCallExpression call) {
+            super.visitMethodCallExpression(call);
+            Expression receiver = call.getObjectExpression();
+            if (call.isImplicitThis()) {
+                call.setImplicitThis(false);
+                restorations.add(() -> call.setImplicitThis(true));
+            } else if (isUnscopedDelegate(receiver)) {
+                call.setObjectExpression(new VariableExpression("this"));
+                restorations.add(() -> call.setObjectExpression(receiver));
+            }
+        }
+
+        @Override
+        public void visitConstructorCallExpression(ConstructorCallExpression call) {
+            super.visitConstructorCallExpression(call);
+            if (call.isUsingAnonymousInnerClass()) {
+                // the variable scope pass reaches the body of an anonymous class from the code that creates it
+                visitClass(call.getType());
+            }
+        }
+
+        /** A {@code delegate} the transform wrote: the compiler has not given it a variable, as it has one of the source. */
+        private boolean isUnscopedDelegate(Expression receiver) {
+            return receiver instanceof VariableExpression && "delegate".equals(((VariableExpression) receiver).getName()) &&
+                    ((VariableExpression) receiver).getAccessedVariable() == null;
+        }
+
+        private void restore() {
+            restorations.forEach(Runnable::run);
+        }
+
+        @Override
+        protected SourceUnit getSourceUnit() {
+            return sourceUnit;
+        }
     }
 
     private class ClosureAndArguments {
