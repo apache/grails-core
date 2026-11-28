@@ -1,6 +1,6 @@
 ---
 name: grails-upgrade
-description: "Upgrades a Grails application to Grails 7.2 (releases 7.0.0 to 7.0.18, 7.1.0 to 7.1.8 and 7.2.0 to 7.2.5). Base version: Grails 6; use it for an application on Grails 6, Grails 7.0, Grails 7.1, or an earlier Grails 7.2 release. An application on Grails 5 or earlier first upgrades to the last Grails 6 release. Covers Java 17, Groovy 4, Spring Boot 3, Spring Framework 6, Jakarta EE packages, Apache coordinates, the Grails BOM, Gradle plugin changes, Micronaut, Spring Security, Quartz, layouts, the SiteMesh 3 integration, JSON rendering, data binding, interceptors, multi-tenancy, URL mappings, scaffolding, audit annotations and exception logging."
+description: "Upgrades a Grails application to Grails 7.2 (releases 7.0.0 to 7.0.18, 7.1.0 to 7.1.8 and 7.2.0 to 7.2.6). Base version: Grails 6; use it for an application on Grails 6, Grails 7.0, Grails 7.1, or an earlier Grails 7.2 release. An application on Grails 5 or earlier first upgrades to the last Grails 6 release. Covers Java 17, Groovy 4, Spring Boot 3, Spring Framework 6, Jakarta EE packages, Apache coordinates, the Grails BOM, Gradle plugin changes, Micronaut, Spring Security, Quartz, layouts, the SiteMesh 3 integration, JSON rendering, data binding, interceptors, multi-tenancy, URL mappings, scaffolding, audit annotations and exception logging."
 license: Apache-2.0
 ---
 
@@ -33,7 +33,7 @@ Activate this skill when:
 The base version of this skill is Grails 6. After this section the skill has one part per release, in ascending order, each under a heading such as "Grails 7.0.0", and a last part, "After the Upgrade". A change sits in the part of the first release that carried it, as in the upgrade guide. A change that adds a configuration setting names the setting and its default.
 
 1. Read the application's current Grails version from `grailsVersion` in `gradle.properties`.
-2. Establish the target version. This skill covers targets up to Grails 7.2.5.
+2. Establish the target version. This skill covers targets up to Grails 7.2.6.
 3. Apply the part of every release after the application's current version, up to and including the target version, in ascending order.
 4. An application on Grails 6 starts at "Grails 7.0.0" and applies every part from there up to and including the target version. An application on Grails 5 or earlier first upgrades to the last Grails 6 release.
 5. A Grails 7.1 or 7.2 release carries changes of the older release lines without a part of its own for them. When the current or the target version is such a release, select the parts as described under "Releases that carry an older line" below.
@@ -1254,6 +1254,16 @@ Content blocks:
 
 - Content blocks work as before. A page declares `<content tag="sidebar">...</content>` and the layout reads it with `<g:pageProperty name="page.sidebar" />`.
 - The GSP preprocessor maps a content block to `<grailsLayout:captureContent tag="...">` at compile time, and the captured buffers are passed to the layout without another HTML parse.
+
+# Grails 7.2.6
+
+## A where query is checked against the class that it queries
+
+Some where queries were checked or built against the wrong class. A `where` query with a subquery that uses the enclosing alias inside `||` or `&&`, which failed to compile with a `NullPointerException`, now compiles.
+
+- Search domain classes for a static field or static property that holds a `where` or `whereLazy` query on another domain class, such as `static recent = Author.where { name == 'x' }` in `Book`. It queried `Book`, the class that holds it, and now queries `Author`. To keep the previous result, name the holding class: `Book.where { ... }`.
+- Search such fields and properties for a `find`, `findAll` or `where` call with a closure on a class that is not a domain class. The call is now left as written; it became a query on the holding class.
+- Search for an unqualified `find`, `findAll` or `where` with a closure that follows a where query on another domain class in the same class. In a class that is not a domain class, it now calls the class's own method, where it failed with a `MissingMethodException`. In a domain class, its closure is checked against that class: if it names a property that only the other class has, it no longer compiles. Name that class, as in `Author.findAll { ... }`.
 
 # After the Upgrade
 
