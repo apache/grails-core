@@ -121,6 +121,44 @@ abstract class GroovyPageForkCompileTask extends AbstractCompile {
     final ConfigurableFileCollection projectClasses
 
     /**
+     * Where {@link #getProjectClasses()} are on {@link #getClasspath()}, among the libraries: in the
+     * order of the classpath, each of the project's entries by its place in
+     * {@link #getProjectClasses()}, and between them how many libraries come. The two parts are
+     * fingerprinted apart, each in its own order, and the compiler loads a class from the first entry
+     * that has it, so a class both the project and a library have is compiled against the copy that
+     * comes first: a classpath that puts the project's classes elsewhere among the libraries compiles
+     * the pages again. Paths are left out, so a checkout elsewhere reuses what this one compiled.
+     *
+     * @since 9.0
+     */
+    @Input
+    List<String> getClasspathLayout() {
+        FileCollection classpath = getClasspath()
+        if (classpath == null) {
+            return []
+        }
+        List<File> project = projectClasses.files.toList()
+        List<String> layout = []
+        int libraries = 0
+        for (File entry : classpath.files) {
+            int index = project.indexOf(entry)
+            if (index < 0) {
+                libraries++
+                continue
+            }
+            if (libraries > 0) {
+                layout.add("libraries ${libraries}".toString())
+                libraries = 0
+            }
+            layout.add("project ${index}".toString())
+        }
+        if (libraries > 0) {
+            layout.add("libraries ${libraries}".toString())
+        }
+        layout
+    }
+
+    /**
      * The files of {@link #getProjectClasses()} other than classes, by content: the ABI they are
      * otherwise compared by leaves them out. The page compiler loads from them what registers an AST
      * transformation or an extension module, which a build or a plugin's {@code ast} source set can
@@ -324,7 +362,8 @@ abstract class GroovyPageForkCompileTask extends AbstractCompile {
     /**
      * The classpath the compiler runs from. Not an input as such: it is fingerprinted as
      * {@link #getLibraryClasspath()}, by content, and {@link #getProjectClasses()}, by ABI, with
-     * {@link #getProjectResources()} by content. Overridden
+     * {@link #getProjectResources()} by content and {@link #getClasspathLayout()} saying how the two
+     * are interleaved. Overridden
      * only to say so, in place of the classpath input {@code AbstractCompile} declares it as.
      */
     @Override

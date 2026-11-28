@@ -152,6 +152,41 @@ class GroovyPageCompileAvoidanceFunctionalSpec extends GradleSpecification {
         result.task(':compileWebappGroovyPages').outcome == TaskOutcome.SUCCESS
     }
 
+    def "moving the project's classes to another place on the classpath compiles the pages again: #order"() {
+        given:
+        project()
+        compile('compileGroovyPages')
+
+        when: 'the classpath is put in another order, so a class two entries have is loaded from another of them'
+        new File(projectDir, 'build.gradle').append("""
+            tasks.named('compileGroovyPages') {
+                def libraries = classpath
+                classpath = ${reordered}
+            }
+        """)
+        BuildResult result = compile('compileGroovyPages')
+
+        then: 'no class changed, and which copy of a class a page is compiled against may have'
+        result.task(':compileGroovy').outcome == TaskOutcome.UP_TO_DATE
+        result.task(':compileGroovyPages').outcome == TaskOutcome.SUCCESS
+
+        when: 'the classpath stays in that order'
+        BuildResult again = compile('compileGroovyPages')
+
+        then:
+        again.task(':compileGroovyPages').outcome == TaskOutcome.UP_TO_DATE
+
+        where:
+        order                                            | reordered
+        'the project ahead of the libraries'             | 'files(sourceSets.main.output.classesDirs) + libraries'
+        "the project's class directories swapped, in place" | '''files({
+                    List<File> entries = libraries.files.toList()
+                    List<File> dirs = sourceSets.main.output.classesDirs.files.toList()
+                    Collections.swap(entries, entries.indexOf(dirs[0]), entries.indexOf(dirs[1]))
+                    entries
+                }).builtBy(libraries)'''
+    }
+
     def "a change to a scaffolded controller that is not read for its pages leaves them as they were"() {
         given:
         project()
