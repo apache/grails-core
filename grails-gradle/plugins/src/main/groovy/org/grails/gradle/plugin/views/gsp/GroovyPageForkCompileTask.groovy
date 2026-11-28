@@ -187,19 +187,39 @@ abstract class GroovyPageForkCompileTask extends AbstractCompile {
     }
 
     /**
-     * The files of {@link #getProjectClasses()} other than classes, by content: the ABI they are
-     * otherwise compared by leaves them out. The page compiler loads from them what registers an AST
-     * transformation or an extension module, which a build or a plugin's {@code ast} source set can
-     * copy into the classes directory; what Grails writes there,
-     * such as {@code META-INF/grails.factories}, changes only with the classes it lists.
+     * The files of {@link #getProjectClasses()} other than classes, by content, an input for each of
+     * its entries in its order: the ABI they are otherwise compared by leaves them out. The page
+     * compiler loads from them what registers an AST transformation or an extension module, which a
+     * build or a plugin's {@code ast} source set can copy into the classes directory; what Grails
+     * writes there, such as {@code META-INF/grails.factories}, changes only with the classes it lists.
+     * One input for each entry rather than one for all, since a file is named by its path within its
+     * entry, and the compiler takes the first of two at the same path: two entries that exchange such
+     * files compile the pages again.
      *
      * @since 9.0
      */
-    @InputFiles
-    @IgnoreEmptyDirectories
-    @PathSensitive(PathSensitivity.RELATIVE)
-    FileTree getProjectResources() {
-        projectClasses.asFileTree.matching { PatternFilterable files -> files.exclude('**/*.class') }
+    @Nested
+    List<ProjectResources> getProjectResources() {
+        projectClasses.files.collect { File root ->
+            new ProjectResources(projectClasses.filter { File entry -> entry == root }.asFileTree
+                    .matching { PatternFilterable files -> files.exclude('**/*.class') })
+        }
+    }
+
+    /** The files of one entry of the project's classes other than classes. See {@link #getProjectResources()}. */
+    @CompileStatic
+    static final class ProjectResources {
+
+        /** The files, named by their path within the entry, by content. */
+        @InputFiles
+        @IgnoreEmptyDirectories
+        @PathSensitive(PathSensitivity.RELATIVE)
+        final FileTree files
+
+        ProjectResources(FileTree files) {
+            this.files = files
+        }
+
     }
 
     /**

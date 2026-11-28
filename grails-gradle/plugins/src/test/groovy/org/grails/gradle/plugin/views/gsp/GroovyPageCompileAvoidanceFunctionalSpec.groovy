@@ -283,6 +283,40 @@ class GroovyPageCompileAvoidanceFunctionalSpec extends GradleSpecification {
         scaffolded('java.lang.Long').listFiles().any { File copy -> new File(copy, 'admin/show.gsp').isFile() }
     }
 
+    def "exchanging a file other than a class between the class directories of the project compiles the pages again"() {
+        given: 'a descriptor at the same path in both class directories, naming another extension in each'
+        project()
+        write('src/main/java/JavaShelf.java', 'public class JavaShelf { }')
+        new File(projectDir, 'build.gradle').append("""
+            ['java', 'groovy'].each { String language ->
+                def copy = tasks.register("copy\${language.capitalize()}Descriptor", Copy) {
+                    from("descriptors/\${language}")
+                    into(layout.buildDirectory.dir("classes/\${language}/main"))
+                    // after both compilations, as a plugin's build copies its ast output in
+                    mustRunAfter('compileJava', 'compileGroovy')
+                }
+                sourceSets.main.output.classesDirs.builtBy(copy)
+                tasks.named('classes') { dependsOn(copy) }
+            }
+        """)
+        String descriptor = 'META-INF/groovy/org.codehaus.groovy.runtime.ExtensionModule'
+        write("descriptors/java/${descriptor}", 'moduleName=shelf\nmoduleVersion=1\nextensionClasses=JavaShelf')
+        write("descriptors/groovy/${descriptor}", 'moduleName=shelf\nmoduleVersion=1\nextensionClasses=Shelf')
+        compile('compileGroovyPages')
+
+        when: 'the two descriptors are exchanged, so the one the compiler finds first names the other extension'
+        write("descriptors/java/${descriptor}", 'moduleName=shelf\nmoduleVersion=1\nextensionClasses=Shelf')
+        write("descriptors/groovy/${descriptor}", 'moduleName=shelf\nmoduleVersion=1\nextensionClasses=JavaShelf')
+        BuildResult result = compile('compileGroovyPages')
+
+        then: 'no entry of the classpath moved and no resource changed but its place, and the pages are compiled again'
+        result.task(':copyJavaDescriptor').outcome == TaskOutcome.SUCCESS
+        result.task(':copyGroovyDescriptor').outcome == TaskOutcome.SUCCESS
+        result.task(':compileJava').outcome == TaskOutcome.UP_TO_DATE
+        result.task(':compileGroovyPages').outcome == TaskOutcome.SUCCESS
+        result.output.contains('Configuration cache entry reused')
+    }
+
     def "a change to a scaffolded controller that is not read for its pages leaves them as they were"() {
         given:
         project()
