@@ -62,6 +62,7 @@ import org.grails.datastore.gorm.GormStaticApi
 import org.grails.datastore.gorm.finders.DynamicFinder
 import org.grails.datastore.gorm.finders.FinderMethod
 import org.grails.datastore.gorm.internal.RefreshLockArguments
+import org.grails.datastore.mapping.core.Session as DatastoreSession
 import org.grails.datastore.mapping.core.connections.ConnectionSource
 import org.grails.datastore.mapping.proxy.ProxyHandler
 import org.grails.datastore.mapping.model.PersistentProperty
@@ -76,6 +77,7 @@ import org.grails.orm.hibernate.query.HibernateQuery
 import org.grails.orm.hibernate.query.HibernateQueryArgument
 import org.grails.orm.hibernate.query.HqlListQueryBuilder
 import org.grails.orm.hibernate.query.HqlQueryContext
+import org.grails.orm.hibernate.query.HqlQueryMethods
 import org.grails.orm.hibernate.support.HibernateRuntimeUtils
 
 /**
@@ -432,7 +434,7 @@ class HibernateGormStaticApi<D> extends GormStaticApi<D> {
     D findWhere(Map queryMap, Map args) {
         if (!queryMap) return null
         if (requestsSort(args)) {
-            return whereCriteria(queryMap).find(buildFindWhereArgs(args))
+            return (D) withWhereCriteria(queryMap, buildFindWhereArgs(args)) { GormQuery query -> query.singleResult() }
         }
         executeSingleHqlQuery(prepareWhereHqlQuery(queryMap, buildFindWhereArgs(args)))
     }
@@ -441,8 +443,8 @@ class HibernateGormStaticApi<D> extends GormStaticApi<D> {
     List<D> findAllWhere(Map queryMap, Map args) {
         if (!queryMap) return null
         if (requestsSort(args)) {
-            // a plain list, as an unsorted call returns: with max, the criteria would return a paged list
-            return new ArrayList<D>(whereCriteria(queryMap).list(buildQuerySettings(args)))
+            // a plain list, as an unsorted call returns
+            return new ArrayList<D>((List<D>) withWhereCriteria(queryMap, buildQuerySettings(args)) { GormQuery query -> query.list() })
         }
         executeListHqlQuery(prepareWhereHqlQuery(queryMap, buildQuerySettings(args)))
     }
@@ -454,6 +456,24 @@ class HibernateGormStaticApi<D> extends GormStaticApi<D> {
      */
     private static boolean requestsSort(Map args) {
         args?.get(DynamicFinder.ARGUMENT_SORT) != null
+    }
+
+    /**
+     * Runs the criteria of {@code findWhere} or {@code findAllWhere} as a detached criteria runs them, and makes
+     * the instances read-only when the {@code readOnly} argument asks for it, as the HQL query of an unsorted call
+     * does. A detached criteria does not read that argument.
+     */
+    private Object withWhereCriteria(Map queryMap, Map<String, Object> args, Closure callable) {
+        DetachedCriteria<D> criteria = whereCriteria(queryMap)
+        withDatastoreSession { DatastoreSession session ->
+            GormQuery query = session.createQuery(persistentClass)
+            DynamicFinder.applyDetachedCriteria(query, criteria)
+            DynamicFinder.populateArgumentsForCriteria(persistentClass, query, args)
+            if (query instanceof HibernateQuery && args.containsKey(HibernateQueryArgument.READ_ONLY.value())) {
+                ((HibernateQuery) query).setReadOnly(HqlQueryMethods.toBoolean(args.get(HibernateQueryArgument.READ_ONLY.value())))
+            }
+            callable.call(query)
+        }
     }
 
     private DetachedCriteria<D> whereCriteria(Map queryMap) {
