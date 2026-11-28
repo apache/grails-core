@@ -940,6 +940,7 @@ With GORM for Hibernate, a where query, a detached criteria, a dynamic finder or
 
 - Search domain classes for a static field or static property that holds a `where` or `whereLazy` query on another domain class, such as `static recent = Author.where { name == 'x' }` in `Book`. It queried `Book`, the class that holds it, and now queries `Author`. To keep the previous result, name the holding class: `Book.where { ... }`.
 - Search such fields and properties for a `find`, `findAll` or `where` call with a closure on a class that is not a domain class. The call is now left as written; it became a query on the holding class.
+- Search such fields and properties for a chain of `where` or `whereLazy` queries, such as `Author.where { name == 'x' }.where { age > 1 }` in `Book`. They held only the last query, on the holding class; they now hold every query, on the class the first one names, so they can return fewer rows or rows of another class. To keep the previous result, write only the last query: `Book.where { age > 1 }`. A chain with another call in it, such as `max` or `whereAny`, or one that starts from a stored criteria, still loses queries.
 
 # After the Upgrade
 
