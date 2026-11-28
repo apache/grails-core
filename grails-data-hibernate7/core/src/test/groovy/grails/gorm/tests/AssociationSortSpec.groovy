@@ -435,6 +435,25 @@ class AssociationSortSpec extends GrailsDataTckSpec<GrailsDataHibernate7TckManag
         !(results instanceof PagedResultList)
     }
 
+    void '#method sorted by #sort with readOnly returns a team whose change is not written'() {
+        when:
+        final Team team = query.call()
+        team.name = 'Renamed Team'
+        manager.session.flush()
+        manager.session.clear()
+
+        then: 'as without a sort'
+        Team.findByName('Renamed Team') == null
+        Team.findByName('Arsenal First Team') != null
+
+        where:
+        method         | sort        | query
+        'findWhere'    | 'name'      | { Team.findWhere([name: 'Arsenal First Team'], [readOnly: true, sort: 'name']) }
+        'findWhere'    | 'club.name' | { Team.findWhere([name: 'Arsenal First Team'], [readOnly: true, sort: 'club.name']) }
+        'findAllWhere' | 'name'      | { Team.findAllWhere([name: 'Arsenal First Team'], [readOnly: true, sort: 'name']).first() }
+        'findWhere'    | 'none'      | { Team.findWhere([name: 'Arsenal First Team'], [readOnly: true]) }
+    }
+
     void 'the count of a where query with a projection is the number of rows that the query lists'() {
         expect: 'the join of the sort decides the rows of the count as it decides the rows of the list'
         Team.where { name ==~ '%First%' }.projections { property('name') }.sort('club.name').list().size() == (leftJoinSort ? 4 : 3)
