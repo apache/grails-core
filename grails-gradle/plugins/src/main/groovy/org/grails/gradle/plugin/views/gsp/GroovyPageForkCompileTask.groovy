@@ -227,8 +227,12 @@ abstract class GroovyPageForkCompileTask extends AbstractCompile {
      */
     @Classpath
     FileCollection getConfigurationClasses() {
-        boolean groovyConfiguration = grailsConfigurationPaths.files.any { File file -> file.name.endsWith('.groovy') && file.isFile() }
-        groovyConfiguration ? projectClasses : projectClasses.minus(projectClasses)
+        // filtered rather than chosen here: Gradle reads this while it calculates the task graph, and a
+        // configuration looked for then would be read before the task that writes it has run, and be
+        // an input of the configuration cache, which a new application.groovy would throw away
+        projectClasses.filter { File entry ->
+            grailsConfigurationPaths.files.any { File file -> file.name.endsWith('.groovy') && file.isFile() }
+        }
     }
 
     /**

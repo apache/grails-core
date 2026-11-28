@@ -329,6 +329,20 @@ class GroovyPageCompileAvoidanceFunctionalSpec extends GradleSpecification {
         scaffolded('java.lang.Integer').listFiles().any { File copy -> new File(copy, 'admin/show.gsp').isFile() }
     }
 
+    def "adding an application.groovy compiles the pages again, and keeps the configuration cache"() {
+        given:
+        project()
+        compile('compileGroovyPages')
+
+        when: 'the configuration that can compute settings of the pages with the classes of the project is added'
+        write('grails-app/conf/application.groovy', "grails.views.gsp.codecs.expression = 'html'")
+        BuildResult result = compile('compileGroovyPages')
+
+        then: 'whether there is one is looked for when the pages are compiled, not when the task graph is'
+        result.output.contains('Configuration cache entry reused')
+        result.task(':compileGroovyPages').outcome == TaskOutcome.SUCCESS
+    }
+
     def "with an application.groovy a change to a method body of the project's classes compiles the pages again"() {
         given: 'a configuration that can compute its settings with the classes of the project'
         project()
