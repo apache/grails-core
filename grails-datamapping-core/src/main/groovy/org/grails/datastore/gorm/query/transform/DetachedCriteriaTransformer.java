@@ -328,6 +328,10 @@ public class DetachedCriteriaTransformer extends ClassCodeVisitorSupport {
                         Expression expression = argsExpressions.get(totalExpressions - 1);
                         if (expression instanceof ClosureExpression) {
                             ClosureExpression closureExpression = (ClosureExpression) expression;
+                            if (transformWhereChain(node, mce, classNode)) {
+                                super.visitField(node);
+                                return;
+                            }
                             // the query is on the class it names, which is not the class that holds the field when it names another
                             ClassNode queriedClassNode = target instanceof ClassExpression ? target.getType() : classNode;
                             if (!AstUtils.isDomainClass(queriedClassNode)) {
@@ -369,6 +373,64 @@ public class DetachedCriteriaTransformer extends ClassCodeVisitorSupport {
         }
 
         super.visitField(node);
+    }
+
+    /**
+     * Builds the chain of where queries that a static field holds, such as {@code Author.where { }.where { }}: every
+     * query of the chain is on the class the first one names, and the first becomes the criteria the others add to.
+     *
+     * @return whether the initial value is such a chain
+     */
+    private boolean transformWhereChain(FieldNode node, MethodCallExpression last, ClassNode holder) {
+        if (last.getNodeMetaData(TRANSFORMED_MARKER) != null) {
+            // a field is visited more than once: the chain was built the first time
+            return true;
+        }
+        List<MethodCallExpression> calls = new ArrayList<>();
+        Expression root = last;
+        while (root instanceof MethodCallExpression && isWhereCallWithClosure((MethodCallExpression) root)) {
+            MethodCallExpression call = (MethodCallExpression) root;
+            calls.add(call);
+            root = call.getObjectExpression();
+        }
+        boolean onThis = root instanceof VariableExpression && ((VariableExpression) root).isThisExpression();
+        if (calls.size() < 2 || !(root instanceof ClassExpression || onThis)) {
+            return false;
+        }
+        ClassNode queriedClassNode = onThis ? holder : root.getType();
+        if (!AstUtils.isDomainClass(queriedClassNode)) {
+            return false;
+        }
+        for (MethodCallExpression call : calls) {
+            transformClosureExpression(queriedClassNode, closureArgument(call));
+        }
+        MethodCallExpression first = calls.get(calls.size() - 1);
+        ClassNode detachedCriteriaClassNode = getParameterizedDetachedCriteriaClassNode(queriedClassNode);
+        calls.get(calls.size() - 2).setObjectExpression(new MethodCallExpression(
+                new ConstructorCallExpression(detachedCriteriaClassNode, new ArgumentListExpression(new ClassExpression(queriedClassNode))),
+                "whereLazy".equals(first.getMethodAsString()) ? "buildLazy" : "build",
+                new ArgumentListExpression(closureArgument(first))));
+        last.putNodeMetaData(TRANSFORMED_MARKER, Boolean.TRUE);
+        // static type checking does not carry the queried class through the chain, so the value is cast to the type of the field
+        node.setInitialValueExpression(new CastExpression(detachedCriteriaClassNode, last));
+        node.setType(detachedCriteriaClassNode);
+        staticDetachedCriteriaVariables.put(node.getName(), queriedClassNode);
+        return true;
+    }
+
+    private static boolean isWhereCallWithClosure(MethodCallExpression call) {
+        String method = call.getMethodAsString();
+        return ("where".equals(method) || "whereLazy".equals(method)) && closureArgument(call) != null;
+    }
+
+    private static ClosureExpression closureArgument(MethodCallExpression call) {
+        if (call.getArguments() instanceof ArgumentListExpression) {
+            List<Expression> expressions = ((ArgumentListExpression) call.getArguments()).getExpressions();
+            if (expressions.size() == 1 && expressions.get(0) instanceof ClosureExpression) {
+                return (ClosureExpression) expressions.get(0);
+            }
+        }
+        return null;
     }
 
     protected ClassNode getParameterizedDetachedCriteriaClassNode(ClassNode classNode) {
