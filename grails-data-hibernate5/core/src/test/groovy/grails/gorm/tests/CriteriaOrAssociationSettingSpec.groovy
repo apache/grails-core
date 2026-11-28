@@ -165,6 +165,58 @@ class CriteriaOrAssociationSettingSpec extends Specification {
     }
 
     @Unroll
+    void 'a block on an association of its own class in an or is left-joined as before, #shape, with the setting #setting'() {
+        given:
+        start(setting)
+
+        expect:
+        OrEmployee.withNewSession {
+            OrEmployee.withTransaction {
+                OrEmployee boss = new OrEmployee(name: 'boss').save(failOnError: true)
+                new OrEmployee(name: 'worker', manager: boss).save(failOnError: true)
+                new OrEmployee(name: 'orphan').save(failOnError: true, flush: true)
+                assert OrEmployee.createCriteria().list(block)*.name.sort() == expected
+                true
+            }
+        }
+
+        where:
+        [shape, setting] << [['an empty block', 'a null test', 'a restriction'], [null, false, true]].combinations()
+        block = [
+                'an empty block': { or { eq('name', 'orphan'); manager { } } },
+                'a null test'   : { or { manager { isNull('name') }; eq('name', 'nobody') } },
+                'a restriction' : { or { manager { eq('name', 'boss') }; eq('name', 'orphan') } },
+        ][shape]
+        expected = [
+                'an empty block': ['orphan'],
+                'a null test'   : ['boss', 'orphan'],
+                'a restriction' : ['orphan', 'worker'],
+        ][shape]
+    }
+
+    @Unroll
+    void 'a collection of the own class that a block in an or restricts holds all of its elements, with the setting'() {
+        given:
+        start(true)
+
+        expect:
+        OrEmployee.withNewSession {
+            OrEmployee.withTransaction {
+                OrEmployee boss = new OrEmployee(name: 'boss').save(failOnError: true)
+                ['first', 'second'].each { boss.addToReports(new OrEmployee(name: it)) }
+                boss.save(failOnError: true, flush: true)
+                datastore.currentSession.clear()
+                List<OrEmployee> found = OrEmployee.createCriteria().list {
+                    or { reports { eq('name', 'first') }; eq('name', 'nobody') }
+                }
+                assert found*.name.unique() == ['boss']
+                assert found.first().reports*.name.sort() == ['first', 'second']
+                true
+            }
+        }
+    }
+
+    @Unroll
     void 'a block that asks for the association still asks for it after #first, with the setting #setting'() {
         given:
         start(setting)
@@ -217,6 +269,8 @@ class OrTag {
 class OrEmployee {
     String name
     OrEmployee manager
+    static hasMany = [reports: OrEmployee]
+    static mappedBy = [reports: 'manager']
     static constraints = {
         manager nullable: true
     }

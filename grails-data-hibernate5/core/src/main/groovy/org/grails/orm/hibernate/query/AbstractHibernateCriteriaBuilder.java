@@ -2005,7 +2005,10 @@ public abstract class AbstractHibernateCriteriaBuilder extends GroovyObjectSuppo
                 if (attribute.isAssociation()) {
                     Class oldTargetClass = targetClass;
                     targetClass = getClassForAssociationType(attribute);
-                    final boolean branchOfOr = isInDisjunction() && !hasMoreThanOneArg;
+                    final boolean untypedBlockInOr = isInDisjunction() && !hasMoreThanOneArg;
+                    // a block on an association of the entity's own class is left-joined without the setting too, and asks
+                    // for no associated entity: in an or it stays as it is, so the setting takes no row from it
+                    final boolean branchOfOr = untypedBlockInOr && !targetClass.equals(oldTargetClass);
                     if ((targetClass.equals(oldTargetClass) || branchOfOr) && !hasMoreThanOneArg) {
                         // default to left join if joining on the same table, or when the block is a branch of an
                         // "or": the entities without the association are still found by the other branches
@@ -2016,7 +2019,7 @@ public abstract class AbstractHibernateCriteriaBuilder extends GroovyObjectSuppo
                     final boolean aliasExisted = aliasMap.containsKey(associationPath);
                     // the left join of a collection for a branch of an or is restricted, so Hibernate does not fill the
                     // collection of the instances it returns with only the elements that the block matches
-                    createAliasIfNeccessary(name, associationPath, joinType, branchOfOr && attribute.isCollection());
+                    createAliasIfNeccessary(name, associationPath, joinType, untypedBlockInOr && attribute.isCollection());
                     final String blockAlias = getLastAlias();
                     final boolean namedLeftJoin = hasMoreThanOneArg &&
                             joinType == org.hibernate.sql.JoinType.LEFT_OUTER_JOIN.getJoinTypeValue();

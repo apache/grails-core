@@ -140,7 +140,7 @@ grails:
         leftJoinAssociationInOr: true
 ----
 
-With the setting, a block outside an `or`, a block without criteria and a block directly in a `not` still require the association, and a collection that a block in an `or` restricts is not filled from that join: it holds all of its elements.
+With the setting, a block outside an `or`, a block without criteria and a block directly in a `not` still require the association, and a collection that a block in an `or` restricts is not filled from that join: it holds all of its elements. A block on an association of the entity's own class is left-joined with or without the setting.
 
 A block without criteria, or one that names an inner join, requires the association also when it follows a block on the same association that named a left join: the join is shared, and the later block asks for the association.
 

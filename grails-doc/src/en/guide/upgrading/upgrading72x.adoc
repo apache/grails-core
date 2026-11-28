@@ -143,7 +143,7 @@ An association block written inside `or { }`, such as `or { child { eq('name', '
 With `grails.gorm.leftJoinAssociationInOr: true`:
 
 * The block is a left join, as the criteria guide describes the `or`, and the entities without the association are found by the other branches. A criteria query, a detached criteria, a where query, `count` and the `totalCount` of a paged list can return more rows. Search for association blocks inside `or`, and for where queries with `||` over an association.
-* A block still requires an associated entity that matches it: a null test in the block does not match an entity without the association. A block without criteria and a block outside an `or` require the association as before. So does a block directly in a `not`, also when the `not` holds more than one criterion: only an `or`, such as the one in `not { or { ... } }`, keeps the entities without it.
+* A block still requires an associated entity that matches it: a null test in the block does not match an entity without the association. A block without criteria and a block outside an `or` require the association as before. In a criteria query, a block on an association of the entity's own class, which is left-joined by default, keeps its rows as before. So does a block directly in a `not`, also when the `not` holds more than one criterion: only an `or`, such as the one in `not { or { ... } }`, keeps the entities without it.
 * A collection that a block in an `or` restricts is not filled from that join, so it holds all of its elements when it is read.
 
 These changes apply with or without the setting:
