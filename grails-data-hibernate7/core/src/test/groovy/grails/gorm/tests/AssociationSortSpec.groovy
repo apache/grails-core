@@ -964,6 +964,22 @@ class AssociationSortSpec extends GrailsDataTckSpec<GrailsDataHibernate7TckManag
         byPlayer*.name == ['Manchester United First Team', 'Arsenal First Team', 'Chelsea First Team', 'Unattached First Team']
     }
 
+    void 'an order inside the block of a collection lists each instance once, as the block fetches the collection'() {
+        given: 'a second player for one of the teams'
+        new Player(name: 'Aaron', team: Team.findByName('Chelsea First Team'), contract: new Contract(salary: 1)).save(failOnError: true, flush: true)
+        manager.session.clear()
+
+        when:
+        final results = Team.createCriteria().list {
+            players {
+                order('name')
+            }
+        }
+
+        then: 'a team comes where its first player comes in the order'
+        results*.name == ['Chelsea First Team', 'Manchester United First Team', 'Arsenal First Team', 'Unattached First Team']
+    }
+
     void 'a distinct list ordered by a collection lists an instance once'() {
         given:
         new Player(name: 'Aaron', team: Team.findByName('Chelsea First Team')).save(failOnError: true, flush: true)
