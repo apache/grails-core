@@ -71,8 +71,9 @@ import org.grails.gradle.plugin.views.ViewCompileOptions
  * <p>Cacheable. What a page compiles to depends on the Groovy that compiles it, the Java it is
  * compiled for and the classes it is compiled against, and each of them is part of the key. The
  * compiler runs from {@link #getClasspath()}, which is fingerprinted in parts: the libraries, the
- * Groovy and the compiler among them, by content, as {@link #getLibraryClasspath()}, so a build that
- * resolves another Groovy is not handed this one's pages; the project's own classes by their ABI, as
+ * Groovy and the compiler among them, by content, as {@link #getLibraryGaps()}, in the gaps the
+ * project's classes leave among them, so a build that resolves another Groovy is not handed this
+ * one's pages; the project's own classes by their ABI, as
  * {@link #getProjectClasses()}, since a page sees no more of them than a class compiled against
  * them does, with the files among them other than classes by content, as
  * {@link #getProjectResources()}; and the project's AST transformations by content, with the resources that register them,
@@ -139,9 +140,11 @@ abstract class GroovyPageForkCompileTask extends AbstractCompile {
     }
 
     /**
-     * The libraries of {@link #getClasspath()} in each gap {@link #getProjectClasses()} leave on it:
-     * those ahead of the first of the project's entries, those between it and the next, and so on to
-     * those after the last, each gap fingerprinted as a classpath of its own. So a library that moves
+     * The libraries of {@link #getClasspath()}, all of it but {@link #getProjectClasses()}: the
+     * libraries the pages are compiled against, and the Groovy and the compiler that compile them, by
+     * content. In each gap the project's classes leave on it: those ahead of the first of the project's
+     * entries, those between it and the next, and so on to those after the last, each gap fingerprinted
+     * as a classpath of its own. So a library that moves
      * past one of the project's entries changes the input, which a count of the entries in each gap
      * would miss where an entry the fingerprint leaves out, an empty directory or a path that does not
      * exist, moves the other way.
@@ -254,15 +257,6 @@ abstract class GroovyPageForkCompileTask extends AbstractCompile {
             grailsConfigurationPaths.files.any { File file -> file.name.endsWith('.groovy') && file.isFile() }
         }
     }
-
-    /**
-     * {@link #getClasspath()} without {@link #getProjectClasses()}: the libraries the pages are
-     * compiled against, and the Groovy and the compiler that compile them. Fingerprinted by content.
-     *
-     * @since 9.0
-     */
-    @Classpath
-    final ConfigurableFileCollection libraryClasspath
 
     /**
      * The directory of the pages, which the compiler names them under. Internal rather than an input
@@ -382,7 +376,6 @@ abstract class GroovyPageForkCompileTask extends AbstractCompile {
         grailsConfigurationPaths = objectFactory.fileCollection()
         projectClasses = objectFactory.fileCollection()
         astTransformationClasses = objectFactory.fileCollection()
-        libraryClasspath = objectFactory.fileCollection()
         grailsConfigurationPaths.from(
                 project.layout.projectDirectory.file('grails-app/conf/application.yml'),
                 project.layout.projectDirectory.file('grails-app/conf/application.groovy')
@@ -413,9 +406,9 @@ abstract class GroovyPageForkCompileTask extends AbstractCompile {
 
     /**
      * The classpath the compiler runs from. Not an input as such: it is fingerprinted as
-     * {@link #getLibraryClasspath()}, by content, and {@link #getProjectClasses()}, by ABI, with
-     * {@link #getProjectResources()} by content, and its order as {@link #getClasspathLayout()} and
-     * {@link #getLibraryGaps()}. Overridden
+     * {@link #getLibraryGaps()}, the libraries by content, and {@link #getProjectClasses()}, by ABI,
+     * with {@link #getProjectResources()} by content, and its order as {@link #getClasspathLayout()}
+     * and the gaps. Overridden
      * only to say so, in place of the classpath input {@code AbstractCompile} declares it as.
      */
     @Override
@@ -423,21 +416,6 @@ abstract class GroovyPageForkCompileTask extends AbstractCompile {
     @SuppressWarnings('UnnecessaryOverridingMethod')
     FileCollection getClasspath() {
         super.getClasspath()
-    }
-
-    /**
-     * Sets the classpath the compiler runs from, and {@link #getLibraryClasspath()} to all of it but
-     * {@link #getProjectClasses()}, both read when the pages are compiled.
-     */
-    @Override
-    void setClasspath(FileCollection configuration) {
-        super.setClasspath(configuration)
-        if (configuration == null) {
-            libraryClasspath.setFrom()
-        }
-        else {
-            libraryClasspath.setFrom(configuration.minus(projectClasses))
-        }
     }
 
     @Override

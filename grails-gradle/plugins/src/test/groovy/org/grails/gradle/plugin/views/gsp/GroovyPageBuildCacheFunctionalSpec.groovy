@@ -25,6 +25,7 @@ import org.gradle.api.tasks.CacheableTask
 import org.gradle.api.tasks.Classpath
 import org.gradle.api.tasks.CompileClasspath
 import org.gradle.api.tasks.Internal
+import org.gradle.api.tasks.Nested
 import org.gradle.testkit.runner.BuildResult
 import org.gradle.testkit.runner.GradleRunner
 import org.gradle.testkit.runner.TaskOutcome
@@ -99,7 +100,8 @@ class GroovyPageBuildCacheFunctionalSpec extends GradleSpecification {
     def "the classpath the compiler runs from is part of the key"() {
         expect: 'its libraries, the Groovy and the compiler among them, and the AST transformations by content'
         GroovyPageForkCompileTask.isAnnotationPresent(CacheableTask)
-        GroovyPageForkCompileTask.getDeclaredField('libraryClasspath').isAnnotationPresent(Classpath)
+        GroovyPageForkCompileTask.getMethod('getLibraryGaps').isAnnotationPresent(Nested)
+        GroovyPageForkCompileTask.LibraryGap.getDeclaredField('libraries').isAnnotationPresent(Classpath)
         GroovyPageForkCompileTask.getDeclaredField('astTransformationClasses').isAnnotationPresent(Classpath)
 
         and: "the project's own classes by their ABI"
