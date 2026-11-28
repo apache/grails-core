@@ -121,41 +121,69 @@ abstract class GroovyPageForkCompileTask extends AbstractCompile {
     final ConfigurableFileCollection projectClasses
 
     /**
-     * Where {@link #getProjectClasses()} are on {@link #getClasspath()}, among the libraries: in the
-     * order of the classpath, each of the project's entries by its place in
-     * {@link #getProjectClasses()}, and between them how many libraries come. The two parts are
-     * fingerprinted apart, each in its own order, and the compiler loads a class from the first entry
-     * that has it, so a class both the project and a library have is compiled against the copy that
-     * comes first: a classpath that puts the project's classes elsewhere among the libraries compiles
-     * the pages again. Paths are left out, so a checkout elsewhere reuses what this one compiled.
+     * The order {@link #getProjectClasses()} come in on {@link #getClasspath()}: each of the project's
+     * entries the classpath has, by its place in {@link #getProjectClasses()}. With
+     * {@link #getLibraryGaps()} it is the order of the whole classpath, which the two parts it is
+     * otherwise fingerprinted in, each in its own order, leave out: the compiler loads a class from the
+     * first entry that has it, so a class both the project and a library have is compiled against the
+     * copy that comes first. Paths are left out, so a checkout elsewhere reuses what this one compiled.
      *
      * @since 9.0
      */
     @Input
     List<String> getClasspathLayout() {
+        List<File> project = projectClasses.files.toList()
+        classpathEntries().findAll { File entry -> project.contains(entry) }.collect { File entry ->
+            "project ${project.indexOf(entry)}".toString()
+        }
+    }
+
+    /**
+     * The libraries of {@link #getClasspath()} in each gap {@link #getProjectClasses()} leave on it:
+     * those ahead of the first of the project's entries, those between it and the next, and so on to
+     * those after the last, each gap fingerprinted as a classpath of its own. So a library that moves
+     * past one of the project's entries changes the input, which a count of the entries in each gap
+     * would miss where an entry the fingerprint leaves out, an empty directory or a path that does not
+     * exist, moves the other way.
+     *
+     * @since 9.0
+     */
+    @Nested
+    List<LibraryGap> getLibraryGaps() {
         FileCollection classpath = getClasspath()
         if (classpath == null) {
             return []
         }
-        List<File> project = projectClasses.files.toList()
-        List<String> layout = []
-        int libraries = 0
-        for (File entry : classpath.files) {
-            int index = project.indexOf(entry)
-            if (index < 0) {
-                libraries++
-                continue
+        Set<File> project = projectClasses.files
+        List<Set<File>> gaps = [new HashSet<File>()]
+        for (File entry : classpathEntries()) {
+            if (project.contains(entry)) {
+                gaps.add(new HashSet<File>())
             }
-            if (libraries > 0) {
-                layout.add("libraries ${libraries}".toString())
-                libraries = 0
+            else {
+                gaps.last().add(entry)
             }
-            layout.add("project ${index}".toString())
         }
-        if (libraries > 0) {
-            layout.add("libraries ${libraries}".toString())
+        gaps.collect { Set<File> gap -> new LibraryGap(classpath.filter { File entry -> gap.contains(entry) }) }
+    }
+
+    private List<File> classpathEntries() {
+        FileCollection classpath = getClasspath()
+        classpath == null ? [] : classpath.files.toList()
+    }
+
+    /** The libraries of one gap the project's classes leave on the classpath. See {@link #getLibraryGaps()}. */
+    @CompileStatic
+    static final class LibraryGap {
+
+        /** The libraries of the gap, in the order of the classpath, fingerprinted by content. */
+        @Classpath
+        final FileCollection libraries
+
+        LibraryGap(FileCollection libraries) {
+            this.libraries = libraries
         }
-        layout
+
     }
 
     /**
@@ -362,8 +390,8 @@ abstract class GroovyPageForkCompileTask extends AbstractCompile {
     /**
      * The classpath the compiler runs from. Not an input as such: it is fingerprinted as
      * {@link #getLibraryClasspath()}, by content, and {@link #getProjectClasses()}, by ABI, with
-     * {@link #getProjectResources()} by content and {@link #getClasspathLayout()} saying how the two
-     * are interleaved. Overridden
+     * {@link #getProjectResources()} by content, and its order as {@link #getClasspathLayout()} and
+     * {@link #getLibraryGaps()}. Overridden
      * only to say so, in place of the classpath input {@code AbstractCompile} declares it as.
      */
     @Override

@@ -55,6 +55,9 @@ class GroovyPageCompileAvoidanceFunctionalSpec extends GradleSpecification {
         then: 'the class is compiled again, and the pages are not'
         result.task(':compileGroovy').outcome == TaskOutcome.SUCCESS
         result.task(':compileGroovyPages').outcome == TaskOutcome.UP_TO_DATE
+
+        and: 'the classpath, read for the inputs of the pages, is read when they are fingerprinted, not as the build is configured'
+        result.output.contains('Configuration cache entry reused')
     }
 
     def "a change to the project's classes that a page can see compiles the pages again"() {
@@ -153,9 +156,12 @@ class GroovyPageCompileAvoidanceFunctionalSpec extends GradleSpecification {
     }
 
     def "moving the project's classes to another place on the classpath compiles the pages again: #order"() {
-        given:
+        given: 'classes in both of the class directories of the source set'
         project()
+        write('src/main/java/JavaShelf.java', 'public class JavaShelf { }')
         compile('compileGroovyPages')
+        assert new File(projectDir, 'build/classes/java/main/JavaShelf.class').isFile()
+        assert new File(projectDir, 'build/classes/groovy/main/Shelf.class').isFile()
 
         when: 'the classpath is put in another order, so a class two entries have is loaded from another of them'
         new File(projectDir, 'build.gradle').append("""
@@ -185,6 +191,38 @@ class GroovyPageCompileAvoidanceFunctionalSpec extends GradleSpecification {
                     Collections.swap(entries, entries.indexOf(dirs[0]), entries.indexOf(dirs[1]))
                     entries
                 }).builtBy(libraries)'''
+    }
+
+    def "a library moved across the project's classes compiles the pages again, whatever else moves with it: #skipped"() {
+        given: 'a classpath with an entry that holds nothing, after the classes of the project'
+        project()
+        if (skipped == 'an empty directory') {
+            new File(projectDir, 'nothing').mkdirs()
+        }
+        new File(projectDir, 'build.gradle').append('''
+            def order = providers.gradleProperty('order').getOrElse('before')
+            tasks.named('compileGroovyPages') {
+                def libraries = classpath
+                def dirs = sourceSets.main.output.classesDirs
+                def nothing = file('nothing')
+                classpath = files({
+                    List<File> project = dirs.files.toList()
+                    List<File> entries = libraries.files.toList() - project - [nothing]
+                    order == 'before' ? entries + project + [nothing] : [nothing] + entries.dropRight(1) + project + [entries.last()]
+                }).builtBy(libraries)
+            }
+        ''')
+        compile('compileGroovyPages')
+
+        when: 'the last library moves behind the classes of the project, and the entry that holds nothing moves ahead of them'
+        BuildResult result = executeTask('compileGroovyPages', ['-Porder=after'])
+
+        then: 'which copy of a class both have the pages are compiled against may have changed'
+        result.task(':compileGroovy').outcome == TaskOutcome.UP_TO_DATE
+        result.task(':compileGroovyPages').outcome == TaskOutcome.SUCCESS
+
+        where:
+        skipped << ['an empty directory', 'a missing path']
     }
 
     def "a change to a scaffolded controller that is not read for its pages leaves them as they were"() {
