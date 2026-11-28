@@ -16,7 +16,6 @@
  *  specific language governing permissions and limitations
  *  under the License.
  */
-@SuppressWarnings('UnnecessarySemicolon')
 package org.grails.orm.hibernate.cfg.domainbinding.column
 
 import groovy.transform.CompileStatic
@@ -33,29 +32,33 @@ class IndexBinder {
         if (cc == null) {
             return
         }
-        Object indexObj = cc.getIndex()
+        Object indexObj = cc.index
         if (indexObj == null) {
             return
         }
         String indexDef
         if (indexObj instanceof Boolean) {
-            if (!((Boolean) indexObj)) {
+            if (!indexObj) {
                 return
             }
-            indexDef = String.format('%s_%s_idx', table.getName(), columnName)
-        } else {
+            indexDef = "${table.name}_${columnName}_idx"
+        }
+        else {
             String indexStr = indexObj.toString()
             if ('true'.equalsIgnoreCase(indexStr)) {
-                indexDef = String.format('%s_%s_idx', table.getName(), columnName)
-            } else if ('false'.equalsIgnoreCase(indexStr)) {
+                indexDef = "${table.name}_${columnName}_idx"
+            }
+            else if ('false'.equalsIgnoreCase(indexStr)) {
                 return
-            } else {
+            }
+            else {
                 indexDef = indexStr
             }
         }
         String[] indices = indexDef.split(',')
-        for (String index : indices) {
+        for (String index in indices) {
             table.getOrCreateIndex(index.trim()).addColumn(column)
         }
     }
+
 }

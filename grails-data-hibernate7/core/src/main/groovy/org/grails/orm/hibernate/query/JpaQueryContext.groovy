@@ -1,7 +1,7 @@
 /*
  * Copyright 2024-2025 the original author or authors.
  *
- * Licensed under the Apache License, Version 2.0 (the "License");
+ * Licensed under the Apache License, Version 2.0 (the "License")
  * you may not use this file except in compliance with the License.
  * You may obtain a copy of the License at
  *
@@ -37,8 +37,8 @@ class JpaQueryContext implements Cloneable, QueryPathContext {
     private final AliasRegistry aliasRegistry
     private final JoinTracker joinTracker
     private final ExpressionResolver resolver
-    private final Map<ParameterExpression<?>, Object> parameterValues = new LinkedHashMap<>()
-    private final Map<String, Expression<?>> selectionAliases = new HashMap<>()
+    private final Map<ParameterExpression<?>, Object> parameterValues = [:]
+    private final Map<String, Expression<?>> selectionAliases = [:]
     private JpaQueryContext parent
 
     JpaQueryContext() {

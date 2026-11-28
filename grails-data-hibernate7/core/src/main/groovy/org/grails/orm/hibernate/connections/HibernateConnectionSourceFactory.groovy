@@ -250,7 +250,7 @@ class HibernateConnectionSourceFactory
             HibernateMappingContextConfiguration configuration,
             ConnectionSource<DataSource, DataSourceSettings> dataSourceConnectionSource) {
         String dsName = dataSourceConnectionSource.name
-        String beanName = ConnectionSource.DEFAULT.equals(dsName) ? 'dataSource' : "dataSource_${dsName}"
+        String beanName = ConnectionSource.DEFAULT == dsName ? 'dataSource' : "dataSource_${dsName}"
         if (applicationContext != null && applicationContext.containsBean(beanName)) {
             configuration.setApplicationContext(applicationContext)
         }

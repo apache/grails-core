@@ -43,7 +43,6 @@ import org.hibernate.id.NativeGenerator
 @CompileStatic
 class GrailsNativeGenerator extends NativeGenerator {
 
-    @Serial
     private static final long serialVersionUID = 1L
 
     /** Carries the default {@code @NativeGenerator} the way Hibernate reads it from an unannotated identifier. */
@@ -55,18 +54,18 @@ class GrailsNativeGenerator extends NativeGenerator {
 
     GrailsNativeGenerator(GeneratorCreationContext context, JdbcEnvironment jdbcEnvironment) {
         // Picks the delegate for the dialect; for IDENTITY it also calls setIdentity(true) on the column.
-        this.initialize(DEFAULT_ANNOTATION, null, context)
-        this.configure(context, new Properties())
+        initialize(DEFAULT_ANNOTATION, null, context)
+        configure(context, new Properties())
 
-        Database database = context.getDatabase()
-        this.registerExportables(database)
+        Database database = context.database
+        registerExportables(database)
 
-        org.hibernate.boot.model.relational.Namespace.Name physicalName = database.getDefaultNamespace().getPhysicalName()
-        String catalog = (physicalName.catalog() != null) ? physicalName.catalog().getCanonicalName() : null
-        String schema = (physicalName.schema() != null) ? physicalName.schema().getCanonicalName() : null
+        def physicalName = database.defaultNamespace.physicalName
+        String catalog = physicalName.catalog()?.canonicalName
+        String schema = physicalName.schema()?.canonicalName
         SqlStringGenerationContext sqlContext =
                 SqlStringGenerationContextImpl.fromExplicit(jdbcEnvironment, database, catalog, schema)
-        this.initialize(sqlContext)
+        initialize(sqlContext)
     }
 
     @Override
@@ -80,11 +79,12 @@ class GrailsNativeGenerator extends NativeGenerator {
         // 2. Fix the Hibernate 7 ClassCastException
         // NativeGenerator.generate() tries to cast the delegate to BeforeExecutionGenerator.
         // If the dialect chose IDENTITY, that cast fails. We bypass it by returning null.
-        if (this.getGenerationType() == GenerationType.IDENTITY) {
+        if (generationType == GenerationType.IDENTITY) {
             return null
         }
 
         // 3. For Sequences/UUIDs, delegate to the standard logic
         return super.generate(session, entity, null, eventType)
     }
+
 }

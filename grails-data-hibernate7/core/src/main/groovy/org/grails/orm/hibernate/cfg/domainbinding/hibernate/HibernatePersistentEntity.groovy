@@ -39,8 +39,7 @@ import org.grails.orm.hibernate.cfg.Mapping
  * @since 5.0
  */
 @CompileStatic
-class HibernatePersistentEntity extends AbstractPersistentEntity<Mapping>
-        implements GrailsHibernatePersistentEntity {
+class HibernatePersistentEntity extends AbstractPersistentEntity<Mapping> implements GrailsHibernatePersistentEntity {
 
     private final AbstractClassMapping<Mapping> classMapping
     private String dataSourceName
@@ -69,7 +68,7 @@ class HibernatePersistentEntity extends AbstractPersistentEntity<Mapping>
 
     @Override
     Mapping getMappedForm() {
-        return getMapping()?.getMappedForm()
+        return mapping?.mappedForm
     }
 
     @Override
@@ -88,20 +87,20 @@ class HibernatePersistentEntity extends AbstractPersistentEntity<Mapping>
     }
 
     HibernateIdentityProperty getIdentityProperty() {
-        HibernatePersistentProperty[] compositeId = getCompositeIdentity()
+        HibernatePersistentProperty[] compositeId = compositeIdentity
         if (compositeId != null && compositeId.length > 1) {
-            return new HibernateCompositeIdentityProperty(this, getMappingContext(), getName(), Object, compositeId)
+            return new HibernateCompositeIdentityProperty(this, mappingContext, name, Object, compositeId)
         }
-        HibernatePersistentProperty id = getIdentity()
+        HibernatePersistentProperty id = identity
         if (id instanceof HibernateSimpleIdentityProperty) {
             return (HibernateSimpleIdentityProperty) id
         }
-        throw new MappingException('Entity [' + getName() + '] has no identity property. ' +
+        throw new MappingException("Entity [${name}] has no identity property. " +
                 'Only embedded entities are allowed to have no identity.')
     }
 
     private boolean isAnnotatedEntity() {
-        return getJavaClass().isAnnotationPresent(Entity)
+        return javaClass.isAnnotationPresent(Entity)
     }
 
     @Override
@@ -111,7 +110,7 @@ class HibernatePersistentEntity extends AbstractPersistentEntity<Mapping>
 
     @Override
     boolean forGrailsDomainMapping(String dataSourceName) {
-        return !isAnnotatedEntity() && usesConnectionSource(dataSourceName) && isRoot()
+        return !annotatedEntity && usesConnectionSource(dataSourceName) && root
     }
 
     @Override
@@ -125,7 +124,7 @@ class HibernatePersistentEntity extends AbstractPersistentEntity<Mapping>
     }
 
     RootClass getRootClass() {
-        return persistentClass.getRootClass()
+        return persistentClass.rootClass
     }
 
     @Override
@@ -134,12 +133,13 @@ class HibernatePersistentEntity extends AbstractPersistentEntity<Mapping>
     }
 
     String getIdentityGeneratorName() {
-        if (getHibernateIdentity() instanceof HibernateSimpleIdentity) {
-            HibernateSimpleIdentity simpleIdentity = (HibernateSimpleIdentity) getHibernateIdentity()
-            Mapping result = getHibernateMappedForm()
-            boolean useSequence = result != null && result.isTablePerConcreteClass()
+        if (hibernateIdentity instanceof HibernateSimpleIdentity) {
+            HibernateSimpleIdentity simpleIdentity = (HibernateSimpleIdentity) hibernateIdentity
+            Mapping result = hibernateMappedForm
+            boolean useSequence = result?.isTablePerConcreteClass() ?: false
             return simpleIdentity.determineGeneratorName(useSequence)
         }
         throw new MappingException('Simple Identity expected')
     }
+
 }

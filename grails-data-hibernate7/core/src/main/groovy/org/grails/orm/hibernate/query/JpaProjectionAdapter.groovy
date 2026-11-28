@@ -1,7 +1,7 @@
 /*
  * Copyright 2024-2025 the original author or authors.
  *
- * Licensed under the Apache License, Version 2.0 (the "License");
+ * Licensed under the Apache License, Version 2.0 (the "License")
  * you may not use this file except in compliance with the License.
  * You may obtain a copy of the License at
  *
@@ -87,7 +87,7 @@ class JpaProjectionAdapter {
                 subquery.select((Expression) selections.get(0))
             } else if (query instanceof CriteriaQuery) {
                 CriteriaQuery criteriaQuery = (CriteriaQuery) query
-                if (criteriaQuery.resultType.equals(Tuple) && selections.size() > 1) {
+                if (criteriaQuery.resultType == Tuple && selections.size() > 1) {
                     criteriaQuery.select(criteriaBuilder.tuple(selections.toArray(new Selection<?>[0])))
                 } else {
                     criteriaQuery.select((Selection) selections.get(0))

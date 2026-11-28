@@ -41,9 +41,9 @@ class HibernateOneToOneProperty extends OneToOneWithMapping<PropertyConfig> impl
     @Override
     void validateAssociation() {
         HibernateToOneProperty.super.validateAssociation()
-        if (isHasOne() && !isBidirectional()) {
-            throw new MappingException('hasOne property [' + getName() +
-                    '] is not bidirectional. Specify the other side of the relationship!')
+        if (hasOne && !bidirectional) {
+            throw new MappingException("hasOne property [${name}] is not bidirectional. " +
+                    'Specify the other side of the relationship!')
         }
     }
 
@@ -54,13 +54,13 @@ class HibernateOneToOneProperty extends OneToOneWithMapping<PropertyConfig> impl
 
     @Override
     HibernateOneToOneProperty getHibernateInverseSide() {
-        return (HibernateOneToOneProperty) getInverseSide()
+        return (HibernateOneToOneProperty) inverseSide
     }
 
     /** True when the FK is on this side (hasOne on the other side). Maps to Hibernate constrained. */
     boolean isHibernateConstrained() {
-        HibernateOneToOneProperty otherSide = getHibernateInverseSide()
-        return otherSide != null && otherSide.isHasOne()
+        HibernateOneToOneProperty otherSide = hibernateInverseSide
+        return otherSide != null && otherSide.hasOne
     }
 
     /**
@@ -68,10 +68,10 @@ class HibernateOneToOneProperty extends OneToOneWithMapping<PropertyConfig> impl
      * side's owner; otherwise the directly associated entity.
      */
     String getHibernateReferencedEntityName() {
-        HibernateOneToOneProperty otherSide = getHibernateInverseSide()
+        HibernateOneToOneProperty otherSide = hibernateInverseSide
         return otherSide != null ?
-                otherSide.getOwner().getName() :
-                getAssociatedEntity().getName()
+                otherSide.owner.name :
+                associatedEntity.name
     }
 
     /**
@@ -79,19 +79,19 @@ class HibernateOneToOneProperty extends OneToOneWithMapping<PropertyConfig> impl
      * meaningful when {@link #isHibernateConstrained()} is false and the other side exists.
      */
     String getHibernateReferencedPropertyName() {
-        HibernateOneToOneProperty otherSide = getHibernateInverseSide()
-        return otherSide != null ? otherSide.getName() : null
+        HibernateOneToOneProperty otherSide = hibernateInverseSide
+        return otherSide?.name
     }
 
     /** FK direction: FROM_PARENT when constrained (hasOne on other side), TO_PARENT otherwise. */
     ForeignKeyDirection getHibernateForeignKeyDirection() {
-        return isHibernateConstrained() ? ForeignKeyDirection.FROM_PARENT : ForeignKeyDirection.TO_PARENT
+        return hibernateConstrained ? ForeignKeyDirection.FROM_PARENT : ForeignKeyDirection.TO_PARENT
     }
 
     /** Resolved fetch mode: uses the configured value or falls back to {@link FetchMode#DEFAULT}. */
     FetchMode getHibernateFetchMode() {
-        PropertyConfig config = getHibernateMappedForm()
-        return (config != null && config.getFetchMode() != null) ? config.getFetchMode() : FetchMode.DEFAULT
+        PropertyConfig config = hibernateMappedForm
+        return config?.fetchMode ?: FetchMode.DEFAULT
     }
 
     /**
@@ -99,28 +99,29 @@ class HibernateOneToOneProperty extends OneToOneWithMapping<PropertyConfig> impl
      * This is the case when the FK is on this side (constrained) or no inverse side exists.
      */
     boolean needsSimpleValueBinding() {
-        return isHibernateConstrained() || getHibernateReferencedPropertyName() == null
+        return hibernateConstrained || hibernateReferencedPropertyName == null
     }
 
     @Override
     boolean isValidHibernateOneToOne() {
         validateAssociation()
         return canBindOneToOneWithSingleColumnAndForeignKey() ||
-                isHasOne() && isBidirectional() && getInverseSide() != null
+                hasOne && bidirectional && inverseSide != null
     }
 
     @Override
     boolean isValidHibernateManyToOne() {
         validateAssociation()
-        return !isValidHibernateOneToOne()
+        return !validHibernateOneToOne
     }
 
     @Override
     boolean isAssociationColumnNullable() {
-        if (isBidirectional() && !isOwningSide()) {
-            HibernateOneToOneProperty inverseSide = getHibernateInverseSide()
-            return inverseSide == null || !inverseSide.isHasOne()
+        if (bidirectional && !owningSide) {
+            HibernateOneToOneProperty inverseSide = hibernateInverseSide
+            return inverseSide == null || !inverseSide.hasOne
         }
         return true
     }
+
 }

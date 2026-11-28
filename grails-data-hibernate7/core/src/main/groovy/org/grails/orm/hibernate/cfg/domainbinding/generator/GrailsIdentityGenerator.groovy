@@ -27,12 +27,12 @@ import org.grails.orm.hibernate.cfg.HibernateSimpleIdentity
 @CompileStatic
 class GrailsIdentityGenerator extends IdentityGenerator {
 
-    @Serial
     private static final long serialVersionUID = 1L
 
     GrailsIdentityGenerator(GeneratorCreationContext context, HibernateSimpleIdentity mappedId) {
         Properties generatorProps = mappedId?.properties ?: new Properties()
         super.configure(context, generatorProps)
-        context.getProperty().getValue().getColumns().get(0).setIdentity(true)
+        context.property.value.columns[0].identity = true
     }
+
 }
