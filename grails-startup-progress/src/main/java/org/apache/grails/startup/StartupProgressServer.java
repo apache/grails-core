@@ -38,6 +38,9 @@ import com.sun.net.httpserver.HttpServer;
  */
 final class StartupProgressServer {
 
+    /** How long a stop waits at most for the exchanges in progress to end. */
+    private static final int STOP_SECONDS = 1;
+
     private final InetSocketAddress address;
 
     private final StartupProgressResponder responder;
@@ -118,15 +121,23 @@ final class StartupProgressServer {
     }
 
     /**
-     * Closes the listening socket and returns once it is released, so the web server can bind the port
-     * straight after.
+     * Closes the listening socket and every connection the server took, and returns once the port is
+     * released, so the web server can bind it straight after.
+     *
+     * <p>The server is stopped as one that lets the exchanges in progress end, which they do at once, since no
+     * answer waits on anything. Stopped that way, the JDK's HTTP server closes the connections it has taken
+     * once its dispatcher has stopped taking them. Stopped at once, it can take a connection while it closes
+     * the others and leave that one open with no thread to answer it, and the client that made it, such as
+     * the progress page polling or {@code grails run-app} asking whether the application has started, waits
+     * for an answer that never comes. A client that is slow to send its request holds the stop for
+     * {@value #STOP_SECONDS} second at most.</p>
      */
     void stop() {
         if (!running) {
             return;
         }
         running = false;
-        server.stop(0);
+        server.stop(STOP_SECONDS);
         executor.shutdownNow();
     }
 

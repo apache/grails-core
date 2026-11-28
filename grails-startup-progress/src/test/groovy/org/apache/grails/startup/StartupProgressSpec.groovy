@@ -25,8 +25,10 @@ import java.nio.file.Files
 import java.nio.file.Path
 import java.time.Duration
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 
 import groovy.json.JsonSlurper
 
@@ -77,6 +79,24 @@ class StartupProgressSpec extends Specification {
 
     private static final String HTML = 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8'
 
+    /**
+     * How long any wait of this spec waits at most before it fails. Every wait is for an event, a latch opened,
+     * a start ended, an answer that names a phase the spec holds the start at, so none expects its event within
+     * any time: the bound only ends a wait for something that is not going to happen. It is five minutes, times
+     * the factor {@code GRAILS_SPEC_WAIT_FACTOR} or the system property {@code grails.spec.waitFactor} names, as
+     * for the specs of the command line.
+     */
+    private static final Duration BOUND = waitBound()
+
+    /**
+     * How many times an application hands its port over while clients ask: a request falls on the moment the server
+     * of startup progress stops in only some hand-offs, so it takes many for one to.
+     */
+    private static final int ASKED_HAND_OFFS = 60
+
+    /** How many clients ask while an application hands its port over. */
+    private static final int ASKING_CLIENTS = 24
+
     /** Stands in for a browser: a program that records the address it is asked to open. */
     private static final String RECORDING_BROWSER = '''
         import java.nio.file.Files;
@@ -101,7 +121,7 @@ class StartupProgressSpec extends Specification {
     @TempDir
     File openedDir
 
-    PollingConditions conditions = new PollingConditions(timeout: 30, delay: 0.05)
+    PollingConditions conditions = new PollingConditions(timeout: BOUND.toSeconds(), delay: 0.05)
 
     int port
 
@@ -137,7 +157,7 @@ class StartupProgressSpec extends Specification {
 
     void cleanup() {
         Gates.openAll()
-        runner?.join(30_000)
+        runner?.join(BOUND.toMillis())
         context?.close()
         System.setErr(standardError)
     }
@@ -202,7 +222,7 @@ class StartupProgressSpec extends Specification {
 
         when: 'the bean is created'
         Gates.beanCreation.countDown()
-        runner.join(30_000)
+        awaitRun()
 
         then: 'the application serves the port'
         runFailure == null
@@ -285,7 +305,7 @@ class StartupProgressSpec extends Specification {
 
         when: 'the startup hook finishes'
         Gates.startupHook.countDown()
-        runner.join(30_000)
+        awaitRun()
 
         then: 'the poll is told the application is ready, and a browser loading a page reaches the application'
         runFailure == null
@@ -335,7 +355,7 @@ class StartupProgressSpec extends Specification {
         status()?.phase == 'FAILED'
 
         when: 'the start finishes failing'
-        runner.join(30_000)
+        awaitRun()
 
         then: 'it failed as it would have without the page, and nothing holds the port'
         rootCause(runFailure) instanceof IllegalStateException
@@ -398,14 +418,14 @@ class StartupProgressSpec extends Specification {
 
         when: 'the application starts and is creating its beans'
         start(properties)
-        assert Gates.beanStarted.await(30, TimeUnit.SECONDS)
+        awaitLatch(Gates.beanStarted, 'the slow bean to be created')
 
         then: 'no progress page answers on the port'
         request('/hello', HTML)?.phase == null
 
         when: 'the beans are created'
         Gates.beanCreation.countDown()
-        runner.join(30_000)
+        awaitRun()
 
         then: 'the application starts as usual'
         runFailure == null
@@ -425,7 +445,7 @@ class StartupProgressSpec extends Specification {
 
         when: 'the application starts'
         start('grails.startup.progress.enabled': true)
-        runner.join(30_000)
+        awaitRun()
 
         then: 'the web server reports the port in use, as it would without the page'
         causes(runFailure).any { it instanceof PortInUseException }
@@ -442,14 +462,14 @@ class StartupProgressSpec extends Specification {
 
         when: 'the application starts with the page and the report, and is creating its beans'
         start('grails.startup.progress.enabled': true, 'grails.startup.progress.endpoint.enabled': true)
-        assert Gates.beanStarted.await(30, TimeUnit.SECONDS)
+        awaitLatch(Gates.beanStarted, 'the slow bean to be created')
 
         then: 'nothing answers on the port'
         request('/hello', HTML) == null
 
         when: 'the beans are created'
         Gates.beanCreation.countDown()
-        runner.join(30_000)
+        awaitRun()
 
         then: 'the application starts as usual, and the report is still served'
         runFailure == null
@@ -472,7 +492,7 @@ class StartupProgressSpec extends Specification {
 
         when: 'the application starts with the page, and the run is abandoned'
         start(['grails.startup.progress.enabled': true], abandoning)
-        runner.join(30_000)
+        awaitRun()
 
         then: 'the run was abandoned without the run listeners hearing that it failed, so the page still holds the port'
         runFailure instanceof SpringApplication.AbandonedRunException
@@ -504,14 +524,14 @@ class StartupProgressSpec extends Specification {
                 runFailure = failure
             }
         }
-        assert Gates.beanStarted.await(30, TimeUnit.SECONDS)
+        awaitLatch(Gates.beanStarted, 'the slow bean to be created')
 
         then: 'no progress page answers on the port the application is configured with'
         requestOnPort(configuredPort, '/hello', HTML)?.phase == null
 
         when: 'the beans are created'
         Gates.beanCreation.countDown()
-        runner.join(30_000)
+        awaitRun()
 
         then: 'the container serves the application on its own port'
         runFailure == null
@@ -539,10 +559,10 @@ class StartupProgressSpec extends Specification {
         }
         status()?.phase == 'CREATING_BEANS'
 
-        when: 'the application finishes starting'
+        when: 'the application finishes starting, and every browser it opened has closed'
         Gates.beanCreation.countDown()
-        runner.join(30_000)
-        Thread.sleep(3000)
+        awaitRun()
+        awaitBrowsersClosed()
 
         then: 'no second browser is opened on the application'
         runFailure == null
@@ -554,17 +574,17 @@ class StartupProgressSpec extends Specification {
         Gates.beanCreation = new CountDownLatch(1)
         File opened = new File(openedDir, 'opened.txt')
 
-        when: 'the application starts without the page but asked to open a browser'
+        when: 'the application starts without the page but asked to open a browser, and every browser opened so far has closed'
         start(['grails.startup.progress.enabled': false, 'grails.startup.progress.openBrowser': true] + browser(opened))
-        assert Gates.beanStarted.await(30, TimeUnit.SECONDS)
-        Thread.sleep(3000)
+        awaitLatch(Gates.beanStarted, 'the slow bean to be created')
+        awaitBrowsersClosed()
 
         then: 'no browser is opened while the application starts'
         !opened.exists()
 
         when: 'the application finishes starting'
         Gates.beanCreation.countDown()
-        runner.join(30_000)
+        awaitRun()
 
         then: 'a browser is opened on the application'
         runFailure == null
@@ -579,7 +599,7 @@ class StartupProgressSpec extends Specification {
         File opened = new File(openedDir, 'opened.txt')
         startSignedIn('grails.startup.progress.enabled': true)
         Gates.beanCreation.countDown()
-        runner.join(30_000)
+        awaitRun()
 
         when: 'it is stopped and started again on the same address, as Spring Boot DevTools restarts it'
         context.close()
@@ -593,10 +613,10 @@ class StartupProgressSpec extends Specification {
             assert status()?.json()?.activity == 'slowStartBean'
         }
 
-        when: 'the restarted application finishes starting'
+        when: 'the restarted application finishes starting, and every browser it opened has closed'
         Gates.beanCreation.countDown()
-        runner.join(30_000)
-        Thread.sleep(3000)
+        awaitRun()
+        awaitBrowsersClosed()
 
         then: 'no second browser was opened'
         runFailure == null
@@ -674,10 +694,10 @@ class StartupProgressSpec extends Specification {
         given:
         File opened = new File(openedDir, 'opened.txt')
 
-        when: 'the application starts with a browser command but not asked to open it'
+        when: 'the application starts with a browser command but not asked to open it, and every browser opened so far has closed'
         start(['grails.startup.progress.enabled': true] + browser(opened))
-        runner.join(30_000)
-        Thread.sleep(3000)
+        awaitRun()
+        awaitBrowsersClosed()
 
         then:
         runFailure == null
@@ -702,10 +722,12 @@ class StartupProgressSpec extends Specification {
         pageLoad('/__grails/startup').status == 503
         pageLoad('/__grails/startup').body.contains('id="verb"')
 
-        when: 'the bean is created, a little while later, and the application finishes starting'
+        when: 'the bean, once it is being created, is held a while, and the application finishes starting'
+        awaitLatch(Gates.beanStarted, 'the slow bean to be created')
+        // how long the bean takes is what the report is to show, so this is the time it is held, not a wait
         Thread.sleep(300)
         Gates.beanCreation.countDown()
-        runner.join(30_000)
+        awaitRun()
         context.getBean('lateBean')
         Response page = request('/__grails/startup', HTML)
         Response data = request('/__grails/startup', 'application/json')
@@ -766,7 +788,7 @@ class StartupProgressSpec extends Specification {
         when: 'the application starts with the report at a path of its own and no progress page'
         start('grails.startup.progress.enabled': false, 'grails.startup.progress.endpoint.enabled': true,
                 'grails.startup.progress.endpoint.path': 'startup-report/')
-        runner.join(30_000)
+        awaitRun()
 
         then: 'the report is served there'
         runFailure == null
@@ -800,7 +822,7 @@ class StartupProgressSpec extends Specification {
 
         when: 'the application finishes starting'
         Gates.startupHook.countDown()
-        runner.join(30_000)
+        awaitRun()
 
         then: 'a poll there is told the application is ready'
         runFailure == null
@@ -814,7 +836,7 @@ class StartupProgressSpec extends Specification {
         when: 'the report is given the path the progress page polls'
         start('grails.startup.progress.enabled': true, 'grails.startup.progress.endpoint.enabled': true,
                 'grails.startup.progress.endpoint.path': STATUS_PATH)
-        runner.join(30_000)
+        awaitRun()
 
         then: 'the path is left to tell a polling page the application is ready'
         runFailure == null
@@ -861,7 +883,7 @@ class StartupProgressSpec extends Specification {
 
         when: 'the item finishes and the application starts'
         Gates.taskItem.countDown()
-        runner.join(30_000)
+        awaitRun()
         Map report = request('/__grails/startup', 'application/json').json()
 
         then: 'the report has the task, finished, with every item done and how long it took'
@@ -885,7 +907,7 @@ class StartupProgressSpec extends Specification {
 
         when: 'the application starts with the progress page but nothing said about the report'
         start('grails.startup.progress.enabled': true)
-        runner.join(30_000)
+        awaitRun()
 
         then: 'the report path belongs to the application'
         runFailure == null
@@ -904,7 +926,7 @@ class StartupProgressSpec extends Specification {
         }
         long released = System.nanoTime()
         Gates.openAll()
-        runner.join(30_000)
+        awaitRun()
         long failingMillis = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - released)
 
         then: 'the start fails without holding back for a page that is not there'
@@ -918,7 +940,7 @@ class StartupProgressSpec extends Specification {
 
         when:
         start('grails.startup.progress.enabled': true, 'grails.startup.progress.endpoint.enabled': true)
-        runner.join(30_000)
+        awaitRun()
         Map report = request('/__grails/startup', 'application/json').json()
 
         then: 'the report took as long to start as Spring Boot says it did'
@@ -930,7 +952,7 @@ class StartupProgressSpec extends Specification {
         when: 'the application starts on a random port with the report'
         start('grails.startup.progress.enabled': false, 'grails.startup.progress.endpoint.enabled': true,
                 'grails.startup.progress.showDetails': true, 'server.port': 0)
-        runner.join(30_000)
+        awaitRun()
         port = ((WebServerApplicationContext) context).webServer.port
         URI link = URI.create((log.toString('UTF-8') =~ /Startup report is at (\S+)/)[0][1] as String)
         Response signedIn = request("${link.rawPath}?${link.rawQuery}", HTML)
@@ -945,7 +967,7 @@ class StartupProgressSpec extends Specification {
     void 'warns when its settings cannot be read, and the application starts without it'() {
         when:
         start('grails.startup.progress.enabled': 'definitely')
-        runner.join(30_000)
+        awaitRun()
 
         then:
         runFailure == null
@@ -989,7 +1011,7 @@ class StartupProgressSpec extends Specification {
 
         when: 'the hook finishes'
         Gates.startupHook.countDown()
-        runner.join(30_000)
+        awaitRun()
 
         then: 'and so it stays'
         runFailure == null
@@ -1018,11 +1040,31 @@ class StartupProgressSpec extends Specification {
         }
 
         when:
-        runner.join(30_000)
+        awaitRun()
 
         then: 'and the start fails as it would have without anyone asking'
         rootCause(runFailure) instanceof IllegalStateException
         portIsFree()
+    }
+
+    void 'answers or closes every request it took when it hands the port to the web server'() {
+        given: 'what the command line and this module agree on'
+        Properties protocol = runAppProtocol()
+        List<Thread> closing = []
+
+        when: 'applications start one after another, each on a port of its own, with clients asking all the while as grails run-app and a polling page do'
+        ASKED_HAND_OFFS.times {
+            port = freePort()
+            startAsked(protocol)
+            // closing an application takes a while, and the next one starts on another port meanwhile
+            ConfigurableApplicationContext started = context
+            context = null
+            closing << Thread.start('startup-progress-close') { started.close() }
+        }
+        closing.each { Thread close -> close.join(BOUND.toMillis()) }
+
+        then: 'each client was answered by the web server in the end, however its requests fell on the hand-off, and every application closed'
+        closing.every { !it.alive }
     }
 
     /** What grails run-app and this module agree on, which the specification of the command line reads too. */
@@ -1034,8 +1076,81 @@ class StartupProgressSpec extends Specification {
         protocol
     }
 
+    /**
+     * Starts the application with clients asking as grails run-app does, each one request after another, from
+     * while the server of startup progress has the port until the web server has it. The start is held until
+     * every client has been answered by the server of startup progress, and each client asks on until the web
+     * server has answered it too, so every client asks across the hand-off. A request the hand-off took and left
+     * without an answer holds its client in the read until the bound, and fails it.
+     */
+    private void startAsked(Properties protocol) {
+        Gates.reset(port)
+        Gates.beanCreation = new CountDownLatch(1)
+        start('grails.startup.progress.enabled': true)
+        // the server of startup progress takes the port before the beans are created
+        awaitLatch(Gates.beanStarted, 'the slow bean to be created')
+        CountDownLatch answeredStarting = new CountDownLatch(ASKING_CLIENTS)
+        CountDownLatch answeredStarted = new CountDownLatch(ASKING_CLIENTS)
+        AtomicBoolean asking = new AtomicBoolean(true)
+        List<Throwable> failures = new CopyOnWriteArrayList<>()
+        List<Thread> clients = (1..ASKING_CLIENTS).collect { int client ->
+            Thread.start("startup-progress-client-${client}") {
+                boolean starting = false
+                boolean started = false
+                try {
+                    // as grails run-app does, a client stops asking once the web server answers it
+                    while (asking.get() && !started) {
+                        Map<String, String> answer = runAppAsks(protocol, '/')
+                        if (answer?.phase) {
+                            if (!starting) {
+                                starting = true
+                                answeredStarting.countDown()
+                            }
+                            // as grails run-app asks the path the page polls while the answer names a phase
+                            runAppAsks(protocol, answer.statusPath)
+                        }
+                        else if (answer) {
+                            started = true
+                            answeredStarted.countDown()
+                        }
+                    }
+                }
+                catch (Throwable failure) {
+                    failures << failure
+                }
+                finally {
+                    // a client that failed is waited for no longer, so the failure is what the spec reports
+                    if (!starting) {
+                        answeredStarting.countDown()
+                    }
+                    if (!started) {
+                        answeredStarted.countDown()
+                    }
+                }
+            }
+        }
+        boolean answered = false
+        try {
+            if (answeredStarting.await(BOUND.toMillis(), TimeUnit.MILLISECONDS) && failures.empty) {
+                Gates.beanCreation.countDown()
+                awaitRun()
+                assert runFailure == null
+                answered = answeredStarted.await(BOUND.toMillis(), TimeUnit.MILLISECONDS)
+            }
+        }
+        finally {
+            asking.set(false)
+            Gates.openAll()
+            clients.each { Thread client -> client.join(BOUND.toMillis()) }
+        }
+        // a client that had no answer says why, which is what to report first
+        assert failures.empty
+        assert answered: "Not every client was answered by the server of startup progress and then by the web server within ${BOUND}"
+        assert clients.every { !it.alive }
+    }
+
     private Map<String, String> awaitRunAppAnswer(Properties protocol, String path, String phase) {
-        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(30)
+        long deadline = System.nanoTime() + BOUND.toNanos()
         while (System.nanoTime() < deadline) {
             Map<String, String> answer = runAppAsks(protocol, path)
             if (answer?.phase == phase) {
@@ -1043,21 +1158,35 @@ class StartupProgressSpec extends Specification {
             }
             Thread.sleep(50)
         }
-        throw new AssertionError("No answer with the phase ${phase} for ${path} within 30 seconds")
+        throw new AssertionError("No answer with the phase ${phase} for ${path} within ${BOUND}")
     }
 
     /**
      * Asks as grails run-app does, with the bytes it sends, and reads what it reads: the status line and the
-     * headers. The answer is {@code null} when nothing takes the connection.
+     * headers, and nothing after them. The answer is {@code null} when nothing takes the connection, or what takes
+     * it closes it without an answer, as a server that is stopping does. A connection taken and left open without
+     * an answer fails.
      */
     private Map<String, String> runAppAsks(Properties protocol, String path) {
         try (Socket socket = new Socket()) {
-            socket.connect(new InetSocketAddress(InetAddress.getByAddress([127, 0, 0, 1] as byte[]), port), 30_000)
-            socket.soTimeout = 30_000
+            // let go of the connection at once when done, rather than hold a port of this computer while the close is
+            // waited out, since a feature asks many times a second
+            socket.setSoLinger(true, 0)
+            try {
+                socket.connect(new InetSocketAddress(InetAddress.getByAddress([127, 0, 0, 1] as byte[]), port), (int) BOUND.toMillis())
+            }
+            catch (SocketTimeoutException timedOut) {
+                throw new AssertionError("Asked ${path} as grails run-app does, and nothing took or refused the connection within ${BOUND}", timedOut)
+            }
+            socket.soTimeout = (int) BOUND.toMillis()
             String requestLine = protocol.getProperty('request.line').replace('{path}', path)
             socket.outputStream.write("${requestLine}\r\nHost: localhost:${port}\r\n\r\n".getBytes('ISO-8859-1'))
             socket.outputStream.flush()
-            List<String> lines = socket.inputStream.newReader('ISO-8859-1').readLines().takeWhile { String line -> line }
+            BufferedReader reader = socket.inputStream.newReader('ISO-8859-1')
+            List<String> lines = []
+            for (String line = reader.readLine(); line; line = reader.readLine()) {
+                lines << line
+            }
             if (!lines) {
                 return null
             }
@@ -1067,6 +1196,9 @@ class StartupProgressSpec extends Specification {
             return [status    : lines[0].split(' ')[1],
                     phase     : headers[protocol.getProperty('header.phase').toLowerCase(Locale.ROOT)],
                     statusPath: headers[protocol.getProperty('header.statusPath').toLowerCase(Locale.ROOT)]]
+        }
+        catch (SocketTimeoutException timedOut) {
+            throw new AssertionError("Asked ${path} as grails run-app does, on a connection that was taken, and had no answer within ${BOUND}", timedOut)
         }
         catch (IOException ignored) {
             return null
@@ -1100,14 +1232,42 @@ class StartupProgressSpec extends Specification {
     }
 
     private static String awaitOpened(File opened) {
-        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(30)
+        long deadline = System.nanoTime() + BOUND.toNanos()
         while (System.nanoTime() < deadline) {
             if (opened.exists() && opened.readLines()) {
                 return opened.readLines().first()
             }
             Thread.sleep(50)
         }
-        throw new AssertionError("No browser opened within 30 seconds")
+        throw new AssertionError("No browser opened within ${BOUND}")
+    }
+
+    /**
+     * Waits for every browser this JVM has opened to have closed, so that what the recording browsers wrote is
+     * all they will write. The application opens a browser with a process it has started by the time the step of
+     * the start that opens it returns, so once that step has run, every browser it opened is one of these.
+     */
+    private static void awaitBrowsersClosed() {
+        ProcessHandle.current().children().toList().each { ProcessHandle browser ->
+            browser.onExit().get(BOUND.toMillis(), TimeUnit.MILLISECONDS)
+        }
+    }
+
+    /** Waits for the start to end, as it does whether it fails or not. */
+    private void awaitRun() {
+        runner.join(BOUND.toMillis())
+        assert !runner.alive: "Waited ${BOUND} for the start to end"
+    }
+
+    private static void awaitLatch(CountDownLatch latch, String what) {
+        assert latch.await(BOUND.toMillis(), TimeUnit.MILLISECONDS): "Waited ${BOUND} for ${what}"
+    }
+
+    private static Duration waitBound() {
+        String named = System.getProperty('grails.spec.waitFactor') ?: System.getenv('GRAILS_SPEC_WAIT_FACTOR')
+        double factor = named?.trim() ? Double.parseDouble(named.trim()) : 1d
+        assert factor >= 1: "grails.spec.waitFactor or GRAILS_SPEC_WAIT_FACTOR raises the bound and does not lower it, and is ${named}"
+        Duration.ofMillis(Math.round(Duration.ofMinutes(5).toMillis() * factor))
     }
 
     /** The settings that make the recording browser the one that is opened, writing to the given file. */
@@ -1146,7 +1306,7 @@ class StartupProgressSpec extends Specification {
     }
 
     private Response awaitStatus(String phase) {
-        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(30)
+        long deadline = System.nanoTime() + BOUND.toNanos()
         while (System.nanoTime() < deadline) {
             Response response = status()
             if (response?.phase == phase) {
@@ -1154,7 +1314,7 @@ class StartupProgressSpec extends Specification {
             }
             Thread.sleep(50)
         }
-        throw new AssertionError("No ${phase} status within 30 seconds")
+        throw new AssertionError("No ${phase} status within ${BOUND}")
     }
 
     private Response status(String contextPath = '') {
@@ -1174,7 +1334,7 @@ class StartupProgressSpec extends Specification {
      */
     private Response pageLoad(String path) {
         HttpRequest.Builder builder = HttpRequest.newBuilder(URI.create("http://localhost:${port}${path}"))
-                .timeout(Duration.ofSeconds(30))
+                .timeout(BOUND)
                 .header('Accept', HTML)
                 .header('Sec-Fetch-Mode', 'navigate')
                 .header('Sec-Fetch-Dest', 'document')
@@ -1182,7 +1342,7 @@ class StartupProgressSpec extends Specification {
             builder.header('Cookie', cookie)
         }
         HttpRequest request = builder.build()
-        try (HttpClient client = HttpClient.newBuilder().version(HttpClient.Version.HTTP_1_1).connectTimeout(Duration.ofSeconds(15)).build()) {
+        try (HttpClient client = HttpClient.newBuilder().version(HttpClient.Version.HTTP_1_1).connectTimeout(BOUND).build()) {
             HttpResponse<String> response = client.send(request, HttpResponse.BodyHandlers.ofString())
             return new Response(
                     status: response.statusCode(),
@@ -1203,8 +1363,8 @@ class StartupProgressSpec extends Specification {
             connection.setRequestProperty('Cookie', cookie)
         }
         headers.each { String name, String value -> connection.setRequestProperty(name, value) }
-        connection.connectTimeout = 15_000
-        connection.readTimeout = 30_000
+        connection.connectTimeout = (int) BOUND.toMillis()
+        connection.readTimeout = (int) BOUND.toMillis()
         connection.setRequestProperty('Accept', accept)
         try {
             if (method == 'POST') {
@@ -1222,6 +1382,9 @@ class StartupProgressSpec extends Specification {
                     location: connection.getHeaderField('Location'),
                     setCookie: connection.getHeaderField('Set-Cookie'),
                     body: body?.getText('UTF-8') ?: '')
+        }
+        catch (SocketTimeoutException timedOut) {
+            throw new AssertionError("Requested ${path} and had no answer within ${BOUND}", timedOut)
         }
         catch (IOException ignored) {
             // refused, or closed by a server that is stopping: the progress page treats both as a missed poll
@@ -1339,8 +1502,12 @@ class StartupProgressSpec extends Specification {
             taskItem.countDown()
         }
 
+        /**
+         * Holds the start until the spec opens the gate, which every feature does by its end at the latest; the
+         * bound only lets a start go on that a spec left held.
+         */
         static void await(CountDownLatch latch) {
-            latch.await(30, TimeUnit.SECONDS)
+            latch.await(StartupProgressSpec.BOUND.toMillis(), TimeUnit.MILLISECONDS)
         }
     }
 
