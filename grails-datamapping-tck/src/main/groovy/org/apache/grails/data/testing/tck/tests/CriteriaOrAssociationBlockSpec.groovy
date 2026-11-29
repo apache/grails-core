@@ -43,6 +43,10 @@ class CriteriaOrAssociationBlockSpec extends GrailsDataTckSpec {
     @Override
     void setupSpec() {
         manager.registerDomainClasses(TestEntity, ChildEntity, Person, Pet)
+        // GORM for Hibernate 7 makes a block in an or a left join with this setting; the in-memory datastore does so already
+        if (manager.hasProperty('grailsConfig')) {
+            manager.grailsConfig['grails.gorm.leftJoinAssociationInOr'] = true
+        }
     }
 
     private void createEntities() {

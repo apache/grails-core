@@ -46,11 +46,13 @@ public class HibernateMappingContext extends AbstractMappingContext {
     private final HibernateMappingFactory mappingFactory;
     private final MappingConfigurationStrategy syntaxStrategy;
     private final MappingCacheHolder mappingCacheHolder = new MappingCacheHolder();
+    private final boolean leftJoinAssociationInOr;
 
     public HibernateMappingContext(
             HibernateConnectionSourceSettings settings, Object contextObject, Class<?>... persistentClasses) {
         this.mappingFactory = new HibernateMappingFactory();
         initialize(settings);
+        this.leftJoinAssociationInOr = settings.isLeftJoinAssociationInOr();
         this.mappingFactory.setDefaultMapping(settings.getDefault().getMapping());
         this.mappingFactory.setDefaultConstraints(settings.getDefault().getConstraints());
         this.mappingFactory.setDefaultNullable(settings.getDefault().isNullable());
@@ -66,6 +68,15 @@ public class HibernateMappingContext extends AbstractMappingContext {
 
     public HibernateMappingContext() {
         this(new HibernateConnectionSourceSettings());
+    }
+
+    /**
+     * @return Whether an association block that is a branch of an or joins the association with a left join,
+     * as the <code>grails.gorm.leftJoinAssociationInOr</code> setting requests
+     * @since 8.0.1
+     */
+    public boolean isLeftJoinAssociationInOr() {
+        return leftJoinAssociationInOr;
     }
 
     public MappingCacheHolder getMappingCacheHolder() {
