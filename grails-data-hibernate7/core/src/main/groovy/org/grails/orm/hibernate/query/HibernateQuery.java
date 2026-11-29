@@ -23,6 +23,7 @@ import java.util.Collections;
 import java.util.Deque;
 import java.util.HashMap;
 import java.util.IdentityHashMap;
+import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.LinkedList;
 import java.util.List;
@@ -311,7 +312,10 @@ public class HibernateQuery extends Query {
 
     @Override
     public Query allEq(Map<String, Object> values) {
-        values.forEach((key, value) -> detachedCriteria.eq(calculatePropertyName(key), value));
+        // the detached criteria add the entries as one conjunction, which an enclosing or or not takes as a whole
+        Map<String, Object> qualified = new LinkedHashMap<>();
+        values.forEach((key, value) -> qualified.put(calculatePropertyName(key), value));
+        detachedCriteria.allEq(qualified);
         return this;
     }
 

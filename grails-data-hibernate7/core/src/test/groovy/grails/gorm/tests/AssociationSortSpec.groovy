@@ -637,7 +637,11 @@ class AssociationSortSpec extends GrailsDataTckSpec<GrailsDataHibernate7TckManag
 
         then:
         page.totalCount == 4
-        sqlCapture.statements.findAll { it.toLowerCase().startsWith('select count') }.every { !(it =~ /(?i)\bjoin\b/) }
+
+        and: 'the count of the total joins nothing'
+        final counts = sqlCapture.statements.findAll { it.toLowerCase().startsWith('select count') }
+        !counts.empty
+        counts.every { !(it =~ /(?i)\bjoin\b/) }
     }
 
     void 'a page of a where query that fetches the collection it is sorted by counts the owners that it returns'() {
@@ -1019,6 +1023,19 @@ class AssociationSortSpec extends GrailsDataTckSpec<GrailsDataHibernate7TckManag
 
         then:
         results*.name.sort() == ['Bruno', 'Bukayo', 'Cole', 'Unattached Player']
+    }
+
+    void 'a sort through a second alias of an association does not take the join type requested through the first alias'() {
+        when: 'the first alias of the team asks for a left join of its club, which the second alias joins separately'
+        final results = Player.withCriteria {
+            createAlias('team', 't1')
+            createAlias('team.club', 'c1', 1)
+            createAlias('team', 't2')
+            order('t2.club.name')
+        }
+
+        then: 'the club of the second alias is joined for the sort, with an inner join unless the setting asks for a left join'
+        results*.name == (leftJoinSort ? ['Unattached Player'] : []) + ['Bukayo', 'Cole', 'Bruno']
     }
 
     @Requires({ instance.leftJoinSort })
