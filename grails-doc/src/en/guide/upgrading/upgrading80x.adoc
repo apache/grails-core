@@ -5050,6 +5050,12 @@ an entity, which threw on 8.0.0, now runs. The old result
 contradicted the query, so there is nothing to keep it for; an application that relied on the extra rows adds them back
 with an explicit `or` in the enclosing query.
 
+A detached criteria that declares an alias for the queried class, such as `new DetachedCriteria(Book, 'b')`, also
+resolves a property named through the alias outside a subquery, as in `eq('b.title', 'Example')`, a sort by `b.title`
+or a projection of `b.title`, also for the `totalCount` of a paged list. These failed on 8.0.0. When the alias is also
+the name of an association, a path through that association stays the path of the association. `updateAll` and
+`deleteAll` do not accept the alias.
+
 ==== More GSP tags HTML-encode the attribute values they write
 
 These tags now HTML-encode the values they write into attributes, as `<g:link>` and `<g:textField>` already did and as these tags already encoded their other attributes:
