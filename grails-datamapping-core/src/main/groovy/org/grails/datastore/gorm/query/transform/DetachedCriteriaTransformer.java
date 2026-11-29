@@ -239,7 +239,6 @@ public class DetachedCriteriaTransformer extends ClassCodeVisitorSupport {
             }
         } finally {
             closureTransformed = transformedBefore;
-            detachedCriteriaVariables.clear();
         }
     }
 
@@ -277,7 +276,6 @@ public class DetachedCriteriaTransformer extends ClassCodeVisitorSupport {
             }
         } finally {
             closureTransformed = transformedBefore;
-            detachedCriteriaVariables.clear();
         }
     }
 
@@ -567,9 +565,12 @@ public class DetachedCriteriaTransformer extends ClassCodeVisitorSupport {
                 } else if (var.isThisExpression() &&
                            ownerClassNode != null &&
                            isCandidateWhereMethod(method.getText(), arguments)) {
-                    if (AstUtils.isDomainClass(ownerClassNode)) {
-                        this.currentClassNode = ownerClassNode;
-                        visitMethodCall(ownerClassNode, arguments);
+                    // an unqualified call inside a where query is a query on the class that query names, such as a subquery,
+                    // while this. is the class that holds the call
+                    ClassNode queried = call.isImplicitThis() ? this.currentClassNode : ownerClassNode;
+                    if (AstUtils.isDomainClass(queried)) {
+                        this.currentClassNode = queried;
+                        visitMethodCall(queried, arguments);
                         call.setMethod(WHERE_LAZY);
                     }
                 }
