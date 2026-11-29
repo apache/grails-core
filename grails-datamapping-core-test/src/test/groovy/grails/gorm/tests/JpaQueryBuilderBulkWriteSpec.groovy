@@ -18,6 +18,8 @@
  */
 package grails.gorm.tests
 
+import jakarta.persistence.criteria.JoinType
+
 import grails.gorm.DetachedCriteria
 import org.apache.grails.data.simple.core.GrailsDataCoreTckManager
 import org.apache.grails.data.testing.tck.base.GrailsDataTckSpec
@@ -202,6 +204,111 @@ class JpaQueryBuilderBulkWriteSpec extends GrailsDataTckSpec<GrailsDataCoreTckMa
         then:
         def e = thrown(InvalidDataAccessResourceUsageException)
         e.message.contains('non-existent property: .lastName')
+    }
+
+    void "a to-one association in an or is also required by the statement"() {
+        given:
+        DetachedCriteria criteria = new DetachedCriteria(Pet).build {
+            or {
+                owner { eq 'lastName', 'Simpson' }
+                eq 'name', 'Ted'
+            }
+        }
+
+        when:
+        def info = builder(Pet, criteria).buildDelete()
+
+        then:
+        info.query == "DELETE FROM ${PET} pet WHERE ((pet.owner.id IN (SELECT person0.id FROM ${PERSON} person0 WHERE person0.lastName=:p1) OR pet.name=:p2)) AND pet.owner.id IN (SELECT person0_1.id FROM ${PERSON} person0_1)"
+        info.parameters == ['Simpson', 'Ted']
+    }
+
+    void "a negated to-one association is written as NOT IN the rows that do not match"() {
+        given:
+        DetachedCriteria criteria = new DetachedCriteria(Pet).build {
+            not { eq 'owner.lastName', 'Simpson' }
+        }
+
+        when:
+        def info = builder(Pet, criteria).buildDelete()
+
+        then:
+        info.query == "DELETE FROM ${PET} pet WHERE ( NOT(pet.owner.id NOT IN (SELECT person0.id FROM ${PERSON} person0 WHERE  NOT(person0.lastName=:p1)))) AND pet.owner.id IN (SELECT person0_1.id FROM ${PERSON} person0_1)"
+        info.parameters == ['Simpson']
+    }
+
+    void "a negated property comparison negates the comparison inside the subquery"() {
+        given:
+        DetachedCriteria criteria = new DetachedCriteria(Pet).build {
+            not { eqProperty 'owner.age', 'age' }
+        }
+
+        when:
+        def info = builder(Pet, criteria).buildDelete()
+
+        then:
+        info.query.contains("pet.owner.id NOT IN (SELECT person0.id FROM ${PERSON} person0 WHERE  NOT(person0.age=pet.age))")
+    }
+
+    void "two subqueries at the same position get names of their own"() {
+        given:
+        DetachedCriteria named = new DetachedCriteria(Person).build { isNotNull 'firstName' }.property('firstName')
+        DetachedCriteria criteria = new DetachedCriteria(Person).build {
+            'in'('firstName', named)
+            'in'('lastName', named)
+        }
+
+        when:
+        def info = builder(Person, criteria).buildDelete()
+
+        then:
+        info.query.contains("SELECT person0.firstName FROM ${PERSON} person0 WHERE")
+        info.query.contains("SELECT person0_1.firstName FROM ${PERSON} person0_1 WHERE")
+    }
+
+    void "an association block without criteria is refused in an or"() {
+        given:
+        DetachedCriteria criteria = new DetachedCriteria(Pet).build {
+            or {
+                owner { }
+                eq 'name', 'Ted'
+            }
+        }
+
+        when:
+        builder(Pet, criteria).buildDelete()
+
+        then:
+        def e = thrown(InvalidDataAccessResourceUsageException)
+        e.message == 'An association block without criteria (owner) cannot be used in an or, or in a not, of a DELETE or UPDATE operation'
+    }
+
+    void "a requested left join leaves the association out of what the statement requires"() {
+        given:
+        DetachedCriteria criteria = new DetachedCriteria(Pet).join('owner', JoinType.LEFT).build {
+            or {
+                eq 'owner.lastName', 'Simpson'
+                eq 'name', 'Ted'
+            }
+        }
+
+        when:
+        def info = new JpaQueryBuilder(criteria).buildDelete()
+
+        then:
+        info.query == "DELETE FROM ${PET} pet WHERE ((pet.owner.id IN (SELECT person0.id FROM ${PERSON} person0 WHERE person0.lastName=:p1) OR pet.name=:p2))"
+    }
+
+    void "a null test through a requested left join is refused"() {
+        given:
+        DetachedCriteria criteria = new DetachedCriteria(Pet).join('owner', JoinType.LEFT).build { isNull 'owner.lastName' }
+
+        when:
+        new JpaQueryBuilder(criteria).buildDelete()
+
+        then:
+        def e = thrown(InvalidDataAccessResourceUsageException)
+        e.message == 'A IsNull criterion through an outer join cannot be used in a DELETE or UPDATE operation'
     }
 
     void "a renderer registered for a criterion type writes it into a bulk statement"() {

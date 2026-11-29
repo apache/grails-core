@@ -21,14 +21,19 @@ package org.grails.datastore.mapping.query.jpa;
 import java.math.BigDecimal;
 import java.math.BigInteger;
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.Iterator;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.TreeSet;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.regex.Pattern;
+
+import jakarta.persistence.criteria.JoinType;
 
 import org.springframework.core.convert.ConversionService;
 import org.springframework.core.convert.support.GenericConversionService;
@@ -39,6 +44,7 @@ import org.grails.datastore.mapping.model.AbstractPersistentEntity;
 import org.grails.datastore.mapping.model.PersistentEntity;
 import org.grails.datastore.mapping.model.PersistentProperty;
 import org.grails.datastore.mapping.model.types.Association;
+import org.grails.datastore.mapping.model.types.Embedded;
 import org.grails.datastore.mapping.model.types.ToOne;
 import org.grails.datastore.mapping.query.AssociationQuery;
 import org.grails.datastore.mapping.query.Query;
@@ -89,13 +95,15 @@ public class JpaQueryBuilder {
     private String logicalName;
     private ConversionService conversionService = new GenericConversionService();
     private boolean hibernateCompatible;
+    private Map<String, JoinType> joinTypes = Collections.emptyMap();
 
     public JpaQueryBuilder(QueryableCriteria criteria) {
-        this(criteria.getPersistentEntity(), materializedCriteria(criteria));
+        this(criteria.getPersistentEntity(), criteria.materializeLazyCriteria());
     }
 
-    private static List<Query.Criterion> materializedCriteria(QueryableCriteria criteria) {
-        return criteria.materializeLazyCriteria().getCriteria();
+    private JpaQueryBuilder(PersistentEntity entity, QueryableCriteria materialized) {
+        this(entity, new Query.Conjunction(materialized.getCriteria()));
+        this.joinTypes = materialized.getJoinTypes();
     }
 
     public JpaQueryBuilder(PersistentEntity entity, List<Query.Criterion> criteria) {
@@ -325,7 +333,7 @@ public class JpaQueryBuilder {
                 Query.Junction associationCriteria = aq.getCriteria();
                 List<Query.Criterion> associationCriteriaList = associationCriteria.getCriteria();
                 if (!allowJoins) {
-                    return handleToOneAsSubquery(q, whereClause, logicalName, position, parameters, conversionService, association, associationCriteria, associationCriteriaList, hibernateCompatible);
+                    throw joinsNotSupported();
                 }
 
                 return handleAssociationCriteria(q, whereClause, logicalName, position, parameters, conversionService, allowJoins, association, associationCriteria, associationCriteriaList, hibernateCompatible);
@@ -915,89 +923,240 @@ public class JpaQueryBuilder {
         return parameters.size();
     }
 
+    private static InvalidDataAccessResourceUsageException joinsNotSupported() {
+        return new InvalidDataAccessResourceUsageException("Joins cannot be used in a DELETE or UPDATE operation");
+    }
+
     /**
-     * A DELETE or UPDATE statement cannot join, so a to-one association is matched by its identifier:
-     * {@code pet.owner.id IN (SELECT owner1.id FROM Owner owner1 WHERE ...)}.
+     * Reads the criteria of one query of a DELETE or UPDATE statement, which cannot join. Every use of a to-one
+     * association, as a block, a dotted path or an alias, becomes a criterion that matches the association by its
+     * identifier, and is recorded in {@link BulkContext#joined}, because the read of the same criteria joins it.
      */
-    private static int handleToOneAsSubquery(StringBuilder q, StringBuilder whereClause, String logicalName, int position, List parameters, ConversionService conversionService, Association<?> association, Query.Junction associationCriteria, List<Query.Criterion> associationCriteriaList, boolean hibernateCompatible) {
-        if (!(association instanceof ToOne) || association.getAssociatedEntity() == null ||
-                association.getAssociatedEntity().getIdentity() == null) {
-            throw new InvalidDataAccessResourceUsageException("Joins cannot be used in a DELETE or UPDATE operation");
+    private static Query.Junction readJunction(PersistentEntity entity, Query.Junction junction, BulkContext context,
+                                               Map<String, Association<?>> outerAliases) {
+        List<Query.Criterion> criteria = junction.getCriteria();
+        Query.Junction result;
+        BulkContext inner;
+        if (junction instanceof Query.Negation) {
+            result = new Query.Negation();
+            inner = context.negation();
         }
-        PersistentEntity associated = association.getAssociatedEntity();
-        String identity = associated.getIdentity().getName();
-        String subqueryName = associated.getDecapitalizedName() + position;
-        whereClause.append(logicalName).append(DOT).append(association.getName()).append(DOT).append(identity)
-                .append(" IN (SELECT ").append(subqueryName).append(DOT).append(identity)
-                .append(FROM_CLAUSE).append(associated.getName()).append(' ').append(subqueryName);
-        if (!associationCriteriaList.isEmpty()) {
-            whereClause.append(" WHERE ");
-            position = buildWhereClauseForCriterion(associated, associationCriteria, q, whereClause, subqueryName,
-                    associationCriteriaList, position, parameters, conversionService, false, hibernateCompatible);
+        else if (junction instanceof Query.Disjunction) {
+            result = new Query.Disjunction();
+            inner = criteria.size() > 1 ? context.alternative() : context;
+        }
+        else {
+            result = new Query.Conjunction();
+            inner = context;
+        }
+        Map<String, Association<?>> aliases = aliasesOf(entity, criteria, outerAliases);
+        for (Query.Criterion criterion : criteria) {
+            result.add(readCriterion(entity, criterion, inner, aliases));
+        }
+        return result;
+    }
+
+    private static Query.Criterion readCriterion(PersistentEntity entity, Query.Criterion criterion, BulkContext context,
+                                                 Map<String, Association<?>> aliases) {
+        if (criterion instanceof Query.Junction junction) {
+            return readJunction(entity, junction, context, aliases);
+        }
+        if (criterion instanceof AssociationQuery query && isJoinable(query.getAssociation())) {
+            return readAssociation(query.getAssociation(), query.getCriteria(), Collections.emptyMap(), context);
+        }
+        if (criterion instanceof AssociationCriteria block && isJoinable(block.getAssociation())) {
+            if (block.getAssociationPath().indexOf('.') >= 0) {
+                throw new InvalidDataAccessResourceUsageException("An alias for a path through more than one association (" +
+                        block.getAssociationPath() + ") cannot be used in a DELETE or UPDATE operation");
+            }
+            Map<String, JoinType> blockJoinTypes = block instanceof QueryableCriteria<?> queryable ?
+                    queryable.getJoinTypes() : Collections.emptyMap();
+            return readAssociation(block.getAssociation(), new Query.Conjunction(block.getCriteria()), blockJoinTypes, context);
+        }
+        if (context.outer && matchesMissingValue(criterion)) {
+            throw new InvalidDataAccessResourceUsageException("A " + criterion.getClass().getSimpleName() +
+                    " criterion through an outer join cannot be used in a DELETE or UPDATE operation");
+        }
+        if (criterion instanceof Query.PropertyNameCriterion named) {
+            return readPath(entity, named, context, aliases);
+        }
+        return criterion;
+    }
+
+    /**
+     * Reads a dotted path through a to-one association as that association's own criterion, so {@code owner.name}
+     * becomes {@code name} on the owner. A property comparison whose left side is such a path keeps its right side
+     * where it was written.
+     */
+    private static Query.Criterion readPath(PersistentEntity entity, Query.PropertyNameCriterion criterion,
+                                            BulkContext context, Map<String, Association<?>> aliases) {
+        String path = criterion.getProperty();
+        int dot = path == null ? -1 : path.indexOf('.');
+        if (dot <= 0) {
+            return criterion;
+        }
+        String head = path.substring(0, dot);
+        Association<?> association = aliases.get(head);
+        if (association == null && entity.getPropertyByName(head) instanceof Association<?> property) {
+            association = property;
+        }
+        if (association == null || !isJoinable(association)) {
+            return criterion;
+        }
+        Query.PropertyNameCriterion onAssociation = criterion.withProperty(path.substring(dot + 1));
+        if (onAssociation instanceof Query.PropertyComparisonCriterion comparison) {
+            context.join(association, false);
+            return new ToOneComparison(association, head, comparison, context.negated);
+        }
+        return readAssociation(association, new Query.Conjunction(Collections.singletonList(onAssociation)),
+                Collections.emptyMap(), context);
+    }
+
+    private static ToOneCriterion readAssociation(Association<?> association, Query.Junction criteria,
+                                                  Map<String, JoinType> blockJoinTypes, BulkContext context) {
+        JoinedAssociation join = context.join(association, criteria.getCriteria().isEmpty());
+        BulkContext inner = context.into(join, association, blockJoinTypes);
+        Query.Junction read = readJunction(association.getAssociatedEntity(), criteria, inner, Collections.emptyMap());
+        return new ToOneCriterion(association, read, context.negated);
+    }
+
+    private static boolean isJoinable(Association<?> association) {
+        return association instanceof ToOne && !(association instanceof Embedded) &&
+                association.getAssociatedEntity() != null && association.getAssociatedEntity().getIdentity() != null;
+    }
+
+    /** A criterion that a row without a value can match, which a row left in by an outer join has none of. */
+    private static boolean matchesMissingValue(Query.Criterion criterion) {
+        return criterion instanceof Query.IsNull || criterion instanceof Query.IsNotNull ||
+                criterion instanceof Query.IsEmpty || criterion instanceof Query.IsNotEmpty ||
+                criterion instanceof FunctionCallingCriterion ||
+                (criterion instanceof Query.PropertyCriterion property && property.getValue() == null);
+    }
+
+    /** The to-one associations that createAlias named in a criteria list, added to those named around it. */
+    private static Map<String, Association<?>> aliasesOf(PersistentEntity entity, List<Query.Criterion> criterionList,
+                                                         Map<String, Association<?>> outerAliases) {
+        Map<String, Association<?>> aliases = new HashMap<>(outerAliases);
+        for (Query.Criterion criterion : criterionList) {
+            if (criterion instanceof AssociationCriteria block && criterion instanceof QueryableCriteria<?> queryable &&
+                    queryable.getAlias() != null && isJoinable(block.getAssociation())) {
+                aliases.put(queryable.getAlias(), block.getAssociation());
+            }
+        }
+        return aliases;
+    }
+
+    /**
+     * Writes a to-one association of a DELETE or UPDATE statement, which is matched by its identifier:
+     * {@code pet.owner.id IN (SELECT person0.id FROM Person person0 WHERE ...)}. Under a negation it is written as
+     * {@code NOT IN} the rows that do not match, so that a comparison with a null value stays unknown, and the row
+     * stays out, as it does in the read.
+     */
+    private static int appendToOne(ToOneCriterion criterion, StringBuilder q, StringBuilder whereClause, String logicalName,
+                                   int position, List parameters, ConversionService conversionService, boolean hibernateCompatible) {
+        List<Query.Criterion> criteria = criterion.criteria.getCriteria();
+        if (criteria.isEmpty()) {
+            // the association is only required, which the end of the where clause states
+            whereClause.append("1=1");
+            return position;
+        }
+        PersistentEntity associated = criterion.association.getAssociatedEntity();
+        String alias = subqueryAlias(associated, position, q, whereClause);
+        appendIdentifierSubquery(whereClause, logicalName, criterion.association, alias, criterion.negated);
+        whereClause.append(WHERE_CLAUSE);
+        if (criterion.negated) {
+            whereClause.append(NOT_CLAUSE).append(OPEN_BRACKET);
+        }
+        position = buildWhereClauseForCriterion(associated, criterion.criteria, q, whereClause, alias,
+                criteria, position, parameters, conversionService, false, hibernateCompatible);
+        if (criterion.negated) {
+            whereClause.append(CLOSE_BRACKET);
         }
         whereClause.append(CLOSE_BRACKET);
         return position;
     }
 
     /**
-     * Reads a dotted path through a to-one association of a DELETE or UPDATE criterion as that association's own
-     * criterion, so {@code owner.name} becomes {@code name} on the owner.
+     * Writes a property comparison whose left side is a property of a to-one association, as {@code owner.age}. The
+     * left side is read on the association and the right side where it was written: a property of the queried entity
+     * stays that of the queried entity, and a property of the same association ({@code owner.height}) is read on the
+     * association, so {@code pet.owner.id IN (SELECT person0.id FROM Person person0 WHERE person0.age=pet.age)}.
      */
-    private static Query.Criterion splitToOnePath(PersistentEntity entity, Query.Criterion criterion, Map<String, Association<?>> aliases) {
-        if (!(criterion instanceof Query.PropertyNameCriterion named)) {
-            return criterion;
-        }
-        String path = named.getProperty();
-        int dot = path == null ? -1 : path.indexOf('.');
-        if (dot <= 0) {
-            return criterion;
-        }
-        String headName = path.substring(0, dot);
-        Association<?> head = aliases.get(headName);
-        if (head == null) {
-            PersistentProperty property = entity.getPropertyByName(headName);
-            head = property instanceof ToOne ? (Association<?>) property : null;
-        }
-        if (head == null) {
-            return criterion;
-        }
-        return new ToOnePathCriterion(head, headName, named.withProperty(path.substring(dot + 1)));
-    }
-
-    /**
-     * A property comparison whose left side is a property of a to-one association, as {@code owner.age}, in a
-     * DELETE or UPDATE statement. The left side is read on the association and the right side where it was written:
-     * a property of the queried entity stays that of the queried entity, and a property of the same association
-     * ({@code owner.height}) is read on the association, so
-     * {@code pet.owner.id IN (SELECT owner1.id FROM Owner owner1 WHERE owner1.age = pet.age)}.
-     */
-    private static int handleToOneComparisonAsSubquery(PersistentEntity entity, StringBuilder whereClause, String logicalName, int position,
-                                                       ToOnePathCriterion path, Query.PropertyComparisonCriterion comparison) {
-        Association<?> association = path.association;
-        if (association.getAssociatedEntity() == null || association.getAssociatedEntity().getIdentity() == null) {
-            throw new InvalidDataAccessResourceUsageException("Joins cannot be used in a DELETE or UPDATE operation");
-        }
-        PersistentEntity associated = association.getAssociatedEntity();
-        String identity = associated.getIdentity().getName();
-        String subqueryName = associated.getDecapitalizedName() + position;
+    private static void appendToOneComparison(ToOneComparison criterion, PersistentEntity entity, StringBuilder q,
+                                              StringBuilder whereClause, String logicalName, int position) {
+        PersistentEntity associated = criterion.association.getAssociatedEntity();
+        Query.PropertyComparisonCriterion comparison = criterion.comparison;
+        String alias = subqueryAlias(associated, position, q, whereClause);
         String other = comparison.getOtherProperty();
         String right;
-        if (other.startsWith(path.head + DOT)) {
-            String onAssociation = other.substring(path.head.length() + 1);
+        if (other.startsWith(criterion.head + DOT)) {
+            String onAssociation = other.substring(criterion.head.length() + 1);
             validateProperty(associated, onAssociation, comparison.getClass());
-            right = subqueryName + DOT + onAssociation;
+            right = alias + DOT + onAssociation;
         }
         else {
             validateProperty(entity, other, comparison.getClass());
             right = logicalName + DOT + other;
         }
         validateProperty(associated, comparison.getProperty(), comparison.getClass());
-        whereClause.append(logicalName).append(DOT).append(association.getName()).append(DOT).append(identity)
-                .append(" IN (SELECT ").append(subqueryName).append(DOT).append(identity)
-                .append(FROM_CLAUSE).append(associated.getName()).append(' ').append(subqueryName)
-                .append(" WHERE ").append(subqueryName).append(DOT).append(comparison.getProperty())
-                .append(propertyComparisonOperator(comparison)).append(right).append(CLOSE_BRACKET);
-        return position;
+        String condition = alias + DOT + comparison.getProperty() + propertyComparisonOperator(comparison) + right;
+        appendIdentifierSubquery(whereClause, logicalName, criterion.association, alias, criterion.negated);
+        whereClause.append(WHERE_CLAUSE)
+                .append(criterion.negated ? NOT_CLAUSE + OPEN_BRACKET + condition + CLOSE_BRACKET : condition)
+                .append(CLOSE_BRACKET);
+    }
+
+    private static void appendIdentifierSubquery(StringBuilder target, String logicalName, Association<?> association,
+                                                 String alias, boolean negated) {
+        PersistentEntity associated = association.getAssociatedEntity();
+        String identity = associated.getIdentity().getName();
+        target.append(logicalName).append(DOT).append(association.getName()).append(DOT).append(identity)
+                .append(negated ? " NOT IN (" : " IN (")
+                .append(SELECT_CLAUSE).append(alias).append(DOT).append(identity)
+                .append(FROM_CLAUSE).append(associated.getName()).append(SPACE).append(alias);
+    }
+
+    /**
+     * Requires the associations that the read of a query joins and that its where clause does not require by itself:
+     * a row without the associated row is not in the result of the read, whichever branch of an {@code or} or
+     * {@code not} it would match.
+     */
+    private static void appendJoinConditions(StringBuilder target, CharSequence statement, String logicalName,
+                                             Collection<JoinedAssociation> joined, String first) {
+        String operator = first;
+        for (JoinedAssociation join : joined) {
+            if (join.needsCondition()) {
+                String alias = subqueryAlias(join.association.getAssociatedEntity(), 0, statement, target);
+                target.append(operator);
+                appendIdentifierSubquery(target, logicalName, join.association, alias, false);
+                appendJoinConditions(target, statement, alias, join.joined.values(), WHERE_CLAUSE);
+                target.append(CLOSE_BRACKET);
+                operator = LOGICAL_AND;
+            }
+        }
+    }
+
+    /**
+     * A name for a subquery that the statement does not use yet, so that a subquery never hides the name of a query
+     * around it.
+     */
+    private static String subqueryAlias(PersistentEntity entity, int position, CharSequence... statement) {
+        String name = entity.getDecapitalizedName() + position;
+        String alias = name;
+        for (int next = 1; isUsed(alias, statement); next++) {
+            alias = name + '_' + next;
+        }
+        return alias;
+    }
+
+    private static boolean isUsed(String alias, CharSequence... statement) {
+        Pattern word = Pattern.compile("\\b" + Pattern.quote(alias) + "\\b");
+        for (CharSequence part : statement) {
+            if (word.matcher(part).find()) {
+                return true;
+            }
+        }
+        return false;
     }
 
     private static String propertyComparisonOperator(Query.PropertyComparisonCriterion comparison) {
@@ -1022,28 +1181,116 @@ public class JpaQueryBuilder {
         throw new InvalidDataAccessResourceUsageException("Queries of type " + comparison.getClass().getSimpleName() + " are not supported by this implementation");
     }
 
-    /** The to-one associations of a DELETE or UPDATE criteria list that were given an alias with createAlias. */
-    private static Map<String, Association<?>> toOneAliases(List<Query.Criterion> criterionList) {
-        Map<String, Association<?>> aliases = new HashMap<>();
-        for (Query.Criterion criterion : criterionList) {
-            if (criterion instanceof AssociationCriteria associationCriteria && criterion instanceof QueryableCriteria<?> queryable &&
-                    queryable.getAlias() != null && associationCriteria.getAssociation() instanceof ToOne) {
-                aliases.put(queryable.getAlias(), associationCriteria.getAssociation());
-            }
+    /** Where a criterion of a DELETE or UPDATE statement stands in the criteria of its query. */
+    private static final class BulkContext {
+        /** The associations the read joins from the entity the criterion is on, by name. */
+        private final Map<String, JoinedAssociation> joined;
+        /** The join types configured on the query, by the path from its root. */
+        private final Map<String, JoinType> queryJoinTypes;
+        /** The join types configured on the association block the criterion is in, by association name. */
+        private final Map<String, JoinType> blockJoinTypes;
+        private final String path;
+        /** Whether a row must match the criterion to match the query. */
+        private final boolean required;
+        private final boolean negated;
+        /** Whether the criterion is read through an outer join. */
+        private final boolean outer;
+
+        private BulkContext(Map<String, JoinedAssociation> joined, Map<String, JoinType> queryJoinTypes,
+                            Map<String, JoinType> blockJoinTypes, String path, boolean required, boolean negated, boolean outer) {
+            this.joined = joined;
+            this.queryJoinTypes = queryJoinTypes;
+            this.blockJoinTypes = blockJoinTypes;
+            this.path = path;
+            this.required = required;
+            this.negated = negated;
+            this.outer = outer;
         }
-        return aliases;
+
+        private static BulkContext root(Map<String, JoinType> joinTypes) {
+            return new BulkContext(new LinkedHashMap<>(), joinTypes, Collections.emptyMap(), "", true, false, false);
+        }
+
+        private BulkContext negation() {
+            return new BulkContext(joined, queryJoinTypes, blockJoinTypes, path, false, !negated, outer);
+        }
+
+        private BulkContext alternative() {
+            return new BulkContext(joined, queryJoinTypes, blockJoinTypes, path, false, negated, outer);
+        }
+
+        private BulkContext into(JoinedAssociation join, Association<?> association, Map<String, JoinType> joinTypes) {
+            return new BulkContext(join.joined, queryJoinTypes, joinTypes, path + association.getName() + DOT,
+                    required, negated, outer || isOuter(association));
+        }
+
+        private boolean isOuter(Association<?> association) {
+            JoinType joinType = queryJoinTypes.getOrDefault(path + association.getName(),
+                    blockJoinTypes.get(association.getName()));
+            return joinType != null && joinType != JoinType.INNER;
+        }
+
+        /** Records a use of an association, which holds no criteria when it is an alias or an empty block. */
+        private JoinedAssociation join(Association<?> association, boolean empty) {
+            if (empty && !required) {
+                throw new InvalidDataAccessResourceUsageException("An association block without criteria (" +
+                        path + association.getName() + ") cannot be used in an or, or in a not, of a DELETE or UPDATE operation");
+            }
+            JoinedAssociation join = joined.computeIfAbsent(association.getName(), name -> new JoinedAssociation(association));
+            if (required && !empty) {
+                join.implied = true;
+            }
+            else if (!isOuter(association)) {
+                join.inner = true;
+            }
+            return join;
+        }
     }
 
-    /** A criterion on the property of a to-one association, read from a dotted path. */
-    private static final class ToOnePathCriterion implements Query.Criterion {
+    /** An association that the read of a query joins. */
+    private static final class JoinedAssociation {
+        private final Association<?> association;
+        private final Map<String, JoinedAssociation> joined = new LinkedHashMap<>();
+        /** A use through an inner join that does not require the association by itself. */
+        private boolean inner;
+        /** A use that the where clause cannot match without the association. */
+        private boolean implied;
+
+        private JoinedAssociation(Association<?> association) {
+            this.association = association;
+        }
+
+        private boolean needsCondition() {
+            return (inner && !implied) || joined.values().stream().anyMatch(JoinedAssociation::needsCondition);
+        }
+    }
+
+    /** The criteria on a to-one association of a DELETE or UPDATE statement. */
+    private static final class ToOneCriterion implements Query.Criterion {
+        private final Association<?> association;
+        private final Query.Junction criteria;
+        private final boolean negated;
+
+        private ToOneCriterion(Association<?> association, Query.Junction criteria, boolean negated) {
+            this.association = association;
+            this.criteria = criteria;
+            this.negated = negated;
+        }
+    }
+
+    /** A property comparison whose left side is a property of a to-one association. */
+    private static final class ToOneComparison implements Query.Criterion {
         private final Association<?> association;
         private final String head;
-        private final Query.Criterion criterion;
+        private final Query.PropertyComparisonCriterion comparison;
+        private final boolean negated;
 
-        private ToOnePathCriterion(Association<?> association, String head, Query.Criterion criterion) {
+        private ToOneComparison(Association<?> association, String head, Query.PropertyComparisonCriterion comparison,
+                                boolean negated) {
             this.association = association;
             this.head = head;
-            this.criterion = criterion;
+            this.comparison = comparison;
+            this.negated = negated;
         }
     }
 
@@ -1078,7 +1325,7 @@ public class JpaQueryBuilder {
         subquery = subquery.materializeLazyCriteria();
         PersistentEntity associatedEntity = subquery.getPersistentEntity();
         String associatedEntityName = associatedEntity.getName();
-        String associatedEntityLogicalName = associatedEntity.getDecapitalizedName() + position;
+        String associatedEntityLogicalName = subqueryAlias(associatedEntity, position, q, whereClause);
         whereClause.append("SELECT ");
         if (comparedProperty != null && subquery.getProjections().isEmpty()) {
             whereClause.append(associatedEntityLogicalName).append(DOT).append(comparedProperty);
@@ -1095,8 +1342,14 @@ public class JpaQueryBuilder {
             // the criteria of a subquery are all required, as they are of the query, and a subquery without criteria
             // has no WHERE
             whereClause.append(WHERE_CLAUSE);
-            buildWhereClauseForCriterion(associatedEntity, new Query.Conjunction(), q, whereClause, associatedEntityLogicalName,
-                    criteria, position, parameters, conversionService, allowJoins, hibernateCompatible);
+            Query.Junction conjunction = new Query.Conjunction(criteria);
+            BulkContext context = BulkContext.root(subquery.getJoinTypes());
+            if (!allowJoins) {
+                conjunction = readJunction(associatedEntity, conjunction, context, Collections.emptyMap());
+            }
+            buildWhereClauseForCriterion(associatedEntity, conjunction, q, whereClause, associatedEntityLogicalName,
+                    conjunction.getCriteria(), position, parameters, conversionService, allowJoins, hibernateCompatible);
+            appendJoinConditions(whereClause, q, associatedEntityLogicalName, context.joined.values(), LOGICAL_AND);
         }
     }
 
@@ -1188,6 +1441,10 @@ public class JpaQueryBuilder {
     private List buildWhereClause(PersistentEntity entity, Query.Junction criteria, StringBuilder q, StringBuilder whereClause, String logicalName, boolean allowJoins, List parameters) {
         if (!criteria.isEmpty()) {
             int position = parameters.size();
+            BulkContext context = BulkContext.root(joinTypes);
+            if (!allowJoins) {
+                criteria = readJunction(entity, criteria, context, Collections.emptyMap());
+            }
             final List<Query.Criterion> criterionList = criteria.getCriteria();
             whereClause.append(WHERE_CLAUSE);
             if (criteria instanceof Query.Negation) {
@@ -1199,6 +1456,9 @@ public class JpaQueryBuilder {
                     conversionService, allowJoins, this.hibernateCompatible);
             q.append(whereClause.toString());
             q.append(CLOSE_BRACKET);
+            StringBuilder joinConditions = new StringBuilder();
+            appendJoinConditions(joinConditions, q, logicalName, context.joined.values(), LOGICAL_AND);
+            q.append(joinConditions);
         }
         return parameters;
     }
@@ -1220,21 +1480,16 @@ public class JpaQueryBuilder {
     static int buildWhereClauseForCriterion(PersistentEntity entity,
                                             Query.Junction criteria, StringBuilder q, StringBuilder whereClause, String logicalName,
                                             final List<Query.Criterion> criterionList, int position, List parameters, ConversionService conversionService, boolean allowJoins, boolean hibernateCompatible) {
-        Map<String, Association<?>> aliases = allowJoins ? Collections.emptyMap() : toOneAliases(criterionList);
         for (Iterator<Query.Criterion> iterator = criterionList.iterator(); iterator.hasNext();) {
             Query.Criterion criterion = iterator.next();
-            if (!allowJoins) {
-                criterion = splitToOnePath(entity, criterion, aliases);
-            }
 
             final String operator = criteria instanceof Query.Conjunction ? LOGICAL_AND : LOGICAL_OR;
             QueryHandler qh = queryHandlers.get(criterion.getClass());
-            if (criterion instanceof ToOnePathCriterion path && path.criterion instanceof Query.PropertyComparisonCriterion comparison) {
-                position = handleToOneComparisonAsSubquery(entity, whereClause, logicalName, position, path, comparison);
+            if (criterion instanceof ToOneComparison comparison) {
+                appendToOneComparison(comparison, entity, q, whereClause, logicalName, position);
             }
-            else if (criterion instanceof ToOnePathCriterion path) {
-                position = handleToOneAsSubquery(q, whereClause, logicalName, position, parameters, conversionService,
-                        path.association, new Query.Conjunction(), Collections.singletonList(path.criterion), hibernateCompatible);
+            else if (criterion instanceof ToOneCriterion toOne) {
+                position = appendToOne(toOne, q, whereClause, logicalName, position, parameters, conversionService, hibernateCompatible);
             }
             else if (qh != null) {
 
@@ -1246,11 +1501,9 @@ public class JpaQueryBuilder {
                 Association association = ac.getAssociation();
                 List<Query.Criterion> associationCriteriaList = ac.getCriteria();
                 if (!allowJoins) {
-                    position = handleToOneAsSubquery(q, whereClause, logicalName, position, parameters, conversionService, association, new Query.Conjunction(), associationCriteriaList, hibernateCompatible);
+                    throw joinsNotSupported();
                 }
-                else {
-                    position = handleAssociationCriteria(q, whereClause, logicalName, position, parameters, conversionService, allowJoins, association, new Query.Conjunction(), associationCriteriaList, hibernateCompatible);
-                }
+                position = handleAssociationCriteria(q, whereClause, logicalName, position, parameters, conversionService, allowJoins, association, new Query.Conjunction(), associationCriteriaList, hibernateCompatible);
             }
             else if (HQL_RENDERERS.containsKey(criterion.getClass())) {
                 position = HQL_RENDERERS.get(criterion.getClass()).render(criterion, entity, logicalName, whereClause, position, parameters);
