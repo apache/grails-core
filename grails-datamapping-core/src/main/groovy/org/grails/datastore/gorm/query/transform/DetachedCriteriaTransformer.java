@@ -169,7 +169,10 @@ public class DetachedCriteriaTransformer extends ClassCodeVisitorSupport {
     protected Set<Expression> aliasExpressions = new HashSet<>();
     protected ClassNode currentClassNode;
 
-    /** The class being visited: what {@code this} is, however many where queries on other classes enclose it. */
+    /**
+     * The class being visited. {@link #currentClassNode} follows the classes that where queries name, and stays on one
+     * after its query, while the variable scopes are those of this class.
+     */
     private ClassNode ownerClassNode;
 
     public DetachedCriteriaTransformer(SourceUnit sourceUnit) {
@@ -181,7 +184,6 @@ public class DetachedCriteriaTransformer extends ClassCodeVisitorSupport {
 
     @Override
     public void visitClass(ClassNode node) {
-        ClassNode enclosingClassNode = this.currentClassNode;
         ClassNode enclosingOwnerClassNode = this.ownerClassNode;
         try {
             this.currentClassNode = node;
@@ -190,7 +192,7 @@ public class DetachedCriteriaTransformer extends ClassCodeVisitorSupport {
         } catch (Exception e) {
             logTransformationError(node, e);
         } finally {
-            currentClassNode = enclosingClassNode;
+            currentClassNode = null;
             ownerClassNode = enclosingOwnerClassNode;
             detachedCriteriaVariables.clear();
         }
@@ -202,7 +204,7 @@ public class DetachedCriteriaTransformer extends ClassCodeVisitorSupport {
         closureTransformed = false;
         try {
             super.visitMethod(node);
-            if (closureTransformed && currentClassNode != null) {
+            if (closureTransformed && ownerClassNode != null) {
                 // the where closures of the method were rewritten after the variable scopes were computed: a closure
                 // that no longer uses a variable still listed it, and one the transform creates had no scope of its own,
                 // so the class generator looked for a variable that the closure around it did not capture
@@ -220,10 +222,10 @@ public class DetachedCriteriaTransformer extends ClassCodeVisitorSupport {
      * class are computed again, which reach it.
      */
     private void recomputeVariableScopes(MethodNode node) {
-        if (currentClassNode instanceof InnerClassNode && ((InnerClassNode) currentClassNode).isAnonymous()) {
-            processVariableScopes(((InnerClassNode) currentClassNode).getOuterClass(), null);
+        if (ownerClassNode instanceof InnerClassNode && ((InnerClassNode) ownerClassNode).isAnonymous()) {
+            processVariableScopes(((InnerClassNode) ownerClassNode).getOuterClass(), null);
         } else {
-            processVariableScopes(currentClassNode, node);
+            processVariableScopes(ownerClassNode, node);
         }
     }
 
@@ -233,7 +235,7 @@ public class DetachedCriteriaTransformer extends ClassCodeVisitorSupport {
         closureTransformed = false;
         try {
             super.visitConstructor(node);
-            if (closureTransformed && currentClassNode != null) {
+            if (closureTransformed && ownerClassNode != null) {
                 // a constructor is visited apart from the methods, and its scopes are computed again as those of a method are
                 recomputeVariableScopes(node);
             }
@@ -544,8 +546,6 @@ public class DetachedCriteriaTransformer extends ClassCodeVisitorSupport {
         Expression objectExpression = call.getObjectExpression();
         Expression method = call.getMethod();
         Expression arguments = call.getArguments();
-        // a where call names the class it queries; the class being visited is current again once it is done
-        ClassNode visitedClassNode = this.currentClassNode;
         try {
             if (isCandidateMethodCallForTransform(objectExpression, method, arguments)) {
                 ClassExpression ce = getTargetClassExpresssion(objectExpression);
@@ -563,14 +563,10 @@ public class DetachedCriteriaTransformer extends ClassCodeVisitorSupport {
                     this.currentClassNode = varType;
                     visitMethodCall(varType, arguments);
                 } else if (var.isThisExpression() &&
-                           ownerClassNode != null &&
+                           currentClassNode != null &&
                            isCandidateWhereMethod(method.getText(), arguments)) {
-                    // an unqualified call inside a where query is a query on the class that query names, such as a subquery,
-                    // while this. is the class that holds the call
-                    ClassNode queried = call.isImplicitThis() ? this.currentClassNode : ownerClassNode;
-                    if (AstUtils.isDomainClass(queried)) {
-                        this.currentClassNode = queried;
-                        visitMethodCall(queried, arguments);
+                    if (AstUtils.isDomainClass(currentClassNode)) {
+                        visitMethodCall(this.currentClassNode, arguments);
                         call.setMethod(WHERE_LAZY);
                     }
                 }
@@ -620,11 +616,7 @@ public class DetachedCriteriaTransformer extends ClassCodeVisitorSupport {
         } catch (Exception e) {
             logTransformationError(call, e);
         }
-        try {
-            super.visitMethodCallExpression(call);
-        } finally {
-            this.currentClassNode = visitedClassNode;
-        }
+        super.visitMethodCallExpression(call);
     }
 
     private ClassExpression getTargetClassExpresssion(Expression objectExpression) {
@@ -641,8 +633,8 @@ public class DetachedCriteriaTransformer extends ClassCodeVisitorSupport {
         } else if (objectExpression instanceof VariableExpression) {
             VariableExpression ve = (VariableExpression) objectExpression;
             if (ve.isThisExpression() &&
-                AstUtils.isDomainClass(this.ownerClassNode)) {
-                return new ClassExpression(this.ownerClassNode);
+                AstUtils.isDomainClass(this.currentClassNode)) {
+                return new ClassExpression(this.currentClassNode);
             }
         }
         return null;

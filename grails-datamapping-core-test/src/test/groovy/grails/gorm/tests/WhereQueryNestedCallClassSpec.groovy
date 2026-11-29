@@ -78,6 +78,27 @@ ${body}
         restricted = row[1]
     }
 
+    @Unroll
+    void 'a subquery #place restricts the class the query names'() {
+        given:
+        Class<?> type = compile("""class NestedCallHolder {
+    static first() { NestedCallPerson.where { age > 1 } }
+    static query() { ${query} }""")
+        type.first()
+
+        when:
+        DetachedCriteria inner = type.query().criteria.last().value
+
+        then:
+        inner.persistentEntity.javaClass == NestedCallPerson
+        inner.criteria*.property == ['lastName']
+
+        where:
+        place                                  | query
+        'in a third chained where'             | "NestedCallPerson.where { age > 1 }.where { age < 90 }.where { firstName in where { lastName == 'x' }.firstName }"
+        'in a where on a criteria that is kept' | "NestedCallPerson.adults.where { firstName in where { lastName == 'x' }.firstName }"
+    }
+
     void 'a criteria that a constructor keeps in a field keeps the restriction that the first method adds'() {
         given:
         Class<?> type = compile('''class NestedCallHolder {
@@ -95,6 +116,8 @@ class NestedCallPerson {
     String firstName
     String lastName
     Integer age
+
+    static DetachedCriteria<NestedCallPerson> adults = where { age >= 18 }
 }
 
 @Entity

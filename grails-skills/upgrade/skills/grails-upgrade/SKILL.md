@@ -936,12 +936,6 @@ With GORM for Hibernate, a where query, a detached criteria, a dynamic finder or
 - To keep the previous result of a query, remove the join type that it requests, or request `JoinType.LEFT`.
 - Check queries that store a sort with `sort()` before passing a `fetch` argument to `list` or `find`. `Book.where { ... }.sort('author.name').list(fetch: [author: JoinType.LEFT])` now also returns books without an author. Request `JoinType.INNER` to keep leaving them out; nested paths follow the same rule.
 
-## A call after a where query on another class is checked against its own class
-
-A `where` query with a subquery that uses the enclosing alias inside `||` or `&&`, which failed to compile with a `NullPointerException`, now compiles.
-
-- Search for an unqualified `find`, `findAll` or `where` with a closure that follows a where query on another domain class in the same class. In a class that is not a domain class, it now calls the class's own method, where it failed with a `MissingMethodException`. In a domain class, its closure is checked against that class: if it names a property that only the other class has, it no longer compiles. Name that class, as in `Author.findAll { ... }`.
-
 # After the Upgrade
 
 ## Verification Checklist
