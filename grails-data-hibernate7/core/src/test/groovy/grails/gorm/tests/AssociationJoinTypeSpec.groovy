@@ -53,6 +53,7 @@ class AssociationJoinTypeSpec extends GrailsDataTckSpec<GrailsDataHibernate7TckM
                                        RequestedJoinBagTeam, RequestedJoinBagMember, RequestedJoinBagTrophy,
                                        RequestedJoinNestedBagOwner, RequestedJoinNestedBagChild, RequestedJoinNestedBagLeaf,
                                        RequestedJoinCompositeItem, RequestedJoinCompositeTag,
+                                       RequestedJoinTwoBagTeam, RequestedJoinTwoBagMember, RequestedJoinTwoBagCoach,
                                        AssociationSortBook, AssociationSortAuthor, RequestedJoinSortedTeam)
     }
 
@@ -137,6 +138,85 @@ class AssociationJoinTypeSpec extends GrailsDataTckSpec<GrailsDataHibernate7TckM
         RequestedJoinSortedTeam.list(fetch: [club: JoinType.INNER])*.name == ['Bravo', 'Charlie']
         RequestedJoinSortedTeam.list(max: 2, fetch: [club: JoinType.LEFT])*.name == RequestedJoinSortedTeam.list(max: 2)*.name
         RequestedJoinSortedTeam.list(fetch: [club: JoinType.LEFT], order: 'desc')*.name == RequestedJoinSortedTeam.list(order: 'desc')*.name
+    }
+
+    void 'list with #fetch in the fetch argument and readOnly #paging returns a team whose change is not written'() {
+        when:
+        final arguments = [fetch: fetch, readOnly: true]
+        if (paging == 'paged') {
+            arguments.max = 10
+        }
+        final Team team = Team.list(arguments).find { it.name == 'Arsenal First Team' }
+        team.name = 'Renamed Team'
+        manager.session.flush()
+        manager.session.clear()
+
+        then: 'as without the fetch argument'
+        Team.findByName('Renamed Team') == null
+        Team.findByName('Arsenal First Team') != null
+
+        where:
+        [fetch, paging] << [[[club: JoinType.LEFT], [club: JoinType.INNER], ['players.contract': 'join']], ['unpaged', 'paged']].combinations()
+    }
+
+    void 'list with #fetch in the fetch argument and flushMode ALWAYS #paging flushes the session before it runs'() {
+        given: 'the team without a club is given one in the session, which is not flushed'
+        Team.findByName('Unattached First Team').club = Club.findByName('Chelsea')
+
+        when:
+        final arguments = [fetch: fetch, flushMode: 'ALWAYS']
+        if (paging == 'paged') {
+            arguments.max = 10
+        }
+
+        then: 'the inner join finds the club that the flush wrote, as without the fetch argument'
+        Team.list(arguments)*.name.sort() == ALL_TEAMS
+
+        where:
+        [fetch, paging] << [[[club: JoinType.INNER], [club: JoinType.INNER, 'players.contract': 'join']], ['unpaged', 'paged']].combinations()
+    }
+
+    void 'list with a join type in the fetch argument reads #argument as without one, and rejects a value that is not a number'() {
+        when:
+        Team.list((argument): 'soon', fetch: [club: JoinType.LEFT])
+
+        then:
+        thrown(NumberFormatException)
+
+        where:
+        argument << ['timeout', 'fetchSize']
+    }
+
+    void 'list with #fetch in the fetch argument lists a team once for each player that it sorts by, as without a join type'() {
+        given: 'a team with two players'
+        savePlayer('Second Arsenal Player', Team.findByName('Arsenal First Team'))
+        manager.session.clear()
+
+        when:
+        final results = Team.list(max: 10, sort: 'players.name', fetch: fetch)
+
+        then: 'as a criteria query lists them, and the total counts those rows'
+        results*.name == expected
+        results.totalCount == expected.size()
+
+        where:
+        fetch                  || expected
+        [club: 'join']         || ['Arsenal First Team', 'Chelsea First Team', 'MU First Team', 'Arsenal First Team', 'Unattached First Team']
+        [club: JoinType.LEFT]  || ['Arsenal First Team', 'Chelsea First Team', 'MU First Team', 'Arsenal First Team', 'Unattached First Team']
+        [club: JoinType.INNER] || ['Arsenal First Team', 'Chelsea First Team', 'MU First Team', 'Arsenal First Team']
+    }
+
+    void 'a page of list with a bag fetch sorted by another collection has a row for each element, as a page of a criteria query has'() {
+        given: 'a team with a member and two trophies'
+        final full = new RequestedJoinBagTeam(name: 'Full')
+        full.addToMembers(name: 'M1').addToTrophies(name: 'T1').addToTrophies(name: 'T2')
+        full.save(failOnError: true)
+        new RequestedJoinBagTeam(name: 'Trophies').addToTrophies(name: 'T3').save(failOnError: true, flush: true)
+        manager.session.clear()
+
+        expect: 'the bag is loaded after the query, so the first page holds the two rows of the trophies of the first team'
+        RequestedJoinBagTeam.list(max: 2, sort: 'trophies.name', fetch: [members: 'join'])*.name == ['Full', 'Full']
+        RequestedJoinBagTeam.createCriteria().list(max: 2, sort: 'trophies.name', fetch: [members: 'join']) { }*.name == ['Full', 'Full']
     }
 
     void 'list with max 0 and a join type in the fetch argument lists no team and counts the teams that the join keeps'() {
@@ -352,6 +432,34 @@ class AssociationJoinTypeSpec extends GrailsDataTckSpec<GrailsDataHibernate7TckM
         request << ['before', 'after', 'fetch']
     }
 
+    void 'an explicit inner #declaration of the queried class keeps its restriction with a left join in the fetch argument'() {
+        when:
+        final results = Team.createCriteria().list(max: 10, fetch: [club: JoinType.LEFT]) {
+            if (declaration == 'block') {
+                club(0) {
+                    or {
+                        eq('name', 'Arsenal')
+                        isNull('id')
+                    }
+                }
+            }
+            else {
+                createAlias('club', 'c', 0)
+                or {
+                    eq('c.name', 'Arsenal')
+                    isNull('c.id')
+                }
+            }
+        }
+
+        then: 'the team without a club, which the inner join leaves out, is not returned or counted, as without the fetch argument'
+        results*.name.sort() == ['Arsenal First Team', 'Playerless First Team']
+        results.totalCount == 2
+
+        where:
+        declaration << ['block', 'alias']
+    }
+
     void 'a left join followed by #mode and a default block keeps its criteria join type'() {
         when:
         final results = Team.createCriteria().list(max: 10) {
@@ -552,6 +660,34 @@ class AssociationJoinTypeSpec extends GrailsDataTckSpec<GrailsDataHibernate7TckM
         rows.count { it == null } == 2
     }
 
+    void 'a sort by a collection that #api fetches and loads after the query joins it as a requested left join does'() {
+        given: 'two clubs without a team, a bag team with a member and a trophy, one with a trophy only, and one with neither'
+        new Club(name: 'Teamless A').save(failOnError: true)
+        new Club(name: 'Teamless B').save(failOnError: true)
+        final full = new RequestedJoinBagTeam(name: 'Full')
+        full.addToMembers(name: 'M1').addToTrophies(name: 'T1')
+        full.save(failOnError: true)
+        new RequestedJoinBagTeam(name: 'Trophies').addToTrophies(name: 'T2').save(failOnError: true)
+        new RequestedJoinBagTeam(name: 'Empty').save(failOnError: true, flush: true)
+        manager.session.clear()
+
+        when:
+        final results = query.call()
+        final leftJoined = leftJoin.call()
+
+        then: 'the sort joins the collection with a left join, as the fetch would, so the instances without one are kept, in the list and its total'
+        results.findAll { it != null }*.name.sort() == names
+        results.collect { it?.name } == leftJoined.collect { it?.name }
+        results.totalCount == leftJoined.totalCount
+
+        where:
+        api                                  | query                                                                                                                                                                         | leftJoin                                                                                                                                                     || names
+        'a right join and the fetch mode'    | { new DetachedCriteria(Team).join('club', JoinType.RIGHT).list(max: 10, sort: ['players.name': 'asc', id: 'asc'], fetch: [players: 'join']) }                                 | { new DetachedCriteria(Team).join('club', JoinType.RIGHT).list(max: 10, sort: ['players.name': 'asc', id: 'asc'], fetch: [players: JoinType.LEFT]) }         || TEAMS_WITH_A_CLUB
+        'a right join and an untyped join'   | { new DetachedCriteria(Team).join('club', JoinType.RIGHT).join('players').list(max: 10, sort: ['players.name': 'asc', id: 'asc']) }                                           | { new DetachedCriteria(Team).join('club', JoinType.RIGHT).join('players', JoinType.LEFT).list(max: 10, sort: ['players.name': 'asc', id: 'asc']) }           || TEAMS_WITH_A_CLUB
+        'a bag fetched next to a collection' | { RequestedJoinBagTeam.where { name ==~ '%' }.list(max: 10, sort: ['members.name': 'asc', name: 'asc'], fetch: [members: 'join', trophies: 'join']) }                         | { RequestedJoinBagTeam.where { name ==~ '%' }.list(max: 10, sort: ['members.name': 'asc', name: 'asc'], fetch: [members: JoinType.LEFT, trophies: 'join']) } || ['Empty', 'Full', 'Trophies']
+        'fetchMode of a criteria query'      | { RequestedJoinBagTeam.createCriteria().list(max: 10) { fetchMode('members', FetchMode.JOIN); fetchMode('trophies', FetchMode.JOIN); order('members.name'); order('name') } } | { RequestedJoinBagTeam.createCriteria().list(max: 10) { join('members', JoinType.LEFT); join('trophies'); order('members.name'); order('name') } }           || ['Empty', 'Full', 'Trophies']
+    }
+
     void 'the total of #api counts each instance once when the list fetches a collection behind an association'() {
         given: 'a team with three players, so that the join of the players of a player has nine rows for them'
         saveTeamWithAPlayerWithoutContract()
@@ -653,16 +789,16 @@ class AssociationJoinTypeSpec extends GrailsDataTckSpec<GrailsDataHibernate7TckM
         when:
         final results = query.call()
 
-        then:
-        results*.name == ['Full team']
+        then: 'list sorted by the trophies has a row for each of them, as a criteria query and as with Hibernate 5'
+        results*.name == rows
         Hibernate.isInitialized(results.first().members)
         results.first().members*.name.sort() == ['Member A', 'Member B']
         results.first().trophies*.name.sort() == ['Trophy A', 'Trophy B']
 
         where:
-        api        | query
-        'criteria' | { RequestedJoinBagTeam.where { members { name == 'Member A' } }.join('members', JoinType.LEFT).join('trophies').list() }
-        'list'     | { RequestedJoinBagTeam.list(sort: 'trophies.name', fetch: [members: 'join']) }
+        api        | query                                                                                                                   || rows
+        'criteria' | { RequestedJoinBagTeam.where { members { name == 'Member A' } }.join('members', JoinType.LEFT).join('trophies').list() } || ['Full team']
+        'list'     | { RequestedJoinBagTeam.list(sort: 'trophies.name', fetch: [members: 'join']) }                                          || ['Full team', 'Full team']
     }
 
     void '#api keeps the restriction on fetching two bags for a path through two bags'() {
@@ -687,6 +823,30 @@ class AssociationJoinTypeSpec extends GrailsDataTckSpec<GrailsDataHibernate7TckM
         'list'           | { RequestedJoinNestedBagOwner.list(fetch: ['children.leaves': JoinType.INNER]) }
         'a where query'  | { RequestedJoinNestedBagOwner.where { name ==~ '%' }.join('children.leaves', JoinType.INNER).list() }
         'a left join'    | { RequestedJoinNestedBagOwner.where { name ==~ '%' }.join('children.leaves', JoinType.LEFT).list() }
+    }
+
+    void 'createAlias inside an association block joins its path without fetching it, as on 8.0.x'() {
+        given: 'a team with two members and two coaches, which are both bags'
+        final full = new RequestedJoinTwoBagTeam(name: 'Full')
+        full.addToMembers(name: 'Member A').addToMembers(name: 'Member B')
+        full.addToCoaches(name: 'Coach A').addToCoaches(name: 'Coach B')
+        full.save(failOnError: true, flush: true)
+        manager.session.clear()
+
+        when: 'the aliases of the block name both bags'
+        final results = RequestedJoinTwoBagMember.createCriteria().list {
+            team {
+                createAlias('members', 'm')
+                createAlias('coaches', 'c')
+            }
+        }
+
+        then: 'the query joins them for the aliases and fetches neither, so Hibernate has no two bags to refuse'
+        results*.name.unique().sort() == ['Member A', 'Member B']
+        !Hibernate.isInitialized(results.first().team.members)
+
+        and: 'a right join of an alias in a block counts the rows that the list has'
+        Player.createCriteria().count { team { createAlias('club', 'c', 2) } } == Player.createCriteria().list { team { createAlias('club', 'c', 2) } }.size()
     }
 
     void 'deleteAll of an entity with a composite identifier fails with a message for a requested join through a join table'() {
@@ -715,6 +875,22 @@ class AssociationJoinTypeSpec extends GrailsDataTckSpec<GrailsDataHibernate7TckM
         then: 'only the item with a tag is changed'
         changed == 1
         RequestedJoinCompositeItem.list(sort: 'region').collect { it.region + ':' + it.label } == ['EU:changed', 'US:null']
+    }
+
+    void 'deleteAll of an entity with a composite identifier ignores a join type for a path through a join table that names no association'() {
+        given: 'an item with a favorite tag, and one without'
+        final red = new RequestedJoinCompositeTag(name: 'red').save(failOnError: true)
+        new RequestedJoinCompositeItem(code: 'A', region: 'EU', favorite: red).save(failOnError: true)
+        new RequestedJoinCompositeItem(code: 'A', region: 'US').save(failOnError: true, flush: true)
+        manager.session.clear()
+
+        when: 'the name of a tag is no association, so only the inner join of the favorite tag is applied'
+        final deleted = RequestedJoinCompositeItem.where { code == 'A' }.join('favorite', JoinType.INNER).join('tags.name', JoinType.INNER).deleteAll()
+        manager.session.clear()
+
+        then: 'the delete restricts by the favorite tag, without selecting the identifiers first'
+        deleted == 1
+        RequestedJoinCompositeItem.list()*.region == ['US']
     }
 
     void 'a where query joins an association with the join type that fetch requests'() {
@@ -1892,6 +2068,34 @@ class AssociationJoinTypeSpec extends GrailsDataTckSpec<GrailsDataHibernate7TckM
         results*.name.sort() == ALL_TEAMS
     }
 
+    void 'a join type requested for a path that ends with a dot is ignored by #api, as on 8.0.x'() {
+        expect: 'such a path names no association, so the teams without a club or without players are kept'
+        query.call() == expected
+
+        where:
+        api                    | query                                                                                                     || expected
+        'a where query'        | { Team.where { name ==~ '%First%' }.join('players.', JoinType.INNER).list()*.name.sort() }                || ALL_TEAMS
+        'the count of a query' | { Team.where { name ==~ '%First%' }.join('players.', JoinType.INNER).count() }                            || ALL_TEAMS.size()
+        'updateAll'            | { Team.where { name ==~ '%First%' }.join('club.', JoinType.INNER).updateAll(name: 'Updated First Team') } || ALL_TEAMS.size()
+    }
+
+    void 'a right join requested for a path that ends with a dot leaves a fetched collection to the query'() {
+        given: 'the statements of the query without the right join'
+        sqlCapture.statements.clear()
+        new DetachedCriteria(Team).list(fetch: [players: 'join'])
+        final statements = sqlCapture.statements.size()
+        manager.session.clear()
+        sqlCapture.statements.clear()
+
+        when:
+        final results = new DetachedCriteria(Team).join('club.', JoinType.RIGHT).list(fetch: [players: 'join'])
+
+        then: 'there is no right join, so the query fetches the players itself and does not load them afterwards, as on 8.0.x'
+        results*.name.sort() == ALL_TEAMS
+        sqlCapture.statements.size() == statements
+        results.every { Hibernate.isInitialized(it.players) }
+    }
+
     void 'the total of a paged detached criteria with a root alias is counted with that alias: #description'() {
         when:
         final results = query.call()
@@ -2122,6 +2326,7 @@ class RequestedJoinCompositeItem implements Serializable {
     String code
     String region
     String label
+    RequestedJoinCompositeTag favorite
     static hasMany = [tags: RequestedJoinCompositeTag]
 
     static mapping = {
@@ -2130,6 +2335,7 @@ class RequestedJoinCompositeItem implements Serializable {
 
     static constraints = {
         label nullable: true
+        favorite nullable: true
     }
 }
 
@@ -2168,4 +2374,24 @@ class RequestedJoinSortedTeam {
     static mapping = {
         sort 'name'
     }
+}
+
+@Entity
+class RequestedJoinTwoBagTeam {
+    String name
+    Collection<RequestedJoinTwoBagMember> members
+    Collection<RequestedJoinTwoBagCoach> coaches
+    static hasMany = [members: RequestedJoinTwoBagMember, coaches: RequestedJoinTwoBagCoach]
+}
+
+@Entity
+class RequestedJoinTwoBagMember {
+    String name
+    static belongsTo = [team: RequestedJoinTwoBagTeam]
+}
+
+@Entity
+class RequestedJoinTwoBagCoach {
+    String name
+    static belongsTo = [team: RequestedJoinTwoBagTeam]
 }

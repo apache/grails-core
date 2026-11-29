@@ -738,7 +738,9 @@ class HibernateGormStaticApi<D> extends GormStaticApi<D> {
      * Runs a static list as a criteria query, with the arguments as the HQL of {@code list} reads them: the default
      * sort of the mapping applies, with its own directions, when the arguments name no sort, and {@code max: 0}
      * lists no instance, where a criteria query takes it as no limit. The total of such an empty page counts what
-     * the query would list.
+     * the query would list. The query applies the {@code readOnly}, {@code flushMode}, {@code fetchSize} and
+     * {@code timeout} arguments, and lists an instance once for each element of a collection that it sorts by, as the
+     * HQL of {@code list} does; a detached criteria does neither.
      */
     private List<D> listAsCriteria(Map params) {
         Map arguments = new LinkedHashMap(params)
@@ -766,7 +768,15 @@ class HibernateGormStaticApi<D> extends GormStaticApi<D> {
                 }
             }
         }
-        criteria.list(arguments)
+        (List<D>) withDatastoreSession { DatastoreSession session ->
+            GormQuery query = session.createQuery(persistentClass)
+            DynamicFinder.populateArgumentsForCriteria(persistentClass, query, arguments)
+            if (query instanceof HibernateQuery) {
+                applyQuerySettings((HibernateQuery) query, arguments)
+                ((HibernateQuery) query).setRowForEachElement(true)
+            }
+            max != null ? new PagedResultList<D>(query) : query.list()
+        }
     }
 
     private boolean requiresCriteriaFetch(Map params) {

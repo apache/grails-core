@@ -20,7 +20,9 @@ package grails.orm;
 
 import java.beans.PropertyDescriptor;
 import java.util.Collection;
+import java.util.HashSet;
 import java.util.Map;
+import java.util.Set;
 
 import groovy.lang.Closure;
 import groovy.lang.MetaMethod;
@@ -53,6 +55,9 @@ public class CriteriaMethodInvoker {
     private static final Object UNHANDLED = new Object();
 
     private final HibernateCriteriaBuilder builder;
+
+    // the associations of the queried class whose block or alias is given a join type, which the fetch argument keeps
+    private final Set<String> typedJoins = new HashSet<>();
 
     public CriteriaMethodInvoker(HibernateCriteriaBuilder builder) {
         this.builder = builder;
@@ -87,6 +92,7 @@ public class CriteriaMethodInvoker {
         try {
             return runCriteriaConstruction(method, args);
         } finally {
+            typedJoins.clear();
             builder.resetQueryState();
         }
     }
@@ -115,7 +121,7 @@ public class CriteriaMethodInvoker {
             invokeClosureNode(args[1]);
             if (args[0] instanceof Map<?, ?> map) {
                 // the fetch argument is read last, so it replaces what the criteria request for the same association
-                applyFetchArgument(hibernateQuery, map.get(HibernateQueryArgument.FETCH.value()));
+                applyFetchArgument(hibernateQuery, map.get(HibernateQueryArgument.FETCH.value()), typedJoins);
             }
         } else {
             invokeClosureNode(args[0]);
@@ -166,16 +172,19 @@ public class CriteriaMethodInvoker {
 
     /**
      * Applies the {@code fetch} argument of {@code list}: a join type joins and fetches the association with that
-     * join type, and a fetch mode fetches it with a left join or leaves it to be loaded when it is read.
+     * join type, and a fetch mode fetches it with a left join or leaves it to be loaded when it is read. A join type
+     * does not replace one given to a block or an alias of the association of the queried class.
      */
-    private static void applyFetchArgument(HibernateQuery hibernateQuery, Object fetch) {
+    private static void applyFetchArgument(HibernateQuery hibernateQuery, Object fetch, Set<String> typedJoins) {
         if (!(fetch instanceof Map<?, ?> fetchMap)) {
             return;
         }
         fetchMap.forEach((association, value) -> {
             String path = String.valueOf(association);
             if (value instanceof JoinType joinType) {
-                hibernateQuery.join(path, joinType);
+                if (!typedJoins.contains(path)) {
+                    hibernateQuery.join(path, joinType);
+                }
             }
             else if ((value instanceof FetchType fetchType ? fetchType : DynamicFinder.getFetchMode(value)) == FetchType.EAGER) {
                 hibernateQuery.join(path);
@@ -248,6 +257,9 @@ public class CriteriaMethodInvoker {
                     if (!embedded) {
                         if (hasMoreThanOneArg) {
                             hibernateQuery.join(name, builder.convertFromInt((Integer) args[0]));
+                            if (!(oldDetachedCriteria instanceof DetachedAssociationCriteria<?>)) {
+                                typedJoins.add(name);
+                            }
                         } else if (!oldDetachedCriteria.getJoinTypes().containsKey(name) &&
                                 !oldDetachedCriteria.getSupersededJoinTypes().containsKey(name)) {
                             if (associationClass.equals(oldTargetClass)) {
@@ -307,6 +319,13 @@ public class CriteriaMethodInvoker {
             hibernateQuery.order(enclosing);
         }
         block.getOrders().clear();
+    }
+
+    /**
+     * Records that an alias of an association of the queried class is given a join type.
+     */
+    void typedJoin(String path) {
+        typedJoins.add(path);
     }
 
     /**

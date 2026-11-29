@@ -45,6 +45,7 @@ import org.springframework.transaction.support.TransactionSynchronizationManager
 
 import grails.gorm.DetachedCriteria;
 import grails.gorm.MultiTenant;
+import org.grails.datastore.gorm.query.criteria.DetachedAssociationCriteria;
 import org.grails.datastore.mapping.model.PersistentEntity;
 import org.grails.datastore.mapping.model.types.Association;
 import org.grails.datastore.mapping.model.types.Basic;
@@ -259,7 +260,12 @@ public class HibernateCriteriaBuilder extends GroovyObjectSupport implements Bui
     public Criteria createAlias(
             String associationPath, String alias, int joinType) {
         var criteria = hibernateQuery.getDetachedCriteria();
-        return addAlias(criteria, pathFromDeclaredAlias(criteria, associationPath, alias), alias, convertFromInt(joinType), true);
+        String path = pathFromDeclaredAlias(criteria, associationPath, alias);
+        if (!(criteria instanceof DetachedAssociationCriteria<?>)) {
+            // the fetch argument of the query does not replace the join type of the alias
+            criteriaMethodInvoker.typedJoin(path);
+        }
+        return addAlias(criteria, path, alias, convertFromInt(joinType), true);
     }
 
     private Criteria addAlias(DetachedCriteria<?> criteria, String path, String alias, JoinType joinType, boolean requestJoinType) {

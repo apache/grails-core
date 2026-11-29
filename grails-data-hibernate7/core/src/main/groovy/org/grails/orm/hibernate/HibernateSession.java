@@ -391,8 +391,12 @@ public class HibernateSession extends AbstractAttributeStoringSession implements
             if (requestedJoin.getValue() == null || requestedJoin.getValue() == JoinType.LEFT) {
                 continue;
             }
-            // the first association of the path
             String path = requestedJoin.getKey();
+            if (buildRequestedJoinRestriction(criteria.getPersistentEntity(), path, 0) == null) {
+                // a path that names something else than associations restricts nothing
+                continue;
+            }
+            // the first association of the path
             String association = path.indexOf('.') < 0 ? path : path.substring(0, path.indexOf('.'));
             PersistentProperty<?> property = criteria.getPersistentEntity().getPropertyByName(association);
             if (property instanceof Basic) {
@@ -530,7 +534,8 @@ public class HibernateSession extends AbstractAttributeStoringSession implements
      */
     private String buildRequestedJoinRestriction(PersistentEntity entity, String associationPath, int index) {
         String rootAlias = entity.getDecapitalizedName();
-        String[] tokens = associationPath.split("\\.");
+        // a path that ends with a dot has an empty last name, which names no association
+        String[] tokens = associationPath.split("\\.", -1);
         int last = tokens.length - 1;
         SessionFactoryImplementor factory = (SessionFactoryImplementor) hibernateTemplate.getSessionFactory();
         EntityPersister persister = factory.getMappingMetamodel().getEntityDescriptor(entity.getName());
