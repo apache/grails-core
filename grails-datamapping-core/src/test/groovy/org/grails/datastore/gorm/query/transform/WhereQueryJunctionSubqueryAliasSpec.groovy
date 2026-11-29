@@ -19,6 +19,7 @@
 package org.grails.datastore.gorm.query.transform
 
 import org.codehaus.groovy.control.CompilationUnit
+import org.codehaus.groovy.control.MultipleCompilationErrorsException
 import org.codehaus.groovy.control.Phases
 
 import spock.lang.Issue
@@ -267,5 +268,94 @@ class JunctionBook {
 
         where:
         [query, operator, body] << [NESTED_THIS_QUERIES.keySet().toList(), ['||', '&&'], BODIES.keySet().toList()].combinations()
+    }
+
+    void "a call named #method of a class that is not a domain class stays its own after a where query on a domain class"() {
+        given:
+        String source = """
+import grails.gorm.annotation.Entity
+import org.grails.datastore.gorm.query.transform.ApplyDetachedCriteriaTransform
+
+@Entity
+class OwnCallBook {
+    String title
+}
+
+@ApplyDetachedCriteriaTransform
+class OwnCallRepository {
+    def all() { OwnCallBook.where { title != null } }
+    def ${method}(Closure criteria) { 'own method' }
+    def named() { ${method} { title == 'x' } }
+}
+"""
+        GroovyClassLoader loader = new GroovyClassLoader()
+        loader.parseClass(source)
+
+        expect:
+        loader.loadClass('OwnCallRepository').getDeclaredConstructor().newInstance().named() == 'own method'
+
+        where:
+        method << ['find', 'findAll', 'where']
+    }
+
+    void "an unqualified #method of a domain class is checked against that class after a where query on another class"() {
+        given:
+        String source = """
+import grails.gorm.annotation.Entity
+import org.grails.datastore.gorm.query.transform.ApplyDetachedCriteriaTransform
+
+@Entity
+class OwnerCallItem {
+    String title
+}
+
+@ApplyDetachedCriteriaTransform
+@Entity
+class OwnerCallBook {
+    Integer pages
+    static other() { OwnerCallItem.where { title != null } }
+    static named() { ${method} { pages > 1 } }
+}
+"""
+
+        when:
+        compile(source)
+
+        then:
+        noExceptionThrown()
+
+        where:
+        method << ['find', 'findAll']
+    }
+
+    void "an unqualified #method of a domain class that names a property of only the other class does not compile"() {
+        given:
+        String source = """
+import grails.gorm.annotation.Entity
+import org.grails.datastore.gorm.query.transform.ApplyDetachedCriteriaTransform
+
+@Entity
+class OtherOnlyItem {
+    String title
+}
+
+@ApplyDetachedCriteriaTransform
+@Entity
+class OtherOnlyBook {
+    Integer pages
+    static other() { OtherOnlyItem.where { title != null } }
+    static named() { ${method} { title == 'x' } }
+}
+"""
+
+        when:
+        compile(source)
+
+        then:
+        MultipleCompilationErrorsException e = thrown()
+        e.message.contains('Cannot query on property "title"')
+
+        where:
+        method << ['find', 'findAll']
     }
 }
