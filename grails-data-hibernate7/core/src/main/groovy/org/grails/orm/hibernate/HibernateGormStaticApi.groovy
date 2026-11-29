@@ -38,6 +38,7 @@ import groovy.util.logging.Slf4j
 
 import org.grails.datastore.mapping.query.Query as GormQuery
 
+import jakarta.persistence.FetchType
 import jakarta.persistence.LockModeType
 import jakarta.persistence.TransactionRequiredException
 import jakarta.persistence.criteria.CriteriaBuilder
@@ -489,12 +490,29 @@ class HibernateGormStaticApi<D> extends GormStaticApi<D> {
         withDatastoreSession { DatastoreSession session ->
             GormQuery query = session.createQuery(persistentClass)
             DynamicFinder.applyDetachedCriteria(query, criteria)
-            DynamicFinder.populateArgumentsForCriteria(persistentClass, query, args)
+            DynamicFinder.populateArgumentsForCriteria(persistentClass, query, withoutLazyFetches(args))
             if (query instanceof HibernateQuery) {
                 applyQuerySettings((HibernateQuery) query, args)
             }
             callable.call(query)
         }
+    }
+
+    /**
+     * The arguments without the {@code fetch} entries that leave a path to be loaded when it is read, which the HQL
+     * query of a call without a sort leaves out as well. The criteria query would select such a path, and so return
+     * the values of a property that is not an association, or reject a path that names no property.
+     */
+    private static Map<String, Object> withoutLazyFetches(Map<String, Object> args) {
+        Object fetch = args.get(DynamicFinder.ARGUMENT_FETCH)
+        if (!(fetch instanceof Map)) {
+            return args
+        }
+        Map<String, Object> arguments = new LinkedHashMap<>(args)
+        arguments.put(DynamicFinder.ARGUMENT_FETCH, ((Map) fetch).findAll { Object path, Object mode ->
+            mode instanceof JoinType || (mode instanceof FetchType ? mode : DynamicFinder.getFetchMode(mode)) == FetchType.EAGER
+        })
+        arguments
     }
 
     private static void applyQuerySettings(HibernateQuery query, Map<String, Object> args) {
