@@ -328,8 +328,6 @@ class JpaQueryContextSpec extends Specification {
 
     def "test a sort path that ends with a foreign key is not joined for it"() {
         given:
-        def root = Mock(From)
-        def context = new JpaQueryContext(root)
         def attribute = Mock(SingularAttribute)
         attribute.getPersistentAttributeType() >> Attribute.PersistentAttributeType.MANY_TO_ONE
         attribute.isAssociation() >> true

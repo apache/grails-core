@@ -204,8 +204,9 @@ public class ExpressionResolver {
                 // the rest of the path is a component path or a property, which resolves as it is
                 return getPath(from, String.join(".", Arrays.copyOfRange(tokens, i, tokens.length)));
             }
-            // the joins after such a collection are made by the sort, as the path of the list reads them
-            From<?, ?> join = afterCollection ? null : queryJoin(from, tokens[i], associationPath);
+            // the joins after such a collection are made by the sort, as the path of the list reads them, and an
+            // earlier order of the count that made one already is reused
+            From<?, ?> join = afterCollection ? existingJoin(from, tokens[i]) : queryJoin(from, tokens[i], associationPath);
             // an earlier order of the count joined the collection as the list reads it, so the rest of the path
             // is joined as after that collection too
             afterCollection |= join != null && sortCollectionJoins.contains(join);

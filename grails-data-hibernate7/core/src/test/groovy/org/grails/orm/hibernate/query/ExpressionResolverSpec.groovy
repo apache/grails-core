@@ -394,6 +394,34 @@ class ExpressionResolverSpec extends Specification {
         result == salaryPath
     }
 
+    def 'a later order of a count reuses the joins that an earlier order made after a collection'() {
+        given:
+        def root = Mock(SqmFrom)
+        def ownersJoin = joinOf('owners')
+        def scoresJoin = joinOf('scores')
+        def rootJoins = []
+        def ownersJoins = []
+        def scorePath = Mock(SqmPath)
+        def roundPath = Mock(SqmPath)
+        def resolver = new ExpressionResolver(new AliasRegistry(), new JoinTracker(root))
+
+        when:
+        def score = resolver.resolveSort('owners.scores.score', false, true)
+        def round = resolver.resolveSort('owners.scores.round', false, true)
+
+        then: 'a second join of the scores would count each score once for each score of the owner'
+        _ * root.get('owners') >> collectionPath()
+        _ * root.getSqmJoins() >> rootJoins
+        1 * root.join('owners', JoinType.INNER) >> { rootJoins << ownersJoin; ownersJoin }
+        _ * ownersJoin.get('scores') >> collectionPath()
+        _ * ownersJoin.getSqmJoins() >> ownersJoins
+        1 * ownersJoin.join('scores', JoinType.INNER) >> { ownersJoins << scoresJoin; scoresJoin }
+        1 * scoresJoin.get('score') >> scorePath
+        1 * scoresJoin.get('round') >> roundPath
+        score == scorePath
+        round == roundPath
+    }
+
     def 'a list reads the rest of a path through a collection through the path'() {
         given:
         def root = Mock(SqmFrom)

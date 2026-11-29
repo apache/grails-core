@@ -761,6 +761,21 @@ class AssociationSortSpec extends GrailsDataTckSpec<GrailsDataHibernate7TckManag
         'a where query' | { AssociationSortLeague.where { name ==~ '%' }.list(max: 10, sort: 'owners.scores.score') }
     }
 
+    void 'the total of #api sorted by two properties of a collection of a collection counts the rows that it pages through'() {
+        given:
+        saveLeagues()
+
+        expect: 'the second order reads the scores through the joins of the first, so the count has a row for each score'
+        total.call() == 6
+
+        where:
+        api             | total
+        'a list'        | { AssociationSortLeague.list(max: 10, sort: ['owners.scores.score': 'asc', 'owners.scores.round': 'asc']).totalCount }
+        'a criteria'    | { AssociationSortLeague.createCriteria().list(max: 10) { order('owners.scores.score'); order('owners.scores.round') }.totalCount }
+        'a where query' | { AssociationSortLeague.where { name ==~ '%' }.list(max: 10, sort: ['owners.scores.score': 'asc', 'owners.scores.round': 'asc']).totalCount }
+        'a where count' | { AssociationSortLeague.where { name ==~ '%' }.sort('owners.scores.score').sort('owners.scores.round').count() }
+    }
+
     void 'a page of #api that fetches a collection and is sorted by another one counts the instances that it returns'() {
         given:
         saveLeagues()
