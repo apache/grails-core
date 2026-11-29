@@ -21,6 +21,7 @@ package grails.gorm.tests
 import grails.gorm.annotation.Entity
 import org.apache.grails.data.hibernate5.core.GrailsDataHibernate5TckManager
 import org.apache.grails.data.testing.tck.base.GrailsDataTckSpec
+import org.hibernate.Hibernate
 import spock.lang.Issue
 import spock.lang.Unroll
 
@@ -28,6 +29,8 @@ import spock.lang.Unroll
 class FetchJoinToOneSpec extends GrailsDataTckSpec<GrailsDataHibernate5TckManager> {
 
     void setupSpec() {
+        // a sort by an association joins with an inner join without this setting
+        manager.configuration['grails.gorm.leftJoinAssociationSort'] = false
         manager.domainClasses.addAll([FjFlight, FjLocation])
     }
 
@@ -82,6 +85,37 @@ class FetchJoinToOneSpec extends GrailsDataTckSpec<GrailsDataHibernate5TckManage
 
         where:
         association << ['destination', 'origin']
+    }
+
+    @Unroll
+    void "a call that asks for #value keeps an association mapped with fetch join lazy"() {
+        when:
+        List<FjFlight> flights = FjFlight.list(fetch: [destination: value])
+
+        then: 'the argument of the call wins over the mapping'
+        flights.size() == 3
+        flights.every { !Hibernate.isInitialized(it.destination) }
+
+        where:
+        value << ['select', 'lazy']
+    }
+
+    @Unroll
+    void "a sort by a join-mapped association leaves out a flight without it, with fetch #fetched"() {
+        given: 'F4 has no destination'
+        moreFlights()
+
+        when:
+        def page = FjFlight.list([sort: 'destination.city', max: 10] + args)
+
+        then: 'as without the mapping'
+        page*.number.sort() == ['F1', 'F2', 'F3', 'F5']
+        page.totalCount == 4
+
+        where:
+        fetched              | args
+        'nothing'            | [:]
+        'destination select' | [fetch: [destination: 'select']]
     }
 
     private void moreFlights() {

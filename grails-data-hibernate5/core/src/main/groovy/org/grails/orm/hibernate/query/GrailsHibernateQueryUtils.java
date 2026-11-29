@@ -207,10 +207,6 @@ public class GrailsHibernateQueryUtils {
                 }
             }
         }
-        if (useDefaultMapping && entity.getJavaClass().equals(query.getResultType())) {
-            fetchJoinMappedToOneAssociations(entity, queryRoot, fetchObj instanceof Map ? ((Map) fetchObj).keySet() : Collections.emptySet());
-        }
-
         final Object sortObj = argMap.get(DynamicFinder.ARGUMENT_SORT);
         if (sortObj != null) {
             boolean ignoreCase = true;
@@ -238,6 +234,11 @@ public class GrailsHibernateQueryUtils {
                     addOrderPossiblyNested(query, queryRoot, criteriaBuilder, entity, (String) sort, order, true);
                 }
             }
+        }
+        // after the sort, so that a sort never goes through this left fetch, which would keep rows that the sort's
+        // own join leaves out
+        if (useDefaultMapping && entity.getJavaClass().equals(query.getResultType())) {
+            fetchJoinMappedToOneAssociations(entity, queryRoot, fetchObj instanceof Map ? ((Map) fetchObj).keySet() : Collections.emptySet());
         }
     }
 
