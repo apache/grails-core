@@ -345,8 +345,10 @@ public class PredicateGenerator {
         if (criteriaList.isEmpty()) {
             return null;
         }
-        return requireAssociated(fromsByProvider, associationName, associationRoot, firstIdentifierProperty(associatedEntity),
-                criteriaBuilder.and(getPredicates(criteriaQuery, associationRoot, criteriaList, nestedContext, associatedEntity)));
+        Predicate block = criteriaBuilder.and(getPredicates(criteriaQuery, associationRoot, criteriaList, nestedContext, associatedEntity));
+        // a block that names a left join asks to keep the entities without the association, in this block too
+        return associationCriteria.getRequestedJoinType() == JoinType.LEFT ? block :
+                requireAssociated(fromsByProvider, associationName, associationRoot, firstIdentifierProperty(associatedEntity), block);
     }
 
     private Predicate handleHibernateAssociationQuery(

@@ -111,7 +111,7 @@ class SqlRestrictionHibernate7Spec extends HibernateGormDatastoreSpec {
                 }
                 eq('name', 'ABC')
             }
-        }*.name.sort() == ['ABC', 'ABCDEF']
+        }*.name == ['ABCDEF']
 
         and: 'where the database has arrays, the placeholders in an array literal are bound'
         if (db in ['H2', 'Postgres']) {

@@ -19,6 +19,8 @@
 
 package org.grails.datastore.gorm.query.criteria
 
+import jakarta.persistence.criteria.JoinType
+
 import grails.gorm.DetachedCriteria
 import org.grails.datastore.mapping.model.types.Association
 import org.grails.datastore.mapping.query.Query.Criterion
@@ -34,6 +36,14 @@ class DetachedAssociationCriteria<T> extends DetachedCriteria<T> implements Crit
 
     final Association association
     final String associationPath
+
+    /**
+     * The join type given to the block, as in {@code club(1) { }}, or {@code null} when it names none. Unlike
+     * {@code join(String, JoinType)} it belongs to this block alone and asks for no fetch.
+     *
+     * @since 8.0.1
+     */
+    JoinType requestedJoinType
 
     DetachedAssociationCriteria(Class<T> targetClass, Association association) {
         this(targetClass, association, null)
