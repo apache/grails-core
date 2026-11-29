@@ -593,6 +593,39 @@ class AssociationSortSpec extends GrailsDataTckSpec<GrailsDataHibernate7TckManag
         page.totalCount == 4
     }
 
+    void 'count() of a distinct where query that fetches and sorts by #sort counts the instances that its list returns'() {
+        given: 'an owner without a score'
+        new AssociationSortOwner(name: 'Empty').save(failOnError: true, flush: true)
+        manager.session.clear()
+
+        when:
+        final listed = query.call().list()
+        final paged = query.call().list(max: 10)
+        final counted = query.call().count()
+
+        then: 'the list sorts through the left join of the fetch'
+        listed.size() == expected
+        paged.totalCount == expected
+        counted == expected
+
+        where:
+        sort           | expected | query
+        'club.name'    | 4        | { Team.where { name ==~ '%First%' }.join('club').projections { distinct() }.sort('club.name') }
+        'scores.score' | 3        | { AssociationSortOwner.where { name ==~ '%' }.join('scores').projections { distinct() }.sort('scores.score') }
+    }
+
+    void 'the count of a paged static list does not join a fetch that no sort reads'() {
+        given:
+        sqlCapture.statements.clear()
+
+        when:
+        final page = Team.list(max: 2, sort: 'name', fetch: [players: 'join'])
+
+        then:
+        page.totalCount == 4
+        sqlCapture.statements.findAll { it.toLowerCase().startsWith('select count') }.every { !(it =~ /(?i)\bjoin\b/) }
+    }
+
     void 'a page of a where query that fetches the collection it is sorted by counts the owners that it returns'() {
         given:
         new AssociationSortOwner(name: 'Empty').save(failOnError: true, flush: true)

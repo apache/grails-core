@@ -351,7 +351,9 @@ public class JpaCriteriaQueryCreator<T> {
                 // projection selects sorts by the expression of the projection and not through a join of its own
                 expression = context.getFullyQualifiedExpression(withoutRootPrefix(propertyName));
             } else {
-                if (countOnly && cq != null && isEntityCount()) {
+                // the count of an entity list, or the subquery that counts a list of distinct entities, joins what
+                // the list fetches and sorts through as the fetch does
+                if (countOnly && (cq != null && isEntityCount() || cq == null && isDistinctEntities())) {
                     joinFetchedAssociation(context.getRoot(), propertyName);
                 }
                 expression = context.getSortExpression(propertyName, endsWithForeignKey(entity, propertyName, context), countOnly);
