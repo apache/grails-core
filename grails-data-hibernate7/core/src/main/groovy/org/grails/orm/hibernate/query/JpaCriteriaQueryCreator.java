@@ -212,22 +212,29 @@ public class JpaCriteriaQueryCreator<T> {
         Set<String> joinedCollections = new HashSet<>();
         associationPaths.forEach(path -> collectCollectionPaths(path, joinedCollections));
         long bags = associationPaths.stream().flatMap(path -> bagsOnPath(path).stream()).distinct().count();
-        // A collection fetch makes Hibernate deduplicate entity results, including unmatched null rows of a
-        // right join. Load those collections separately, retaining the existing two-bag restriction. A right join
-        // that a fetch mode replaced, as the join type of a block inside a block is, is still the join that
-        // criteria, an alias or an order make for the association
-        Map<String, JoinType> replaced = new HashMap<>();
-        collectReplacedJoinTypes(detachedCriteria, "", replaced);
-        boolean deferForRightJoin = bags < 2 && Stream.concat(requested.entrySet().stream(),
-                replaced.entrySet().stream()).anyMatch(entry ->
-                entry.getValue() == JoinType.RIGHT && firstCollection(entry.getKey().split("\\.", -1)) == -1);
+        Set<String> sortedPaths = new HashSet<>();
         for (Query.Order order : sortOrders(countsList)) {
             String sortPath = withoutRootPrefix(order.getProperty());
             int dot = sortPath.lastIndexOf('.');
             if (dot > 0) {
                 collectCollectionPaths(sortPath.substring(0, dot), joinedCollections);
+                sortedPaths.add(sortPath.substring(0, dot));
             }
         }
+        // A collection fetch makes Hibernate deduplicate entity results, including unmatched null rows of a
+        // right join. Load those collections separately, retaining the existing two-bag restriction. A right join
+        // that a fetch mode replaced, as the join type of a block inside a block is, is still the join that
+        // criteria and an alias make for the association, and an order through it that the query does not fetch;
+        // without them, the query has no right join
+        Map<String, JoinType> replaced = new HashMap<>();
+        collectReplacedJoinTypes(detachedCriteria, "", replaced);
+        Set<String> criteriaPaths = new HashSet<>();
+        collectCriteriaPaths(detachedCriteria, "", criteriaPaths);
+        replaced.keySet().removeIf(path -> !goesThrough(criteriaPaths, path) &&
+                (requested.containsKey(path) || !goesThrough(sortedPaths, path)));
+        boolean deferForRightJoin = bags < 2 && Stream.concat(requested.entrySet().stream(),
+                replaced.entrySet().stream()).anyMatch(entry ->
+                entry.getValue() == JoinType.RIGHT && firstCollection(entry.getKey().split("\\.", -1)) == -1);
 
         Set<String> aliasedPaths = new HashSet<>();
         collectAliasedPaths(detachedCriteria, "", aliasedPaths);
@@ -333,6 +340,40 @@ public class JpaCriteriaQueryCreator<T> {
             }
         });
         owner.getSupersededJoinTypes().forEach((path, joinType) -> replaced.put(prefix + path, joinType));
+    }
+
+    /**
+     * Collects the paths of the associations that the criteria of the query join, for an association block, an alias
+     * or a property of an association, also inside association blocks, whose paths start at the block.
+     */
+    private static void collectCriteriaPaths(DetachedCriteria<?> owner, String prefix, Set<String> paths) {
+        CriteriaVisitor.walk(owner.getCriteria(), new CriteriaVisitor() {
+            @Override
+            public void alias(HibernateAlias alias) {
+                paths.add(prefix + alias.path());
+            }
+
+            @Override
+            public void block(DetachedAssociationCriteria<?> block) {
+                paths.add(prefix + block.getAssociationPath());
+                collectCriteriaPaths(block, prefix + block.getAssociationPath() + '.', paths);
+            }
+
+            @Override
+            public void property(String property) {
+                int dot = property == null ? -1 : property.lastIndexOf('.');
+                if (dot > 0) {
+                    paths.add(prefix + property.substring(0, dot));
+                }
+            }
+        });
+    }
+
+    /**
+     * Whether one of the paths is the path or goes on from it.
+     */
+    private static boolean goesThrough(Set<String> paths, String path) {
+        return paths.stream().anyMatch(other -> other.equals(path) || other.startsWith(path + '.'));
     }
 
     private static void collectRequestedFetches(DetachedCriteria<?> owner, String prefix, Map<String, JoinType> requested) {

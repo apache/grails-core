@@ -500,8 +500,8 @@ class HibernateGormStaticApi<D> extends GormStaticApi<D> {
 
     /**
      * The arguments without the {@code fetch} entries that leave a path to be loaded when it is read, which the HQL
-     * query of a call without a sort leaves out as well. The criteria query would select such a path, and so return
-     * the values of a property that is not an association, or reject a path that names no property.
+     * query leaves out as well. The criteria query would select such a path, and so return the values of a property
+     * that is not an association, or reject a path that names no property.
      */
     private static Map<String, Object> withoutLazyFetches(Map<String, Object> args) {
         Object fetch = args.get(DynamicFinder.ARGUMENT_FETCH)
@@ -761,6 +761,10 @@ class HibernateGormStaticApi<D> extends GormStaticApi<D> {
      */
     private List<D> listAsCriteria(Map params) {
         Map arguments = new LinkedHashMap(params)
+        // the HQL of list rejects an invalid direction also where a sort map or the sort of the mapping gives the
+        // directions, which a criteria query reads instead
+        Object order = arguments.get(HibernateQueryArgument.ORDER.value())
+        DynamicFinder.normalizeDirection(order instanceof String ? (String) order : null)
         if (arguments.get(HibernateQueryArgument.SORT.value()) == null) {
             Mapping mapping = ((HibernateMappingContext) persistentEntity.mappingContext).mappingCacheHolder.getMapping(persistentClass)
             // a single sort property of the mapping is a map of one entry as well
@@ -773,7 +777,7 @@ class HibernateGormStaticApi<D> extends GormStaticApi<D> {
         boolean listsNoInstance = max != null && conversionService.convert(max, Integer) == 0
         (List<D>) withDatastoreSession { DatastoreSession session ->
             GormQuery query = listsNoInstance ? queryListingNoInstance((HibernateSession) session) : session.createQuery(persistentClass)
-            DynamicFinder.populateArgumentsForCriteria(persistentClass, query, arguments)
+            DynamicFinder.populateArgumentsForCriteria(persistentClass, query, withoutLazyFetches(arguments))
             if (query instanceof HibernateQuery) {
                 applyQuerySettings((HibernateQuery) query, arguments)
                 ((HibernateQuery) query).setRowForEachElement(true)
