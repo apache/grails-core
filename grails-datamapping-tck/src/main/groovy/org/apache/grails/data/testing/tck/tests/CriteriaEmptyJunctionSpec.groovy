@@ -37,13 +37,17 @@ import spock.lang.Unroll
  * Each row lists the datastores that skip it until their own fix is merged, by the {@code <store>.gorm.suite} property:
  * the in-memory store and Neo4j skip every row (they treat an empty junction as matching nothing), MongoDB has no association
  * blocks and one subquery row to fix, and Hibernate 5 skips the three association blocks in an {@code or} until the fix of
- * #16931 is merged up from 7.0.x. Each datastore's change removes its own skips.
+ * #16931 is merged up from 7.0.x. Each datastore's change removes its own skips. Hibernate keeps the entities without
+ * the association in those three rows with {@code grails.gorm.leftJoinAssociationInOr}, which this spec enables.
  */
 @Issue('https://github.com/apache/grails-core/issues/14635')
 class CriteriaEmptyJunctionSpec extends GrailsDataTckSpec {
 
     void setupSpec() {
         manager.registerDomainClasses(TestEntity, ChildEntity)
+        if (manager.hasProperty('grailsConfig')) {
+            manager.grailsConfig['grails.gorm.leftJoinAssociationInOr'] = true
+        }
     }
 
     /** with has a child, other has a child, orphan has none */
