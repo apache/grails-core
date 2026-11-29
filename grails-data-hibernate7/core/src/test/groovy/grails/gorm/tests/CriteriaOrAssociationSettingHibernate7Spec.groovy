@@ -253,6 +253,65 @@ class CriteriaOrAssociationSettingHibernate7Spec extends Specification {
     }
 
     @Unroll
+    void 'a criterion on a dotted property requires the association, #shape, through #api, with the setting #setting'() {
+        given:
+        start(setting)
+
+        expect:
+        OrTeam.withNewSession {
+            OrTeam.withTransaction {
+                createTeams()
+                assert query.call(block)*.name.sort() == expected
+                true
+            }
+        }
+
+        where:
+        [shape, api, setting] << [DOTTED.keySet().toList(), ['a criteria query', 'a detached criteria'], [null, false, true]].combinations()
+        query = api == 'a criteria query' ?
+                { Closure closure -> OrTeam.createCriteria().list(closure) } :
+                { Closure closure -> new DetachedCriteria(OrTeam).build(closure).list() }
+        block = DOTTED[shape][0]
+        expected = DOTTED[shape][1]
+    }
+
+    private static final Map<String, List> DOTTED = [
+            'outside the or'                          : [
+                    { isNull('club.name'); or { club { eq('name', 'Arsenal') }; eq('name', 'Unattached') } },
+                    []],
+            'outside an or whose block names a left join': [
+                    { isNull('club.name'); or { club(1) { eq('name', 'Arsenal') }; eq('name', 'Unattached') } },
+                    []],
+            'after the or'                            : [
+                    { or { club { eq('name', 'Arsenal') }; eq('name', 'Unattached') }; isNull('club.name') },
+                    []],
+            'beside the block in the or'              : [
+                    { or { club { eq('name', 'Arsenal') }; isNull('club.name') } },
+                    ['Arsenal']],
+    ]
+
+    @Unroll
+    void 'a block in a not that is inside an or is a branch of it, through #api, with the setting #setting'() {
+        given:
+        start(setting)
+
+        expect:
+        OrTeam.withNewSession {
+            OrTeam.withTransaction {
+                createTeams()
+                Closure block = { or { not { club { eq('name', 'Arsenal') } }; eq('name', 'Empty') } }
+                List<OrTeam> found = api == 'a criteria query' ?
+                        OrTeam.createCriteria().list(block) : new DetachedCriteria(OrTeam).build(block).list()
+                assert found*.name.sort() == (setting ? ['Empty', 'Squad', 'Unattached'] : ['Squad'])
+                true
+            }
+        }
+
+        where:
+        [api, setting] << [['a criteria query', 'a detached criteria'], [null, false, true]].combinations()
+    }
+
+    @Unroll
     void 'a detached criteria with a join type on a block in an or does not fetch the association, with the setting #setting'() {
         given:
         start(setting)

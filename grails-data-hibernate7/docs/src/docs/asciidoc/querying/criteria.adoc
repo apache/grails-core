@@ -157,7 +157,7 @@ grails:
         leftJoinAssociationInOr: true
 ----
 
-With the setting, a block that is a branch of the `or` still requires an associated entity that matches it. It takes the join type that it names, as in `transactions(1) { }`. A block outside an `or`, a block without criteria, a block directly in a `not` and the only branch of an `or` require the association as before.
+With the setting, a block that is a branch of the `or` still requires an associated entity that matches it. It takes the join type that it names, as in `transactions(1) { }`. A block outside an `or`, a block without criteria and the only branch of an `or` require the association as before, and so does a block in a `not` that is not inside an `or`. A criterion on a dotted property, such as `eq('author.name', name)`, requires the association too, also beside a block on it in an `or`.
 
 
 [[criteriaAssociationAliases]]

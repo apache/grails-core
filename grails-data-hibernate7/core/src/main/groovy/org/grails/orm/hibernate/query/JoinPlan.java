@@ -43,6 +43,8 @@ final class JoinPlan {
     private final Map<String, JoinType> inherited = new HashMap<>();
     private final Map<String, JoinType> configured = new HashMap<>();
     private final Set<String> alternatives = new HashSet<>();
+    private final Set<String> leftInOr = new HashSet<>();
+    private final Set<String> required = new HashSet<>();
 
     /**
      * Records the join type configured for a path on the criteria, which an association block of the path takes
@@ -96,6 +98,22 @@ final class JoinPlan {
     }
 
     /**
+     * Records that a block in an {@code or} asks to keep the instances without the association of the path. Unlike
+     * {@link #declare}, this gives way to a dotted property of a criterion, which requires the association.
+     */
+    void declareLeftInOr(String path) {
+        leftInOr.add(path);
+        forEachAncestor(path, ancestor -> merge(inherited, ancestor, JoinType.LEFT));
+    }
+
+    /**
+     * Records that a criterion on a dotted property requires the association of the path.
+     */
+    void require(String path) {
+        required.add(path);
+    }
+
+    /**
      * Records that a dotted property goes through the path, without asking for a join type.
      */
     void mention(String path) {
@@ -119,6 +137,9 @@ final class JoinPlan {
         JoinType type = declared.get(path);
         if (type != null) {
             return type;
+        }
+        if (leftInOr.contains(path)) {
+            return required.contains(path) ? JoinType.INNER : JoinType.LEFT;
         }
         return mentioned.contains(path) ? JoinType.INNER : inherited.get(path);
     }
