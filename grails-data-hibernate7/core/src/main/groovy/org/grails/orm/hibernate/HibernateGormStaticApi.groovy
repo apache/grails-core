@@ -61,7 +61,6 @@ import org.springframework.transaction.PlatformTransactionManager
 
 import grails.orm.HibernateCriteriaBuilder
 import grails.gorm.DetachedCriteria
-import grails.gorm.PagedResultList
 import org.grails.datastore.gorm.GormStaticApi
 import org.grails.datastore.gorm.finders.DynamicFinder
 import org.grails.datastore.gorm.finders.FinderMethod
@@ -752,30 +751,30 @@ class HibernateGormStaticApi<D> extends GormStaticApi<D> {
                 arguments.put(HibernateQueryArgument.SORT.value(), new LinkedHashMap(namesAndDirections))
             }
         }
-        DetachedCriteria<D> criteria = new DetachedCriteria<D>(persistentClass).withConnection(getQualifier())
         Object max = arguments.get(HibernateQueryArgument.MAX.value())
-        if (max != null && conversionService.convert(max, Integer) == 0) {
-            arguments.remove(HibernateQueryArgument.MAX.value())
-            arguments.remove(HibernateQueryArgument.OFFSET.value())
-            Map counted = arguments
-            return new PagedResultList<D>(null) {
-                @Override
-                int getTotalCount() {
-                    if (this.@totalCount == Integer.MIN_VALUE) {
-                        this.@totalCount = criteria.count(counted).intValue()
-                    }
-                    this.@totalCount
-                }
-            }
-        }
+        boolean listsNoInstance = max != null && conversionService.convert(max, Integer) == 0
         (List<D>) withDatastoreSession { DatastoreSession session ->
-            GormQuery query = session.createQuery(persistentClass)
+            GormQuery query = listsNoInstance ? queryListingNoInstance((HibernateSession) session) : session.createQuery(persistentClass)
             DynamicFinder.populateArgumentsForCriteria(persistentClass, query, arguments)
             if (query instanceof HibernateQuery) {
                 applyQuerySettings((HibernateQuery) query, arguments)
                 ((HibernateQuery) query).setRowForEachElement(true)
             }
-            max != null ? new PagedResultList<D>(query) : query.list()
+            max != null ? new HibernatePagedResultList(query) : query.list()
+        }
+    }
+
+    /**
+     * The query of a page of {@code max: 0}, which lists no instance, as the HQL of {@code list} does; the total of
+     * the page counts what a copy of the query lists.
+     */
+    private HibernateQuery queryListingNoInstance(HibernateSession session) {
+        GrailsHibernatePersistentEntity entity = (GrailsHibernatePersistentEntity) persistentEntity
+        new HibernateQuery(session, entity) {
+            @Override
+            List list() {
+                Collections.emptyList()
+            }
         }
     }
 
@@ -784,6 +783,7 @@ class HibernateGormStaticApi<D> extends GormStaticApi<D> {
         if (!(fetch instanceof Map)) {
             return false
         }
+        boolean criteriaFetch = false
         for (Object item : ((Map) fetch).entrySet()) {
             Map.Entry entry = (Map.Entry) item
             String mode = entry.value?.toString()
@@ -791,25 +791,22 @@ class HibernateGormStaticApi<D> extends GormStaticApi<D> {
                 continue
             }
             String path = entry.key.toString()
-            boolean associations = true
             boolean sortedBag = false
             PersistentEntity current = persistentEntity
             // a path that ends with a dot has an empty last name, which the HQL of list rejects as well
             for (String token : path.split('\\.', -1)) {
                 PersistentProperty property = current?.getPropertyByName(token)
                 if (!(property instanceof Association) || property instanceof Embedded) {
-                    // the HQL of list rejects a path that does not consist of associations, as it did before
-                    associations = false
-                    break
+                    // the HQL of list rejects a path that does not consist of associations, as it did before, also
+                    // next to a path that a criteria query would fetch
+                    return false
                 }
                 sortedBag |= property instanceof ToMany && property.type == Collection && params.containsKey(HibernateQueryArgument.SORT.value())
                 current = ((Association) property).associatedEntity
             }
-            if (associations && (path.contains('.') || sortedBag)) {
-                return true
-            }
+            criteriaFetch |= path.contains('.') || sortedBag
         }
-        false
+        criteriaFetch
     }
 
     @Override

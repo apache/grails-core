@@ -192,7 +192,7 @@ public class JpaProjectionTranslator {
         return jpaExpression;
     }
 
-    private static boolean hasRightJoin(From<?, ?> from) {
+    static boolean hasRightJoin(From<?, ?> from) {
         return from.getJoins().stream().anyMatch(join -> join.getJoinType() == JoinType.RIGHT || hasRightJoin(join));
     }
 

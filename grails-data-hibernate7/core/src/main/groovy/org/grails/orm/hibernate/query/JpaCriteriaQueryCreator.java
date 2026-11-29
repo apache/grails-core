@@ -165,6 +165,13 @@ public class JpaCriteriaQueryCreator<T> {
 
         // the criteria come first, so that an order reuses the join the criteria have for an association
         assignCriteria(cq, root, context, entity);
+        if (isEntityCount() && JpaProjectionTranslator.hasRightJoin(root)) {
+            // the criteria made the right join, as an alias inside an association block does, after the count was
+            // selected; the count of the root would leave out the rows of the associated instances it has no row for
+            @SuppressWarnings("unchecked")
+            JpaCriteriaQuery<Long> count = (JpaCriteriaQuery<Long>) cq;
+            count.select(criteriaBuilder.count(criteriaBuilder.literal(1)));
+        }
         assignOrderBy(cq, context, isCountOnly());
         return cq;
     }
@@ -196,9 +203,13 @@ public class JpaCriteriaQueryCreator<T> {
         // a fetch mode that is requested after a join type replaces it, so the fetch strategies say what is joined
         Map<String, JoinType> requested = new LinkedHashMap<>();
         collectRequestedFetches(detachedCriteria, "", requested);
+        // a path that names no association is left alone below, so it neither joins a collection nor fetches a bag
+        List<String> associationPaths = requested.keySet().stream()
+                .filter(path -> firstCollection(path.split("\\.", -1)) != NOT_AN_ASSOCIATION_PATH)
+                .toList();
         Set<String> joinedCollections = new HashSet<>();
-        requested.keySet().forEach(path -> collectCollectionPaths(path, joinedCollections));
-        long bags = requested.keySet().stream().flatMap(path -> bagsOnPath(path).stream()).distinct().count();
+        associationPaths.forEach(path -> collectCollectionPaths(path, joinedCollections));
+        long bags = associationPaths.stream().flatMap(path -> bagsOnPath(path).stream()).distinct().count();
         // A collection fetch makes Hibernate deduplicate entity results, including unmatched null rows of a
         // right join. Load those collections separately, retaining the existing two-bag restriction.
         boolean deferForRightJoin = bags < 2 && requested.entrySet().stream().anyMatch(entry ->

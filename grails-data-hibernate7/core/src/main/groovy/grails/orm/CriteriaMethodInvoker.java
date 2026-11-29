@@ -264,9 +264,10 @@ public class CriteriaMethodInvoker {
                                 !oldDetachedCriteria.getSupersededJoinTypes().containsKey(name)) {
                             if (associationClass.equals(oldTargetClass)) {
                                 hibernateQuery.join(name, JoinType.LEFT); // default to left join on the same table
-                            } else {
+                            } else if (!(oldDetachedCriteria instanceof DetachedAssociationCriteria<?>)) {
                                 // The block declares its default inner join in the plan. Do not record that
                                 // default as a caller-requested type that could override a root path request.
+                                // A block inside another block is joined for its criteria and fetches nothing.
                                 hibernateQuery.join(name);
                             }
                         }

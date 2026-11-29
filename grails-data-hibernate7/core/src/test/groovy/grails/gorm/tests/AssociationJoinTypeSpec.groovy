@@ -28,6 +28,7 @@ import grails.gorm.tests.entities.Team
 import org.apache.grails.data.hibernate7.core.GrailsDataHibernate7TckManager
 import org.apache.grails.data.testing.tck.base.GrailsDataTckSpec
 import org.grails.datastore.mapping.query.Query
+import org.grails.orm.hibernate.query.HibernatePagedResultList
 import org.hibernate.FetchMode
 import org.hibernate.Hibernate
 import org.hibernate.loader.MultipleBagFetchException
@@ -54,7 +55,8 @@ class AssociationJoinTypeSpec extends GrailsDataTckSpec<GrailsDataHibernate7TckM
                                        RequestedJoinNestedBagOwner, RequestedJoinNestedBagChild, RequestedJoinNestedBagLeaf,
                                        RequestedJoinCompositeItem, RequestedJoinCompositeTag,
                                        RequestedJoinTwoBagTeam, RequestedJoinTwoBagMember, RequestedJoinTwoBagCoach,
-                                       AssociationSortBook, AssociationSortAuthor, RequestedJoinSortedTeam)
+                                       AssociationSortBook, AssociationSortAuthor, RequestedJoinSortedTeam,
+                                       RequestedJoinSerialTeam, RequestedJoinSerialMember)
     }
 
     void 'a join type requested for a path through an embedded component is left alone by #description, as with Hibernate 5'() {
@@ -176,15 +178,19 @@ class AssociationJoinTypeSpec extends GrailsDataTckSpec<GrailsDataHibernate7TckM
         [fetch, paging] << [[[club: JoinType.INNER], [club: JoinType.INNER, 'players.contract': 'join']], ['unpaged', 'paged']].combinations()
     }
 
-    void 'list with a join type in the fetch argument reads #argument as without one, and rejects a value that is not a number'() {
+    void 'list with a join type in the fetch argument reads #argument as without one, and rejects a value that is not a number, #paging'() {
         when:
-        Team.list((argument): 'soon', fetch: [club: JoinType.LEFT])
+        final arguments = [(argument): 'soon', fetch: [club: JoinType.LEFT]]
+        if (paging == 'with max 0') {
+            arguments.max = 0
+        }
+        Team.list(arguments)
 
         then:
         thrown(NumberFormatException)
 
         where:
-        argument << ['timeout', 'fetchSize']
+        [argument, paging] << [['timeout', 'fetchSize'], ['unpaged', 'with max 0']].combinations()
     }
 
     void 'list with #fetch in the fetch argument lists a team once for each player that it sorts by, as without a join type'() {
@@ -232,6 +238,43 @@ class AssociationJoinTypeSpec extends GrailsDataTckSpec<GrailsDataHibernate7TckM
         joinType       || total
         JoinType.LEFT  || ALL_TEAMS.size()
         JoinType.INNER || TEAMS_WITH_A_CLUB.size()
+    }
+
+    void 'a page of list that #description is a HibernatePagedResultList, which serializes with its max, offset and total'() {
+        given: 'three teams, two of them with members'
+        final alpha = new RequestedJoinSerialTeam(name: 'Alpha')
+        alpha.addToMembers(name: 'A1').addToMembers(name: 'A2')
+        alpha.save(failOnError: true)
+        new RequestedJoinSerialTeam(name: 'Bravo').addToMembers(name: 'B1').save(failOnError: true)
+        new RequestedJoinSerialTeam(name: 'Charlie').save(failOnError: true, flush: true)
+        manager.session.clear()
+
+        when:
+        final PagedResultList page = query.call()
+        final copy = serializedCopy(page)
+
+        then: 'as the page of list without a join type or such a fetch'
+        page instanceof HibernatePagedResultList
+        page*.name == names
+        [page.max, page.offset, page.totalCount] == [max, offset, total]
+
+        and:
+        copy instanceof HibernatePagedResultList
+        copy*.name == names
+        [copy.max, copy.offset, copy.totalCount] == [max, offset, total]
+
+        where:
+        description                       | query                                                                                               || names                | max | offset | total
+        'requests a join type'            | { RequestedJoinSerialTeam.list(max: 2, sort: 'name', fetch: [members: JoinType.INNER]) }            || ['Alpha', 'Bravo']   | 2   | 0      | 2
+        'fetches a bag next to a sort'    | { RequestedJoinSerialTeam.list(max: 2, offset: 1, sort: 'name', fetch: [members: 'join']) }         || ['Bravo', 'Charlie'] | 2   | 1      | 3
+        'fetches a nested path'           | { RequestedJoinSerialMember.list(max: 2, sort: 'name', fetch: ['team.members': 'join']) }           || ['A1', 'A2']         | 2   | 0      | 3
+        'requests a join type with max 0' | { RequestedJoinSerialTeam.list(max: 0, offset: 1, sort: 'name', fetch: [members: JoinType.INNER]) } || []                   | 0   | 1      | 2
+    }
+
+    private static Object serializedCopy(Object value) {
+        final bytes = new ByteArrayOutputStream()
+        new ObjectOutputStream(bytes).withCloseable { it.writeObject(value) }
+        new ObjectInputStream(new ByteArrayInputStream(bytes.toByteArray())).withCloseable { it.readObject() }
     }
 
     protected static void savePlayer(String name, Team team) {
@@ -801,6 +844,51 @@ class AssociationJoinTypeSpec extends GrailsDataTckSpec<GrailsDataHibernate7TckM
         'list'     | { RequestedJoinBagTeam.list(sort: 'trophies.name', fetch: [members: 'join']) }                                          || ['Full team', 'Full team']
     }
 
+    void '#api loads a bag after the query, also when the fetch argument names #ignored, which is no association'() {
+        given: 'a team of Arsenal with two members and two coaches, which are both bags'
+        final full = new RequestedJoinTwoBagTeam(name: 'Full', club: Club.findByName('Arsenal'))
+        full.addToMembers(name: 'Member A').addToMembers(name: 'Member B')
+        full.addToCoaches(name: 'Coach A').addToCoaches(name: 'Coach B')
+        full.save(failOnError: true, flush: true)
+        manager.session.clear()
+
+        when:
+        final List results = query.call([members: 'join', (ignored): 'join'])
+
+        then: 'as without the path, the join of the coaches or of the clubs repeats neither the members nor the team'
+        results.findAll { it != null }*.name == ['Full']
+        results.count { it == null } == nulls
+        results.find { it != null }.members*.name.sort() == ['Member A', 'Member B']
+        !(results instanceof PagedResultList) || results.totalCount == results.size()
+
+        where:
+        api                    | ignored         | query                                                                                                                   || nulls
+        'a sorted where query' | 'coaches.bogus' | { Map fetch -> RequestedJoinTwoBagTeam.where { name ==~ '%' }.list(sort: 'coaches.name', fetch: fetch) }                 || 0
+        'a sorted where query' | 'coaches.'      | { Map fetch -> RequestedJoinTwoBagTeam.where { name ==~ '%' }.list(sort: 'coaches.name', fetch: fetch) }                 || 0
+        'a paged right join'   | 'coaches.bogus' | { Map fetch -> new DetachedCriteria(RequestedJoinTwoBagTeam).join('club', JoinType.RIGHT).list(max: 10, fetch: fetch) } || 2
+        'a paged right join'   | 'coaches.'      | { Map fetch -> new DetachedCriteria(RequestedJoinTwoBagTeam).join('club', JoinType.RIGHT).list(max: 10, fetch: fetch) } || 2
+    }
+
+    void 'a fetch mode for a path through a collection that names no association does not make a query load a bag after it'() {
+        given: 'the statements of the query without that path'
+        new RequestedJoinBagTeam(name: 'Full team').addToMembers(name: 'Member A').addToTrophies(name: 'Trophy A').save(failOnError: true)
+        new RequestedJoinBagTeam(name: 'Second team').addToMembers(name: 'Member B').save(failOnError: true, flush: true)
+        manager.session.clear()
+        sqlCapture.statements.clear()
+        RequestedJoinBagTeam.where { name ==~ '%' }.list(sort: 'name', fetch: [members: 'join'])
+        final statements = sqlCapture.statements.size()
+        manager.session.clear()
+        sqlCapture.statements.clear()
+
+        when:
+        final results = RequestedJoinBagTeam.where { name ==~ '%' }.list(sort: 'name', fetch: [members: 'join', 'trophies.bogus': 'join'])
+
+        then: 'the path joins no collection, so the query fetches the members itself'
+        results*.name == ['Full team', 'Second team']
+        sqlCapture.statements.size() == statements
+        results.every { Hibernate.isInitialized(it.members) }
+    }
+
     void '#api keeps the restriction on fetching two bags for a path through two bags'() {
         given: 'an owner whose child has two leaves, and an owner without children'
         final owner = new RequestedJoinNestedBagOwner(name: 'Full')
@@ -845,8 +933,71 @@ class AssociationJoinTypeSpec extends GrailsDataTckSpec<GrailsDataHibernate7TckM
         results*.name.unique().sort() == ['Member A', 'Member B']
         !Hibernate.isInitialized(results.first().team.members)
 
-        and: 'a right join of an alias in a block counts the rows that the list has'
-        Player.createCriteria().count { team { createAlias('club', 'c', 2) } } == Player.createCriteria().list { team { createAlias('club', 'c', 2) } }.size()
+        when: 'a club has no team, and an alias in a block right joins the clubs'
+        new Club(name: 'Teamless Club').save(failOnError: true, flush: true)
+        manager.session.clear()
+        final rows = Player.createCriteria().list { team { createAlias('club', 'c', 2) } }
+
+        then: 'the list has a null row for that club, and count and the total of a page count it'
+        rows.count { it == null } == 1
+        Player.createCriteria().count { team { createAlias('club', 'c', 2) } } == rows.size()
+        Player.createCriteria().list(max: 10) { team { createAlias('club', 'c', 2) } }.totalCount == rows.size()
+    }
+
+    void 'count and the total of a page count the null rows of the right join that criteria on an association make when #description'() {
+        given: 'a club without a team'
+        new Club(name: 'Teamless Club').save(failOnError: true, flush: true)
+        manager.session.clear()
+
+        when: 'the criteria on the club keep the right join that was requested for it'
+        final List rows = Team.createCriteria().list((Closure) criteria.clone())
+
+        then: 'the list has a null row for that club, and every count counts it'
+        rows.count { it == null } == 1
+        Team.createCriteria().count((Closure) criteria.clone()) == rows.size()
+        Team.createCriteria().list(max: 10, (Closure) criteria.clone()).totalCount == rows.size()
+        new DetachedCriteria(Team).build((Closure) criteria.clone()).list().size() == rows.size()
+        new DetachedCriteria(Team).build((Closure) criteria.clone()).count() == rows.size()
+
+        where:
+        description                           | criteria
+        'select replaces the join type'       | { join('club', JoinType.RIGHT); select('club'); club { like('name', '%') } }
+        'a fetch mode replaces the join type' | { join('club', JoinType.RIGHT); join('club'); club { like('name', '%') } }
+    }
+
+    void 'association blocks inside an association block of a criteria query join their collections without fetching them, as on 8.0.x'() {
+        given: 'a team with two members and two coaches, which are both bags'
+        final full = new RequestedJoinTwoBagTeam(name: 'Full')
+        full.addToMembers(name: 'Member A').addToMembers(name: 'Member B')
+        full.addToCoaches(name: 'Coach A').addToCoaches(name: 'Coach B')
+        full.save(failOnError: true, flush: true)
+        manager.session.clear()
+
+        when: 'the team block has a block for each bag'
+        final results = RequestedJoinTwoBagMember.createCriteria().list {
+            team {
+                members { eq('name', 'Member A') }
+                coaches { eq('name', 'Coach A') }
+            }
+        }
+
+        then: 'the query joins both bags for their criteria and fetches neither, so Hibernate has no two bags to refuse'
+        results*.name.sort() == ['Member A', 'Member B']
+        !Hibernate.isInitialized(results.first().team.members)
+
+        when: 'a page has the block of one bag'
+        manager.session.clear()
+        final page = RequestedJoinTwoBagMember.createCriteria().list(max: 10) {
+            team {
+                members { eq('name', 'Member A') }
+            }
+        }
+
+        then: 'the bag is not fetched either, and holds all of its elements when it is read'
+        page*.name.sort() == ['Member A', 'Member B']
+        page.totalCount == 2
+        !Hibernate.isInitialized(page.first().team.members)
+        page.first().team.members*.name.sort() == ['Member A', 'Member B']
     }
 
     void 'deleteAll of an entity with a composite identifier fails with a message for a requested join through a join table'() {
@@ -2058,6 +2209,22 @@ class AssociationJoinTypeSpec extends GrailsDataTckSpec<GrailsDataHibernate7TckM
         'team.club.'  | 'eager'
     }
 
+    void 'list rejects an invalid fetch mode in #fetch, also next to a fetch that it runs as a criteria query'() {
+        when:
+        entity.list(sort: 'name', fetch: fetch)
+
+        then: 'as for the invalid fetch mode alone'
+        thrown(IllegalArgumentException)
+
+        where:
+        entity               | fetch
+        Player               | ['team.club': 'join', 'team.': 'join']
+        Player               | ['team.': 'join', 'team.club': 'join']
+        Player               | ['team.club': 'join', bogus: 'join']
+        RequestedJoinBagTeam | [members: 'join', bogus: 'join']
+        RequestedJoinBagTeam | [bogus: 'join', members: 'join']
+    }
+
     void 'a join type requested for a property that is not an association is ignored'() {
         when:
         final results = Team.where {
@@ -2379,9 +2546,14 @@ class RequestedJoinSortedTeam {
 @Entity
 class RequestedJoinTwoBagTeam {
     String name
+    Club club
     Collection<RequestedJoinTwoBagMember> members
     Collection<RequestedJoinTwoBagCoach> coaches
     static hasMany = [members: RequestedJoinTwoBagMember, coaches: RequestedJoinTwoBagCoach]
+
+    static constraints = {
+        club nullable: true
+    }
 }
 
 @Entity
@@ -2394,4 +2566,17 @@ class RequestedJoinTwoBagMember {
 class RequestedJoinTwoBagCoach {
     String name
     static belongsTo = [team: RequestedJoinTwoBagTeam]
+}
+
+@Entity
+class RequestedJoinSerialTeam implements Serializable {
+    String name
+    Collection<RequestedJoinSerialMember> members
+    static hasMany = [members: RequestedJoinSerialMember]
+}
+
+@Entity
+class RequestedJoinSerialMember implements Serializable {
+    String name
+    static belongsTo = [team: RequestedJoinSerialTeam]
 }
