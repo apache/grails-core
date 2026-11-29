@@ -320,11 +320,14 @@ public class PredicateGenerator {
      * that another branch can match an entity without the association, and a missing association is a null that a null
      * test in the block would otherwise match. An entity with a composite id is present when its first id property is.
      */
-    private Predicate requireAssociated(JpaQueryContext context, String path, From<?, ?> joined, PersistentProperty<?> identity,
+    private Predicate requireAssociated(JpaQueryContext context, String path, From<?, ?> joined, PersistentEntity associated,
                                        Predicate predicate) {
-        if (alternativesDepth > 0 && identity != null && context.isLeftForAlternatives(path) &&
+        if (alternativesDepth > 0 && context.isLeftForAlternatives(path) &&
                 joined instanceof Join<?, ?> join && join.getJoinType() == JoinType.LEFT) {
-            return criteriaBuilder.and(criteriaBuilder.isNotNull(joined.get(identity.getName())), predicate);
+            PersistentProperty<?> identity = firstIdentifierProperty(associated);
+            if (identity != null) {
+                return criteriaBuilder.and(criteriaBuilder.isNotNull(joined.get(identity.getName())), predicate);
+            }
         }
         return predicate;
     }
@@ -348,7 +351,7 @@ public class PredicateGenerator {
         Predicate block = criteriaBuilder.and(getPredicates(criteriaQuery, associationRoot, criteriaList, nestedContext, associatedEntity));
         // a block that names a left join asks to keep the entities without the association, in this block too
         return associationCriteria.getRequestedJoinType() == JoinType.LEFT ? block :
-                requireAssociated(fromsByProvider, associationName, associationRoot, firstIdentifierProperty(associatedEntity), block);
+                requireAssociated(fromsByProvider, associationName, associationRoot, associatedEntity, block);
     }
 
     private Predicate handleHibernateAssociationQuery(
@@ -364,7 +367,7 @@ public class PredicateGenerator {
         GrailsHibernatePersistentEntity associatedEntity = associationQuery.getEntity();
         List<Query.Criterion> criteriaList = associationQuery.getAssociationCriteria();
         Predicate block = criteriaBuilder.and(getPredicates(criteriaQuery, associationRoot, criteriaList, nestedContext, associatedEntity));
-        return criteriaList.isEmpty() ? block : requireAssociated(fromsByProvider, associationName, associationRoot, firstIdentifierProperty(associatedEntity), block);
+        return criteriaList.isEmpty() ? block : requireAssociated(fromsByProvider, associationName, associationRoot, associatedEntity, block);
     }
 
     @SuppressWarnings("unchecked")
