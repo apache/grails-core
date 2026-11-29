@@ -94,7 +94,7 @@ final class JoinPlanner {
         if (alias != null) {
             PersistentEntity entity = criteria.getPersistentEntity();
             if (entity != null && entity.getPropertyByName(alias) == null) {
-                aliasPaths.put(alias, "");
+                aliasPaths.putIfAbsent(alias, "");
             }
         }
     }

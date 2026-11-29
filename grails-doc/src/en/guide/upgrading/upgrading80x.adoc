@@ -5052,8 +5052,8 @@ with an explicit `or` in the enclosing query.
 
 A detached criteria that declares an alias for the queried class, such as `new DetachedCriteria(Book, 'b')`, also
 resolves a property named through the alias outside a subquery, as in `eq('b.title', 'Example')`, a sort by `b.title`
-or a projection of `b.title`, also for the `totalCount` of a paged list. These failed on 8.0.0. When the alias is also
-the name of an association, a path through that association stays the path of the association. `updateAll` and
+or a projection of `b.title`, also for the `totalCount` of a paged list. These failed on 8.0.0. When the alias is also the name of
+a property, that name, and a path through that property, still mean the property. `updateAll` and
 `deleteAll` do not accept the alias.
 
 ==== More GSP tags HTML-encode the attribute values they write
