@@ -211,7 +211,25 @@ final class JoinPlanner {
         }
         String holder = property.substring(0, dot);
         if (!aliasPaths.containsKey(holder)) {
-            target.mention(absolutePath(holder, scope));
+            String path = absolutePath(holder, scope);
+            target.mention(path);
+            require(path, scope);
+        }
+    }
+
+    /**
+     * Records that a criterion in the scope requires the association of the path and of each path that leads to it
+     * from the scope. The scope's own path is not one of them: a criterion inside a block does not require the block.
+     */
+    private void require(String path, String scope) {
+        String required = path;
+        while (required.length() > scope.length()) {
+            target.require(required);
+            int dot = required.lastIndexOf('.');
+            if (dot < 0) {
+                return;
+            }
+            required = required.substring(0, dot);
         }
     }
 
