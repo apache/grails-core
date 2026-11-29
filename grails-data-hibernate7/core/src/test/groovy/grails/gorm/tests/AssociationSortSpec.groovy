@@ -482,6 +482,20 @@ class AssociationSortSpec extends GrailsDataTckSpec<GrailsDataHibernate7TckManag
         'findAllWhere' | 'fetchSize' | 'a sort'    | { Team.findAllWhere([name: 'Arsenal First Team'], [fetchSize: 'many', sort: 'name']) }
     }
 
+    void '#method sorted by name with #fetch in the fetch argument returns the team, as without a sort'() {
+        when:
+        final List results = method == 'findWhere' ?
+                [Team.findWhere([name: 'Arsenal First Team'], [sort: 'name', fetch: fetch])] :
+                Team.findAllWhere([name: 'Arsenal First Team'], [sort: 'name', fetch: fetch])
+
+        then: 'the fetch mode select leaves a path to be loaded when it is read, as with Hibernate 5, and selects nothing'
+        results.every { it instanceof Team }
+        results*.name == ['Arsenal First Team']
+
+        where:
+        [method, fetch] << [['findWhere', 'findAllWhere'], [[name: 'select'], [name: 'lazy'], [bogus: 'select'], [club: 'select']]].combinations()
+    }
+
     void 'the count of a where query with a projection is the number of rows that the query lists'() {
         expect: 'the join of the sort decides the rows of the count as it decides the rows of the list'
         Team.where { name ==~ '%First%' }.projections { property('name') }.sort('club.name').list().size() == (leftJoinSort ? 4 : 3)
