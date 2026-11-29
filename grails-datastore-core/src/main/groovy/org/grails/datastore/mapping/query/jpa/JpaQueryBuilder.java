@@ -103,7 +103,10 @@ public class JpaQueryBuilder {
 
     private JpaQueryBuilder(PersistentEntity entity, QueryableCriteria materialized) {
         this(entity, new Query.Conjunction(materialized.getCriteria()));
-        this.joinTypes = materialized.getJoinTypes();
+        Map<String, JoinType> requested = materialized.getJoinTypes();
+        if (requested != null) {
+            this.joinTypes = requested;
+        }
     }
 
     public JpaQueryBuilder(PersistentEntity entity, List<Query.Criterion> criteria) {
@@ -962,20 +965,27 @@ public class JpaQueryBuilder {
             return readJunction(entity, junction, context, aliases);
         }
         if (criterion instanceof AssociationQuery query && isJoinable(query.getAssociation())) {
-            return readAssociation(query.getAssociation(), query.getCriteria(), Collections.emptyMap(), context);
+            return readAssociation(query.getAssociation(), query.getCriteria(), context);
         }
         if (criterion instanceof AssociationCriteria block && isJoinable(block.getAssociation())) {
             if (block.getAssociationPath().indexOf('.') >= 0) {
                 throw new InvalidDataAccessResourceUsageException("An alias for a path through more than one association (" +
                         block.getAssociationPath() + ") cannot be used in a DELETE or UPDATE operation");
             }
-            Map<String, JoinType> blockJoinTypes = block instanceof QueryableCriteria<?> queryable ?
-                    queryable.getJoinTypes() : Collections.emptyMap();
-            return readAssociation(block.getAssociation(), new Query.Conjunction(block.getCriteria()), blockJoinTypes, context);
+            if (block instanceof QueryableCriteria<?> queryable && !queryable.getJoinTypes().isEmpty()) {
+                throw new InvalidDataAccessResourceUsageException("A join type requested inside an association block (" +
+                        block.getAssociationPath() + ") cannot be used in a DELETE or UPDATE operation");
+            }
+            return readAssociation(block.getAssociation(), new Query.Conjunction(block.getCriteria()), context);
         }
-        if (context.outer && matchesMissingValue(criterion)) {
+        if (context.outer && !needsValue(criterion)) {
             throw new InvalidDataAccessResourceUsageException("A " + criterion.getClass().getSimpleName() +
                     " criterion through an outer join cannot be used in a DELETE or UPDATE operation");
+        }
+        if (!context.path.isEmpty() && criterion instanceof Query.PropertyCriterion property && property.getValue() == null) {
+            throw new InvalidDataAccessResourceUsageException("A comparison with null on a property of an association (" +
+                    context.path + property.getProperty() + ") cannot be used in a DELETE or UPDATE operation; " +
+                    "use isNull or isNotNull");
         }
         if (criterion instanceof Query.PropertyNameCriterion named) {
             return readPath(entity, named, context, aliases);
@@ -1008,14 +1018,12 @@ public class JpaQueryBuilder {
             context.join(association, false);
             return new ToOneComparison(association, head, comparison, context.negated);
         }
-        return readAssociation(association, new Query.Conjunction(Collections.singletonList(onAssociation)),
-                Collections.emptyMap(), context);
+        return readAssociation(association, new Query.Conjunction(Collections.singletonList(onAssociation)), context);
     }
 
-    private static ToOneCriterion readAssociation(Association<?> association, Query.Junction criteria,
-                                                  Map<String, JoinType> blockJoinTypes, BulkContext context) {
+    private static ToOneCriterion readAssociation(Association<?> association, Query.Junction criteria, BulkContext context) {
         JoinedAssociation join = context.join(association, criteria.getCriteria().isEmpty());
-        BulkContext inner = context.into(join, association, blockJoinTypes);
+        BulkContext inner = context.into(join, association);
         Query.Junction read = readJunction(association.getAssociatedEntity(), criteria, inner, Collections.emptyMap());
         return new ToOneCriterion(association, read, context.negated);
     }
@@ -1025,12 +1033,22 @@ public class JpaQueryBuilder {
                 association.getAssociatedEntity() != null && association.getAssociatedEntity().getIdentity() != null;
     }
 
-    /** A criterion that a row without a value can match, which a row left in by an outer join has none of. */
-    private static boolean matchesMissingValue(Query.Criterion criterion) {
-        return criterion instanceof Query.IsNull || criterion instanceof Query.IsNotNull ||
-                criterion instanceof Query.IsEmpty || criterion instanceof Query.IsNotEmpty ||
-                criterion instanceof FunctionCallingCriterion ||
-                (criterion instanceof Query.PropertyCriterion property && property.getValue() == null);
+    /**
+     * A criterion that a row without a value never matches. Only these are written for an association read through an
+     * outer join, which keeps a row that has no associated row, and so no value to compare.
+     */
+    private static boolean needsValue(Query.Criterion criterion) {
+        if (criterion instanceof Query.PropertyComparisonCriterion) {
+            return true;
+        }
+        if (criterion instanceof Query.In in) {
+            return in.getSubquery() == null && !in.getValues().isEmpty();
+        }
+        return (criterion instanceof Query.Equals || criterion instanceof Query.NotEquals ||
+                criterion instanceof Query.GreaterThan || criterion instanceof Query.GreaterThanEquals ||
+                criterion instanceof Query.LessThan || criterion instanceof Query.LessThanEquals ||
+                criterion instanceof Query.Between || criterion instanceof Query.Like) &&
+                ((Query.PropertyCriterion) criterion).getValue() != null;
     }
 
     /** The to-one associations that createAlias named in a criteria list, added to those named around it. */
@@ -1185,10 +1203,8 @@ public class JpaQueryBuilder {
     private static final class BulkContext {
         /** The associations the read joins from the entity the criterion is on, by name. */
         private final Map<String, JoinedAssociation> joined;
-        /** The join types configured on the query, by the path from its root. */
-        private final Map<String, JoinType> queryJoinTypes;
-        /** The join types configured on the association block the criterion is in, by association name. */
-        private final Map<String, JoinType> blockJoinTypes;
+        /** The join types requested on the query, by the path from its root. */
+        private final Map<String, JoinType> joinTypes;
         private final String path;
         /** Whether a row must match the criterion to match the query. */
         private final boolean required;
@@ -1196,11 +1212,10 @@ public class JpaQueryBuilder {
         /** Whether the criterion is read through an outer join. */
         private final boolean outer;
 
-        private BulkContext(Map<String, JoinedAssociation> joined, Map<String, JoinType> queryJoinTypes,
-                            Map<String, JoinType> blockJoinTypes, String path, boolean required, boolean negated, boolean outer) {
+        private BulkContext(Map<String, JoinedAssociation> joined, Map<String, JoinType> joinTypes,
+                            String path, boolean required, boolean negated, boolean outer) {
             this.joined = joined;
-            this.queryJoinTypes = queryJoinTypes;
-            this.blockJoinTypes = blockJoinTypes;
+            this.joinTypes = joinTypes;
             this.path = path;
             this.required = required;
             this.negated = negated;
@@ -1208,26 +1223,34 @@ public class JpaQueryBuilder {
         }
 
         private static BulkContext root(Map<String, JoinType> joinTypes) {
-            return new BulkContext(new LinkedHashMap<>(), joinTypes, Collections.emptyMap(), "", true, false, false);
+            if (joinTypes.containsValue(JoinType.RIGHT)) {
+                throw new InvalidDataAccessResourceUsageException("A right join cannot be used in a DELETE or UPDATE operation");
+            }
+            return new BulkContext(new LinkedHashMap<>(), joinTypes, "", true, false, false);
         }
 
         private BulkContext negation() {
-            return new BulkContext(joined, queryJoinTypes, blockJoinTypes, path, false, !negated, outer);
+            return new BulkContext(joined, joinTypes, path, false, !negated, outer);
         }
 
         private BulkContext alternative() {
-            return new BulkContext(joined, queryJoinTypes, blockJoinTypes, path, false, negated, outer);
+            return new BulkContext(joined, joinTypes, path, false, negated, outer);
         }
 
-        private BulkContext into(JoinedAssociation join, Association<?> association, Map<String, JoinType> joinTypes) {
-            return new BulkContext(join.joined, queryJoinTypes, joinTypes, path + association.getName() + DOT,
+        private BulkContext into(JoinedAssociation join, Association<?> association) {
+            return new BulkContext(join.joined, joinTypes, path + association.getName() + DOT,
                     required, negated, outer || isOuter(association));
         }
 
         private boolean isOuter(Association<?> association) {
-            JoinType joinType = queryJoinTypes.getOrDefault(path + association.getName(),
-                    blockJoinTypes.get(association.getName()));
-            return joinType != null && joinType != JoinType.INNER;
+            if (joinTypes.get(path + association.getName()) != JoinType.LEFT) {
+                return false;
+            }
+            if (!path.isEmpty()) {
+                throw new InvalidDataAccessResourceUsageException("A left join requested for a path through more than one " +
+                        "association (" + path + association.getName() + ") cannot be used in a DELETE or UPDATE operation");
+            }
+            return true;
         }
 
         /** Records a use of an association, which holds no criteria when it is an alias or an empty block. */

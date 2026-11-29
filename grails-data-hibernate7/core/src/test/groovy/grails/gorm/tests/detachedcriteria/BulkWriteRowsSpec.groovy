@@ -111,18 +111,22 @@ class BulkWriteRowsSpec extends HibernateGormDatastoreSpec {
         'an eager join without a join type'   | { new DetachedCriteria(BrTeam).join('club').build { or { eq('club.name', 'Arsenal'); gt('wins', 40) } } }
         'a requested inner join in or'        | { new DetachedCriteria(BrTeam).join('club', JoinType.INNER).build { or { eq('club.name', 'Arsenal'); gt('wins', 40) } } }
         'a requested left join in a negation' | { new DetachedCriteria(BrTeam).join('club', JoinType.LEFT).build { not { eq('club.name', 'Nobody') } } }
-        'a requested left join below a block' | { new DetachedCriteria(BrTeam).join('club.city', JoinType.LEFT).build { or { eq('club.city.name', 'London'); gt('wins', 40) } } }
-        'a requested left join of both levels' | {
-            new DetachedCriteria(BrTeam).join('club', JoinType.LEFT).join('club.city', JoinType.LEFT).build {
-                or { eq('club.city.name', 'London'); gt('wins', 40) }
-            }
-        }
-        'a join type requested in a block'    | { new DetachedCriteria(BrTeam).build { club { join('city', JoinType.LEFT); or { eq('city.name', 'London'); eq('name', 'Chelsea') } } } }
         'a path to the other side of a one to one' | { new DetachedCriteria(BrTeam).build { or { eq('mascot.name', 'Gunner'); gt('wins', 40) } } }
         'an alias beside a criterion'         | { new DetachedCriteria(BrTeam).build { createAlias('club', 'c'); gt('wins', 5) } }
         'a where query with a path in or'     | { BrTeam.where { club.name == 'Arsenal' || wins > 40 } }
         'a negated where query'               | { BrTeam.where { !(club.name == 'Nobody') } }
         'a where query with a block in or'    | { BrTeam.where { club { name == 'Arsenal' } || wins > 40 } }
+        'a requested inner join without a criterion on it' | { new DetachedCriteria(BrTeam).join('club', JoinType.INNER).build { gt('wins', 40) } }
+        'a requested inner join and no criteria' | { new DetachedCriteria(BrTeam).join('club', JoinType.INNER) }
+        'an eager join beside another criterion' | { new DetachedCriteria(BrTeam).join('club').build { gt('wins', 5) } }
+        'a requested inner join of a nested path' | { new DetachedCriteria(BrTeam).join('club.city', JoinType.INNER).build { gt('wins', 5) } }
+        'a requested inner join in a subquery'    | {
+            def subquery = new DetachedCriteria(BrTeam).join('club', JoinType.INNER).build { gt('wins', 40) }.id()
+            new DetachedCriteria(BrTeam).build { inList('id', subquery) }
+        }
+        'a requested left join and a block in or' | {
+            new DetachedCriteria(BrTeam).join('club', JoinType.LEFT).build { or { club { eq('name', 'Arsenal') }; gt('wins', 40) } }
+        }
         'a subquery with a block in or'       | {
             def subquery = BrTeam.where { club { name == 'Arsenal' } }.id()
             new DetachedCriteria(BrTeam).build { or { inList('id', subquery); eq('name', 'stray10') } }
@@ -210,6 +214,28 @@ class BulkWriteRowsSpec extends HibernateGormDatastoreSpec {
         'a null value through a left join'     | 'through an outer join'    | {
             new DetachedCriteria(BrTeam).join('club', JoinType.LEFT).build { club { isNotNull('name') } }
         }
+        'a join type requested in a block'     | 'inside an association block' | {
+            new DetachedCriteria(BrTeam).build { club { join('city', JoinType.LEFT); name == 'Chelsea' } }
+        }
+        'a left join of a nested path'         | 'more than one association' | {
+            new DetachedCriteria(BrTeam).join('club.city', JoinType.LEFT).build { or { eq('club.city.name', 'London'); gt('wins', 40) } }
+        }
+        'a right join'                         | 'right join'               | {
+            new DetachedCriteria(BrTeam).join('club', JoinType.RIGHT).build { gt('wins', 40) }
+        }
+        'a comparison with null on a path'     | 'use isNull or isNotNull'  | {
+            new DetachedCriteria(BrTeam).build { or { ne('club.name', null); gt('wins', 40) } }
+        }
+        'a subquery criterion through a left join' | 'through an outer join' | {
+            def names = new DetachedCriteria(BrCity).property('name')
+            new DetachedCriteria(BrTeam).join('club', JoinType.LEFT).build { club { notIn('name', names) } }
+        }
+        'a size through a left join'           | 'through an outer join'    | {
+            new DetachedCriteria(BrTeam).join('club', JoinType.LEFT).build { club { sizeEq('teams', 0) } }
+        }
+        'a restriction in SQL through a left join' | 'through an outer join' | {
+            new DetachedCriteria(BrTeam).join('club', JoinType.LEFT).build { club { sqlRestriction('{alias}.name is null') } }
+        }
         'an empty block in or'                 | 'without criteria'         | {
             new DetachedCriteria(BrTeam).build { or { club { }; gt('wins', 40) } }
         }
@@ -217,6 +243,16 @@ class BulkWriteRowsSpec extends HibernateGormDatastoreSpec {
         'an alias of a path through two associations' | 'more than one association' | {
             new DetachedCriteria(BrTeam).build { createAlias('club.city', 'ct') }
         }
+    }
+
+    void 'updateAll writes the clubs that list returns for a requested inner join of their teams'() {
+        given:
+        seedTeams()
+        new BrClub(name: 'empty').save(flush: true)
+        BrClub.withSession { it.clear() }
+
+        expect:
+        readThenUpdate(BrClub, new DetachedCriteria(BrClub).join('teams', JoinType.INNER)) != null
     }
 
     void 'deleteAll keeps a row that list leaves out because it has no associated row'() {
@@ -247,10 +283,14 @@ class BrCity implements HibernateEntity<BrCity> {
 class BrClub implements HibernateEntity<BrClub> {
     String name
     BrCity city
+    Boolean marked
+
+    static hasMany = [teams: BrTeam]
 
     static constraints = {
         name nullable: true
         city nullable: true
+        marked nullable: true
     }
 }
 

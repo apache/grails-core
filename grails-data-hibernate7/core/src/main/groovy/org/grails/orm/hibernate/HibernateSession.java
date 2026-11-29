@@ -31,6 +31,7 @@ import java.util.Set;
 
 import jakarta.persistence.FlushModeType;
 import jakarta.persistence.LockModeType;
+import jakarta.persistence.criteria.JoinType;
 
 import org.hibernate.FlushMode;
 import org.hibernate.HibernateException;
@@ -46,6 +47,7 @@ import org.springframework.dao.InvalidDataAccessResourceUsageException;
 import org.springframework.transaction.TransactionDefinition;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
 
+import grails.gorm.DetachedCriteria;
 import org.grails.datastore.gorm.timestamp.DefaultTimestampProvider;
 import org.grails.datastore.mapping.core.AbstractAttributeStoringSession;
 import org.grails.datastore.mapping.core.Datastore;
@@ -53,6 +55,9 @@ import org.grails.datastore.mapping.engine.Persister;
 import org.grails.datastore.mapping.model.MappingContext;
 import org.grails.datastore.mapping.model.PersistentProperty;
 import org.grails.datastore.mapping.model.config.GormProperties;
+import org.grails.datastore.mapping.model.types.Association;
+import org.grails.datastore.mapping.model.types.Embedded;
+import org.grails.datastore.mapping.model.types.ToOne;
 import org.grails.datastore.mapping.proxy.ProxyHandler;
 import org.grails.datastore.mapping.query.Query;
 import org.grails.datastore.mapping.query.api.QueryAliasAwareSession;
@@ -327,7 +332,7 @@ public class HibernateSession extends AbstractAttributeStoringSession implements
     public long deleteAll(final QueryableCriteria criteria) {
         rejectPagination(criteria, "deleteAll()");
         return getHibernateTemplate().execute((GrailsHibernateTemplate.HibernateCallback<Integer>) session -> {
-            JpaQueryBuilder builder = new JpaQueryBuilder(criteria);
+            JpaQueryBuilder builder = new JpaQueryBuilder(requireFetchJoins(criteria));
             builder.setConversionService(getMappingContext().getConversionService());
             builder.setHibernateCompatible(true);
             JpaQueryInfo jpaQueryInfo = builder.buildDelete();
@@ -369,6 +374,26 @@ public class HibernateSession extends AbstractAttributeStoringSession implements
                 "so it does not support " + unsupported + "; remove it or select the ids first");
     }
 
+    /**
+     * A read fetches an association that has a requested inner join with the entity, which leaves out a row without
+     * it, whether or not a criterion names the association. A bulk statement cannot fetch, so it requires the
+     * association with a criterion.
+     */
+    private static QueryableCriteria<?> requireFetchJoins(QueryableCriteria<?> criteria) {
+        QueryableCriteria<?> materialized = criteria.materializeLazyCriteria();
+        if (!(materialized instanceof DetachedCriteria<?> detached) || !detached.getJoinTypes().containsValue(JoinType.INNER)) {
+            return materialized;
+        }
+        DetachedCriteria<?> required = (DetachedCriteria<?>) detached.clone();
+        detached.getJoinTypes().forEach((path, joinType) -> {
+            PersistentProperty property = detached.getPersistentEntity().getPropertyByName(path);
+            if (joinType == JoinType.INNER && property instanceof Association<?> association && !(association instanceof Embedded)) {
+                required.add(association instanceof ToOne ? new Query.IsNotNull(path) : new Query.IsNotEmpty(path));
+            }
+        });
+        return required;
+    }
+
     private MutationQuery createMutationQuery(Session session, JpaQueryInfo jpaQueryInfo) {
         org.hibernate.query.MutationQuery query = session.createMutationQuery(jpaQueryInfo.getQuery());
 
@@ -393,7 +418,7 @@ public class HibernateSession extends AbstractAttributeStoringSession implements
     public long updateAll(final QueryableCriteria criteria, final Map<String, Object> properties) {
         rejectPagination(criteria, "updateAll()");
         return getHibernateTemplate().execute((GrailsHibernateTemplate.HibernateCallback<Integer>) session -> {
-            JpaQueryBuilder builder = new JpaQueryBuilder(criteria);
+            JpaQueryBuilder builder = new JpaQueryBuilder(requireFetchJoins(criteria));
             builder.setConversionService(getMappingContext().getConversionService());
             builder.setHibernateCompatible(true);
             GrailsHibernatePersistentEntity targetEntity = (GrailsHibernatePersistentEntity) criteria.getPersistentEntity();
