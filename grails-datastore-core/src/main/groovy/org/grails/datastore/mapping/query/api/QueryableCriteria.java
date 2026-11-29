@@ -18,7 +18,11 @@
  */
 package org.grails.datastore.mapping.query.api;
 
+import java.util.Collections;
 import java.util.List;
+import java.util.Map;
+
+import jakarta.persistence.criteria.JoinType;
 
 import org.grails.datastore.mapping.model.PersistentEntity;
 import org.grails.datastore.mapping.query.Query;
@@ -69,6 +73,28 @@ public interface QueryableCriteria<T> extends Criteria {
      */
     default QueryableCriteria<T> materializeLazyCriteria() {
         return this;
+    }
+
+    /**
+     * @return The default maximum number of results set with {@code max(int)}, or null when none was set
+     */
+    default Integer getDefaultMax() {
+        return null;
+    }
+
+    /**
+     * @return The default offset set with {@code offset(int)}, or null when none was set
+     */
+    default Integer getDefaultOffset() {
+        return null;
+    }
+
+    /**
+     * @return The join types set with {@code join(String, JoinType)}, by association path, empty when none was set
+     * @since 8.0.1
+     */
+    default Map<String, JoinType> getJoinTypes() {
+        return Collections.emptyMap();
     }
 
 }

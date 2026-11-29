@@ -31,6 +31,7 @@ import java.util.Set;
 
 import jakarta.persistence.FlushModeType;
 import jakarta.persistence.LockModeType;
+import jakarta.persistence.criteria.JoinType;
 
 import org.hibernate.FlushMode;
 import org.hibernate.HibernateException;
@@ -42,9 +43,11 @@ import org.hibernate.query.MutationQuery;
 
 import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.core.convert.ConversionService;
+import org.springframework.dao.InvalidDataAccessResourceUsageException;
 import org.springframework.transaction.TransactionDefinition;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
 
+import grails.gorm.DetachedCriteria;
 import org.grails.datastore.gorm.timestamp.DefaultTimestampProvider;
 import org.grails.datastore.mapping.core.AbstractAttributeStoringSession;
 import org.grails.datastore.mapping.core.Datastore;
@@ -52,6 +55,9 @@ import org.grails.datastore.mapping.engine.Persister;
 import org.grails.datastore.mapping.model.MappingContext;
 import org.grails.datastore.mapping.model.PersistentProperty;
 import org.grails.datastore.mapping.model.config.GormProperties;
+import org.grails.datastore.mapping.model.types.Association;
+import org.grails.datastore.mapping.model.types.Embedded;
+import org.grails.datastore.mapping.model.types.ToOne;
 import org.grails.datastore.mapping.proxy.ProxyHandler;
 import org.grails.datastore.mapping.query.Query;
 import org.grails.datastore.mapping.query.api.QueryAliasAwareSession;
@@ -69,6 +75,8 @@ import org.grails.orm.hibernate.query.HibernateHqlQueryCreator;
 import org.grails.orm.hibernate.query.HibernateQuery;
 import org.grails.orm.hibernate.query.HqlQueryContext;
 import org.grails.orm.hibernate.query.MutationHqlQuery;
+import org.grails.orm.hibernate.query.SqlRestriction;
+import org.grails.orm.hibernate.query.SqlRestrictionHqlRenderer;
 
 /**
  * Session implementation that wraps a Hibernate {@link org.hibernate.Session}.
@@ -78,6 +86,11 @@ import org.grails.orm.hibernate.query.MutationHqlQuery;
  */
 @SuppressWarnings({"rawtypes", "PMD.DataflowAnomalyAnalysis", "PMD.AvoidDuplicateLiterals"})
 public class HibernateSession extends AbstractAttributeStoringSession implements QueryAliasAwareSession {
+
+    static {
+        // A bulk delete or update is written as HQL by JpaQueryBuilder, which does not know SqlRestriction.
+        JpaQueryBuilder.registerHqlRenderer(SqlRestriction.class, new SqlRestrictionHqlRenderer());
+    }
 
     /** The datastore. */
     protected HibernateDatastore datastore;
@@ -317,8 +330,9 @@ public class HibernateSession extends AbstractAttributeStoringSession implements
     @Override
     @SuppressWarnings("PMD.DataflowAnomalyAnalysis")
     public long deleteAll(final QueryableCriteria criteria) {
+        rejectPagination(criteria, "deleteAll()");
         return getHibernateTemplate().execute((GrailsHibernateTemplate.HibernateCallback<Integer>) session -> {
-            JpaQueryBuilder builder = new JpaQueryBuilder(criteria);
+            JpaQueryBuilder builder = new JpaQueryBuilder(requireFetchJoins(criteria));
             builder.setConversionService(getMappingContext().getConversionService());
             builder.setHibernateCompatible(true);
             JpaQueryInfo jpaQueryInfo = builder.buildDelete();
@@ -334,6 +348,50 @@ public class HibernateSession extends AbstractAttributeStoringSession implements
                     new PostQueryEvent(datastore, hqlQuery, Collections.singletonList(result)));
             return result;
         });
+    }
+
+    /**
+     * A bulk {@code delete} or {@code update} statement has no {@code LIMIT} or {@code OFFSET}, so a
+     * criteria that carries {@code max} or {@code offset} would write to every matching row. Refuse it.
+     */
+    private static void rejectPagination(QueryableCriteria<?> criteria, String operation) {
+        Integer max = criteria.getDefaultMax();
+        Integer offset = criteria.getDefaultOffset();
+        if (max == null && offset == null) {
+            return;
+        }
+        StringBuilder unsupported = new StringBuilder();
+        if (max != null) {
+            unsupported.append("max(").append(max).append(')');
+        }
+        if (offset != null) {
+            if (!unsupported.isEmpty()) {
+                unsupported.append(", ");
+            }
+            unsupported.append("offset(").append(offset).append(')');
+        }
+        throw new InvalidDataAccessResourceUsageException(operation + " cannot limit the rows it writes to, " +
+                "so it does not support " + unsupported + "; remove it or select the ids first");
+    }
+
+    /**
+     * A read fetches an association that has a requested inner join with the entity, which leaves out a row without
+     * it, whether or not a criterion names the association. A bulk statement cannot fetch, so it requires the
+     * association with a criterion.
+     */
+    private static QueryableCriteria<?> requireFetchJoins(QueryableCriteria<?> criteria) {
+        QueryableCriteria<?> materialized = criteria.materializeLazyCriteria();
+        if (!(materialized instanceof DetachedCriteria<?> detached) || !detached.getJoinTypes().containsValue(JoinType.INNER)) {
+            return materialized;
+        }
+        DetachedCriteria<?> required = (DetachedCriteria<?>) detached.clone();
+        detached.getJoinTypes().forEach((path, joinType) -> {
+            PersistentProperty property = detached.getPersistentEntity().getPropertyByName(path);
+            if (joinType == JoinType.INNER && property instanceof Association<?> association && !(association instanceof Embedded)) {
+                required.add(association instanceof ToOne ? new Query.IsNotNull(path) : new Query.IsNotEmpty(path));
+            }
+        });
+        return required;
     }
 
     private MutationQuery createMutationQuery(Session session, JpaQueryInfo jpaQueryInfo) {
@@ -358,8 +416,9 @@ public class HibernateSession extends AbstractAttributeStoringSession implements
     @Override
     @SuppressWarnings("PMD.DataflowAnomalyAnalysis")
     public long updateAll(final QueryableCriteria criteria, final Map<String, Object> properties) {
+        rejectPagination(criteria, "updateAll()");
         return getHibernateTemplate().execute((GrailsHibernateTemplate.HibernateCallback<Integer>) session -> {
-            JpaQueryBuilder builder = new JpaQueryBuilder(criteria);
+            JpaQueryBuilder builder = new JpaQueryBuilder(requireFetchJoins(criteria));
             builder.setConversionService(getMappingContext().getConversionService());
             builder.setHibernateCompatible(true);
             GrailsHibernatePersistentEntity targetEntity = (GrailsHibernatePersistentEntity) criteria.getPersistentEntity();
