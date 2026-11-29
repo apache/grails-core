@@ -936,6 +936,11 @@ With GORM for Hibernate, a where query, a detached criteria, a dynamic finder or
 - To keep the previous result of a query, remove the join type that it requests, or request `JoinType.LEFT`.
 - Check queries that store a sort with `sort()` before passing a `fetch` argument to `list` or `find`. `Book.where { ... }.sort('author.name').list(fetch: [author: JoinType.LEFT])` now also returns books without an author. Request `JoinType.INNER` to keep leaving them out; nested paths follow the same rule.
 
+## A where query held by a static field is on the class it names
+
+- Search domain classes for a static field or static property that holds a `where` or `whereLazy` query on another domain class, such as `static recent = Author.where { name == 'x' }` in `Book`. It queried `Book`, the class that holds it, and now queries `Author`. To keep the previous result, name the holding class: `Book.where { ... }`.
+- Search such fields and properties for a `find`, `findAll` or `where` call with a closure on a class that is not a domain class. The call is now left as written; it became a query on the holding class.
+
 # After the Upgrade
 
 ## Verification Checklist
