@@ -188,7 +188,8 @@ public class ExpressionResolver {
                 return resolve(path);
             }
             from = aliased;
-            associationPath = definition != null ? definition.path() : null;
+            // only the alias that shares the join of its path takes the join types requested for that path
+            associationPath = aliasPath(tokens[0]);
             first = 1;
         }
 
