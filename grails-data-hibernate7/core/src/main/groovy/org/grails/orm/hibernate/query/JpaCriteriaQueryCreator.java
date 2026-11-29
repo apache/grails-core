@@ -500,8 +500,9 @@ public class JpaCriteriaQueryCreator<T> {
         context.setLeftJoinSort(entity.getMappingContext() instanceof HibernateMappingContext mappingContext &&
                 mappingContext.isLeftJoinAssociationSort());
 
-        // a subquery fetches nothing, so the joins that it requests only decide which rows it selects
-        applyRequestedJoins(subquery, root, false, false);
+        // a subquery fetches nothing, so the joins that it requests only decide which rows it selects; the subquery
+        // that counts a list of distinct entities joins what that list fetches, so that it counts what the list returns
+        applyRequestedJoins(subquery, root, false, counted && isDistinctEntities());
 
         new JpaProjectionAdapter(criteriaBuilder, context, entity).adapt(projections, (AbstractQuery<?>) subquery);
 

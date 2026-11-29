@@ -98,6 +98,10 @@ public class HqlListQueryBuilder {
         // the sort comes first: it gives an alias to a fetch that it sorts through
         String sortHql = buildSortClause();
         fetchJoins.forEach((path, alias) -> {
+            if (count && alias.isEmpty()) {
+                // a fetch that no sort reads does not change the instances that the list counts
+                return;
+            }
             hql.append(count ? " left join " : " left join fetch ").append(path);
             if (!alias.isEmpty()) {
                 hql.append(' ').append(alias);
