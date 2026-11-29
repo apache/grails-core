@@ -25,6 +25,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
+import java.util.stream.Stream;
 
 import jakarta.persistence.FetchType;
 import jakarta.persistence.criteria.AbstractQuery;
@@ -165,14 +166,15 @@ public class JpaCriteriaQueryCreator<T> {
 
         // the criteria come first, so that an order reuses the join the criteria have for an association
         assignCriteria(cq, root, context, entity);
-        if (isEntityCount() && JpaProjectionTranslator.hasRightJoin(root)) {
-            // the criteria made the right join, as an alias inside an association block does, after the count was
-            // selected; the count of the root would leave out the rows of the associated instances it has no row for
+        assignOrderBy(cq, context, isCountOnly());
+        if (isEntityCount() && !listsInstancesOnce && JpaProjectionTranslator.hasRightJoin(root)) {
+            // the criteria or the orders made the right join, as an alias inside an association block does, after the
+            // count was selected; the count of the root would leave out the rows of the associated instances it has no
+            // row for
             @SuppressWarnings("unchecked")
             JpaCriteriaQuery<Long> count = (JpaCriteriaQuery<Long>) cq;
             count.select(criteriaBuilder.count(criteriaBuilder.literal(1)));
         }
-        assignOrderBy(cq, context, isCountOnly());
         return cq;
     }
 
@@ -211,8 +213,13 @@ public class JpaCriteriaQueryCreator<T> {
         associationPaths.forEach(path -> collectCollectionPaths(path, joinedCollections));
         long bags = associationPaths.stream().flatMap(path -> bagsOnPath(path).stream()).distinct().count();
         // A collection fetch makes Hibernate deduplicate entity results, including unmatched null rows of a
-        // right join. Load those collections separately, retaining the existing two-bag restriction.
-        boolean deferForRightJoin = bags < 2 && requested.entrySet().stream().anyMatch(entry ->
+        // right join. Load those collections separately, retaining the existing two-bag restriction. A right join
+        // that a fetch mode replaced, as the join type of a block inside a block is, is still the join that
+        // criteria, an alias or an order make for the association
+        Map<String, JoinType> replaced = new HashMap<>();
+        collectReplacedJoinTypes(detachedCriteria, "", replaced);
+        boolean deferForRightJoin = bags < 2 && Stream.concat(requested.entrySet().stream(),
+                replaced.entrySet().stream()).anyMatch(entry ->
                 entry.getValue() == JoinType.RIGHT && firstCollection(entry.getKey().split("\\.", -1)) == -1);
         for (Query.Order order : sortOrders(countsList)) {
             String sortPath = withoutRootPrefix(order.getProperty());
@@ -312,6 +319,20 @@ public class JpaCriteriaQueryCreator<T> {
                 collectAliasedPaths(block, prefix + block.getAssociationPath() + '.', paths);
             }
         });
+    }
+
+    /**
+     * Collects the join types that a fetch mode replaced, also inside association blocks, whose paths start at the
+     * block, as {@link #collectRequestedFetches} names them.
+     */
+    private static void collectReplacedJoinTypes(DetachedCriteria<?> owner, String prefix, Map<String, JoinType> replaced) {
+        CriteriaVisitor.walk(owner.getCriteria(), new CriteriaVisitor() {
+            @Override
+            public void block(DetachedAssociationCriteria<?> block) {
+                collectReplacedJoinTypes(block, prefix + block.getAssociationPath() + '.', replaced);
+            }
+        });
+        owner.getSupersededJoinTypes().forEach((path, joinType) -> replaced.put(prefix + path, joinType));
     }
 
     private static void collectRequestedFetches(DetachedCriteria<?> owner, String prefix, Map<String, JoinType> requested) {

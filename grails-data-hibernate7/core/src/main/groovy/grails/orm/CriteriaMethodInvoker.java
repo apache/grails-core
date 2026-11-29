@@ -256,14 +256,15 @@ public class CriteriaMethodInvoker {
                     DetachedCriteria<?> oldDetachedCriteria = hibernateQuery.getDetachedCriteria();
                     if (!embedded) {
                         if (hasMoreThanOneArg) {
-                            hibernateQuery.join(name, builder.convertFromInt((Integer) args[0]));
+                            joinBlock(hibernateQuery, oldDetachedCriteria, name, builder.convertFromInt((Integer) args[0]));
                             if (!(oldDetachedCriteria instanceof DetachedAssociationCriteria<?>)) {
                                 typedJoins.add(name);
                             }
                         } else if (!oldDetachedCriteria.getJoinTypes().containsKey(name) &&
                                 !oldDetachedCriteria.getSupersededJoinTypes().containsKey(name)) {
                             if (associationClass.equals(oldTargetClass)) {
-                                hibernateQuery.join(name, JoinType.LEFT); // default to left join on the same table
+                                // default to left join on the same table
+                                joinBlock(hibernateQuery, oldDetachedCriteria, name, JoinType.LEFT);
                             } else if (!(oldDetachedCriteria instanceof DetachedAssociationCriteria<?>)) {
                                 // The block declares its default inner join in the plan. Do not record that
                                 // default as a caller-requested type that could override a root path request.
@@ -303,6 +304,20 @@ public class CriteriaMethodInvoker {
             }
         }
         return UNHANDLED;
+    }
+
+    /**
+     * Joins the association of a block with a join type. A block inside another block is joined for its criteria and
+     * fetches nothing, as on 8.0.x: its join type is recorded as one that a fetch mode replaced, which the join that the
+     * criteria of the block make keeps. An association that the query fetches already stays fetched.
+     */
+    private static void joinBlock(HibernateQuery hibernateQuery, DetachedCriteria<?> container, String name, JoinType joinType) {
+        boolean joinedWithoutFetch = container instanceof DetachedAssociationCriteria<?> &&
+                container.getFetchStrategies().get(name) != FetchType.EAGER;
+        hibernateQuery.join(name, joinType);
+        if (joinedWithoutFetch) {
+            container.select(name);
+        }
     }
 
     /**

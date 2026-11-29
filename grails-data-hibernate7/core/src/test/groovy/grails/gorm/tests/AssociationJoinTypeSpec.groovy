@@ -56,7 +56,7 @@ class AssociationJoinTypeSpec extends GrailsDataTckSpec<GrailsDataHibernate7TckM
                                        RequestedJoinCompositeItem, RequestedJoinCompositeTag,
                                        RequestedJoinTwoBagTeam, RequestedJoinTwoBagMember, RequestedJoinTwoBagCoach,
                                        AssociationSortBook, AssociationSortAuthor, RequestedJoinSortedTeam,
-                                       RequestedJoinSerialTeam, RequestedJoinSerialMember)
+                                       RequestedJoinSerialTeam, RequestedJoinSerialMember, RequestedJoinTreeNode, RequestedJoinTreeOwner)
     }
 
     void 'a join type requested for a path through an embedded component is left alone by #description, as with Hibernate 5'() {
@@ -965,6 +965,67 @@ class AssociationJoinTypeSpec extends GrailsDataTckSpec<GrailsDataHibernate7TckM
         'a fetch mode replaces the join type' | { join('club', JoinType.RIGHT); join('club'); club { like('name', '%') } }
     }
 
+    void 'count and the total of a page count the null rows of the right join that only an order makes when #description'() {
+        given: 'a club without a team'
+        new Club(name: 'Teamless Club').save(failOnError: true, flush: true)
+        manager.session.clear()
+
+        when: 'the order joins the club with the right join that was requested for it'
+        final List rows = Team.createCriteria().list((Closure) criteria.clone())
+
+        then: 'the list has a null row for that club, and count and the total of a page count it'
+        rows.count { it == null } == 1
+        Team.createCriteria().count((Closure) criteria.clone()) == rows.size()
+        Team.createCriteria().list(max: 10, (Closure) criteria.clone()).totalCount == rows.size()
+
+        where:
+        description                        | criteria
+        'select replaces the join type'    | { join('club', JoinType.RIGHT); select('club'); order('club.name') }
+        'fetchMode replaces the join type' | { join('club', JoinType.RIGHT); fetchMode('club', FetchMode.SELECT); order('club.name') }
+    }
+
+    void 'the total of a page of a detached criteria sorted through a right join that select replaced counts its null rows'() {
+        given: 'a club without a team'
+        new Club(name: 'Teamless Club').save(failOnError: true, flush: true)
+        manager.session.clear()
+        final query = new DetachedCriteria(Team).join('club', JoinType.RIGHT).select('club')
+
+        when: 'the sort joins the club with the right join that was requested for it'
+        final List rows = query.list(sort: 'club.name')
+        final page = query.list(max: 10, sort: 'club.name')
+
+        then: 'the list has a null row for that club, and the total of a page and a count with the order count it'
+        rows.count { it == null } == 1
+        page.size() == rows.size()
+        page.totalCount == rows.size()
+        query.build { order('club.name') }.count() == rows.size()
+    }
+
+    void 'a right join that #description keeps each null row next to a fetched collection, in the list, count and the total of a page'() {
+        given: 'two clubs without a team, and a team with two players'
+        new Club(name: 'Teamless A').save(failOnError: true)
+        new Club(name: 'Teamless B').save(failOnError: true)
+        savePlayer('Second Arsenal Player', Team.findByName('Arsenal First Team'))
+        manager.session.clear()
+
+        when: 'the query fetches the players of the teams'
+        final List rows = Team.createCriteria().list((Closure) criteria.clone())
+
+        then: 'the list has a null row for each of those clubs, the players are loaded, and every count counts the rows'
+        rows.findAll { it != null }*.name.sort() == TEAMS_WITH_A_CLUB
+        rows.count { it == null } == 2
+        rows.find { it?.name == 'Arsenal First Team' }.players*.name.sort() == ['Arsenal Player', 'Second Arsenal Player']
+        Team.createCriteria().count((Closure) criteria.clone()) == rows.size()
+        Team.createCriteria().list(max: 10, (Closure) criteria.clone()).totalCount == rows.size()
+
+        where:
+        description                                       | criteria
+        'select replaced makes for criteria on the club'  | { join('club', JoinType.RIGHT); select('club'); club { like('name', '%') }; join('players', JoinType.LEFT) }
+        'join replaced makes for criteria on the club'    | { join('club', JoinType.RIGHT); join('club'); club { like('name', '%') }; join('players', JoinType.LEFT) }
+        'select replaced makes for an order by the club'  | { join('club', JoinType.RIGHT); select('club'); order('club.name'); join('players', JoinType.LEFT) }
+        'an alias makes after select replaced its fetch'  | { createAlias('club', 'c', 2); select('club'); join('players', JoinType.LEFT) }
+    }
+
     void 'association blocks inside an association block of a criteria query join their collections without fetching them, as on 8.0.x'() {
         given: 'a team with two members and two coaches, which are both bags'
         final full = new RequestedJoinTwoBagTeam(name: 'Full')
@@ -998,6 +1059,100 @@ class AssociationJoinTypeSpec extends GrailsDataTckSpec<GrailsDataHibernate7TckM
         page.totalCount == 2
         !Hibernate.isInitialized(page.first().team.members)
         page.first().team.members*.name.sort() == ['Member A', 'Member B']
+    }
+
+    void 'association blocks with the join type #joinType inside an association block of a criteria query join their collections without fetching them, as on 8.0.x'() {
+        given: 'a team with two members and two coaches, which are both bags'
+        final full = new RequestedJoinTwoBagTeam(name: 'Full')
+        full.addToMembers(name: 'Member A').addToMembers(name: 'Member B')
+        full.addToCoaches(name: 'Coach A').addToCoaches(name: 'Coach B')
+        full.save(failOnError: true, flush: true)
+        manager.session.clear()
+
+        when: 'the team block has a block with the join type for each bag'
+        final results = RequestedJoinTwoBagMember.createCriteria().list {
+            team {
+                members(joinType) { eq('name', 'Member A') }
+                coaches(joinType) { eq('name', 'Coach A') }
+            }
+        }
+
+        then: 'the query joins both bags for their criteria and fetches neither, so Hibernate has no two bags to refuse'
+        results*.name.sort() == ['Member A', 'Member B']
+        !Hibernate.isInitialized(results.first().team.members)
+
+        when: 'a page has the block of one bag'
+        manager.session.clear()
+        final page = RequestedJoinTwoBagMember.createCriteria().list(max: 10) {
+            team {
+                members(joinType) { eq('name', 'Member A') }
+            }
+        }
+
+        then: 'the bag is not fetched either, and holds all of its elements when it is read'
+        page*.name.sort() == ['Member A', 'Member B']
+        page.totalCount == 2
+        !Hibernate.isInitialized(page.first().team.members)
+        page.first().team.members*.name.sort() == ['Member A', 'Member B']
+
+        when: 'the team block also requests a fetch of the members'
+        manager.session.clear()
+        final fetched = RequestedJoinTwoBagMember.createCriteria().list {
+            team {
+                join('members')
+                members(joinType) { eq('name', 'Member A') }
+            }
+        }
+
+        then: 'the members are still fetched'
+        fetched*.name.sort() == ['Member A', 'Member B']
+        Hibernate.isInitialized(fetched.first().team.members)
+
+        where:
+        joinType << [0, 1]
+    }
+
+    void 'the block of a self-referencing collection inside an association block of a criteria query joins it without fetching it, as on 8.0.x: #description'() {
+        given: 'a node with three children, two of which match the block, and the owner of that node'
+        final root = new RequestedJoinTreeNode(name: 'Root').save(failOnError: true)
+        ['c1', 'c2', 'x3'].each { new RequestedJoinTreeNode(name: it, parent: root).save(failOnError: true) }
+        new RequestedJoinTreeOwner(name: 'Owner', node: root).save(failOnError: true, flush: true)
+        manager.session.clear()
+
+        when:
+        final List owners = RequestedJoinTreeOwner.createCriteria().list((Closure) criteria.clone())
+
+        then: 'the children of the node are not fetched, and hold each child once when they are read'
+        owners*.name == ['Owner']
+        !Hibernate.isInitialized(owners.first().node.children)
+        owners.first().node.children*.name.sort() == ['c1', 'c2', 'x3']
+
+        where:
+        description                | criteria
+        'a block without a type'   | { node { children { like('name', 'c%') } } }
+        'a block with a join type' | { node { children(0) { like('name', 'c%') } } }
+    }
+
+    void 'a right join that a block inside an association block makes keeps each null row next to a fetched collection'() {
+        given: 'a node with three children, and owners of two of them, so that no owner has a node below the children'
+        final root = new RequestedJoinTreeNode(name: 'Root').save(failOnError: true)
+        final children = ['c1', 'c2', 'x3'].collect { new RequestedJoinTreeNode(name: it, parent: root).save(failOnError: true) }
+        new RequestedJoinTreeOwner(name: 'Owner C1', node: children[0]).save(failOnError: true)
+        new RequestedJoinTreeOwner(name: 'Owner C2', node: children[1]).save(failOnError: true, flush: true)
+        manager.session.clear()
+        final Closure criteria = {
+            node { parent(2) { like('name', '%') } }
+            join('node.children', JoinType.LEFT)
+        }
+
+        when: 'the block of the parent right joins the parents, and the query fetches the children of the nodes'
+        final List rows = RequestedJoinTreeOwner.createCriteria().list((Closure) criteria.clone())
+
+        then: 'the list has a null row for each node that is the parent of no owner\'s node, and every count counts the rows'
+        rows.findAll { it != null }*.name.sort() == ['Owner C1', 'Owner C2']
+        rows.count { it == null } == 3
+        RequestedJoinTreeOwner.createCriteria().count((Closure) criteria.clone()) == rows.size()
+        RequestedJoinTreeOwner.createCriteria().list(max: 10, (Closure) criteria.clone()).totalCount == rows.size()
     }
 
     void 'deleteAll of an entity with a composite identifier fails with a message for a requested join through a join table'() {
@@ -2566,6 +2721,25 @@ class RequestedJoinTwoBagMember {
 class RequestedJoinTwoBagCoach {
     String name
     static belongsTo = [team: RequestedJoinTwoBagTeam]
+}
+
+@Entity
+class RequestedJoinTreeNode {
+    String name
+    RequestedJoinTreeNode parent
+    Collection<RequestedJoinTreeNode> children
+    static hasMany = [children: RequestedJoinTreeNode]
+    static mappedBy = [children: 'parent']
+
+    static constraints = {
+        parent nullable: true
+    }
+}
+
+@Entity
+class RequestedJoinTreeOwner {
+    String name
+    RequestedJoinTreeNode node
 }
 
 @Entity
