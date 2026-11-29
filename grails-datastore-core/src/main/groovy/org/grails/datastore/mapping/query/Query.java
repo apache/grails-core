@@ -1369,6 +1369,13 @@ public abstract class Query implements Cloneable, Serializable {
             return property;
         }
 
+        @Override
+        public PropertyNameCriterion withProperty(String property) {
+            Between copy = (Between) super.withProperty(property);
+            copy.property = property;
+            return copy;
+        }
+
         public Object getFrom() {
             return from;
         }

@@ -20,12 +20,19 @@ package grails.gorm.tests
 
 import jakarta.persistence.criteria.JoinType
 
+import spock.lang.Unroll
+
 import grails.gorm.DetachedCriteria
 import org.apache.grails.data.simple.core.GrailsDataCoreTckManager
 import org.apache.grails.data.testing.tck.base.GrailsDataTckSpec
+import org.apache.grails.data.testing.tck.domains.Face
+import org.apache.grails.data.testing.tck.domains.Nose
 import org.apache.grails.data.testing.tck.domains.Person
 import org.apache.grails.data.testing.tck.domains.Pet
+import org.grails.datastore.mapping.core.Session
 import org.grails.datastore.mapping.model.PersistentEntity
+import org.grails.datastore.mapping.model.types.Association
+import org.grails.datastore.mapping.query.AssociationQuery
 import org.grails.datastore.mapping.query.Query
 import org.grails.datastore.mapping.query.jpa.JpaQueryBuilder
 import org.springframework.dao.InvalidDataAccessResourceUsageException
@@ -37,9 +44,11 @@ class JpaQueryBuilderBulkWriteSpec extends GrailsDataTckSpec<GrailsDataCoreTckMa
 
     private static final String PET = 'org.apache.grails.data.testing.tck.domains.Pet'
     private static final String PERSON = 'org.apache.grails.data.testing.tck.domains.Person'
+    private static final String FACE = 'org.apache.grails.data.testing.tck.domains.Face'
+    private static final String NOSE = 'org.apache.grails.data.testing.tck.domains.Nose'
 
     void setupSpec() {
-        manager.registerDomainClasses(Person, Pet)
+        manager.registerDomainClasses(Person, Pet, Face, Nose)
     }
 
     private JpaQueryBuilder builder(Class type, DetachedCriteria criteria) {
@@ -311,6 +320,200 @@ class JpaQueryBuilderBulkWriteSpec extends GrailsDataTckSpec<GrailsDataCoreTckMa
         e.message == 'A IsNull criterion through an outer join cannot be used in a DELETE or UPDATE operation'
     }
 
+    @Unroll
+    void "a property comparison #operator through a to-one association keeps each side where it was written"() {
+        given:
+        DetachedCriteria criteria = new DetachedCriteria(Pet).build { "$method"('owner.age', 'age') }
+
+        expect:
+        builder(Pet, criteria).buildDelete().query ==
+                "DELETE FROM ${PET} pet WHERE (pet.owner.id IN (SELECT person0.id FROM ${PERSON} person0 WHERE person0.age${operator}pet.age))"
+
+        where:
+        method       | operator
+        'eqProperty' | '='
+        'neProperty' | '!='
+        'gtProperty' | '>'
+        'geProperty' | '>='
+        'ltProperty' | '<'
+        'leProperty' | '<='
+    }
+
+    void "a comparison of two properties of the same association reads both on the association"() {
+        given:
+        DetachedCriteria criteria = new DetachedCriteria(Pet).build { eqProperty 'owner.firstName', 'owner.lastName' }
+
+        expect:
+        builder(Pet, criteria).buildDelete().query.contains('WHERE person0.firstName=person0.lastName)')
+    }
+
+    void "a third subquery at the same position is numbered after the second"() {
+        given:
+        DetachedCriteria named = new DetachedCriteria(Person).build { isNotNull 'firstName' }.property('firstName')
+        DetachedCriteria criteria = new DetachedCriteria(Person).build {
+            'in'('firstName', named)
+            'in'('lastName', named)
+            'in'('firstName', named)
+        }
+
+        expect:
+        builder(Person, criteria).buildDelete().query.contains("SELECT person0_2.firstName FROM ${PERSON} person0_2 WHERE")
+    }
+
+    void "an or of one criterion requires the association by itself"() {
+        given:
+        DetachedCriteria criteria = new DetachedCriteria(Pet).build {
+            or { eq 'owner.lastName', 'Simpson' }
+        }
+
+        expect:
+        builder(Pet, criteria).buildDelete().query ==
+                "DELETE FROM ${PET} pet WHERE ((pet.owner.id IN (SELECT person0.id FROM ${PERSON} person0 WHERE person0.lastName=:p1)))"
+    }
+
+    void "an association of an association is required inside the required association"() {
+        given:
+        DetachedCriteria criteria = new DetachedCriteria(Nose).build {
+            or {
+                eq 'face.person.lastName', 'Simpson'
+                eq 'hasFreckles', true
+            }
+        }
+
+        when:
+        String query = builder(Nose, criteria).buildDelete().query
+
+        then:
+        query.contains(" AND nose.face.id IN (SELECT face0_1.id FROM ${FACE} face0_1 WHERE face0_1.person.id IN (SELECT person0_1.id FROM ${PERSON} person0_1))")
+    }
+
+    void "an association used in a subquery is required by the subquery"() {
+        given:
+        DetachedCriteria named = new DetachedCriteria(Pet).build {
+            or {
+                eq 'owner.lastName', 'Simpson'
+                eq 'name', 'Ted'
+            }
+        }.property('name')
+        DetachedCriteria criteria = new DetachedCriteria(Pet).build { 'in'('name', named) }
+
+        expect:
+        builder(Pet, criteria).buildDelete().query.contains(" AND pet0.owner.id IN (SELECT person0_1.id FROM ${PERSON} person0_1)))")
+    }
+
+    void "a select statement keeps the path of a subquery as it was written"() {
+        given:
+        DetachedCriteria named = new DetachedCriteria(Pet).build { eq 'owner.lastName', 'Simpson' }.property('name')
+        DetachedCriteria criteria = new DetachedCriteria(Pet).build { 'in'('name', named) }
+
+        expect:
+        new JpaQueryBuilder(manager.session.mappingContext.getPersistentEntity(Pet.name), criteria.criteria)
+                .buildDelete().query.contains('pet0.owner.id IN (SELECT')
+    }
+
+    void "a query on an association is written like a block"() {
+        given:
+        PersistentEntity pet = manager.session.mappingContext.getPersistentEntity(Pet.name)
+        AssociationQuery owner = new OwnerQuery(manager.session, pet.getPropertyByName('owner') as Association)
+        owner.add(new Query.Equals('lastName', 'Simpson'))
+        DetachedCriteria criteria = new DetachedCriteria(Pet)
+        criteria.add(owner)
+
+        expect:
+        builder(Pet, criteria).buildDelete().query ==
+                "DELETE FROM ${PET} pet WHERE (pet.owner.id IN (SELECT person0.id FROM ${PERSON} person0 WHERE person0.lastName=:p1))"
+    }
+
+    @Unroll
+    void "#comparison on an association read through a left join is written"() {
+        given:
+        DetachedCriteria criteria = new DetachedCriteria(Pet).join('owner', JoinType.LEFT)
+        criteria.add(new Query.Disjunction([criterion, new Query.Equals('name', 'Ted')]))
+
+        expect:
+        new JpaQueryBuilder(criteria).buildDelete().query.startsWith("DELETE FROM ${PET} pet WHERE ((pet.owner.id IN (SELECT")
+
+        where:
+        comparison          | criterion
+        'an equality'       | new Query.Equals('owner.age', 1)
+        'an inequality'     | new Query.NotEquals('owner.age', 1)
+        'a greater than'    | new Query.GreaterThan('owner.age', 1)
+        'a greater or equal' | new Query.GreaterThanEquals('owner.age', 1)
+        'a less than'       | new Query.LessThan('owner.age', 1)
+        'a less or equal'   | new Query.LessThanEquals('owner.age', 1)
+        'a range'           | new Query.Between('owner.age', 1, 2)
+        'a pattern'         | new Query.Like('owner.lastName', 'S%')
+        'a list of values'  | new Query.In('owner.age', [1, 2])
+        'a property comparison' | new Query.EqualsProperty('owner.age', 'age')
+    }
+
+    @Unroll
+    void "#comparison on an association read through a left join is refused"() {
+        given:
+        DetachedCriteria criteria = new DetachedCriteria(Pet).join('owner', JoinType.LEFT)
+        criteria.add(criterion)
+
+        when:
+        new JpaQueryBuilder(criteria).buildDelete()
+
+        then:
+        def e = thrown(InvalidDataAccessResourceUsageException)
+        e.message.contains('through an outer join')
+
+        where:
+        comparison           | criterion
+        'an empty list'      | new Query.In('owner.age', [])
+        'a null value'       | new Query.Equals('owner.age', null)
+        'a non-null test'    | new Query.IsNotNull('owner.age')
+        'a size'             | new Query.SizeEquals('owner.pets', 0)
+    }
+
+    void "a left join of one association does not reach past it"() {
+        given:
+        DetachedCriteria criteria = new DetachedCriteria(Nose).join('face', JoinType.LEFT).build {
+            isNull 'face.person.lastName'
+        }
+
+        when:
+        new JpaQueryBuilder(criteria).buildDelete()
+
+        then:
+        def e = thrown(InvalidDataAccessResourceUsageException)
+        e.message.contains('through an outer join')
+    }
+
+    void "a comparison with null is refused on an association and written on the entity"() {
+        when:
+        builder(Pet, new DetachedCriteria(Pet).build { eq 'name', null }).buildDelete()
+
+        then:
+        noExceptionThrown()
+
+        when:
+        builder(Pet, new DetachedCriteria(Pet).build { eq 'owner.lastName', null }).buildDelete()
+
+        then:
+        def e = thrown(InvalidDataAccessResourceUsageException)
+        e.message.contains('(owner.lastName)')
+    }
+
+    void "a join type requested inside an association block is refused"() {
+        given:
+        DetachedCriteria criteria = new DetachedCriteria(Pet).build {
+            owner {
+                join('pets', JoinType.LEFT)
+                eq 'lastName', 'Simpson'
+            }
+        }
+
+        when:
+        builder(Pet, criteria).buildDelete()
+
+        then:
+        def e = thrown(InvalidDataAccessResourceUsageException)
+        e.message.contains('inside an association block (owner)')
+    }
+
     void "a renderer registered for a criterion type writes it into a bulk statement"() {
         given:
         JpaQueryBuilder.registerHqlRenderer(ShoutCriterion) { Query.Criterion criterion, PersistentEntity entity, String logicalName,
@@ -342,6 +545,12 @@ class JpaQueryBuilderBulkWriteSpec extends GrailsDataTckSpec<GrailsDataCoreTckMa
         then:
         def e = thrown(InvalidDataAccessResourceUsageException)
         e.message == 'Queries of type UnknownCriterion are not supported by this implementation'
+    }
+
+    static class OwnerQuery extends AssociationQuery {
+        OwnerQuery(Session session, Association association) {
+            super(session, association.associatedEntity, association)
+        }
     }
 
     static class ShoutCriterion implements Query.Criterion {

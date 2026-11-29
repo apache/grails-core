@@ -108,6 +108,7 @@ class BulkWriteRowsSpec extends HibernateGormDatastoreSpec {
         'a requested left join and a block in or' | {
             new DetachedCriteria(BrTeam).join('club', JoinType.LEFT).build { or { club { eq('name', 'Arsenal') }; gt('wins', 40) } }
         }
+        'a range in a block in or'                 | { new DetachedCriteria(BrTeam).build { or { club { between('name', 'A', 'B') }; gt('wins', 40) } } }
         'a subquery with a block in or'       | {
             def subquery = BrTeam.where { club { name == 'Arsenal' } }.id()
             new DetachedCriteria(BrTeam).build { or { inList('id', subquery); eq('name', 'stray10') } }

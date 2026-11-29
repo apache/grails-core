@@ -127,6 +127,12 @@ class BulkWriteRowsSpec extends HibernateGormDatastoreSpec {
         'a requested left join and a block in or' | {
             new DetachedCriteria(BrTeam).join('club', JoinType.LEFT).build { or { club { eq('name', 'Arsenal') }; gt('wins', 40) } }
         }
+        'a range on a path in or'                  | { new DetachedCriteria(BrTeam).build { or { between('club.name', 'A', 'B'); gt('wins', 40) } } }
+        'a negated range on a path'                | { new DetachedCriteria(BrTeam).build { not { between('club.name', 'A', 'B') } } }
+        'a list of values on a path in or'         | { new DetachedCriteria(BrTeam).build { or { inList('club.name', ['Arsenal']); gt('wins', 40) } } }
+        'a negated pattern on a path'              | { new DetachedCriteria(BrTeam).build { not { like('club.name', 'Ars%') } } }
+        'a where query with a function in or'      | { BrTeam.where { lower(club.name) == 'arsenal' || wins > 40 } }
+        'a range in a block in or'                 | { new DetachedCriteria(BrTeam).build { or { club { between('name', 'A', 'B') }; gt('wins', 40) } } }
         'a subquery with a block in or'       | {
             def subquery = BrTeam.where { club { name == 'Arsenal' } }.id()
             new DetachedCriteria(BrTeam).build { or { inList('id', subquery); eq('name', 'stray10') } }
