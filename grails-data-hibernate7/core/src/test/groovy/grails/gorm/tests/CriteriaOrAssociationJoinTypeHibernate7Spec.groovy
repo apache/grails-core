@@ -137,6 +137,19 @@ class CriteriaOrAssociationJoinTypeHibernate7Spec extends HibernateGormDatastore
         found*.name == ['no-leaf']
     }
 
+    void 'a criterion on a dotted property inside a block in or requires its association, and with it that of the block'() {
+        given:
+        createTops()
+
+        expect: 'the top without a mid has no leaf either, so the other branch does not find it'
+        OjTop.createCriteria().list {
+            or {
+                mid { eq('leaf.name', 'leaf') }
+                eq('name', 'no-mid')
+            }
+        }*.name.sort() == ['full']
+    }
+
     void 'a block in or on an association whose entity has a composite id still requires the associated entity'() {
         given:
         OjCompositeChild kid = new OjCompositeChild(area: 'a', code: 'b', name: null).save(flush: true)
