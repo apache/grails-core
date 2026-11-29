@@ -5109,3 +5109,15 @@ only shows in a schema that Hibernate creates: an application that manages its s
 keeps the columns it has, and `hbm2ddl.auto: update` does not change an existing column.
 The one difference from a `String` property is a `maxSize` shorter than the longest constant name: `maxSize` does not validate an
 enum, so the column is made as long as the longest name, and no value of the enum fails at the database.
+
+==== A setting keeps the instances without an association in an `or` with Hibernate 7
+
+An association block written inside `or { }`, such as `or { author { eq('name', 'Stephen King') }; eq('title', 'Anonymous') }`, joins the association with an inner join, so it leaves out a book without an author before the other branch can match it (issue https://github.com/apache/grails-core/issues/16924[#16924]). A where query with `||` over an association, such as `Book.where { author.name == 'Stephen King' || title == 'Anonymous' }`, does the same. That is unchanged by default. As of Grails 8.0.1, GORM for Hibernate 7 reads the `grails.gorm.leftJoinAssociationInOr` setting, default `false`; see link:upgrading.html#compatibilitySettings[Compatibility Settings].
+
+With `grails.gorm.leftJoinAssociationInOr: true`:
+
+* The block is a left join, as the criteria guide describes the `or`, and the instances without the association are found by the other branches. A criteria query, a detached criteria, a where query, `count` and the `totalCount` of a paged list can return more rows. Search for association blocks inside `or`, and for where queries with `||` over an association.
+* A block still requires an associated entity that matches it: a null test in the block does not match an instance without the association. A block that names a left join, as in `author(1) { isNull('name') }`, does match it, and a block that names an inner join keeps the inner join. A join type given to a block in an `or` was ignored before.
+* A block outside an `or`, a block without criteria and the only branch of an `or` require the association as before. So does a block directly in a `not`, also when the `not` holds more than one criterion: only an `or`, such as the one in `not { or { ... } }`, keeps the instances without it.
+* As before, `count` and `totalCount` count a row for each matching element of a collection, so they can exceed the number of instances that the list returns.
+

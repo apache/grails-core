@@ -26,8 +26,10 @@ import jakarta.persistence.criteria.JoinType;
 import grails.gorm.DetachedCriteria;
 import grails.orm.HibernateCriteriaBuilder;
 import org.grails.datastore.gorm.query.criteria.DetachedAssociationCriteria;
+import org.grails.datastore.mapping.model.PersistentEntity;
 import org.grails.datastore.mapping.model.types.Embedded;
 import org.grails.datastore.mapping.query.Query;
+import org.grails.orm.hibernate.cfg.HibernateMappingContext;
 
 /**
  * Builds the {@link JoinPlan} of a query: it reads every alias, association block, dotted property and configured
@@ -109,7 +111,7 @@ final class JoinPlanner {
             @Override
             public void associationQuery(HibernateAssociationQuery query) {
                 String path = join(scope, query.associationPath);
-                target.declare(path, joinType(path, query.associationPath, ownerJoinTypes,
+                target.declare(path, joinType(path, query.associationPath, ownerJoinTypes, null,
                         !query.getAssociationCriteria().isEmpty()));
                 scan(query.getAssociationCriteria(), path, Map.of());
             }
@@ -154,7 +156,8 @@ final class JoinPlanner {
         boolean declaredByCreateAlias = block.getAlias() != null && createdAliases.contains(block.getAlias()) &&
                 path.equals(aliasPaths.get(block.getAlias()));
         if (!declaredByCreateAlias) {
-            target.declare(path, joinType(path, block.getAssociationPath(), ownerJoinTypes, !block.getCriteria().isEmpty()));
+            target.declare(path, joinType(path, block.getAssociationPath(), ownerJoinTypes, block.getRequestedJoinType(),
+                    !block.getCriteria().isEmpty()));
         }
         if (block.getAlias() != null) {
             aliasPaths.put(block.getAlias(), path);
@@ -164,12 +167,13 @@ final class JoinPlanner {
 
     /**
      * The join type a block asks for: the one configured for its path, then the one its container configured for
-     * it, and otherwise an inner join, or a left join when the block is a branch of a disjunction: the entities
-     * without the association are then still found by the other branches. A block without criteria asks only for
-     * the join, so it keeps the inner join.
+     * it, and otherwise an inner join. With {@code grails.gorm.leftJoinAssociationInOr}, a block that is a branch of
+     * a disjunction takes the join type it names, and is a left join when it names none and has criteria: the entities
+     * without the association are then still found by the other branches. A block without criteria asks only for the
+     * join, so it keeps the inner join.
      */
     private JoinType joinType(String path, String associationPath, Map<String, JoinType> ownerJoinTypes,
-                              boolean restricts) {
+                              JoinType requested, boolean restricts) {
         JoinType configured = target.configured(path);
         if (configured == null) {
             configured = ownerJoinTypes.get(associationPath);
@@ -177,11 +181,22 @@ final class JoinPlanner {
         if (configured != null) {
             return configured;
         }
-        if (restricts && disjunctions > 0) {
-            target.alternative(path);
-            return JoinType.LEFT;
+        if (disjunctions > 0 && keepsAlternatives()) {
+            if (requested != null) {
+                return requested;
+            }
+            if (restricts) {
+                target.alternative(path);
+                return JoinType.LEFT;
+            }
         }
         return JoinType.INNER;
+    }
+
+    private boolean keepsAlternatives() {
+        PersistentEntity entity = criteria.getPersistentEntity();
+        return entity != null && entity.getMappingContext() instanceof HibernateMappingContext context &&
+                context.isLeftJoinAssociationInOr();
     }
 
     /**

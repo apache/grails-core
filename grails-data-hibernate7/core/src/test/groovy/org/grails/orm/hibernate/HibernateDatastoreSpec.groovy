@@ -27,6 +27,7 @@ import org.grails.orm.hibernate.GrailsHibernateTemplate
 import org.hibernate.FlushMode
 import org.springframework.context.ApplicationContext
 import org.springframework.context.support.GenericApplicationContext
+import spock.lang.Unroll
 
 import java.io.IOException
 import java.lang.reflect.UndeclaredThrowableException
@@ -93,6 +94,39 @@ class HibernateDatastoreSpec extends HibernateGormDatastoreSpec {
         
         cleanup:
         testDatastore.close()
+    }
+
+    @Unroll
+    void "the setting leftJoinAssociationInOr = #setting logs the removal warning: #warns"() {
+        given:
+        Map<String, Object> config = [(Settings.SETTING_DB_CREATE): 'create-drop']
+        if (setting != null) {
+            config['grails.gorm.leftJoinAssociationInOr'] = setting
+        }
+        PrintStream previousErrorStream = System.err
+        ByteArrayOutputStream output = new ByteArrayOutputStream()
+        PrintStream errorStream = new PrintStream(output, true, 'UTF-8')
+        System.setErr(errorStream)
+        HibernateDatastore testDatastore = null
+
+        when:
+        try {
+            testDatastore = new HibernateDatastore(config, GHUBook)
+        }
+        finally {
+            System.setErr(previousErrorStream)
+            errorStream.close()
+            testDatastore?.close()
+        }
+
+        then:
+        output.toString('UTF-8').contains('grails.gorm.leftJoinAssociationInOr is explicitly false') == warns
+
+        where:
+        setting | warns
+        null    | false
+        true    | false
+        false   | true
     }
 
     void "test resolveTenantIds returns empty list in non-multi-tenant mode"() {

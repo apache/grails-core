@@ -25,7 +25,7 @@ import grails.gorm.DetachedCriteria
 import grails.gorm.annotation.Entity
 
 /**
- * A join type the caller names is kept: where the caller joined the association with a left join, a block on it in an
+ * With {@code grails.gorm.leftJoinAssociationInOr}, a join type the caller names is kept: where the caller joined the association with a left join, a block on it in an
  * {@code or} finds the entities without the association, while a block that names none is joined with a left join by
  * the planner and requires the associated entity.
  */
@@ -33,6 +33,7 @@ class CriteriaOrAssociationJoinTypeHibernate7Spec extends HibernateGormDatastore
 
     void setupSpec() {
         manager.registerDomainClasses(OjParent, OjChild, OjCompositeParent, OjCompositeChild, OjTop, OjMid, OjLeaf)
+        manager.grailsConfig['grails.gorm.leftJoinAssociationInOr'] = true
     }
 
     private void createParents() {
