@@ -1406,3 +1406,11 @@ only shows in a schema that Hibernate creates: an application that manages its s
 keeps the columns it has, and `hbm2ddl.auto: update` does not change an existing column.
 The one difference from a `String` property is a `maxSize` shorter than the longest constant name: `maxSize` does not validate an
 enum, so the column is made as long as the longest name, and no value of the enum fails at the database.
+
+==== A JSON number of more than 1,000 characters is parsed as a string
+
+`request.JSON`, `JSON.parse` and the `JSONObject` and `JSONArray` constructors that take a `String` no longer convert an
+unquoted value of more than 1,000 characters to a number. Such a value is kept as a `String`, as a value that isn't a
+number is. Previously it was converted to a number, usually a `BigInteger` or a `BigDecimal`. An application that reads
+numbers that long can convert the `String` with `new BigDecimal(value)` or `new BigInteger(value)`. Numbers of up to
+1,000 characters are converted as before.
