@@ -34,6 +34,7 @@ import grails.databinding.converters.FormattedValueConverter
 import grails.databinding.converters.ValueConverter
 import grails.databinding.events.DataBindingListener
 import grails.databinding.initializers.ValueInitializer
+import org.grails.databinding.BigDecimalScaleCheck
 import org.grails.databinding.ClosureValueConverter
 import org.grails.databinding.ClosureValueInitializer
 import org.grails.databinding.IndexedPropertyReferenceDescriptor
@@ -93,6 +94,15 @@ class SimpleDataBinder implements DataBinder {
     ] as List<Class>
 
     static final INDEXED_PROPERTY_REGEX = /(.*)\[\s*([^\s]*)\s*\]\s*$/
+
+    /**
+     * The lists, arrays and maps found to hold no {@code BigDecimal} with a scale beyond
+     * {@link BigDecimalScaleCheck#MAX_SCALE} while the outermost {@link #doBind} of the thread runs. A nested object is
+     * bound from a part of the value of the property that holds it, so its binding does not look into that part again.
+     * {@link #convert} checks each value it converts once more, so a value changed in place while it is bound, such as
+     * by a listener, is not converted either.
+     */
+    private static final ThreadLocal<Set<Object>> SCALE_CHECKED_CONTAINERS = new ThreadLocal<Set<Object>>()
 
     int autoGrowCollectionLimit = 256
 
@@ -220,6 +230,20 @@ class SimpleDataBinder implements DataBinder {
     }
 
     protected void doBind(obj, DataBindingSource source, String filter, List whiteList, List blackList, DataBindingListener listener, errors) {
+        boolean outermost = SCALE_CHECKED_CONTAINERS.get() == null
+        if (outermost) {
+            SCALE_CHECKED_CONTAINERS.set(Collections.newSetFromMap(new IdentityHashMap<Object, Boolean>()))
+        }
+        try {
+            bindProperties(obj, source, filter, whiteList, blackList, listener, errors)
+        } finally {
+            if (outermost) {
+                SCALE_CHECKED_CONTAINERS.remove()
+            }
+        }
+    }
+
+    private void bindProperties(obj, DataBindingSource source, String filter, List whiteList, List blackList, DataBindingListener listener, errors) {
 
         def keys = source.getPropertyNames()
         for (String key in keys) {
@@ -233,6 +257,11 @@ class SimpleDataBinder implements DataBinder {
                 if (metaProperty) { // normal property
                     if (isOkToBind(metaProperty, whiteList, blackList)) {
                         def val = source[key]
+                        def scaleError = BigDecimalScaleCheck.check(val, SCALE_CHECKED_CONTAINERS.get())
+                        if (scaleError != null) {
+                            addBindingError(obj, propName, val, scaleError, listener, errors)
+                            continue
+                        }
                         try {
                             def converter = getValueConverter(obj, metaProperty.name)
                             if (converter) {
@@ -250,7 +279,12 @@ class SimpleDataBinder implements DataBinder {
                         metaProperty = obj.metaClass.getMetaProperty(descriptor.propertyName)
                         if (metaProperty && isOkToBind(metaProperty, whiteList, blackList)) {
                             def val = source.getPropertyValue(key)
-                            processIndexedProperty(obj, metaProperty, descriptor, val, source, listener, errors)
+                            def scaleError = BigDecimalScaleCheck.check(val, SCALE_CHECKED_CONTAINERS.get())
+                            if (scaleError != null) {
+                                addBindingError(obj, propName, val, scaleError, listener, errors)
+                            } else {
+                                processIndexedProperty(obj, metaProperty, descriptor, val, source, listener, errors)
+                            }
                         }
                     } else if (propName.startsWith('_') && propName.length() > 1) { // boolean special handling
                         def restOfPropertyName = propName[1..-1]
@@ -799,6 +833,10 @@ class SimpleDataBinder implements DataBinder {
     }
 
     protected convert(Class typeToConvertTo, value) {
+        NumberFormatException scaleError = BigDecimalScaleCheck.checkOutsideMaps(value)
+        if (scaleError != null) {
+            throw scaleError
+        }
         if (value == null || typeToConvertTo.isAssignableFrom(value?.getClass())) {
             return value
         }
