@@ -1410,3 +1410,5 @@ enum, so the column is made as long as the longest name, and no value of the enu
 ==== A where query with a subquery that uses the enclosing alias inside `||` or `&&` compiles
 
 As of Grails 7.0.18, a `where` query such as `name == 'x' || exists(Club.where { id == t.club }.property('name'))`, where `t` is an alias of the enclosing query declared with `def t = Team`, compiles (issue https://github.com/apache/grails-core/issues/17177[#17177]). It failed to compile with a `NullPointerException` from the Groovy class generator, with `||` and `&&` alike and in a method or a static property. An explicit `or { }` or `and { }` block was not affected.
+
+The same correction makes a `where` query run that reads a variable declared around it inside a negation, such as `!(title == wanted)`. It failed when the query was built, with a `MissingPropertyException`, or with a `ClassCastException` in statically compiled code.

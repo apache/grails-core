@@ -99,6 +99,23 @@ ${body}
         'in a where on a criteria that is kept' | "NestedCallPerson.adults.where { firstName in where { lastName == 'x' }.firstName }"
     }
 
+    void 'a where query beside an anonymous class that implements a trait compiles'() {
+        when:
+        compile('''trait NestedCallGreeter {
+    String greet(String name) { "hi $name" }
+}
+
+@ApplyDetachedCriteriaTransform
+class NestedCallHolder {
+    static query(String name) {
+        def greeter = new NestedCallGreeter() {}
+        NestedCallPerson.where { firstName == name || age > 1 }
+    }''')
+
+        then:
+        noExceptionThrown()
+    }
+
     void 'a criteria that a constructor keeps in a field keeps the restriction that the first method adds'() {
         given:
         Class<?> type = compile('''class NestedCallHolder {
