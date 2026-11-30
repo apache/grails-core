@@ -348,6 +348,29 @@ class AssociationSortSpec extends GrailsDataTckSpec<GrailsDataHibernate7TckManag
         }*.name == ['Arsenal First Team', 'Chelsea First Team']
     }
 
+    void 'an association block inside a junction is joined with the #joinType join #request'() {
+        given: 'an employee without a manager and one managed by her'
+        final ann = new AssociationSortEmployee(name: 'Ann').save(failOnError: true)
+        new AssociationSortEmployee(name: 'Bob', manager: ann).save(failOnError: true, flush: true)
+        manager.session.clear()
+
+        when:
+        final results = query.call()
+
+        then: 'a block without a join type of its own keeps the join type that the query requests for its association'
+        results*.name.sort() == expected
+        results.totalCount == expected.size()
+
+        where:
+        request                                                  | joinType | query || expected
+        'that join requests before the junction'                 | 'left'   | { -> Team.createCriteria().list(max: 10) { join('club', JoinType.LEFT); or { club { eq('name', 'Arsenal') }; isNull('club') } } } || ['Arsenal First Team', 'Unattached First Team']
+        'that createAlias requests before the junction'          | 'left'   | { -> Team.createCriteria().list(max: 10) { createAlias('club', 'c', 1); or { club { eq('name', 'Arsenal') }; isNull('club') } } } || ['Arsenal First Team', 'Unattached First Team']
+        'that join requests before a nested junction'            | 'left'   | { -> Team.createCriteria().list(max: 10) { join('club', JoinType.LEFT); and { or { club { eq('name', 'Arsenal') }; isNull('club') } } } } || ['Arsenal First Team', 'Unattached First Team']
+        'that join requests for a self-referencing block'        | 'inner'  | { -> AssociationSortEmployee.createCriteria().list(max: 10) { join('manager', JoinType.INNER); or { manager { eq('name', 'Ann') }; eq('name', 'Ann') } } } || ['Bob']
+        'that createAlias requests for a self-referencing block' | 'inner'  | { -> AssociationSortEmployee.createCriteria().list(max: 10) { createAlias('manager', 'm', 0); or { manager { eq('name', 'Ann') }; eq('name', 'Ann') } } } || ['Bob']
+        'of a self-referencing block without a request'          | 'left'   | { -> AssociationSortEmployee.createCriteria().list(max: 10) { or { manager { eq('name', 'Ann') }; eq('name', 'Ann') } } } || ['Ann', 'Bob']
+    }
+
     @Requires({ instance.leftJoinSort })
     void 'a #api sorted by #sort keeps a player without a contract'() {
         given: 'the contract of a player has the key, so the player has no column to sort by'

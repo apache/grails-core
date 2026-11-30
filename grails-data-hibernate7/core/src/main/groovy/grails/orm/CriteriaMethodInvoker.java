@@ -53,6 +53,9 @@ public class CriteriaMethodInvoker {
 
     private final HibernateCriteriaBuilder builder;
 
+    // the number of and, or and not closures that the builder is evaluating, see evaluatedByBuilder
+    private int junctionDepth;
+
     public CriteriaMethodInvoker(HibernateCriteriaBuilder builder) {
         this.builder = builder;
     }
@@ -217,7 +220,11 @@ public class CriteriaMethodInvoker {
                 Class<?> associationClass = builder.getClassForAssociationType(attribute);
                 builder.setTargetClass(associationClass);
                 try {
-                    if (!embedded) {
+                    // a block inside a junction without a join type of its own keeps the join type that the query
+                    // already requests for its association, so the junction can match the rows of that join
+                    boolean requestedJoinType = junctionDepth > 0 && !hasMoreThanOneArg &&
+                            hibernateQuery.getDetachedCriteria().getJoinTypes().containsKey(name);
+                    if (!embedded && !requestedJoinType) {
                         JoinType joinType;
                         if (hasMoreThanOneArg) {
                             joinType = builder.convertFromInt((Integer) args[0]);
@@ -284,7 +291,8 @@ public class CriteriaMethodInvoker {
      * Returns a closure that has the builder evaluate the closure of {@code and}, {@code or} or {@code not}, as it
      * evaluates every other closure of a criteria query. The criteria that open the junction would evaluate it
      * themselves, so an association block inside the junction would not be a block of the builder: a join type
-     * given to it would be ignored, and its orders would stay in the block.
+     * given to it would be ignored, and its orders would stay in the block. A block without a join type still
+     * keeps the join type that the query already requests for its association.
      */
     Closure<?> evaluatedByBuilder(Closure<?> callable) {
         return new Closure<Object>(builder) {
@@ -293,7 +301,12 @@ public class CriteriaMethodInvoker {
 
             @SuppressWarnings("unused") // called reflectively by the Groovy runtime as the closure body
             public Object doCall() {
-                invokeClosureNode(callable);
+                junctionDepth++;
+                try {
+                    invokeClosureNode(callable);
+                } finally {
+                    junctionDepth--;
+                }
                 return null;
             }
         };
