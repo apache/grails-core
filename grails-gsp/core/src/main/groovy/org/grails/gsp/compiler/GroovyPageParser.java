@@ -1439,14 +1439,16 @@ public class GroovyPageParser implements Tokens {
     /**
      * Whether the code of a line of a {@code %{ }%} scriptlet can go on on the next line after a backslash and
      * mean what it means with a space in place of the line break. It cannot after a {@code /}, which can start
-     * a comment that a line break ends, nor after the keyword {@code assert}, not a name that contains it, as an assertion that fails quotes its code
-     * and would quote the backslash.
+     * a comment that a line break ends, nor after the word {@code assert}, as an assertion that fails quotes its
+     * code and would quote the backslash. A name that only contains assert, such as {@code assertValid}, does not
+     * count. The word in a string or in a quoted name, as in {@code m.'assert'}, does, as telling it apart from the
+     * keyword would take parsing Groovy; the code of that line then goes on up to the end of the line.
      */
     private static boolean continuesOnNextLine(StringBuilder code) {
-        return code.indexOf("/") < 0 && !containsAssertKeyword(code);
+        return code.indexOf("/") < 0 && !containsWordAssert(code);
     }
 
-    private static boolean containsAssertKeyword(StringBuilder code) {
+    private static boolean containsWordAssert(StringBuilder code) {
         int ix = code.indexOf("assert");
         while (ix >= 0) {
             int end = ix + "assert".length();
