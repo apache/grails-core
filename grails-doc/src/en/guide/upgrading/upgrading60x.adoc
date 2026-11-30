@@ -1406,3 +1406,9 @@ only shows in a schema that Hibernate creates: an application that manages its s
 keeps the columns it has, and `hbm2ddl.auto: update` does not change an existing column.
 The one difference from a `String` property is a `maxSize` shorter than the longest constant name: `maxSize` does not validate an
 enum, so the column is made as long as the longest name, and no value of the enum fails at the database.
+
+==== A where query held by a static field is on the class it names
+
+As of Grails 7.0.18, a `where` or `whereLazy` query on another domain class that a static field or static property of a domain class holds, such as `static recent = Author.where { name == 'x' }` in `Book`, queries `Author`. It queried `Book`, the class that holds it, and failed to compile when `Book` lacked a property that the query names. To query `Book` as before, name it: `Book.where { ... }`.
+
+A call to `find`, `findAll` or `where` with a closure on a class that is not a domain class, held by such a field or property, is left as written. It became a query on the class that holds it.
