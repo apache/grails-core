@@ -59,6 +59,9 @@ public class CriteriaMethodInvoker {
     // the associations of the queried class whose block or alias is given a join type, which the fetch argument keeps
     private final Set<String> typedJoins = new HashSet<>();
 
+    // the number of and, or and not closures that the builder is evaluating, see evaluatedByBuilder
+    private int junctionDepth;
+
     public CriteriaMethodInvoker(HibernateCriteriaBuilder builder) {
         this.builder = builder;
     }
@@ -254,14 +257,20 @@ public class CriteriaMethodInvoker {
                 builder.setTargetClass(associationClass);
                 try {
                     DetachedCriteria<?> oldDetachedCriteria = hibernateQuery.getDetachedCriteria();
+                    boolean requestedJoinType = oldDetachedCriteria.getJoinTypes().containsKey(name) ||
+                            oldDetachedCriteria.getSupersededJoinTypes().containsKey(name);
                     if (!embedded) {
                         if (hasMoreThanOneArg) {
-                            joinBlock(hibernateQuery, oldDetachedCriteria, name, builder.convertFromInt((Integer) args[0]));
-                            if (!(oldDetachedCriteria instanceof DetachedAssociationCriteria<?>)) {
-                                typedJoins.add(name);
+                            // a block inside a junction keeps the join type that the query already requests for its
+                            // association, also over a join type of its own, so the junction can match the rows of
+                            // that join
+                            if (junctionDepth == 0 || !requestedJoinType) {
+                                joinBlock(hibernateQuery, oldDetachedCriteria, name, builder.convertFromInt((Integer) args[0]));
+                                if (!(oldDetachedCriteria instanceof DetachedAssociationCriteria<?>)) {
+                                    typedJoins.add(name);
+                                }
                             }
-                        } else if (!oldDetachedCriteria.getJoinTypes().containsKey(name) &&
-                                !oldDetachedCriteria.getSupersededJoinTypes().containsKey(name)) {
+                        } else if (!requestedJoinType) {
                             if (associationClass.equals(oldTargetClass)) {
                                 // default to left join on the same table
                                 joinBlock(hibernateQuery, oldDetachedCriteria, name, JoinType.LEFT);
@@ -348,8 +357,8 @@ public class CriteriaMethodInvoker {
      * Returns a closure that has the builder evaluate the closure of {@code and}, {@code or} or {@code not}, as it
      * evaluates every other closure of a criteria query. The criteria that open the junction would evaluate it
      * themselves, so an association block inside the junction would not be a block of the builder: a join type
-     * given to it would be ignored, and its orders would stay in the block. A block without a join type still
-     * keeps the join type that the query already requests for its association.
+     * given to it would be ignored, and its orders would stay in the block. A block still keeps the join type that
+     * the query already requests for its association, also over a join type of its own.
      */
     Closure<?> evaluatedByBuilder(Closure<?> callable) {
         return new Closure<Object>(builder) {
@@ -358,7 +367,12 @@ public class CriteriaMethodInvoker {
 
             @SuppressWarnings("unused") // called reflectively by the Groovy runtime as the closure body
             public Object doCall() {
-                invokeClosureNode(callable);
+                junctionDepth++;
+                try {
+                    invokeClosureNode(callable);
+                } finally {
+                    junctionDepth--;
+                }
                 return null;
             }
         };
