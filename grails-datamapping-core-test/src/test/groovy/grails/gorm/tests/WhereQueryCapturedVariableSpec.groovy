@@ -123,6 +123,26 @@ class CapturedHolder {
     }
 
     @Unroll
+    void 'a #compilation where query with #shape keeps its rows'() {
+        given:
+        Class<?> type = compile(compilation == 'dynamic' ? '' : '@CompileStatic', "static List find() { ${query}.list()*.title }")
+
+        expect:
+        CapturedBook.withNewSession { type.find().sort() } == rows
+
+        where:
+        [compilation, row] << [['dynamic'], [
+            ['an association compared with a call that uses it', "CapturedBook.where { author.name in ['a'].collect { it.toString() } }", ['a']],
+            ['it inside an association block', "CapturedBook.where { author { String.valueOf(it)\n name == 'a' } }", ['a']],
+            ['a closure that reads it inside an or', "CapturedBook.where { pages in [3, 4].findAll { n -> it == null } || title == 'a' }", ['a', 'c']],
+            ['it in a junction inside a junction', "CapturedBook.where { title == 'a' || (pages > 1 && id == it?.id) }", ['a']],
+        ]].combinations()
+        shape = row[0]
+        query = row[1]
+        rows = row[2]
+    }
+
+    @Unroll
     void 'a where query with #shape reads a variable that it declares'() {
         given:
         Class<?> type = compile('', "static List find() { ${query}.list()*.title }")
