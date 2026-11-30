@@ -1,6 +1,6 @@
 ---
 name: grails-datastore-developer
-description: Guide for changing the Grails Data layer (grails-datastore-core, grails-datamapping-core and the datastore modules) with the whole surface in view, covering module layering, database variance, stateful builders such as DetachedCriteria, internal API, cross-datastore and cross-version parity, and how to test and review such changes
+description: Guide for changing the Grails Data layer (grails-datastore-core, grails-datamapping-core and the datastore modules), covering what a pull request holds, module layering, database variance, stateful builders such as DetachedCriteria, internal API, cross-datastore and cross-version parity, and how to test and review such changes
 license: Apache-2.0
 ---
 <!--
@@ -11,7 +11,7 @@ Licensed to the Apache Software Foundation (ASF) under one or more contributor l
 
 ## What I Do
 
-- Make a change to the Data layer start from the whole surface it touches, not from the one case that was reported.
+- Keep a pull request to the issue it fixes, and check the surface the change touches so that it breaks nothing.
 - Keep the layering: `grails-datastore-core` and `grails-datamapping-core` hold logic that every datastore needs, and each datastore module holds what only its engine knows.
 - Keep the differences between databases and between Hibernate versions in one declaration per module.
 - Guide changes to stateful builders and caches, where a fix to one way in leaves the others behind.
@@ -27,6 +27,22 @@ Activate this skill for changes under:
 
 Use `hibernate-developer` as well for Hibernate 7 binding and SQM work, and `test-fixer` to run and read the results.
 
+## Scope: What a Pull Request Holds
+
+A pull request fixes the example in its issue, and nothing else. Before you fix any further case, from a reviewer, from a review agent or from your own reading, run it on the target branch without your change:
+
+| What the run shows | What happens |
+|---|---|
+| It fails there too | A new issue and a reply |
+| It fails only with a setting the pull request adds, turned on | A new issue and a reply |
+| The change breaks it with default settings | Fix it in the pull request |
+| The example in the issue still fails | Fix it in the pull request |
+
+- The reply says what the run showed and names the new issue. The description lists that issue under "Not in this pull request".
+- While part of its own issue is left unfixed, the pull request says "Part of" that issue, not "Fixes".
+- When a reviewer still requests the change, the author decides before any code is added.
+- This section governs the rest of the skill. The lists below are for fixing the issue and for finding what the change breaks, not for widening the fix.
+
 ## Layering
 
 - **Core is universal.** A type in `grails-datastore-core` or `grails-datamapping-core` must make sense to a datastore that is not SQL. It never names a database, a dialect, a driver or a JDBC URL. A fact that differs by store reaches core as a question on `Datastore` (for example `getUniqueNulls()`), and each module answers it.
@@ -37,21 +53,21 @@ Use `hibernate-developer` as well for Hibernate 7 binding and SQM work, and `tes
 
 ## The Whole-Surface Protocol
 
-Run it before changing a type that holds state or hides a decision: a builder, a cache, a lazy value, a lookup table, a translator. The cost of skipping it is rounds of review, each fixing the case the last reviewer happened to try.
+Run it before changing a type that holds state or hides a decision: a builder, a cache, a lazy value, a lookup table, a translator. It shows what the change can break. A failure it finds that also happens without the change gets its own issue.
 
 1. **Inventory the state.** List every field, including the ones a subclass or an inner class reaches, and the way each is copied (`clone`, `newInstance`, a shared reference).
 2. **Inventory the ways in.** List every method that writes it, every method that reads it, and every caller in other modules. Do not trust a search for one name. `DetachedCriteria` is written by `add`, the criterion DSL, `order`, `sort`, `join`, `select`, `setAlias`, `createAlias`, the projection methods and the clone-and-modify methods, and read by `getCriteria`, `getProjections`, `getOrders` and by translators in the H5 builder, the H7 handlers, `JpaQueryBuilder`, `DynamicFinder`, MongoDB, Neo4j and the in-memory datastore.
 3. **State the invariant in one sentence** and put it in the class Javadoc. For a deferred criteria it is: the pending closure runs once, under a lock, before any read, write or copy, and a query reads a copy.
 4. **Enforce it at a chokepoint**, not at each call site: one method that every way in calls first. A rule that depends on each author remembering it fails at the next method someone adds.
-5. **Test the invariant, not the report.** Write a table with one row for each way in, and assert the invariant for each (`DetachedCriteriaDeferredQuerySpec`, in review with the deferred-criteria fix, is the model). A new method then has an obvious place to go and an obvious failure if it is missed.
+5. **Test the invariant the change relies on.** Write a table with one row for each way in that the change touches, and assert the invariant for each (`DetachedCriteriaDeferredQuerySpec`, in review with the deferred-criteria fix, is the model). A new method then has an obvious place to go and an obvious failure if it is missed.
 6. **Check what the type is shared with.** Mutable lists handed out by a getter, a shallow `clone`, a projection list shared between two objects and a reader that bypasses the accessor are the usual leaks.
 7. **Remember Groovy does not enforce `private` or `protected`.** Dynamic code, `.@field` and in-class names reach the field directly, so a field being private proves nothing about who reads it.
 
 ## Before You Push
 
-A reviewer who finds one bug has found a sample of a class. Find the class yourself, before the review does. The review of one criteria change took ten rounds, each with a different case of the same two questions: where does the property resolve, and does a branch of an `or` keep its rows. A table written first would have answered all ten.
+Check that the change fixes the example in the issue and breaks nothing. [Scope](#scope-what-a-pull-request-holds) says what to do with a case that fails.
 
-1. **Name the dimensions of the change.** For a criteria translator, a `where` or finder rewrite, a validator or a constraint, write down each of these and pick the rows that are meaningful:
+1. **Name the dimensions of the change.** For a criteria translator, a `where` or finder rewrite, a validator or a constraint, go through these and pick the rows that the issue's example uses or that the change can break:
    - **The criterion**: comparison, range (`between`, `gt`), `in`/`inList`, `like`/`ilike`/`rlike`, `isNull`/`isNotNull`, `isEmpty`/`isNotEmpty`, size, property-to-property, subquery.
    - **The scope the property resolves in**: the root entity; a nested association block; a block on a relationship entity (Neo4j); an embedded component; a self-referential association; an inherited or abstract target; a composite or named id; an owner and a target that have a property of the same name.
    - **The context**: top level; inside `or`; inside `not`; an `or` nested in an `and` nested in an `or`; inside a subquery; with a projection, an order, `max`/`offset` or a join that is already there.
@@ -91,7 +107,7 @@ A reviewer who finds one bug has found a sample of a class. Find the class yours
 
 ## Pitfalls to Avoid
 
-- Do not fix the reported example and stop. Ask which other methods reach the same state.
+- Do not grow a pull request beyond its issue. A case that already failed before the change gets its own issue.
 - Do not add a second list of databases, dialects or modes. Extend the one declaration.
 - Do not put database names, SQL, or JDBC knowledge in a core type.
 - Do not hand out a mutable list that a translator may change. Hand out a copy, or an unmodifiable view.
