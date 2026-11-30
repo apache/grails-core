@@ -136,6 +136,8 @@ Request bodies are another source. Grails' JSON parsing, which `request.JSON` an
 
 A number in a request body can also hold a request thread. Data binding binds a `BigDecimal`, and looks up a domain class instance by one, only when its scale is at most 1,000 either way, because converting one with a larger scale to an `Integer`, a `Long` or a `BigInteger`, or rounding it to the scale of a `scale` constraint, takes time that grows faster than the scale: the JSON body `{"quantity": 1e-99999999}` would hold a request thread for minutes. Earlier versions of Grails bound such numbers (CVE-2026-138232). Arithmetic on a `BigDecimal` that an application reads from a request in another way, or from another source, has the same cost, so bound the scale of such values as well.
 
+Request parameters can also hold a request thread. Data binding converts a text to a `BigDecimal`, a `BigInteger` or a `Number`, alone or as an element of an array or a list, only when it has at most 1,000 characters, because converting a longer one takes time that grows with the square of its length: a form field of 400,000 digits bound to a `BigDecimal` property would hold a request thread for about two and a half seconds, and Tomcat accepts forms of up to 2 MB by default. Earlier versions of Grails converted texts of any length (CVE-2026-138316).
+
 
 [[encryptedTokens]]
 ==== Tokens that are encrypted but not signed
