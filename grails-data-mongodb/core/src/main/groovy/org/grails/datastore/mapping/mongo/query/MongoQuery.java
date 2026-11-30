@@ -149,7 +149,7 @@ public class MongoQuery extends BsonQuery implements QueryArgumentsAware {
             }
         });
 
-        QueryHandler<AssociationQuery> associationHandler = new QueryHandler<AssociationQuery>() {
+        queryHandlers.put(AssociationQuery.class, new QueryHandler<AssociationQuery>() {
             public void handle(EmbeddedQueryEncoder queryEncoder, AssociationQuery criterion, Document query, PersistentEntity entity) {
                 Association<?> association = criterion.getAssociation();
                 PersistentEntity associatedEntity = association.getAssociatedEntity();
@@ -162,15 +162,15 @@ public class MongoQuery extends BsonQuery implements QueryArgumentsAware {
                 } else if (associatedEntity instanceof EmbeddedPersistentEntity || association instanceof Embedded) {
                     Document associatedEntityQuery = new Document();
                     populateMongoQuery(queryEncoder, associatedEntityQuery, criterion.getCriteria(), associatedEntity);
-                    String propertyKey = getPropertyName(entity, association.getName());
-                    prefixEmbeddedQuery(propertyKey, associatedEntityQuery, query);
+                    for (String property : associatedEntityQuery.keySet()) {
+                        String propertyKey = getPropertyName(entity, association.getName());
+                        query.put(propertyKey + '.' + property, associatedEntityQuery.get(property));
+                    }
                 } else {
                     throw new UnsupportedOperationException("Join queries are not supported by MongoDB");
                 }
             }
-        };
-        queryHandlers.put(AssociationQuery.class, associationHandler);
-        queryHandlers.put(ResolvedAssociationQuery.class, associationHandler);
+        });
 
         queryHandlers.put(WithinBox.class, new QueryHandler<WithinBox>() {
             public void handle(EmbeddedQueryEncoder queryEncoder, WithinBox withinBox, Document query, PersistentEntity entity) {
@@ -444,7 +444,7 @@ public class MongoQuery extends BsonQuery implements QueryArgumentsAware {
      * {@code age > avg(age)}, takes the one value the subquery returns, and {@code in} and {@code notIn} take all of
      * them. A comparison against a subquery that returns no row matches no row, as in SQL, where the comparison is
      * unknown, and so is its negation: {@code not { age > (empty) }} matches no row either. A subquery that returns
-     * more than one row for a comparison is rejected. Subqueries inside an association block are resolved too.
+     * more than one row for a comparison is rejected.
      * {@code exists}, {@code notExists} and the {@code all} and {@code some} forms are rejected with an
      * {@link InvalidDataAccessResourceUsageException}, as they are not supported.</p>
      */
@@ -488,14 +488,6 @@ public class MongoQuery extends BsonQuery implements QueryArgumentsAware {
         }
         if (criterion instanceof SubqueryCriterion) {
             throw unsupportedSubquery(criterion.getClass().getSimpleName());
-        }
-        if (criterion instanceof AssociationQuery associationQuery) {
-            Junction nested = associationQuery.getCriteria();
-            Junction resolved = (Junction) resolveSubqueries((Criterion) nested, negated);
-            if (resolved == nested) {
-                return criterion;
-            }
-            return new ResolvedAssociationQuery(associationQuery, resolved);
         }
         if (criterion instanceof PropertyCriterion property && property.getValue() instanceof QueryableCriteria subquery) {
             if (!(criterion instanceof Equals || criterion instanceof NotEquals || criterion instanceof GreaterThan ||
@@ -574,19 +566,6 @@ public class MongoQuery extends BsonQuery implements QueryArgumentsAware {
         return new InvalidDataAccessResourceUsageException("The " + form + " subquery form is not supported by " +
                 getClass().getSimpleName() + ". Select the values first and query with them, " +
                 "or use a comparison or in against a subquery.");
-    }
-
-    /**
-     * A copy of an association block that holds the criteria with their subqueries resolved. The constructor of
-     * {@link AssociationQuery} is protected, so the copy is a subclass, and it is registered with the handler of the
-     * association block.
-     */
-    private static final class ResolvedAssociationQuery extends AssociationQuery {
-
-        ResolvedAssociationQuery(AssociationQuery source, Junction resolved) {
-            super(source.getSession(), source.getEntity(), source.getAssociation());
-            this.criteria = resolved;
-        }
     }
 
     private Document getMongoQuery(Junction queryCriteria) {
@@ -869,40 +848,6 @@ public class MongoQuery extends BsonQuery implements QueryArgumentsAware {
                 queryHandler.handle(queryEncoder, criterion, dbo, entity);
             } else {
                 throw new InvalidDataAccessResourceUsageException("Queries of type " + criterion.getClass().getSimpleName() + " are not supported by this implementation");
-            }
-        }
-    }
-
-    /**
-     * Rewrites a query built against an embedded entity so it applies to the owning document,
-     * qualifying each property name with the embedded property's path. Logical operators such as
-     * {@code $and} and {@code $or} must stay at the current level (a key like {@code extRef1.$and}
-     * matches nothing), so their nested documents are rewritten recursively instead.
-     */
-    private static void prefixEmbeddedQuery(String prefix, Document source, Document target) {
-        for (String key : source.keySet()) {
-            Object value = source.get(key);
-            if (key.charAt(0) == '$') {
-                if (!(value instanceof List)) {
-                    // A top-level operator whose value is not a rewritable list of clauses
-                    // (e.g. $where from a property-to-property comparison, or $text) cannot be
-                    // qualified with the embedded path - prefixing it would silently match nothing.
-                    throw new UnsupportedOperationException("Criterion [" + key +
-                            "] is not supported inside an embedded association query");
-                }
-                List<Object> rewritten = new ArrayList<>();
-                for (Object element : (List<?>) value) {
-                    if (element instanceof Document) {
-                        Document rewrittenElement = new Document();
-                        prefixEmbeddedQuery(prefix, (Document) element, rewrittenElement);
-                        rewritten.add(rewrittenElement);
-                    } else {
-                        rewritten.add(element);
-                    }
-                }
-                target.put(key, rewritten);
-            } else {
-                target.put(prefix + '.' + key, value);
             }
         }
     }
