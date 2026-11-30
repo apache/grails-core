@@ -152,10 +152,17 @@ class SelectTagTests extends AbstractGrailsTagTests {
     @Test
     void testSelectIgnoresOptionDisabledWithoutOptionKey() {
         assertOutputNotContains('disabled', '<g:select optionDisabled="${{ true }}" name="foo" from="[1, 2]" />')
-        assertOutputNotContains(
-                'disabled',
-                '<g:select optionDisabled="${{ true }}" name="foo" keys="[1, 2]" from="${names}" />',
-                [names: ['Foo', 'Bar']])
+    }
+
+    @Test
+    void testSelectIgnoresOptionDisabledWithKeys() {
+        final list = [new SelectTestObject(id: 1L, name: 'Foo', retired: true), new SelectTestObject(id: 2L, name: 'Bar', retired: true)]
+        final withoutOptionKey = '<g:select optionDisabled="retired" name="foo" keys="[1, 2]" from="${objList}" />'
+        final withOptionKey = '<g:select optionKey="id" optionValue="name" optionDisabled="retired" name="foo" keys="[3, 4]" from="${objList}" />'
+
+        assertOutputNotContains('disabled', withoutOptionKey, [objList: list])
+        assertOutputContains('<option value="3" >Foo</option>', withOptionKey, [objList: list])
+        assertOutputContains('<option value="4" >Bar</option>', withOptionKey, [objList: list])
     }
 
     /**
