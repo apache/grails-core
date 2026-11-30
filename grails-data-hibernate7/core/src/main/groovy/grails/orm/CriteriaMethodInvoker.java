@@ -356,15 +356,13 @@ public class CriteriaMethodInvoker {
      * once the closure of the query has been evaluated, unless the query requests a join type for the path of the
      * block from the queried class, or the enclosing block for its association, before or after the junction. The
      * request then takes the place of the join type of the block, as it does for a block of an association of the
-     * queried class, whose join type the query keeps for the same path. A join type for the path that a later join,
-     * select or fetch mode replaced leaves the block its own join type, as on 8.0.0.
+     * queried class, whose join type the query keeps for the same path.
      */
     private void joinBlocksInJunctions(HibernateQuery hibernateQuery) {
         DetachedCriteria<?> criteria = hibernateQuery.getDetachedCriteria();
         try {
             for (BlockJoin join : blockJoinsInJunctions) {
-                if (!criteria.getJoinTypes().containsKey(join.path()) &&
-                        !requestsJoinType(join.container(), join.association())) {
+                if (!requestsJoinType(criteria, join.path()) && !requestsJoinType(join.container(), join.association())) {
                     hibernateQuery.setDetachedCriteria(join.container());
                     joinBlock(hibernateQuery, join.container(), join.association(), join.joinType());
                 }
