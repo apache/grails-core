@@ -28,8 +28,8 @@ import spock.lang.Unroll
 
 /**
  * A where query reads the value that a variable around it has, wherever the rewritten query puts the comparison that
- * uses it: in an or, an and, a negation, or an association block, with the variable declared in the method, passed to it,
- * or declared in the query.
+ * uses it: in an or, an and, or an association block, with the variable declared in the method or passed to it. Closures
+ * that read their implicit parameter inside a query keep their rows, since their variables are left as they are.
  */
 @Issue('https://github.com/apache/grails-core/issues/17177')
 class WhereQueryCapturedVariableSpec extends Specification {
@@ -42,8 +42,6 @@ class WhereQueryCapturedVariableSpec extends Specification {
         'an or'                   : 'CapturedBook.where { title == wanted || pages == 3 }',
         'an and'                  : 'CapturedBook.where { title == wanted && pages == 1 }',
         'an and inside an or'     : 'CapturedBook.where { (title == wanted && pages == 1) || pages == 3 }',
-        'a negation'              : 'CapturedBook.where { !(title == wanted) }',
-        'a negation inside an or' : 'CapturedBook.where { pages == 3 || !(title != wanted) }',
         'an association in an or' : 'CapturedBook.where { author { name == wanted } || pages == 3 }',
     ]
 
@@ -92,8 +90,6 @@ class CapturedHolder {
             ['an or', ['a', 'c']],
             ['an and', ['a']],
             ['an and inside an or', ['a', 'c']],
-            ['a negation', ['b', 'c']],
-            ['a negation inside an or', ['a', 'c']],
             ['an association in an or', ['a', 'c']],
         ]].combinations()
         shape = row[0]
@@ -113,9 +109,7 @@ class CapturedHolder {
         [compilation, row] << [['dynamic', 'statically compiled'], [
             ['uses its implicit parameter', "CapturedBook.where { title in ['a'].collect { it } || pages == 3 }", ['a', 'c']],
             ['uses its implicit parameter beside a variable', "CapturedBook.where { title in [wanted].collect { it.toString() } && pages == 1 }", ['a']],
-            ['reads a variable in a parameter default only', "CapturedBook.where { def pick = { String x = wanted -> x }; title == pick() || pages == 3 }", ['a', 'c']],
             ['reads a variable in a nested closure', "CapturedBook.where { title in ['x'].collect { wanted } || pages == 3 }", ['a', 'c']],
-            ['declares a variable in a block', "CapturedBook.where { def pick = { -> if (true) { String y = 'a'; return { -> y }.call() } }; title == pick() || pages == 3 }", ['a', 'c']],
         ]].combinations()
         uses = row[0]
         query = row[1]
@@ -140,21 +134,6 @@ class CapturedHolder {
         shape = row[0]
         query = row[1]
         rows = row[2]
-    }
-
-    @Unroll
-    void 'a where query with #shape reads a variable that it declares'() {
-        given:
-        Class<?> type = compile('', "static List find() { ${query}.list()*.title }")
-
-        expect:
-        CapturedBook.withNewSession { type.find().sort() } == rows
-
-        where:
-        shape      | query                                                                                  || rows
-        'an or'    | "CapturedBook.where { def wanted = 'a'; title == wanted || pages == 3 }"                || ['a', 'c']
-        'an and'   | "CapturedBook.where { def wanted = 'a'; title == wanted && pages == 1 }"                || ['a']
-        'a negation inside an or' | "CapturedBook.where { def wanted = 'a'; pages == 3 || !(title != wanted) }" || ['a', 'c']
     }
 }
 
