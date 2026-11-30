@@ -294,8 +294,8 @@ abstract class AbstractHibernateGormInstanceApi<D> extends GormInstanceApi<D> {
                 persister.setPropertyValue(target, persister.getVersionProperty(), persister.getVersion(managedTwin))
             }
             // Hibernate's own test for an instance that merge() inserts: the id and version unsaved values, and for
-            // an id it cannot judge a look at the row. A new instance is left alone after the insert, whatever id
-            // type it has and whatever changes it tracks.
+            // an id it cannot judge a look at the row. The changes of the instance given are not marked on a new
+            // instance, whatever id type it has.
             boolean transientBefore = !alreadyManaged && ForeignKeys.isTransient(target.getClass().name, target, Boolean.FALSE, implementor)
             Object merged = session.merge(target)
             // an interceptor that says the instance is not transient sends merge down the detached path, which finds
@@ -308,9 +308,6 @@ abstract class AbstractHibernateGormInstanceApi<D> extends GormInstanceApi<D> {
                 } else {
                     changed.each { String name -> ((DirtyCheckable) merged).markDirty(name) }
                 }
-            }
-            if (inserted && merged instanceof DirtyCheckable && !merged.is(target)) {
-                ((DirtyCheckable) merged).trackChanges()
             }
             session.lock(merged, LockMode.NONE)
             if (flush) {

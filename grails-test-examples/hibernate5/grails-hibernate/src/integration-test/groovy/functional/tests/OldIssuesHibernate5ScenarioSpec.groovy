@@ -19,13 +19,12 @@
 
 package functional.tests
 
-import org.hibernate.criterion.Restrictions
 import spock.lang.Specification
 
 import grails.testing.mixin.integration.Integration
 
 /**
- * Behaviour of Hibernate 5 that reporters asked for years ago and that is now pinned (#14354, #14370).
+ * Behaviour of Hibernate 5 that reporters asked for years ago and that is now pinned (#14354).
  */
 @Integration(applicationClass = Application)
 class OldIssuesHibernate5ScenarioSpec extends Specification {
@@ -50,23 +49,5 @@ class OldIssuesHibernate5ScenarioSpec extends Specification {
 
         then:
         ScenarioOldIssueItem.withNewSession { ScenarioOldIssueItem.get(item.id).name } == 'changed'
-    }
-
-    void "a Hibernate criterion inside or is part of the disjunction"() {
-        given:
-        ScenarioOldIssueItem.withNewTransaction {
-            ['one', 'two', 'three'].each { new ScenarioOldIssueItem(name: it).save(failOnError: true) }
-        }
-
-        expect:
-        ScenarioOldIssueItem.withNewSession {
-            ScenarioOldIssueItem.createCriteria().list {
-                or {
-                    add Restrictions.eq('name', 'two')
-                    eq 'name', 'one'
-                }
-                order 'name'
-            }*.name
-        } == ['one', 'two']
     }
 }

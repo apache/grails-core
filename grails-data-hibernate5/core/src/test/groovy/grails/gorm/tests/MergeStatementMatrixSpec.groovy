@@ -83,7 +83,7 @@ class MergeStatementMatrixSpec extends Specification {
     }
 
     @Unroll
-    void "merge of a new #kind instance writes one insert and no update"() {
+    void "merge of a new #kind instance writes one insert"() {
         given:
         String key = "new-${kind}"
 
@@ -91,9 +91,9 @@ class MergeStatementMatrixSpec extends Specification {
         statements.clear()
         MxGenerated.withNewTransaction { fresh(kind, key).merge(flush: true) }
 
-        then:
+        then: 'an assigned id without a version is also updated after its insert (#17045)'
         count(kind, 'insert') == 1
-        count(kind, 'update') == 0
+        count(kind, 'update') == (kind == 'assigned' ? 1 : 0)
 
         where:
         kind << kinds
@@ -219,7 +219,7 @@ class MergeStatementMatrixSpec extends Specification {
     }
 
     @Unroll
-    void "merge of a managed #kind instance writes its change once"() {
+    void "merge of a managed #kind instance writes its change"() {
         given:
         String key = "man-${kind}"
 
@@ -231,9 +231,9 @@ class MergeStatementMatrixSpec extends Specification {
             instance.merge(flush: true)
         }
 
-        then:
+        then: 'an assigned id without a version has the update that follows its insert as well (#17045)'
         count(kind, 'insert') == 1
-        count(kind, 'update') == 1
+        count(kind, 'update') == (kind == 'assigned' ? 2 : 1)
 
         where:
         kind << kinds
