@@ -946,6 +946,7 @@ With GORM for Hibernate, a where query, a detached criteria, a dynamic finder or
 
 - A negated condition on an embedded value (`address { ne('city', x) }`, `not { address { eq('city', x) } }`, `where { address.city != x }`) also matched an owner with no embedded value (issue #17187), because MongoDB's `$ne`, `$nin`, `$not` and `$nor` match a missing field. That owner no longer matches, as with Hibernate: the embedded value is required in the `or` branch that holds the negation.
 - An owner whose embedded value exists with the property unset still matches a negated condition, as before. Queries that returned owners without an embedded value return fewer rows, and `deleteAll()` and `updateAll()` select the same rows.
+- A `not` or an `or` inside an embedded block matched no owner; it now returns the owners that satisfy it. A subquery inside an association block is run too.
 
 # After the Upgrade
 
