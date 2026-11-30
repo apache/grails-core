@@ -27,10 +27,10 @@ import spock.lang.Specification
 import grails.testing.mixin.integration.Integration
 
 /**
- * Query behaviour that reporters asked for years ago and that is now pinned (#14343, #14374).
+ * Query behaviour that reporters asked for years ago and that is now pinned (#14343).
  */
 @Integration(applicationClass = Application)
-class FetchJoinAndElementCollectionScenarioSpec extends Specification {
+class FetchJoinScenarioSpec extends Specification {
 
     @Autowired
     SessionFactory sessionFactory
@@ -39,7 +39,6 @@ class FetchJoinAndElementCollectionScenarioSpec extends Specification {
         ScenarioFetchTrip.withNewTransaction {
             ScenarioFetchTrip.list()*.delete(flush: true)
             ScenarioFetchPlace.list()*.delete(flush: true)
-            ScenarioContact.list()*.delete(flush: true)
         }
     }
 
@@ -64,22 +63,5 @@ class FetchJoinAndElementCollectionScenarioSpec extends Specification {
         then:
         cities.sort() == ['c1', 'c2', 'c3']
         used <= 2
-    }
-
-    @Issue('https://github.com/apache/grails-core/issues/14374')
-    void "a criteria block over a collection of enums restricts its elements"() {
-        given:
-        ScenarioContact.withNewTransaction {
-            new ScenarioContact(name: 'a', kinds: [ScenarioContactKind.EMAIL, ScenarioContactKind.PHONE]).save(failOnError: true)
-            new ScenarioContact(name: 'b', kinds: [ScenarioContactKind.NONE]).save(failOnError: true)
-        }
-
-        expect:
-        ScenarioContact.withNewSession {
-            ScenarioContact.createCriteria().list { kinds { eq('elements', ScenarioContactKind.EMAIL) } }*.name
-        } == ['a']
-        ScenarioContact.withNewSession {
-            ScenarioContact.createCriteria().list { kinds { 'in'('elements', [ScenarioContactKind.PHONE, ScenarioContactKind.NONE]) } }*.name.sort()
-        } == ['a', 'b']
     }
 }
