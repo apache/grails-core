@@ -280,6 +280,27 @@ class AssociationJoinTypeSpec extends GrailsDataTckSpec<GrailsDataHibernate7TckM
         JoinType.INNER || TEAMS_WITH_A_CLUB.size()
     }
 
+    void 'list with #description in the fetch argument and a null max returns a page of every instance that the query lists, as with Hibernate 5'() {
+        given: 'a bag team with a member, and one without'
+        new RequestedJoinBagTeam(name: 'Full team').addToMembers(name: 'Member A').save(failOnError: true)
+        new RequestedJoinBagTeam(name: 'Empty team').save(failOnError: true, flush: true)
+        manager.session.clear()
+
+        when:
+        final List results = query.call()
+
+        then: 'a null max limits nothing, and the total of the page counts what it lists'
+        results instanceof HibernatePagedResultList
+        results*.name.sort() == names
+        results.totalCount == names.size()
+
+        where:
+        description                    | query                                                                            || names
+        'an inner join'                | { Team.list(max: null, fetch: [club: JoinType.INNER]) }                          || TEAMS_WITH_A_CLUB
+        'a left join'                  | { Team.list(max: null, fetch: [club: JoinType.LEFT]) }                           || ALL_TEAMS
+        'a bag fetched next to a sort' | { RequestedJoinBagTeam.list(max: null, sort: 'name', fetch: [members: 'join']) } || ['Empty team', 'Full team']
+    }
+
     void 'a page of list that #description is a HibernatePagedResultList, which serializes with its max, offset and total'() {
         given: 'three teams, two of them with members'
         final alpha = new RequestedJoinSerialTeam(name: 'Alpha')
@@ -771,6 +792,36 @@ class AssociationJoinTypeSpec extends GrailsDataTckSpec<GrailsDataHibernate7TckM
         'fetchMode of a criteria query'      | { RequestedJoinBagTeam.createCriteria().list(max: 10) { fetchMode('members', FetchMode.JOIN); fetchMode('trophies', FetchMode.JOIN); order('members.name'); order('name') } } | { RequestedJoinBagTeam.createCriteria().list(max: 10) { join('members', JoinType.LEFT); join('trophies'); order('members.name'); order('name') } }           || ['Empty', 'Full', 'Trophies']
     }
 
+    void 'fetchMode #mode of a criteria query leaves the association to be loaded when it is read, as on 8.0.x and with Hibernate 5'() {
+        given: 'a team with two members and two coaches, which are both bags, and a team with two players'
+        final full = new RequestedJoinTwoBagTeam(name: 'Full')
+        full.addToMembers(name: 'Member A').addToMembers(name: 'Member B')
+        full.addToCoaches(name: 'Coach A').addToCoaches(name: 'Coach B')
+        full.save(failOnError: true, flush: true)
+        savePlayer('Second Arsenal Player', Team.findByName('Arsenal First Team'))
+        manager.session.clear()
+
+        when: 'the query names the fetch mode for both bags'
+        final List teams = RequestedJoinTwoBagTeam.createCriteria().list { fetchMode('members', mode); fetchMode('coaches', mode) }
+
+        then: 'neither bag is fetched, so Hibernate has no two bags to refuse'
+        teams*.name == ['Full']
+        !Hibernate.isInitialized(teams.first().members)
+        !Hibernate.isInitialized(teams.first().coaches)
+
+        when: 'a page is sorted by the players, with the fetch mode for them'
+        manager.session.clear()
+        final page = Team.createCriteria().list(max: 10) { fetchMode('players', mode); order('players.name') }
+
+        then: 'the sort joins the players with an inner join, as without a fetch mode, so the page has a row for each player and leaves out the team without players'
+        page*.name == ['Arsenal First Team', 'Chelsea First Team', 'MU First Team', 'Arsenal First Team', 'Unattached First Team']
+        page.totalCount == 5
+        page.every { !Hibernate.isInitialized(it.players) }
+
+        where:
+        mode << [FetchMode.DEFAULT, FetchMode.SELECT]
+    }
+
     void 'the total of #api counts each instance once when the list fetches a collection behind an association'() {
         given: 'a team with three players, so that the join of the players of a player has nine rows for them'
         saveTeamWithAPlayerWithoutContract()
@@ -1041,22 +1092,25 @@ class AssociationJoinTypeSpec extends GrailsDataTckSpec<GrailsDataHibernate7TckM
         query.build { order('club.name') }.count() == rows.size()
     }
 
-    void 'a right join that #description keeps each null row next to a fetched collection, in the list, count and the total of a page'() {
+    void 'the players that a query fetches next to a right join that #description are fetched with the query, so the null rows of the right join are listed as one and every count counts the teams'() {
         given: 'two clubs without a team, and a team with two players'
         new Club(name: 'Teamless A').save(failOnError: true)
         new Club(name: 'Teamless B').save(failOnError: true)
         savePlayer('Second Arsenal Player', Team.findByName('Arsenal First Team'))
         manager.session.clear()
+        sqlCapture.statements.clear()
 
         when: 'the query fetches the players of the teams'
         final List rows = Team.createCriteria().list((Closure) criteria.clone())
+        final List<String> playerLoads = sqlCapture.statements.findAll { it.contains('from player') }
 
-        then: 'the list has a null row for each of those clubs, the players are loaded, and every count counts the rows'
+        then: 'only a right join that the query requests has the players loaded after the query, so Hibernate lists both clubs without a team as one null row, and a count counts the teams, as countDistinct does'
         rows.findAll { it != null }*.name.sort() == TEAMS_WITH_A_CLUB
-        rows.count { it == null } == 2
+        rows.count { it == null } == 1
+        playerLoads.isEmpty()
         rows.find { it?.name == 'Arsenal First Team' }.players*.name.sort() == ['Arsenal Player', 'Second Arsenal Player']
-        Team.createCriteria().count((Closure) criteria.clone()) == rows.size()
-        Team.createCriteria().list(max: 10, (Closure) criteria.clone()).totalCount == rows.size()
+        Team.createCriteria().count((Closure) criteria.clone()) == TEAMS_WITH_A_CLUB.size()
+        Team.createCriteria().list(max: 10, (Closure) criteria.clone()).totalCount == TEAMS_WITH_A_CLUB.size()
 
         where:
         description                                       | criteria
@@ -1087,6 +1141,25 @@ class AssociationJoinTypeSpec extends GrailsDataTckSpec<GrailsDataHibernate7TckM
         'join of a criteria query'        | { Team.createCriteria().list(max: 10, sort: 'players.name') { join('club', JoinType.RIGHT); join('club'); join('players', JoinType.LEFT) } }
         'select of a detached criteria'   | { new DetachedCriteria(Team).join('club', JoinType.RIGHT).select('club').join('players', JoinType.LEFT).list(max: 10, sort: 'players.name') }
         'an order through the fetch'      | { Team.createCriteria().list(max: 10, sort: 'players.name') { join('club', JoinType.RIGHT); join('club'); join('players', JoinType.LEFT); order('club.name') } }
+    }
+
+    void 'a page of players sorted by the players of their team, which it fetches next to a right join that select replaced, fetches them with the query and counts the players'() {
+        given: 'a team with two players'
+        savePlayer('Second Arsenal Player', Team.findByName('Arsenal First Team'))
+        manager.session.clear()
+
+        when: 'the right join of the team is replaced, and the club of the team is fetched with a left join'
+        final page = Player.createCriteria().list(max: 10, sort: 'team.players.name') {
+            join('team', JoinType.RIGHT)
+            select('team')
+            join('team.club', JoinType.LEFT)
+            join('team.players', JoinType.LEFT)
+        }
+
+        then: 'the query requests no right join, so it fetches the players of the teams itself, lists each player once and counts the players'
+        page*.name.sort() == ['Arsenal Player', 'Chelsea Player', 'MU Player', 'Second Arsenal Player', 'Unattached Player']
+        page.totalCount == 5
+        page.every { Hibernate.isInitialized(it.team.players) }
     }
 
     void 'association blocks inside an association block of a criteria query join their collections without fetching them, as on 8.0.x'() {
@@ -1196,7 +1269,7 @@ class AssociationJoinTypeSpec extends GrailsDataTckSpec<GrailsDataHibernate7TckM
         'a block with a join type' | { node { children(0) { like('name', 'c%') } } }
     }
 
-    void 'a right join that a block inside an association block makes keeps each null row next to a fetched collection'() {
+    void 'the collection that a query fetches next to a right join that a block inside an association block makes is fetched with the query, so the null rows of the right join are listed as one'() {
         given: 'a node with three children, and owners of two of them, so that no owner has a node below the children'
         final root = new RequestedJoinTreeNode(name: 'Root').save(failOnError: true)
         final children = ['c1', 'c2', 'x3'].collect { new RequestedJoinTreeNode(name: it, parent: root).save(failOnError: true) }
@@ -1211,11 +1284,12 @@ class AssociationJoinTypeSpec extends GrailsDataTckSpec<GrailsDataHibernate7TckM
         when: 'the block of the parent right joins the parents, and the query fetches the children of the nodes'
         final List rows = RequestedJoinTreeOwner.createCriteria().list((Closure) criteria.clone())
 
-        then: 'the list has a null row for each node that is the parent of no owner\'s node, and every count counts the rows'
+        then: 'the query requests no right join, so it fetches the children itself: Hibernate lists the three nodes that are the parent of no owner\'s node as one null row, and a count counts the owners, as countDistinct does'
         rows.findAll { it != null }*.name.sort() == ['Owner C1', 'Owner C2']
-        rows.count { it == null } == 3
-        RequestedJoinTreeOwner.createCriteria().count((Closure) criteria.clone()) == rows.size()
-        RequestedJoinTreeOwner.createCriteria().list(max: 10, (Closure) criteria.clone()).totalCount == rows.size()
+        rows.count { it == null } == 1
+        rows.findAll { it != null }.every { Hibernate.isInitialized(it.node.children) }
+        RequestedJoinTreeOwner.createCriteria().count((Closure) criteria.clone()) == 2
+        RequestedJoinTreeOwner.createCriteria().list(max: 10, (Closure) criteria.clone()).totalCount == 2
     }
 
     void 'deleteAll of an entity with a composite identifier fails with a message for a requested join through a join table'() {
@@ -1498,8 +1572,8 @@ class AssociationJoinTypeSpec extends GrailsDataTckSpec<GrailsDataHibernate7TckM
         new AssociationJoinTypePost(title: 'Untagged post').save(failOnError: true, flush: true)
         manager.session.clear()
 
-        expect: 'a fetched collection repeats the post for each element in some of the queries'
-        query.call()*.title.unique() == ['Tagged post']
+        expect: 'each query returns the tagged post once, although it fetches the post with a row for each tag'
+        query.call()*.title == ['Tagged post']
 
         where:
         description           | query

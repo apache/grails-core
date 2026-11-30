@@ -612,10 +612,11 @@ public class HibernateCriteriaBuilder extends GroovyObjectSupport implements Bui
      * @param fetchMode The fetch mode to set
      */
     public void fetchMode(String associationPath, FetchMode fetchMode) {
-        if (fetchMode.equals(FetchMode.SELECT)) {
-            hibernateQuery.getDetachedCriteria().select(associationPath);
-        } else {
+        // only the join mode fetches the association with the query, as the fetch argument of a dynamic finder reads it
+        if (fetchMode.equals(FetchMode.JOIN)) {
             hibernateQuery.getDetachedCriteria().join(associationPath);
+        } else {
+            hibernateQuery.getDetachedCriteria().select(associationPath);
         }
     }
 
