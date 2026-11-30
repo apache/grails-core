@@ -99,6 +99,10 @@ ext {
             // CVE-2026-110729, which affects only jackson-core 3.2.0 to 3.2.3.
             'jackson-bom.version'           : '3.2.4',
             'jquery.version'                : '4.0.0',
+            // Security: jedis 8.0.2, which Spring Boot 4.2.0 manages, pulls 20260719, the first release that
+            // fixes CVE-2026-59171 (GHSA-ghc9-756g-vrcv), unbounded numeric strings in JSONTokener that take
+            // super-linear time to convert. grails-bom manages the newer 20260814, as on Grails 7 and 8.
+            'json.version'                  : '20260814',
             'nimbus-jose-jwt.version'       : '10.10',
             // Includes the follow-up logout redirect and direct-client CSRF fixes on the 6.5.x line.
             'pac4j.version'                 : '6.5.9',
@@ -202,6 +206,8 @@ ext {
             'jackson-bom-core'         : "tools.jackson.core:jackson-core:${bomDependencyVersions['jackson-bom.version']}",
             'jackson-bom-databind'     : "tools.jackson.core:jackson-databind:${bomDependencyVersions['jackson-bom.version']}",
             'jquery'                   : "org.webjars.npm:jquery:${bomDependencyVersions['jquery.version']}",
+            // Security override of the version jedis pulls in - see json.version
+            'json'                     : "org.json:json:${bomDependencyVersions['json.version']}",
             // Security override of the transitive 3.5.1 - see plexus-utils.version
             'plexus-utils'                : "org.codehaus.plexus:plexus-utils:${bomDependencyVersions['plexus-utils.version']}",
             // Required alongside plexus-utils 4.x - see plexus-xml.version

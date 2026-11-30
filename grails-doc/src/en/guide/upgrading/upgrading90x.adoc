@@ -136,6 +136,12 @@ Undertow left a request reading as a forward once a forward to a path had return
 Spring Framework 7.1's observation filter then took an asynchronous request that had forwarded, for example to an error controller, for a plain one, and reported its failure twice.
 `grails-undertow` now restores the dispatcher type when the forward returns, so a filter that reads `getDispatcherType()` once its chain has returned sees `REQUEST` or `ASYNC` rather than `FORWARD`, as it does on Tomcat and Jetty.
 
+* *On Undertow, asynchronous processing ends once the error its dispatch sent has been answered.*
+A request or asynchronous dispatch that started asynchronous processing and then sent an error that no error page maps to left that processing to the asynchronous timeout, as Tomcat does: its listeners heard `onTimeout`, and then `onComplete`, only once the timeout had passed.
+`grails-undertow` now completes such processing once the error has been sent, as Jetty does, so its listeners hear `onComplete` when the response is out and do not hear `onTimeout`, and `ServerHttpObservationFilter` ends the observation of the request then rather than at the timeout.
+An `AsyncListener` that handles such a request in `onTimeout` handles it in `onComplete` instead.
+Processing whose error an error page answers is completed once the error page has run, as in Grails 8.
+
 * *`http.server.requests.active` is no longer registered by default.*
 Spring Boot 4.2 makes this long task timer opt-in.
 A dashboard or alert that reads it sets `management.metrics.observations.include-active-long-task-timer` to `true`, which replaces `management.metrics.observations.ignored-meters`.
