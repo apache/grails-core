@@ -18,6 +18,7 @@
  */
 package grails.plugin.json.view
 
+import grails.plugin.json.builder.JsonOutput
 import grails.plugin.json.view.api.GrailsJsonViewHelper
 import grails.plugin.json.view.api.internal.TemplateRenderer
 import spock.lang.Specification
@@ -87,5 +88,32 @@ class TemplateRendererSpec extends Specification {
 
         then:
         1 * mockViewHelper.render([template:"/foo/foo", model:[foo:null], collection:[o], var:'foo'])
+    }
+
+    void 'every render method of the view helper is delegated'() {
+        given:
+        val viewHelper = Mock(GrailsJsonViewHelper)
+        val renderer = new TemplateRenderer(viewHelper)
+        val written = Stub(JsonOutput.JsonWritable)
+        val object = new Object()
+        val arguments = [includes: ['name']]
+        val customizer = { }
+
+        when:
+        val results = [
+                renderer.render([template: 'foo']),
+                renderer.render(object, arguments, customizer),
+                renderer.render(object, arguments),
+                renderer.render(object),
+                renderer.render(object, customizer),
+        ]
+
+        then:
+        1 * viewHelper.render([template: 'foo']) >> written
+        1 * viewHelper.render(object, arguments, customizer) >> written
+        1 * viewHelper.render(object, arguments) >> written
+        1 * viewHelper.render(object) >> written
+        1 * viewHelper.render(object, customizer) >> written
+        results.every { it.is(written) }
     }
 }
