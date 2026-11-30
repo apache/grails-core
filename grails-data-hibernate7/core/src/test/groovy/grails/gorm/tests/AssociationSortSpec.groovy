@@ -357,18 +357,22 @@ class AssociationSortSpec extends GrailsDataTckSpec<GrailsDataHibernate7TckManag
         when:
         final results = query.call()
 
-        then: 'a block without a join type of its own keeps the join type that the query requests for its association'
+        then: 'the join type that the query requests for the association before the junction applies to the block, also over a join type of the block'
         results*.name.sort() == expected
         results.totalCount == expected.size()
 
         where:
-        request                                                  | joinType | query || expected
-        'that join requests before the junction'                 | 'left'   | { -> Team.createCriteria().list(max: 10) { join('club', JoinType.LEFT); or { club { eq('name', 'Arsenal') }; isNull('club') } } } || ['Arsenal First Team', 'Unattached First Team']
-        'that createAlias requests before the junction'          | 'left'   | { -> Team.createCriteria().list(max: 10) { createAlias('club', 'c', 1); or { club { eq('name', 'Arsenal') }; isNull('club') } } } || ['Arsenal First Team', 'Unattached First Team']
-        'that join requests before a nested junction'            | 'left'   | { -> Team.createCriteria().list(max: 10) { join('club', JoinType.LEFT); and { or { club { eq('name', 'Arsenal') }; isNull('club') } } } } || ['Arsenal First Team', 'Unattached First Team']
-        'that join requests for a self-referencing block'        | 'inner'  | { -> AssociationSortEmployee.createCriteria().list(max: 10) { join('manager', JoinType.INNER); or { manager { eq('name', 'Ann') }; eq('name', 'Ann') } } } || ['Bob']
-        'that createAlias requests for a self-referencing block' | 'inner'  | { -> AssociationSortEmployee.createCriteria().list(max: 10) { createAlias('manager', 'm', 0); or { manager { eq('name', 'Ann') }; eq('name', 'Ann') } } } || ['Bob']
-        'of a self-referencing block without a request'          | 'left'   | { -> AssociationSortEmployee.createCriteria().list(max: 10) { or { manager { eq('name', 'Ann') }; eq('name', 'Ann') } } } || ['Ann', 'Bob']
+        request                                                                          | joinType | query || expected
+        'that join requests before the junction'                                         | 'left'   | { -> Team.createCriteria().list(max: 10) { join('club', JoinType.LEFT); or { club { eq('name', 'Arsenal') }; isNull('club') } } } || ['Arsenal First Team', 'Unattached First Team']
+        'that createAlias requests before the junction'                                  | 'left'   | { -> Team.createCriteria().list(max: 10) { createAlias('club', 'c', 1); or { club { eq('name', 'Arsenal') }; isNull('club') } } } || ['Arsenal First Team', 'Unattached First Team']
+        'that join requests before a nested junction'                                    | 'left'   | { -> Team.createCriteria().list(max: 10) { join('club', JoinType.LEFT); and { or { club { eq('name', 'Arsenal') }; isNull('club') } } } } || ['Arsenal First Team', 'Unattached First Team']
+        'that join requests before the junction, over the inner join of the block'       | 'left'   | { -> Team.createCriteria().list(max: 10) { join('club', JoinType.LEFT); or { club(0) { eq('name', 'Arsenal') }; isNull('club') } } } || ['Arsenal First Team', 'Unattached First Team']
+        'that createAlias requests before the junction, over the inner join of the block' | 'left'   | { -> Team.createCriteria().list(max: 10) { createAlias('club', 'c', 1); or { club(0) { eq('name', 'Arsenal') }; isNull('club') } } } || ['Arsenal First Team', 'Unattached First Team']
+        'that join requests before the junction, over the left join of the block'        | 'inner'  | { -> Team.createCriteria().list(max: 10) { join('club', JoinType.INNER); or { club(1) { eq('name', 'Arsenal') }; isNull('club') } } } || ['Arsenal First Team']
+        'of the block itself without a request'                                          | 'left'   | { -> Team.createCriteria().list(max: 10) { or { club(1) { eq('name', 'Arsenal') }; isNull('club') } } } || ['Arsenal First Team', 'Unattached First Team']
+        'that join requests for a self-referencing block'                                | 'inner'  | { -> AssociationSortEmployee.createCriteria().list(max: 10) { join('manager', JoinType.INNER); or { manager { eq('name', 'Ann') }; eq('name', 'Ann') } } } || ['Bob']
+        'that createAlias requests for a self-referencing block'                         | 'inner'  | { -> AssociationSortEmployee.createCriteria().list(max: 10) { createAlias('manager', 'm', 0); or { manager { eq('name', 'Ann') }; eq('name', 'Ann') } } } || ['Bob']
+        'of a self-referencing block without a request'                                  | 'left'   | { -> AssociationSortEmployee.createCriteria().list(max: 10) { or { manager { eq('name', 'Ann') }; eq('name', 'Ann') } } } || ['Ann', 'Bob']
     }
 
     @Requires({ instance.leftJoinSort })
