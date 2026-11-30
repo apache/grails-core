@@ -27,15 +27,13 @@ import spock.lang.Unroll
 
 /**
  * A where query whose {@code ||} or {@code &&} has a subquery on one side that uses the alias of the enclosing query
- * compiles. The transform rewrote the closures after their variable scopes were computed, and the closure it creates
- * for the {@code or} or {@code and} had no scope of its own, so the class generator failed with a
- * {@code NullPointerException} looking for the alias the inner closure still listed. The source is compiled to
- * the CLASS_GENERATION phase, where that failure happened, from every place a class can hold such a query: a method, a
- * constructor, an initializer block, a property, a field, a closure in any of them, and a nested or anonymous class.
- *
- * <p>The scopes of the method or constructor are computed again for the class that holds it, never for the class a where
- * query named: a field of the class that has the name of a property of the queried class is still the field after the
- * query, in a statically compiled class too, from every place above and for a field, a property and a static field.</p>
+ * compiles. The transform rewrote the closures after the compiler had listed the variables each takes from the code
+ * around it, and the closure it creates for the {@code or} or {@code and} shared the list of the enclosing one, so the
+ * class generator failed with a {@code NullPointerException} looking for the alias the inner closure still listed. The
+ * source is compiled to the CLASS_GENERATION phase, where that failure happened, from every place a class can hold such
+ * a query: a method, a constructor, an initializer block, a property, a field, a closure in any of them, and a nested or
+ * anonymous class. A field of the class that has the name of a property of the queried class is still the field after
+ * the query, in a statically compiled class too.
  */
 @Issue('https://github.com/apache/grails-core/issues/17177')
 class WhereQueryJunctionSubqueryAliasSpec extends Specification {

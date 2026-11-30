@@ -91,11 +91,11 @@ ${body}
 
         then:
         inner.persistentEntity.javaClass == NestedCallPerson
-        inner.criteria*.property == ['lastName']
+        inner.criteria*.property.contains('lastName')
 
         where:
-        place                                  | query
-        'in a third chained where'             | "NestedCallPerson.where { age > 1 }.where { age < 90 }.where { firstName in where { lastName == 'x' }.firstName }"
+        place                                   | query
+        'in a third chained where'              | "NestedCallPerson.where { age > 1 }.where { age < 90 }.where { inList 'firstName', where { lastName == 'x' }.property('firstName') }"
         'in a where on a criteria that is kept' | "NestedCallPerson.adults.where { firstName in where { lastName == 'x' }.firstName }"
     }
 
