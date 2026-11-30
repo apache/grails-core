@@ -148,6 +148,17 @@ def results = c.list {
 
 Here we find all accounts that have either performed transactions in the last 10 days OR have been recently created in the last 10 days.
 
+By default, an association block is an inner join, also inside an `or`, so an account without transactions is left out even when it was recently created. A where query with `||` over an association does the same. Set `grails.gorm.leftJoinAssociationInOr` to `true` to keep it: a block that restricts the association is then a branch of the `or` and does not remove the accounts without the association.
+
+[source,yaml]
+----
+grails:
+    gorm:
+        leftJoinAssociationInOr: true
+----
+
+With the setting, a block that is a branch of the `or` still requires an associated entity that matches it. It takes the join type that it names, as in `transactions(1) { }`. A block outside an `or`, a block without criteria, a block that names an alias, as in `author('a') { }`, and the only branch of an `or` require the association as before, and so does a block in a `not` that is not inside an `or`. A block without criteria that names no left join, or one that names an alias, also requires the associations of the blocks around it when it is nested in them. A criterion on a dotted property in an `or`, such as `eq('author.name', name)`, is a branch of it in the same way. A block or a dotted property in a `not` inside an `or` requires the association, so the `or` returns nothing that none of its branches returns. A dotted property that starts at an alias requires the association as before.
+
 
 [[criteriaAssociationAliases]]
 ==== Association Aliases
