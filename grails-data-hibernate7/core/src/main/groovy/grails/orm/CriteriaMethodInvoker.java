@@ -348,7 +348,8 @@ public class CriteriaMethodInvoker {
      * Returns a closure that has the builder evaluate the closure of {@code and}, {@code or} or {@code not}, as it
      * evaluates every other closure of a criteria query. The criteria that open the junction would evaluate it
      * themselves, so an association block inside the junction would not be a block of the builder: a join type
-     * given to it would be ignored, and its orders would stay in the block.
+     * given to it would be ignored, and its orders would stay in the block. A block without a join type still
+     * keeps the join type that the query already requests for its association.
      */
     Closure<?> evaluatedByBuilder(Closure<?> callable) {
         return new Closure<Object>(builder) {
