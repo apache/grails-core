@@ -69,6 +69,7 @@ Use the published Grails documentation as the source of truth before changing an
 | `https://github.com/spring-projects/spring-boot/wiki/Spring-Boot-4.2-Release-Notes` | Spring Boot 4.2 changes |
 | `https://github.com/spring-projects/spring-framework/wiki/Spring-Framework-7.1-Release-Notes` | Spring Framework 7.1 changes |
 | `https://github.com/graphql-java/graphql-java/releases/tag/v26.0` | graphql-java 26.0 breaking changes, for applications using the GraphQL plugin |
+| `https://docs.spring.io/spring-ai/reference/2.1/upgrade-notes.html` | Spring AI 2.0.2, 2.0.3 and 2.1.0 changes, for applications using Spring AI |
 | `https://github.com/ReactiveX/RxJava/wiki/What's-different-in-3.0` | RxJava 3 API differences, with the RxJava 1 to 2 differences it links to |
 
 # Grails 9.0.0-M1
@@ -81,6 +82,7 @@ Verify these before touching application code; `gradle.properties`, the Gradle w
 - Groovy moves from 5.x to 6.0, and Spock to the `groovy-6.0` variant. Do not pin `groovy-all` or Spock yourself; the Grails BOM manages both.
 - Spring Boot moves from 4.1 to 4.2 and Spring Framework from 7.0 to 7.1; the Grails BOM manages the exact versions. The managed versions that change include Spring Security 7.2, Spring Data 2026.1, Micrometer 1.18 and Reactor 2026.0. Spring Boot 4.2 renames configuration properties, so a Grails 8 application's Boot configuration needs review; see [Spring Boot 4.2 and Spring Framework 7.1](#spring-boot-42-and-spring-framework-71).
 - Applications using the GraphQL plugin (`grails-data-graphql`) move from graphql-java 25 to graphql-java 26, which Spring Boot 4.2 manages.
+- Applications using Spring AI (`grails-spring-ai`) move from Spring AI 2.0.1 to 2.1.0, the Spring Boot 4.2 line, which the Grails BOM manages. In the test environment `grails-testing-support-ai` also defaults the new `spring.ai.model.decision` selection to `none`.
 - Gradle 9.7 or later, the minimum Grails 8 already required. The requirements page of the guide names the Gradle version Grails 9 generates applications with.
 - RxGORM (`grails-datamapping-rx`) depends on `io.reactivex.rxjava3:rxjava`. The RxJava 1 artifact `io.reactivex:rxjava` is no longer transitively available through it.
 - Groovy source sets compile with invokedynamic by default; `grails { indy = false }` was the Grails 8 default and is now unset.
@@ -446,10 +448,10 @@ The Grails HAL JSON renderers remain available through explicit renderer registr
 
 With `grails.mime.negotiation.spring: true`, which Grails 10 makes the default, Grails formats are resolved with Spring MVC's content negotiation manager, and the `format` parameter, URL extensions and the `grails.mime` `Accept` settings also decide what Spring MVC writes for an action. Before turning it on, check these in functional tests:
 
-- `Accept: */*, application/json` is `json`, where it is `all` without the setting: a more specific type comes ahead of a wildcard of equal quality. A `+xml` type still comes ahead of the XML type of equal quality.
+- `Accept: */*, application/json` is `json`, where it is `all` without the setting: a more specific type comes ahead of a wildcard of equal quality. A `+xml` type still comes ahead of the XML type of equal quality, and now also ahead of a `text/xml` listed without `application/xml`, which the Grails rules leave first: `Accept: text/xml, application/atom+xml` is `atom`, where it is `xml` without the setting, and `text/xml, application/xhtml+xml` is `html` rather than `xml`.
 - A type with the `+json` or `+xml` suffix that no configured type names, such as `application/merge-patch+json`, is the `json` or `xml` format, in `Accept` and in `Content-Type`, so data binding reads such a body as JSON.
 - A request that accepts no configured type, such as `Accept: image/png` alone, or whose `Accept` header Spring cannot read, has no format: `response.format` and `response.mimeType` are `null`, `respond` answers `406` and `withFormat` runs its `*` block, or none. Make code that reads them allow for `null`.
-- A format parameter or URL extension no type is configured for is not acceptable, where it was answered in the first configured format. A format only `spring.mvc.contentnegotiation.media-types` maps still decides what Spring MVC writes for an action, such as a `ResponseEntity`, but `respond` answers it with `406`. `?format=all` leaves the format to the `Accept` header.
+- A format parameter or URL extension no type is configured for is not acceptable, where it was answered in the first configured format. A format only Spring MVC's content negotiation manager maps, such as one `spring.mvc.contentnegotiation.media-types` adds, one Spring MVC registers for the types its message converters support, or a data format Grails registers with it written in another case (`?format=JSON`, `?format=HAL`), still decides what Spring MVC writes for an action, such as a `ResponseEntity`, but `respond` answers it with `406`. `?format=all` leaves the format to the `Accept` header.
 - A `ResponseEntity`, `ProblemDetail` or other value Spring MVC writes for an action follows the URL extension and the format parameter: `/book/show/1.json` is JSON whatever the `Accept` header says, and a map at `/book/show/1.html` answers `406`.
 - A wildcard such as `text/*` selects the first `withFormat` block, or the first format of the action, with a type compatible with it.
 
@@ -624,6 +626,30 @@ The command line parser of the `grails` tool and of `runCommand`, which applicat
 - An empty argument after an option without a value is that option's empty value: `--name "" value` gives an empty `name` and the argument `value`, where it used to give `name=value`.
 - The text inside a pair of double quotes is trimmed: `" a "` reaches the command as `a`, where it used to be ` a `.
 - `--name=` gives an empty `name` (it threw `ArrayIndexOutOfBoundsException`), a lone `"` argument is passed on (it threw `StringIndexOutOfBoundsException`), and an option's value is everything after the first `=`: `--filter=status=active` gives `status=active`, where it gave `status`. Remove workarounds for these.
+
+## A Sort by an Alias That the Query Does Not Define Is Rejected
+
+With GORM for Hibernate 5 and Hibernate 7, a sort whose path starts with a name that is neither a property of the queried class nor an alias that the query defines throws `IllegalArgumentException: Invalid sort property`. Hibernate 5 ignored it; Hibernate 7 either ignored it or failed inconsistently. This applies to where queries, detached criteria, static list, dynamic finders, example queries and criteria sorts. Stored sorts are validated for `count()` and `get()` too, even though a count does not order its result. An empty example rejects an invalid sort; with a valid sort Hibernate 7 still returns `null`.
+
+- Check dotted sort paths, including those from request parameters, against properties or aliases defined by the same query.
+- Remove the sort or declare its alias, as in `Book.where { def a = author; a.name ==~ 'S%' }.list(sort: 'a.name')`.
+- Prefer an association path such as `author.name` when optional filters change the aliases available. Check the count query too when it shares a table's sort parameter.
+
+## Cache Annotations Use `grailsCacheManager`
+
+The cache annotations and `GrailsCacheAdminService` cache with the bean named `grailsCacheManager`, or the bean with that alias, like the cache tags. Grails 8 injected them a cache manager by type, so a cache manager of the application's own marked primary or with a `@Priority` took them from `grailsCacheManager`; now no other cache manager is taken or created for them.
+
+- Search for `CacheManager` beans the application defines, marked primary or with a `@Priority`, and for `grails.cache.enabled: false`. Where the cached methods should keep caching with such a cache manager, name it `grailsCacheManager` or register that alias; declaring `@Qualifier("grailsCacheManager")` on its `@Bean` method or class does not select it. With caching enabled it replaces the plugin's and must implement `GrailsCacheManager`.
+- Without a `grailsCacheManager`, as with `grails.cache.enabled: false`, the annotated methods run uncached, where Grails 8 used the only or primary cache manager, such as Spring Security's `cacheUsers` one.
+- A `grailsCacheManager` created from a bean with cached methods no longer starts; create it from that bean's dependencies.
+- Plugins compiled against Grails 8 keep the Grails 8.0.1 behaviour until they are compiled against Grails 9.
+
+## Pages Are Compiled Again Only for Changes They Can See
+
+`compileGroovyPages` and `compileWebappGroovyPages` compare the application's own classes by their ABI, so a change to a method body or a private member no longer compiles every page again, and `generateScaffoldedViews` no longer expands every scaffolded page again. Libraries, Groovy and the page compiler are still compared by content, as is the whole output of the `ast` source set (its classes, and the resources that register its transformations and extension modules), every file of the application's classes directories other than a class, and so are all of the application's classes when it has a `grails-app/conf/application.groovy`.
+
+- Search the main sources for classes implementing `ASTTransformation` that the pages apply. Move them to `src/ast` or a library to have the pages compiled again when only what they do changes; one in the main sources is compared by its ABI only, and its pages keep the previous result until a change they can see, or a `clean`.
+- A `GroovyPageForkCompileTask` the build registers itself still compares its whole `classpath` by content unless it sets `projectClasses`.
 
 # After the Upgrade
 
