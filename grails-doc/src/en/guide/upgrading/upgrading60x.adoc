@@ -1406,3 +1406,14 @@ only shows in a schema that Hibernate creates: an application that manages its s
 keeps the columns it has, and `hbm2ddl.auto: update` does not change an existing column.
 The one difference from a `String` property is a `maxSize` shorter than the longest constant name: `maxSize` does not validate an
 enum, so the column is made as long as the longest name, and no value of the enum fails at the database.
+
+==== A text of more than 1,000 characters is not bound to a BigDecimal, BigInteger or Number property
+
+Data binding no longer converts a text of more than 1,000 characters, such as a form field or a quoted value in a JSON
+request body, to a `BigDecimal`, a `BigInteger` or a `Number`. A property of one of these types, or a list or an array of
+one of them, that is given such a text gets a type mismatch error instead, as it does for a text that is not a number.
+Previously such a text was converted. The same holds when the text is one value of a repeated form field or one element
+of a JSON array: a property of one of these types gets the error even where it was previously given another of the
+values, such as the first value of a repeated field. Texts of up to 1,000 characters are converted as before, and so is a
+text bound to an array whose parts separated by commas have at most 1,000 characters each, such as a list of numbers in
+one form field. A property of another type, such as a `String`, is bound as before.
