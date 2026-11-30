@@ -1235,8 +1235,11 @@ class FormTagLib implements ApplicationContextAware, InitializingBean, TagLibrar
         writer << "value=\"${keyValue.toString().encodeAsHTML()}\" "
 
         if (dataAttrsMap) {
-            dataAttrsMap.each { key, val ->
-                writer << "data-${key.toString().encodeAsHTML()}=\"${val.toString().encodeAsHTML()}\""
+            writer << dataAttrsMap.collect { key, val ->
+                "data-${key.toString().encodeAsHTML()}=\"${val.toString().encodeAsHTML()}\""
+            }.join(' ')
+            if (selected || keyDisabled) {
+                writer << ' '
             }
         }
         if (selected) {
