@@ -19,6 +19,7 @@
 package org.grails.datastore.gorm.query.transform;
 
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.HashSet;
 import java.util.Iterator;
 import java.util.LinkedHashMap;
@@ -47,8 +48,8 @@ import org.codehaus.groovy.ast.stmt.ForStatement;
  * class generator fails looking for that variable in the closure between them.
  *
  * <p>A list changes only where the class generator would fail with the list as it is: a closure lists a variable that
- * the closure directly around it neither lists nor declares. A query that the class generator can build is left as
- * the rewrite made it.</p>
+ * the closure directly around it neither lists nor declares. This pass leaves the lists of a query that the class
+ * generator can build as the rewrite made them.</p>
  */
 final class ClosureCaptures {
 
@@ -57,7 +58,7 @@ final class ClosureCaptures {
 
     static void complete(ClosureExpression whereClosure) {
         // the where closure itself is in the code of the application, whose variables the compiler listed for it
-        whereClosure.getCode().visit(new Inside(List.of(whereClosure.getVariableScope())));
+        whereClosure.getCode().visit(new Inside(Collections.singletonList(whereClosure.getVariableScope())));
     }
 
     /**
