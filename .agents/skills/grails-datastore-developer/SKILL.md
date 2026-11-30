@@ -93,7 +93,7 @@ Check that the change fixes the example in the issue and breaks nothing. [Scope]
 ## Parity
 
 - **Across datastores.** A change to shared criteria, query or validation code must run the suites of the other datastores that use it: `grails-data-simple`, `grails-data-mongodb` (core and bson), `grails-data-neo4j` (core), and both Hibernate modules.
-- **Across Hibernate versions.** Hibernate 5 is the reference for behavior. When Hibernate 7 differs, match Hibernate 5. When Hibernate 5 was wrong and was never documented, fix it and make the reference docs state the behavior, for both versions. When a difference is deliberate, document it where users look for it.
+- **Across Hibernate versions.** Hibernate 5 is the reference for behavior. When Hibernate 7 differs, match Hibernate 5. When Hibernate 5 was wrong and was never documented, fix it and make the reference docs state the behavior, for both versions. When a difference is deliberate, document it where users look for it. A difference that a pull request meets, and that is there without its change, gets its own issue.
 - **Across branches.** A fix lands on the oldest branch it applies to and merges up. A change that rewrites code already merged to an older branch will conflict on the merge-up: say so in the PR.
 
 ## Testing
