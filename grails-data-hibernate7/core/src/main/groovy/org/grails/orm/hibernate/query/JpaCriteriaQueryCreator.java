@@ -212,9 +212,11 @@ public class JpaCriteriaQueryCreator<T> {
         associationPaths.forEach(path -> collectCollectionPaths(path, joinedCollections));
         long bags = associationPaths.stream().flatMap(path -> bagsOnPath(path).stream()).distinct().count();
         // A collection fetch makes Hibernate deduplicate entity results, including unmatched null rows of a
-        // right join. Load those collections separately, retaining the existing two-bag restriction.
-        boolean deferForRightJoin = bags < 2 && requested.entrySet().stream().anyMatch(entry ->
-                entry.getValue() == JoinType.RIGHT && firstCollection(entry.getKey().split("\\.", -1)) == -1);
+        // right join. Load those collections separately, retaining the existing two-bag restriction. The right join
+        // of a block with a join type inside another block is requested too, although the block fetches nothing
+        boolean deferForRightJoin = bags < 2 && (requested.entrySet().stream().anyMatch(entry ->
+                entry.getValue() == JoinType.RIGHT && firstCollection(entry.getKey().split("\\.", -1)) == -1) ||
+                rightJoinsInNestedBlock(detachedCriteria, ""));
         for (Query.Order order : sortOrders(countsList)) {
             String sortPath = withoutRootPrefix(order.getProperty());
             int dot = sortPath.lastIndexOf('.');
@@ -313,6 +315,28 @@ public class JpaCriteriaQueryCreator<T> {
                 collectAliasedPaths(block, prefix + block.getAssociationPath() + '.', paths);
             }
         });
+    }
+
+    /**
+     * Whether an association block with a join type inside another association block right joins an association to a
+     * single instance. Such a block joins its association with that join type for its criteria and fetches nothing, so
+     * the enclosing block records the association as selected, with the join type as one that the select replaced.
+     */
+    private boolean rightJoinsInNestedBlock(DetachedCriteria<?> owner, String prefix) {
+        boolean[] rightJoin = {false};
+        CriteriaVisitor.walk(owner.getCriteria(), new CriteriaVisitor() {
+            @Override
+            public void block(DetachedAssociationCriteria<?> block) {
+                String name = block.getAssociationPath();
+                String path = prefix + name;
+                rightJoin[0] |= owner instanceof DetachedAssociationCriteria<?> &&
+                        owner.getSupersededJoinTypes().get(name) == JoinType.RIGHT &&
+                        owner.getFetchStrategies().get(name) == FetchType.LAZY &&
+                        firstCollection(path.split("\\.", -1)) == -1 ||
+                        rightJoinsInNestedBlock(block, path + '.');
+            }
+        });
+        return rightJoin[0];
     }
 
     private static void collectRequestedFetches(DetachedCriteria<?> owner, String prefix, Map<String, JoinType> requested) {

@@ -1269,7 +1269,7 @@ class AssociationJoinTypeSpec extends GrailsDataTckSpec<GrailsDataHibernate7TckM
         'a block with a join type' | { node { children(0) { like('name', 'c%') } } }
     }
 
-    void 'the collection that a query fetches next to a right join that a block inside an association block makes is fetched with the query, so the null rows of the right join are listed as one'() {
+    void 'a right join that a block inside an association block makes keeps each null row next to a fetched collection'() {
         given: 'a node with three children, and owners of two of them, so that no owner has a node below the children'
         final root = new RequestedJoinTreeNode(name: 'Root').save(failOnError: true)
         final children = ['c1', 'c2', 'x3'].collect { new RequestedJoinTreeNode(name: it, parent: root).save(failOnError: true) }
@@ -1284,12 +1284,35 @@ class AssociationJoinTypeSpec extends GrailsDataTckSpec<GrailsDataHibernate7TckM
         when: 'the block of the parent right joins the parents, and the query fetches the children of the nodes'
         final List rows = RequestedJoinTreeOwner.createCriteria().list((Closure) criteria.clone())
 
-        then: 'the query requests no right join, so it fetches the children itself: Hibernate lists the three nodes that are the parent of no owner\'s node as one null row, and a count counts the owners, as countDistinct does'
+        then: 'the list has a null row for each node that is the parent of no owner\'s node, and every count counts the rows'
         rows.findAll { it != null }*.name.sort() == ['Owner C1', 'Owner C2']
-        rows.count { it == null } == 1
-        rows.findAll { it != null }.every { Hibernate.isInitialized(it.node.children) }
-        RequestedJoinTreeOwner.createCriteria().count((Closure) criteria.clone()) == 2
-        RequestedJoinTreeOwner.createCriteria().list(max: 10, (Closure) criteria.clone()).totalCount == 2
+        rows.count { it == null } == 3
+        RequestedJoinTreeOwner.createCriteria().count((Closure) criteria.clone()) == rows.size()
+        RequestedJoinTreeOwner.createCriteria().list(max: 10, (Closure) criteria.clone()).totalCount == rows.size()
+    }
+
+    void 'a right join that a block inside an association block makes keeps each null row next to a nested collection that the query fetches, as on 8.0.x'() {
+        given: 'two clubs without a team, and a team with two players'
+        new Club(name: 'Teamless A').save(failOnError: true)
+        new Club(name: 'Teamless B').save(failOnError: true)
+        savePlayer('Second Arsenal Player', Team.findByName('Arsenal First Team'))
+        manager.session.clear()
+        final Closure criteria = {
+            join('team.club', JoinType.LEFT)
+            join('team.club')
+            team { club(2) { like('name', '%') } }
+            join('team.players', JoinType.LEFT)
+        }
+
+        when: 'the block of the club inside the block of the team right joins the clubs, and the query fetches the players of the teams'
+        final List rows = Player.createCriteria().list((Closure) criteria.clone())
+
+        then: 'the list has a null row for each club without a team, as on 8.0.x, the players of the teams are loaded, and every count counts the rows'
+        rows.findAll { it != null }*.name.sort() == ['Arsenal Player', 'Chelsea Player', 'MU Player', 'Second Arsenal Player']
+        rows.count { it == null } == 2
+        rows.findAll { it != null }.every { Hibernate.isInitialized(it.team.players) }
+        Player.createCriteria().count((Closure) criteria.clone()) == rows.size()
+        Player.createCriteria().list(max: 10, (Closure) criteria.clone()).totalCount == rows.size()
     }
 
     void 'deleteAll of an entity with a composite identifier fails with a message for a requested join through a join table'() {
