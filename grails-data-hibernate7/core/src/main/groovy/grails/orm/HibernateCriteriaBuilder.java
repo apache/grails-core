@@ -419,7 +419,13 @@ public class HibernateCriteriaBuilder extends GroovyObjectSupport implements Bui
      */
     @Override
     public BuildableCriteria select(String associationPath) {
-        hibernateQuery.select(associationPath);
+        if (criteriaMethodInvoker.isInJunction()) {
+            // inside and, or and not, select is only the fetch mode of the criteria, as it was when the criteria
+            // evaluated the closure of the junction themselves, so the query still returns the queried class
+            hibernateQuery.getDetachedCriteria().select(associationPath);
+        } else {
+            hibernateQuery.select(associationPath);
+        }
         return this;
     }
 
