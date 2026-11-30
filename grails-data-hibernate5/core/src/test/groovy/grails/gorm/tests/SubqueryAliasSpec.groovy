@@ -86,4 +86,33 @@ class SubqueryAliasSpec extends Specification {
         aliasFirst == ['United First Team']
         idFirst == ['United First Team']
     }
+
+    @Rollback
+    void "a subquery that compares the club of the enclosing alias with a different identifier keeps that comparison, in either order"() {
+        given:
+        Club united = new Club(name: "Manchester United").save()
+        Club arsenal = new Club(name: "Arsenal").save()
+        new Team(name: "United First Team", club: united).save()
+        new Team(name: "Arsenal First Team", club: arsenal).save(flush: true)
+
+        when:
+        List<String> aliasFirst = Team.where {
+            def t = Team
+            exists(Club.where {
+                name == "Manchester United"
+                t.club != id
+            }.property('name'))
+        }.list()*.name
+        List<String> idFirst = Team.where {
+            def t = Team
+            exists(Club.where {
+                name == "Manchester United"
+                id != t.club
+            }.property('name'))
+        }.list()*.name
+
+        then:
+        aliasFirst == ['Arsenal First Team']
+        idFirst == ['Arsenal First Team']
+    }
 }
