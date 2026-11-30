@@ -300,7 +300,9 @@ public class CriteriaMethodInvoker {
      * once the closure of the query has been evaluated, unless the query requests a join type for the path of the
      * block from the queried class, or the enclosing block for its association, before or after the junction. The
      * request then takes the place of the join type of the block, as it does for a block of an association of the
-     * queried class, whose join type the query keeps for the same path.
+     * queried class, whose join type the query keeps for the same path. The join type is given to the criteria of
+     * the enclosing block only, not through the query, which would also fetch an association of the queried class
+     * that has the name of the association of the block.
      */
     private void joinBlocksInJunctions(HibernateQuery hibernateQuery) {
         DetachedCriteria<?> criteria = hibernateQuery.getDetachedCriteria();
@@ -308,12 +310,10 @@ public class CriteriaMethodInvoker {
             for (BlockJoin join : blockJoinsInJunctions) {
                 if (!criteria.getJoinTypes().containsKey(join.path()) &&
                         !join.container().getJoinTypes().containsKey(join.association())) {
-                    hibernateQuery.setDetachedCriteria(join.container());
-                    hibernateQuery.join(join.association(), join.joinType());
+                    join.container().join(join.association(), join.joinType());
                 }
             }
         } finally {
-            hibernateQuery.setDetachedCriteria(criteria);
             blockJoinsInJunctions.clear();
         }
     }
@@ -359,6 +359,13 @@ public class CriteriaMethodInvoker {
                 return null;
             }
         };
+    }
+
+    /**
+     * Whether the builder is evaluating the closure of {@code and}, {@code or} or {@code not}, see evaluatedByBuilder.
+     */
+    boolean isInJunction() {
+        return junctionDepth > 0;
     }
 
     @SuppressWarnings("PMD.DataflowAnomalyAnalysis")

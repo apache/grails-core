@@ -448,8 +448,11 @@ class HibernateGormStaticApi<D> extends GormStaticApi<D> {
     List<D> findAllWhere(Map queryMap, Map args) {
         if (!queryMap) return null
         if (requestsSort(args)) {
-            // a plain list, as an unsorted call returns
-            return new ArrayList<D>((List<D>) withWhereCriteria(queryMap, buildQuerySettings(args)) { GormQuery query -> query.list() })
+            // a plain list, as an unsorted call returns. The criteria query takes a limit only when it is positive, and
+            // max: 0 lists nothing, as Hibernate does for the HQL query of an unsorted call
+            return new ArrayList<D>((List<D>) withWhereCriteria(queryMap, buildQuerySettings(args)) { GormQuery query ->
+                query.getMax() == 0 ? Collections.emptyList() : query.list()
+            })
         }
         executeListHqlQuery(prepareWhereHqlQuery(queryMap, buildQuerySettings(args)))
     }
@@ -465,8 +468,8 @@ class HibernateGormStaticApi<D> extends GormStaticApi<D> {
 
     /**
      * Runs the criteria of {@code findWhere} or {@code findAllWhere} as a detached criteria runs them, and applies
-     * the {@code readOnly}, {@code flushMode}, {@code fetchSize} and {@code timeout} arguments, as the HQL query of
-     * an unsorted call does. A detached criteria does not read them.
+     * the {@code readOnly}, {@code flushMode}, {@code fetchSize} and {@code timeout} arguments and the read-only hint,
+     * as the HQL query of an unsorted call does. A detached criteria does not read them.
      */
     private Object withWhereCriteria(Map queryMap, Map<String, Object> args, Closure callable) {
         DetachedCriteria<D> criteria = whereCriteria(queryMap)
@@ -501,6 +504,10 @@ class HibernateGormStaticApi<D> extends GormStaticApi<D> {
     private static void applyQuerySettings(HibernateQuery query, Map<String, Object> args) {
         if (args.containsKey(HibernateQueryArgument.READ_ONLY.value())) {
             query.setReadOnly(HqlQueryMethods.toBoolean(args.get(HibernateQueryArgument.READ_ONLY.value())))
+        }
+        // the HQL query sets its hints after the arguments, so the read-only hint wins over readOnly there too
+        if (args.containsKey(AvailableHints.HINT_READ_ONLY)) {
+            query.setReadOnly(HqlQueryMethods.toBoolean(args.get(AvailableHints.HINT_READ_ONLY)))
         }
         if (args.containsKey(HibernateQueryArgument.FLUSH_MODE.value())) {
             query.setHibernateFlushMode(toFlushMode(args.get(HibernateQueryArgument.FLUSH_MODE.value())))

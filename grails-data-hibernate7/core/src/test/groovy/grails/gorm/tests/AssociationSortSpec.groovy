@@ -36,6 +36,8 @@ import spock.lang.Shared
 
 import jakarta.persistence.criteria.JoinType
 import org.hibernate.FetchMode
+import org.hibernate.FlushMode
+import org.hibernate.Hibernate
 import org.hibernate.resource.jdbc.spi.StatementInspector
 
 /**
@@ -58,7 +60,8 @@ class AssociationSortSpec extends GrailsDataTckSpec<GrailsDataHibernate7TckManag
         manager.grailsConfig.grails.gorm.leftJoinAssociationSort = leftJoinSort
         manager.grailsConfig.hibernate.session_factory.statement_inspector = sqlCapture
         manager.registerDomainClasses(Club, Team, Player, Contract, AssociationSortBook, AssociationSortAuthor,
-                AssociationSortOwner, AssociationSortScore, AssociationSortPet, AssociationSortEmployee, AssociationSortLeague)
+                AssociationSortOwner, AssociationSortScore, AssociationSortPet, AssociationSortEmployee, AssociationSortLeague,
+                AssociationSortBoard, AssociationSortCard, AssociationSortBoardLabel, AssociationSortCardLabel)
     }
 
     void setup() {
@@ -384,6 +387,49 @@ class AssociationSortSpec extends GrailsDataTckSpec<GrailsDataHibernate7TckManag
         'of a self-referencing block without a request'                                  | 'left'   | { -> AssociationSortEmployee.createCriteria().list(max: 10) { or { manager { eq('name', 'Ann') }; eq('name', 'Ann') } } } || ['Ann', 'Bob']
     }
 
+    void 'select inside #junction is the fetch mode of the association and the query returns #expectedClass.simpleName instances'() {
+        when:
+        final results = query.call()
+
+        then: 'as on 8.0.0, where the criteria evaluated the closure of the junction themselves'
+        results.every { expectedClass.isInstance(it) }
+        results*.name == expected
+
+        where:
+        junction                     | expectedClass | query || expected
+        'or'                         | Team          | { -> Team.withCriteria { or { select('club'); eq('name', 'Arsenal First Team'); eq('name', 'Chelsea First Team') } }.sort { it.name } } || ['Arsenal First Team', 'Chelsea First Team']
+        'or of a sorted query'       | Team          | { -> Team.withCriteria { or { select('club'); eq('name', 'Arsenal First Team'); eq('name', 'Chelsea First Team') }; order('name') } } || ['Arsenal First Team', 'Chelsea First Team']
+        'an association block in or' | Player        | { -> Player.withCriteria { or { team { select('club'); eq('name', 'Arsenal First Team') } } } } || ['Bukayo']
+    }
+
+    void 'a block inside a junction inside the block of a collection does not fetch an association of the queried class with its name: #criteria'() {
+        given: 'a board and its cards, which both have labels in a bag'
+        final board = new AssociationSortBoard(name: 'b1')
+        board.addToLabels(new AssociationSortBoardLabel(name: 'board-tag'))
+        final urgent = new AssociationSortCard(name: 'card1')
+        urgent.addToLabels(new AssociationSortCardLabel(name: 'urgent'))
+        board.addToCards(urgent)
+        board.save(failOnError: true)
+        final other = new AssociationSortBoard(name: 'b2')
+        final low = new AssociationSortCard(name: 'card2')
+        low.addToLabels(new AssociationSortCardLabel(name: 'low'))
+        other.addToCards(low)
+        other.save(failOnError: true, flush: true)
+        manager.session.clear()
+
+        when:
+        final boards = query.call()
+
+        then: 'the query fetches the cards of its block and not the labels of the board, as on 8.0.0'
+        boards*.name.sort() == expected
+        boards.every { !Hibernate.isInitialized(it.labels) }
+
+        where:
+        criteria                                          | query || expected
+        'cards { or { labels { ... } } }'                 | { -> AssociationSortBoard.withCriteria { cards { or { labels { eq('name', 'urgent') } } } } } || ['b1']
+        "cards { or { labels { ... }; eq('name', ..) } }" | { -> AssociationSortBoard.withCriteria { cards { or { labels { eq('name', 'urgent') }; eq('name', 'card2') } } } } || ['b1', 'b2']
+    }
+
     @Requires({ instance.leftJoinSort })
     void 'a #api sorted by #sort keeps a player without a contract'() {
         given: 'the contract of a player has the key, so the player has no column to sort by'
@@ -470,6 +516,17 @@ class AssociationSortSpec extends GrailsDataTckSpec<GrailsDataHibernate7TckManag
         !(results instanceof PagedResultList)
     }
 
+    void 'findAllWhere with #sort and max 0 lists nothing, as without a sort'() {
+        expect: 'as on 8.0.0, where Hibernate returned no rows for the HQL query with max 0'
+        Team.findAllWhere([name: 'Arsenal First Team'], args) == []
+
+        where:
+        sort               | args
+        'no sort'          | [max: 0]
+        'a sort by name'   | [max: 0, sort: 'name']
+        'a sort by a club' | [max: '0', sort: 'club.name']
+    }
+
     void '#method sorted by #sort with readOnly returns a team whose change is not written'() {
         when:
         final Team team = query.call()
@@ -490,17 +547,27 @@ class AssociationSortSpec extends GrailsDataTckSpec<GrailsDataHibernate7TckManag
     }
 
     void '#method with #sort applies flushMode ALWAYS as without a sort'() {
-        given: 'a team with a club renamed in the session and not flushed'
-        Team.findByName('Chelsea First Team').name = 'Arsenal First Team'
+        given: 'a session that flushes only when it is asked to'
+        manager.hibernateSession.hibernateFlushMode = FlushMode.MANUAL
 
-        expect: 'the query flushes the rename before it runs'
-        query.call() == 2
+        when: 'a team with a club is renamed in the session, and the query runs without a flush mode'
+        Team.findByName('Chelsea First Team').name = 'Arsenal First Team'
+        final withoutFlushMode = query.call([:])
+        manager.session.clear()
+
+        and: 'another team with a club is renamed in the session, and the query runs with flushMode ALWAYS'
+        Team.findByName('Manchester United First Team').name = 'Arsenal First Team'
+        final withFlushMode = query.call([flushMode: 'ALWAYS'])
+
+        then: 'only the query with flushMode ALWAYS flushes the rename before it runs'
+        withoutFlushMode == 1
+        withFlushMode == 2
 
         where:
         method         | sort               | query
-        'findAllWhere' | 'no sort'          | { Team.findAllWhere([name: 'Arsenal First Team'], [flushMode: 'ALWAYS']).size() }
-        'findAllWhere' | 'a sort by name'   | { Team.findAllWhere([name: 'Arsenal First Team'], [flushMode: 'ALWAYS', sort: 'name']).size() }
-        'findAllWhere' | 'a sort by a club' | { Team.findAllWhere([name: 'Arsenal First Team'], [flushMode: 'ALWAYS', sort: 'club.name', order: 'desc']).size() }
+        'findAllWhere' | 'no sort'          | { Map args -> Team.findAllWhere([name: 'Arsenal First Team'], args).size() }
+        'findAllWhere' | 'a sort by name'   | { Map args -> Team.findAllWhere([name: 'Arsenal First Team'], args + [sort: 'name']).size() }
+        'findAllWhere' | 'a sort by a club' | { Map args -> Team.findAllWhere([name: 'Arsenal First Team'], args + [sort: 'club.name', order: 'desc']).size() }
     }
 
     void '#method with #sort reads #argument as without a sort, and rejects a value that is not a number'() {
@@ -1560,6 +1627,32 @@ class AssociationSortEmployee {
     static constraints = {
         manager nullable: true
     }
+}
+
+@Entity
+class AssociationSortBoard {
+    String name
+    Collection<AssociationSortCard> cards
+    Collection<AssociationSortBoardLabel> labels
+    static hasMany = [cards: AssociationSortCard, labels: AssociationSortBoardLabel]
+}
+
+@Entity
+class AssociationSortCard {
+    String name
+    Collection<AssociationSortCardLabel> labels
+    static belongsTo = [board: AssociationSortBoard]
+    static hasMany = [labels: AssociationSortCardLabel]
+}
+
+@Entity
+class AssociationSortBoardLabel {
+    String name
+}
+
+@Entity
+class AssociationSortCardLabel {
+    String name
 }
 
 class AssociationSortSqlCapture implements StatementInspector {
