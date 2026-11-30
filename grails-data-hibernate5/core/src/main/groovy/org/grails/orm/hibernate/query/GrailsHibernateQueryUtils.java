@@ -299,9 +299,10 @@ public class GrailsHibernateQueryUtils {
                     // with the leftJoinAssociationSort setting, a left join, so that the sort keeps the rows where
                     // the association is null; a collection is joined with an inner join, since Hibernate would
                     // fetch it through a left join
+                    // the mapping of the sorted-through entity does not decide the cache setting of the query, whose sub-criteria
+                    // share the setting of their root
                     subCriteria = c.createCriteria(sortHead, a instanceof ToMany || !GrailsHibernateUtil.isLeftJoinAssociationSort(entity) ?
                             org.hibernate.sql.JoinType.INNER_JOIN : org.hibernate.sql.JoinType.LEFT_OUTER_JOIN);
-                    cacheCriteriaByMapping(associatedEntity.getJavaClass(), subCriteria);
                 }
                 addOrderPossiblyNested(subCriteria, sortPath, associatedEntity, sortTail, order, ignoreCase); // Recurse on nested sort
             }
