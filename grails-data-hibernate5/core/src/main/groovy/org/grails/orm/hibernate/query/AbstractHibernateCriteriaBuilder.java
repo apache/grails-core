@@ -1399,11 +1399,7 @@ public abstract class AbstractHibernateCriteriaBuilder extends GroovyObjectSuppo
         // Handle basic collection types (hasMany to String/Integer/etc.)
         // These are stored in a separate join table and cannot use simple Restrictions.in().
         // Instead, create an alias to the collection table and restrict on 'elements'.
-        if (values == null || values.isEmpty()) {
-            // membership in an empty list is false whatever the property is, so no join is made for it: joining the
-            // collection first would drop the rows that have no elements before a negation could match them
-            addToCriteria(AbstractHibernateCriterionAdapter.inRestriction(propertyName, values));
-        } else if (isBasicCollectionProperty(originalPropertyName)) {
+        if (isBasicCollectionProperty(originalPropertyName)) {
             String alias;
             if (aliasMap.containsKey(propertyName)) {
                 alias = aliasMap.get(propertyName);
@@ -1412,9 +1408,9 @@ public abstract class AbstractHibernateCriteriaBuilder extends GroovyObjectSuppo
                 createAlias(propertyName, alias);
                 aliasMap.put(propertyName, alias);
             }
-            addToCriteria(AbstractHibernateCriterionAdapter.inRestriction(alias + ".elements", values));
+            addToCriteria(Restrictions.in(alias + ".elements", values == null ? Collections.EMPTY_LIST : values));
         } else {
-            addToCriteria(AbstractHibernateCriterionAdapter.inRestriction(propertyName, values));
+            addToCriteria(Restrictions.in(propertyName, values == null ? Collections.EMPTY_LIST : values));
         }
         return this;
     }
@@ -1454,8 +1450,31 @@ public abstract class AbstractHibernateCriteriaBuilder extends GroovyObjectSuppo
      * @return A Criterion instance
      */
     public org.grails.datastore.mapping.query.api.Criteria in(String propertyName, Object[] values) {
-        // the same rules as for a collection: an empty array is an explicit false, and a basic collection is joined
-        return in(propertyName, values == null ? java.util.Collections.emptyList() : java.util.Arrays.asList(values));
+        if (!validateSimpleExpression()) {
+            throwRuntimeException(new IllegalArgumentException("Call to [in] with propertyName [" +
+                    propertyName + "] and values [" + values + "] not allowed here."));
+        }
+
+        // Preserve the original property name before alias prefix is applied,
+        // since isBasicCollectionProperty needs the raw property name for entity lookup.
+        String originalPropertyName = propertyName;
+        propertyName = calculatePropertyName(propertyName);
+
+        // Handle basic collection types (hasMany to String/Integer/etc.)
+        if (isBasicCollectionProperty(originalPropertyName)) {
+            String alias;
+            if (aliasMap.containsKey(propertyName)) {
+                alias = aliasMap.get(propertyName);
+            } else {
+                alias = propertyName + ALIAS;
+                createAlias(propertyName, alias);
+                aliasMap.put(propertyName, alias);
+            }
+            addToCriteria(Restrictions.in(alias + ".elements", values));
+        } else {
+            addToCriteria(Restrictions.in(propertyName, values));
+        }
+        return this;
     }
 
     /**

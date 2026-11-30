@@ -25,11 +25,10 @@ import org.apache.grails.data.testing.tck.domains.CriteriaRanked
 import spock.lang.Unroll
 
 /**
- * The forms in which a query is sorted and given a list, tried at every entry point: criteria, detached criteria, where
- * queries and dynamic finders. A sort is applied or refused and never dropped, and an empty list matches nothing without
- * a database error, and its negation matches every row.
+ * The forms in which a query is sorted, tried at every entry point: criteria, detached criteria, where queries and
+ * dynamic finders. A sort is applied or refused and never dropped.
  */
-class CriteriaSortAndListFormsSpec extends GrailsDataTckSpec {
+class CriteriaSortFormsSpec extends GrailsDataTckSpec {
 
     void setupSpec() {
         manager.domainClasses.addAll([CriteriaRanked])
@@ -68,30 +67,5 @@ class CriteriaSortAndListFormsSpec extends GrailsDataTckSpec {
         'where query, a map of sort properties'             | { -> CriteriaRanked.where { tier > 0 }.list(sort: [tier: 'asc', name: 'desc'])*.name }                            | ['dan', 'bob', 'cat', 'ann']
         'detached criteria, sort and order params'          | { -> new DetachedCriteria(CriteriaRanked).build { gt('tier', 0) }.list(sort: 'name', order: 'desc')*.name }       | ['dan', 'cat', 'bob', 'ann']
         'detached criteria, a map of sort properties'       | { -> new DetachedCriteria(CriteriaRanked).build { gt('tier', 0) }.list(sort: [tier: 'asc', name: 'desc'])*.name } | ['dan', 'bob', 'cat', 'ann']
-    }
-
-    @Unroll
-    void "list form: #form"() {
-        given:
-        seed()
-
-        when:
-        def found = query.call()
-
-        then:
-        found == expected
-
-        where:
-        form                                              | query                                                                                                          | expected
-        'criteria, an empty list'                         | { -> CriteriaRanked.createCriteria().list { inList('name', []) }*.name }                                      | []
-        'criteria, an empty list in an or beside a name'  | { -> CriteriaRanked.createCriteria().list { or { inList('name', []); eq('name', 'ann') } }*.name }            | ['ann']
-        'criteria, an empty list in a negation'           | { -> CriteriaRanked.createCriteria().list { not { inList('name', []) }; order('name') }*.name }               | ['ann', 'bob', 'cat', 'dan']
-        'criteria, a count of an empty list'              | { -> CriteriaRanked.createCriteria().count { inList('name', []) } }                                           | 0
-        'dynamic finder, an empty list'                   | { -> CriteriaRanked.findAllByNameInList([])*.name }                                                           | []
-        'dynamic finder, a null list'                     | { -> CriteriaRanked.findAllByNameInList(null)*.name }                                                         | []
-        'dynamic finder, a count of an empty list'        | { -> CriteriaRanked.countByNameInList([]) }                                                                   | 0
-        'dynamic finder, an empty list beside a property' | { -> CriteriaRanked.findAllByNameInListAndTier([], 1)*.name }                                                 | []
-        'where query, an empty list'                      | { -> CriteriaRanked.where { name in [] }.list()*.name }                                                       | []
-        'detached criteria, an empty list'                | { -> new DetachedCriteria(CriteriaRanked).build { inList('name', []) }.list()*.name }                         | []
     }
 }

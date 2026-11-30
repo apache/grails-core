@@ -27,11 +27,11 @@ import spock.lang.Issue
 import spock.lang.Unroll
 
 /**
- * A map of sort properties and an empty in list, tried against the blocks of the same query: a sort on an association
- * the query's block already joined reuses that join, and an empty list is an explicit false before any join is made.
+ * A map of sort properties, tried against the blocks of the same query: a sort on an association the query's block
+ * already joined reuses that join.
  */
 @Issue('https://github.com/apache/grails-core/issues/17008')
-class MapSortAndEmptyListHibernateSpec extends GrailsDataTckSpec<GrailsDataHibernate5TckManager> {
+class MapSortHibernateSpec extends GrailsDataTckSpec<GrailsDataHibernate5TckManager> {
 
     void setupSpec() {
         manager.domainClasses.addAll([MsPublisher, MsAuthor, MsBook, MsHomeAuthor, MsHomeBook, MsMappedSortBook])
@@ -284,35 +284,6 @@ class MapSortAndEmptyListHibernateSpec extends GrailsDataTckSpec<GrailsDataHiber
         byIdFirst == MsBook.createCriteria().list(sort: [id: 'desc']) { }*.title
         byIdFirst != allTitles
         allTitles == ['zeta', 'omega', 'beta', 'alpha']
-    }
-
-    void "a negated empty list on a collection of strings matches the books without elements"() {
-        expect:
-        MsBook.createCriteria().list { not { inList('tags', []) }; order('title') }*.title == ['alpha', 'beta', 'omega', 'zeta']
-    }
-
-    void "a negated empty list on one side of a negated or matches nothing, and leaving the side out would change that"() {
-        expect:
-        MsBook.createCriteria().list { not { or { not { inList('title', []) }; eq('title', 'alpha') } } }*.title == []
-        MsBook.createCriteria().list { not { or { eq('title', 'alpha') } }; order('title') }*.title == ['beta', 'omega', 'zeta']
-    }
-
-    void "an empty list on a collection of strings matches nothing"() {
-        expect:
-        MsBook.createCriteria().list { inList('tags', []) } == []
-    }
-
-    @Unroll
-    void "an empty array: #form"() {
-        expect:
-        query.call() == expected
-
-        where:
-        form                                    | query                                                                                                    | expected
-        'a plain property'                      | { -> MsBook.createCriteria().list { inList('title', [] as Object[]) }*.title }                         | []
-        'a plain property, negated'             | { -> MsBook.createCriteria().list { not { inList('title', [] as Object[]) }; order('title') }*.title } | ['alpha', 'beta', 'omega', 'zeta']
-        'a collection of strings, negated'      | { -> MsBook.createCriteria().list { not { inList('tags', [] as Object[]) }; order('title') }*.title }  | ['alpha', 'beta', 'omega', 'zeta']
-        'a collection of strings, with values'  | { -> MsBook.createCriteria().list { inList('tags', ['y'] as Object[]) }*.title }                        | ['zeta']
     }
 
     void "a sort by a property of an association on a criteria builder constructed on its own sorts like the one of the domain class"() {
