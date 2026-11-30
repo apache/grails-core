@@ -18,6 +18,8 @@
  */
 package grails.gorm.tests
 
+import jakarta.persistence.criteria.JoinType
+
 import org.hibernate.Hibernate
 import spock.lang.AutoCleanup
 import spock.lang.Issue
@@ -291,7 +293,7 @@ class CriteriaOrAssociationSettingHibernate7Spec extends Specification {
     ]
 
     @Unroll
-    void 'a block in a not that is inside an or is a branch of it, through #api, with the setting #setting'() {
+    void 'a not or a dotted property in an or, #shape, through #api, with the setting #setting'() {
         given:
         start(setting)
 
@@ -299,16 +301,143 @@ class CriteriaOrAssociationSettingHibernate7Spec extends Specification {
         OrTeam.withNewSession {
             OrTeam.withTransaction {
                 createTeams()
-                Closure block = { or { not { club { eq('name', 'Arsenal') } }; eq('name', 'Empty') } }
-                List<OrTeam> found = api == 'a criteria query' ?
-                        OrTeam.createCriteria().list(block) : new DetachedCriteria(OrTeam).build(block).list()
-                assert found*.name.sort() == (setting ? ['Empty', 'Squad', 'Unattached'] : ['Squad'])
+                datastore.currentSession.clear()
+                assert query.call(block)*.name.unique().sort() == expected[setting ? 1 : 0]
                 true
             }
         }
 
         where:
-        [api, setting] << [['a criteria query', 'a detached criteria'], [null, false, true]].combinations()
+        [shape, api, setting] << [NOT_AND_DOTTED.keySet().toList(), ['a criteria query', 'a detached criteria'], [null, false, true]]
+                .combinations()
+                .findAll { shape, api, setting -> api == 'a criteria query' || shape != 'a join that the caller named' }
+        query = api == 'a criteria query' ?
+                { Closure closure -> OrTeam.createCriteria().list(closure) } :
+                { Closure closure -> new DetachedCriteria(OrTeam).build(closure).list() }
+        block = NOT_AND_DOTTED[shape][0]
+        expected = NOT_AND_DOTTED[shape][1]
+    }
+
+    private static final Map<String, List> NOT_AND_DOTTED = [
+            'a not of a block'                         : [
+                    { or { not { club { eq('name', 'Arsenal') } }; eq('name', 'Empty') } },
+                    [['Squad'], ['Empty', 'Squad']]],
+            'a not of a block and a criterion'         : [
+                    { or { not { club { eq('name', 'Arsenal') }; eq('name', 'nobody') }; eq('name', 'Empty') } },
+                    [['Squad'], ['Empty', 'Squad']]],
+            'a not of a not'                           : [
+                    { or { not { not { club { eq('name', 'Arsenal') } } }; eq('name', 'Empty') } },
+                    [['Arsenal'], ['Arsenal', 'Empty']]],
+            'a not in an and'                          : [
+                    { or { and { not { club { eq('name', 'Arsenal') } }; ne('name', 'nobody') }; eq('name', 'Empty') } },
+                    [['Squad'], ['Empty', 'Squad']]],
+            'a not of an or'                           : [
+                    { or { not { or { club { eq('name', 'Arsenal') }; eq('name', 'Empty') } }; eq('name', 'nobody') } },
+                    [['Squad'], ['Squad', 'Unattached']]],
+            'a not after an or of the same association': [
+                    { or { club { eq('name', 'Arsenal') }; eq('name', 'Empty') }; not { club { eq('name', 'Arsenal') } } },
+                    [[], []]],
+            'an equality'                              : [
+                    { or { eq('club.name', 'Arsenal'); eq('name', 'Unattached') } },
+                    [['Arsenal'], ['Arsenal', 'Unattached']]],
+            'a dotted property beside a block'         : [
+                    { or { club { eq('name', 'Arsenal') }; eq('club.name', 'Chelsea'); eq('name', 'Unattached') } },
+                    [['Arsenal', 'Squad'], ['Arsenal', 'Squad', 'Unattached']]],
+            'a dotted null test beside a block'        : [
+                    { or { club { eq('name', 'Arsenal') }; eq('name', 'Unattached'); isNull('club.name') } },
+                    [['Arsenal'], ['Arsenal', 'Unattached']]],
+            'a dotted null test'                       : [
+                    { or { isNull('club.name'); eq('name', 'Empty') } },
+                    [[], ['Empty']]],
+            'a dotted inequality'                      : [
+                    { or { ne('club.name', 'Arsenal'); eq('name', 'Empty') } },
+                    [['Squad'], ['Empty', 'Squad']]],
+            'a comparison with a dotted property'      : [
+                    { or { eqProperty('club.name', 'name'); eq('name', 'Empty') } },
+                    [['Arsenal'], ['Arsenal', 'Empty']]],
+            'a dotted property of a collection'        : [
+                    { or { eq('players.name', 'Squad A'); eq('name', 'Empty') } },
+                    [['Squad'], ['Empty', 'Squad']]],
+            'a dotted property in an and'              : [
+                    { or { and { eq('club.name', 'Arsenal'); eq('name', 'Arsenal') }; eq('name', 'Empty') } },
+                    [['Arsenal'], ['Arsenal', 'Empty']]],
+            'a not of a dotted property'               : [
+                    { or { not { eq('club.name', 'Arsenal') }; eq('name', 'Empty') } },
+                    [['Squad'], ['Empty', 'Squad']]],
+            'a null test on the association id'        : [
+                    { or { isNull('club.id'); eq('name', 'Squad') } },
+                    [['Squad'], ['Squad']]],
+            'a dotted property before an or'           : [
+                    { isNotNull('club.name'); or { eq('club.name', 'Arsenal'); eq('name', 'Empty') } },
+                    [['Arsenal'], ['Arsenal']]],
+            'a dotted property that starts at an alias': [
+                    { createAlias('club', 'c'); or { eq('c.name', 'Arsenal'); eq('name', 'Empty') } },
+                    [['Arsenal'], ['Arsenal']]],
+            'a join that the caller named'             : [
+                    { join('club', JoinType.LEFT); or { isNull('club.name'); eq('name', 'nobody') } },
+                    [['Empty', 'Unattached'], ['Empty', 'Unattached']]],
+    ]
+
+    @Unroll
+    void 'a where query negates an association comparison beside an or, with the setting #setting'() {
+        given:
+        start(setting)
+
+        expect:
+        OrTeam.withNewSession {
+            OrTeam.withTransaction {
+                createTeams()
+                List<OrTeam> found = OrTeam.where { !(club.name == 'Arsenal') || name == 'Empty' }.list()
+                assert found*.name.sort() == (setting ? ['Empty', 'Squad'] : ['Squad'])
+                true
+            }
+        }
+
+        where:
+        setting << [false, true]
+    }
+
+    @Unroll
+    void 'a not inside a block in an or requires the association that it negates, with the setting #setting'() {
+        given:
+        start(setting)
+
+        expect:
+        OrPlayer.withNewSession {
+            OrPlayer.withTransaction {
+                createTeams()
+                OrTeam.findByName('Unattached').addToPlayers(new OrPlayer(name: 'Loner')).save(failOnError: true, flush: true)
+                List<OrPlayer> found = OrPlayer.createCriteria().list {
+                    or { team { not { club { eq('name', 'Arsenal') } } }; eq('name', 'Squad A') }
+                }
+                assert found*.name.sort() == ['Squad A', 'Squad B', 'Squad C']
+                true
+            }
+        }
+
+        where:
+        setting << [false, true]
+    }
+
+    @Unroll
+    void 'a count with a dotted property in an or counts the rows that the list returns, with the setting #setting'() {
+        given:
+        start(setting)
+
+        expect:
+        OrTeam.withNewSession {
+            OrTeam.withTransaction {
+                createTeams()
+                Closure block = { or { eq('club.name', 'Arsenal'); eq('name', 'Unattached') } }
+                int expected = setting ? 2 : 1
+                assert OrTeam.createCriteria().count(block) == expected
+                assert OrTeam.createCriteria().list(max: 10, block).totalCount == expected
+                true
+            }
+        }
+
+        where:
+        setting << [false, true]
     }
 
     @Unroll

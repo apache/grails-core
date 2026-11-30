@@ -27,6 +27,7 @@ import grails.gorm.DetachedCriteria;
 import grails.orm.HibernateCriteriaBuilder;
 import org.grails.datastore.gorm.query.criteria.DetachedAssociationCriteria;
 import org.grails.datastore.mapping.model.PersistentEntity;
+import org.grails.datastore.mapping.model.types.Association;
 import org.grails.datastore.mapping.model.types.Embedded;
 import org.grails.datastore.mapping.query.Query;
 import org.grails.orm.hibernate.cfg.HibernateMappingContext;
@@ -212,9 +213,56 @@ final class JoinPlanner {
         String holder = property.substring(0, dot);
         if (!aliasPaths.containsKey(holder)) {
             String path = absolutePath(holder, scope);
-            target.mention(path);
-            require(path, scope);
+            if (disjunctions > 0 && keepsAlternatives() && !startsAtAlias(holder)) {
+                declareInOr(path, scope);
+            } else {
+                target.mention(path);
+                require(path, scope);
+            }
         }
+    }
+
+    /**
+     * Declares the joins of a dotted property of a criterion in an {@code or} as the joins of a block in it: left joins,
+     * so that the other branches find the instances without them, while the criterion itself requires them. A path the
+     * caller configured keeps its join type, and an embedded value is not joined.
+     */
+    private void declareInOr(String path, String scope) {
+        String declared = path;
+        while (declared.length() > scope.length()) {
+            if (target.configured(declared) == null && isAssociation(declared)) {
+                target.alternative(declared);
+                target.declareLeftInOr(declared);
+            } else {
+                target.mention(declared);
+            }
+            int dot = declared.lastIndexOf('.');
+            if (dot < 0) {
+                return;
+            }
+            declared = declared.substring(0, dot);
+        }
+    }
+
+    /**
+     * Whether every part of a path from the root of the query is an association to an entity that is not embedded.
+     */
+    private boolean isAssociation(String path) {
+        PersistentEntity owner = criteria.getPersistentEntity();
+        for (String name : path.split("\\.")) {
+            if (!(owner.getPropertyByName(name) instanceof Association<?> association) ||
+                    association instanceof Embedded || association.getAssociatedEntity() == null) {
+                return false;
+            }
+            owner = association.getAssociatedEntity();
+        }
+        return true;
+    }
+
+    private boolean startsAtAlias(String path) {
+        int dot = path.indexOf('.');
+        return path.contains(HibernateCriteriaBuilder.ALIAS_SEPARATOR) ||
+                aliasPaths.containsKey(dot < 0 ? path : path.substring(0, dot));
     }
 
     /**

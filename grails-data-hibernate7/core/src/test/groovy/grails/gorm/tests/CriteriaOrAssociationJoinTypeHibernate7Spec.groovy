@@ -137,15 +137,31 @@ class CriteriaOrAssociationJoinTypeHibernate7Spec extends HibernateGormDatastore
         found*.name == ['no-leaf']
     }
 
-    void 'a criterion on a dotted property inside a block in or requires its association, and with it that of the block'() {
+    void 'a criterion on a dotted property inside a block in or requires its association in that block only'() {
         given:
         createTops()
 
-        expect: 'the top without a mid has no leaf either, so the other branch does not find it'
+        expect: 'the other branch asks for no leaf, so it finds the top without a mid'
         OjTop.createCriteria().list {
             or {
                 mid { eq('leaf.name', 'leaf') }
                 eq('name', 'no-mid')
+            }
+        }*.name.sort() == ['full', 'no-mid']
+
+        and: 'a null test on the dotted property does not match a missing leaf'
+        OjTop.createCriteria().list {
+            or {
+                mid { isNull('leaf.name') }
+                eq('name', 'nobody')
+            }
+        }*.name == []
+
+        and: 'a not around the block requires the mid and the leaf that it negates'
+        OjTop.createCriteria().list {
+            or {
+                not { mid { eq('leaf.name', 'other') } }
+                eq('name', 'nobody')
             }
         }*.name.sort() == ['full']
     }

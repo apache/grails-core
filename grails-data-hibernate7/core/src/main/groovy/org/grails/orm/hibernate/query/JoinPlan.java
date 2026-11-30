@@ -78,8 +78,8 @@ final class JoinPlan {
     }
 
     /**
-     * Records that the left join of a path was chosen by the planner, for a block with criteria in an {@code or}, and not
-     * named by the caller.
+     * Records that the left join of a path was chosen by the planner, for a block with criteria or a dotted property in
+     * an {@code or}, and not named by the caller.
      */
     void alternative(String path) {
         alternatives.add(path);
@@ -98,8 +98,9 @@ final class JoinPlan {
     }
 
     /**
-     * Records that a block in an {@code or} asks to keep the instances without the association of the path. Unlike
-     * {@link #declare}, this gives way to a dotted property of a criterion, which requires the association.
+     * Records that a block or a dotted property in an {@code or} asks to keep the instances without the association of
+     * the path. Unlike {@link #declare}, this gives way to a dotted property of a criterion outside an {@code or}, which
+     * requires the association.
      */
     void declareLeftInOr(String path) {
         leftInOr.add(path);
@@ -107,7 +108,7 @@ final class JoinPlan {
     }
 
     /**
-     * Records that a criterion on a dotted property requires the association of the path.
+     * Records that a criterion on a dotted property outside an {@code or} requires the association of the path.
      */
     void require(String path) {
         required.add(path);
