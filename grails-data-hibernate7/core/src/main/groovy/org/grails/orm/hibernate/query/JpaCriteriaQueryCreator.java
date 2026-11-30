@@ -25,6 +25,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
+import java.util.stream.Stream;
 
 import jakarta.persistence.FetchType;
 import jakarta.persistence.criteria.AbstractQuery;
@@ -211,19 +212,41 @@ public class JpaCriteriaQueryCreator<T> {
         Set<String> joinedCollections = new HashSet<>();
         associationPaths.forEach(path -> collectCollectionPaths(path, joinedCollections));
         long bags = associationPaths.stream().flatMap(path -> bagsOnPath(path).stream()).distinct().count();
-        // A collection fetch makes Hibernate deduplicate entity results, including unmatched null rows of a
-        // right join. Load those collections separately, retaining the existing two-bag restriction. The right join
-        // of a block with a join type inside another block is requested too, although the block fetches nothing
-        boolean deferForRightJoin = bags < 2 && (requested.entrySet().stream().anyMatch(entry ->
-                entry.getValue() == JoinType.RIGHT && firstCollection(entry.getKey().split("\\.", -1)) == -1) ||
-                rightJoinsInNestedBlock(detachedCriteria, ""));
+        Map<String, String> aliasPaths = new HashMap<>();
+        if (hibernateQuery != null) {
+            hibernateQuery.getAliases().forEach(alias -> aliasPaths.put(alias.alias(), pathFromRoot(alias.path(), "", aliasPaths)));
+        }
+        collectAliasPaths(detachedCriteria, "", aliasPaths);
+        Set<String> sortedPaths = new HashSet<>();
         for (Query.Order order : sortOrders(countsList)) {
             String sortPath = withoutRootPrefix(order.getProperty());
             int dot = sortPath.lastIndexOf('.');
             if (dot > 0) {
-                collectCollectionPaths(sortPath.substring(0, dot), joinedCollections);
+                // an order through an alias sorts through the association that the alias names
+                String sortedPath = pathFromRoot(sortPath.substring(0, dot), "", aliasPaths);
+                collectCollectionPaths(sortedPath, joinedCollections);
+                sortedPaths.add(sortedPath);
             }
         }
+        // A collection fetch makes Hibernate deduplicate entity results, including unmatched null rows of a
+        // right join. Load those collections separately, retaining the existing two-bag restriction. A right join
+        // that a fetch mode replaced, as the join type of a block inside a block is, is still the join that
+        // criteria and an alias make for the association, and an order through it that the query does not fetch;
+        // without them, the query has no right join
+        Map<String, JoinType> replaced = new HashMap<>();
+        collectReplacedJoinTypes(detachedCriteria, "", replaced);
+        Set<String> criteriaPaths = new HashSet<>();
+        collectCriteriaPaths(detachedCriteria, "", aliasPaths, criteriaPaths);
+        // a to-one fetch joins every association on its path, so a replaced right join on that path is a fetch
+        Set<String> toOneFetches = new HashSet<>();
+        requested.keySet().stream()
+                .filter(path -> firstCollection(path.split("\\.", -1)) == -1)
+                .forEach(toOneFetches::add);
+        replaced.keySet().removeIf(path -> !goesThrough(criteriaPaths, path) &&
+                (goesThrough(toOneFetches, path) || !goesThrough(sortedPaths, path)));
+        boolean deferForRightJoin = bags < 2 && Stream.concat(requested.entrySet().stream(),
+                replaced.entrySet().stream()).anyMatch(entry ->
+                entry.getValue() == JoinType.RIGHT && firstCollection(entry.getKey().split("\\.", -1)) == -1);
 
         Set<String> aliasedPaths = new HashSet<>();
         collectAliasedPaths(detachedCriteria, "", aliasedPaths);
@@ -318,25 +341,99 @@ public class JpaCriteriaQueryCreator<T> {
     }
 
     /**
-     * Whether an association block with a join type inside another association block right joins an association to a
-     * single instance. Such a block joins its association with that join type for its criteria and fetches nothing, so
-     * the enclosing block records the association as selected, with the join type as one that the select replaced.
+     * Collects the join types that a fetch mode replaced, also inside association blocks, whose paths start at the
+     * block, as {@link #collectRequestedFetches} names them. A block replaces the join type of a path after the
+     * criteria that enclose it, as the join plan of the query reads them.
      */
-    private boolean rightJoinsInNestedBlock(DetachedCriteria<?> owner, String prefix) {
-        boolean[] rightJoin = {false};
+    private static void collectReplacedJoinTypes(DetachedCriteria<?> owner, String prefix, Map<String, JoinType> replaced) {
+        owner.getSupersededJoinTypes().forEach((path, joinType) -> replaced.put(prefix + path, joinType));
         CriteriaVisitor.walk(owner.getCriteria(), new CriteriaVisitor() {
             @Override
             public void block(DetachedAssociationCriteria<?> block) {
-                String name = block.getAssociationPath();
-                String path = prefix + name;
-                rightJoin[0] |= owner instanceof DetachedAssociationCriteria<?> &&
-                        owner.getSupersededJoinTypes().get(name) == JoinType.RIGHT &&
-                        owner.getFetchStrategies().get(name) == FetchType.LAZY &&
-                        firstCollection(path.split("\\.", -1)) == -1 ||
-                        rightJoinsInNestedBlock(block, path + '.');
+                collectReplacedJoinTypes(block, prefix + block.getAssociationPath() + '.', replaced);
             }
         });
-        return rightJoin[0];
+    }
+
+    /**
+     * Collects the paths of the associations that the criteria of the query join, for an association block, an alias
+     * or a property of an association, also inside association blocks, whose paths start at the block. A path that
+     * starts with an alias is the path of the association that the alias names.
+     */
+    private static void collectCriteriaPaths(DetachedCriteria<?> owner, String prefix, Map<String, String> aliasPaths,
+            Set<String> paths) {
+        CriteriaVisitor.walk(owner.getCriteria(), new CriteriaVisitor() {
+            @Override
+            public void alias(HibernateAlias alias) {
+                paths.add(pathFromRoot(alias.path(), prefix, aliasPaths));
+            }
+
+            @Override
+            public void block(DetachedAssociationCriteria<?> block) {
+                paths.add(prefix + block.getAssociationPath());
+                collectCriteriaPaths(block, prefix + block.getAssociationPath() + '.', aliasPaths, paths);
+            }
+
+            @Override
+            public void property(String property) {
+                String path = property == null ? null : withoutRootPrefix(property);
+                int dot = path == null ? -1 : path.lastIndexOf('.');
+                if (dot > 0) {
+                    paths.add(pathFromRoot(path.substring(0, dot), prefix, aliasPaths));
+                }
+            }
+        });
+    }
+
+    /**
+     * Collects the path from the root of the query of each alias that the criteria declare, with {@code createAlias}
+     * or on an association block, also inside association blocks, as the join plan of the query resolves an alias.
+     */
+    private static void collectAliasPaths(DetachedCriteria<?> owner, String prefix, Map<String, String> aliasPaths) {
+        CriteriaVisitor.walk(owner.getCriteria(), new CriteriaVisitor() {
+            @Override
+            public void alias(HibernateAlias alias) {
+                if (alias.explicit()) {
+                    aliasPaths.put(alias.alias(), pathFromRoot(alias.path(), prefix, aliasPaths));
+                }
+            }
+
+            @Override
+            public void block(DetachedAssociationCriteria<?> block) {
+                String path = prefix + block.getAssociationPath();
+                if (block.getAlias() != null) {
+                    aliasPaths.put(block.getAlias(), path);
+                }
+                collectAliasPaths(block, path + '.', aliasPaths);
+            }
+        });
+    }
+
+    /**
+     * The path from the root of the query of a path that starts at an alias, or else at the given prefix, as the join
+     * plan of the query resolves it.
+     */
+    private static String pathFromRoot(String path, String prefix, Map<String, String> aliasPaths) {
+        int separator = path.indexOf(grails.orm.HibernateCriteriaBuilder.ALIAS_SEPARATOR);
+        if (separator >= 0) {
+            String base = aliasPaths.get(path.substring(0, separator));
+            return base != null ?
+                    base + '.' + path.substring(separator + grails.orm.HibernateCriteriaBuilder.ALIAS_SEPARATOR.length()) :
+                    prefix + path;
+        }
+        int dot = path.indexOf('.');
+        String base = aliasPaths.get(dot < 0 ? path : path.substring(0, dot));
+        if (base != null) {
+            return dot < 0 ? base : base + path.substring(dot);
+        }
+        return prefix + path;
+    }
+
+    /**
+     * Whether one of the paths is the path or goes on from it.
+     */
+    private static boolean goesThrough(Set<String> paths, String path) {
+        return paths.stream().anyMatch(other -> other.equals(path) || other.startsWith(path + '.'));
     }
 
     private static void collectRequestedFetches(DetachedCriteria<?> owner, String prefix, Map<String, JoinType> requested) {

@@ -1092,25 +1092,22 @@ class AssociationJoinTypeSpec extends GrailsDataTckSpec<GrailsDataHibernate7TckM
         query.build { order('club.name') }.count() == rows.size()
     }
 
-    void 'the players that a query fetches next to a right join that #description are fetched with the query, so the null rows of the right join are listed as one and every count counts the teams'() {
+    void 'a right join that #description keeps each null row next to a fetched collection, in the list, count and the total of a page'() {
         given: 'two clubs without a team, and a team with two players'
         new Club(name: 'Teamless A').save(failOnError: true)
         new Club(name: 'Teamless B').save(failOnError: true)
         savePlayer('Second Arsenal Player', Team.findByName('Arsenal First Team'))
         manager.session.clear()
-        sqlCapture.statements.clear()
 
         when: 'the query fetches the players of the teams'
         final List rows = Team.createCriteria().list((Closure) criteria.clone())
-        final List<String> playerLoads = sqlCapture.statements.findAll { it.contains('from player') }
 
-        then: 'only a right join that the query requests has the players loaded after the query, so Hibernate lists both clubs without a team as one null row, and a count counts the teams, as countDistinct does'
+        then: 'the list has a null row for each of those clubs, the players are loaded, and every count counts the rows'
         rows.findAll { it != null }*.name.sort() == TEAMS_WITH_A_CLUB
-        rows.count { it == null } == 1
-        playerLoads.isEmpty()
+        rows.count { it == null } == 2
         rows.find { it?.name == 'Arsenal First Team' }.players*.name.sort() == ['Arsenal Player', 'Second Arsenal Player']
-        Team.createCriteria().count((Closure) criteria.clone()) == TEAMS_WITH_A_CLUB.size()
-        Team.createCriteria().list(max: 10, (Closure) criteria.clone()).totalCount == TEAMS_WITH_A_CLUB.size()
+        Team.createCriteria().count((Closure) criteria.clone()) == rows.size()
+        Team.createCriteria().list(max: 10, (Closure) criteria.clone()).totalCount == rows.size()
 
         where:
         description                                       | criteria
@@ -1118,6 +1115,24 @@ class AssociationJoinTypeSpec extends GrailsDataTckSpec<GrailsDataHibernate7TckM
         'join replaced makes for criteria on the club'    | { join('club', JoinType.RIGHT); join('club'); club { like('name', '%') }; join('players', JoinType.LEFT) }
         'select replaced makes for an order by the club'  | { join('club', JoinType.RIGHT); select('club'); order('club.name'); join('players', JoinType.LEFT) }
         'an alias makes after select replaced its fetch'  | { createAlias('club', 'c', 2); select('club'); join('players', JoinType.LEFT) }
+    }
+
+    void 'a where query with a right join that join replaced keeps each null row next to a fetched collection, in a page, its total and the count'() {
+        given: 'two clubs without a team, and a team with two players'
+        new Club(name: 'Teamless A').save(failOnError: true)
+        new Club(name: 'Teamless B').save(failOnError: true)
+        savePlayer('Second Arsenal Player', Team.findByName('Arsenal First Team'))
+        manager.session.clear()
+
+        when: 'the criteria of the query join the clubs through the right join, and the query fetches the players of the teams'
+        final query = Team.where { club.name ==~ '%' }.join('club', JoinType.RIGHT).join('club').join('players', JoinType.LEFT)
+        final page = query.list(max: 10)
+
+        then: 'the page has a null row for each of those clubs, as with Hibernate 5, and its total and the count count them'
+        page.findAll { it != null }*.name.sort() == TEAMS_WITH_A_CLUB
+        page.count { it == null } == 2
+        page.totalCount == page.size()
+        query.count() == page.size()
     }
 
     void 'a right join that #replacement replaced and nothing else makes leaves the fetched players to the query, sorted by them, and its total counts the teams'() {
@@ -1143,7 +1158,7 @@ class AssociationJoinTypeSpec extends GrailsDataTckSpec<GrailsDataHibernate7TckM
         'an order through the fetch'      | { Team.createCriteria().list(max: 10, sort: 'players.name') { join('club', JoinType.RIGHT); join('club'); join('players', JoinType.LEFT); order('club.name') } }
     }
 
-    void 'a page of players sorted by the players of their team, which it fetches next to a right join that select replaced, fetches them with the query and counts the players'() {
+    void 'a page of players sorted by the players of their team, which it fetches next to a right join of the team that select replaced and a fetch of the club of the team, fetches them with the query and counts the players'() {
         given: 'a team with two players'
         savePlayer('Second Arsenal Player', Team.findByName('Arsenal First Team'))
         manager.session.clear()
@@ -1156,10 +1171,55 @@ class AssociationJoinTypeSpec extends GrailsDataTckSpec<GrailsDataHibernate7TckM
             join('team.players', JoinType.LEFT)
         }
 
-        then: 'the query requests no right join, so it fetches the players of the teams itself, lists each player once and counts the players'
+        then: 'the left join that fetches the club joins the team, so the query has no right join: it fetches the players of the teams itself, lists each player once and counts the players'
         page*.name.sort() == ['Arsenal Player', 'Chelsea Player', 'MU Player', 'Second Arsenal Player', 'Unattached Player']
         page.totalCount == 5
         page.every { Hibernate.isInitialized(it.team.players) }
+    }
+
+    void 'a right join that select replaced keeps each null row next to a fetched collection when #through joins through it'() {
+        given: 'two clubs without a team, and a team with two players'
+        new Club(name: 'Teamless A').save(failOnError: true)
+        new Club(name: 'Teamless B').save(failOnError: true)
+        savePlayer('Second Arsenal Player', Team.findByName('Arsenal First Team'))
+        manager.session.clear()
+
+        when: 'the query of the players right joins the clubs of their teams and fetches the players of the teams'
+        final List rows = Player.createCriteria().list((Closure) criteria.clone())
+
+        then: 'the list has a null row for each of those clubs, the players of the teams are loaded, and every count counts the rows'
+        rows.findAll { it != null }*.name.sort() == ['Arsenal Player', 'Chelsea Player', 'MU Player', 'Second Arsenal Player']
+        rows.count { it == null } == 2
+        rows.findAll { it != null }.every { Hibernate.isInitialized(it.team.players) }
+        Player.createCriteria().count((Closure) criteria.clone()) == rows.size()
+        Player.createCriteria().list(max: 10, (Closure) criteria.clone()).totalCount == rows.size()
+
+        where:
+        through                                         | criteria
+        'a criterion on the path of the club'           | { join('team.club', JoinType.RIGHT); select('team.club'); like('team.club.name', '%'); join('team.players', JoinType.LEFT) }
+        'a criterion through an alias of the team'      | { join('team.club', JoinType.RIGHT); select('team.club'); createAlias('team', 't'); like('t.club.name', '%'); join('team.players', JoinType.LEFT) }
+        'an order through an alias of the team'         | { join('team.club', JoinType.RIGHT); select('team.club'); createAlias('team', 't'); order('t.club.name'); join('team.players', JoinType.LEFT) }
+    }
+
+    void 'a bag fetched next to the join of another collection that an order through #through makes is loaded after the query, without repeated elements'() {
+        given: 'a team with two members, which are a bag, and two trophies'
+        final full = new RequestedJoinBagTeam(name: 'Full')
+        full.addToMembers(name: 'M1').addToMembers(name: 'M2').addToTrophies(name: 'T1').addToTrophies(name: 'T2')
+        full.save(failOnError: true, flush: true)
+        manager.session.clear()
+
+        when:
+        final List teams = query.call()
+
+        then: 'the join of the trophies does not repeat the members of the team'
+        teams*.name.unique() == ['Full']
+        teams.every { it.members*.name.sort() == ['M1', 'M2'] }
+
+        where:
+        through                                  | query
+        'the collection'                         | { RequestedJoinBagTeam.createCriteria().list { join('members', JoinType.LEFT); order('trophies.name') } }
+        'an alias of the collection'             | { RequestedJoinBagTeam.createCriteria().list { createAlias('trophies', 't'); join('members', JoinType.LEFT); order('t.name') } }
+        'an alias of the collection that select replaced' | { RequestedJoinBagTeam.createCriteria().list { createAlias('trophies', 't'); select('trophies'); join('members', JoinType.LEFT); order('t.name') } }
     }
 
     void 'association blocks inside an association block of a criteria query join their collections without fetching them, as on 8.0.x'() {
