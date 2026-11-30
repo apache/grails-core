@@ -433,6 +433,26 @@ class SelectTagTests extends AbstractGrailsTagTests {
         assertOutputContains '<option value="DR" >Dr</option>', template, [list: list]
     }
 
+    @Test
+    void testSelectWithDataAttrs() {
+        final list = [new SelectTestObject(id: 1L, name: 'Foo'), new SelectTestObject(id: 2L, name: 'Bar')]
+        final template = '<g:select optionKey="id" optionValue="name" name="foo" from="${objList}" dataAttrs="${dataAttrs}" />'
+
+        assertOutputContains('<option value="1" data-name="Foo">Foo</option>', template, [objList: list, dataAttrs: [name: 'name']])
+        assertOutputContains('<option value="1" data-upper="FOO">Foo</option>', template, [objList: list, dataAttrs: [upper: { it.name.toUpperCase() }]])
+        assertOutputContains('<option value="2" data-place="second">Bar</option>', template, [objList: list, dataAttrs: [place: ['first', 'second']]])
+    }
+
+    @Test
+    void testSelectSeparatesDataAttrsFromOtherAttributes() {
+        final list = [new SelectTestObject(id: 1L, name: 'Foo'), new SelectTestObject(id: 2L, name: 'Bar')]
+        final template = '<g:select optionKey="id" optionValue="name" optionDisabled="${{ it.id == 2 }}" name="foo" from="${objList}" value="${value}" dataAttrs="${dataAttrs}" />'
+
+        assertOutputContains('<option value="1" data-name="Foo" data-id="1">Foo</option>', template, [objList: list, dataAttrs: [name: 'name', id: 'id']])
+        assertOutputContains('<option value="1" data-name="Foo" selected="selected" >Foo</option>', template, [objList: list, value: 1L, dataAttrs: [name: 'name']])
+        assertOutputContains('<option value="2" data-name="Bar" disabled="disabled" >Bar</option>', template, [objList: list, dataAttrs: [name: 'name']])
+    }
+
     private void assertSelectFieldPresentWithSelectedValue(Document document, String fieldName, String value) {
         assertXPathExists(
                 document,
