@@ -40,10 +40,14 @@ import org.codehaus.groovy.ast.stmt.CatchStatement;
 import org.codehaus.groovy.ast.stmt.ForStatement;
 
 /**
- * Corrects the local variables that a where closure and the closures inside it take from the code around them, once the
- * closure has been rewritten. The compiler listed them before the rewrite: a closure that no longer uses a variable
- * still lists it, and a closure that the rewrite creates shares the list of the closure around it, so the class
- * generator looks for a variable that the closure around does not hold. Only the rewritten closures are touched.
+ * Completes the lists of the local variables that the closures of a rewritten where closure take from the code around
+ * them. The compiler listed them before the rewrite: a closure that the rewrite creates shares the list of the closure
+ * around it, and a closure inside it still lists a variable that the closures around it no longer do, so the class
+ * generator looks for a variable that the closure around does not hold.
+ *
+ * <p>Nothing is taken off a list that the compiler made. A closure that the rewrite created gets a list of its own, of
+ * the variables its code names and those its closures list, and every other closure also lists what its closures
+ * list and it does not declare.</p>
  */
 final class ClosureCaptures {
 
@@ -52,48 +56,57 @@ final class ClosureCaptures {
     private ClosureCaptures() {
     }
 
-    static void correct(ClosureExpression whereClosure) {
-        new ClosureCaptures().correct(whereClosure, null);
+    static void complete(ClosureExpression whereClosure) {
+        new ClosureCaptures().complete(whereClosure, null);
     }
 
     /**
-     * @return the local variables of the code around the closure that it uses, by name
+     * @return the local variables of the code around the closure that it lists, by name
      */
-    private Map<String, Variable> correct(ClosureExpression closure, VariableScope parent) {
+    private Map<String, Variable> complete(ClosureExpression closure, VariableScope parent) {
         VariableScope scope = closure.getVariableScope();
-        Map<String, Variable> listed = new LinkedHashMap<>();
-        if (scope != null) {
-            for (Iterator<Variable> variables = scope.getReferencedLocalVariablesIterator(); variables.hasNext(); ) {
-                Variable variable = variables.next();
-                listed.put(variable.getName(), variable);
-            }
-        }
-        if (scope == null || !assigned.add(scope)) {
+        // the compiler gives a closure a scope of its own, inside the scope around it
+        boolean created = scope == null || scope.getParent() == null || assigned.contains(scope);
+        Map<String, Variable> around = locals(scope);
+        if (created) {
             VariableScope own = new VariableScope(parent);
             own.setInStaticContext(scope != null && scope.isInStaticContext());
             closure.setVariableScope(own);
-            assigned.add(own);
             scope = own;
         }
+        assigned.add(scope);
 
-        Usage usage = new Usage(scope, listed);
+        Usage usage = new Usage(scope, around);
         if (closure.getParameters() != null) {
             for (Parameter parameter : closure.getParameters()) {
                 usage.declared.add(parameter);
             }
         }
         closure.getCode().visit(usage);
-        usage.used.values().removeIf(usage.declared::contains);
 
-        for (Iterator<Variable> variables = scope.getReferencedLocalVariablesIterator(); variables.hasNext(); ) {
-            variables.next();
-            variables.remove();
+        Map<String, Variable> needed = new LinkedHashMap<>(usage.listedInside);
+        if (created) {
+            needed.putAll(usage.named);
         }
-        for (Variable variable : usage.used.values()) {
-            share(variable);
-            scope.putReferencedLocalVariable(variable);
+        for (Variable variable : needed.values()) {
+            if (!usage.declared.contains(variable) && scope.getDeclaredVariable(variable.getName()) != variable &&
+                    scope.getReferencedLocalVariable(variable.getName()) == null) {
+                share(variable);
+                scope.putReferencedLocalVariable(variable);
+            }
         }
-        return usage.used;
+        return locals(scope);
+    }
+
+    private static Map<String, Variable> locals(VariableScope scope) {
+        Map<String, Variable> locals = new LinkedHashMap<>();
+        if (scope != null) {
+            for (Iterator<Variable> variables = scope.getReferencedLocalVariablesIterator(); variables.hasNext(); ) {
+                Variable variable = variables.next();
+                locals.put(variable.getName(), variable);
+            }
+        }
+        return locals;
     }
 
     private static void share(Variable variable) {
@@ -108,25 +121,26 @@ final class ClosureCaptures {
     private final class Usage extends CodeVisitorSupport {
 
         private final VariableScope scope;
-        private final Map<String, Variable> listed;
-        private final Map<String, Variable> used = new LinkedHashMap<>();
+        private final Map<String, Variable> around;
+        private final Map<String, Variable> named = new LinkedHashMap<>();
+        private final Map<String, Variable> listedInside = new LinkedHashMap<>();
         private final Set<Variable> declared = Collections.newSetFromMap(new IdentityHashMap<>());
 
-        private Usage(VariableScope scope, Map<String, Variable> listed) {
+        private Usage(VariableScope scope, Map<String, Variable> around) {
             this.scope = scope;
-            this.listed = listed;
+            this.around = around;
         }
 
         @Override
         public void visitVariableExpression(VariableExpression expression) {
             Variable variable = expression.getAccessedVariable();
             if (variable == null) {
-                // an expression the rewrite made, which names a variable the closure listed
-                variable = listed.get(expression.getName());
+                // an expression the rewrite made, which names a variable the closure around it lists
+                variable = around.get(expression.getName());
             }
             if (variable instanceof VariableExpression || variable instanceof Parameter) {
                 if (!"this".equals(variable.getName()) && !"super".equals(variable.getName())) {
-                    used.put(variable.getName(), variable);
+                    named.put(variable.getName(), variable);
                 }
             }
         }
@@ -161,20 +175,14 @@ final class ClosureCaptures {
 
         @Override
         public void visitClosureExpression(ClosureExpression expression) {
-            used.putAll(correct(expression, scope));
+            listedInside.putAll(complete(expression, scope));
         }
 
         @Override
         public void visitConstructorCallExpression(ConstructorCallExpression call) {
             super.visitConstructorCallExpression(call);
             if (call.isUsingAnonymousInnerClass() && call.getType() instanceof InnerClassNode) {
-                VariableScope anonymous = ((InnerClassNode) call.getType()).getVariableScope();
-                if (anonymous != null) {
-                    for (Iterator<Variable> variables = anonymous.getReferencedLocalVariablesIterator(); variables.hasNext(); ) {
-                        Variable variable = variables.next();
-                        used.put(variable.getName(), variable);
-                    }
-                }
+                listedInside.putAll(locals(((InnerClassNode) call.getType()).getVariableScope()));
             }
         }
     }

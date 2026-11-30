@@ -101,6 +101,28 @@ class CapturedHolder {
     }
 
     @Unroll
+    void 'a #compilation where query holding a closure that #uses keeps its rows'() {
+        given:
+        Class<?> type = compile(compilation == 'dynamic' ? '' : '@CompileStatic',
+                "static List find() { String wanted = 'a'; ${query}.list()*.title }")
+
+        expect:
+        CapturedBook.withNewSession { type.find().sort() } == rows
+
+        where:
+        [compilation, row] << [['dynamic', 'statically compiled'], [
+            ['uses its implicit parameter', "CapturedBook.where { title in ['a'].collect { it } || pages == 3 }", ['a', 'c']],
+            ['uses its implicit parameter beside a variable', "CapturedBook.where { title in [wanted].collect { it.toString() } && pages == 1 }", ['a']],
+            ['reads a variable in a parameter default only', "CapturedBook.where { def pick = { String x = wanted -> x }; title == pick() || pages == 3 }", ['a', 'c']],
+            ['reads a variable in a nested closure', "CapturedBook.where { title in ['x'].collect { wanted } || pages == 3 }", ['a', 'c']],
+            ['declares a variable in a block', "CapturedBook.where { def pick = { -> if (true) { String y = 'a'; return { -> y }.call() } }; title == pick() || pages == 3 }", ['a', 'c']],
+        ]].combinations()
+        uses = row[0]
+        query = row[1]
+        rows = row[2]
+    }
+
+    @Unroll
     void 'a where query with #shape reads a variable that it declares'() {
         given:
         Class<?> type = compile('', "static List find() { ${query}.list()*.title }")

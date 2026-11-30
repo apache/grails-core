@@ -178,8 +178,8 @@ public class DetachedCriteriaTransformer extends ClassCodeVisitorSupport {
         try {
             this.currentClassNode = node;
             super.visitClass(node);
-            // once the whole class is rewritten, so that a closure is corrected with the closures it holds as they end up
-            rewrittenClosures.forEach(ClosureCaptures::correct);
+            // once the whole class is rewritten, so that a closure is completed with the closures it holds as they end up
+            rewrittenClosures.forEach(ClosureCaptures::complete);
         } catch (Exception e) {
             logTransformationError(node, e);
         } finally {
