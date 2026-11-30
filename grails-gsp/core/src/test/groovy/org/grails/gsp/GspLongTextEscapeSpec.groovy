@@ -54,6 +54,18 @@ class GspLongTextEscapeSpec extends Specification {
     }
 
     @Unroll
+    void "a backslash in front of an escaped expression after #length characters of text is written, and the expression as text"() {
+        given:
+        String text = 'x' * length
+
+        expect:
+        render(text + '\\\\${a} and ${1 + 1}') == text + '\\${a} and 2'
+
+        where:
+        length << (63_995..64_001)
+    }
+
+    @Unroll
     void "#lookalike after #length characters of text is not an escaped expression and is written as it is"() {
         given:
         String text = 'x' * length
