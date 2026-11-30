@@ -438,6 +438,28 @@ class CriteriaOrAssociationSettingHibernate7Spec extends Specification {
     }
 
     @Unroll
+    void 'a dotted property two associations past an alias requires them in an or, through #api, with the setting #setting'() {
+        given:
+        start(setting)
+
+        expect:
+        OrPlayer.withNewSession {
+            OrPlayer.withTransaction {
+                createTeams()
+                OrTeam.findByName('Unattached').addToPlayers(new OrPlayer(name: 'Loner')).save(failOnError: true, flush: true)
+                Closure block = { createAlias('team', 't'); or { isNull('t.club.name'); eq('name', 'nobody') } }
+                List<OrPlayer> found = api == 'a criteria query' ?
+                        OrPlayer.createCriteria().list(block) : new DetachedCriteria(OrPlayer).build(block).list()
+                assert found.isEmpty()
+                true
+            }
+        }
+
+        where:
+        [api, setting] << [['a criteria query', 'a detached criteria'], [null, false, true]].combinations()
+    }
+
+    @Unroll
     void 'a count with a dotted property in an or counts the rows that the list returns, with the setting #setting'() {
         given:
         start(setting)
