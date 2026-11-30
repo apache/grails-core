@@ -907,12 +907,14 @@ class AssociationJoinTypeSpec extends GrailsDataTckSpec<GrailsDataHibernate7TckM
 
         when:
         final results = Player.list(fetch: ['team.players': 'join'], max: 2, sort: 'name', order: 'desc')
-        final squad = results.find { it.team.name == 'Squad Team' }.team
 
-        then:
+        then: 'the query fetched the team of each player and its players, before anything read them'
         results.size() == 2
-        Hibernate.isInitialized(squad.players)
-        squad.players*.name.sort() == ['Squad Player A', 'Squad Player B', 'Squad Player without contract']
+        results.every { Hibernate.isInitialized(it.team) && Hibernate.isInitialized(it.team.players) }
+
+        and:
+        results*.team*.name.sort() == ['Squad Team', 'Unattached First Team']
+        results*.team.find { it.name == 'Squad Team' }.players*.name.sort() == ['Squad Player A', 'Squad Player B', 'Squad Player without contract']
     }
 
     void '#api fetches a complete bag without multiplying its elements by another collection'() {
@@ -1782,9 +1784,29 @@ class AssociationJoinTypeSpec extends GrailsDataTckSpec<GrailsDataHibernate7TckM
         'a block with a join type in a nested junction' | { Player.createCriteria().list { join('team.club', JoinType.LEFT); join('team.club'); team { or { club(0) { eq('name', 'Arsenal') }; isNull('club') } } } } || ['Arsenal Player', 'Unattached Player']
         'an inner join and a nested block with a left join type' | { Player.createCriteria().list { join('team.club', JoinType.INNER); join('team.club'); team { or { club(1) { eq('name', 'Arsenal') }; isNull('club') } } } } || ['Arsenal Player']
         'an inner join, fetchMode and a nested block with a left join type' | { Player.createCriteria().list { join('team.club', JoinType.INNER); fetchMode('team.club', FetchMode.SELECT); team { or { club(1) { eq('name', 'Arsenal') }; isNull('club') } } } } || ['Arsenal Player']
+        'an inner join, fetchMode and a block with a left join type in a junction of a page' | { Team.createCriteria().list(max: 10) { join('club', JoinType.INNER); fetchMode('club', FetchMode.SELECT); or { club(1) { eq('name', 'Arsenal') }; isNull('club') } } } || ['Arsenal First Team', 'Playerless First Team']
         'an alias made through another alias'        | { Player.createCriteria().list { join('team.club', JoinType.LEFT); select('team.club'); createAlias('team', 't'); createAlias('t.club', 'c'); or { eq('c.name', 'Arsenal'); eq('name', 'Unattached Player') } } } || ['Arsenal Player', 'Unattached Player']
         'a join type requested after the fetch mode' | { Team.createCriteria().list { join('club', JoinType.LEFT); join('club'); join('club', JoinType.INNER); or { club { eq('name', 'Arsenal') }; eq('name', 'Unattached First Team') } } } || ['Arsenal First Team', 'Playerless First Team']
         'a join type in the fetch argument of list'  | { Team.createCriteria().list(fetch: [club: JoinType.INNER]) { join('club', JoinType.LEFT); join('club'); or { club { eq('name', 'Arsenal') }; eq('name', 'Unattached First Team') } } } || ['Arsenal First Team', 'Playerless First Team']
+    }
+
+    void 'a criteria query fetches the #association that join requests also for the path of an alias, as on 8.0.x: #description'() {
+        when:
+        final List<Team> results = query.call()
+
+        then: 'the association of each team is loaded with the query, before anything reads it'
+        results.every { Hibernate.isInitialized(it."${association}") }
+        results*.name.sort() == expected
+
+        where:
+        description                                       | association | query                                                                                                || expected
+        'an alias with a left join, then join'            | 'players'   | { Team.createCriteria().list { createAlias('players', 'p', 1); join('players', JoinType.LEFT) } }   || ALL_TEAMS
+        'join, then an alias with a left join'            | 'players'   | { Team.createCriteria().list { join('players', JoinType.LEFT); createAlias('players', 'p', 1) } }   || ALL_TEAMS
+        'join, then an alias with an inner join'          | 'players'   | { Team.createCriteria().list { join('players', JoinType.LEFT); createAlias('players', 'p', 0) } }   || TEAMS_WITH_PLAYERS
+        'an alias with a left join, then a fetch mode'    | 'players'   | { Team.createCriteria().list { createAlias('players', 'p', 1); join('players') } }                  || ALL_TEAMS
+        'an alias with an inner join, then an inner join' | 'players'   | { Team.createCriteria().list { createAlias('players', 'p', 0); join('players', JoinType.INNER) } }  || TEAMS_WITH_PLAYERS
+        'an alias of the club with a left join'           | 'club'      | { Team.createCriteria().list { createAlias('club', 'c', 1); join('club', JoinType.LEFT) } }         || ALL_TEAMS
+        'an alias of the club with an inner join'         | 'club'      | { Team.createCriteria().list { createAlias('club', 'c', 0); join('club', JoinType.INNER) } }        || TEAMS_WITH_A_CLUB
     }
 
     void 'an order of a criteria query uses the join that criteria on the association make with the join type that a fetch mode replaced: #description'() {
@@ -2592,7 +2614,7 @@ class AssociationJoinTypeSpec extends GrailsDataTckSpec<GrailsDataHibernate7TckM
         'team.club.'  | 'eager'
     }
 
-    void 'list rejects an invalid fetch mode in #fetch, also next to a fetch that it runs as a criteria query'() {
+    void 'list rejects an invalid fetch mode in #fetch, also next to a fetch or a join type that it runs as a criteria query'() {
         when:
         entity.list(sort: 'name', fetch: fetch)
 
@@ -2606,6 +2628,9 @@ class AssociationJoinTypeSpec extends GrailsDataTckSpec<GrailsDataHibernate7TckM
         Player               | ['team.club': 'join', bogus: 'join']
         RequestedJoinBagTeam | [members: 'join', bogus: 'join']
         RequestedJoinBagTeam | [bogus: 'join', members: 'join']
+        Team                 | [club: JoinType.LEFT, bogus: 'join']
+        Team                 | [bogus: 'eager', club: JoinType.INNER]
+        Player               | [team: JoinType.LEFT, 'team.club.': 'join']
     }
 
     void 'a join type requested for a property that is not an association is ignored'() {

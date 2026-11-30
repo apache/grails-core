@@ -730,7 +730,7 @@ class HibernateGormStaticApi<D> extends GormStaticApi<D> {
 
     @Override
     List<D> list(Map params = Collections.emptyMap()) {
-        if (requestsJoinType(params) || requiresCriteriaFetch(params)) {
+        if (requiresCriteriaFetch(params)) {
             return listAsCriteria(params)
         }
         firePreQueryEvent()
@@ -801,12 +801,18 @@ class HibernateGormStaticApi<D> extends GormStaticApi<D> {
         }
     }
 
+    /**
+     * Whether {@code list} runs as a criteria query: for a join type in the {@code fetch} argument, which only a
+     * criteria query applies, and for a fetch of a nested path or of a bag that the query sorts. A {@code join} or
+     * {@code eager} fetch mode for a path that does not consist of associations keeps the HQL of {@code list}, which
+     * rejects it.
+     */
     private boolean requiresCriteriaFetch(Map params) {
         Object fetch = params.get(HibernateQueryArgument.FETCH.value())
         if (!(fetch instanceof Map)) {
             return false
         }
-        boolean criteriaFetch = false
+        boolean criteriaFetch = requestsJoinType(params)
         for (Object item : ((Map) fetch).entrySet()) {
             Map.Entry entry = (Map.Entry) item
             String mode = entry.value?.toString()
@@ -821,7 +827,7 @@ class HibernateGormStaticApi<D> extends GormStaticApi<D> {
                 PersistentProperty property = current?.getPropertyByName(token)
                 if (!(property instanceof Association) || property instanceof Embedded) {
                     // the HQL of list rejects a path that does not consist of associations, as it did before, also
-                    // next to a path that a criteria query would fetch
+                    // next to a path that a criteria query would fetch or a join type
                     return false
                 }
                 sortedBag |= property instanceof ToMany && property.type == Collection && params.containsKey(HibernateQueryArgument.SORT.value())

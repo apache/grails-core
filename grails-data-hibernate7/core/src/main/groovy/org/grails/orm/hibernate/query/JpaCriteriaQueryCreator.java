@@ -250,11 +250,14 @@ public class JpaCriteriaQueryCreator<T> {
 
         Set<String> aliasedPaths = new HashSet<>();
         collectAliasedPaths(detachedCriteria, "", aliasedPaths);
+        // the paths that join or the fetch argument fetch, which an alias of the path does not replace, as on 8.0.x
+        Set<String> joinedPaths = hibernateQuery != null ? hibernateQuery.getFetchJoinPaths() : Collections.emptySet();
         Map<String, Fetch<?, ?>> fetches = new HashMap<>();
         Map<String, From<?, ?>> projectionJoins = new HashMap<>();
         requested.forEach((path, joinType) -> {
-            if (aliasedPaths.contains(path)) {
-                // the join of an alias that the query declares, which the criteria that use the alias make
+            if (aliasedPaths.contains(path) && !joinedPaths.contains(path)) {
+                // the join of an alias that the query declares, which the criteria that use the alias make; the join
+                // type of an alias is requested for its path, and fetches nothing by itself
                 return;
             }
             // a path that ends with a dot has an empty last name, which names no association
