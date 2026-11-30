@@ -101,6 +101,10 @@ ext {
             // which 3.1.8 fixes too, and CVE-2026-110729, which affects only jackson-core 3.2.0 to 3.2.3.
             'jackson-bom.version'           : '3.2.4',
             'jquery.version'                : '4.0.0',
+            // Security: jedis 7.4.1, which Spring Boot 4.1.3 manages, pulls 20251224. 20260719 and later fix
+            // CVE-2026-59171 (GHSA-ghc9-756g-vrcv), unbounded numeric strings in JSONTokener that take
+            // super-linear time to convert.
+            'json.version'                  : '20260814',
             // Security: overrides the 1.5.38 Spring Boot 4.1.3 manages. 1.6.3 strips slashes from MDC
             // values before SiftingAppender uses them as discriminating keys (CVE-2026-19880), and
             // 1.6.5 completes that fix (CVE-2026-104721). The 1.6.x line keeps SLF4J 2.0.x and JDK 11.
@@ -224,6 +228,8 @@ ext {
             'jackson-bom-core'         : "tools.jackson.core:jackson-core:${bomDependencyVersions['jackson-bom.version']}",
             'jackson-bom-databind'     : "tools.jackson.core:jackson-databind:${bomDependencyVersions['jackson-bom.version']}",
             'jquery'                   : "org.webjars.npm:jquery:${bomDependencyVersions['jquery.version']}",
+            // Security override of the version jedis pulls in - see json.version
+            'json'                     : "org.json:json:${bomDependencyVersions['json.version']}",
             // Security override of the transitive 1.5.38 - see logback.version
             'logback-classic'          : "ch.qos.logback:logback-classic:${bomDependencyVersions['logback.version']}",
             'logback-core'             : "ch.qos.logback:logback-core:${bomDependencyVersions['logback.version']}",
