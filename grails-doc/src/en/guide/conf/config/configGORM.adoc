@@ -43,7 +43,7 @@ grails:
             - com.companyname.someotherpackage
 ----
 
-* `grails.gorm.leftJoinAssociationInOr` - If set to `true`, an association block that is a branch of an `or`, such as `or { author { eq('name', 'Stephen King') }; eq('title', 'Anonymous') }`, and a where query with `||` over an association, keep the instances without the association for the other branches. By default the association is joined with an inner join, which leaves those instances out. Available with GORM for Hibernate 7 as of Grails 8.0.1.
+* `grails.gorm.leftJoinAssociationInOr` - If set to `true`, an association block that is a branch of an `or`, such as `or { author { eq('name', 'Stephen King') }; eq('title', 'Anonymous') }`, a criterion on a dotted property in an `or`, such as `eq('author.name', 'Stephen King')`, and a where query with `||` over an association, keep the instances without the association for the other branches. By default the association is joined with an inner join, which leaves those instances out. Available with GORM for Hibernate 7 as of Grails 8.0.1.
 
 [source,yaml]
 ----

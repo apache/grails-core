@@ -24,7 +24,7 @@ You can refer to the link:../api/org/grails/orm/hibernate/connections/HibernateC
 name,description,default value
 `grails.gorm.flushMode`, The flush mode to use, `COMMIT`
 `grails.gorm.failOnError`, Whether to throw an exception on validation error, `false`
-`grails.gorm.leftJoinAssociationInOr`, Whether an association block that is a branch of an `or` keeps the instances without the association, `false`
+`grails.gorm.leftJoinAssociationInOr`, Whether an association block or a dotted property in an `or` keeps the instances without the association, `false`
 `grails.gorm.default.mapping`,The default mapping to apply to all classes, `null`
 `grails.gorm.default.constraints`,The default constraints to apply to all classes, `null`
 `grails.gorm.multiTenancy.mode`,The multi tenancy mode, `NONE`

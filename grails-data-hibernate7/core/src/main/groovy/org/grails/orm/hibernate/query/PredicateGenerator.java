@@ -375,7 +375,7 @@ public class PredicateGenerator {
      */
     private Predicate requireAssociationsOf(JpaQueryContext context, PersistentEntity entity, String property,
                                            Predicate predicate) {
-        String[] names = property.split("\\.");
+        String[] names = (property.startsWith("root.") ? property.substring("root.".length()) : property).split("\\.");
         PersistentEntity owner = entity;
         String path = null;
         Predicate required = predicate;

@@ -373,6 +373,24 @@ class CriteriaOrAssociationSettingHibernate7Spec extends Specification {
             'a dotted property that starts at an alias': [
                     { createAlias('club', 'c'); or { eq('c.name', 'Arsenal'); eq('name', 'Empty') } },
                     [['Arsenal'], ['Arsenal']]],
+            'a block that names an alias'              : [
+                    { or { club('c') { eq('name', 'Arsenal') }; eq('name', 'Empty') } },
+                    [['Arsenal'], ['Arsenal']]],
+            'a null test through a block alias'        : [
+                    { or { club('c') { eq('name', 'Arsenal') }; isNull('c.name') } },
+                    [['Arsenal'], ['Arsenal']]],
+            'a block alias used after the or'          : [
+                    { or { club('c') { eq('name', 'Arsenal') }; eq('name', 'Unattached') }; isNull('c.name') },
+                    [[], []]],
+            'a null test through the root prefix'      : [
+                    { or { club { eq('name', 'Arsenal') }; isNull('root.club.name') } },
+                    [['Arsenal'], ['Arsenal']]],
+            'the root prefix after an or'              : [
+                    { or { club { eq('name', 'Arsenal') }; eq('name', 'Unattached') }; isNull('root.club.name') },
+                    [[], []]],
+            'the root prefix in an or'                 : [
+                    { or { eq('root.club.name', 'Arsenal'); eq('name', 'Empty') } },
+                    [['Arsenal'], ['Arsenal', 'Empty']]],
             'a join that the caller named'             : [
                     { join('club', JoinType.LEFT); or { isNull('club.name'); eq('name', 'nobody') } },
                     [['Empty', 'Unattached'], ['Empty', 'Unattached']]],

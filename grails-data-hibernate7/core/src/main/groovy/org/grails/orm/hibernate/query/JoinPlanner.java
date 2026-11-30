@@ -112,7 +112,8 @@ final class JoinPlanner {
             @Override
             public void associationQuery(HibernateAssociationQuery query) {
                 String path = join(scope, query.associationPath);
-                declareBlock(path, query.associationPath, ownerJoinTypes, null, !query.getAssociationCriteria().isEmpty());
+                declareBlock(path, query.associationPath, ownerJoinTypes, null, !query.getAssociationCriteria().isEmpty(),
+                        false);
                 scan(query.getAssociationCriteria(), path, Map.of());
             }
 
@@ -157,7 +158,7 @@ final class JoinPlanner {
                 path.equals(aliasPaths.get(block.getAlias()));
         if (!declaredByCreateAlias) {
             declareBlock(path, block.getAssociationPath(), ownerJoinTypes, block.getRequestedJoinType(),
-                    !block.getCriteria().isEmpty());
+                    !block.getCriteria().isEmpty(), block.getAlias() != null);
         }
         if (block.getAlias() != null) {
             aliasPaths.put(block.getAlias(), path);
@@ -170,17 +171,18 @@ final class JoinPlanner {
      * configured for it, and otherwise an inner join. With {@code grails.gorm.leftJoinAssociationInOr}, a block that
      * is a branch of a disjunction takes the join type it names, and is a left join when it names none and has
      * criteria: the instances without the association are then still found by the other branches. A block without
-     * criteria asks only for the join, so it keeps the inner join.
+     * criteria asks only for the join, so it keeps the inner join. So does a block that names an alias, as in
+     * {@code club('c') { }}: a criterion anywhere in the query can use the alias, and expects the association.
      */
     private void declareBlock(String path, String associationPath, Map<String, JoinType> ownerJoinTypes,
-                              JoinType requested, boolean restricts) {
+                              JoinType requested, boolean restricts, boolean aliased) {
         JoinType configured = target.configured(path);
         if (configured == null) {
             configured = ownerJoinTypes.get(associationPath);
         }
         if (configured != null) {
             target.declare(path, configured);
-        } else if (disjunctions == 0 || !keepsAlternatives()) {
+        } else if (disjunctions == 0 || aliased || !keepsAlternatives()) {
             target.declare(path, JoinType.INNER);
         } else if (requested == JoinType.LEFT) {
             target.declareLeftInOr(path);
@@ -206,11 +208,13 @@ final class JoinPlanner {
     }
 
     private void mention(String property, String scope) {
-        int dot = property.lastIndexOf('.');
+        // root.name is the property name, which the plan has to see once it decides joins by the association
+        String name = property.startsWith("root.") && keepsAlternatives() ? property.substring("root.".length()) : property;
+        int dot = name.lastIndexOf('.');
         if (dot < 0) {
             return;
         }
-        String holder = property.substring(0, dot);
+        String holder = name.substring(0, dot);
         if (!aliasPaths.containsKey(holder)) {
             String path = absolutePath(holder, scope);
             if (disjunctions > 0 && keepsAlternatives() && !startsAtAlias(holder)) {
