@@ -42,11 +42,10 @@ import org.codehaus.groovy.ast.stmt.CatchStatement;
 import org.codehaus.groovy.ast.stmt.ForStatement;
 
 /**
- * Adds to a closure inside a rewritten where closure the variables that it must hand to a closure inside it and does not
- * have. The compiler listed the variables of each closure before the rewrite: a closure that the rewrite creates may
- * share the list of the where closure or, for a negation, have an empty one, and a closure inside it still lists a
- * variable that the where closure declares, so the class generator fails looking for that variable in the closure
- * between them.
+ * Completes the variable lists of the closures inside a rewritten where closure. The compiler listed the variables of
+ * each closure before the rewrite. A closure that the rewrite creates may share the list of the where closure or, for a
+ * negation, have an empty one, while a closure or an anonymous class inside it still lists a variable from further out,
+ * so the class generator fails looking for that variable in the closure between them.
  *
  * <p>A list changes only where the class generator would fail with the list as it is: a closure or an anonymous class
  * lists a variable that the closure directly around it neither lists nor declares. This pass leaves the lists of a
