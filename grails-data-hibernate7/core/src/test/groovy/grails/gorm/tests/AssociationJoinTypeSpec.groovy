@@ -513,7 +513,7 @@ class AssociationJoinTypeSpec extends GrailsDataTckSpec<GrailsDataHibernate7TckM
         request << ['before', 'after', 'fetch']
     }
 
-    void 'an explicit nested inner block retains its restriction with a left request #request the blocks'() {
+    void 'an explicit nested inner block inside a junction #outcome with a left request #request the blocks'() {
         when:
         final arguments = request == 'fetch' ? [fetch: ['team.club': JoinType.LEFT]] : [:]
         final results = Player.createCriteria().list(arguments) {
@@ -529,11 +529,14 @@ class AssociationJoinTypeSpec extends GrailsDataTckSpec<GrailsDataHibernate7TckM
             }
         }
 
-        then:
-        results*.name == ['Chelsea Player']
+        then: 'a request with join takes the place of the join type of the block, as at the root, and the fetch argument does not'
+        results*.name.sort() == expected
 
         where:
-        request << ['before', 'after', 'fetch']
+        request  | outcome                    || expected
+        'before' | 'takes the left join'      || ['Chelsea Player', 'Unattached Player']
+        'after'  | 'takes the left join'      || ['Chelsea Player', 'Unattached Player']
+        'fetch'  | 'retains its restriction'  || ['Chelsea Player']
     }
 
     void 'an explicit inner #declaration of the queried class keeps its restriction with a left join in the fetch argument'() {
@@ -1774,6 +1777,9 @@ class AssociationJoinTypeSpec extends GrailsDataTckSpec<GrailsDataHibernate7TckM
         'an alias'                                   | { Team.createCriteria().list { join('club', JoinType.LEFT); join('club'); createAlias('club', 'c'); or { eq('c.name', 'Arsenal'); eq('name', 'Unattached First Team') } } } || ['Arsenal First Team', 'Playerless First Team', 'Unattached First Team']
         'a paged list'                               | { Team.createCriteria().list(max: 10) { join('club', JoinType.LEFT); join('club'); or { club { eq('name', 'Arsenal') }; eq('name', 'Unattached First Team') } } } || ['Arsenal First Team', 'Playerless First Team', 'Unattached First Team']
         'a nested block'                             | { Player.createCriteria().list { join('team.club', JoinType.LEFT); join('team.club'); or { team { club { eq('name', 'Arsenal') } }; eq('name', 'Unattached Player') } } } || ['Arsenal Player', 'Unattached Player']
+        'a block with a join type'                   | { Team.createCriteria().list { join('club', JoinType.LEFT); join('club'); or { club(0) { eq('name', 'Arsenal') }; eq('name', 'Unattached First Team') } } } || ['Arsenal First Team', 'Playerless First Team', 'Unattached First Team']
+        'a nested block with a join type'            | { Player.createCriteria().list { join('team.club', JoinType.LEFT); join('team.club'); or { team { club(0) { eq('name', 'Arsenal') } }; eq('name', 'Unattached Player') } } } || ['Arsenal Player', 'Unattached Player']
+        'a block with a join type in a nested junction' | { Player.createCriteria().list { join('team.club', JoinType.LEFT); join('team.club'); team { or { club(0) { eq('name', 'Arsenal') }; isNull('club') } } } } || ['Arsenal Player', 'Unattached Player']
         'an alias made through another alias'        | { Player.createCriteria().list { join('team.club', JoinType.LEFT); select('team.club'); createAlias('team', 't'); createAlias('t.club', 'c'); or { eq('c.name', 'Arsenal'); eq('name', 'Unattached Player') } } } || ['Arsenal Player', 'Unattached Player']
         'a join type requested after the fetch mode' | { Team.createCriteria().list { join('club', JoinType.LEFT); join('club'); join('club', JoinType.INNER); or { club { eq('name', 'Arsenal') }; eq('name', 'Unattached First Team') } } } || ['Arsenal First Team', 'Playerless First Team']
         'a join type in the fetch argument of list'  | { Team.createCriteria().list(fetch: [club: JoinType.INNER]) { join('club', JoinType.LEFT); join('club'); or { club { eq('name', 'Arsenal') }; eq('name', 'Unattached First Team') } } } || ['Arsenal First Team', 'Playerless First Team']
