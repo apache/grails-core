@@ -58,6 +58,7 @@ export GRADLE_OPTS="-Xms2G -Xmx5G"
 12. **GitHub Actions must use ASF-approved references** - Every third-party action SHA must appear in the ASF allowlist; `actions/*` use the full tag of their latest release and `apache/*` use version or branch references, never SHAs. See [GitHub Actions](#github-actions).
 13. **Workflows cache Gradle through one policy** - Every `setup-gradle` step takes `cache-read-only` from `.github/actions/gradle-cache-policy`; never write `true` or `false` there, never cache `~/.gradle` with `actions/cache`, and never pass `cache-writer` outside the core build. See [Gradle caching](#gradle-caching).
 14. **Workflows run tests through one policy** - Every workflow that runs tests calls `.github/workflows/ci-policy.yml` as its first job, `policy`, and gates its test jobs on `needs.policy.outputs.run-tests`; never test `github.event.head_commit.message` in a workflow. Every job of every workflow that reacts to a pull request is skipped by the `no ci` label, and on a draft pull request unless it carries the `run ci` label; the one exception is `cancel-unneeded-pr-runs.yml`, which the `no ci` label runs. See [CI policy](#ci-policy).
+15. **A bug fix keeps to its own scope** - A pull request that fixes, or sets out to fix, a bug or an issue changes only the behavior it claims to fix, the regressions it causes against its base branch, and its own new code. A review finding that behaves the same on the base branch without the pull request is pre-existing: answer it with the base-branch result and an issue or a separate pull request, and do not change the pull request for it, even when the reviewer offers. This does not apply to a pull request that adds a feature or other new functionality. See [Bug-fix scope](#bug-fix-scope).
 
 ## Available Skills
 
@@ -308,6 +309,21 @@ Why it is this way:
 | All other changes | Review then Commit | 1 required | - |
 
 See `CONTRIBUTING.md` for full details.
+
+### Bug-fix scope
+
+This section applies to a pull request that fixes, or sets out to fix, a bug or an issue. It does not apply to a pull request that adds a feature or other new functionality.
+
+A bug fix that grows to cover every related case found in review collects new findings against the code added for those cases, and does not merge. Keep each fix to its own scope (see [Keeping a Bug Fix to Its Scope](CONTRIBUTING.md#keeping-a-bug-fix-to-its-scope)):
+
+- **In scope:** the behavior the pull request claims to fix (its description and linked issue), any behavior that differs from the base branch because of the pull request (a regression), defects in the code the pull request adds, and the tests, documentation and upgrade notes for those.
+- **Out of scope:** anything that behaves the same on the base branch: the same bug through another argument, setting, query form, datastore or Hibernate version; a parity gap the base branch already has; a refactor or a "while you are there" fix.
+- **Measure before you classify.** Run the reviewer's case on the base branch, not on an earlier commit of the pull request, and put the result in the reply. A finding is a regression only when the base branch behaves differently.
+- **Reviewers** label each finding as a regression, in scope, or pre-existing. A pre-existing finding does not block approval and goes into an issue. Once it has been answered with the base-branch result, it is not raised again in a later round; a variant of it belongs in that issue.
+- **Authors** do not take on a pre-existing finding, including a sibling of the reported bug, unless the reviewers agree that the fix cannot be correct without it. Fixing an in-scope finding should narrow or remove a mechanism the pull request added, not add a new one on top of it. When it would need new machinery, say so in the pull request and wait for the reviewers.
+- **A pre-existing bug gets its own pull request** on the oldest branch it belongs on (see [Choosing the Branch](CONTRIBUTING.md#choosing-the-branch)), and is merged up.
+- **Exception:** a security fix covers the whole vulnerability it claims, including the other request paths to the same flaw.
+- **Agents** sort every review finding into in scope, owned by another pull request, pre-existing, or not reproduced, before changing code. They implement only the in-scope findings, and list the others for the human with the base-branch result.
 
 ## Common Issues
 

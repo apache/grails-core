@@ -405,5 +405,32 @@ merge, it is at least easy to review again.
 The pull request then gets a comment naming the files whose conflicts were resolved, for the reviewers to look at. A
 dismissed approval does not block the merge button, so check the review state of a pull request before merging it.
 
+#### Keeping a Bug Fix to Its Scope
+
+This section applies to a pull request that fixes, or sets out to fix, a bug or an issue. It does not apply to a pull
+request that adds a feature or other new functionality.
+
+A bug fix changes the behaviour it claims to fix, and nothing that already behaves the same on its base branch. A fix
+that takes on every related case a review finds collects new findings against the code added for those cases, and
+does not merge.
+
+* **In scope** are the behaviour the pull request claims to fix, in its description and its linked issue; any
+  behaviour that differs from the base branch because of the pull request, which is a regression; defects in the code
+  the pull request adds; and the tests, documentation and upgrade notes for those.
+* **Pre-existing** is anything that behaves the same on the base branch without the pull request: the same bug
+  through another argument, setting, query form, datastore or Hibernate version, a difference the base branch already
+  has, a refactoring, or a fix made "while we are there".
+* Before calling a finding a regression, run its case on the base branch, not on an earlier commit of the pull
+  request, and put the result in the reply.
+* A pre-existing finding gets an issue, or a pull request of its own on the oldest release branch that has the bug
+  (see [Choosing the Branch](#choosing-the-branch)), and no change to the pull request under review, even when the
+  author would be glad to make it. It does not block an approval. Once it has been answered with the result on the
+  base branch, it is not raised again in a later round; a variant of it goes to its issue.
+* A fix for an in-scope finding narrows or removes what the pull request added, rather than adding a new mechanism on
+  top of it. When it would need new machinery, the author says so in the pull request and waits for the reviewers.
+* When the reviewers agree that a fix cannot be correct without a pre-existing case, the pull request takes it on and
+  says so in its description.
+* A security fix covers the whole vulnerability it fixes, including other paths to the same flaw.
+
 ## Join The Project Team
 For people willing to contribute more than an occasional pull request, consider joining our core team.  Inquire in the `questions` channel in slack to learn more.
