@@ -42,6 +42,7 @@ import org.hibernate.SessionFactory;
 import org.hibernate.SessionFactoryObserver;
 import org.hibernate.boot.registry.BootstrapServiceRegistry;
 import org.hibernate.boot.registry.BootstrapServiceRegistryBuilder;
+import org.hibernate.boot.registry.StandardServiceInitiator;
 import org.hibernate.boot.registry.StandardServiceRegistry;
 import org.hibernate.boot.registry.StandardServiceRegistryBuilder;
 import org.hibernate.boot.registry.classloading.internal.ClassLoaderServiceImpl;
@@ -55,6 +56,7 @@ import org.hibernate.cfg.Environment;
 import org.hibernate.context.spi.CurrentSessionContext;
 import org.hibernate.internal.util.config.ConfigurationHelper;
 import org.hibernate.property.access.spi.PropertyAccessStrategy;
+import org.hibernate.service.Service;
 import org.hibernate.service.ServiceRegistry;
 import org.hibernate.service.spi.ServiceRegistryImplementor;
 
@@ -318,11 +320,17 @@ public class HibernateMappingContextConfiguration extends Configuration implemen
                                                                                     .applySettings(getProperties());
 
         // Groovy-aware entity proxies: without this, any Groovy MOP dispatch through a proxy
-        // (proxy.id, getMetaClass(), truthy checks) initializes it. PojoEntityTuplizer resolves
-        // the ProxyFactoryFactory from the service registry, so a provided service wins over the
-        // default initiator. Hibernate 7 gets the same behavior via GrailsBytecodeProvider.
-        standardServiceRegistryBuilder.addService(ProxyFactoryFactory.class,
-                new GrailsBytecodeProvider().getProxyFactoryFactory());
+        // (proxy.id, getMetaClass(), truthy checks) initializes it. Hibernate 7 gets the same
+        // behavior via GrailsBytecodeProvider. PojoEntityTuplizer resolves the ProxyFactoryFactory
+        // from the service registry, so a provided service wins over the default initiator, and
+        // over one that a library on the classpath contributes when the registry is built. A
+        // ProxyFactoryFactory that a subclass registered in createStandardServiceRegistryBuilder
+        // is kept, as it was before Grails 8.
+        if (!(standardServiceRegistryBuilder instanceof ProxyFactoryTrackingServiceRegistryBuilder builder) ||
+                !builder.proxyFactoryFactoryRegistered) {
+            standardServiceRegistryBuilder.addService(ProxyFactoryFactory.class,
+                    new GrailsBytecodeProvider().getProxyFactoryFactory());
+        }
 
         StandardServiceRegistry serviceRegistry = standardServiceRegistryBuilder.build();
         ClassLoader previous = Thread.currentThread().getContextClassLoader();
@@ -358,13 +366,16 @@ public class HibernateMappingContextConfiguration extends Configuration implemen
     }
 
     /**
-     * Creates the standard service registry builder. Subclasses can override to customize the creation of the StandardServiceRegistry
+     * Creates the standard service registry builder. Subclasses can override to customize the creation of the StandardServiceRegistry.
+     * A {@link ProxyFactoryFactory} that a subclass registers on the builder this method returns, with
+     * {@link StandardServiceRegistryBuilder#addInitiator} or {@link StandardServiceRegistryBuilder#addService}, builds the
+     * entity proxies in place of GORM's Groovy-aware one.
      *
      * @param bootstrapServiceRegistry The {@link BootstrapServiceRegistry}
      * @return The {@link StandardServiceRegistryBuilder}
      */
     protected StandardServiceRegistryBuilder createStandardServiceRegistryBuilder(BootstrapServiceRegistry bootstrapServiceRegistry) {
-        return new StandardServiceRegistryBuilder(bootstrapServiceRegistry);
+        return new ProxyFactoryTrackingServiceRegistryBuilder(bootstrapServiceRegistry);
     }
 
     /**
@@ -400,5 +411,36 @@ public class HibernateMappingContextConfiguration extends Configuration implemen
 
     public void setMetadataContributor(MetadataContributor metadataContributor) {
         this.metadataContributor = metadataContributor;
+    }
+
+    /**
+     * The builder {@link #createStandardServiceRegistryBuilder} returns, which notes whether a {@link ProxyFactoryFactory}
+     * is registered on it, so that GORM does not replace one that a subclass registers there.
+     */
+    private static final class ProxyFactoryTrackingServiceRegistryBuilder extends StandardServiceRegistryBuilder {
+
+        private boolean proxyFactoryFactoryRegistered;
+
+        ProxyFactoryTrackingServiceRegistryBuilder(BootstrapServiceRegistry bootstrapServiceRegistry) {
+            super(bootstrapServiceRegistry);
+        }
+
+        @Override
+        @SuppressWarnings("rawtypes")
+        public StandardServiceRegistryBuilder addInitiator(StandardServiceInitiator initiator) {
+            if (ProxyFactoryFactory.class.equals(initiator.getServiceInitiated())) {
+                proxyFactoryFactoryRegistered = true;
+            }
+            return super.addInitiator(initiator);
+        }
+
+        @Override
+        @SuppressWarnings("rawtypes")
+        public StandardServiceRegistryBuilder addService(Class serviceRole, Service service) {
+            if (ProxyFactoryFactory.class.equals(serviceRole)) {
+                proxyFactoryFactoryRegistered = true;
+            }
+            return super.addService(serviceRole, service);
+        }
     }
 }
