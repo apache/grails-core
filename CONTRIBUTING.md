@@ -412,8 +412,8 @@ request that adds a feature or other new functionality.
 
 A fix for an issue that needs fixing soon, such as a regression in a release, should not wait on bugs that were
 already there. Contributors to an Apache project are volunteers who choose what they work on: a review can suggest
-more work, but it cannot require it. A bug fix is approved on the behaviour it claims to fix. A fix that takes on every related case a
-review finds collects new findings against the code added for those cases, and does not merge.
+more work, but it cannot require it. A bug fix is approved on the behaviour it claims to fix. A fix that takes on
+every related case a review finds collects new findings against the code added for those cases, and does not merge.
 
 * **In scope** are the behaviour the pull request claims to fix, in its description and its linked issue; any
   behaviour that differs from the base branch because of the pull request, which is a regression; defects in the code
