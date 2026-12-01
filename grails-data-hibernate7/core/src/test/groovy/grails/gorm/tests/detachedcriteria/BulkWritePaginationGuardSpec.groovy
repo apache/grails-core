@@ -76,29 +76,45 @@ class BulkWritePaginationGuardSpec extends HibernateGormDatastoreSpec {
         BulkGuardEntity.count() == 4
     }
 
-    void "an offset of 0 is refused like any other offset, since a bulk write cannot apply one"() {
+    void "an offset of 0 skips no rows, so updateAll writes the matching rows as without it"() {
         given:
         seed()
+        long matching = BulkGuardEntity.where { amount <= 1 }.count()
 
         when:
-        BulkGuardEntity.where { amount <= 1 }.offset(0).updateAll(name: 'changed')
+        long updated = BulkGuardEntity.where { amount <= 1 }.offset(0).updateAll(name: 'changed')
 
         then:
-        InvalidDataAccessResourceUsageException e = thrown()
-        e.message.contains('offset(0)')
-        BulkGuardEntity.countByName('changed') == 0
+        matching > 0
+        updated == matching
+        BulkGuardEntity.countByName('changed') == matching
     }
 
-    void "deleteAll with an offset of 0 is refused and deletes nothing"() {
+    void "an offset of 0 skips no rows, so deleteAll deletes the matching rows as without it"() {
+        given:
+        seed()
+        long matching = BulkGuardEntity.where { amount > 0 }.offset(0).count()
+
+        when:
+        long deleted = BulkGuardEntity.where { amount > 0 }.offset(0).deleteAll()
+
+        then:
+        matching == 4
+        deleted == matching
+        BulkGuardEntity.count() == 0
+    }
+
+    void "an offset of 0 beside max is refused for the max, and deletes nothing"() {
         given:
         seed()
 
         when:
-        BulkGuardEntity.where { amount > 0 }.offset(0).deleteAll()
+        BulkGuardEntity.where { amount > 0 }.max(1).offset(0).deleteAll()
 
         then:
         InvalidDataAccessResourceUsageException e = thrown()
-        e.message.contains('offset(0)')
+        e.message.contains('max(1)')
+        !e.message.contains('offset(0)')
         BulkGuardEntity.count() == 4
     }
 
