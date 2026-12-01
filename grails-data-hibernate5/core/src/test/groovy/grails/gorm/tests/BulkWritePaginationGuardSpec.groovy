@@ -128,26 +128,29 @@ class BulkWritePaginationGuardSpec extends GrailsDataTckSpec<GrailsDataHibernate
         olderRows() == 0
     }
 
-    void "an offset of 0 is refused like any other offset, since a bulk write cannot apply one"() {
-        when:
-        named('a').offset(0).updateAll(age: 41)
-
-        then:
-        InvalidDataAccessResourceUsageException e = thrown()
-        e.message.contains('offset(0)')
-
-        and:
-        olderRows() == 0
+    void "an offset of 0 skips no rows, so updateAll writes the matching rows as without it"() {
+        expect:
+        named('a').offset(0).updateAll(age: 41) == 1
+        olderRows() == 1
         rows() == 3
     }
 
-    void "deleteAll with an offset of 0 is refused and deletes nothing"() {
+    void "an offset of 0 skips no rows, so deleteAll deletes the matching rows as without it"() {
+        expect:
+        TestEntity.where { age > 0 }.offset(0).deleteAll() == 3
+        rows() == 0
+    }
+
+    void "an offset of 0 beside max is refused for the max, and deletes nothing"() {
         when:
-        TestEntity.where { age > 0 }.offset(0).deleteAll()
+        TestEntity.where { age > 0 }.max(1).offset(0).deleteAll()
 
         then:
         InvalidDataAccessResourceUsageException e = thrown()
-        e.message.contains('offset(0)')
+        e.message.contains('max(1)')
+        !e.message.contains('offset(0)')
+
+        and:
         rows() == 3
     }
 

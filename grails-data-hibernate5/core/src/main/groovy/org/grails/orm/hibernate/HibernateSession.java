@@ -143,9 +143,9 @@ public class HibernateSession extends AbstractHibernateSession {
 
     /**
      * A bulk {@code delete} or {@code update} statement has no {@code LIMIT} or {@code OFFSET}, so a
-     * criteria that carries {@code max} or an {@code offset} would write to every matching row. Refuse it. Any
-     * {@code offset} that was set is refused, zero included: a bulk write cannot apply it, and the call says what it
-     * leaves out.
+     * criteria that carries {@code max} or an {@code offset} would write to every matching row. Refuse it. An
+     * {@code offset} of 0 skips no rows, so it is no page: the query lists the rows that the write changes, and it is
+     * accepted. Any other {@code offset}, negative ones included, is refused, as is {@code max}.
      */
     private static void rejectPagination(QueryableCriteria<?> criteria, String operation) {
         if (!(criteria instanceof AbstractDetachedCriteria)) {
@@ -153,14 +153,16 @@ public class HibernateSession extends AbstractHibernateSession {
         }
         Integer max = criteriaValue(DEFAULT_MAX, (AbstractDetachedCriteria<?>) criteria);
         Integer offset = criteriaValue(DEFAULT_OFFSET, (AbstractDetachedCriteria<?>) criteria);
-        if (max == null && offset == null) {
+        // an offset of 0 skips no rows: the query lists the rows that a bulk write changes, so it is not a page
+        boolean skipsRows = offset != null && offset != 0;
+        if (max == null && !skipsRows) {
             return;
         }
         StringBuilder unsupported = new StringBuilder();
         if (max != null) {
             unsupported.append("max(").append(max).append(')');
         }
-        if (offset != null) {
+        if (skipsRows) {
             if (unsupported.length() > 0) {
                 unsupported.append(", ");
             }
