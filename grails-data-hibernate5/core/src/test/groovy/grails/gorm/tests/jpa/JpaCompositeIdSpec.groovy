@@ -56,6 +56,7 @@ class JpaCompositeIdSpec extends Specification {
         layout                                    | entity
         'a mapped superclass declares another'    | new JpaSplitIdEntity(orgId: 1L, userNo: 'user')
         'a second @Id of its own is transient'    | new JpaTransientIdEntity(userNo: 'user', other: 2L)
+        'another property is named Id'            | new JpaCapitalIdEntity(userNo: 'user')
     }
 
     @Rollback
@@ -103,4 +104,11 @@ class JpaTransientIdEntity {
     String userNo
     @Id
     transient Long other
+}
+
+@Entity
+class JpaCapitalIdEntity {
+    @Id
+    String userNo
+    String Id
 }

@@ -184,8 +184,11 @@ class DirtyCheckingTransformer implements CompilationUnitAware {
             }
         }
 
+        // several JPA @Id properties make a composite id, which has no single value to return, and a getId() for each of them would
+        // declare the method more than once
+        boolean compositeJpaId = propertyNodes.findAll { PropertyNode pn -> isNamedJpaId(pn, gettersAndSetters, transientPropertyNode) }.size() > 1
+
         boolean hasVersion = false
-        List<PropertyNode> jpaIdProperties = []
         for (PropertyNode pn in propertyNodes) {
             final propertyName = pn.name
             if (!pn.isStatic() && pn.isPublic() && !NameUtils.isConfigurational(propertyName)) {
@@ -209,7 +212,20 @@ class DirtyCheckingTransformer implements CompilationUnitAware {
 
                 if (hasAnnotation(allAnnotationNodes, GormEntityTransformation.JPA_ID_ANNOTATION_NODE)) {
                     if (!propertyName.equals(GormProperties.IDENTITY)) {
-                        jpaIdProperties.add(pn)
+                        // if the property is a JPA @Id but the property name is not id add a transient getter to retrieve the id called getId
+                        if (!compositeJpaId && classNode.getField(GormProperties.IDENTITY) == null && gettersAndSetters[GormProperties.IDENTITY] == null) {
+                            def getIdMethod = new MethodNode(
+                                    'getId',
+                                    Modifier.PUBLIC,
+                                    pn.type.plainNodeReference,
+                                    ZERO_PARAMETERS,
+                                    null,
+                                    GeneralUtils.returnS(GeneralUtils.varX(propertyField))
+                            )
+                            markAsGenerated(classNode, getIdMethod)
+                            classNode.addMethod(getIdMethod)
+                            getIdMethod.addAnnotation(GormEntityTransformation.JPA_TRANSIENT_ANNOTATION_NODE)
+                        }
                     }
 
                     // skip dirty checking for JPA @Id
@@ -290,23 +306,6 @@ class DirtyCheckingTransformer implements CompilationUnitAware {
                     }
                 }
             }
-        }
-
-        // if the class has one JPA @Id and its name is not id, add a transient getter called getId to retrieve the id. A class with
-        // several, a composite id, has no single value to return, and a getter for each would declare getId() more than once
-        if (jpaIdProperties.size() == 1 && classNode.getField(GormProperties.IDENTITY) == null && gettersAndSetters[GormProperties.IDENTITY] == null) {
-            PropertyNode idProperty = jpaIdProperties.first()
-            def getIdMethod = new MethodNode(
-                    'getId',
-                    Modifier.PUBLIC,
-                    idProperty.type.plainNodeReference,
-                    ZERO_PARAMETERS,
-                    null,
-                    GeneralUtils.returnS(GeneralUtils.varX(idProperty.field))
-            )
-            markAsGenerated(classNode, getIdMethod)
-            classNode.addMethod(getIdMethod)
-            getIdMethod.addAnnotation(GormEntityTransformation.JPA_TRANSIENT_ANNOTATION_NODE)
         }
 
         if (!hasVersion && ClassUtils.isPresent('grails.artefact.Artefact') && !classNode.getAnnotations(GormEntityTransformation.JPA_ENTITY_CLASS_NODE).isEmpty()) {
@@ -480,6 +479,24 @@ class DirtyCheckingTransformer implements CompilationUnitAware {
 
     String[] getArtefactTypes() {
         return ['Domain'] as String[]
+    }
+
+    /**
+     * Whether a persistent property is a JPA {@code @Id} with a name other than {@code id}, one that gets a {@code getId()}.
+     */
+    private boolean isNamedJpaId(PropertyNode pn, Map<String, GetterAndSetter> gettersAndSetters, PropertyNode transientPropertyNode) {
+        String name = pn.name
+        if (pn.isStatic() || !pn.isPublic() || NameUtils.isConfigurational(name) || name == GormProperties.IDENTITY || name == GormProperties.VERSION ||
+                isTransient(pn.modifiers) || isDefinedInTransientsNode(name, transientPropertyNode) || isFinal(pn.modifiers)) {
+            return false
+        }
+        List<AnnotationNode> annotations = new ArrayList<>(pn.annotations)
+        annotations.addAll(pn.field.annotations)
+        MethodNode getter = gettersAndSetters[name]?.getter
+        if (getter != null) {
+            annotations.addAll(getter.annotations)
+        }
+        hasAnnotation(annotations, GormEntityTransformation.JPA_ID_ANNOTATION_NODE)
     }
 
     @CompileStatic
