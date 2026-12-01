@@ -5109,3 +5109,7 @@ only shows in a schema that Hibernate creates: an application that manages its s
 keeps the columns it has, and `hbm2ddl.auto: update` does not change an existing column.
 The one difference from a `String` property is a `maxSize` shorter than the longest constant name: `maxSize` does not validate an
 enum, so the column is made as long as the longest name, and no value of the enum fails at the database.
+
+==== An Escaped GSP Expression in Long Text Is Written Without Its Backslash
+
+`\${` in the text of a page is written as `${`. In Grails 8.0.0 an escaped expression was written with its backslash, as `\${`, when it came 63,998 or 63,999 characters, or that many and a multiple of 64,000 more, after the start of the page or after the last expression, scriptlet or GSP tag in front of it: the text is handed on in pieces of 64,000 characters, and the piece was cut inside the escape. The text is no longer cut there, so such an expression is written as `${`, as it is anywhere else. No setting keeps the old output, since it depended on where in the text the escape fell, and no page could rely on it. For a page to write `\${`, write `\\${` in it.

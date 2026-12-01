@@ -1731,6 +1731,12 @@ With GORM for Hibernate 5, a where query, a detached criteria, a dynamic finder 
 - To keep the previous result of a query, remove the join type that it requests, or request `JoinType.LEFT`.
 - Check queries that store a sort with `sort()` before passing a `fetch` argument to `list` or `find`. `Book.where { ... }.sort('author.name').list(fetch: [author: JoinType.LEFT])` now also returns books without an author. Request `JoinType.INNER` to keep leaving them out; nested paths follow the same rule.
 
+## GSP: An Escaped Expression in Long Text
+
+- **`\${` in the text of a page is written as `${` wherever it falls.** In Grails 8.0.0 an escaped expression was written with its backslash, as `\${`, when it came 63,998 or 63,999 characters, or that many and a multiple of 64,000 more, after the start of the page or after the last expression, scriptlet or GSP tag in front of it. It is now written as `${`, as anywhere else in a page.
+  - Search GSP pages with long runs of text without an expression, scriptlet or GSP tag, such as inline JavaScript, for `\${`, and check tests that compare the rendered output of such a page.
+  - No setting keeps the old output, since it depended on where in the text the escape fell. For a page to write `\${`, write `\\${` in it.
+
 # After the Upgrade
 
 ## Verification Checklist
