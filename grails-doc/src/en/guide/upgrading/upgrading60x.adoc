@@ -1411,6 +1411,12 @@ keeps the columns it has, and `hbm2ddl.auto: update` does not change an existing
 The one difference from a `String` property is a `maxSize` shorter than the longest constant name: `maxSize` does not validate an
 enum, so the column is made as long as the longest name, and no value of the enum fails at the database.
 
+==== A role hierarchy line written without spaces around `>` now grants its roles
+
+As of Grails 7.0.18, the Spring Security plugin reads a role hierarchy line in which no `>` has a space on each side, such as `ROLE_ADMIN>ROLE_USER`, the same as `ROLE_ADMIN > ROLE_USER`, both in `grails.plugin.springsecurity.roleHierarchy` and in the entries of the class named by `grails.plugin.springsecurity.roleHierarchyEntryClassName` (issue https://github.com/apache/grails-core/issues/15892[#15892]). Before, Spring Security ignored such a line without a message, so the role on the left did not get the role on the right.
+
+This widens what users can do: a user with the role on the left now also has the roles on the right of each such line, at startup and when the hierarchy is reloaded. Before upgrading, check every line and entry of your role hierarchy in which no `>` has a space on each side, and remove any assignment you do not want granted. A line that has a `>` with a space on each side is read as before, so a `>` inside a role name stays part of the name there.
+
 ==== A JSON number of more than 1,000 characters is parsed as a string
 
 `request.JSON`, `JSON.parse` and the `JSONObject` and `JSONArray` constructors that take a `String` no longer convert an
