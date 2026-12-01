@@ -118,6 +118,7 @@ public abstract class AbstractHibernateQuery extends Query {
     List<org.hibernate.criterion.Criterion> negationRequirements;
     /** the aliases of the joins made for a block that is a branch of an or: left joins, so an entity without the association is kept */
     private final Map<String, String> leftBlockAliases = new HashMap<>();
+    private final Map<String, String> leftBlockIdentifiers = new HashMap<>();
     /** what the blocks that use those joins require, until the join types that the query requests are known */
     private final List<AssociationRequirement> associationRequirements = new ArrayList<>();
     /**
@@ -1354,6 +1355,9 @@ public abstract class AbstractHibernateQuery extends Query {
         CriteriaAndAlias block = getOrCreateAlias(associationName, generateAlias(associationName));
         if (!existed) {
             leftBlockAliases.put(block.alias, getAssociationPath(associationName));
+            PersistentEntity associated = association.getAssociatedEntity();
+            PersistentProperty identity = associated != null ? associated.getIdentity() : null;
+            leftBlockIdentifiers.put(block.alias, identity != null ? identity.getName() : "id");
         }
         return block.alias;
     }
@@ -1373,7 +1377,7 @@ public abstract class AbstractHibernateQuery extends Query {
 
     /** What a block that uses the left join of a block in an or requires of the whole query or of its branch. */
     org.hibernate.criterion.Criterion requirementOf(String alias) {
-        AssociationRequirement requirement = new AssociationRequirement(leftBlockAliases.get(alias), alias);
+        AssociationRequirement requirement = new AssociationRequirement(leftBlockAliases.get(alias), alias, leftBlockIdentifiers.get(alias));
         associationRequirements.add(requirement);
         return requirement;
     }

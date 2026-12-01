@@ -41,9 +41,15 @@ final class AssociationRequirement implements Criterion {
     private final Criterion associated;
     private boolean waived;
 
-    AssociationRequirement(String associationPath, String alias) {
+    /**
+     * @param associationPath The path of the association from the queried class
+     * @param alias The alias of the join
+     * @param identifier The name of the identifier property of the associated class, which an ordinary property named
+     * {@code id} must not stand in for
+     */
+    AssociationRequirement(String associationPath, String alias, String identifier) {
         this.associationPath = associationPath;
-        this.associated = Restrictions.isNotNull(alias + ".id");
+        this.associated = Restrictions.isNotNull(alias + "." + identifier);
     }
 
     /**

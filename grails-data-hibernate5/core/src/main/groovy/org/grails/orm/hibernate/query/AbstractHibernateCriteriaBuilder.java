@@ -65,6 +65,7 @@ import org.hibernate.criterion.Restrictions;
 import org.hibernate.criterion.SimpleExpression;
 import org.hibernate.criterion.Subqueries;
 import org.hibernate.internal.CriteriaImpl;
+import org.hibernate.metadata.ClassMetadata;
 import org.hibernate.transform.ResultTransformer;
 import org.hibernate.type.Type;
 
@@ -2176,7 +2177,7 @@ public abstract class AbstractHibernateCriteriaBuilder extends GroovyObjectSuppo
      * @param ofWholeQuery Whether the whole query requires the entity, not only the branch of an "or" that the block is
      */
     private void requireAssociated(String associationPath, String alias, LogicalExpression block, boolean ofWholeQuery) {
-        AssociationRequirement associated = new AssociationRequirement(associationPath, alias);
+        AssociationRequirement associated = new AssociationRequirement(associationPath, alias, identifierNameOf(targetClass));
         associationRequirements.add(associated);
         if (ofWholeQuery || block.args.isEmpty()) {
             // a block without criteria is not a branch of the "or"
@@ -2190,6 +2191,13 @@ public abstract class AbstractHibernateCriteriaBuilder extends GroovyObjectSuppo
         else {
             negation.required.add(associated);
         }
+    }
+
+    /** The name of the identifier property of a class, or "id" when Hibernate names none, as for a composite identifier. */
+    private String identifierNameOf(Class<?> type) {
+        ClassMetadata metadata = sessionFactory.getClassMetadata(type);
+        String name = metadata != null ? metadata.getIdentifierPropertyName() : null;
+        return name != null ? name : "id";
     }
 
     /** The outermost "not" around the current block that is inside the nearest "or", or null. */
