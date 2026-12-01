@@ -18,6 +18,8 @@
  */
 package org.grails.orm.hibernate.query;
 
+import java.lang.reflect.InvocationTargetException;
+import java.lang.reflect.Proxy;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Collections;
@@ -40,6 +42,7 @@ import jakarta.persistence.criteria.ParameterExpression;
 
 import org.hibernate.FlushMode;
 import org.hibernate.Hibernate;
+import org.hibernate.ScrollableResults;
 import org.hibernate.Session;
 import org.hibernate.SessionFactory;
 import org.hibernate.query.QueryFlushMode;
@@ -695,7 +698,27 @@ public class HibernateQuery extends Query {
 
     public Object scroll(Session session) {
         var creator = createJpaCriteriaQueryCreator();
-        return getHibernateQueryExecutor().scroll(session, creator.createQuery(), creator.getParameterValues());
+        Object results = getHibernateQueryExecutor().scroll(session, creator.createQuery(), creator.getParameterValues());
+        Set<String> deferred = creator.getDeferredCollectionFetches();
+        if (deferred.isEmpty()) {
+            return results;
+        }
+        // the cursor loads the collections that the query leaves to be loaded after it as it returns each row, as
+        // list loads them before it returns its results
+        return Proxy.newProxyInstance(ScrollableResults.class.getClassLoader(), new Class<?>[] {ScrollableResults.class},
+                (proxy, method, args) -> {
+                    Object value;
+                    try {
+                        value = method.invoke(results, args);
+                    }
+                    catch (InvocationTargetException e) {
+                        throw e.getTargetException();
+                    }
+                    if ("get".equals(method.getName())) {
+                        initializeDeferredCollections(Collections.singletonList(value), deferred);
+                    }
+                    return value;
+                });
     }
 
     private Session getCurrentSession() {

@@ -1216,8 +1216,9 @@ class AssociationJoinTypeSpec extends GrailsDataTckSpec<GrailsDataHibernate7TckM
         when:
         final List teams = query.call()
 
-        then: 'the join of the trophies does not repeat the members of the team'
+        then: 'the members of the team are loaded before anything reads them, and the join of the trophies does not repeat them'
         teams*.name.unique() == ['Full']
+        teams.every { Hibernate.isInitialized(it.members) }
         teams.every { it.members*.name.sort() == ['M1', 'M2'] }
 
         where:
@@ -1225,6 +1226,40 @@ class AssociationJoinTypeSpec extends GrailsDataTckSpec<GrailsDataHibernate7TckM
         'the collection'                         | { RequestedJoinBagTeam.createCriteria().list { join('members', JoinType.LEFT); order('trophies.name') } }
         'an alias of the collection'             | { RequestedJoinBagTeam.createCriteria().list { createAlias('trophies', 't'); join('members', JoinType.LEFT); order('t.name') } }
         'an alias of the collection that select replaced' | { RequestedJoinBagTeam.createCriteria().list { createAlias('trophies', 't'); select('trophies'); join('members', JoinType.LEFT); order('t.name') } }
+    }
+
+    void 'a criteria scroll loads a bag fetched next to the join of another collection that an order through #through makes as it returns each row'() {
+        given: 'a team with two members, which are a bag, and two trophies'
+        final full = new RequestedJoinBagTeam(name: 'Full')
+        full.addToMembers(name: 'M1').addToMembers(name: 'M2').addToTrophies(name: 'T1').addToTrophies(name: 'T2')
+        full.save(failOnError: true, flush: true)
+        manager.session.clear()
+
+        when: 'the cursor returns each team, and the session is cleared after it is closed'
+        final List<RequestedJoinBagTeam> teams = []
+        final List<Boolean> loaded = []
+        final results = RequestedJoinBagTeam.createCriteria().scroll((Closure) criteria.clone())
+        try {
+            while (results.next()) {
+                final RequestedJoinBagTeam team = (RequestedJoinBagTeam) results.get()
+                loaded << Hibernate.isInitialized(team.members)
+                teams << team
+            }
+        }
+        finally {
+            results.close()
+        }
+        manager.session.clear()
+
+        then: 'the members of each team are loaded before anything reads them, and the join of the trophies does not repeat them'
+        teams*.name.unique() == ['Full']
+        loaded.every()
+        teams.every { it.members*.name.sort() == ['M1', 'M2'] }
+
+        where:
+        through                       | criteria
+        'the collection'              | { join('members', JoinType.LEFT); order('trophies.name') }
+        'an alias of the collection'  | { createAlias('trophies', 't'); join('members', JoinType.LEFT); order('t.name') }
     }
 
     void 'association blocks inside an association block of a criteria query join their collections without fetching them, as on 8.0.x'() {
