@@ -53,8 +53,9 @@ import org.grails.orm.hibernate.proxy.ByteBuddyGroovyInterceptor
  * A configuration class set with {@code hibernate.configClass} can register a Hibernate {@link ProxyFactoryFactory} of
  * its own in {@code createStandardServiceRegistryBuilder}, as it could before Grails 8. GORM then builds the entity
  * proxies with that factory rather than with its Groovy-aware one, whether the override builds on the builder of the
- * superclass method or returns a builder of its own. A factory that is contributed when the registry is built, as a
- * library on the classpath does, replaces neither the application's nor GORM's.
+ * superclass method or returns a builder of its own. GORM's factory still replaces one that is contributed when the
+ * registry is built, as a library on the classpath does. Such a factory replaces one that the configuration class
+ * registered with {@code addInitiator}, and not one it registered with {@code addService}, as before Grails 8.
  */
 class HibernateMappingContextConfigurationProxyFactorySpec extends Specification {
 
@@ -109,7 +110,7 @@ class HibernateMappingContextConfigurationProxyFactorySpec extends Specification
         ByteBuddyGroovyInterceptor.isAssignableFrom(lazyInitializerType)
     }
 
-    void "a proxy factory that a configuration class registers with #registration is kept over one contributed when the service registry is built"() {
+    void "a proxy factory contributed when the service registry is built #result one that a configuration class registers with #registration"() {
         given:
         datastore = createDatastore(configClass)
 
@@ -117,14 +118,16 @@ class HibernateMappingContextConfigurationProxyFactorySpec extends Specification
         Class<?> lazyInitializerType = loadProxyLazyInitializerType()
 
         then:
-        ApplicationProxyFactoryFactory.BUILT.get() > 0
-        LibraryProxyFactoryFactory.BUILT.get() == 0
+        (ApplicationProxyFactoryFactory.BUILT.get() > 0) == !replaced
+        (LibraryProxyFactoryFactory.BUILT.get() > 0) == replaced
         !ByteBuddyGroovyInterceptor.isAssignableFrom(lazyInitializerType)
 
         where:
-        registration   | configClass
-        'addInitiator' | InitiatorAndContributedProxyFactoryConfiguration
-        'addService'   | ServiceAndContributedProxyFactoryConfiguration
+        registration   | configClass                                      | replaced
+        'addInitiator' | InitiatorAndContributedProxyFactoryConfiguration | true
+        'addService'   | ServiceAndContributedProxyFactoryConfiguration   | false
+
+        result = replaced ? 'replaces' : 'does not replace'
     }
 
     void "a proxy factory that an initiator creates is injected, configured, started and stopped as a Hibernate service is"() {
