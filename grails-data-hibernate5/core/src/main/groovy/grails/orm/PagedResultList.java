@@ -119,6 +119,8 @@ public class PagedResultList extends grails.gorm.PagedResultList {
     private int countGroups(Session session, CriteriaImpl impl, Projection projection) {
         CriteriaImpl grouped = (CriteriaImpl) totalCriteria(session, impl);
         grouped.setProjection(projection);
+        // the query cache keys a result on the grouped query, which holds the groups of an unpaged list, not their number
+        grouped.setCacheable(false);
         SessionImplementor implementor = (SessionImplementor) session;
         SessionFactoryImplementor factory = implementor.getFactory();
         String rootName = grouped.getEntityOrClassName();

@@ -39,9 +39,8 @@ class GroupedTotalCountQueryCacheSpec extends Specification {
     HibernateDatastore cachingEverything = new HibernateDatastore(DatastoreUtils.createPropertyResolver([
             (Settings.SETTING_DB_CREATE)     : 'create-drop',
             'dataSource.url'                 : 'jdbc:h2:mem:groupedTotalQueryCache;LOCK_TIMEOUT=10000',
-            'grails.hibernate.cache.queries' : true,
             'hibernate.cache.use_query_cache': 'true',
-            'hibernate.cache'                : ['use_second_level_cache': true, 'region.factory_class': 'org.hibernate.cache.ehcache.EhCacheRegionFactory']
+            'hibernate.cache'                : ['queries': true, 'use_second_level_cache': true, 'region.factory_class': 'org.hibernate.cache.ehcache.EhCacheRegionFactory']
     ]), GcCachedItem, GcCachedPlain)
 
     void setup() {
@@ -150,6 +149,24 @@ class GroupedTotalCountQueryCacheSpec extends Specification {
 
         then: 'the groups, proof that the query cache was used, their number, and the groups again'
         outcome == ['[a, b, c]', 'cache is on', '3', '[a, b, c]']
+    }
+
+    void "the total of a page grouped by two properties does not read the cached groups of an unpaged list"() {
+        when:
+        List<Integer> outcome = GcCachedPlain.withNewSession {
+            Closure grouping = {
+                projections {
+                    groupProperty('city')
+                    groupProperty('name')
+                }
+            }
+            int groups = GcCachedPlain.createCriteria().list(grouping).size()
+            [groups, GcCachedPlain.createCriteria().list([max: 1], grouping).totalCount]
+        }
+
+        then: 'queries are cached everywhere, and the total is still the number of groups'
+        cachingEverything.isCacheQueries()
+        outcome == [4, 4]
     }
 
     void "a page past the last group still reports the number of groups"() {
