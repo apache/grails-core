@@ -62,6 +62,8 @@ abstract class GradleSpecification extends Specification {
         // machine the next build started with what the daemon remembered of a file of the test before.
         // It then stored that as an input of the configuration, and the build after it found the file
         // changed and did not reuse the configuration cache, although nothing had touched the file.
+        // A test that edits a source file milliseconds after a build ends can also have the next build of
+        // a watching daemon miss the edit and leave the task up to date.
         Files.writeString(testKitDir.resolve('gradle.properties'), '''\
             org.gradle.configuration-cache=true
             org.gradle.configuration-cache.problems=fail
