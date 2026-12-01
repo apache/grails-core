@@ -1418,3 +1418,14 @@ unquoted value of more than 1,000 characters to a number. Such a value is kept a
 number is. Previously it was converted to a number, usually a `BigInteger` or a `BigDecimal`. An application that reads
 numbers that long can convert the `String` with `new BigDecimal(value)` or `new BigInteger(value)`. Numbers of up to
 1,000 characters are converted as before.
+
+==== A text of more than 1,000 characters is not bound to a BigDecimal, BigInteger or Number property
+
+Data binding no longer converts a text of more than 1,000 characters, such as a form field or a quoted value in a JSON
+request body, to a `BigDecimal`, a `BigInteger` or a `Number`. A property of one of these types, or a list or an array of
+one of them, that is given such a text gets a type mismatch error instead, as it does for a text that is not a number.
+Previously such a text was converted. The same holds when the text is one value of a repeated form field or one element
+of a JSON array: a property of one of these types gets the error even where it was previously given another of the
+values, such as the first value of a repeated field. Texts of up to 1,000 characters are converted as before, and so is a
+text bound to an array whose parts separated by commas have at most 1,000 characters each, such as a list of numbers in
+one form field. A property of another type, such as a `String`, is bound as before.

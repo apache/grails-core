@@ -92,6 +92,14 @@ class SimpleDataBinder implements DataBinder {
         Character
     ] as List<Class>
 
+    /**
+     * The length of the longest text that is converted to a {@code BigDecimal}, a {@code BigInteger} or a
+     * {@code Number}. A longer text is not converted: the property gets a binding error, as it does for a text that is
+     * not a number. The same holds for a text in an array or a list, such as a repeated form field, and for each
+     * comma-separated part of a text that is converted to an array.
+     */
+    private static final int MAX_NUMBER_TEXT_LENGTH = 1000
+
     static final INDEXED_PROPERTY_REGEX = /(.*)\[\s*([^\s]*)\s*\]\s*$/
 
     int autoGrowCollectionLimit = 256
@@ -802,6 +810,9 @@ class SimpleDataBinder implements DataBinder {
         if (value == null || typeToConvertTo.isAssignableFrom(value?.getClass())) {
             return value
         }
+        if (isBigNumberType(typeToConvertTo)) {
+            checkNumberTextLength(typeToConvertTo, value)
+        }
         if (conversionHelpers.containsKey(typeToConvertTo)) {
             ValueConverter converter = getConverter(typeToConvertTo, value)
             if (converter) {
@@ -828,6 +839,47 @@ class SimpleDataBinder implements DataBinder {
             return convertStringToEnum((Class<? extends Enum>) typeToConvertTo, value)
         }
         typeToConvertTo.newInstance(value)
+    }
+
+    private static boolean isBigNumberType(Class type) {
+        Class elementType = type
+        while (elementType.isArray()) {
+            elementType = elementType.componentType
+        }
+        elementType == BigDecimal || elementType == BigInteger || elementType == Number
+    }
+
+    /**
+     * Throws a {@code NumberFormatException} when the value holds a text of more than {@link #MAX_NUMBER_TEXT_LENGTH}
+     * characters to be converted to the given type, a {@code BigDecimal}, a {@code BigInteger} or a {@code Number}, or an
+     * array of one of them. The texts in an array or a collection are checked too, because a conversion service converts
+     * those itself: the first element to a single number, and each element, or each comma-separated part of a text, to
+     * an element of an array.
+     */
+    private static void checkNumberTextLength(Class type, Object value) {
+        if (value instanceof CharSequence) {
+            CharSequence text = (CharSequence) value
+            if (text.length() > MAX_NUMBER_TEXT_LENGTH) {
+                if (type.isArray()) {
+                    int start = 0
+                    for (int i = 0; i <= text.length(); i++) {
+                        if (i == text.length() || text.charAt(i) == (char) ',') {
+                            checkNumberTextLength(type.componentType, text.subSequence(start, i))
+                            start = i + 1
+                        }
+                    }
+                } else {
+                    throw new NumberFormatException('A text of ' + text.length() + ' characters is not converted to a ' +
+                            type.simpleName + ': the text may have at most ' + MAX_NUMBER_TEXT_LENGTH + ' characters')
+                }
+            }
+        } else if (value instanceof Object[] || value instanceof Collection) {
+            Class elementType = type.isArray() ? type.componentType : type
+            Iterable elements = value instanceof Object[] ? Arrays.asList((Object[]) value) : (Collection) value
+            for (element in elements) {
+                checkNumberTextLength(elementType, element)
+            }
+        }
     }
 
     protected ValueConverter getConverter(Class typeToConvertTo, value) {
