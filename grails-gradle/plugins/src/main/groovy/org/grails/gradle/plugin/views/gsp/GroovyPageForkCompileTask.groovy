@@ -31,11 +31,14 @@ import org.gradle.api.Action
 import org.gradle.api.file.ConfigurableFileCollection
 import org.gradle.api.file.Directory
 import org.gradle.api.file.DirectoryProperty
+import org.gradle.api.file.FileCollection
 import org.gradle.api.file.FileSystemOperations
 import org.gradle.api.file.FileTree
 import org.gradle.api.model.ObjectFactory
 import org.gradle.api.provider.Property
 import org.gradle.api.tasks.CacheableTask
+import org.gradle.api.tasks.Classpath
+import org.gradle.api.tasks.CompileClasspath
 import org.gradle.api.tasks.IgnoreEmptyDirectories
 import org.gradle.api.tasks.Input
 import org.gradle.api.tasks.InputFiles
@@ -67,9 +70,17 @@ import org.grails.gradle.plugin.views.ViewCompileOptions
  *
  * <p>Cacheable. What a page compiles to depends on the Groovy that compiles it, the Java it is
  * compiled for and the classes it is compiled against, and each of them is part of the key. The
- * compiler runs from {@link #getClasspath()}, which {@code AbstractCompile} declares a classpath
- * input, fingerprinted by content, so a build that resolves another Groovy is not handed this one's
- * pages; {@link #getJavaLauncher()} and the target compatibility say which Java. The Grails
+ * compiler runs from {@link #getClasspath()}, which is fingerprinted in parts: the libraries, the
+ * Groovy and the compiler among them, by content, as {@link #getLibraryGaps()}, in the gaps the
+ * project's classes leave among them, so a build that resolves another Groovy is not handed this
+ * one's pages; the project's own classes by their ABI, as
+ * {@link #getProjectClasses()}, since a page sees no more of them than a class compiled against
+ * them does, with the files among them other than classes by content, as
+ * {@link #getProjectResources()}; and the project's AST transformations by content, with the resources that register them,
+ * as {@link #getAstTransformationClasses()}, since they run while the pages are compiled, as are all of
+ * the project's classes when an {@code application.groovy} runs with them, as
+ * {@link #getConfigurationClasses()}.
+ * {@link #getJavaLauncher()} and the target compatibility say which Java. The Grails
  * environment whose configuration the pages are compiled with, {@link #getGrailsEnvironment()}, is
  * part of the key too. The pages are fingerprinted by their path under the source, so a checkout in
  * another directory reuses what this one compiled.</p>
@@ -93,6 +104,159 @@ abstract class GroovyPageForkCompileTask extends AbstractCompile {
     @InputFiles
     @PathSensitive(PathSensitivity.RELATIVE)
     final ConfigurableFileCollection grailsConfigurationPaths
+
+    /**
+     * The project's own compiled classes, as they are on {@link #getClasspath()}: normally the class
+     * directories of the main source set. Fingerprinted by their ABI, as Gradle compares the classpath
+     * of a Java compilation: a page compiles against the classes it names, their members and their
+     * signatures, and not what their method bodies do, so a change to a method body or a private member
+     * leaves the pages as they were, where a page is otherwise compiled again for every change to any
+     * class of the project. AST transformations among them run their code while the pages are compiled,
+     * and are an input by content as well, as {@link #getAstTransformationClasses()}, and so is all of
+     * them when an {@code application.groovy} configures the pages, as
+     * {@link #getConfigurationClasses()}.
+     *
+     * @since 9.0
+     */
+    @CompileClasspath
+    final ConfigurableFileCollection projectClasses
+
+    /**
+     * The order {@link #getProjectClasses()} come in on {@link #getClasspath()}: each of the project's
+     * entries the classpath has, by its place in {@link #getProjectClasses()}. With
+     * {@link #getLibraryGaps()} it is the order of the whole classpath, which the two parts it is
+     * otherwise fingerprinted in, each in its own order, leave out: the compiler loads a class from the
+     * first entry that has it, so a class both the project and a library have is compiled against the
+     * copy that comes first. Paths are left out, so a checkout elsewhere reuses what this one compiled.
+     *
+     * @since 9.0
+     */
+    @Input
+    List<String> getClasspathLayout() {
+        List<File> project = projectClasses.files.toList()
+        classpathEntries().findAll { File entry -> project.contains(entry) }.collect { File entry ->
+            "project ${project.indexOf(entry)}".toString()
+        }
+    }
+
+    /**
+     * The libraries of {@link #getClasspath()}, all of it but {@link #getProjectClasses()}: the
+     * libraries the pages are compiled against, and the Groovy and the compiler that compile them, by
+     * content. In each gap the project's classes leave on it: those ahead of the first of the project's
+     * entries, those between it and the next, and so on to those after the last, each gap fingerprinted
+     * as a classpath of its own. So a library that moves
+     * past one of the project's entries changes the input, which a count of the entries in each gap
+     * would miss where an entry the fingerprint leaves out, an empty directory or a path that does not
+     * exist, moves the other way.
+     *
+     * @since 9.0
+     */
+    @Nested
+    List<LibraryGap> getLibraryGaps() {
+        FileCollection classpath = getClasspath()
+        if (classpath == null) {
+            return []
+        }
+        Set<File> project = projectClasses.files
+        List<Set<File>> gaps = [new HashSet<File>()]
+        for (File entry : classpathEntries()) {
+            if (project.contains(entry)) {
+                gaps.add(new HashSet<File>())
+            }
+            else {
+                gaps.last().add(entry)
+            }
+        }
+        gaps.collect { Set<File> gap -> new LibraryGap(classpath.filter { File entry -> gap.contains(entry) }) }
+    }
+
+    private List<File> classpathEntries() {
+        FileCollection classpath = getClasspath()
+        classpath == null ? [] : classpath.files.toList()
+    }
+
+    /** The libraries of one gap the project's classes leave on the classpath. See {@link #getLibraryGaps()}. */
+    @CompileStatic
+    static final class LibraryGap {
+
+        /** The libraries of the gap, in the order of the classpath, fingerprinted by content. */
+        @Classpath
+        final FileCollection libraries
+
+        LibraryGap(FileCollection libraries) {
+            this.libraries = libraries
+        }
+
+    }
+
+    /**
+     * The files of {@link #getProjectClasses()} other than classes, by content, an input for each of
+     * its entries in its order: the ABI they are otherwise compared by leaves them out. The page
+     * compiler loads from them what registers an AST transformation or an extension module, which a
+     * build or a plugin's {@code ast} source set can copy into the classes directory; what Grails
+     * writes there, such as {@code META-INF/grails.factories}, changes only with the classes it lists.
+     * One input for each entry rather than one for all, since a file is named by its path within its
+     * entry, and the compiler takes the first of two at the same path: two entries that exchange such
+     * files compile the pages again.
+     *
+     * @since 9.0
+     */
+    @Nested
+    List<ProjectResources> getProjectResources() {
+        projectClasses.files.collect { File root ->
+            new ProjectResources(projectClasses.filter { File entry -> entry == root }.asFileTree
+                    .matching { PatternFilterable files -> files.exclude('**/*.class') })
+        }
+    }
+
+    /** The files of one entry of the project's classes other than classes. See {@link #getProjectResources()}. */
+    @CompileStatic
+    static final class ProjectResources {
+
+        /** The files, named by their path within the entry, by content. */
+        @InputFiles
+        @IgnoreEmptyDirectories
+        @PathSensitive(PathSensitivity.RELATIVE)
+        final FileTree files
+
+        ProjectResources(FileTree files) {
+            this.files = files
+        }
+
+    }
+
+    /**
+     * The project's AST transformations, which run while the pages are compiled, so what their method
+     * bodies do is part of what a page compiles to: normally the whole output of the {@code ast} source
+     * set, which a plugin's build copies into the main classes directory, among
+     * {@link #getProjectClasses()}. Its resources as well as its classes, since they register the
+     * transformations and the extension modules the pages are compiled with, and the ABI of
+     * {@link #getProjectClasses()} leaves out everything but classes. Fingerprinted by content.
+     *
+     * @since 9.0
+     */
+    @Classpath
+    final ConfigurableFileCollection astTransformationClasses
+
+    /**
+     * {@link #getProjectClasses()} by content when a Groovy configuration is among
+     * {@link #getGrailsConfigurationPaths()}, and nothing otherwise. The compiler runs an
+     * {@code application.groovy} with the project's classes, and takes the codecs and the other
+     * settings of the pages from what it computes, so with one a method body of the project can
+     * decide what a page compiles to. A project configured by {@code application.yml} alone has its
+     * pages compiled again only for what they can see.
+     *
+     * @since 9.0
+     */
+    @Classpath
+    FileCollection getConfigurationClasses() {
+        // filtered rather than chosen here: Gradle reads this while it calculates the task graph, and
+        // whether a configuration exists, looked for then, is an input of the configuration cache, whose
+        // entry a new application.groovy would throw away
+        projectClasses.filter { File entry ->
+            grailsConfigurationPaths.files.any { File file -> file.name.endsWith('.groovy') && file.isFile() }
+        }
+    }
 
     /**
      * The directory of the pages, which the compiler names them under. Internal rather than an input
@@ -210,6 +374,8 @@ abstract class GroovyPageForkCompileTask extends AbstractCompile {
         optionalPages = objectFactory.fileCollection()
         generatedViews = objectFactory.fileCollection()
         grailsConfigurationPaths = objectFactory.fileCollection()
+        projectClasses = objectFactory.fileCollection()
+        astTransformationClasses = objectFactory.fileCollection()
         grailsConfigurationPaths.from(
                 project.layout.projectDirectory.file('grails-app/conf/application.yml'),
                 project.layout.projectDirectory.file('grails-app/conf/application.groovy')
@@ -236,6 +402,20 @@ abstract class GroovyPageForkCompileTask extends AbstractCompile {
     @Inject
     protected FileSystemOperations getFileSystemOperations() {
         throw new UnsupportedOperationException()
+    }
+
+    /**
+     * The classpath the compiler runs from. Not an input as such: it is fingerprinted as
+     * {@link #getLibraryGaps()}, the libraries by content, and {@link #getProjectClasses()}, by ABI,
+     * with {@link #getProjectResources()} by content, and its order as {@link #getClasspathLayout()}
+     * and the gaps. Overridden
+     * only to say so, in place of the classpath input {@code AbstractCompile} declares it as.
+     */
+    @Override
+    @Internal
+    @SuppressWarnings('UnnecessaryOverridingMethod')
+    FileCollection getClasspath() {
+        super.getClasspath()
     }
 
     @Override

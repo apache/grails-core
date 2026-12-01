@@ -20,6 +20,8 @@ package grails.gorm.tests
 
 import grails.gorm.DetachedCriteria
 import grails.gorm.tests.entities.Club
+import grails.gorm.tests.entities.Contract
+import grails.gorm.tests.entities.Player
 import grails.gorm.tests.entities.Team
 import org.apache.grails.data.hibernate5.core.GrailsDataHibernate5TckManager
 import org.apache.grails.data.testing.tck.base.GrailsDataTckSpec
@@ -30,7 +32,7 @@ import org.apache.grails.data.testing.tck.base.GrailsDataTckSpec
 class UndefinedAliasSortSpec extends GrailsDataTckSpec<GrailsDataHibernate5TckManager> {
 
     void setupSpec() {
-        manager.registerDomainClasses(Club, Team)
+        manager.registerDomainClasses(Club, Team, Player, Contract)
     }
 
     void setup() {
