@@ -18,6 +18,8 @@
  */
 package org.grails.orm.hibernate.services
 
+import groovy.transform.CompileStatic
+
 import spock.lang.AutoCleanup
 import spock.lang.Shared
 import spock.lang.Specification
@@ -26,6 +28,7 @@ import grails.gorm.DetachedCriteria
 import grails.gorm.annotation.Entity
 import grails.gorm.services.Service
 import grails.gorm.services.Where
+import grails.gorm.transactions.Transactional
 
 import org.grails.orm.hibernate.HibernateDatastore
 
@@ -107,6 +110,26 @@ class WhereServiceAggregateSpec extends Specification {
         'count'  | WhereServiceAggregateSpec.&atMostCountOf  || [1, 2]
     }
 
+    void "an aggregate in a where query of a transactional method runs when the method has a #variable named delegate"() {
+        expect: 'the variable of the method does not take the place of anything the query is compiled to'
+        found(query(new WsaReadingFinder())) == [10]
+
+        where:
+        variable         | query
+        'parameter'      | { WsaReadingFinder finder -> finder.aboveAverageWithParameter('x') }
+        'local variable' | { WsaReadingFinder finder -> finder.aboveAverageWithLocalVariable() }
+    }
+
+    void "an aggregate in a statically compiled where query is run as a subquery"() {
+        expect:
+        found(listOf(staticallyCompiledQuery())) == [10]
+    }
+
+    @CompileStatic
+    static DetachedCriteria<WsaReading> staticallyCompiledQuery() {
+        WsaReading.where { qty > avg(qty) }
+    }
+
     static DetachedCriteria<WsaBase> aboveAverageOf(DetachedCriteria<WsaBase> criteria) {
         criteria.where { qty > avg(qty) }
     }
@@ -174,6 +197,19 @@ class WsaBase {
 
 @Entity
 class WsaSub extends WsaBase {
+}
+
+@Transactional
+class WsaReadingFinder {
+
+    List<WsaReading> aboveAverageWithParameter(Object delegate) {
+        WsaReading.where { qty > avg(qty) }.list()
+    }
+
+    List<WsaReading> aboveAverageWithLocalVariable() {
+        def delegate = 'x'
+        WsaReading.where { qty > avg(qty) }.list()
+    }
 }
 
 @Service(WsaReading)

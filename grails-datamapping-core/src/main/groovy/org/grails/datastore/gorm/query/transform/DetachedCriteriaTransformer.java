@@ -77,7 +77,6 @@ import org.codehaus.groovy.transform.trait.Traits;
 import grails.gorm.DetachedCriteria;
 import org.grails.datastore.gorm.transform.AstPropertyResolveUtils;
 import org.grails.datastore.mapping.query.Query;
-import org.grails.datastore.mapping.query.api.ProjectionList;
 import org.grails.datastore.mapping.query.criteria.FunctionCallingCriterion;
 import org.grails.datastore.mapping.reflect.AstUtils;
 
@@ -1397,24 +1396,23 @@ public class DetachedCriteriaTransformer extends ClassCodeVisitorSupport {
 
     /**
      * A closure that adds the aggregate to the criteria it is called with:
-     * {@code { DetachedCriteria c -> c.projections { ((ProjectionList) delegate).fn(property) } }}. The aggregate is
-     * called on the delegate by name: in a statically compiled closure, such as the {@code @Where} of a data service, a
-     * call without a receiver is not sent to the delegate, and the subquery is left without a projection.
+     * {@code { DetachedCriteria c -> c.getProjectionList().fn(property) }}. The call names its receiver: in a statically
+     * compiled closure, such as the {@code @Where} of a data service, a call without a receiver is not sent to the
+     * delegate, and the subquery is left without a projection. The receiver is the parameter of the closure, which no
+     * variable of the application can hide.
      */
     private ClosureExpression projectionsOnParameter(String functionName, String aggregatePropertyName, VariableScope variableScope) {
         Parameter criteria = new Parameter(getParameterizedDetachedCriteriaClassNode(null), "$subquery");
         VariableScope scope = new VariableScope(variableScope);
         scope.putDeclaredVariable(criteria);
-        ClosureAndArguments projectionsBody = new ClosureAndArguments(scope);
-        MethodCallExpression aggregate = new MethodCallExpression(
-                new CastExpression(ClassHelper.make(ProjectionList.class), new VariableExpression("delegate")), functionName,
+        MethodCallExpression projectionList = new MethodCallExpression(new VariableExpression(criteria), "getProjectionList",
+                new ArgumentListExpression());
+        projectionList.setImplicitThis(false);
+        MethodCallExpression aggregate = new MethodCallExpression(projectionList, functionName,
                 new ArgumentListExpression(new ConstantExpression(aggregatePropertyName)));
         aggregate.setImplicitThis(false);
-        projectionsBody.getCurrentBody().addStatement(new ExpressionStatement(aggregate));
-        MethodCallExpression projections = new MethodCallExpression(new VariableExpression(criteria), "projections", projectionsBody.getArguments());
-        projections.setImplicitThis(false);
         BlockStatement body = new BlockStatement();
-        body.addStatement(new ExpressionStatement(projections));
+        body.addStatement(new ExpressionStatement(aggregate));
         ClosureExpression closure = new ClosureExpression(new Parameter[]{criteria}, body);
         closure.setVariableScope(scope);
         return closure;
