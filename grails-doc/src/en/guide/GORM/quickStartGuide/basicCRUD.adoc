@@ -107,13 +107,14 @@ entity behind it. A proxy loaded for a superclass, as for a to-one association t
 an instance of a subclass. Dynamic Groovy code can then call, through the initialized proxy, what the subclass declares or
 overrides, and a method added to the subclass's metaclass, as it can on the instance itself.
 
-As with any Groovy object, a metaclass given to a proxy with `setMetaClass()` or through its `metaClass` property, and a
-method added through its `metaClass` property, apply to that instance only, and do not initialize the proxy:
+A metaclass given to a proxy with `setMetaClass()` or through its `metaClass` property, and a method added through its
+`metaClass` property, apply to the instance behind the proxy only. As with Hibernate's own proxies, making such a change
+initializes the proxy:
 
 [source,groovy]
 ----
 def p = Person.load(1)
-p.metaClass.greet = { -> "Hello" }  // only p responds to greet()
+p.metaClass.greet = { -> 'Hello' }  // initializes p, and only p responds to greet()
 ----
 
 

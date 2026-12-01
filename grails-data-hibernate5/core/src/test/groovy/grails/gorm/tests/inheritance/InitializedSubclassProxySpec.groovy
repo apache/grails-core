@@ -166,33 +166,38 @@ class InitializedSubclassProxySpec extends GrailsDataTckSpec<GrailsDataHibernate
         persistentClass << [Shape, Circle]
     }
 
-    void "a method added through the metaClass property of #description proxy is added to that proxy only"() {
-        given: 'the persistent class has an expando metaclass, with a method of its own'
+    void "a method added through the metaClass property of #description proxy is added to that instance, which keeps what its class has"() {
+        given: 'the persistent class has an expando metaclass, and the subclass a method added to its metaclass'
         Shape.metaClass.greet = { -> 'hello' }
+        Circle.metaClass.extra = { -> "extra of ${delegate.name}" }
         final shapes = loadShapes(initialized, 'first', 'second')
         final first = shapes[0]
         final second = shapes[1]
 
-        when:
+        when: 'as with Hibernate\'s own proxies, adding the method loads the entity'
         addWave(first)
 
         then:
-        Hibernate.isInitialized(first) == initialized
+        Hibernate.isInitialized(first)
         waveOf(first) == 'wave'
         greetingOf(first) == 'hello'
+        extraOf(first) == 'extra of first'
+        radiusOf(first) == 3
+        hasRadius(first)
         !respondsToWave(second)
+        !respondsToWave(new Circle())
         greetingOf(second) == 'hello'
-        Hibernate.isInitialized(first) == initialized
 
         cleanup:
         GroovySystem.metaClassRegistry.removeMetaClass(Shape)
+        GroovySystem.metaClassRegistry.removeMetaClass(Circle)
 
         where:
         initialized << [false, true]
         description = initialized ? 'an initialized' : 'an uninitialized'
     }
 
-    void "#description proxy keeps the metaclass it is given #assignment and the methods added through it"() {
+    void "a metaclass given to #description proxy #assignment is given to that instance"() {
         given:
         final shapes = loadShapes(initialized, 'first', 'second')
         final first = shapes[0]
@@ -200,16 +205,15 @@ class InitializedSubclassProxySpec extends GrailsDataTckSpec<GrailsDataHibernate
         final own = new ExpandoMetaClass(Shape, false, true)
         own.initialize()
 
-        when:
+        when: 'as with Hibernate\'s own proxies, giving the metaclass loads the entity'
         giveMetaClass(first, own, throughProperty)
         addWave(first)
 
         then:
-        Hibernate.isInitialized(first) == initialized
+        Hibernate.isInitialized(first)
         own.respondsTo(first, 'wave')
         waveOf(first) == 'wave'
         !respondsToWave(second)
-        Hibernate.isInitialized(first) == initialized
         descriptionOf(first) == 'a circle named first'
 
         where:
@@ -223,7 +227,7 @@ class InitializedSubclassProxySpec extends GrailsDataTckSpec<GrailsDataHibernate
         assignment = throughProperty ? 'through its metaClass property' : 'with setMetaClass'
     }
 
-    void "#description proxy reads and writes its properties, and takes invokeMethod(), through the metaclass it is given"() {
+    void "a metaclass given to #description proxy reads and writes its properties, and takes invokeMethod()"() {
         given:
         final shapes = loadShapes(initialized, 'first', 'second')
         final first = shapes[0]
@@ -242,7 +246,6 @@ class InitializedSubclassProxySpec extends GrailsDataTckSpec<GrailsDataHibernate
         nameOf(first) == 'named by the metaclass'
         nicknameOf(first) == 'nick'
         waveThroughInvokeMethod(first) == 'wave'
-        Hibernate.isInitialized(first) == initialized
         nameOf(second) == 'second'
 
         where:

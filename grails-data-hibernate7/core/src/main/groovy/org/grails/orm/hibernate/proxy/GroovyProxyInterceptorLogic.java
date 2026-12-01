@@ -21,9 +21,9 @@ package org.grails.orm.hibernate.proxy;
 import java.io.Serializable;
 import java.lang.reflect.Field;
 import java.util.List;
+import java.util.function.Supplier;
 
 import groovy.lang.DelegatingMetaClass;
-import groovy.lang.ExpandoMetaClass;
 import groovy.lang.GroovyObject;
 import groovy.lang.MetaClass;
 import groovy.lang.MetaMethod;
@@ -56,8 +56,6 @@ public class GroovyProxyInterceptorLogic {
     private static final String SET_META_CLASS = "setMetaClass";
     private static final String META_CLASS_PROPERTY = "metaClass";
     private static final String GET_PROPERTY = "getProperty";
-    private static final String SET_PROPERTY = "setProperty";
-    private static final String INVOKE_METHOD = "invokeMethod";
     private static final String ID_PROPERTY = "id";
     private static final String IDENT_METHOD = "ident";
     private static final String IS_DIRTY = "isDirty";
@@ -65,26 +63,21 @@ public class GroovyProxyInterceptorLogic {
     private static final String TO_STRING = "toString";
 
     /**
-     * Answers a call that reads the metaclass of a Groovy proxy that was given a metaclass of its own, initialized
-     * or not, or that is not initialized: the metaclass the proxy was given, or else that of the persistent class
-     * the proxy extends. An initialized proxy without a metaclass of its own answers {@link #entityMetaClass}.
+     * Answers a call that reads the metaclass of an uninitialized Groovy proxy: the metaclass of the persistent class
+     * the proxy extends, without loading the entity. An initialized proxy answers {@link #entityMetaClass}.
      *
-     * @param proxy the proxy
      * @param persistentClass the persistent class the proxy extends
-     * @param ownMetaClass the metaclass the proxy was given, or {@code null}
+     * @param entity loads the entity behind the proxy, when a change is made through its {@code metaClass} property
      * @return the metaclass, or {@link #INVOKE_IMPLEMENTATION} when the call does not read it
      */
-    static Object handleMetaClass(GroovyObject proxy, Class<?> persistentClass, MetaClass ownMetaClass,
-            String methodName, Object... args) {
+    static Object handleMetaClass(Class<?> persistentClass, Supplier<Object> entity, String methodName,
+            Object... args) {
         int argumentCount = args == null ? 0 : args.length;
-        if (argumentCount == 0 && GET_META_CLASS.equals(methodName)) {
-            return ownMetaClass != null ? ownMetaClass : InvokerHelper.getMetaClass(persistentClass);
-        }
-        if (argumentCount == 0 && methodName.endsWith("getStaticMetaClass")) {
+        if (argumentCount == 0 && (GET_META_CLASS.equals(methodName) || methodName.endsWith("getStaticMetaClass"))) {
             return InvokerHelper.getMetaClass(persistentClass);
         }
         if (argumentCount == 1 && GET_PROPERTY.equals(methodName) && META_CLASS_PROPERTY.equals(args[0])) {
-            return metaClassProperty(proxy, persistentClass, ownMetaClass);
+            return new ProxyMetaClassHandle(InvokerHelper.getMetaClass(persistentClass), entity);
         }
         return INVOKE_IMPLEMENTATION;
     }
@@ -97,10 +90,10 @@ public class GroovyProxyInterceptorLogic {
     }
 
     /**
-     * The metaclass of an initialized Groovy proxy that was not given a metaclass of its own: that of the entity
-     * behind it, which makes on the entity the calls that the proxy cannot take. The entity's class is a subclass
-     * of the persistent class when the association is typed as the root of a hierarchy, and Groovy would otherwise
-     * invoke what only that subclass declares or implements on the proxy, which is not an instance of it.
+     * The metaclass of an initialized Groovy proxy: that of the entity behind it, which makes on the entity the
+     * calls that the proxy cannot take. The entity's class is a subclass of the persistent class when the association
+     * is typed as the root of a hierarchy, and Groovy would otherwise invoke what only that subclass declares or
+     * implements on the proxy, which is not an instance of it.
      *
      * @param proxy the initialized proxy
      * @param entity the entity behind the proxy
@@ -118,30 +111,6 @@ public class GroovyProxyInterceptorLogic {
     }
 
     /**
-     * Makes a call to one of the {@link GroovyObject} methods that read or write a property or invoke a method by
-     * name, {@code getProperty}, {@code setProperty} and {@code invokeMethod}, through the metaclass a Groovy proxy
-     * was given, with the proxy as the receiver, as a Groovy object makes them through its metaclass.
-     *
-     * @param ownMetaClass the metaclass the proxy was given
-     * @param proxy the proxy
-     * @return the result, or {@link #INVOKE_IMPLEMENTATION} when the call is not one of them
-     */
-    static Object invokeThroughMetaClass(MetaClass ownMetaClass, Object proxy, String methodName, Object... args) {
-        int argumentCount = args == null ? 0 : args.length;
-        if (argumentCount == 1 && GET_PROPERTY.equals(methodName) && args[0] instanceof String property) {
-            return ownMetaClass.getProperty(proxy, property);
-        }
-        if (argumentCount == 2 && SET_PROPERTY.equals(methodName) && args[0] instanceof String property) {
-            ownMetaClass.setProperty(proxy, property, args[1]);
-            return null;
-        }
-        if (argumentCount == 2 && INVOKE_METHOD.equals(methodName) && args[0] instanceof String name) {
-            return ownMetaClass.invokeMethod(proxy, name, args[1]);
-        }
-        return INVOKE_IMPLEMENTATION;
-    }
-
-    /**
      * Whether the call reads the identifier through the {@code id} property or {@code ident()}. Hibernate loads the
      * entity to answer it when {@code hibernate.jpa.compliance.proxy} is enabled, as for the identifier getter.
      */
@@ -149,40 +118,6 @@ public class GroovyProxyInterceptorLogic {
         int argumentCount = args == null ? 0 : args.length;
         return argumentCount == 0 && IDENT_METHOD.equals(methodName) ||
                 argumentCount == 1 && GET_PROPERTY.equals(methodName) && ID_PROPERTY.equals(args[0]);
-    }
-
-    /**
-     * Whether the call gives a Groovy proxy a metaclass of its own, with {@code setMetaClass} or by setting its
-     * {@code metaClass} property. The proxy keeps that metaclass, initialized or not, as a Groovy object does.
-     */
-    static boolean isMetaClassAssignment(String methodName, Object... args) {
-        int argumentCount = args == null ? 0 : args.length;
-        return argumentCount == 1 && SET_META_CLASS.equals(methodName) ||
-                argumentCount == 2 && SET_PROPERTY.equals(methodName) && META_CLASS_PROPERTY.equals(args[0]);
-    }
-
-    /**
-     * The metaclass that a call for which {@link #isMetaClassAssignment} holds gives the proxy, without the
-     * {@link HandleMetaClass} that Groovy may have wrapped it in.
-     */
-    static MetaClass assignedMetaClass(Object... args) {
-        Object metaClass = args[args.length - 1];
-        return metaClass instanceof HandleMetaClass handle ? handle.getAdaptee() : (MetaClass) metaClass;
-    }
-
-    /**
-     * The {@code metaClass} property of a proxy. Groovy answers this property with a {@link HandleMetaClass}, and
-     * the first change made through it gives the object a metaclass of its own. A {@code HandleMetaClass} made
-     * for a proxy that still has its persistent class's metaclass would take that metaclass for one the proxy was
-     * given, as it is not the metaclass of the proxy class, and would make the change to the persistent class's
-     * metaclass, for every instance.
-     */
-    private static MetaClass metaClassProperty(GroovyObject proxy, Class<?> persistentClass, MetaClass ownMetaClass) {
-        MetaClass persistentClassMetaClass = InvokerHelper.getMetaClass(persistentClass);
-        if (ownMetaClass == null || ownMetaClass == persistentClassMetaClass) { // NOPMD: identity comparison
-            return new ProxyMetaClassHandle(persistentClassMetaClass, proxy);
-        }
-        return new HandleMetaClass(ownMetaClass, proxy);
     }
 
     public static Object handleUninitialized(InterceptorState state, String methodName, Object... args) {
@@ -267,48 +202,40 @@ public class GroovyProxyInterceptorLogic {
     }
 
     /**
-     * The {@code metaClass} property of a proxy that has its persistent class's metaclass. As {@link HandleMetaClass}
-     * does for an object that has the metaclass of its class, the first change made through it gives the proxy a
-     * metaclass of its own, with the methods added to the persistent class's metaclass, and makes the change there.
+     * The {@code metaClass} property of an uninitialized proxy. Reading it does not load the entity. The first change
+     * made through it loads the entity and makes the change to a metaclass of the entity's own, as Hibernate's own
+     * proxies do and as on an initialized proxy, so that the change stays on that instance, and the initialized proxy
+     * answers it with what the entity's metaclass already has.
      */
     private static final class ProxyMetaClassHandle extends HandleMetaClass {
 
-        private final GroovyObject proxy;
-        private boolean ownMetaClassGiven;
+        private final Supplier<Object> entity;
+        private boolean entityMetaClassGiven;
 
-        ProxyMetaClassHandle(MetaClass persistentClassMetaClass, GroovyObject proxy) {
+        ProxyMetaClassHandle(MetaClass persistentClassMetaClass, Supplier<Object> entity) {
             super(persistentClassMetaClass);
-            this.proxy = proxy;
+            this.entity = entity;
         }
 
         @Override
         public GroovyObject replaceDelegate() {
-            if (!ownMetaClassGiven) {
-                ExpandoMetaClass ownMetaClass = new ExpandoMetaClass(delegate.getTheClass(), false, true);
-                if (delegate instanceof ExpandoMetaClass persistentClassMetaClass) {
-                    for (MetaMethod method : persistentClassMetaClass.getExpandoMethods()) {
-                        ownMetaClass.registerInstanceMethod(method);
-                    }
-                }
-                ownMetaClass.initialize();
-                delegate = ownMetaClass;
-                ownMetaClassGiven = true;
-                proxy.setMetaClass(ownMetaClass);
+            if (!entityMetaClassGiven) {
+                Object loaded = entity.get();
+                delegate = (MetaClass) new HandleMetaClass(InvokerHelper.getMetaClass(loaded), loaded).replaceDelegate();
+                entityMetaClassGiven = true;
             }
             return (GroovyObject) delegate;
         }
     }
 
     /**
-     * The metaclass of an initialized proxy that was not given one of its own, as {@link #entityMetaClass}
-     * describes. A method is selected as for the entity, from the entity's metaclass. It is invoked on the proxy
+     * The metaclass of an initialized proxy, as {@link #entityMetaClass} describes. A method is selected as for the entity, from the entity's metaclass. It is invoked on the proxy
      * when the proxy is an instance of the class that declares it, as for any Groovy object, so that the proxy
      * still answers {@code getClass()}, {@code equals()}, {@code hashCode()} and Groovy's methods on
      * {@link Object} as itself. Otherwise it is invoked on the entity: it is declared or implemented by the
      * entity's class alone, or added to its metaclass. A field is read and written on the proxy when a class the
      * proxy is an instance of declares it, and otherwise on the entity. Properties are read and written on the
-     * entity, as the proxy's {@code getProperty()} and {@code setProperty()} do. The proxy keeps a metaclass it is
-     * given.
+     * entity, as the proxy's {@code getProperty()} and {@code setProperty()} do.
      */
     private static final class EntityMetaClass extends DelegatingMetaClass {
 
@@ -361,21 +288,8 @@ public class GroovyProxyInterceptorLogic {
             return entity;
         }
 
-        private static boolean isSetMetaClass(String methodName, Object[] arguments) {
-            return arguments != null && arguments.length == 1 && SET_META_CLASS.equals(methodName) &&
-                    (arguments[0] == null || arguments[0] instanceof MetaClass);
-        }
-
-        private static boolean isMetaClassAssignment(String property, Object newValue) {
-            return META_CLASS_PROPERTY.equals(property) && (newValue == null || newValue instanceof MetaClass);
-        }
-
         @Override
         public Object invokeMethod(Object object, String methodName, Object[] arguments) {
-            if (object == proxy && isSetMetaClass(methodName, arguments)) { // NOPMD: identity comparison
-                proxy.setMetaClass((MetaClass) arguments[0]);
-                return null;
-            }
             return delegate.invokeMethod(methodReceiver(object, methodName, arguments), methodName, arguments);
         }
 
@@ -396,10 +310,6 @@ public class GroovyProxyInterceptorLogic {
         @Override
         public Object invokeMethod(Class sender, Object receiver, String methodName, Object[] arguments,
                 boolean isCallToSuper, boolean fromInsideClass) {
-            if (receiver == proxy && isSetMetaClass(methodName, arguments)) { // NOPMD: identity comparison
-                proxy.setMetaClass((MetaClass) arguments[0]);
-                return null;
-            }
             return delegate.invokeMethod(sender, methodReceiver(receiver, methodName, arguments), methodName,
                     arguments, isCallToSuper, fromInsideClass);
         }
@@ -422,20 +332,12 @@ public class GroovyProxyInterceptorLogic {
 
         @Override
         public void setProperty(Object object, String property, Object newValue) {
-            if (object == proxy && isMetaClassAssignment(property, newValue)) { // NOPMD: identity comparison
-                proxy.setMetaClass((MetaClass) newValue);
-                return;
-            }
             delegate.setProperty(receiver(object), property, newValue);
         }
 
         @Override
         public void setProperty(Class sender, Object receiver, String property, Object newValue,
                 boolean isCallToSuper, boolean fromInsideClass) {
-            if (receiver == proxy && isMetaClassAssignment(property, newValue)) { // NOPMD: identity comparison
-                proxy.setMetaClass((MetaClass) newValue);
-                return;
-            }
             delegate.setProperty(sender, receiver(receiver), property, newValue, isCallToSuper, fromInsideClass);
         }
 
