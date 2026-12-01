@@ -174,13 +174,14 @@ class GrailsHibernatePersistentEntitySpec extends HibernateGormDatastoreSpec {
         owner.isComponentPropertyNullable(addressProp) == false
     }
 
-    void "test getMultiTenantFilterCondition"() {
+    void "test getMultiTenantFilterCondition when the mapping #mapping"() {
         given:
         GrailsHibernatePersistentEntity entity = Spy(HibernatePersistentEntity, constructorArgs: [Person, getMappingContext()])
         // Force the stub to implement the required interface for the instanceof check in the default method
         def tenantIdProp = Stub(TenantId, additionalInterfaces: [HibernatePersistentProperty])
         tenantIdProp.getName() >> "tenantId"
-        
+        ((HibernatePersistentProperty) tenantIdProp).getColumnName(null) >> mappedColumn
+
         entity.getTenantId() >> tenantIdProp
         def fetcher = Stub(DefaultColumnNameFetcher, constructorArgs: [Stub(org.grails.orm.hibernate.cfg.PersistentEntityNamingStrategy)])
         fetcher.getDefaultColumnName(_) >> "tenant_id_col"
@@ -189,7 +190,12 @@ class GrailsHibernatePersistentEntitySpec extends HibernateGormDatastoreSpec {
         def condition = entity.getMultiTenantFilterCondition(fetcher)
 
         then:
-        condition == ":tenantId = tenant_id_col"
+        condition == expected
+
+        where:
+        mapping                  | mappedColumn   || expected
+        "sets no column"         | null           || ":tenantId = tenant_id_col"
+        "gives it a column"      | "firm_column"  || ":tenantId = firm_column"
     }
 
     void "test getSchema and getCatalog"() {

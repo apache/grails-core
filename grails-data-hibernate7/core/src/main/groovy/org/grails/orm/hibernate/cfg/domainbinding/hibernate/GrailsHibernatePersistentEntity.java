@@ -291,9 +291,11 @@ public interface GrailsHibernatePersistentEntity extends PersistentEntity {
     }
 
     default String getMultiTenantFilterCondition(DefaultColumnNameFetcher fetcher) {
+        // The column the mapping gives the tenant id, as it is bound, or else the default one
         return Optional.ofNullable(getHibernateTenantId())
-                .map(fetcher::getDefaultColumnName)
-                .map(defaultColumnName -> ":tenantId = " + defaultColumnName)
+                .map(tenantId -> Optional.ofNullable(tenantId.getColumnName(null))
+                        .orElseGet(() -> fetcher.getDefaultColumnName(tenantId)))
+                .map(columnName -> ":tenantId = " + columnName)
                 .orElse(null);
     }
 
