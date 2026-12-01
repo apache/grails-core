@@ -742,7 +742,7 @@ public abstract class AbstractHibernateQuery extends Query {
     @Override
     public Query lock(boolean lock) {
         if (lock) {
-            if (cacheableBeforeLock == null) {
+            if (cacheableBeforeLock == null && criteria instanceof CriteriaImpl) {
                 cacheableBeforeLock = ((CriteriaImpl) criteria).getCacheable();
             }
             criteria.setCacheable(false);
