@@ -28,6 +28,7 @@ import grails.gorm.tests.entities.Team
 import org.apache.grails.data.hibernate7.core.GrailsDataHibernate7TckManager
 import org.apache.grails.data.testing.tck.base.GrailsDataTckSpec
 import org.grails.datastore.gorm.events.ConfigurableApplicationEventPublisher
+import org.grails.datastore.mapping.query.event.PostQueryEvent
 import org.grails.datastore.mapping.query.event.PreQueryEvent
 import org.springframework.context.ApplicationEvent
 import org.springframework.context.ApplicationListener
@@ -402,20 +403,46 @@ class AssociationSortSpec extends GrailsDataTckSpec<GrailsDataHibernate7TckManag
         'an association block in or' | Player        | { -> Player.withCriteria { or { team { select('club'); eq('name', 'Arsenal First Team') } } } } || ['Bukayo']
     }
 
+    void 'projections inside #junction are those of the criteria and the query returns #expectedClass.simpleName instances'() {
+        when:
+        final results = query.call()
+
+        then: 'as on 8.0.0, where the criteria evaluated the closure of the junction themselves'
+        results.every { expectedClass.isInstance(it) }
+        results*.name.sort() == expected
+
+        where:
+        junction                     | expectedClass | query || expected
+        'or'                         | Team          | { -> Team.withCriteria { or { projections { property('name') }; eq('name', 'Arsenal First Team'); eq('name', 'Chelsea First Team') } } } || ['Arsenal First Team', 'Chelsea First Team']
+        'or of a paged query'        | Team          | { -> Team.createCriteria().list(max: 10) { or { projections { property('name') }; eq('name', 'Arsenal First Team') } } } || ['Arsenal First Team']
+        'and'                        | Team          | { -> Team.withCriteria { and { projections { property('name') }; eq('name', 'Arsenal First Team') } } } || ['Arsenal First Team']
+        'not'                        | Team          | { -> Team.withCriteria { not { projections { property('name') }; eq('name', 'Arsenal First Team') } } } || ['Chelsea First Team', 'Manchester United First Team', 'Unattached First Team']
+        'an association block in or' | Player        | { -> Player.withCriteria { or { team { projections { property('name') }; eq('name', 'Arsenal First Team') } } } } || ['Bukayo']
+    }
+
+    void 'an association block inside #junction joins its association without fetching it: #criteria'() {
+        given: 'a board and its cards, which both have labels in a bag'
+        saveBoardsWithLabels()
+
+        when:
+        final boards = query.call()
+
+        then: 'as on 8.0.0, the query fetches neither bag, so it can restrict by both'
+        boards*.name.sort() == expected
+        boards.every { !Hibernate.isInitialized(it.cards) && !Hibernate.isInitialized(it.labels) }
+
+        where:
+        junction | criteria                                                                         | query || expected
+        'or'     | "or { cards { eq('name', 'card1') }; labels { eq('name', 'board-tag') } }"       | { -> AssociationSortBoard.withCriteria { or { cards { eq('name', 'card1') }; labels { eq('name', 'board-tag') } } } } || ['b1']
+        'or'     | "list(max: 10) { or { cards { ... }; labels { ... } } }"                         | { -> AssociationSortBoard.createCriteria().list(max: 10) { or { cards { eq('name', 'card1') }; labels { eq('name', 'board-tag') } } } } || ['b1']
+        'or'     | "or { cards(1) { eq('name', 'card1') }; labels(1) { eq('name', 'board-tag') } }" | { -> AssociationSortBoard.withCriteria { or { cards(1) { eq('name', 'card1') }; labels(1) { eq('name', 'board-tag') } } } } || ['b1']
+        'and'    | "and { cards { eq('name', 'card1') }; labels { eq('name', 'board-tag') } }"      | { -> AssociationSortBoard.withCriteria { and { cards { eq('name', 'card1') }; labels { eq('name', 'board-tag') } } } } || ['b1']
+        'or'     | "or { cards { like('name', 'card%') }; eq('name', 'b2') }"                       | { -> AssociationSortBoard.withCriteria { or { cards { like('name', 'card%') }; eq('name', 'b2') } } } || ['b1', 'b2']
+    }
+
     void 'a block inside a junction inside the block of a collection does not fetch an association of the queried class with its name: #criteria'() {
         given: 'a board and its cards, which both have labels in a bag'
-        final board = new AssociationSortBoard(name: 'b1')
-        board.addToLabels(new AssociationSortBoardLabel(name: 'board-tag'))
-        final urgent = new AssociationSortCard(name: 'card1')
-        urgent.addToLabels(new AssociationSortCardLabel(name: 'urgent'))
-        board.addToCards(urgent)
-        board.save(failOnError: true)
-        final other = new AssociationSortBoard(name: 'b2')
-        final low = new AssociationSortCard(name: 'card2')
-        low.addToLabels(new AssociationSortCardLabel(name: 'low'))
-        other.addToCards(low)
-        other.save(failOnError: true, flush: true)
-        manager.session.clear()
+        saveBoardsWithLabels()
 
         when:
         final boards = query.call()
@@ -629,28 +656,61 @@ class AssociationSortSpec extends GrailsDataTckSpec<GrailsDataHibernate7TckManag
         'Unattached First Team' in names
     }
 
-    void 'the total of a paged list announces its query as the list does'() {
-        given: 'a listener of the queries, as the one that enables the filter of a multi-tenant entity is'
-        final queried = []
-        final listener = { ApplicationEvent event ->
-            if (event instanceof PreQueryEvent) {
+    void 'the total of a paged list #sorted announces its query and its result as the list does'() {
+        given: 'a listener of the queries, as the one that enables the filter of a multi-tenant entity is, which replaces the result of a count'
+        List<Class> queried = []
+        List<Number> counted = []
+        boolean listening = true
+        ApplicationListener listener = { ApplicationEvent event ->
+            if (listening && event instanceof PreQueryEvent) {
                 queried << event.query.entity.javaClass
+            } else if (listening && event instanceof PostQueryEvent && event.results.size() == 1 && event.results[0] instanceof Number) {
+                counted << event.results[0]
+                event.results = [event.results[0] + 10]
             }
         } as ApplicationListener
         ((ConfigurableApplicationEventPublisher) manager.hibernateDatastore.applicationEventPublisher).addApplicationListener(listener)
 
         when:
-        final page = Team.list(max: 2, sort: 'name')
+        PagedResultList page = (PagedResultList) Team.list(arguments)
 
         then:
         queried == [Team]
 
         when: 'the total is read, which runs a query of its own'
-        final total = page.totalCount
+        int total = page.totalCount
 
-        then:
-        total == 4
+        then: 'the count announces its result, and the total is the result that the listener replaced it with, as for the count of a criteria page'
         queried == [Team, Team]
+        counted == [4]
+        total == 14
+
+        cleanup:
+        listening = false
+
+        where:
+        sorted           | arguments
+        'without a sort' | [max: 2]
+        'sorted by name' | [max: 2, sort: 'name']
+    }
+
+    void 'the total of a paged list counts the rows that it lists when the map of its #argument argument changes after the call'() {
+        given:
+        final Map map = new LinkedHashMap(before)
+
+        when: 'the map is changed after the list has been read'
+        final page = Team.list(argument == 'sort' ? [max: 10, sort: map] : [max: 10, sort: 'club.name', fetch: map])
+        map.clear()
+        map.putAll(after)
+
+        then: 'the total counts with the arguments that the list was read with'
+        page.size() == (argument == 'fetch' && !leftJoinSort ? 3 : 4)
+        page.totalCount == page.size()
+
+        where:
+        argument | before        | after
+        'sort'   | [name: 'asc'] | ['club.name': 'asc']
+        'fetch'  | [:]           | [club: 'join']
     }
 
     void 'the total of #api sorted by a collection counts the rows that it pages through'() {
@@ -1590,6 +1650,25 @@ class AssociationSortSpec extends GrailsDataTckSpec<GrailsDataHibernate7TckManag
     void 'a sort by a property of an embedded component sorts by that property'() {
         expect:
         AssociationSortBook.list(sort: 'details.isbn', order: 'desc')*.title == ['Anonymous', 'Guide', 'It']
+    }
+
+    /**
+     * Saves board b1 with the label board-tag and the card card1, labelled urgent, and board b2 with the card card2,
+     * labelled low. The cards and the labels of a board, and the labels of a card, are bags.
+     */
+    private void saveBoardsWithLabels() {
+        final board = new AssociationSortBoard(name: 'b1')
+        board.addToLabels(new AssociationSortBoardLabel(name: 'board-tag'))
+        final urgent = new AssociationSortCard(name: 'card1')
+        urgent.addToLabels(new AssociationSortCardLabel(name: 'urgent'))
+        board.addToCards(urgent)
+        board.save(failOnError: true)
+        final other = new AssociationSortBoard(name: 'b2')
+        final low = new AssociationSortCard(name: 'card2')
+        low.addToLabels(new AssociationSortCardLabel(name: 'low'))
+        other.addToCards(low)
+        other.save(failOnError: true, flush: true)
+        manager.session.clear()
     }
 }
 

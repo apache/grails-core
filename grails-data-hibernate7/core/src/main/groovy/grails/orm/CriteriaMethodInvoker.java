@@ -247,7 +247,14 @@ public class CriteriaMethodInvoker {
                     return name;
                 case PROJECTIONS:
                     if (args.length == 1 && (args[0] instanceof Closure)) {
-                        invokeClosureNode(callable);
+                        if (isInJunction()) {
+                            // inside and, or and not, projections are those of the criteria, as they were when the
+                            // criteria evaluated the closure of the junction themselves, so the query still returns
+                            // the queried class
+                            hibernateQuery.getDetachedCriteria().projections(callable);
+                        } else {
+                            invokeClosureNode(callable);
+                        }
                         return name;
                     }
                     break;
@@ -290,7 +297,11 @@ public class CriteriaMethodInvoker {
                                 blockJoinsInJunctions.add(new BlockJoin(oldDetachedCriteria, name,
                                         builder.convertFromInt((Integer) args[0]), path));
                             } else if (junctionDepth == 0 || !requestedJoinType) {
-                                joinBlock(hibernateQuery, oldDetachedCriteria, name, builder.convertFromInt((Integer) args[0]));
+                                if (junctionDepth > 0) {
+                                    joinWithoutFetch(oldDetachedCriteria, name, builder.convertFromInt((Integer) args[0]));
+                                } else {
+                                    joinBlock(hibernateQuery, oldDetachedCriteria, name, builder.convertFromInt((Integer) args[0]));
+                                }
                                 if (!(oldDetachedCriteria instanceof DetachedAssociationCriteria<?>)) {
                                     typedJoins.add(name);
                                 }
@@ -298,10 +309,12 @@ public class CriteriaMethodInvoker {
                         } else if (!requestedJoinType) {
                             if (associationClass.equals(oldTargetClass) && joinedLater) {
                                 blockJoinsInJunctions.add(new BlockJoin(oldDetachedCriteria, name, JoinType.LEFT, path));
+                            } else if (associationClass.equals(oldTargetClass) && junctionDepth > 0) {
+                                joinWithoutFetch(oldDetachedCriteria, name, JoinType.LEFT);
                             } else if (associationClass.equals(oldTargetClass)) {
                                 // default to left join on the same table
                                 joinBlock(hibernateQuery, oldDetachedCriteria, name, JoinType.LEFT);
-                            } else if (!(oldDetachedCriteria instanceof DetachedAssociationCriteria<?>)) {
+                            } else if (!(oldDetachedCriteria instanceof DetachedAssociationCriteria<?>) && junctionDepth == 0) {
                                 // The block declares its default inner join in the plan. Do not record that
                                 // default as a caller-requested type that could override a root path request.
                                 // A block inside another block is joined for its criteria and fetches nothing.
@@ -365,17 +378,25 @@ public class CriteriaMethodInvoker {
         try {
             for (BlockJoin join : blockJoinsInJunctions) {
                 if (!requestsJoinType(criteria, join.path()) && !requestsJoinType(join.container(), join.association())) {
-                    // joined for the criteria of the block, which fetch nothing, as joinBlock joins a block inside
-                    // another block
-                    boolean fetched = join.container().getFetchStrategies().get(join.association()) == FetchType.EAGER;
-                    join.container().join(join.association(), join.joinType());
-                    if (!fetched) {
-                        join.container().select(join.association());
-                    }
+                    joinWithoutFetch(join.container(), join.association(), join.joinType());
                 }
             }
         } finally {
             blockJoinsInJunctions.clear();
+        }
+    }
+
+    /**
+     * Joins the association of a block inside a junction, or inside a junction inside another block, with a join type
+     * for the criteria only, so that it fetches nothing, as on 8.0.0: a fetch would fill a bag once for each element
+     * that the block matches, and two blocks of bags would fetch two bags. The join type is recorded as one that a
+     * fetch mode replaced, which the join that the criteria make keeps, unless the query fetches the association.
+     */
+    private static void joinWithoutFetch(DetachedCriteria<?> criteria, String name, JoinType joinType) {
+        boolean fetched = criteria.getFetchStrategies().get(name) == FetchType.EAGER;
+        criteria.join(name, joinType);
+        if (!fetched) {
+            criteria.select(name);
         }
     }
 
