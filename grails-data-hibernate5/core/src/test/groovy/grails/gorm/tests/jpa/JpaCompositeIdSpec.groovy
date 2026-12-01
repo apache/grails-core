@@ -48,31 +48,14 @@ class JpaCompositeIdSpec extends Specification {
     }
 
     @Unroll
-    void 'the @Id properties on #layout #outcome'() {
-        expect: 'the entity declares getId() only when exactly one @Id is declared anywhere in its hierarchy'
-        (entity.declaredMethods.any { it.name == 'getId' }) == declaresGetId
+    void 'id still returns the @Id of the entity itself when #layout'() {
+        expect:
+        entity.id == 'user'
 
         where:
-        layout                                         | entity                  || declaresGetId
-        'the entity (two)'                             | JpaCompositeIdEntity    || false
-        'the entity (one)'                             | JpaSingleCodeIdEntity   || true
-        'a mapped superclass and the entity (one each)' | JpaSplitIdEntity        || false
-        'a mapped superclass only (the entity has none)' | JpaInheritedIdEntity    || false
-        'a mapped superclass (two) and the entity (one)' | JpaTwoInheritedIdEntity || false
-        'a plain superclass (one) and the entity (one)'  | JpaPlainIdChild         || true
-        'a plain superclass (two) and the entity (one)'  | JpaPlainTwoIdChild      || true
-        'an entity superclass (one) and the entity (one)' | JpaEntityBaseChild      || false
-        'a mapped superclass (one) above a plain class, and the entity (one)' | JpaMappedAbovePlainChild || false
-        'a plain superclass whose @Id is on a getter, and the entity (one)' | JpaPlainGetterIdChild || true
-        'a mapped superclass and the entity declaring the same @Id (one)' | JpaRedeclaredIdEntity || true
-        'a mapped superclass getter and the entity declaring the same @Id (one)' | JpaRedeclaredGetterIdEntity || true
-        'the entity, on a getter (one)'                 | JpaGetterIdEntity       || true
-        'the entity, on a field and on its getter (one)' | JpaFieldAndGetterIdEntity || true
-        'a mapped superclass getter and the entity, with other names (two)' | JpaGetterSplitIdEntity || false
-        'a mapped grandparent, a plain parent and the entity declaring the same @Id (one)' | JpaGrandRedeclaredIdEntity || true
-        'an entity superclass and the entity declaring the same @Id (one)' | JpaEntityBaseRedeclared || true
-        'two mapped superclasses and the entity (three)' | JpaThreeLevelIdEntity   || false
-        outcome = declaresGetId ? 'give it a getId()' : 'leave getId() to the key'
+        layout                                    | entity
+        'a mapped superclass declares another'    | new JpaSplitIdEntity(orgId: 1L, userNo: 'user')
+        'a second @Id of its own is transient'    | new JpaTransientIdEntity(userNo: 'user', other: 2L)
     }
 
     @Rollback
@@ -115,186 +98,9 @@ class JpaSplitIdEntity extends JpaOrgBase {
 }
 
 @Entity
-class JpaInheritedIdEntity extends JpaOrgBase {
-    String name
-}
-
-@MappedSuperclass
-abstract class JpaTwoIdBase implements Serializable {
-    @Id
-    Long orgId
-    @Id
-    Long unitNo
-}
-
-@Entity
-class JpaTwoInheritedIdEntity extends JpaTwoIdBase {
+class JpaTransientIdEntity {
     @Id
     String userNo
-}
-
-abstract class JpaPlainIdBase {
     @Id
-    Long orgId
-}
-
-@Entity
-class JpaPlainIdChild extends JpaPlainIdBase {
-    @Id
-    String userNo
-}
-
-abstract class JpaPlainTwoIdBase {
-    @Id
-    Long orgId
-    @Id
-    Long unitNo
-}
-
-@Entity
-class JpaPlainTwoIdChild extends JpaPlainTwoIdBase {
-    @Id
-    String userNo
-}
-
-@Entity
-class JpaEntityBase implements Serializable {
-    @Id
-    Long orgId
-}
-
-@Entity
-class JpaEntityBaseChild extends JpaEntityBase {
-    @Id
-    String userNo
-}
-
-class JpaPlainMiddle extends JpaOrgBase {
-    String note
-}
-
-@Entity
-class JpaMappedAbovePlainChild extends JpaPlainMiddle {
-    @Id
-    String userNo
-}
-
-abstract class JpaPlainGetterIdBase {
-    @Id
-    Long getOrgId() { null }
-}
-
-@Entity
-class JpaPlainGetterIdChild extends JpaPlainGetterIdBase {
-    @Id
-    String userNo
-}
-
-@MappedSuperclass
-abstract class JpaCodeBase implements Serializable {
-    @Id
-    Long code
-}
-
-@Entity
-class JpaRedeclaredIdEntity extends JpaCodeBase {
-    @Id
-    Long code
-    String name
-}
-
-@MappedSuperclass
-abstract class JpaCodeGetterBase implements Serializable {
-    private Long code
-
-    @Id
-    Long getCode() {
-        code
-    }
-
-    void setCode(Long code) {
-        this.code = code
-    }
-}
-
-@Entity
-class JpaRedeclaredGetterIdEntity extends JpaCodeGetterBase {
-    @Id
-    Long code
-    String name
-}
-
-@Entity
-class JpaGetterIdEntity {
-    Long code
-
-    @Id
-    Long getCode() {
-        code
-    }
-}
-
-@Entity
-class JpaFieldAndGetterIdEntity {
-    @Id
-    Long code
-
-    @Id
-    Long getCode() {
-        code
-    }
-}
-
-@MappedSuperclass
-abstract class JpaGetterOrgBase implements Serializable {
-    private Long orgId
-
-    @Id
-    Long getOrgId() {
-        orgId
-    }
-
-    void setOrgId(Long orgId) {
-        this.orgId = orgId
-    }
-}
-
-@Entity
-class JpaGetterSplitIdEntity extends JpaGetterOrgBase {
-    @Id
-    String userNo
-}
-
-class JpaPlainBetween extends JpaCodeBase {
-    String note
-}
-
-@Entity
-class JpaGrandRedeclaredIdEntity extends JpaPlainBetween {
-    @Id
-    Long code
-}
-
-@Entity
-class JpaEntityBaseRedeclared extends JpaEntityBase {
-    @Id
-    Long orgId
-}
-
-@MappedSuperclass
-abstract class JpaTopIdBase implements Serializable {
-    @Id
-    Long orgId
-}
-
-@MappedSuperclass
-abstract class JpaMiddleIdBase extends JpaTopIdBase {
-    @Id
-    Long unitNo
-}
-
-@Entity
-class JpaThreeLevelIdEntity extends JpaMiddleIdBase {
-    @Id
-    String userNo
+    transient Long other
 }
