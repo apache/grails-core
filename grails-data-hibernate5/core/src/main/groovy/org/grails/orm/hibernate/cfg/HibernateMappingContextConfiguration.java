@@ -438,7 +438,7 @@ public class HibernateMappingContextConfiguration extends Configuration implemen
         }
         catch (ReflectiveOperationException | RuntimeException e) {
             LOG.warn("Could not read the services registered on the Hibernate service registry builder, so GORM's proxy factory " +
-                    "replaces a ProxyFactoryFactory registered there: {}", e.toString());
+                    "replaces any ProxyFactoryFactory registered there: {}", e.toString());
         }
         return false;
     }
