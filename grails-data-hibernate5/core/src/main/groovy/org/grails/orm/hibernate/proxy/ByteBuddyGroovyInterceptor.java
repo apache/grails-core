@@ -40,9 +40,16 @@ public class ByteBuddyGroovyInterceptor extends ByteBuddyInterceptor {
     private final boolean lazyToString;
 
     /**
-     * The metaclass the proxy was given, or {@code null} while it has the metaclass of its persistent class.
+     * The metaclass the proxy was given, or {@code null} while it has the metaclass of its persistent class or, once
+     * it is initialized, that of the entity.
      */
     private transient MetaClass metaClass;
+
+    /**
+     * The metaclass last answered for the entity behind the initialized proxy, while the proxy has no metaclass of
+     * its own.
+     */
+    private transient MetaClass entityMetaClass;
 
     @SuppressWarnings({ "unchecked", "rawtypes" })
     public ByteBuddyGroovyInterceptor(
@@ -74,29 +81,26 @@ public class ByteBuddyGroovyInterceptor extends ByteBuddyInterceptor {
     public Object intercept(Object proxy, Method method, Object[] args) throws Throwable {
         String methodName = method.getName();
 
-        // Reading the identifier never initializes the proxy. The identifier is therefore always read with
-        // getInternalIdentifier(), never with Hibernate's getIdentifier(), which loads the entity when
-        // hibernate.jpa.compliance.proxy is enabled.
+        // Only the mapped getter can return the identifier without invoking the entity.
         if (getIdentifierMethod != null && getIdentifierMethod.equals(method)) {
-            return getInternalIdentifier();
+            return getIdentifier();
         }
 
-        // The proxy reads and keeps its own metaclass, initialized or not, and never the entity's
         if (proxy instanceof GroovyObject groovyProxy) {
-            if (GroovyProxyInterceptorLogic.isMetaClassAssignment(methodName, args)) {
-                metaClass = GroovyProxyInterceptorLogic.assignedMetaClass(args);
-                return null;
-            }
-            Object answer = GroovyProxyInterceptorLogic.handleMetaClass(
-                    groovyProxy, persistentClass, metaClass, methodName, args);
+            Object answer = metaClassAnswer(groovyProxy, methodName, args);
             if (answer != GroovyProxyInterceptorLogic.INVOKE_IMPLEMENTATION) { // NOPMD: sentinel comparison
                 return answer;
             }
         }
 
         if (isUninitialized()) {
+            // Hibernate's getIdentifier() loads the entity when hibernate.jpa.compliance.proxy is enabled, so it only
+            // answers the calls that read the identifier. Any other call, such as the one Hibernate makes to reach
+            // the lazy initializer, reads it without loading the entity.
+            Object identifier = GroovyProxyInterceptorLogic.isIdentifierRequest(methodName, args) ?
+                    getIdentifier() : getInternalIdentifier();
             GroovyProxyInterceptorLogic.InterceptorState state = new GroovyProxyInterceptorLogic.InterceptorState(
-                    getEntityName(), persistentClass, getInternalIdentifier(), lazyToString);
+                    getEntityName(), persistentClass, identifier, lazyToString);
             Object result = GroovyProxyInterceptorLogic.handleUninitialized(state, methodName, args);
             if (result != GroovyProxyInterceptorLogic.INVOKE_IMPLEMENTATION) { // NOPMD: sentinel comparison
                 return result;
@@ -104,6 +108,29 @@ public class ByteBuddyGroovyInterceptor extends ByteBuddyInterceptor {
         }
 
         return super.intercept(proxy, method, args);
+    }
+
+    /**
+     * Answers a call that reads or sets the metaclass of the proxy. The proxy keeps a metaclass it is given,
+     * initialized or not. Without one, it answers the metaclass of its persistent class until it is initialized,
+     * and then that of the entity, through a metaclass that makes on the entity the calls the proxy cannot take.
+     *
+     * @return the answer, or {@link GroovyProxyInterceptorLogic#INVOKE_IMPLEMENTATION} for any other call
+     */
+    private Object metaClassAnswer(GroovyObject proxy, String methodName, Object[] args) {
+        if (GroovyProxyInterceptorLogic.isMetaClassAssignment(methodName, args)) {
+            metaClass = GroovyProxyInterceptorLogic.assignedMetaClass(args);
+            return null;
+        }
+        if (metaClass != null || isUninitialized()) {
+            return GroovyProxyInterceptorLogic.handleMetaClass(proxy, persistentClass, metaClass, methodName, args);
+        }
+        if (GroovyProxyInterceptorLogic.isGetMetaClass(methodName, args)) {
+            entityMetaClass = GroovyProxyInterceptorLogic.entityMetaClass(proxy, getImplementation(), entityMetaClass);
+            return entityMetaClass;
+        }
+        // The metaClass property of the initialized proxy is that of the entity
+        return GroovyProxyInterceptorLogic.INVOKE_IMPLEMENTATION;
     }
 
     /**

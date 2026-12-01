@@ -19,6 +19,7 @@
 package grails.gorm.tests.inheritance
 
 import org.hibernate.Hibernate
+import org.hibernate.proxy.HibernateProxy
 
 import grails.gorm.annotation.Entity
 import org.apache.grails.data.hibernate7.core.GrailsDataHibernate7TckManager
@@ -26,19 +27,20 @@ import org.apache.grails.data.testing.tck.base.GrailsDataTckSpec
 
 /**
  * A to-one association typed as the root of a hierarchy is loaded as a proxy of the root class. Dynamic
- * Groovy code must be able to call what a subclass implements or overrides through that proxy, before
- * and after the proxy is initialized. As for any Groovy object, a metaclass given to the proxy, and a
- * method added through its {@code metaClass} property, belong to that proxy only.
+ * Groovy code must be able to call what the subclass of the entity declares, implements or overrides through
+ * that proxy, before and after the proxy is initialized, as it can through the entity. As for any Groovy
+ * object, a metaclass given to the proxy, and a method added through its {@code metaClass} property, belong
+ * to that proxy only.
  */
 class InitializedSubclassProxySpec extends GrailsDataTckSpec<GrailsDataHibernate7TckManager> {
 
     void setupSpec() {
-        manager.registerDomainClasses(Shape, Circle, Drawing)
+        manager.registerDomainClasses(Shape, Circle, Drawing, Site, Depot)
     }
 
     void "a method only the subclass implements is callable through an initialized proxy of the superclass"() {
         given:
-        Shape shape = loadShapeProxy()
+        final shape = loadShapeProxy()
         Hibernate.initialize(shape)
 
         expect:
@@ -49,7 +51,7 @@ class InitializedSubclassProxySpec extends GrailsDataTckSpec<GrailsDataHibernate
 
     void "a method the subclass overrides is callable through an initialized proxy of the superclass"() {
         given:
-        Shape shape = loadShapeProxy()
+        final shape = loadShapeProxy()
         Hibernate.initialize(shape)
 
         expect:
@@ -59,7 +61,7 @@ class InitializedSubclassProxySpec extends GrailsDataTckSpec<GrailsDataHibernate
 
     void "a subclass method stays callable after the call that initializes the proxy"() {
         given:
-        Shape shape = loadShapeProxy()
+        final shape = loadShapeProxy()
 
         expect: 'the first call initializes the proxy, the second goes through the initialized proxy'
         !Hibernate.isInitialized(shape)
@@ -68,19 +70,77 @@ class InitializedSubclassProxySpec extends GrailsDataTckSpec<GrailsDataHibernate
         kindOf(shape) == 'circle'
     }
 
-    private Shape loadShapeProxy() {
-        new Drawing(shape: new Circle(name: 'round').save(failOnError: true)).save(failOnError: true)
-        manager.session.flush()
-        manager.session.clear()
-        Drawing.first().@shape
+    void "what only the subclass declares is reachable through an initialized proxy of the superclass"() {
+        given:
+        final shape = loadShapeProxy()
+        Hibernate.initialize(shape)
+
+        when:
+        setRadius(shape, 5)
+
+        then:
+        radiusOf(shape) == 5
+        radiusFieldOf(shape) == 5
+        radiusDescriptionOf(shape) == 'a radius of 5'
+        hasRadius(shape)
+        respondsToRadiusDescription(shape)
     }
 
-    void "a #persistentClass.simpleName proxy keeps its metaclass after initialization"() {
+    void "a property a trait of the subclass declares is readable through an initialized proxy, at a call site that read an instance of the subclass first"() {
         given:
-        Long id = new Circle(name: 'round').save(failOnError: true).id
+        new Depot(code: 'loaded').tap { id = 'loaded' }.save(failOnError: true)
+        new Depot(code: 'proxied').tap { id = 'proxied' }.save(failOnError: true)
         manager.session.flush()
         manager.session.clear()
-        Shape shape = persistentClass.load(id)
+        final loaded = Depot.get('loaded')
+        final proxied = Site.load('proxied')
+        Hibernate.initialize(proxied)
+
+        expect: 'the call site of codeOf() reads the loaded instance first'
+        manager.session.mappingContext.proxyFactory.isProxy(proxied)
+        codeOf(loaded) == 'loaded'
+        codeOf(proxied) == 'proxied'
+        siteIdOf(loaded) == 'loaded'
+        siteIdOf(proxied) == 'proxied'
+    }
+
+    void "a method added to the metaclass of the subclass is callable through an initialized proxy of the superclass"() {
+        given:
+        Circle.metaClass.extra = { -> "extra of ${delegate.name}" }
+        Circle.metaClass.describe = { -> "described through the metaclass of ${delegate.name}" }
+        final shape = loadShapeProxy()
+        Hibernate.initialize(shape)
+
+        expect:
+        extraOf(shape) == 'extra of round'
+        descriptionOf(shape) == 'described through the metaclass of round'
+
+        cleanup:
+        GroovySystem.metaClassRegistry.removeMetaClass(Circle)
+    }
+
+    void "an initialized proxy still answers getClass(), equals(), hashCode(), is() and tap() as itself"() {
+        given:
+        final shape = loadShapeProxy()
+        Hibernate.initialize(shape)
+        final entity = Hibernate.unproxy(shape)
+
+        expect:
+        HibernateProxy.isAssignableFrom(classOf(shape))
+        isEqual(shape, shape)
+        !isEqual(shape, entity)
+        hashCodeOf(shape) == System.identityHashCode(shape)
+        isSame(shape, shape)
+        !isSame(shape, entity)
+        isSame(tapped(shape), shape)
+    }
+
+    void "a #persistentClass.simpleName proxy has the metaclass of its persistent class until it is initialized, and then that of its entity"() {
+        given:
+        final id = new Circle(name: 'round', radius: 3).save(failOnError: true).id
+        manager.session.flush()
+        manager.session.clear()
+        final shape = persistentClass.load(id)
 
         expect:
         !Hibernate.isInitialized(shape)
@@ -95,9 +155,9 @@ class InitializedSubclassProxySpec extends GrailsDataTckSpec<GrailsDataHibernate
         then:
         Hibernate.isInitialized(shape)
         Hibernate.unproxy(shape) instanceof Circle
-        shape.getMetaClass().theClass == persistentClass
-        metaClassTypeOf(shape) == persistentClass
-        metaClassPropertyTypeOf(shape) == persistentClass
+        shape.getMetaClass().theClass == Circle
+        metaClassTypeOf(shape) == Circle
+        metaClassPropertyTypeOf(shape) == Circle
         shape.name == 'round'
         kindOf(shape) == 'circle'
         descriptionOf(shape) == 'a circle named round'
@@ -109,9 +169,9 @@ class InitializedSubclassProxySpec extends GrailsDataTckSpec<GrailsDataHibernate
     void "a method added through the metaClass property of #description proxy is added to that proxy only"() {
         given: 'the persistent class has an expando metaclass, with a method of its own'
         Shape.metaClass.greet = { -> 'hello' }
-        List<Shape> shapes = loadShapes(initialized, 'first', 'second')
-        Shape first = shapes[0]
-        Shape second = shapes[1]
+        final shapes = loadShapes(initialized, 'first', 'second')
+        final first = shapes[0]
+        final second = shapes[1]
 
         when:
         addWave(first)
@@ -134,10 +194,10 @@ class InitializedSubclassProxySpec extends GrailsDataTckSpec<GrailsDataHibernate
 
     void "#description proxy keeps the metaclass it is given #assignment and the methods added through it"() {
         given:
-        List<Shape> shapes = loadShapes(initialized, 'first', 'second')
-        Shape first = shapes[0]
-        Shape second = shapes[1]
-        ExpandoMetaClass own = new ExpandoMetaClass(Shape, false, true)
+        final shapes = loadShapes(initialized, 'first', 'second')
+        final first = shapes[0]
+        final second = shapes[1]
+        final own = new ExpandoMetaClass(Shape, false, true)
         own.initialize()
 
         when:
@@ -163,12 +223,19 @@ class InitializedSubclassProxySpec extends GrailsDataTckSpec<GrailsDataHibernate
         assignment = throughProperty ? 'through its metaClass property' : 'with setMetaClass'
     }
 
+    private Shape loadShapeProxy() {
+        new Drawing(shape: new Circle(name: 'round', radius: 3).save(failOnError: true)).save(failOnError: true)
+        manager.session.flush()
+        manager.session.clear()
+        Drawing.first().@shape
+    }
+
     private List<Shape> loadShapes(boolean initialized, String... names) {
-        List<Long> ids = names.collect { String name -> new Circle(name: name).save(failOnError: true).id }
+        final ids = names.collect { String name -> new Circle(name: name, radius: 3).save(failOnError: true).id }
         manager.session.flush()
         manager.session.clear()
         ids.collect { Long id ->
-            Shape shape = Shape.load(id)
+            final shape = Shape.load(id)
             if (initialized) {
                 Hibernate.initialize(shape)
             }
@@ -196,6 +263,62 @@ class InitializedSubclassProxySpec extends GrailsDataTckSpec<GrailsDataHibernate
 
     private static String descriptionOf(Shape shape) {
         shape.describe()
+    }
+
+    private static void setRadius(Shape shape, Integer radius) {
+        shape.radius = radius
+    }
+
+    private static Integer radiusOf(Shape shape) {
+        shape.radius
+    }
+
+    private static Integer radiusFieldOf(Shape shape) {
+        shape.@radius
+    }
+
+    private static String radiusDescriptionOf(Shape shape) {
+        shape.describeRadius()
+    }
+
+    private static boolean hasRadius(Shape shape) {
+        shape.hasProperty('radius') != null
+    }
+
+    private static boolean respondsToRadiusDescription(Shape shape) {
+        shape.respondsTo('describeRadius')
+    }
+
+    private static String codeOf(Site site) {
+        site?.code
+    }
+
+    private static String siteIdOf(Site site) {
+        site?.id
+    }
+
+    private static String extraOf(Shape shape) {
+        shape.extra()
+    }
+
+    private static Class classOf(Shape shape) {
+        shape.getClass()
+    }
+
+    private static boolean isEqual(Shape shape, Object other) {
+        shape.equals(other)
+    }
+
+    private static int hashCodeOf(Shape shape) {
+        shape.hashCode()
+    }
+
+    private static boolean isSame(Shape shape, Object other) {
+        shape.is(other)
+    }
+
+    private static Shape tapped(Shape shape) {
+        shape.tap { name = 'tapped' }
     }
 
     private static void addWave(Shape shape) {
@@ -240,6 +363,8 @@ abstract class Shape {
 @Entity
 class Circle extends Shape {
 
+    Integer radius
+
     @Override
     String getKind() {
         'circle'
@@ -249,9 +374,35 @@ class Circle extends Shape {
     String describe() {
         "a circle named $name"
     }
+
+    String describeRadius() {
+        "a radius of $radius"
+    }
 }
 
 @Entity
 class Drawing {
     Shape shape
+}
+
+trait Coded {
+
+    abstract String getId()
+
+    abstract String getCode()
+}
+
+@Entity
+abstract class Site {
+
+    String id
+    String code
+
+    static mapping = {
+        id generator: 'assigned'
+    }
+}
+
+@Entity
+class Depot extends Site implements Coded {
 }

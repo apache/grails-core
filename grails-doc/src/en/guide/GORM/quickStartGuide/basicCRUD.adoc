@@ -101,13 +101,14 @@ def p = Person.load(1)
 This incurs no database access until a method other than getId() is called. Hibernate then initializes the proxied instance, or
 throws an exception if no record is found for the specified id.
 
-With Hibernate 5 and Hibernate 7, reading a proxy's `metaClass` property or calling `getMetaClass()` returns the metaclass of the
-persistent class the proxy represents, without initializing it. This remains true after initialization: a proxy loaded for a
-superclass keeps that superclass's metaclass even when the underlying entity is a subclass. Methods declared on the superclass
-still dispatch to the subclass's implementation.
+With Hibernate 5 and Hibernate 7, reading a proxy's `metaClass` property or calling `getMetaClass()` does not initialize it:
+an uninitialized proxy answers the metaclass of the class it was loaded for. Once initialized, it answers the metaclass of the
+entity behind it. A proxy loaded for a superclass, as for a to-one association typed as the root of a hierarchy, may stand for
+an instance of a subclass. Dynamic Groovy code can then call, through the initialized proxy, what the subclass declares or
+overrides, and a method added to the subclass's metaclass, as it can on the instance itself.
 
 As with any Groovy object, a metaclass given to a proxy with `setMetaClass()` or through its `metaClass` property, and a
-method added through its `metaClass` property, apply to that proxy only, and do not initialize it:
+method added through its `metaClass` property, apply to that instance only, and do not initialize the proxy:
 
 [source,groovy]
 ----

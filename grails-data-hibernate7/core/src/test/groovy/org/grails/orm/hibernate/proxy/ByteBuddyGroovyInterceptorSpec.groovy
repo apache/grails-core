@@ -21,6 +21,7 @@ package org.grails.orm.hibernate.proxy
 import grails.gorm.tests.HibernateGormDatastoreSpec
 import grails.gorm.annotation.Entity
 import groovy.transform.CompileStatic
+import org.codehaus.groovy.runtime.InvokerHelper
 import org.hibernate.Hibernate
 import org.hibernate.proxy.HibernateProxy
 
@@ -165,15 +166,19 @@ class ByteBuddyGroovyInterceptorSpec extends HibernateGormDatastoreSpec {
         proxy.name == 'New Name'
     }
 
-    void "setMetaClass on uninitialized proxy initializes the proxy"() {
+    void "setMetaClass on uninitialized proxy keeps the metaclass on the proxy without initializing it"() {
         given:
         def proxy = manager.hibernateSession.getReference(Location, savedId) as Location
+        def own = new ExpandoMetaClass(Location, false, true)
+        own.initialize()
 
         when:
-        proxy.setMetaClass(proxy.getMetaClass())
+        proxy.setMetaClass(own)
 
         then:
-        Hibernate.isInitialized(proxy)
+        !Hibernate.isInitialized(proxy)
+        InvokerHelper.getMetaClass(proxy).is(own)
+        !Hibernate.isInitialized(proxy)
     }
 
     void "Groovy method throwing exception is handled"() {

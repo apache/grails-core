@@ -25,8 +25,8 @@ import org.apache.grails.data.testing.tck.base.GrailsDataTckSpec
 
 /**
  * With {@code hibernate.jpa.compliance.proxy} enabled, Hibernate initializes a proxy when its identifier
- * is read. A GORM proxy answers its identifier and its metaclass without loading the entity, whatever the
- * setting.
+ * is read, as JPA requires. A GORM proxy does so too, but answers its metaclass, the proxy handler and
+ * Hibernate's own calls without loading the entity.
  */
 class JpaCompliantProxySpec extends GrailsDataTckSpec<GrailsDataHibernate7TckManager> {
 
@@ -42,14 +42,14 @@ class JpaCompliantProxySpec extends GrailsDataTckSpec<GrailsDataHibernate7TckMan
         manager.sessionFactory.sessionFactoryOptions.jpaCompliance.jpaProxyComplianceEnabled
     }
 
-    void "reading the identifier of an uninitialized proxy through #request does not initialize it"() {
+    void "reading the identifier of an uninitialized proxy through #request initializes it"() {
         given:
-        Shape shape = loadShapeProxy()
+        final shape = loadShapeProxy()
 
         expect:
         !Hibernate.isInitialized(shape)
         identifier(shape) == savedId
-        !Hibernate.isInitialized(shape)
+        Hibernate.isInitialized(shape)
 
         where:
         request             | identifier
@@ -57,12 +57,21 @@ class JpaCompliantProxySpec extends GrailsDataTckSpec<GrailsDataHibernate7TckMan
         'the id property'   | { Shape proxy -> idPropertyOf(proxy) }
         "getProperty('id')" | { Shape proxy -> proxy.getProperty('id') }
         'ident()'           | { Shape proxy -> proxy.ident() }
-        'the proxy handler' | { Shape proxy -> manager.session.mappingContext.proxyHandler.getIdentifier(proxy) }
+    }
+
+    void "the proxy handler reads the identifier of an uninitialized proxy without initializing it"() {
+        given:
+        final shape = loadShapeProxy()
+
+        expect:
+        !Hibernate.isInitialized(shape)
+        manager.session.mappingContext.proxyHandler.getIdentifier(shape) == savedId
+        !Hibernate.isInitialized(shape)
     }
 
     void "asking an uninitialized proxy for its metaclass through #request does not initialize it"() {
         given:
-        Shape shape = loadShapeProxy()
+        final shape = loadShapeProxy()
 
         expect:
         !Hibernate.isInitialized(shape)
@@ -78,7 +87,7 @@ class JpaCompliantProxySpec extends GrailsDataTckSpec<GrailsDataHibernate7TckMan
 
     void "a property other than the identifier still initializes the proxy"() {
         given:
-        Shape shape = loadShapeProxy()
+        final shape = loadShapeProxy()
 
         expect:
         !Hibernate.isInitialized(shape)
