@@ -210,7 +210,14 @@ public class CriteriaMethodInvoker {
                     return name;
                 case PROJECTIONS:
                     if (args.length == 1 && (args[0] instanceof Closure)) {
-                        invokeClosureNode(callable);
+                        if (isInJunction()) {
+                            // inside and, or and not, projections are those of the criteria, as they were when the
+                            // criteria evaluated the closure of the junction themselves, so the query still returns
+                            // the queried class
+                            hibernateQuery.getDetachedCriteria().projections(callable);
+                        } else {
+                            invokeClosureNode(callable);
+                        }
                         return name;
                     }
                     break;
@@ -254,6 +261,11 @@ public class CriteriaMethodInvoker {
                         if (junctionDepth > 0 && hibernateQuery.getDetachedCriteria() instanceof DetachedAssociationCriteria<?>) {
                             blockJoinsInJunctions.add(new BlockJoin(hibernateQuery.getDetachedCriteria(), name, joinType,
                                     blockPath.isEmpty() ? name : blockPath + '.' + name));
+                        } else if (junctionDepth > 0) {
+                            // a block inside a junction is joined for the criteria of the junction and fetches nothing,
+                            // as on 8.0.0: a fetch would fill a bag once for each element that the block matches, and
+                            // two blocks of bags would fetch two bags
+                            hibernateQuery.getDetachedCriteria().join(name, joinType);
                         } else {
                             hibernateQuery.join(name, joinType);
                         }
