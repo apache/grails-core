@@ -18,6 +18,8 @@
  */
 package grails.plugin.springsecurity
 
+import java.util.regex.Pattern
+
 import groovy.transform.CompileStatic
 import groovy.transform.PackageScope
 
@@ -25,19 +27,23 @@ import groovy.transform.PackageScope
  * Rewrites a role hierarchy as Spring Security reads it. Spring Security splits a line only where the {@code >}
  * operator has whitespace on each side, and ignores a line such as {@code ROLE_ADMIN>ROLE_USER} without a word, so the
  * user did not get the role the hierarchy implies. Earlier versions of the plugin accepted that form, and this one still
- * does: each line is written with one space on each side of the operator, blank lines are dropped, and lines end in
- * a newline. It is used by the plugin only, so it is not part of its API.
+ * does: a line in which no {@code >} has whitespace on each side is written with one space on each side of every
+ * {@code >}. A line that has such an operator is one Spring Security already reads, so any other {@code >} in it is part
+ * of a role name, and the line is kept as written. Lines are trimmed, blank lines are dropped, and lines end in a
+ * newline. It is used by the plugin only, so it is not part of its API.
  */
 @CompileStatic
 @PackageScope
 final class RoleHierarchyNormalizer {
+
+    private static final Pattern SPACED_OPERATOR = ~/\s>\s/
 
     private RoleHierarchyNormalizer() {
     }
 
     /**
      * @param hierarchy the hierarchy as configured, one assignment for each line, or {@code null}
-     * @return the hierarchy with one space on each side of every operator, or the argument when it is {@code null} or blank
+     * @return the hierarchy as Spring Security reads it, or the argument when it is {@code null} or blank
      */
     static String normalize(String hierarchy) {
         if (!hierarchy?.trim()) {
@@ -47,7 +53,7 @@ final class RoleHierarchyNormalizer {
         for (String line in hierarchy.readLines()) {
             String trimmed = line.trim()
             if (trimmed) {
-                lines << (trimmed.contains('>') ? rewrite(trimmed) : trimmed)
+                lines << (SPACED_OPERATOR.matcher(trimmed).find() ? trimmed : rewrite(trimmed))
             }
         }
         lines.join('\n')

@@ -68,6 +68,7 @@ class SpringSecurityServiceRoleHierarchySpec extends AbstractUnitSpec {
         stored                                          || expected
         ['ROLE_ADMIN>ROLE_USER']                        || ['ROLE_ADMIN', 'ROLE_USER']
         ['ROLE_ADMIN > ROLE_USER']                      || ['ROLE_ADMIN', 'ROLE_USER']
+        ['ROLE_ADMIN > ROLE_REPORTS>READ']              || ['ROLE_ADMIN', 'ROLE_REPORTS>READ']
         ['ROLE_ADMIN>ROLE_USER>ROLE_GUEST']             || ['ROLE_ADMIN', 'ROLE_USER', 'ROLE_GUEST']
         ['ROLE_ADMIN>ROLE_USER', 'ROLE_USER>ROLE_GUEST'] || ['ROLE_ADMIN', 'ROLE_USER', 'ROLE_GUEST']
         ['ROLE_ADMIN>>>ROLE_USER']                      || ['ROLE_ADMIN']

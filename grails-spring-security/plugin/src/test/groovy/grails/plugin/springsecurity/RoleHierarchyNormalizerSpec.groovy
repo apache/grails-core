@@ -84,17 +84,35 @@ class RoleHierarchyNormalizerSpec extends Specification {
         'ROLE_A>ROLE_B\nROLE_B>>ROLE_C'         || 'ROLE_A > ROLE_B\nROLE_B>>ROLE_C'
     }
 
-    void 'a hierarchy is rewritten with one space on each side of the operator, one line for each assignment'() {
+    void 'a hierarchy is written one assignment on each line, with a space on each side of an operator that had none'() {
         expect:
         RoleHierarchyNormalizer.normalize(configured) == normalized
 
         where:
         configured                                  || normalized
         'ROLE_ADMIN>ROLE_USER'                      || 'ROLE_ADMIN > ROLE_USER'
-        ' ROLE_ADMIN  >   ROLE_USER '               || 'ROLE_ADMIN > ROLE_USER'
+        ' ROLE_ADMIN  >   ROLE_USER '               || 'ROLE_ADMIN  >   ROLE_USER'
+        ' ROLE_A > ROLE_B>C \nROLE_D>ROLE_E'        || 'ROLE_A > ROLE_B>C\nROLE_D > ROLE_E'
         'ROLE_A>ROLE_B\n\n  \nROLE_B>ROLE_C'        || 'ROLE_A > ROLE_B\nROLE_B > ROLE_C'
         'ROLE_A>ROLE_B\r\nROLE_B>ROLE_C'            || 'ROLE_A > ROLE_B\nROLE_B > ROLE_C'
         'ROLE_A > ROLE_B'                           || 'ROLE_A > ROLE_B'
+    }
+
+    void 'a greater-than sign inside a role name is kept on a line that has a spaced operator'() {
+        given:
+        RoleHierarchyImpl hierarchy = RoleHierarchyImpl.fromHierarchy(RoleHierarchyNormalizer.normalize(configured))
+
+        expect:
+        hierarchy.getReachableGrantedAuthorities([new SimpleGrantedAuthority('ROLE_ADMIN')])*.authority.sort() == reachable
+
+        where:
+        configured                                                       || reachable
+        'ROLE_ADMIN > ROLE_REPORTS>READ'                                 || ['ROLE_ADMIN', 'ROLE_REPORTS>READ']
+        'ROLE_ADMIN\t>\tROLE_REPORTS>READ'                               || ['ROLE_ADMIN', 'ROLE_REPORTS>READ']
+        'ROLE_ADMIN > ROLE_REPORTS>READ\nROLE_REPORTS>READ > ROLE_USER'  || ['ROLE_ADMIN', 'ROLE_REPORTS>READ', 'ROLE_USER']
+        'ROLE_ADMIN>ROLE_STAFF\nROLE_STAFF > ROLE_REPORTS>READ'          || ['ROLE_ADMIN', 'ROLE_REPORTS>READ', 'ROLE_STAFF']
+        'ROLE_ADMIN>ROLE_STAFF > ROLE_USER'                              || ['ROLE_ADMIN']
+        'ROLE_ADMIN > ROLE_STAFF>ROLE_USER'                              || ['ROLE_ADMIN', 'ROLE_STAFF>ROLE_USER']
     }
 
     void 'a missing or blank hierarchy stays as it is'() {
