@@ -29,18 +29,20 @@ Use `hibernate-developer` as well for Hibernate 7 binding and SQM work, and `tes
 
 ## Scope: What a Pull Request Holds
 
-A pull request fixes the example in its issue, and nothing else. Before you fix any further case, from a reviewer, from a review agent or from your own reading, run it on the target branch without your change:
+A pull request that fixes a bug is judged on the behavior it claims to fix, on any regression it causes against its base branch, and on defects in the code it adds, also when that code is behind a setting the pull request adds. It is not judged on a case that behaves the same on the base branch. Before you call a finding a regression, from a reviewer, from a review agent or from your own reading, run it on the target branch without your change and put the result in the reply:
 
 | What the run shows | What happens |
 |---|---|
-| It fails there too | A new issue and a reply |
-| It fails only with a setting the pull request adds, turned on | A new issue and a reply |
-| The change breaks it with default settings | Fix it in the pull request |
+| It behaves the same without the change | Optional: a new issue and a reply. It never holds the pull request. |
+| The change breaks it, with any setting | Fix it in the pull request |
+| It is a defect in the code the pull request adds, also behind a setting | Fix it in the pull request |
 | The example in the issue still fails | Fix it in the pull request |
 
 - The reply says what the run showed and names the new issue. The description lists that issue under "Not in this pull request".
+- A fix for an in-scope finding narrows or removes what the pull request added, rather than adding a new mechanism on top of it. When it would need new machinery, the author says so and waits for the reviewers.
 - While part of its own issue is left unfixed, the pull request says "Part of" that issue, not "Fixes".
-- When a reviewer still requests the change, the author decides before any code is added.
+- A reviewer, or an agent that helps review, writes a pre-existing finding as an optional suggestion, never as a required change. An agent takes on a pre-existing finding only when the human asks for it.
+- A security fix still covers the whole vulnerability it fixes. A feature or other new functionality is not covered by this rule.
 - This section governs the rest of the skill. The lists below are for fixing the issue and for finding what the change breaks, not for widening the fix.
 
 ## Layering
