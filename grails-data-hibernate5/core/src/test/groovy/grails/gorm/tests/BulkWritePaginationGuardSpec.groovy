@@ -136,8 +136,11 @@ class BulkWritePaginationGuardSpec extends GrailsDataTckSpec<GrailsDataHibernate
     }
 
     void "an offset of 0 skips no rows, so deleteAll deletes the matching rows as without it"() {
-        expect:
-        TestEntity.where { age > 0 }.offset(0).deleteAll() == 3
+        when:
+        int deleted = TestEntity.where { age > 0 }.offset(0).deleteAll()
+
+        then:
+        deleted == 3
         rows() == 0
     }
 
