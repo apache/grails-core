@@ -1809,6 +1809,29 @@ class AssociationJoinTypeSpec extends GrailsDataTckSpec<GrailsDataHibernate7TckM
         'an alias of the club with an inner join'         | 'club'      | { Team.createCriteria().list { createAlias('club', 'c', 0); join('club', JoinType.INNER) } }        || TEAMS_WITH_A_CLUB
     }
 
+    void 'a criteria query that fetches the path of an alias with a right join keeps its null rows, in the list, count and the total of a page, when #description'() {
+        given: 'a club without a team'
+        new Club(name: 'Teamless Club').save(failOnError: true, flush: true)
+        manager.session.clear()
+
+        when: 'the query fetches the club that the alias joins with a right join, and has a criterion on the alias'
+        final List<Team> rows = Team.createCriteria().list((Closure) criteria.clone())
+
+        then: 'the list has a null row for that club, every count counts it, and the club of each team is loaded with the query'
+        rows.count { it == null } == 1
+        rows.findAll().every { Hibernate.isInitialized(it.club) }
+        Team.createCriteria().count((Closure) criteria.clone()) == rows.size()
+        Team.createCriteria().list(max: 10, (Closure) criteria.clone()).totalCount == rows.size()
+
+        where:
+        description                                   | criteria
+        'join comes first'                            | { join('club'); createAlias('club', 'c', 2); like('c.name', '%') }
+        'the right join is requested first'           | { join('club', JoinType.RIGHT); createAlias('club', 'c', 2); like('c.name', '%') }
+        'join replaced a right join that comes first' | { join('club', JoinType.RIGHT); join('club'); createAlias('club', 'c', 2); like('c.name', '%') }
+        'the query fetches a collection too'          | { join('club', JoinType.RIGHT); join('club'); createAlias('club', 'c', 2); like('c.name', '%'); join('players', JoinType.LEFT) }
+        'the alias comes first'                       | { createAlias('club', 'c', 2); join('club'); like('c.name', '%') }
+    }
+
     void 'an order of a criteria query uses the join that criteria on the association make with the join type that a fetch mode replaced: #description'() {
         when:
         final List<Team> results = query.call()

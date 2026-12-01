@@ -18,6 +18,7 @@ package org.grails.orm.hibernate.query;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Collections;
+import java.util.EnumSet;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
@@ -248,14 +249,20 @@ public class JpaCriteriaQueryCreator<T> {
                 replaced.entrySet().stream()).anyMatch(entry ->
                 entry.getValue() == JoinType.RIGHT && firstCollection(entry.getKey().split("\\.", -1)) == -1);
 
-        Set<String> aliasedPaths = new HashSet<>();
-        collectAliasedPaths(detachedCriteria, "", aliasedPaths);
+        Map<String, Set<JoinType>> aliasJoinTypes = new HashMap<>();
+        collectAliasedPaths(detachedCriteria, "", aliasJoinTypes);
         // the paths that join or the fetch argument fetch, which an alias of the path does not replace, as on 8.0.x
         Set<String> joinedPaths = hibernateQuery != null ? hibernateQuery.getFetchJoinPaths() : Collections.emptySet();
+        // An alias joins its path with its own join type, so when that is the requested join type, the fetch of the
+        // path joins it with a left join, which keeps the rows of the alias's join. A second right join would leave
+        // out the unmatched rows of the first one, and a criterion on the alias the unmatched rows of the second
+        Map<String, JoinType> fetchTypes = new HashMap<>(requested);
+        aliasJoinTypes.forEach((path, types) ->
+                fetchTypes.computeIfPresent(path, (fetched, type) -> types.contains(type) ? JoinType.LEFT : type));
         Map<String, Fetch<?, ?>> fetches = new HashMap<>();
         Map<String, From<?, ?>> projectionJoins = new HashMap<>();
         requested.forEach((path, joinType) -> {
-            if (aliasedPaths.contains(path) && !joinedPaths.contains(path)) {
+            if (aliasJoinTypes.containsKey(path) && !joinedPaths.contains(path)) {
                 // the join of an alias that the query declares, which the criteria that use the alias make; the join
                 // type of an alias is requested for its path, and fetches nothing by itself
                 return;
@@ -277,7 +284,7 @@ public class JpaCriteriaQueryCreator<T> {
             if (deferred && (entitySelect || countsList)) {
                 // the list loads the collection after the query, so a sort through it joins it as the fetch would
                 // have, and keeps the instances without elements and the rows of a right join, in the list and its count
-                planFetchJoins(tokens, collection, requested);
+                planFetchJoins(tokens, collection, fetchTypes);
             }
             if (entitySelect) {
                 if (deferred) {
@@ -286,12 +293,12 @@ public class JpaCriteriaQueryCreator<T> {
                 }
                 // a path through a collection is fetched with left joins, so that the collection holds all of its
                 // elements; the subquery decides which instances the query returns
-                fetchPath(root, tokens, collection, requested, fetches);
+                fetchPath(root, tokens, collection, fetchTypes, fetches);
             }
             else if (collection < 0 || countsList && !deferred) {
                 // A count joins what the list fetches. The list fetches a collection, so Hibernate lists each of its
                 // instances once, and the count counts instances
-                joinProjectionPath(root, tokens, collection, requested, projectionJoins);
+                joinProjectionPath(root, tokens, collection, fetchTypes, projectionJoins);
                 listsInstancesOnce |= countsList && collection >= 0;
             }
         });
@@ -325,14 +332,15 @@ public class JpaCriteriaQueryCreator<T> {
 
     /**
      * Collects the paths of the aliases that the query declares with {@code createAlias}, also inside association
-     * blocks, whose paths start at the block, as {@link #collectRequestedFetches} names them.
+     * blocks, whose paths start at the block, as {@link #collectRequestedFetches} names them, with the join types of
+     * those aliases.
      */
-    private static void collectAliasedPaths(DetachedCriteria<?> owner, String prefix, Set<String> paths) {
+    private static void collectAliasedPaths(DetachedCriteria<?> owner, String prefix, Map<String, Set<JoinType>> paths) {
         CriteriaVisitor.walk(owner.getCriteria(), new CriteriaVisitor() {
             @Override
             public void alias(HibernateAlias alias) {
                 if (alias.explicit()) {
-                    paths.add(prefix + alias.path());
+                    paths.computeIfAbsent(prefix + alias.path(), path -> EnumSet.noneOf(JoinType.class)).add(alias.joinType());
                 }
             }
 
