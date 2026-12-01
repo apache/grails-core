@@ -60,5 +60,5 @@ class MyHibernateMappingContextConfiguration extends HibernateMappingContextConf
 }
 ----
 
-Proxies built by another factory do not get GORM's handling of these Groovy calls.
+Proxies built by another factory do not get GORM's handling of these Groovy calls. The factory you register is also used in place of one that a library on the classpath contributes to Hibernate.
 

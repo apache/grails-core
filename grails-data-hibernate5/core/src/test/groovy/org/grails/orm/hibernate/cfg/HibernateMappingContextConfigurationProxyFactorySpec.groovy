@@ -18,6 +18,7 @@
  */
 package org.grails.orm.hibernate.cfg
 
+import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.atomic.AtomicInteger
 
 import groovy.transform.CompileStatic
@@ -35,8 +36,12 @@ import org.hibernate.engine.spi.SessionFactoryImplementor
 import org.hibernate.integrator.spi.ServiceContributingIntegrator
 import org.hibernate.proxy.HibernateProxy
 import org.hibernate.proxy.ProxyFactory
+import org.hibernate.service.spi.Configurable
+import org.hibernate.service.spi.ServiceRegistryAwareService
 import org.hibernate.service.spi.ServiceRegistryImplementor
 import org.hibernate.service.spi.SessionFactoryServiceRegistry
+import org.hibernate.service.spi.Startable
+import org.hibernate.service.spi.Stoppable
 import spock.lang.Specification
 
 import grails.gorm.annotation.Entity
@@ -48,8 +53,8 @@ import org.grails.orm.hibernate.proxy.ByteBuddyGroovyInterceptor
  * A configuration class set with {@code hibernate.configClass} can register a Hibernate {@link ProxyFactoryFactory} of
  * its own in {@code createStandardServiceRegistryBuilder}, as it could before Grails 8. GORM then builds the entity
  * proxies with that factory rather than with its Groovy-aware one, whether the override builds on the builder of the
- * superclass method or returns a builder of its own. GORM's factory still replaces one that is contributed when the
- * registry is built, as a library on the classpath does.
+ * superclass method or returns a builder of its own. A factory that is contributed when the registry is built, as a
+ * library on the classpath does, replaces neither the application's nor GORM's.
  */
 class HibernateMappingContextConfigurationProxyFactorySpec extends Specification {
 
@@ -58,6 +63,8 @@ class HibernateMappingContextConfigurationProxyFactorySpec extends Specification
     void cleanup() {
         datastore?.close()
         ApplicationProxyFactoryFactory.BUILT.set(0)
+        LibraryProxyFactoryFactory.BUILT.set(0)
+        LifecycleProxyFactoryFactory.EVENTS.clear()
     }
 
     void "a proxy factory that a configuration class registers with #registration builds the proxies"() {
@@ -98,8 +105,44 @@ class HibernateMappingContextConfigurationProxyFactorySpec extends Specification
         Class<?> lazyInitializerType = loadProxyLazyInitializerType()
 
         then:
-        ApplicationProxyFactoryFactory.BUILT.get() == 0
+        LibraryProxyFactoryFactory.BUILT.get() == 0
         ByteBuddyGroovyInterceptor.isAssignableFrom(lazyInitializerType)
+    }
+
+    void "a proxy factory that a configuration class registers with #registration is kept over one contributed when the service registry is built"() {
+        given:
+        datastore = createDatastore(configClass)
+
+        when:
+        Class<?> lazyInitializerType = loadProxyLazyInitializerType()
+
+        then:
+        ApplicationProxyFactoryFactory.BUILT.get() > 0
+        LibraryProxyFactoryFactory.BUILT.get() == 0
+        !ByteBuddyGroovyInterceptor.isAssignableFrom(lazyInitializerType)
+
+        where:
+        registration   | configClass
+        'addInitiator' | InitiatorAndContributedProxyFactoryConfiguration
+        'addService'   | ServiceAndContributedProxyFactoryConfiguration
+    }
+
+    void "a proxy factory that an initiator creates is injected, configured, started and stopped as a Hibernate service is"() {
+        given:
+        datastore = createDatastore(LifecycleProxyFactoryConfiguration)
+
+        when:
+        loadProxyLazyInitializerType()
+
+        then:
+        LifecycleProxyFactoryFactory.EVENTS == ['injectServices', 'configure create', 'start', 'buildProxyFactory']
+
+        when:
+        datastore.close()
+        datastore = null
+
+        then:
+        LifecycleProxyFactoryFactory.EVENTS.last() == 'stop'
     }
 
     private static HibernateDatastore createDatastore(Class<?> configClass) {
@@ -218,7 +261,7 @@ class ProxyFactoryContributingIntegrator implements ServiceContributingIntegrato
 
     @Override
     void prepareServices(StandardServiceRegistryBuilder serviceRegistryBuilder) {
-        serviceRegistryBuilder.addInitiator(new ApplicationProxyFactoryFactoryInitiator())
+        serviceRegistryBuilder.addInitiator(new LibraryProxyFactoryFactoryInitiator())
     }
 
     @Override
@@ -227,5 +270,103 @@ class ProxyFactoryContributingIntegrator implements ServiceContributingIntegrato
 
     @Override
     void disintegrate(SessionFactoryImplementor sessionFactory, SessionFactoryServiceRegistry serviceRegistry) {
+    }
+}
+
+/**
+ * The proxy factory of a library: Hibernate's own, which counts the proxy factories it builds apart from the application's.
+ */
+class LibraryProxyFactoryFactory extends ApplicationProxyFactoryFactory {
+
+    static final AtomicInteger BUILT = new AtomicInteger()
+
+    @Override
+    ProxyFactory buildProxyFactory(SessionFactoryImplementor sessionFactory) {
+        BUILT.incrementAndGet()
+        Environment.bytecodeProvider.proxyFactoryFactory.buildProxyFactory(sessionFactory)
+    }
+}
+
+class LibraryProxyFactoryFactoryInitiator implements StandardServiceInitiator<ProxyFactoryFactory> {
+
+    @Override
+    Class<ProxyFactoryFactory> getServiceInitiated() {
+        ProxyFactoryFactory
+    }
+
+    @Override
+    ProxyFactoryFactory initiateService(Map configurationValues, ServiceRegistryImplementor registry) {
+        new LibraryProxyFactoryFactory()
+    }
+}
+
+class InitiatorAndContributedProxyFactoryConfiguration extends ContributedProxyFactoryConfiguration {
+
+    @Override
+    protected StandardServiceRegistryBuilder createStandardServiceRegistryBuilder(BootstrapServiceRegistry bootstrapServiceRegistry) {
+        super.createStandardServiceRegistryBuilder(bootstrapServiceRegistry).addInitiator(new ApplicationProxyFactoryFactoryInitiator())
+    }
+}
+
+class ServiceAndContributedProxyFactoryConfiguration extends ContributedProxyFactoryConfiguration {
+
+    @Override
+    protected StandardServiceRegistryBuilder createStandardServiceRegistryBuilder(BootstrapServiceRegistry bootstrapServiceRegistry) {
+        super.createStandardServiceRegistryBuilder(bootstrapServiceRegistry).addService(ProxyFactoryFactory, new ApplicationProxyFactoryFactory())
+    }
+}
+
+/**
+ * A proxy factory that records the calls Hibernate makes to a service it initiates.
+ */
+class LifecycleProxyFactoryFactory extends ApplicationProxyFactoryFactory implements ServiceRegistryAwareService, Configurable, Startable, Stoppable {
+
+    static final List<String> EVENTS = new CopyOnWriteArrayList<String>()
+
+    @Override
+    void injectServices(ServiceRegistryImplementor serviceRegistry) {
+        EVENTS << 'injectServices'
+    }
+
+    @Override
+    void configure(Map configurationValues) {
+        EVENTS << "configure ${configurationValues['hibernate.hbm2ddl.auto']}".toString()
+    }
+
+    @Override
+    void start() {
+        EVENTS << 'start'
+    }
+
+    @Override
+    ProxyFactory buildProxyFactory(SessionFactoryImplementor sessionFactory) {
+        EVENTS << 'buildProxyFactory'
+        super.buildProxyFactory(sessionFactory)
+    }
+
+    @Override
+    void stop() {
+        EVENTS << 'stop'
+    }
+}
+
+class LifecycleProxyFactoryConfiguration extends HibernateMappingContextConfiguration {
+
+    @Override
+    protected StandardServiceRegistryBuilder createStandardServiceRegistryBuilder(BootstrapServiceRegistry bootstrapServiceRegistry) {
+        super.createStandardServiceRegistryBuilder(bootstrapServiceRegistry).addInitiator(new LifecycleProxyFactoryInitiator())
+    }
+}
+
+class LifecycleProxyFactoryInitiator implements StandardServiceInitiator<ProxyFactoryFactory> {
+
+    @Override
+    Class<ProxyFactoryFactory> getServiceInitiated() {
+        ProxyFactoryFactory
+    }
+
+    @Override
+    ProxyFactoryFactory initiateService(Map configurationValues, ServiceRegistryImplementor registry) {
+        new LifecycleProxyFactoryFactory()
     }
 }
