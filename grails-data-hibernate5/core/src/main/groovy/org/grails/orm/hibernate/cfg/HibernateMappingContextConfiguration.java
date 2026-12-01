@@ -324,8 +324,9 @@ public class HibernateMappingContextConfiguration extends Configuration implemen
         // behavior via GrailsBytecodeProvider. PojoEntityTuplizer resolves the ProxyFactoryFactory
         // from the service registry, so a provided service wins over the default initiator, and
         // over one that a library on the classpath contributes when the registry is built. A
-        // ProxyFactoryFactory that a subclass registered in createStandardServiceRegistryBuilder
-        // is kept, as it was before Grails 8.
+        // ProxyFactoryFactory that a subclass registered in createStandardServiceRegistryBuilder,
+        // on the builder of the base method, is kept, as it was before Grails 8. The registrations
+        // of a builder the subclass created itself cannot be read, so its factory is replaced too.
         if (!(standardServiceRegistryBuilder instanceof ProxyFactoryTrackingServiceRegistryBuilder builder) ||
                 !builder.proxyFactoryFactoryRegistered) {
             standardServiceRegistryBuilder.addService(ProxyFactoryFactory.class,
@@ -369,7 +370,9 @@ public class HibernateMappingContextConfiguration extends Configuration implemen
      * Creates the standard service registry builder. Subclasses can override to customize the creation of the StandardServiceRegistry.
      * A {@link ProxyFactoryFactory} that a subclass registers on the builder this method returns, with
      * {@link StandardServiceRegistryBuilder#addInitiator} or {@link StandardServiceRegistryBuilder#addService}, builds the
-     * entity proxies in place of GORM's Groovy-aware one.
+     * entity proxies in place of GORM's Groovy-aware one. An override has to register it on the builder that
+     * {@code super.createStandardServiceRegistryBuilder(bootstrapServiceRegistry)} returns: Hibernate does not expose the
+     * registrations of a builder, so a factory registered on a builder the override creates itself is replaced by GORM's.
      *
      * @param bootstrapServiceRegistry The {@link BootstrapServiceRegistry}
      * @return The {@link StandardServiceRegistryBuilder}
