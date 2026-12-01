@@ -561,6 +561,8 @@ Or a more specific one:
 typeMismatch.Book.publisherURL=The publisher URL you specified is not a valid URL
 ----
 
+A number whose `BigDecimal` scale is beyond 1,000 either way, such as `1e-1001` (scale 1,001) or `1e1001` (scale -1,001) in a JSON request body, is not bound to a property of any type either, and neither is a list, an array or a map that holds one at any depth, such as the list `[{"id": 1e-1001}]`. The property gets a type mismatch error, as for `a-bad-url` above. Nor is a domain class instance looked up by such a number: a domain class action argument whose request body has one as its `id` is `null`, as when the lookup fails.
+
 
 ==== The BindUsing Annotation
 
