@@ -425,9 +425,8 @@ review finds collects new findings against the code added for those cases, and d
 * Only an in-scope finding or a regression is a condition of approval.
 * Expanding the scope is optional. A reviewer can suggest that the pull request also takes on a pre-existing finding,
   but the suggestion never blocks an approval and is never a reason to request changes. The author decides; by default
-  the finding gets an issue, or a pull request of its own on the oldest release branch that has the bug (see
-  [Choosing the Branch](#choosing-the-branch)). Once it has been answered with the result on the base branch, it is
-  not raised again as a blocker; a variant of it goes to its issue.
+  the finding gets an issue or a separate pull request. Once it has been answered with the result on the base branch,
+  it is not raised again as a blocker; a variant of it goes to its issue.
 * A fix for an in-scope finding narrows or removes what the pull request added, rather than adding a new mechanism on
   top of it. When it would need new machinery, the author says so in the pull request and waits for the reviewers.
 * A security fix covers the whole vulnerability it fixes, including other paths to the same flaw.
