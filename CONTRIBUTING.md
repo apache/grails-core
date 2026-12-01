@@ -411,7 +411,8 @@ This section applies to a pull request that fixes, or sets out to fix, a bug or 
 request that adds a feature or other new functionality.
 
 A fix for an issue that needs fixing soon, such as a regression in a release, should not wait on bugs that were
-already there. A bug fix is approved on the behaviour it claims to fix. A fix that takes on every related case a
+already there. Contributors to an Apache project are volunteers who choose what they work on: a review can suggest
+more work, but it cannot require it. A bug fix is approved on the behaviour it claims to fix. A fix that takes on every related case a
 review finds collects new findings against the code added for those cases, and does not merge.
 
 * **In scope** are the behaviour the pull request claims to fix, in its description and its linked issue; any
@@ -424,7 +425,8 @@ review finds collects new findings against the code added for those cases, and d
   request, and put the result in the reply.
 * Only an in-scope finding or a regression is a condition of approval.
 * Expanding the scope is optional. A reviewer can suggest that the pull request also takes on a pre-existing finding,
-  but the suggestion never blocks an approval and is never a reason to request changes. The author decides; by default
+  but the suggestion never blocks an approval and is never a reason to request changes. A review labels such a
+  suggestion as optional, also when a tool or an agent helped write it. The author decides; by default
   the finding gets an issue or a separate pull request. Once it has been answered with the result on the base branch,
   it is not raised again as a blocker; a variant of it goes to its issue.
 * A fix for an in-scope finding narrows or removes what the pull request added, rather than adding a new mechanism on
