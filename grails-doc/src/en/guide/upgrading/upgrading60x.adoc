@@ -1416,3 +1416,31 @@ enum, so the column is made as long as the longest name, and no value of the enu
 As of Grails 7.0.18, the Spring Security plugin reads a role hierarchy line in which no `>` has a space on each side, such as `ROLE_ADMIN>ROLE_USER`, the same as `ROLE_ADMIN > ROLE_USER`, both in `grails.plugin.springsecurity.roleHierarchy` and in the entries of the class named by `grails.plugin.springsecurity.roleHierarchyEntryClassName` (issue https://github.com/apache/grails-core/issues/15892[#15892]). Before, Spring Security ignored such a line without a message, so the role on the left did not get the role on the right.
 
 This widens what users can do: a user with the role on the left now also has the roles on the right of each such line, at startup and when the hierarchy is reloaded. Before upgrading, check every line and entry of your role hierarchy in which no `>` has a space on each side, and remove any assignment you do not want granted. A line that has a `>` with a space on each side is read as before, so a `>` inside a role name stays part of the name there.
+
+==== A JSON number of more than 1,000 characters is parsed as a string
+
+`request.JSON`, `JSON.parse` and the `JSONObject` and `JSONArray` constructors that take a `String` no longer convert an
+unquoted value of more than 1,000 characters to a number. Such a value is kept as a `String`, as a value that isn't a
+number is. Previously it was converted to a number, usually a `BigInteger` or a `BigDecimal`. An application that reads
+numbers that long can convert the `String` with `new BigDecimal(value)` or `new BigInteger(value)`. Numbers of up to
+1,000 characters are converted as before.
+
+==== A text of more than 1,000 characters is not bound to a BigDecimal, BigInteger or Number property
+
+Data binding no longer converts a text of more than 1,000 characters, such as a form field or a quoted value in a JSON
+request body, to a `BigDecimal`, a `BigInteger` or a `Number`. A property of one of these types, or a list or an array of
+one of them, that is given such a text gets a type mismatch error instead, as it does for a text that is not a number.
+Previously such a text was converted. The same holds when the text is one value of a repeated form field or one element
+of a JSON array: a property of one of these types gets the error even where it was previously given another of the
+values, such as the first value of a repeated field. Texts of up to 1,000 characters are converted as before, and so is a
+text bound to an array whose parts separated by commas have at most 1,000 characters each, such as a list of numbers in
+one form field. A property of another type, such as a `String`, is bound as before.
+
+==== A number with a scale beyond 1,000 is not bound
+
+Data binding no longer binds a `BigDecimal` whose scale is beyond 1,000 either way, such as the value of the JSON number
+`1e-1001` (scale 1,001) or `1e1001` (scale -1,001), to a property of any type, nor a list, an array or a map that holds
+one at any depth, such as the list `[{"id": 1e-1001}]`. The property gets a type mismatch error instead, as it does for
+a value that cannot be converted. Previously such a number was bound, or converted to the type of the property. A domain
+class action argument whose request body has such a number as its `id` is not looked up either, and is `null`, as when the
+lookup fails. Numbers with a scale of up to 1,000 either way are bound and looked up as before.
