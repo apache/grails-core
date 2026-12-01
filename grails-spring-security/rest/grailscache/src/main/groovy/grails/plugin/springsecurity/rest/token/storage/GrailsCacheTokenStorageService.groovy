@@ -40,25 +40,26 @@ class GrailsCacheTokenStorageService implements TokenStorageService {
 
     Cache cache
 
-    private boolean cacheReportsEviction
+    /**
+     * Whether {@link Cache#evictIfPresent} of the cache reports that the cache held the key: {@code null} until a
+     * removal of a stored token has shown it.
+     */
+    private volatile Boolean cacheReportsEviction
 
     private final Object lookUpAndEvictLock = new Object()
 
     /**
-     * Sets the cache that holds the tokens. A cache that does not implement {@link Cache#evictIfPresent}, whose
-     * default evicts the key and reports that the cache did not hold it, is asked for the token before the token is
-     * removed, one removal at a time, and a warning says so. Only the class of the given cache is looked at, so a
-     * cache that wraps another and declares {@link Cache#evictIfPresent} has to return whether the wrapped cache held
-     * the key.
+     * Sets the cache that holds the tokens. A token is looked up before it is removed, one removal at a time, until
+     * {@link Cache#evictIfPresent} of the cache has reported the removal of a token that was looked up; from then on
+     * a token is removed in one step. A cache that does not implement {@link Cache#evictIfPresent}, whose default
+     * evicts the key and reports that the cache did not hold it, or that does not report the removal of a token it
+     * held, such as a cache that wraps one of those, stays on the look-up, and a warning says so once.
      */
     void setCache(Cache cache) {
         this.cache = cache
-        cacheReportsEviction = cache == null || reportsEviction(cache)
-        if (!cacheReportsEviction) {
-            log.warn("The cache '${cache.name}' (${cache.getClass().name}) does not implement Cache.evictIfPresent, " +
-                    'so a token is looked up before it is removed, one removal at a time in this application. ' +
-                    'Two instances of the application that share the cache can both succeed in logging out the ' +
-                    'same token at the same time')
+        cacheReportsEviction = cache == null || implementsEvictIfPresent(cache) ? null : Boolean.FALSE
+        if (cacheReportsEviction == Boolean.FALSE) {
+            warnOfLookUp('does not implement Cache.evictIfPresent')
         }
     }
 
@@ -83,10 +84,10 @@ class GrailsCacheTokenStorageService implements TokenStorageService {
     /**
      * Removes the token in one step with {@link Cache#evictIfPresent}, so of two removals of the same token only the
      * one that removed it returns, and the other throws {@link TokenNotFoundException}. Both caches of the Grails
-     * cache plugin implement it. With a cache that does not, the token is looked up and then evicted, one removal at
-     * a time, so the same holds for removals through this service. Two instances of the application that share such
-     * a cache do not wait for each other, so removals of the same token at the same time in each of them can both
-     * return.
+     * cache plugin report the removal. Until the cache has reported one, and with a cache that does not, the token
+     * is looked up and then evicted, one removal at a time, so the same holds for removals through this service. Two
+     * instances of the application that share such a cache do not wait for each other, so removals of the same token
+     * at the same time in each of them can both return.
      */
     @Override
     void removeToken(String tokenValue) throws TokenNotFoundException {
@@ -101,15 +102,33 @@ class GrailsCacheTokenStorageService implements TokenStorageService {
 
     private boolean lookUpAndEvict(String tokenValue) {
         synchronized (lookUpAndEvictLock) {
+            if (cacheReportsEviction) {
+                // another removal has shown, while this one waited, that the cache reports it
+                return cache.evictIfPresent(tokenValue)
+            }
             if (cache.get(tokenValue) == null) {
                 return false
             }
-            cache.evict(tokenValue)
+            // evictIfPresent rather than evict: it evicts at once also where evict waits for a transaction to commit,
+            // as in Spring's TransactionAwareCacheDecorator, and its default evicts with evict
+            boolean reported = cache.evictIfPresent(tokenValue)
+            if (cacheReportsEviction == null) {
+                cacheReportsEviction = reported
+                if (!reported) {
+                    warnOfLookUp('did not report from Cache.evictIfPresent that it held a token it removed')
+                }
+            }
             return true
         }
     }
 
-    private static boolean reportsEviction(Cache cache) {
+    private void warnOfLookUp(String reason) {
+        log.warn("The cache '${cache.name}' (${cache.getClass().name}) ${reason}, so a token is looked up before " +
+                'it is removed, one removal at a time in this application. Two instances of the application that ' +
+                'share the cache can both succeed in logging out the same token at the same time')
+    }
+
+    private static boolean implementsEvictIfPresent(Cache cache) {
         cache.getClass().getMethod('evictIfPresent', Object).declaringClass != Cache
     }
 

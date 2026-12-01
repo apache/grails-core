@@ -39,13 +39,19 @@ import spock.util.concurrent.PollingConditions
 
 import org.springframework.cache.Cache
 import org.springframework.cache.support.SimpleValueWrapper
+import org.springframework.cache.transaction.TransactionAwareCacheDecorator
 import org.springframework.security.core.userdetails.User
+import org.springframework.transaction.support.TransactionSynchronizationManager
 
 import grails.plugin.cache.GrailsConcurrentLinkedMapCacheManager
 import grails.plugin.cache.GrailsConcurrentMapCacheManager
 import org.grails.plugin.cache.GrailsCacheManager
 
 class GrailsCacheTokenStorageServiceSpec extends Specification {
+
+    private static final String NOT_IMPLEMENTED = 'does not implement Cache.evictIfPresent'
+
+    private static final String NOT_REPORTED = 'did not report from Cache.evictIfPresent that it held a token it removed'
 
     private service
 
@@ -129,16 +135,24 @@ class GrailsCacheTokenStorageServiceSpec extends Specification {
         cacheManager << [new GrailsConcurrentMapCacheManager(), new GrailsConcurrentLinkedMapCacheManager()]
     }
 
-    void "a token is evicted without a lookup from a cache that implements evictIfPresent"() {
+    void "once a removal has shown that the cache reports it, a token is evicted without a look-up"() {
         given:
         Cache cache = Mock(Cache)
         def storage = newService(cacheManagerOf(cache))
 
-        when:
+        when: 'a stored token is removed'
         storage.removeToken('12345')
 
+        then: 'it is looked up, and the cache reports that it held it'
+        1 * cache.get('12345') >> new SimpleValueWrapper(new User('foo', 'bar', []))
+        1 * cache.evictIfPresent('12345') >> true
+        0 * cache._
+
+        when: 'another token is removed'
+        storage.removeToken('67890')
+
         then: 'the cache is asked once, and reports that it did not hold the token'
-        1 * cache.evictIfPresent('12345') >> false
+        1 * cache.evictIfPresent('67890') >> false
         0 * cache._
         thrown(TokenNotFoundException)
     }
@@ -147,19 +161,25 @@ class GrailsCacheTokenStorageServiceSpec extends Specification {
     void "a token is removed once from a cache that #description"() {
         given:
         def storage = newService(cacheManagerOf(cache))
-        storage.storeToken('12345', new User('foo', 'bar', []))
+        ['12345', '67890'].each { String token -> storage.storeToken(token, new User('foo', 'bar', [])) }
 
-        when:
+        when: 'a stored token is removed'
         storage.removeToken('12345')
 
         then:
         !storage.cache.get('12345')
 
-        when:
+        when: 'it is removed again'
         storage.removeToken('12345')
 
         then:
         thrown(TokenNotFoundException)
+
+        when: 'another stored token is removed'
+        storage.removeToken('67890')
+
+        then:
+        !storage.cache.get('67890')
 
         when:
         storage.removeToken('token-does-not-exist')
@@ -168,13 +188,45 @@ class GrailsCacheTokenStorageServiceSpec extends Specification {
         thrown(TokenNotFoundException)
 
         where:
+        description                                         | cache
+        'implements evictIfPresent'                         | new EvictIfPresentMapCache()
+        'does not implement evictIfPresent'                 | new MapCache()
+        'implements evictIfPresent, in a decorator'         | decorated(new EvictIfPresentMapCache())
+        'does not implement evictIfPresent, in a decorator' | decorated(new MapCache())
+    }
+
+    @Unroll
+    void "inside a transaction, a token is removed at once from a cache that #description, in a TransactionAwareCacheDecorator"() {
+        given:
+        def storage = newService(cacheManagerOf(decorated(cache)))
+        ['12345', '67890'].each { String token -> storage.storeToken(token, new User('foo', 'bar', [])) }
+        TransactionSynchronizationManager.initSynchronization()
+
+        when: 'two stored tokens are removed'
+        storage.removeToken('12345')
+        storage.removeToken('67890')
+
+        then: 'the cache no longer holds them, before the transaction ends'
+        !cache.get('12345')
+        !cache.get('67890')
+
+        when: 'one is removed again'
+        storage.removeToken('67890')
+
+        then:
+        thrown(TokenNotFoundException)
+
+        cleanup:
+        TransactionSynchronizationManager.clearSynchronization()
+
+        where:
         description                         | cache
         'implements evictIfPresent'         | new EvictIfPresentMapCache()
         'does not implement evictIfPresent' | new MapCache()
     }
 
     @Unroll
-    void "a cache that #description is #warning"() {
+    void "a cache that #description is warned about #count time(s)"() {
         given:
         ListAppender<ILoggingEvent> appender = new ListAppender<>()
         appender.start()
@@ -193,7 +245,7 @@ class GrailsCacheTokenStorageServiceSpec extends Specification {
         def warnings = appender.list.findAll { it.level == Level.WARN }*.formattedMessage
         warnings.size() == count
         warnings.every { String message ->
-            message.startsWith("The cache 'tokenStorage' (${MapCache.name}) does not implement Cache.evictIfPresent")
+            message.startsWith("The cache 'tokenStorage' (${cache.getClass().name}) ${reason}, so a token is looked up")
         }
 
         cleanup:
@@ -201,9 +253,11 @@ class GrailsCacheTokenStorageServiceSpec extends Specification {
         logger.level = null
 
         where:
-        description                         | cache                        || warning             | count
-        'implements evictIfPresent'         | new EvictIfPresentMapCache() || 'not warned about'  | 0
-        'does not implement evictIfPresent' | new MapCache()               || 'warned about once' | 1
+        description                                         | cache                                   || count | reason
+        'implements evictIfPresent'                         | new EvictIfPresentMapCache()            || 0     | null
+        'does not implement evictIfPresent'                 | new MapCache()                          || 1     | NOT_IMPLEMENTED
+        'implements evictIfPresent, in a decorator'         | decorated(new EvictIfPresentMapCache()) || 0     | null
+        'does not implement evictIfPresent, in a decorator' | decorated(new MapCache())               || 1     | NOT_REPORTED
     }
 
     @Unroll
@@ -239,7 +293,7 @@ class GrailsCacheTokenStorageServiceSpec extends Specification {
     }
 
     void "of two concurrent removals of one token from a cache that does not implement evictIfPresent, one removes it"() {
-        given: 'a cache that holds its first look-up of the token, after the look-up, until it is released'
+        given: 'a cache that holds each of its first two look-ups until it is released'
         def cache = new HoldingMapCache()
         def storage = newService(cacheManagerOf(cache))
         storage.storeToken('12345', new User('foo', 'bar', []))
@@ -251,7 +305,7 @@ class GrailsCacheTokenStorageServiceSpec extends Specification {
         new Thread(first).start()
 
         then: 'it has looked the token up'
-        cache.firstLookUp.await(30, TimeUnit.SECONDS)
+        cache.lookedUp[0].await(30, TimeUnit.SECONDS)
 
         when: 'the second removal starts'
         secondThread.start()
@@ -261,15 +315,60 @@ class GrailsCacheTokenStorageServiceSpec extends Specification {
             assert cache.lookUps.get() == 2 || secondThread.state in [Thread.State.BLOCKED, Thread.State.WAITING]
         }
 
-        when: 'the first look-up is released'
-        cache.release.countDown()
+        when: 'the look-ups are released'
+        cache.releaseAll()
 
         then: 'the first removal removed the token, and the second did not find it'
         first.get(30, TimeUnit.SECONDS)
         !second.get(30, TimeUnit.SECONDS)
 
         cleanup:
-        cache.release.countDown()
+        cache.releaseAll()
+    }
+
+    void "of two removals of one token at the moment a removal shows that the cache reports it, one removes it"() {
+        given: 'a cache that implements evictIfPresent, and holds each of its first two look-ups until it is released'
+        def cache = new HoldingEvictIfPresentMapCache()
+        def storage = newService(cacheManagerOf(cache))
+        ['12345', '67890'].each { String token -> storage.storeToken(token, new User('foo', 'bar', [])) }
+        FutureTask<Boolean> first = new FutureTask<>(removal(storage, '12345'))
+        FutureTask<Boolean> waiting = new FutureTask<>(removal(storage, '67890'))
+        Thread waitingThread = new Thread(waiting)
+
+        when: 'the first removal of a stored token starts'
+        new Thread(first).start()
+
+        then: 'it has looked the token up'
+        cache.lookedUp[0].await(30, TimeUnit.SECONDS)
+
+        when: 'a removal of another token starts'
+        waitingThread.start()
+
+        then: 'it waits for the first removal'
+        new PollingConditions(timeout: 30).eventually {
+            assert waitingThread.state == Thread.State.BLOCKED
+        }
+
+        when: 'the look-up of the first removal is released'
+        cache.released[0].countDown()
+
+        then: 'the first removal removed its token, so the cache has reported a removal'
+        first.get(30, TimeUnit.SECONDS)
+
+        and: 'the waiting removal has looked its token up, or has finished'
+        new PollingConditions(timeout: 30).eventually {
+            assert cache.lookUps.get() == 2 || waiting.done
+        }
+
+        when: 'the token of the waiting removal is removed in one step, and a look-up of it released'
+        boolean removedInOneStep = removal(storage, '67890').call()
+        cache.released[1].countDown()
+
+        then: 'one of the two removals removed it'
+        [removedInOneStep, waiting.get(30, TimeUnit.SECONDS)].count { it } == 1
+
+        cleanup:
+        cache.releaseAll()
     }
 
     void "throw illegal state exeption if grails cache manager was not injected"() {
@@ -321,6 +420,10 @@ class GrailsCacheTokenStorageServiceSpec extends Specification {
                 return false
             }
         } as Callable<Boolean>
+    }
+
+    private static Cache decorated(Cache cache) {
+        new TransactionAwareCacheDecorator(cache)
     }
 
     private GrailsCacheManager cacheManagerOf(Cache cache) {
@@ -388,23 +491,36 @@ class GrailsCacheTokenStorageServiceSpec extends Specification {
     }
 
     /**
-     * A cache that leaves {@link Cache#evictIfPresent} to its default, and holds its first look-up, after the key has
-     * been looked up, until it is released.
+     * A cache that leaves {@link Cache#evictIfPresent} to its default, and holds each of its first two look-ups, after
+     * the key has been looked up, until that look-up is released.
      */
     private static class HoldingMapCache extends MapCache {
 
         final AtomicInteger lookUps = new AtomicInteger()
-        final CountDownLatch firstLookUp = new CountDownLatch(1)
-        final CountDownLatch release = new CountDownLatch(1)
+        final List<CountDownLatch> lookedUp = [new CountDownLatch(1), new CountDownLatch(1)]
+        final List<CountDownLatch> released = [new CountDownLatch(1), new CountDownLatch(1)]
 
         @Override
         Cache.ValueWrapper get(Object key) {
             Cache.ValueWrapper value = super.get(key)
-            if (lookUps.incrementAndGet() == 1) {
-                firstLookUp.countDown()
-                release.await(30, TimeUnit.SECONDS)
+            int lookUp = lookUps.incrementAndGet()
+            if (lookUp <= released.size()) {
+                lookedUp[lookUp - 1].countDown()
+                released[lookUp - 1].await(30, TimeUnit.SECONDS)
             }
             value
+        }
+
+        void releaseAll() {
+            released*.countDown()
+        }
+    }
+
+    private static class HoldingEvictIfPresentMapCache extends HoldingMapCache {
+
+        @Override
+        boolean evictIfPresent(Object key) {
+            store.remove(key) != null
         }
     }
 }
