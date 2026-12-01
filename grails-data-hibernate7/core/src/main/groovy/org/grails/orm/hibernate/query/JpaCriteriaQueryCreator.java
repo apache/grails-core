@@ -253,12 +253,13 @@ public class JpaCriteriaQueryCreator<T> {
         collectAliasedPaths(detachedCriteria, "", aliasJoinTypes);
         // the paths that join or the fetch argument fetch, which an alias of the path does not replace, as on 8.0.x
         Set<String> joinedPaths = hibernateQuery != null ? hibernateQuery.getFetchJoinPaths() : Collections.emptySet();
-        // An alias joins its path with its own join type, so when that is the requested join type, the fetch of the
-        // path joins it with a left join, which keeps the rows of the alias's join. A second right join would leave
-        // out the unmatched rows of the first one, and a criterion on the alias the unmatched rows of the second
+        // An alias joins its path with its own join type, or with the join type that the query requests for the path
+        // after the alias, so when the join of the alias has the requested join type, the fetch of the path joins it
+        // with a left join, which keeps the rows of the alias's join. A second right join would leave out the
+        // unmatched rows of the first one, and a criterion on the alias the unmatched rows of the second
         Map<String, JoinType> fetchTypes = new HashMap<>(requested);
-        aliasJoinTypes.forEach((path, types) ->
-                fetchTypes.computeIfPresent(path, (fetched, type) -> types.contains(type) ? JoinType.LEFT : type));
+        aliasJoinTypes.forEach((path, types) -> fetchTypes.computeIfPresent(path, (fetched, type) ->
+                types.contains(type) || type == context.getJoinTracker().plannedType(path) ? JoinType.LEFT : type));
         Map<String, Fetch<?, ?>> fetches = new HashMap<>();
         Map<String, From<?, ?>> projectionJoins = new HashMap<>();
         requested.forEach((path, joinType) -> {

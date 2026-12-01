@@ -474,7 +474,9 @@ public class HibernateSession extends AbstractAttributeStoringSession implements
                 subquery = value;
             }
             if (subquery != null) {
-                if (subquery instanceof AbstractDetachedCriteria<?> detached && detached.getJoinTypes().values().stream().anyMatch(type -> type != null && type != JoinType.LEFT)) {
+                if (subquery instanceof AbstractDetachedCriteria<?> detached && detached.getJoinTypes().entrySet().stream().anyMatch(requestedJoin ->
+                        requestedJoin.getValue() != null && requestedJoin.getValue() != JoinType.LEFT &&
+                        namesAssociations(detached.getPersistentEntity(), requestedJoin.getKey()))) {
                     return true;
                 }
                 if (hasRequestedSubqueryJoin(subquery.getCriteria())) {
@@ -483,6 +485,25 @@ public class HibernateSession extends AbstractAttributeStoringSession implements
             }
         }
         return false;
+    }
+
+    /**
+     * Whether a path consists of associations, as a path must for a join type that criteria request for it to
+     * be applied: the query of a subquery leaves any other path alone, as
+     * {@link #buildRequestedJoinRestriction(PersistentEntity, String, int)} does for an update or a delete.
+     */
+    private static boolean namesAssociations(PersistentEntity entity, String associationPath) {
+        // a path that ends with a dot has an empty last name, which names no association
+        String[] tokens = associationPath.split("\\.", -1);
+        PersistentEntity currentEntity = entity;
+        for (int i = 0; i < tokens.length; i++) {
+            PersistentProperty<?> property = currentEntity != null ? currentEntity.getPropertyByName(tokens[i]) : null;
+            if (!(property instanceof Association<?> association) || property instanceof Embedded || (property instanceof Basic && i != tokens.length - 1)) {
+                return false;
+            }
+            currentEntity = association.getAssociatedEntity();
+        }
+        return true;
     }
 
     /**

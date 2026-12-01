@@ -1459,6 +1459,35 @@ class AssociationJoinTypeSpec extends GrailsDataTckSpec<GrailsDataHibernate7TckM
         RequestedJoinCompositeItem.list()*.region == ['US']
     }
 
+    void '#write of an entity with a composite identifier ignores a join type that a subquery requests for #description'() {
+        given: 'two red items and a green one'
+        new RequestedJoinCompositeTag(name: 'red').save(failOnError: true)
+        new RequestedJoinCompositeItem(code: 'A', region: 'EU', label: 'red').save(failOnError: true)
+        new RequestedJoinCompositeItem(code: 'A', region: 'US', label: 'green').save(failOnError: true)
+        new RequestedJoinCompositeItem(code: 'B', region: 'EU', label: 'red').save(failOnError: true, flush: true)
+        manager.session.clear()
+
+        when: 'the subquery leaves the path alone, so the items are not changed by their identifiers, which a composite identifier is not'
+        final DetachedCriteria<RequestedJoinCompositeItem> query = new DetachedCriteria(RequestedJoinCompositeItem).build {
+            inList('label', subquery.call())
+        }
+        final changed = write == 'updateAll' ? query.updateAll(label: 'changed') : query.deleteAll()
+        manager.session.clear()
+
+        then: 'the red items are changed'
+        changed == 2
+        RequestedJoinCompositeItem.list().collect { it.code + it.region + ':' + it.label }.sort() == expected
+
+        where:
+        write       | description                                    | subquery                                                                                                                            || expected
+        'updateAll' | 'a property'                                   | { new DetachedCriteria(RequestedJoinCompositeTag).build { join('name', JoinType.INNER); eq('name', 'red') }.property('name') }      || ['AEU:changed', 'AUS:green', 'BEU:changed']
+        'deleteAll' | 'a property'                                   | { new DetachedCriteria(RequestedJoinCompositeTag).build { join('name', JoinType.INNER); eq('name', 'red') }.property('name') }      || ['AUS:green']
+        'updateAll' | 'a property of a collection with a join table' | { new DetachedCriteria(RequestedJoinCompositeItem).build { join('tags.name', JoinType.INNER); eq('code', 'B') }.property('label') } || ['AEU:changed', 'AUS:green', 'BEU:changed']
+        'deleteAll' | 'a property of a collection with a join table' | { new DetachedCriteria(RequestedJoinCompositeItem).build { join('tags.name', JoinType.INNER); eq('code', 'B') }.property('label') } || ['AUS:green']
+        'updateAll' | 'a path that names no property'                | { new DetachedCriteria(RequestedJoinCompositeTag).build { join('bogus', JoinType.INNER); eq('name', 'red') }.property('name') }     || ['AEU:changed', 'AUS:green', 'BEU:changed']
+        'deleteAll' | 'a path that names no property'                | { new DetachedCriteria(RequestedJoinCompositeTag).build { join('bogus', JoinType.INNER); eq('name', 'red') }.property('name') }     || ['AUS:green']
+    }
+
     void 'a where query joins an association with the join type that fetch requests'() {
         when:
         final results = Team.where {
@@ -1859,12 +1888,29 @@ class AssociationJoinTypeSpec extends GrailsDataTckSpec<GrailsDataHibernate7TckM
         Team.createCriteria().list(max: 10, (Closure) criteria.clone()).totalCount == rows.size()
 
         where:
-        description                                   | criteria
-        'join comes first'                            | { join('club'); createAlias('club', 'c', 2); like('c.name', '%') }
-        'the right join is requested first'           | { join('club', JoinType.RIGHT); createAlias('club', 'c', 2); like('c.name', '%') }
-        'join replaced a right join that comes first' | { join('club', JoinType.RIGHT); join('club'); createAlias('club', 'c', 2); like('c.name', '%') }
-        'the query fetches a collection too'          | { join('club', JoinType.RIGHT); join('club'); createAlias('club', 'c', 2); like('c.name', '%'); join('players', JoinType.LEFT) }
-        'the alias comes first'                       | { createAlias('club', 'c', 2); join('club'); like('c.name', '%') }
+        description                                                     | criteria
+        'join comes first'                                              | { join('club'); createAlias('club', 'c', 2); like('c.name', '%') }
+        'the right join is requested first'                             | { join('club', JoinType.RIGHT); createAlias('club', 'c', 2); like('c.name', '%') }
+        'join replaced a right join that comes first'                   | { join('club', JoinType.RIGHT); join('club'); createAlias('club', 'c', 2); like('c.name', '%') }
+        'the query fetches a collection too'                            | { join('club', JoinType.RIGHT); join('club'); createAlias('club', 'c', 2); like('c.name', '%'); join('players', JoinType.LEFT) }
+        'the alias comes first'                                         | { createAlias('club', 'c', 2); join('club'); like('c.name', '%') }
+        'join requests a right join after an alias without a join type' | { createAlias('club', 'c'); join('club', JoinType.RIGHT); like('c.name', '%') }
+        'join requests a right join after an alias with an inner join'  | { createAlias('club', 'c', 0); join('club', JoinType.RIGHT); like('c.name', '%') }
+    }
+
+    void 'a criteria query keeps the null rows of a right join that the fetch argument requests after an alias without a join type, in the list and the total of a page'() {
+        given: 'a club without a team'
+        new Club(name: 'Teamless Club').save(failOnError: true, flush: true)
+        manager.session.clear()
+        final Closure criteria = { createAlias('club', 'c'); like('c.name', '%') }
+
+        when: 'the alias takes the right join that the fetch argument requests, which also fetches the club'
+        final List<Team> rows = Team.createCriteria().list(fetch: [club: JoinType.RIGHT], (Closure) criteria.clone())
+
+        then: 'the list has a null row for that club, as the total of a page counts it, and the club of each team is loaded with the query'
+        rows.count { it == null } == 1
+        rows.findAll().every { Hibernate.isInitialized(it.club) }
+        Team.createCriteria().list(max: 10, fetch: [club: JoinType.RIGHT], (Closure) criteria.clone()).totalCount == rows.size()
     }
 
     void 'an order of a criteria query uses the join that criteria on the association make with the join type that a fetch mode replaced: #description'() {
@@ -2555,15 +2601,16 @@ class AssociationJoinTypeSpec extends GrailsDataTckSpec<GrailsDataHibernate7TckM
         'a paged list'       | { Team.list(sort: 'club.name', max: 10, fetch: [club: JoinType.INNER]) }
     }
 
-    void '#api sorted by an association does not find an instance without it when the fetch argument requests an inner join'() {
-        expect:
-        query.call() == expected
+    void '#api sorted by a property of the class does not find an instance without an association when the fetch argument requests an inner join of it'() {
+        expect: 'a left join finds the team without a club, and the inner join leaves it out'
+        [query.call(JoinType.LEFT)].flatten()*.name == ['Unattached First Team']
+        query.call(JoinType.INNER) == withInnerJoin
 
         where:
-        api               | query                                                                                                            || expected
-        'findAllWhere'    | { Team.findAllWhere([name: 'Unattached First Team'], [sort: 'club.name', fetch: [club: JoinType.INNER]]) }      || []
-        'findWhere'       | { Team.findWhere([name: 'Unattached First Team'], [sort: 'club.name', fetch: [club: JoinType.INNER]]) }         || null
-        'find by example' | { Team.find(new Team(name: 'Unattached First Team'), [sort: 'club.name', fetch: [club: JoinType.INNER]]) }     || null
+        api               | query                                                                                                        || withInnerJoin
+        'findAllWhere'    | { JoinType type -> Team.findAllWhere([name: 'Unattached First Team'], [sort: 'name', fetch: [club: type]]) } || []
+        'findWhere'       | { JoinType type -> Team.findWhere([name: 'Unattached First Team'], [sort: 'name', fetch: [club: type]]) }    || null
+        'find by example' | { JoinType type -> Team.find(new Team(name: 'Unattached First Team'), [sort: 'name', fetch: [club: type]]) } || null
     }
 
     void '#api applies an inner join that the fetch argument requests for #path without a sort'() {
