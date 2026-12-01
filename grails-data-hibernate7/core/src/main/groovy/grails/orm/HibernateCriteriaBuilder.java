@@ -371,13 +371,26 @@ public class HibernateCriteriaBuilder extends GroovyObjectSupport implements Bui
      */
     @Override
     public BuildableCriteria join(String associationPath) {
-        join(associationPath, JoinType.INNER);
+        if (criteriaMethodInvoker.isInJunction()) {
+            // inside and, or and not, join is only the fetch mode of the criteria, as it was when the criteria
+            // evaluated the closure of the junction themselves, so it neither fetches nor joins the association
+            hibernateQuery.getDetachedCriteria().join(associationPath);
+        } else {
+            join(associationPath, JoinType.INNER);
+        }
         return this;
     }
 
     @Override
     public BuildableCriteria join(String property, JoinType joinType) {
-        hibernateQuery.join(property, joinType);
+        if (criteriaMethodInvoker.isInJunction()) {
+            // inside and, or and not, join gives the criteria the join type of the association and fetches nothing,
+            // as it did when the criteria evaluated the closure of the junction themselves, so the bags of two joins
+            // are not fetched together
+            hibernateQuery.getDetachedCriteria().join(property, joinType);
+        } else {
+            hibernateQuery.join(property, joinType);
+        }
         return this;
     }
 
