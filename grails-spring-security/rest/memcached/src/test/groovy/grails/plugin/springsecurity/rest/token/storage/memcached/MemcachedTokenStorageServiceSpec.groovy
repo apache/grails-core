@@ -56,6 +56,7 @@ class MemcachedTokenStorageServiceSpec extends Specification {
 
         where:
         description                                 | token
+        'null'                                      | null
         'empty'                                     | ''
         'longer than 250 bytes'                     | 'a' * 251
         'longer than 250 bytes in fewer characters' | '\u00e9' * 126
@@ -116,15 +117,44 @@ class MemcachedTokenStorageServiceSpec extends Specification {
         when:
         service.removeToken('12345')
 
-        then:
+        then: 'the exception of the delete is thrown, as it is or as the cause of a RuntimeException'
         1 * memcachedClient.delete('12345') >> unfinished
-        Exception exception = thrown()
-        exception.is(failure)
+        RuntimeException exception = thrown()
+        !(exception instanceof TokenNotFoundException)
+        (wrapped ? exception.cause : exception).is(failure)
 
         where:
-        description | failure
-        'fails'     | new ExecutionException(new IOException('Connection reset'))
-        'times out' | new RuntimeException('Timed out waiting for operation',
+        description | failure                                                     || wrapped
+        'fails'     | new ExecutionException(new IOException('Connection reset')) || true
+        'times out' | timedOut()                                                  || false
+    }
+
+    void "a delete that is interrupted is not taken for a token that was not found, and the thread stays interrupted"() {
+        given:
+        InterruptedException interruption = new InterruptedException()
+        OperationFuture<Boolean> unfinished = Stub(OperationFuture) {
+            get() >> { throw interruption }
+        }
+
+        when:
+        service.removeToken('12345')
+
+        then:
+        1 * memcachedClient.delete('12345') >> unfinished
+        RuntimeException exception = thrown()
+        !(exception instanceof TokenNotFoundException)
+        exception.cause.is(interruption)
+        Thread.currentThread().isInterrupted()
+
+        cleanup:
+        Thread.interrupted()
+    }
+
+    /**
+     * What {@link OperationFuture#get()} throws when the operation times out.
+     */
+    private static RuntimeException timedOut() {
+        new RuntimeException('Timed out waiting for operation',
                 new CheckedOperationTimeoutException('Timed out waiting for operation', []))
     }
 }
