@@ -20,9 +20,14 @@ package grails.gorm.tests
 
 import grails.gorm.annotation.Entity
 import org.grails.orm.hibernate.HibernateDatastore
+import org.hibernate.collection.internal.PersistentMap
+import org.hibernate.collection.spi.PersistentCollection
+import org.hibernate.engine.spi.SharedSessionContractImplementor
 import org.hibernate.mapping.Collection
 import org.hibernate.mapping.Column
 import org.hibernate.mapping.IndexedCollection
+import org.hibernate.persister.collection.CollectionPersister
+import org.hibernate.usertype.UserCollectionType
 import spock.lang.AutoCleanup
 import spock.lang.Issue
 import spock.lang.Shared
@@ -38,7 +43,7 @@ import spock.lang.Unroll
 class MapElementColumnSpec extends Specification {
 
     @Shared @AutoCleanup HibernateDatastore datastore = new HibernateDatastore(
-            MapEltPlain, MapEltText, MapEltMaxSize, MapEltJoinColumn, ListEltText, ListEltMaxSize, ListEltInList
+            MapEltPlain, MapEltText, MapEltMaxSize, MapEltJoinColumn, ListEltText, ListEltMaxSize, ListEltInList, MapEltCustomType
     )
 
     private Column elementColumn(Class<?> type, String property) {
@@ -99,6 +104,12 @@ class MapElementColumnSpec extends Specification {
         elementColumn(MapEltJoinColumn, 'body').length == Column.DEFAULT_LENGTH
     }
 
+    void "a user collection type that a map names is still its collection type"() {
+        expect: 'the type is kept as the collection type, and the text type of another map is not taken for one'
+        datastore.metadata.getCollectionBinding(MapEltCustomType.name + '.body').typeName == MapEltUserType.name
+        datastore.metadata.getCollectionBinding(MapEltText.name + '.body').typeName == null
+    }
+
     void "the key column of a map is not changed by the mapping of its values"() {
         expect:
         indexColumn(MapEltText, 'body').length == Column.DEFAULT_LENGTH
@@ -139,7 +150,51 @@ class MapEltJoinColumn {
 }
 
 @Entity
+class MapEltCustomType {
+    Map<String, String> body
+
+    static mapping = {
+        body type: MapEltUserType
+    }
+}
+
+class MapEltUserType implements UserCollectionType, Serializable {
+
+    PersistentCollection instantiate(SharedSessionContractImplementor session, CollectionPersister persister) {
+        new PersistentMap(session)
+    }
+
+    PersistentCollection wrap(SharedSessionContractImplementor session, Object collection) {
+        new PersistentMap(session, (Map) collection)
+    }
+
+    Iterator getElementsIterator(Object collection) {
+        ((Map) collection).values().iterator()
+    }
+
+    boolean contains(Object collection, Object entity) {
+        ((Map) collection).containsValue(entity)
+    }
+
+    Object indexOf(Object collection, Object entity) {
+        ((Map) collection).find { it.value == entity }?.key
+    }
+
+    Object replaceElements(Object original, Object target, CollectionPersister persister, Object owner, Map copyCache,
+                           SharedSessionContractImplementor session) {
+        ((Map) target).clear()
+        ((Map) target).putAll((Map) original)
+        target
+    }
+
+    Object instantiate(int anticipatedSize) {
+        new HashMap()
+    }
+}
+
+@Entity
 class ListEltText {
+    List<String> body
     static hasMany = [body: String]
 
     static mapping = {
@@ -149,6 +204,7 @@ class ListEltText {
 
 @Entity
 class ListEltMaxSize {
+    List<String> body
     static hasMany = [body: String]
 
     static constraints = {
@@ -158,6 +214,7 @@ class ListEltMaxSize {
 
 @Entity
 class ListEltInList {
+    List<String> body
     static hasMany = [body: String]
 
     static constraints = {
