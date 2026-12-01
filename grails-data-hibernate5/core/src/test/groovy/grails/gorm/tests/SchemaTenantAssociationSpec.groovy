@@ -22,6 +22,7 @@ import grails.gorm.MultiTenant
 import grails.gorm.annotation.Entity
 import org.grails.datastore.mapping.core.DatastoreUtils
 import org.grails.datastore.mapping.core.exceptions.ConfigurationException
+import org.grails.datastore.mapping.multitenancy.AllTenantsResolver
 import org.grails.orm.hibernate.cfg.Settings
 import org.grails.orm.hibernate.HibernateDatastore
 import spock.lang.Issue
@@ -31,11 +32,15 @@ import spock.lang.Specification
 class SchemaTenantAssociationSpec extends Specification {
 
     private static HibernateDatastore start(Class... classes) {
+        start('org.grails.datastore.mapping.multitenancy.resolvers.SystemPropertyTenantResolver', classes)
+    }
+
+    private static HibernateDatastore start(String tenantResolver, Class... classes) {
         Map config = [
             (Settings.SETTING_DB_CREATE)                 : 'create-drop',
             'dataSource.url'                             : "jdbc:h2:mem:schemaTenantAssociation${System.nanoTime()};LOCK_TIMEOUT=10000",
             'grails.gorm.multiTenancy.mode'              : 'SCHEMA',
-            'grails.gorm.multiTenancy.tenantResolverClass': 'org.grails.datastore.mapping.multitenancy.resolvers.SystemPropertyTenantResolver'
+            'grails.gorm.multiTenancy.tenantResolverClass': tenantResolver
         ]
         new HibernateDatastore(DatastoreUtils.createPropertyResolver(config), classes)
     }
@@ -59,6 +64,27 @@ class SchemaTenantAssociationSpec extends Specification {
         e.message.contains('StaRef.shared -> StaShared')
     }
 
+    void "associations between multi tenant entities start when there is no tenant at startup, and a tenant can be added"() {
+        when:
+        HibernateDatastore datastore = start(StaNoTenantsResolver.name, StaTenantChild, StaTenantParent)
+        datastore.addTenantForSchema('staAddedLater')
+
+        then:
+        noExceptionThrown()
+
+        cleanup:
+        datastore?.close()
+    }
+
+    void "an association to an entity that is not multi tenant is refused when there is no tenant at startup"() {
+        when:
+        start(StaNoTenantsResolver.name, StaOwner, StaShared)
+
+        then:
+        ConfigurationException e = thrown()
+        e.message.contains('StaOwner.shared -> StaShared')
+    }
+
     void "associations between multi tenant entities still start"() {
         when:
         HibernateDatastore datastore = start(StaTenantChild, StaTenantParent)
@@ -68,6 +94,19 @@ class SchemaTenantAssociationSpec extends Specification {
 
         cleanup:
         datastore?.close()
+    }
+}
+
+class StaNoTenantsResolver implements AllTenantsResolver {
+
+    @Override
+    Serializable resolveTenantIdentifier() {
+        'DEFAULT'
+    }
+
+    @Override
+    Iterable<Serializable> resolveTenantIds() {
+        []
     }
 }
 

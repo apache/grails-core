@@ -1417,6 +1417,10 @@ As of Grails 7.0.18, the Spring Security plugin reads a role hierarchy line in w
 
 This widens what users can do: a user with the role on the left now also has the roles on the right of each such line, at startup and when the hierarchy is reloaded. Before upgrading, check every line and entry of your role hierarchy in which no `>` has a space on each side, and remove any assignment you do not want granted. A line that has a `>` with a space on each side is read as before, so a `>` inside a role name stays part of the name there.
 
+==== With SCHEMA multi-tenancy, an association to an entity that a tenant schema does not map is refused at startup
+
+As of Grails 7.0.18, with GORM for Hibernate 5 and `SCHEMA` multi-tenancy, an application does not start when a `MultiTenant` entity has an association to an entity that a connection mapping the owner does not map, such as an entity that is not `MultiTenant` and declares no datasource. The error names each such association (issue https://github.com/apache/grails-core/issues/14345[#14345]). Make the target `MultiTenant`, map it on every tenant schema with `datasource 'ALL'` or by naming each schema, or use the `DISCRIMINATOR` mode. An application whose `AllTenantsResolver` returns no tenant at startup is checked too: there, a target that is not `MultiTenant` needs `datasource 'ALL'`.
+
 ==== A JSON number of more than 1,000 characters is parsed as a string
 
 `request.JSON`, `JSON.parse` and the `JSONObject` and `JSONArray` constructors that take a `String` no longer convert an

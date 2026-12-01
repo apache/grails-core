@@ -200,8 +200,8 @@ public class HibernateDatastore extends AbstractHibernateDatastore implements Me
                 }
                 List<String> unmapped = findAssociationsToEntitiesMissingFromTenantSchemas(mappingContext.getPersistentEntities(), tenantSchemaNames);
                 if (!unmapped.isEmpty()) {
-                    throw new ConfigurationException("Multi-tenancy mode SCHEMA cannot map an association from a MultiTenant entity to an entity that is not MultiTenant and that a tenant schema does not map: " +
-                            String.join(", ", unmapped) + ". Make the target MultiTenant, map it on every tenant schema (datasource 'ALL', or name each schema), or use the DISCRIMINATOR multi-tenancy mode.");
+                    throw new ConfigurationException("Multi-tenancy mode SCHEMA cannot map an association from a MultiTenant entity to an entity that a connection mapping the owner does not map: " +
+                            String.join(", ", unmapped) + ". Map the target on every connection that maps the owner: make it MultiTenant without excluding a tenant schema, or give it datasource 'ALL' or name each schema. Or use the DISCRIMINATOR multi-tenancy mode.");
                 }
                 for (String tenantSchemaName : tenantSchemaNames) {
                     addTenantForSchemaInternal(tenantSchemaName);
@@ -757,11 +757,12 @@ public class HibernateDatastore extends AbstractHibernateDatastore implements Me
      * connection, which also maps a multi tenant entity. A target that lists the tenant schema but not the default connection
      * leaves the default session factory with an association to an entity it does not map. A multi tenant target is mapped on
      * each connection source except the ones it excludes, whatever else its mapping says, so the schemas are checked one by one.
-     * Without the names of the tenant schemas only an entity that uses every connection can be known to be mapped.
+     * Without the names of the tenant schemas, as when an {@code AllTenantsResolver} returns no tenant at startup, a multi tenant
+     * target, which a schema added later maps too, and an entity that uses every connection are known to be mapped.
      */
     private static boolean isMappedWhereOwnerIs(PersistentEntity owner, PersistentEntity target, Collection<String> tenantSchemaNames) {
         if (tenantSchemaNames == null || tenantSchemaNames.isEmpty()) {
-            return ConnectionSourcesSupport.getConnectionSourceNames(target).contains(ConnectionSource.ALL) || isMappedByJpaAnnotation(target);
+            return target.isMultiTenant() || ConnectionSourcesSupport.getConnectionSourceNames(target).contains(ConnectionSource.ALL) || isMappedByJpaAnnotation(target);
         }
         Set<String> names = new LinkedHashSet<>(tenantSchemaNames);
         names.add(ConnectionSource.DEFAULT);
