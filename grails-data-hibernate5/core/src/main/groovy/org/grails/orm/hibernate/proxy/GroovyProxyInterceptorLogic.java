@@ -57,6 +57,7 @@ public class GroovyProxyInterceptorLogic {
     private static final String META_CLASS_PROPERTY = "metaClass";
     private static final String GET_PROPERTY = "getProperty";
     private static final String SET_PROPERTY = "setProperty";
+    private static final String INVOKE_METHOD = "invokeMethod";
     private static final String ID_PROPERTY = "id";
     private static final String IDENT_METHOD = "ident";
     private static final String IS_DIRTY = "isDirty";
@@ -114,6 +115,30 @@ public class GroovyProxyInterceptorLogic {
             return previous;
         }
         return new EntityMetaClass(metaClass, proxy, entity);
+    }
+
+    /**
+     * Makes a call to one of the {@link GroovyObject} methods that read or write a property or invoke a method by
+     * name, {@code getProperty}, {@code setProperty} and {@code invokeMethod}, through the metaclass a Groovy proxy
+     * was given, with the proxy as the receiver, as a Groovy object makes them through its metaclass.
+     *
+     * @param ownMetaClass the metaclass the proxy was given
+     * @param proxy the proxy
+     * @return the result, or {@link #INVOKE_IMPLEMENTATION} when the call is not one of them
+     */
+    static Object invokeThroughMetaClass(MetaClass ownMetaClass, Object proxy, String methodName, Object... args) {
+        int argumentCount = args == null ? 0 : args.length;
+        if (argumentCount == 1 && GET_PROPERTY.equals(methodName) && args[0] instanceof String property) {
+            return ownMetaClass.getProperty(proxy, property);
+        }
+        if (argumentCount == 2 && SET_PROPERTY.equals(methodName) && args[0] instanceof String property) {
+            ownMetaClass.setProperty(proxy, property, args[1]);
+            return null;
+        }
+        if (argumentCount == 2 && INVOKE_METHOD.equals(methodName) && args[0] instanceof String name) {
+            return ownMetaClass.invokeMethod(proxy, name, args[1]);
+        }
+        return INVOKE_IMPLEMENTATION;
     }
 
     /**

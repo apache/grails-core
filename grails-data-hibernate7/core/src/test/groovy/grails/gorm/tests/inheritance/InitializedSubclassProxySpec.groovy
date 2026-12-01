@@ -223,6 +223,33 @@ class InitializedSubclassProxySpec extends GrailsDataTckSpec<GrailsDataHibernate
         assignment = throughProperty ? 'through its metaClass property' : 'with setMetaClass'
     }
 
+    void "#description proxy reads and writes its properties, and takes invokeMethod(), through the metaclass it is given"() {
+        given:
+        final shapes = loadShapes(initialized, 'first', 'second')
+        final first = shapes[0]
+        final second = shapes[1]
+        final own = new ExpandoMetaClass(Shape, false, true)
+        own.getName = { -> 'named by the metaclass' }
+        own.nickname = 'none'
+        own.wave = { -> 'wave' }
+        own.initialize()
+
+        when:
+        giveMetaClass(first, own, false)
+        setNickname(first, 'nick')
+
+        then:
+        nameOf(first) == 'named by the metaclass'
+        nicknameOf(first) == 'nick'
+        waveThroughInvokeMethod(first) == 'wave'
+        Hibernate.isInitialized(first) == initialized
+        nameOf(second) == 'second'
+
+        where:
+        initialized << [false, true]
+        description = initialized ? 'an initialized' : 'an uninitialized'
+    }
+
     private Shape loadShapeProxy() {
         new Drawing(shape: new Circle(name: 'round', radius: 3).save(failOnError: true)).save(failOnError: true)
         manager.session.flush()
@@ -319,6 +346,22 @@ class InitializedSubclassProxySpec extends GrailsDataTckSpec<GrailsDataHibernate
 
     private static Shape tapped(Shape shape) {
         shape.tap { name = 'tapped' }
+    }
+
+    private static String nameOf(Shape shape) {
+        shape.name
+    }
+
+    private static void setNickname(Shape shape, String nickname) {
+        shape.nickname = nickname
+    }
+
+    private static String nicknameOf(Shape shape) {
+        shape.nickname
+    }
+
+    private static Object waveThroughInvokeMethod(Shape shape) {
+        shape.invokeMethod('wave', null)
     }
 
     private static void addWave(Shape shape) {

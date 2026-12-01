@@ -112,8 +112,9 @@ public class ByteBuddyGroovyInterceptor extends ByteBuddyInterceptor {
 
     /**
      * Answers a call that reads or sets the metaclass of the proxy. The proxy keeps a metaclass it is given,
-     * initialized or not. Without one, it answers the metaclass of its persistent class until it is initialized,
-     * and then that of the entity, through a metaclass that makes on the entity the calls the proxy cannot take.
+     * initialized or not, and reads and writes its properties and takes {@code invokeMethod()} through it. Without
+     * one, it answers the metaclass of its persistent class until it is initialized, and then that of the entity,
+     * through a metaclass that makes on the entity the calls the proxy cannot take.
      *
      * @return the answer, or {@link GroovyProxyInterceptorLogic#INVOKE_IMPLEMENTATION} for any other call
      */
@@ -122,8 +123,15 @@ public class ByteBuddyGroovyInterceptor extends ByteBuddyInterceptor {
             metaClass = GroovyProxyInterceptorLogic.assignedMetaClass(args);
             return null;
         }
-        if (metaClass != null || isUninitialized()) {
-            return GroovyProxyInterceptorLogic.handleMetaClass(proxy, persistentClass, metaClass, methodName, args);
+        if (metaClass != null) {
+            Object answer = GroovyProxyInterceptorLogic.handleMetaClass(proxy, persistentClass, metaClass, methodName, args);
+            if (answer != GroovyProxyInterceptorLogic.INVOKE_IMPLEMENTATION) { // NOPMD: sentinel comparison
+                return answer;
+            }
+            return GroovyProxyInterceptorLogic.invokeThroughMetaClass(metaClass, proxy, methodName, args);
+        }
+        if (isUninitialized()) {
+            return GroovyProxyInterceptorLogic.handleMetaClass(proxy, persistentClass, null, methodName, args);
         }
         if (GroovyProxyInterceptorLogic.isGetMetaClass(methodName, args)) {
             entityMetaClass = GroovyProxyInterceptorLogic.entityMetaClass(proxy, getImplementation(), entityMetaClass);
