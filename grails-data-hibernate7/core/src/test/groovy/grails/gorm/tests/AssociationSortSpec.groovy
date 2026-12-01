@@ -39,6 +39,7 @@ import jakarta.persistence.criteria.JoinType
 import org.hibernate.FetchMode
 import org.hibernate.FlushMode
 import org.hibernate.Hibernate
+import org.hibernate.jpa.AvailableHints
 import org.hibernate.resource.jdbc.spi.StatementInspector
 
 /**
@@ -653,6 +654,30 @@ class AssociationSortSpec extends GrailsDataTckSpec<GrailsDataHibernate7TckManag
         'findAllWhere' | 'a sort by a club' | { Map args -> Team.findAllWhere([name: 'Arsenal First Team'], args + [sort: 'club.name', order: 'desc']).size() }
     }
 
+    void '#method with #sort applies the flush mode hint ALWAYS as without a sort'() {
+        given: 'a session that flushes only when it is asked to'
+        manager.hibernateSession.hibernateFlushMode = FlushMode.MANUAL
+
+        when: 'a team with a club is renamed in the session, and the query runs without a flush mode'
+        Team.findByName('Chelsea First Team').name = 'Arsenal First Team'
+        final withoutFlushMode = query.call([:])
+        manager.session.clear()
+
+        and: 'another team with a club is renamed in the session, and the query runs with the flush mode hint ALWAYS'
+        Team.findByName('Manchester United First Team').name = 'Arsenal First Team'
+        final withFlushMode = query.call([(AvailableHints.HINT_FLUSH_MODE): 'ALWAYS'])
+
+        then: 'only the query with the hint flushes the rename before it runs'
+        withoutFlushMode == 1
+        withFlushMode == 2
+
+        where:
+        method         | sort               | query
+        'findAllWhere' | 'no sort'          | { Map args -> Team.findAllWhere([name: 'Arsenal First Team'], args).size() }
+        'findAllWhere' | 'a sort by name'   | { Map args -> Team.findAllWhere([name: 'Arsenal First Team'], args + [sort: 'name']).size() }
+        'findAllWhere' | 'a sort by a club' | { Map args -> Team.findAllWhere([name: 'Arsenal First Team'], args + [sort: 'club.name', order: 'desc']).size() }
+    }
+
     void '#method with #sort reads #argument as without a sort, and rejects a value that is not a number'() {
         when:
         query.call()
@@ -666,6 +691,22 @@ class AssociationSortSpec extends GrailsDataTckSpec<GrailsDataHibernate7TckManag
         'findWhere'    | 'timeout'   | 'a sort'    | { Team.findWhere([name: 'Arsenal First Team'], [timeout: 'soon', sort: 'name']) }
         'findAllWhere' | 'fetchSize' | 'no sort'   | { Team.findAllWhere([name: 'Arsenal First Team'], [fetchSize: 'many']) }
         'findAllWhere' | 'fetchSize' | 'a sort'    | { Team.findAllWhere([name: 'Arsenal First Team'], [fetchSize: 'many', sort: 'name']) }
+    }
+
+    void '#method with #sort reads the hint #hint as without a sort, and rejects a value that is not a number'() {
+        when:
+        method == 'findWhere' ?
+                Team.findWhere([name: 'Arsenal First Team'], [(hint): 'soon'] + (sorted ? [sort: 'name'] : [:])) :
+                Team.findAllWhere([name: 'Arsenal First Team'], [(hint): 'soon'] + (sorted ? [sort: 'name'] : [:]))
+
+        then:
+        thrown(IllegalArgumentException)
+
+        where:
+        [method, hint, sorted] << [['findWhere', 'findAllWhere'],
+                                   [AvailableHints.HINT_TIMEOUT, AvailableHints.HINT_SPEC_QUERY_TIMEOUT, AvailableHints.HINT_FETCH_SIZE],
+                                   [false, true]].combinations()
+        sort = sorted ? 'a sort' : 'no sort'
     }
 
     void '#method sorted by name with #fetch in the fetch argument returns the team, as without a sort'() {
