@@ -47,9 +47,9 @@ import org.grails.orm.hibernate.proxy.ByteBuddyGroovyInterceptor
 /**
  * A configuration class set with {@code hibernate.configClass} can register a Hibernate {@link ProxyFactoryFactory} of
  * its own in {@code createStandardServiceRegistryBuilder}, as it could before Grails 8. GORM then builds the entity
- * proxies with that factory rather than with its Groovy-aware one. The factory has to be registered on the builder of
- * the superclass method: GORM's factory still replaces one registered on a builder the override creates itself, and one
- * that is contributed when the registry is built, as a library on the classpath does.
+ * proxies with that factory rather than with its Groovy-aware one, whether the override builds on the builder of the
+ * superclass method or returns a builder of its own. GORM's factory still replaces one that is contributed when the
+ * registry is built, as a library on the classpath does.
  */
 class HibernateMappingContextConfigurationProxyFactorySpec extends Specification {
 
@@ -72,9 +72,11 @@ class HibernateMappingContextConfigurationProxyFactorySpec extends Specification
         !ByteBuddyGroovyInterceptor.isAssignableFrom(lazyInitializerType)
 
         where:
-        registration   | configClass
-        'addInitiator' | InitiatorProxyFactoryConfiguration
-        'addService'   | ServiceProxyFactoryConfiguration
+        registration                           | configClass
+        'addInitiator'                         | InitiatorProxyFactoryConfiguration
+        'addService'                           | ServiceProxyFactoryConfiguration
+        'addInitiator on a builder it creates' | OwnBuilderInitiatorProxyFactoryConfiguration
+        'addService on a builder it creates'   | OwnBuilderServiceProxyFactoryConfiguration
     }
 
     void "a configuration class that registers no proxy factory gets GORM's Groovy-aware proxies"() {
@@ -86,23 +88,6 @@ class HibernateMappingContextConfigurationProxyFactorySpec extends Specification
 
         then:
         ByteBuddyGroovyInterceptor.isAssignableFrom(lazyInitializerType)
-    }
-
-    void "GORM's proxy factory replaces one registered with #registration on a builder the configuration class creates itself"() {
-        given:
-        datastore = createDatastore(configClass)
-
-        when:
-        Class<?> lazyInitializerType = loadProxyLazyInitializerType()
-
-        then:
-        ApplicationProxyFactoryFactory.BUILT.get() == 0
-        ByteBuddyGroovyInterceptor.isAssignableFrom(lazyInitializerType)
-
-        where:
-        registration   | configClass
-        'addInitiator' | OwnBuilderInitiatorProxyFactoryConfiguration
-        'addService'   | OwnBuilderServiceProxyFactoryConfiguration
     }
 
     void "GORM's proxy factory replaces one that is contributed when the service registry is built"() {

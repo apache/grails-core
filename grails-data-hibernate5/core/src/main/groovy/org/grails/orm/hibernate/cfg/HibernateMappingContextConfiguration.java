@@ -20,6 +20,7 @@
 package org.grails.orm.hibernate.cfg;
 
 import java.io.IOException;
+import java.lang.reflect.Field;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collection;
@@ -49,6 +50,7 @@ import org.hibernate.boot.registry.classloading.internal.ClassLoaderServiceImpl;
 import org.hibernate.boot.registry.classloading.spi.ClassLoaderService;
 import org.hibernate.boot.registry.selector.spi.StrategySelector;
 import org.hibernate.boot.spi.MetadataContributor;
+import org.hibernate.bytecode.internal.ProxyFactoryFactoryInitiator;
 import org.hibernate.bytecode.spi.ProxyFactoryFactory;
 import org.hibernate.cfg.AvailableSettings;
 import org.hibernate.cfg.Configuration;
@@ -56,9 +58,11 @@ import org.hibernate.cfg.Environment;
 import org.hibernate.context.spi.CurrentSessionContext;
 import org.hibernate.internal.util.config.ConfigurationHelper;
 import org.hibernate.property.access.spi.PropertyAccessStrategy;
-import org.hibernate.service.Service;
 import org.hibernate.service.ServiceRegistry;
+import org.hibernate.service.internal.ProvidedService;
 import org.hibernate.service.spi.ServiceRegistryImplementor;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 import org.springframework.beans.BeansException;
 import org.springframework.context.ApplicationContext;
@@ -93,6 +97,8 @@ import org.grails.orm.hibernate.proxy.GrailsBytecodeProvider;
  */
 public class HibernateMappingContextConfiguration extends Configuration implements ApplicationContextAware {
     private static final long serialVersionUID = -7115087342689305517L;
+
+    private static final Logger LOG = LoggerFactory.getLogger(HibernateMappingContextConfiguration.class);
 
     private static final String RESOURCE_PATTERN = "/**/*.class";
 
@@ -324,11 +330,9 @@ public class HibernateMappingContextConfiguration extends Configuration implemen
         // behavior via GrailsBytecodeProvider. PojoEntityTuplizer resolves the ProxyFactoryFactory
         // from the service registry, so a provided service wins over the default initiator, and
         // over one that a library on the classpath contributes when the registry is built. A
-        // ProxyFactoryFactory that a subclass registered in createStandardServiceRegistryBuilder,
-        // on the builder of the base method, is kept, as it was before Grails 8. The registrations
-        // of a builder the subclass created itself cannot be read, so its factory is replaced too.
-        if (!(standardServiceRegistryBuilder instanceof ProxyFactoryTrackingServiceRegistryBuilder builder) ||
-                !builder.proxyFactoryFactoryRegistered) {
+        // ProxyFactoryFactory that a subclass registered in createStandardServiceRegistryBuilder
+        // is kept, as it was before Grails 8.
+        if (!registersProxyFactoryFactory(standardServiceRegistryBuilder)) {
             standardServiceRegistryBuilder.addService(ProxyFactoryFactory.class,
                     new GrailsBytecodeProvider().getProxyFactoryFactory());
         }
@@ -370,15 +374,13 @@ public class HibernateMappingContextConfiguration extends Configuration implemen
      * Creates the standard service registry builder. Subclasses can override to customize the creation of the StandardServiceRegistry.
      * A {@link ProxyFactoryFactory} that a subclass registers on the builder this method returns, with
      * {@link StandardServiceRegistryBuilder#addInitiator} or {@link StandardServiceRegistryBuilder#addService}, builds the
-     * entity proxies in place of GORM's Groovy-aware one. An override has to register it on the builder that
-     * {@code super.createStandardServiceRegistryBuilder(bootstrapServiceRegistry)} returns: Hibernate does not expose the
-     * registrations of a builder, so a factory registered on a builder the override creates itself is replaced by GORM's.
+     * entity proxies in place of GORM's Groovy-aware one.
      *
      * @param bootstrapServiceRegistry The {@link BootstrapServiceRegistry}
      * @return The {@link StandardServiceRegistryBuilder}
      */
     protected StandardServiceRegistryBuilder createStandardServiceRegistryBuilder(BootstrapServiceRegistry bootstrapServiceRegistry) {
-        return new ProxyFactoryTrackingServiceRegistryBuilder(bootstrapServiceRegistry);
+        return new StandardServiceRegistryBuilder(bootstrapServiceRegistry);
     }
 
     /**
@@ -417,33 +419,33 @@ public class HibernateMappingContextConfiguration extends Configuration implemen
     }
 
     /**
-     * The builder {@link #createStandardServiceRegistryBuilder} returns, which notes whether a {@link ProxyFactoryFactory}
-     * is registered on it, so that GORM does not replace one that a subclass registers there.
+     * Whether a {@link ProxyFactoryFactory} other than Hibernate's default is registered on the builder, as an initiator
+     * or as a provided service. Hibernate does not expose the registrations of a builder, so its fields are read.
      */
-    private static final class ProxyFactoryTrackingServiceRegistryBuilder extends StandardServiceRegistryBuilder {
-
-        private boolean proxyFactoryFactoryRegistered;
-
-        ProxyFactoryTrackingServiceRegistryBuilder(BootstrapServiceRegistry bootstrapServiceRegistry) {
-            super(bootstrapServiceRegistry);
-        }
-
-        @Override
-        @SuppressWarnings("rawtypes")
-        public StandardServiceRegistryBuilder addInitiator(StandardServiceInitiator initiator) {
-            if (ProxyFactoryFactory.class.equals(initiator.getServiceInitiated())) {
-                proxyFactoryFactoryRegistered = true;
+    private static boolean registersProxyFactoryFactory(StandardServiceRegistryBuilder builder) {
+        try {
+            for (Object initiator : (List<?>) readBuilderField(builder, "initiators")) {
+                if (initiator != ProxyFactoryFactoryInitiator.INSTANCE &&
+                        ProxyFactoryFactory.class.equals(((StandardServiceInitiator<?>) initiator).getServiceInitiated())) {
+                    return true;
+                }
             }
-            return super.addInitiator(initiator);
-        }
-
-        @Override
-        @SuppressWarnings("rawtypes")
-        public StandardServiceRegistryBuilder addService(Class serviceRole, Service service) {
-            if (ProxyFactoryFactory.class.equals(serviceRole)) {
-                proxyFactoryFactoryRegistered = true;
+            for (Object providedService : (List<?>) readBuilderField(builder, "providedServices")) {
+                if (ProxyFactoryFactory.class.equals(((ProvidedService<?>) providedService).getServiceRole())) {
+                    return true;
+                }
             }
-            return super.addService(serviceRole, service);
         }
+        catch (ReflectiveOperationException | RuntimeException e) {
+            LOG.warn("Could not read the services registered on the Hibernate service registry builder, so GORM's proxy factory " +
+                    "replaces a ProxyFactoryFactory registered there: {}", e.toString());
+        }
+        return false;
+    }
+
+    private static Object readBuilderField(StandardServiceRegistryBuilder builder, String name) throws ReflectiveOperationException {
+        Field field = StandardServiceRegistryBuilder.class.getDeclaredField(name);
+        field.setAccessible(true);
+        return field.get(builder);
     }
 }

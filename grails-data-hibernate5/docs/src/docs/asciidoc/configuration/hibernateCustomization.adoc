@@ -46,7 +46,7 @@ hibernate:
 
 The customized version should extend `HibernateMappingContextConfiguration` and using this class you can add additional classes, packages, `hbm.cfg.xml` files and so on.
 
-GORM builds the proxies of your domain classes with a Groovy-aware Hibernate `ProxyFactoryFactory`, so that reading the `id` or the `metaClass` of a proxy, or testing its truth, does not initialize it. To build them with a `ProxyFactoryFactory` of your own, override `createStandardServiceRegistryBuilder` and register it, with `addInitiator` or `addService`, on the builder that `super.createStandardServiceRegistryBuilder(bootstrapServiceRegistry)` returns. GORM then does not register its own:
+GORM builds the proxies of your domain classes with a Groovy-aware Hibernate `ProxyFactoryFactory`, so that reading the `id` or the `metaClass` of a proxy, or testing its truth, does not initialize it. To build them with a `ProxyFactoryFactory` of your own, register it on the builder that `createStandardServiceRegistryBuilder` returns, with `addInitiator` or `addService`. GORM then does not register its own:
 
 [source,groovy]
 ----
@@ -59,8 +59,6 @@ class MyHibernateMappingContextConfiguration extends HibernateMappingContextConf
     }
 }
 ----
-
-The override has to build on the builder of the superclass method. GORM cannot see a factory that is registered on a builder the override creates itself, with `new StandardServiceRegistryBuilder(bootstrapServiceRegistry)`, and replaces it with its own.
 
 Proxies built by another factory do not get GORM's handling of these Groovy calls.
 
