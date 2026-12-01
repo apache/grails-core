@@ -387,12 +387,12 @@ public class CriteriaMethodInvoker {
     }
 
     /**
-     * Joins the association of a block inside a junction, or inside a junction inside another block, with a join type
-     * for the criteria only, so that it fetches nothing, as on 8.0.0: a fetch would fill a bag once for each element
+     * Joins the association of a block, or of a join, inside a junction, or inside a junction inside another block,
+     * with a join type for the criteria only, so that it fetches nothing, as on 8.0.0: a fetch would fill a bag once for each element
      * that the block matches, and two blocks of bags would fetch two bags. The join type is recorded as one that a
      * fetch mode replaced, which the join that the criteria make keeps, unless the query fetches the association.
      */
-    private static void joinWithoutFetch(DetachedCriteria<?> criteria, String name, JoinType joinType) {
+    static void joinWithoutFetch(DetachedCriteria<?> criteria, String name, JoinType joinType) {
         boolean fetched = criteria.getFetchStrategies().get(name) == FetchType.EAGER;
         criteria.join(name, joinType);
         if (!fetched) {

@@ -39,6 +39,7 @@ import groovy.util.logging.Slf4j
 import org.grails.datastore.mapping.query.Query as GormQuery
 
 import jakarta.persistence.FetchType
+import jakarta.persistence.FlushModeType
 import jakarta.persistence.LockModeType
 import jakarta.persistence.TransactionRequiredException
 import jakarta.persistence.criteria.CriteriaBuilder
@@ -485,8 +486,9 @@ class HibernateGormStaticApi<D> extends GormStaticApi<D> {
 
     /**
      * Runs the criteria of {@code findWhere} or {@code findAllWhere} as a detached criteria runs them, and applies
-     * the {@code readOnly}, {@code flushMode}, {@code fetchSize} and {@code timeout} arguments and the read-only hint,
-     * as the HQL query of a call without a sort or a join type does. A detached criteria does not read them.
+     * the {@code readOnly}, {@code flushMode}, {@code fetchSize} and {@code timeout} arguments and the read-only,
+     * flush mode, fetch size and timeout hints, and rejects a negative {@code max} or {@code offset}, as the HQL
+     * query of a call without a sort or a join type does. A detached criteria does not read them.
      */
     private Object withWhereCriteria(Map queryMap, Map<String, Object> args, Closure callable) {
         DetachedCriteria<D> criteria = whereCriteria(queryMap)
@@ -519,6 +521,16 @@ class HibernateGormStaticApi<D> extends GormStaticApi<D> {
     }
 
     private static void applyQuerySettings(HibernateQuery query, Map<String, Object> args) {
+        // the criteria query leaves out a negative max or offset and lists every row, where Hibernate rejects it for
+        // the HQL query of an unsorted call
+        Object max = args.get(HibernateQueryArgument.MAX.value())
+        if (max != null && HqlQueryMethods.toInteger(max) < 0) {
+            throw new IllegalArgumentException('Max results cannot be negative')
+        }
+        Object offset = args.get(HibernateQueryArgument.OFFSET.value())
+        if (offset != null && HqlQueryMethods.toInteger(offset) < 0) {
+            throw new IllegalArgumentException('First result cannot be negative')
+        }
         if (args.containsKey(HibernateQueryArgument.READ_ONLY.value())) {
             query.setReadOnly(HqlQueryMethods.toBoolean(args.get(HibernateQueryArgument.READ_ONLY.value())))
         }
@@ -535,6 +547,34 @@ class HibernateGormStaticApi<D> extends GormStaticApi<D> {
         if (args.containsKey(HibernateQueryArgument.TIMEOUT.value())) {
             query.setTimeout(HqlQueryMethods.toInteger(args.get(HibernateQueryArgument.TIMEOUT.value())))
         }
+        // the HQL query hands Hibernate the hints after the arguments, so the hints that the criteria query has a
+        // setting for win over the arguments here too, read as Hibernate reads them
+        if (args.containsKey(AvailableHints.HINT_FLUSH_MODE)) {
+            query.setHibernateFlushMode(hintFlushMode(args.get(AvailableHints.HINT_FLUSH_MODE)))
+        }
+        if (args.containsKey(AvailableHints.HINT_FETCH_SIZE)) {
+            query.setFetchSize(HqlQueryMethods.toInteger(args.get(AvailableHints.HINT_FETCH_SIZE)))
+        }
+        if (args.containsKey(AvailableHints.HINT_TIMEOUT)) {
+            query.setTimeout(HqlQueryMethods.toInteger(args.get(AvailableHints.HINT_TIMEOUT)))
+        }
+        if (args.containsKey(AvailableHints.HINT_SPEC_QUERY_TIMEOUT)) {
+            // in milliseconds, which Hibernate rounds to the seconds of the query timeout
+            query.setTimeout((int) Math.round(HqlQueryMethods.toInteger(args.get(AvailableHints.HINT_SPEC_QUERY_TIMEOUT)) / 1000.0d))
+        }
+    }
+
+    /**
+     * The flush mode of the flush mode hint, read as Hibernate reads it for the HQL query.
+     */
+    private static FlushMode hintFlushMode(Object flushMode) {
+        if (flushMode instanceof FlushMode) {
+            return (FlushMode) flushMode
+        }
+        if (flushMode instanceof FlushModeType) {
+            return FlushMode.fromJpaFlushMode((FlushModeType) flushMode)
+        }
+        return FlushMode.interpretExternalSetting(String.valueOf(flushMode))
     }
 
     /**

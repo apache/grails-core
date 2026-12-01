@@ -39,6 +39,7 @@ import jakarta.persistence.criteria.JoinType
 import org.hibernate.FetchMode
 import org.hibernate.FlushMode
 import org.hibernate.Hibernate
+import org.hibernate.jpa.AvailableHints
 import org.hibernate.resource.jdbc.spi.StatementInspector
 
 /**
@@ -440,6 +441,42 @@ class AssociationSortSpec extends GrailsDataTckSpec<GrailsDataHibernate7TckManag
         'or'     | "or { cards { like('name', 'card%') }; eq('name', 'b2') }"                       | { -> AssociationSortBoard.withCriteria { or { cards { like('name', 'card%') }; eq('name', 'b2') } } } || ['b1', 'b2']
     }
 
+    void 'join inside #junction gives its join type to the criteria and fetches nothing: #criteria'() {
+        given: 'a board and its cards, which both have labels in a bag'
+        saveBoardsWithLabels()
+
+        when:
+        final boards = query.call()
+
+        then: 'as on 8.0.0, where the criteria evaluated the closure of the junction themselves, the join fetches no bag, so the query can join both bags of a board'
+        boards*.name.sort() == expected
+        boards.every { Hibernate.isInitialized(it.cards) == ('cards' in fetched) && !Hibernate.isInitialized(it.labels) }
+
+        where:
+        junction | criteria                                                                                                   | fetched   | query || expected
+        'or'     | "or { join('cards', JoinType.LEFT); join('labels', JoinType.LEFT); eq('name', 'b1') }"                     | []        | { -> AssociationSortBoard.withCriteria { or { join('cards', JoinType.LEFT); join('labels', JoinType.LEFT); eq('name', 'b1') } } } || ['b1']
+        'or'     | "list(max: 10) { or { join('cards', JoinType.LEFT); join('labels', JoinType.LEFT); eq('name', 'b1') } }"   | []        | { -> AssociationSortBoard.createCriteria().list(max: 10) { or { join('cards', JoinType.LEFT); join('labels', JoinType.LEFT); eq('name', 'b1') } } } || ['b1']
+        'or'     | "or { join('cards'); join('labels'); eq('name', 'b1') }"                                                   | []        | { -> AssociationSortBoard.withCriteria { or { join('cards'); join('labels'); eq('name', 'b1') } } } || ['b1']
+        'and'    | "and { join('cards', JoinType.LEFT); join('labels', JoinType.LEFT); eq('name', 'b1') }"                    | []        | { -> AssociationSortBoard.withCriteria { and { join('cards', JoinType.LEFT); join('labels', JoinType.LEFT); eq('name', 'b1') } } } || ['b1']
+        'not'    | "not { join('cards', JoinType.LEFT); eq('name', 'b1') }"                                                   | []        | { -> AssociationSortBoard.withCriteria { not { join('cards', JoinType.LEFT); eq('name', 'b1') } } } || ['b2']
+        'or'     | "cards { or { join('labels', JoinType.LEFT); eq('name', 'card1') } }, whose block fetches the cards"       | ['cards'] | { -> AssociationSortBoard.withCriteria { cards { or { join('labels', JoinType.LEFT); eq('name', 'card1') } } } } || ['b1']
+    }
+
+    void 'join without a join type inside or neither joins nor fetches the association: #criteria'() {
+        when:
+        final teams = query.call()
+
+        then: 'as on 8.0.0, the query keeps the team without a club and loads no club'
+        teams*.name.sort() == ['Arsenal First Team', 'Unattached First Team']
+        teams.every { it.name == 'Unattached First Team' || !Hibernate.isInitialized(it.club) }
+        !(teams instanceof PagedResultList) || teams.totalCount == 2
+
+        where:
+        criteria                                                                                    | query
+        "or { join('club'); eq('name', 'Unattached First Team'); eq('name', 'Arsenal First Team') }" | { -> Team.withCriteria { or { join('club'); eq('name', 'Unattached First Team'); eq('name', 'Arsenal First Team') } } }
+        "list(max: 10) { or { join('club'); ... } }"                                                | { -> Team.createCriteria().list(max: 10) { or { join('club'); eq('name', 'Unattached First Team'); eq('name', 'Arsenal First Team') } } }
+    }
+
     void 'a block inside a junction inside the block of a collection does not fetch an association of the queried class with its name: #criteria'() {
         given: 'a board and its cards, which both have labels in a bag'
         saveBoardsWithLabels()
@@ -554,6 +591,26 @@ class AssociationSortSpec extends GrailsDataTckSpec<GrailsDataHibernate7TckManag
         'a sort by a club' | [max: '0', sort: 'club.name']
     }
 
+    void '#method with #sort rejects #argument, as without a sort'() {
+        when: 'the filter matches every contract'
+        query.call()
+
+        then: 'as on 8.0.0, where Hibernate rejected the value for the HQL query of a call with or without a sort, so the call does not list every contract'
+        IllegalArgumentException e = thrown()
+        e.message == message
+
+        where:
+        method         | sort                 | argument     | message                           | query
+        'findAllWhere' | 'no sort'            | 'max: -1'    | 'Max results cannot be negative'  | { -> Contract.findAllWhere([salary: 1G], [max: -1]) }
+        'findAllWhere' | 'a sort by salary'   | 'max: -1'    | 'Max results cannot be negative'  | { -> Contract.findAllWhere([salary: 1G], [max: -1, sort: 'salary']) }
+        'findAllWhere' | 'a sort by a player' | "max: '-1'"  | 'Max results cannot be negative'  | { -> Contract.findAllWhere([salary: 1G], [max: '-1', sort: 'player.name']) }
+        'findAllWhere' | 'no sort'            | 'offset: -1' | 'First result cannot be negative' | { -> Contract.findAllWhere([salary: 1G], [offset: -1]) }
+        'findAllWhere' | 'a sort by salary'   | 'offset: -1' | 'First result cannot be negative' | { -> Contract.findAllWhere([salary: 1G], [offset: -1, sort: 'salary']) }
+        'findAllWhere' | 'a sort by a player' | 'offset: -1' | 'First result cannot be negative' | { -> Contract.findAllWhere([salary: 1G], [max: 2, offset: -1, sort: 'player.name']) }
+        'findWhere'    | 'no sort'            | 'offset: -1' | 'First result cannot be negative' | { -> Contract.findWhere([salary: 1G], [offset: -1]) }
+        'findWhere'    | 'a sort by a player' | 'offset: -1' | 'First result cannot be negative' | { -> Contract.findWhere([salary: 1G], [offset: -1, sort: 'player.name']) }
+    }
+
     void '#method sorted by #sort with readOnly returns a team whose change is not written'() {
         when:
         final Team team = query.call()
@@ -597,6 +654,30 @@ class AssociationSortSpec extends GrailsDataTckSpec<GrailsDataHibernate7TckManag
         'findAllWhere' | 'a sort by a club' | { Map args -> Team.findAllWhere([name: 'Arsenal First Team'], args + [sort: 'club.name', order: 'desc']).size() }
     }
 
+    void '#method with #sort applies the flush mode hint ALWAYS as without a sort'() {
+        given: 'a session that flushes only when it is asked to'
+        manager.hibernateSession.hibernateFlushMode = FlushMode.MANUAL
+
+        when: 'a team with a club is renamed in the session, and the query runs without a flush mode'
+        Team.findByName('Chelsea First Team').name = 'Arsenal First Team'
+        final withoutFlushMode = query.call([:])
+        manager.session.clear()
+
+        and: 'another team with a club is renamed in the session, and the query runs with the flush mode hint ALWAYS'
+        Team.findByName('Manchester United First Team').name = 'Arsenal First Team'
+        final withFlushMode = query.call([(AvailableHints.HINT_FLUSH_MODE): 'ALWAYS'])
+
+        then: 'only the query with the hint flushes the rename before it runs'
+        withoutFlushMode == 1
+        withFlushMode == 2
+
+        where:
+        method         | sort               | query
+        'findAllWhere' | 'no sort'          | { Map args -> Team.findAllWhere([name: 'Arsenal First Team'], args).size() }
+        'findAllWhere' | 'a sort by name'   | { Map args -> Team.findAllWhere([name: 'Arsenal First Team'], args + [sort: 'name']).size() }
+        'findAllWhere' | 'a sort by a club' | { Map args -> Team.findAllWhere([name: 'Arsenal First Team'], args + [sort: 'club.name', order: 'desc']).size() }
+    }
+
     void '#method with #sort reads #argument as without a sort, and rejects a value that is not a number'() {
         when:
         query.call()
@@ -610,6 +691,22 @@ class AssociationSortSpec extends GrailsDataTckSpec<GrailsDataHibernate7TckManag
         'findWhere'    | 'timeout'   | 'a sort'    | { Team.findWhere([name: 'Arsenal First Team'], [timeout: 'soon', sort: 'name']) }
         'findAllWhere' | 'fetchSize' | 'no sort'   | { Team.findAllWhere([name: 'Arsenal First Team'], [fetchSize: 'many']) }
         'findAllWhere' | 'fetchSize' | 'a sort'    | { Team.findAllWhere([name: 'Arsenal First Team'], [fetchSize: 'many', sort: 'name']) }
+    }
+
+    void '#method with #sort reads the hint #hint as without a sort, and rejects a value that is not a number'() {
+        when:
+        method == 'findWhere' ?
+                Team.findWhere([name: 'Arsenal First Team'], [(hint): 'soon'] + (sorted ? [sort: 'name'] : [:])) :
+                Team.findAllWhere([name: 'Arsenal First Team'], [(hint): 'soon'] + (sorted ? [sort: 'name'] : [:]))
+
+        then:
+        thrown(IllegalArgumentException)
+
+        where:
+        [method, hint, sorted] << [['findWhere', 'findAllWhere'],
+                                   [AvailableHints.HINT_TIMEOUT, AvailableHints.HINT_SPEC_QUERY_TIMEOUT, AvailableHints.HINT_FETCH_SIZE],
+                                   [false, true]].combinations()
+        sort = sorted ? 'a sort' : 'no sort'
     }
 
     void '#method sorted by name with #fetch in the fetch argument returns the team, as without a sort'() {

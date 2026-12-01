@@ -392,14 +392,28 @@ public class HibernateCriteriaBuilder extends GroovyObjectSupport implements Bui
      */
     @Override
     public BuildableCriteria join(String associationPath) {
-        // a fetch mode: the association is fetched with a left join, which never leaves out an instance
-        hibernateQuery.join(associationPath);
+        if (criteriaMethodInvoker.isInJunction()) {
+            // inside and, or and not, join neither fetches nor joins the association, as when the criteria evaluated
+            // the closure of the junction themselves: a fetch mode of the criteria is fetched here, so nothing is
+            // recorded
+            return this;
+        } else {
+            // a fetch mode: the association is fetched with a left join, which never leaves out an instance
+            hibernateQuery.join(associationPath);
+        }
         return this;
     }
 
     @Override
     public BuildableCriteria join(String property, JoinType joinType) {
-        hibernateQuery.join(property, joinType);
+        if (criteriaMethodInvoker.isInJunction()) {
+            // inside and, or and not, join gives the criteria the join type of the association and fetches nothing,
+            // as it did when the criteria evaluated the closure of the junction themselves, so the bags of two joins
+            // are not fetched together
+            CriteriaMethodInvoker.joinWithoutFetch(hibernateQuery.getDetachedCriteria(), property, joinType);
+        } else {
+            hibernateQuery.join(property, joinType);
+        }
         return this;
     }
 
