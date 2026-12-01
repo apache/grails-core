@@ -1411,6 +1411,10 @@ keeps the columns it has, and `hbm2ddl.auto: update` does not change an existing
 The one difference from a `String` property is a `maxSize` shorter than the longest constant name: `maxSize` does not validate an
 enum, so the column is made as long as the longest name, and no value of the enum fails at the database.
 
+==== `length` on the id in `MappingBuilder.orm` sizes the id column
+
+As of Grails 7.0.18, with GORM for Hibernate 5, a `length` given to the identifier in `MappingBuilder.orm`, as in `id generator: 'assigned', length: 20`, sizes the id column, as it does in a `mapping` closure. Previously it was ignored, and the column was created with the default length of 255. A column that Grails creates now has the shorter length, which refuses a longer identifier. To keep the previous column, remove `length`.
+
 ==== A JSON number of more than 1,000 characters is parsed as a string
 
 `request.JSON`, `JSON.parse` and the `JSONObject` and `JSONArray` constructors that take a `String` no longer convert an
