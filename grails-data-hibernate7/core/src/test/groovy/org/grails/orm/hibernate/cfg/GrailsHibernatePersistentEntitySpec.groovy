@@ -198,6 +198,31 @@ class GrailsHibernatePersistentEntitySpec extends HibernateGormDatastoreSpec {
         "gives it a column"      | "firm_column"  || ":tenantId = firm_column"
     }
 
+    void "test getMultiTenantFilterCondition of a subclass when its root #root"() {
+        given:
+        GrailsHibernatePersistentEntity entity = Spy(HibernatePersistentEntity, constructorArgs: [Person, getMappingContext()])
+        def tenantIdProp = Stub(TenantId, additionalInterfaces: [HibernatePersistentProperty])
+        tenantIdProp.getName() >> "firmId"
+        ((HibernatePersistentProperty) tenantIdProp).getColumnName(null) >> "sub_firm"
+        entity.getTenantId() >> tenantIdProp
+
+        def rootProp = Stub(HibernatePersistentProperty)
+        rootProp.getColumnName(null) >> "root_firm"
+        def rootEntity = Stub(GrailsHibernatePersistentEntity)
+        rootEntity.getHibernatePropertyByName("firmId") >> (rootHasIt ? rootProp : null)
+        entity.getRootEntity() >> rootEntity
+
+        def fetcher = Stub(DefaultColumnNameFetcher, constructorArgs: [Stub(org.grails.orm.hibernate.cfg.PersistentEntityNamingStrategy)])
+
+        expect:
+        entity.getMultiTenantFilterCondition(fetcher) == expected
+
+        where:
+        root                                   | rootHasIt || expected
+        "declares the tenant id property"      | true      || ":tenantId = root_firm"
+        "has no property of that name"         | false     || ":tenantId = sub_firm"
+    }
+
     void "test getSchema and getCatalog"() {
         given:
         GrailsHibernatePersistentEntity entity = getPersistentEntity(CustomTableEntity) as GrailsHibernatePersistentEntity

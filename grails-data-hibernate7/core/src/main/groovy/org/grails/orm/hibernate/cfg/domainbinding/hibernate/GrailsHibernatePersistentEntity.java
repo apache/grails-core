@@ -291,10 +291,18 @@ public interface GrailsHibernatePersistentEntity extends PersistentEntity {
     }
 
     default String getMultiTenantFilterCondition(DefaultColumnNameFetcher fetcher) {
-        // The column the mapping gives the tenant id, as it is bound, or else the default one
-        return Optional.ofNullable(getHibernateTenantId())
-                .map(tenantId -> Optional.ofNullable(tenantId.getColumnName(null))
-                        .orElseGet(() -> fetcher.getDefaultColumnName(tenantId)))
+        // The column the mapping gives the tenant id, as it is bound, or else the default one. A property a subclass
+        // inherits is bound to the column its root entity maps in every inheritance mode, whatever the subclass maps,
+        // so a tenant id the root declares takes the root's column
+        HibernatePersistentProperty tenantId = getHibernateTenantId();
+        HibernatePersistentProperty bound = Optional.ofNullable(tenantId)
+                .flatMap(own -> Optional.ofNullable(getRootEntity())
+                        .filter(GrailsHibernatePersistentEntity.class::isInstance)
+                        .map(root -> ((GrailsHibernatePersistentEntity) root).getHibernatePropertyByName(own.getName())))
+                .orElse(tenantId);
+        return Optional.ofNullable(bound)
+                .map(property -> Optional.ofNullable(property.getColumnName(null))
+                        .orElseGet(() -> fetcher.getDefaultColumnName(property)))
                 .map(columnName -> ":tenantId = " + columnName)
                 .orElse(null);
     }

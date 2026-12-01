@@ -48,7 +48,9 @@ class MultiTenancyTenantIdColumnSpec extends Specification {
         ]
         datastore = new HibernateDatastore(DatastoreUtils.createPropertyResolver(config), TenantColumnLedger,
                 TenantColumnSubLedger, TenantColumnJournal, TenantColumnShelf, TenantColumnBook, TenantColumnCase,
-                TenantColumnItem)
+                TenantColumnItem, OverrideLedger, OverrideSubLedger, OverrideJoinedLedger, OverrideJoinedSubLedger,
+                OverrideUnionLedger, OverrideUnionSubLedger, OverrideShelf, OverrideUnionShelf,
+                PlainRecord, TenantRecord, TenantRecordShelf)
 
         // The data is written without reading a filtered collection, so that a broken filter fails the features
         System.setProperty(SystemPropertyTenantResolver.PROPERTY_NAME, 'acme')
@@ -67,6 +69,27 @@ class MultiTenancyTenantIdColumnSpec extends Specification {
             def session = datastore.sessionFactory.currentSession
             session.createNativeQuery("update tenant_column_book set book_firm = 'beta' where title = 'A beta book'").executeUpdate()
             session.createNativeQuery("update tenant_column_item set item_firm = 'beta' where title = 'A beta item'").executeUpdate()
+            // A subclass that maps a column of its own for the tenant id, in each inheritance mode
+            new OverrideShelf(name: 'Shared shelf')
+                    .addToLedgers(new OverrideSubLedger(name: 'An acme sub ledger'))
+                    .addToLedgers(new OverrideSubLedger(name: 'A beta sub ledger'))
+                    .save(failOnError: true)
+            new OverrideJoinedSubLedger(name: 'An acme sub ledger').save(failOnError: true)
+            new OverrideJoinedSubLedger(name: 'A beta sub ledger').save(failOnError: true)
+            new OverrideUnionShelf(name: 'Shared shelf')
+                    .addToLedgers(new OverrideUnionSubLedger(name: 'An acme sub ledger'))
+                    .addToLedgers(new OverrideUnionSubLedger(name: 'A beta sub ledger'))
+                    .save(failOnError: true, flush: true)
+            // A root that is not multi-tenant, whose subclass takes a property the root declares as its tenant id
+            new TenantRecordShelf(name: 'Shared shelf')
+                    .addToRecords(new TenantRecord(name: 'An acme record'))
+                    .addToRecords(new TenantRecord(name: 'A beta record'))
+                    .save(failOnError: true, flush: true)
+            session.createNativeQuery("update plain_record set record_firm = 'beta' where name = 'A beta record'").executeUpdate()
+            // Each subclass's tenant id lives in the column its root maps: the subclass's mapping creates none
+            session.createNativeQuery("update override_ledger set ledger_firm = 'beta' where name = 'A beta sub ledger'").executeUpdate()
+            session.createNativeQuery("update override_joined_ledger set joined_firm = 'beta' where name = 'A beta sub ledger'").executeUpdate()
+            session.createNativeQuery("update override_union_sub_ledger set union_firm = 'beta' where name = 'A beta sub ledger'").executeUpdate()
         }
         System.setProperty(SystemPropertyTenantResolver.PROPERTY_NAME, 'beta')
         TenantColumnLedger.withTransaction {
@@ -113,6 +136,65 @@ class MultiTenancyTenantIdColumnSpec extends Specification {
         description           | elements
         'a foreign key'       | { -> TenantColumnShelf.findByName('Shared shelf').books }
         'a criteria join'     | { -> TenantColumnShelf.where { books { title ==~ '%book' } }.list()*.books.flatten().unique() }
+    }
+
+    void 'a subclass that maps a tenant id column of its own is filtered by the column of its root, #mode'() {
+        when:
+        List<String> names = type.withTransaction { type.list()*.name.sort() }
+
+        then:
+        names == ['An acme sub ledger']
+
+        when: 'a tenant that has none'
+        System.setProperty(SystemPropertyTenantResolver.PROPERTY_NAME, 'other')
+
+        then:
+        type.withTransaction { type.count() } == 0
+
+        where:
+        mode                           | type
+        'in one table'                 | OverrideSubLedger
+        'with a table per subclass'    | OverrideJoinedSubLedger
+        'with a table per class'       | OverrideUnionSubLedger
+    }
+
+    void 'a collection of a subclass that maps a tenant id column of its own holds the elements of the current tenant only, #mode'() {
+        when:
+        List<String> names = shelf.withTransaction { shelf.findByName('Shared shelf').ledgers*.name.sort() }
+
+        then:
+        names == ['An acme sub ledger']
+
+        when:
+        System.setProperty(SystemPropertyTenantResolver.PROPERTY_NAME, 'beta')
+        names = shelf.withTransaction { shelf.findByName('Shared shelf').ledgers*.name.sort() }
+
+        then:
+        names == ['A beta sub ledger']
+
+        // A joined subclass is left out: the collection filter names the subclass's own table, while its tenant id
+        // column is in its root's table, whatever column it maps
+        where:
+        mode                           | shelf
+        'in one table'                 | OverrideShelf
+        'with a table per class'       | OverrideUnionShelf
+    }
+
+    void 'a collection of a subclass whose tenant id is a property its root declares is filtered by the column the root maps'() {
+        when:
+        List<String> held = TenantRecordShelf.withTransaction {
+            TenantRecordShelf.findByName('Shared shelf').records*.name.sort()
+        }
+
+        then:
+        held == ['An acme record']
+
+        when:
+        System.setProperty(SystemPropertyTenantResolver.PROPERTY_NAME, 'beta')
+        held = TenantRecordShelf.withTransaction { TenantRecordShelf.findByName('Shared shelf').records*.name.sort() }
+
+        then:
+        held == ['A beta record']
     }
 
     void 'a collection with a join table holds the elements of the current tenant only'() {
@@ -193,4 +275,101 @@ class TenantColumnItem implements MultiTenant<TenantColumnItem> {
         tenantId name: 'firmId'
         firmId column: 'item_firm'
     }
+}
+
+@Entity
+class OverrideLedger implements MultiTenant<OverrideLedger> {
+    String name
+    String firmId
+
+    static mapping = {
+        tenantId name: 'firmId'
+        firmId column: 'ledger_firm'
+    }
+}
+
+@Entity
+class OverrideSubLedger extends OverrideLedger {
+
+    static mapping = {
+        firmId column: 'sub_firm'
+    }
+}
+
+@Entity
+class OverrideJoinedLedger implements MultiTenant<OverrideJoinedLedger> {
+    String name
+    String firmId
+
+    static mapping = {
+        tablePerHierarchy false
+        tenantId name: 'firmId'
+        firmId column: 'joined_firm'
+    }
+}
+
+@Entity
+class OverrideJoinedSubLedger extends OverrideJoinedLedger {
+
+    static mapping = {
+        firmId column: 'joined_sub_firm'
+    }
+}
+
+@Entity
+class OverrideUnionLedger implements MultiTenant<OverrideUnionLedger> {
+    String name
+    String firmId
+
+    static mapping = {
+        tablePerConcreteClass true
+        id generator: 'increment'
+        tenantId name: 'firmId'
+        firmId column: 'union_firm'
+    }
+}
+
+@Entity
+class OverrideUnionSubLedger extends OverrideUnionLedger {
+
+    static mapping = {
+        firmId column: 'union_sub_firm'
+    }
+}
+
+@Entity
+class OverrideShelf {
+    String name
+    static hasMany = [ledgers: OverrideSubLedger]
+}
+
+@Entity
+class OverrideUnionShelf {
+    String name
+    static hasMany = [ledgers: OverrideUnionSubLedger]
+}
+
+@Entity
+class PlainRecord {
+    String name
+    String firmId
+
+    static mapping = {
+        firmId column: 'record_firm'
+    }
+}
+
+@Entity
+class TenantRecord extends PlainRecord implements MultiTenant<TenantRecord> {
+
+    static mapping = {
+        tenantId name: 'firmId'
+        firmId column: 'tenant_record_firm'
+    }
+}
+
+@Entity
+class TenantRecordShelf {
+    String name
+    static hasMany = [records: TenantRecord]
 }
