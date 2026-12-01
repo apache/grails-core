@@ -411,9 +411,16 @@ This section applies to a pull request that fixes, or sets out to fix, a bug or 
 request that adds a feature or other new functionality.
 
 A fix for an issue that needs fixing soon, such as a regression in a release, should not wait on bugs that were
-already there. Contributors to an Apache project are volunteers who choose what they work on: a review can suggest
-more work, but it cannot require it. A bug fix is approved on the behaviour it claims to fix. A fix that takes on
-every related case a review finds collects new findings against the code added for those cases, and does not merge.
+already there. Contributors to an Apache project are volunteers: "All participants in ASF projects are volunteers"
+([How the ASF works](https://www.apache.org/foundation/how-it-works.html)), and each has "the right to set your own
+priorities and do the work that scratches your own itch" ([Committers'
+FAQ](https://infra.apache.org/committers.html)). A review can suggest more work, but it cannot require it. A veto of a
+change needs "a technical justification showing why the change is bad" ([Apache Voting
+Process](https://www.apache.org/foundation/voting.html)), and a bug that was already there does not show that. The
+Incubator advises the same: "encourage developers by suggesting new related work they may like to volunteer to work
+on" ([Guide to Successful Community Building](https://incubator.apache.org/guides/community.html)). A bug fix is
+approved on the behaviour it claims to fix. A fix that takes on every related case a review finds collects new
+findings against the code added for those cases, and does not merge.
 
 * **In scope** are the behaviour the pull request claims to fix, in its description and its linked issue; any
   behaviour that differs from the base branch because of the pull request, which is a regression; defects in the code
