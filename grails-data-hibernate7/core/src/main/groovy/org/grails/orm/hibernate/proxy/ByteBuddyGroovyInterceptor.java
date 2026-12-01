@@ -20,6 +20,9 @@ package org.grails.orm.hibernate.proxy;
 
 import java.lang.reflect.Method;
 
+import groovy.lang.GroovyObject;
+import groovy.lang.MetaClass;
+
 import org.hibernate.engine.spi.SharedSessionContractImplementor;
 import org.hibernate.proxy.pojo.bytebuddy.ByteBuddyInterceptor;
 import org.hibernate.type.CompositeType;
@@ -35,6 +38,11 @@ public class ByteBuddyGroovyInterceptor extends ByteBuddyInterceptor {
 
     private final Class<?>[] interfaces;
     private final boolean lazyToString;
+
+    /**
+     * The metaclass the proxy was given, or {@code null} while it has the metaclass of its persistent class.
+     */
+    private transient MetaClass metaClass;
 
     public ByteBuddyGroovyInterceptor(
             String entityName,
@@ -73,13 +81,21 @@ public class ByteBuddyGroovyInterceptor extends ByteBuddyInterceptor {
             return getInternalIdentifier();
         }
 
+        // The proxy reads and keeps its own metaclass, initialized or not, and never the entity's
+        if (proxy instanceof GroovyObject groovyProxy) {
+            if (GroovyProxyInterceptorLogic.isMetaClassAssignment(methodName, args)) {
+                metaClass = GroovyProxyInterceptorLogic.assignedMetaClass(args);
+                return null;
+            }
+            Object answer = GroovyProxyInterceptorLogic.handleMetaClass(
+                    groovyProxy, getPersistentClass(), metaClass, methodName, args);
+            if (answer != GroovyProxyInterceptorLogic.INVOKE_IMPLEMENTATION) { // NOPMD: sentinel comparison
+                return answer;
+            }
+        }
+
         GroovyProxyInterceptorLogic.InterceptorState state = new GroovyProxyInterceptorLogic.InterceptorState(
                 getEntityName(), getPersistentClass(), getInternalIdentifier(), lazyToString);
-
-        Object metaClass = GroovyProxyInterceptorLogic.handleMetaClass(state, methodName, args);
-        if (metaClass != GroovyProxyInterceptorLogic.INVOKE_IMPLEMENTATION) { // NOPMD: sentinel comparison
-            return metaClass;
-        }
 
         if (isUninitialized()) {
             Object result = GroovyProxyInterceptorLogic.handleUninitialized(state, methodName, args);

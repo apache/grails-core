@@ -106,6 +106,15 @@ persistent class the proxy represents, without initializing it. This remains tru
 superclass keeps that superclass's metaclass even when the underlying entity is a subclass. Methods declared on the superclass
 still dispatch to the subclass's implementation.
 
+As with any Groovy object, a metaclass given to a proxy with `setMetaClass()` or through its `metaClass` property, and a
+method added through its `metaClass` property, apply to that proxy only, and do not initialize it:
+
+[source,groovy]
+----
+def p = Person.load(1)
+p.metaClass.greet = { -> "Hello" }  // only p responds to greet()
+----
+
 
 === Update
 

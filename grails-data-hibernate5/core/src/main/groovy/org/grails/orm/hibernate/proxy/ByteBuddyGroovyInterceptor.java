@@ -21,6 +21,9 @@ package org.grails.orm.hibernate.proxy;
 import java.io.Serializable;
 import java.lang.reflect.Method;
 
+import groovy.lang.GroovyObject;
+import groovy.lang.MetaClass;
+
 import org.hibernate.engine.spi.SharedSessionContractImplementor;
 import org.hibernate.proxy.pojo.bytebuddy.ByteBuddyInterceptor;
 import org.hibernate.type.CompositeType;
@@ -35,6 +38,11 @@ public class ByteBuddyGroovyInterceptor extends ByteBuddyInterceptor {
 
     private final Class<?>[] interfaces;
     private final boolean lazyToString;
+
+    /**
+     * The metaclass the proxy was given, or {@code null} while it has the metaclass of its persistent class.
+     */
+    private transient MetaClass metaClass;
 
     @SuppressWarnings({ "unchecked", "rawtypes" })
     public ByteBuddyGroovyInterceptor(
@@ -73,15 +81,22 @@ public class ByteBuddyGroovyInterceptor extends ByteBuddyInterceptor {
             return getInternalIdentifier();
         }
 
-        GroovyProxyInterceptorLogic.InterceptorState state = new GroovyProxyInterceptorLogic.InterceptorState(
-                getEntityName(), persistentClass, getInternalIdentifier(), lazyToString);
-
-        Object metaClass = GroovyProxyInterceptorLogic.handleMetaClass(state, methodName, args);
-        if (metaClass != GroovyProxyInterceptorLogic.INVOKE_IMPLEMENTATION) { // NOPMD: sentinel comparison
-            return metaClass;
+        // The proxy reads and keeps its own metaclass, initialized or not, and never the entity's
+        if (proxy instanceof GroovyObject groovyProxy) {
+            if (GroovyProxyInterceptorLogic.isMetaClassAssignment(methodName, args)) {
+                metaClass = GroovyProxyInterceptorLogic.assignedMetaClass(args);
+                return null;
+            }
+            Object answer = GroovyProxyInterceptorLogic.handleMetaClass(
+                    groovyProxy, persistentClass, metaClass, methodName, args);
+            if (answer != GroovyProxyInterceptorLogic.INVOKE_IMPLEMENTATION) { // NOPMD: sentinel comparison
+                return answer;
+            }
         }
 
         if (isUninitialized()) {
+            GroovyProxyInterceptorLogic.InterceptorState state = new GroovyProxyInterceptorLogic.InterceptorState(
+                    getEntityName(), persistentClass, getInternalIdentifier(), lazyToString);
             Object result = GroovyProxyInterceptorLogic.handleUninitialized(state, methodName, args);
             if (result != GroovyProxyInterceptorLogic.INVOKE_IMPLEMENTATION) { // NOPMD: sentinel comparison
                 return result;

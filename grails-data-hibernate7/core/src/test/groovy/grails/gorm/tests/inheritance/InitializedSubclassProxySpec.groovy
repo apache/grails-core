@@ -27,7 +27,8 @@ import org.apache.grails.data.testing.tck.base.GrailsDataTckSpec
 /**
  * A to-one association typed as the root of a hierarchy is loaded as a proxy of the root class. Dynamic
  * Groovy code must be able to call what a subclass implements or overrides through that proxy, before
- * and after the proxy is initialized.
+ * and after the proxy is initialized. As for any Groovy object, a metaclass given to the proxy, and a
+ * method added through its {@code metaClass} property, belong to that proxy only.
  */
 class InitializedSubclassProxySpec extends GrailsDataTckSpec<GrailsDataHibernate7TckManager> {
 
@@ -105,6 +106,76 @@ class InitializedSubclassProxySpec extends GrailsDataTckSpec<GrailsDataHibernate
         persistentClass << [Shape, Circle]
     }
 
+    void "a method added through the metaClass property of #description proxy is added to that proxy only"() {
+        given: 'the persistent class has an expando metaclass, with a method of its own'
+        Shape.metaClass.greet = { -> 'hello' }
+        List<Shape> shapes = loadShapes(initialized, 'first', 'second')
+        Shape first = shapes[0]
+        Shape second = shapes[1]
+
+        when:
+        addWave(first)
+
+        then:
+        Hibernate.isInitialized(first) == initialized
+        waveOf(first) == 'wave'
+        greetingOf(first) == 'hello'
+        !respondsToWave(second)
+        greetingOf(second) == 'hello'
+        Hibernate.isInitialized(first) == initialized
+
+        cleanup:
+        GroovySystem.metaClassRegistry.removeMetaClass(Shape)
+
+        where:
+        initialized << [false, true]
+        description = initialized ? 'an initialized' : 'an uninitialized'
+    }
+
+    void "#description proxy keeps the metaclass it is given #assignment and the methods added through it"() {
+        given:
+        List<Shape> shapes = loadShapes(initialized, 'first', 'second')
+        Shape first = shapes[0]
+        Shape second = shapes[1]
+        ExpandoMetaClass own = new ExpandoMetaClass(Shape, false, true)
+        own.initialize()
+
+        when:
+        giveMetaClass(first, own, throughProperty)
+        addWave(first)
+
+        then:
+        Hibernate.isInitialized(first) == initialized
+        own.respondsTo(first, 'wave')
+        waveOf(first) == 'wave'
+        !respondsToWave(second)
+        Hibernate.isInitialized(first) == initialized
+        descriptionOf(first) == 'a circle named first'
+
+        where:
+        initialized | throughProperty
+        false       | false
+        false       | true
+        true        | false
+        true        | true
+
+        description = initialized ? 'an initialized' : 'an uninitialized'
+        assignment = throughProperty ? 'through its metaClass property' : 'with setMetaClass'
+    }
+
+    private List<Shape> loadShapes(boolean initialized, String... names) {
+        List<Long> ids = names.collect { String name -> new Circle(name: name).save(failOnError: true).id }
+        manager.session.flush()
+        manager.session.clear()
+        ids.collect { Long id ->
+            Shape shape = Shape.load(id)
+            if (initialized) {
+                Hibernate.initialize(shape)
+            }
+            shape
+        }
+    }
+
     // Spock rewrites the calls in a condition, so the calls under test are made from ordinary methods
 
     private static Class metaClassTypeOf(Shape shape) {
@@ -125,6 +196,30 @@ class InitializedSubclassProxySpec extends GrailsDataTckSpec<GrailsDataHibernate
 
     private static String descriptionOf(Shape shape) {
         shape.describe()
+    }
+
+    private static void addWave(Shape shape) {
+        shape.metaClass.wave = { -> 'wave' }
+    }
+
+    private static String waveOf(Shape shape) {
+        shape.wave()
+    }
+
+    private static boolean respondsToWave(Shape shape) {
+        shape.respondsTo('wave')
+    }
+
+    private static String greetingOf(Shape shape) {
+        shape.greet()
+    }
+
+    private static void giveMetaClass(Shape shape, MetaClass metaClass, boolean throughProperty) {
+        if (throughProperty) {
+            shape.metaClass = metaClass
+        } else {
+            shape.setMetaClass(metaClass)
+        }
     }
 }
 
