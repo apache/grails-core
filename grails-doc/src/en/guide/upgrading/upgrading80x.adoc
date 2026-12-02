@@ -4985,6 +4985,12 @@ As of Grails 8.0.1, an exception an action throws is recorded as an error on the
 
 See the `rlike` entry of the criteria reference for the databases that match with a regular expression.
 
+==== A Proxy Factory That a Hibernate 5 Configuration Class Registers Is Used Again
+
+Grails 8.0.0 registered GORM's Groovy-aware proxy factory for Hibernate 5 over a Hibernate `ProxyFactoryFactory` that an application registered itself, in the `createStandardServiceRegistryBuilder` method of a configuration class set with `hibernate.configClass`. The application's factory was ignored without a message, and its proxies were built by GORM's. This was a regression from Grails 7, which used the application's factory. A factory registered there, with `addInitiator` or `addService` on the builder that the method returns, builds the proxies again.
+
+Such a factory was often written so that Groovy calls on a proxy, such as reading its `id` or its `metaClass`, would not initialize it. GORM's proxies have done that since Grails 8.0.0, so you can remove the factory to use them. The GORM for Hibernate 5 guide describes the configuration class under _The HibernateMappingContextConfiguration_. A factory that a library on the classpath contributes, such as the one of `org.yakworks:hibernate-groovy-proxy`, is still replaced by GORM's.
+
 ==== The OAuth `callback` parameter of the Spring Security REST plugin needs allowed origins
 
 The Spring Security REST plugin redirects to the URL in the `callback` parameter of `/oauth/authenticate/<provider>`, with the token appended, only when the URL's origin, that is its scheme, host and port, is listed in the new setting `grails.plugin.springsecurity.rest.oauth.allowedCallbackOrigins`, and the URL has a path, a query or a fragment after the host. It ignores any other `callback` URL, and every `callback` URL when the setting is missing, and redirects to the `frontendCallbackUrl` instead, as it does without the parameter. It checks the URL when the login starts and again when it completes, and a new login drops the `callback` URL of an earlier login that was not completed. An application that passes the `callback` parameter lists the origins of its frontend:
