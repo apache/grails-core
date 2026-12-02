@@ -35,7 +35,7 @@ import org.apache.grails.data.testing.tck.domains.UniqueNullRoute
  * The simple in-memory datastore of the TCK does not register the {@code unique} constraint, so this specification
  * does not run there; {@code UniqueConstraintSpec} of {@code grails-datamapping-core-test} covers it.
  */
-@IgnoreIf({ Boolean.getBoolean('simple.gorm.suite') })
+@IgnoreIf({ !Boolean.getBoolean('hibernate5.gorm.suite') && !Boolean.getBoolean('mongodb.gorm.suite') })
 @Issue('https://github.com/apache/grails-core/issues/14503')
 class UniqueConstraintNullGroupValueSpec extends GrailsDataTckSpec {
 
