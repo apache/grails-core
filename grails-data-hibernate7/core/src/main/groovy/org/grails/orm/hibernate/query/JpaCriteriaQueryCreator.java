@@ -232,6 +232,8 @@ public class JpaCriteriaQueryCreator<T> {
             hibernateQuery.getAliases().forEach(alias -> aliasPaths.put(alias.alias(), pathFromRoot(alias.path(), "", aliasPaths)));
         }
         collectAliasPaths(detachedCriteria, "", aliasPaths);
+        Set<String> fetchedCollections = new HashSet<>(joinedCollections);
+        Set<String> sortedCollections = new HashSet<>();
         Set<String> sortedPaths = new HashSet<>();
         for (Query.Order order : sortOrders(countsList)) {
             String sortPath = withoutRootPrefix(order.getProperty());
@@ -240,6 +242,7 @@ public class JpaCriteriaQueryCreator<T> {
                 // an order through an alias sorts through the association that the alias names
                 String sortedPath = pathFromRoot(sortPath.substring(0, dot), "", aliasPaths);
                 collectCollectionPaths(sortedPath, joinedCollections);
+                collectCollectionPaths(sortedPath, sortedCollections);
                 sortedPaths.add(sortedPath);
             }
         }
@@ -329,10 +332,15 @@ public class JpaCriteriaQueryCreator<T> {
             String bag = bagsOfPath.isEmpty() ? null : bagsOfPath.get(0);
             boolean multiplied = bag != null &&
                     joinedCollections.stream().anyMatch(collectionPath -> !collectionPath.equals(bag));
-            boolean deferred = deferForRightJoin && collection >= 0 || bags == 1 && multiplied;
+            // The collection of an association block stays with the query when only a sort joins another collection,
+            // as on 8.0.x: Hibernate then pages through the instances, and the total counts them
+            boolean blockSortedByOther = blockPaths.contains(path) && collection >= 0 &&
+                    fetchedCollections.stream().allMatch(collectionPath -> blockPaths.contains(collectionPath)) &&
+                    sortedCollections.stream().anyMatch(collectionPath -> !blockPaths.contains(collectionPath));
+            boolean deferred = deferForRightJoin && collection >= 0 || bags == 1 && multiplied && !blockSortedByOther;
             // the join of an alias of another collection repeats the elements of the bag as well, so the list loads
             // the bag after the query; the count joins it as before, and a cursor fetches it, see setScrolled
-            boolean deferredNextToAlias = !scrolled && !deferred && fetchedBags == 1 && multiplied;
+            boolean deferredNextToAlias = !scrolled && !deferred && fetchedBags == 1 && multiplied && !blockSortedByOther;
             // the only bag that the query fetches next to the bag of an association block is loaded after the query
             // too, where the fetch argument of a criteria list was ignored on 8.0.x; the count joins it as before
             boolean deferredNextToBlock = !scrolled && !deferred && bag != null && bagsOutsideBlocks == 1 &&
@@ -346,6 +354,7 @@ public class JpaCriteriaQueryCreator<T> {
             boolean fetchedOnly = (countsBlockRows || deferredNextToCriteria) && !goesThrough(sortedPaths, path) &&
                     !goesThrough(criteriaPaths, path);
             if (countsList && collection >= 0 && (blockPaths.contains(path) || fetchedOnly)) {
+                listsInstancesOnce |= blockSortedByOther;
                 return;
             }
             deferredNextToBlock |= deferredNextToCriteria;
