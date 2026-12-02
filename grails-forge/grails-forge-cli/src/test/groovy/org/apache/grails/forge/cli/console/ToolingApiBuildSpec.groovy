@@ -52,7 +52,7 @@ class ToolingApiBuildSpec extends CommandSpec {
         def start = gradle.startParameter
         new File(settingsDir, 'requested.txt') << ('requested=' + start.taskRequests.collectMany { it.args }.collect { "<${it}>" }.join('') +
                 ' system=' + start.systemPropertiesArgs.findAll { !it.key.startsWith('user.') && it.key != 'file.encoding' } + ' project=' + start.projectProperties +
-                ' log=' + start.logLevel + ' stacktrace=' + start.showStacktrace + ' console=' + start.consoleOutput + '\\n')
+                ' log=' + start.logLevel + ' stacktrace=' + start.showStacktrace + ' console=' + start.consoleOutput + ' offline=' + start.offline + '\\n')
         '''.stripIndent()
 
     static final String BUILD = '''\
@@ -162,18 +162,18 @@ class ToolingApiBuildSpec extends CommandSpec {
 
         where:
         command                                                                                 | requested                                                                                                                                                    | ran
-        ['compile']                                                                             | 'requested=<:classes> system=[:] project=[:] log=LIFECYCLE stacktrace=INTERNAL_EXCEPTIONS console=Auto'                                                      | 'classes phase=[] tests=[] rerun=false debug=false argsFile=false env=null'
-        ['compile', '--stacktrace', '--verbose', '-Da=b', '--', '--offline']                    | 'requested=<:classes> system=[a:b, grails.full.stacktrace:true] project=[:] log=INFO stacktrace=ALWAYS console=Auto'                                         | 'classes phase=[] tests=[] rerun=false debug=false argsFile=false env=null'
-        ['compile', '--', '--', 'jar']                                                          | 'requested=<:classes><jar> system=[:] project=[:] log=LIFECYCLE stacktrace=INTERNAL_EXCEPTIONS console=Auto'                                                 | 'classes phase=[] tests=[] rerun=false debug=false argsFile=false env=null\njar phase=[] tests=[] rerun=false debug=false argsFile=false env=null'
-        ['compile', '--', '--offline', '--', 'jar']                                             | 'requested=<:classes><jar> system=[:] project=[:] log=LIFECYCLE stacktrace=INTERNAL_EXCEPTIONS console=Auto'                                                 | 'classes phase=[] tests=[] rerun=false debug=false argsFile=false env=null\njar phase=[] tests=[] rerun=false debug=false argsFile=false env=null'
-        ['clean']                                                                               | 'requested=<:clean> system=[:] project=[:] log=LIFECYCLE stacktrace=INTERNAL_EXCEPTIONS console=Auto'                                                        | 'clean phase=[] tests=[] rerun=false debug=false argsFile=false env=null'
-        ['war', '--clean']                                                                      | 'requested=<:clean><:assemble> system=[grails.env:production] project=[:] log=LIFECYCLE stacktrace=INTERNAL_EXCEPTIONS console=Auto'                         | 'clean phase=[] tests=[] rerun=false debug=false argsFile=false env=production\nassemble phase=[] tests=[] rerun=false debug=false argsFile=false env=production'
-        ['test-app', '--unit', 'BookSpec', '--tests', 'a.*', '--clean', '--debug-jvm']          | 'requested=<:testApp><--phase><unit><--tests><BookSpec><--tests><a.*><--rerun-tests><--debug-jvm> system=[grails.env:test] project=[:] log=LIFECYCLE stacktrace=INTERNAL_EXCEPTIONS console=Auto' | 'testApp phase=[unit] tests=[BookSpec, a.*] rerun=true debug=true argsFile=false env=test'
-        ['package-plugin']                                                                      | 'requested=<:jar> system=[:] project=[:] log=LIFECYCLE stacktrace=INTERNAL_EXCEPTIONS console=Auto'                                                          | 'jar phase=[] tests=[] rerun=false debug=false argsFile=false env=null'
-        ['publish-plugin']                                                                      | 'requested=<:publish> system=[:] project=[:] log=LIFECYCLE stacktrace=INTERNAL_EXCEPTIONS console=Auto'                                                      | 'publish phase=[] tests=[] rerun=false debug=false argsFile=false env=null'
-        ['run-tool', '-Dgrails.env=test', 'migrate', '--to', 'x y']                             | 'requested=<:runTool><--args-file=FILE> system=[grails.env:test] project=[:] log=LIFECYCLE stacktrace=INTERNAL_EXCEPTIONS console=Auto'                   | 'runTool phase=[] tests=[] rerun=false debug=false argsFile=true env=test'
-        ['console', '--debug-jvm']                                                              | 'requested=<:console><--debug-jvm> system=[grails.env:development] project=[:] log=QUIET stacktrace=INTERNAL_EXCEPTIONS console=Auto'                        | 'console phase=[] tests=[] rerun=false debug=true argsFile=false env=development'
-        ['run-app', '--foreground', '--debug-jvm', '--port', '8081', '-Pa=b', '--plain-output'] | 'requested=<:bootRun><--debug-jvm> system=[grails.env:development, grails.server.port:8081] project=[a:b] log=QUIET stacktrace=INTERNAL_EXCEPTIONS console=Plain' | 'bootRun phase=[] tests=[] rerun=false debug=true argsFile=false env=development'
+        ['compile']                                                                             | 'requested=<:classes> system=[:] project=[:] log=LIFECYCLE stacktrace=INTERNAL_EXCEPTIONS console=Auto offline=false'                                                      | 'classes phase=[] tests=[] rerun=false debug=false argsFile=false env=null'
+        ['compile', '--stacktrace', '--verbose', '-Da=b', '--', '--offline']                    | 'requested=<:classes> system=[a:b, grails.full.stacktrace:true] project=[:] log=INFO stacktrace=ALWAYS console=Auto offline=true'                                         | 'classes phase=[] tests=[] rerun=false debug=false argsFile=false env=null'
+        ['compile', '--', '--', 'jar']                                                          | 'requested=<:classes><jar> system=[:] project=[:] log=LIFECYCLE stacktrace=INTERNAL_EXCEPTIONS console=Auto offline=false'                                                 | 'classes phase=[] tests=[] rerun=false debug=false argsFile=false env=null\njar phase=[] tests=[] rerun=false debug=false argsFile=false env=null'
+        ['compile', '--', '--offline', '--', 'jar']                                             | 'requested=<:classes><jar> system=[:] project=[:] log=LIFECYCLE stacktrace=INTERNAL_EXCEPTIONS console=Auto offline=true'                                                 | 'classes phase=[] tests=[] rerun=false debug=false argsFile=false env=null\njar phase=[] tests=[] rerun=false debug=false argsFile=false env=null'
+        ['clean']                                                                               | 'requested=<:clean> system=[:] project=[:] log=LIFECYCLE stacktrace=INTERNAL_EXCEPTIONS console=Auto offline=false'                                                        | 'clean phase=[] tests=[] rerun=false debug=false argsFile=false env=null'
+        ['war', '--clean']                                                                      | 'requested=<:clean><:assemble> system=[grails.env:production] project=[:] log=LIFECYCLE stacktrace=INTERNAL_EXCEPTIONS console=Auto offline=false'                         | 'clean phase=[] tests=[] rerun=false debug=false argsFile=false env=production\nassemble phase=[] tests=[] rerun=false debug=false argsFile=false env=production'
+        ['test-app', '--unit', 'BookSpec', '--tests', 'a.*', '--clean', '--debug-jvm']          | 'requested=<:testApp><--phase><unit><--tests><BookSpec><--tests><a.*><--rerun-tests><--debug-jvm> system=[grails.env:test] project=[:] log=LIFECYCLE stacktrace=INTERNAL_EXCEPTIONS console=Auto offline=false' | 'testApp phase=[unit] tests=[BookSpec, a.*] rerun=true debug=true argsFile=false env=test'
+        ['package-plugin']                                                                      | 'requested=<:jar> system=[:] project=[:] log=LIFECYCLE stacktrace=INTERNAL_EXCEPTIONS console=Auto offline=false'                                                          | 'jar phase=[] tests=[] rerun=false debug=false argsFile=false env=null'
+        ['publish-plugin']                                                                      | 'requested=<:publish> system=[:] project=[:] log=LIFECYCLE stacktrace=INTERNAL_EXCEPTIONS console=Auto offline=false'                                                      | 'publish phase=[] tests=[] rerun=false debug=false argsFile=false env=null'
+        ['run-tool', '-Dgrails.env=test', 'migrate', '--to', 'x y']                             | 'requested=<:runTool><--args-file=FILE> system=[grails.env:test] project=[:] log=LIFECYCLE stacktrace=INTERNAL_EXCEPTIONS console=Auto offline=false'                   | 'runTool phase=[] tests=[] rerun=false debug=false argsFile=true env=test'
+        ['console', '--debug-jvm']                                                              | 'requested=<:console><--debug-jvm> system=[grails.env:development] project=[:] log=QUIET stacktrace=INTERNAL_EXCEPTIONS console=Auto offline=false'                        | 'console phase=[] tests=[] rerun=false debug=true argsFile=false env=development'
+        ['run-app', '--foreground', '--debug-jvm', '--port', '8081', '-Pa=b', '--plain-output'] | 'requested=<:bootRun><--debug-jvm> system=[grails.env:development, grails.server.port:8081] project=[a:b] log=QUIET stacktrace=INTERNAL_EXCEPTIONS console=Plain offline=false' | 'bootRun phase=[] tests=[] rerun=false debug=true argsFile=false env=development'
     }
 
     void "shell is a session at the terminal, and runs the Gradle wrapper as a process for it"() {
@@ -197,7 +197,7 @@ class ToolingApiBuildSpec extends CommandSpec {
         exit == 0
         errors() == []
         !new File(dir, 'wrapper-was-run.txt').exists()
-        said('requested.txt') == 'requested=<:runScript> system=[grails.env:development] project=[args:\'a script.groovy\'] log=LIFECYCLE stacktrace=INTERNAL_EXCEPTIONS console=Auto'
+        said('requested.txt') == 'requested=<:runScript> system=[grails.env:development] project=[args:\'a script.groovy\'] log=LIFECYCLE stacktrace=INTERNAL_EXCEPTIONS console=Auto offline=false'
     }
 
     void "a build that fails is the failure of the command, with what Gradle says of it and one line of the command"() {
@@ -449,7 +449,7 @@ class ToolingApiBuildSpec extends CommandSpec {
         then: 'the task of the project is run, through the Tooling API'
         exit == 0
         errors() == []
-        said('requested.txt') == 'requested=<:apps:shop:classes> system=[:] project=[:] log=LIFECYCLE stacktrace=INTERNAL_EXCEPTIONS console=Auto'
+        said('requested.txt') == 'requested=<:apps:shop:classes> system=[:] project=[:] log=LIFECYCLE stacktrace=INTERNAL_EXCEPTIONS console=Auto offline=false'
         out.toString().contains('ran classes of the shop')
         !new File(dir, 'wrapper-was-run.txt').exists()
 
@@ -499,7 +499,7 @@ class ToolingApiBuildSpec extends CommandSpec {
         then: 'the argument reaches the build as it is'
         exit == 0
         failures == []
-        said('requested.txt') == 'requested=<:classes> system=[grails.spec.given:a&b|"c" %d%] project=[:] log=LIFECYCLE stacktrace=INTERNAL_EXCEPTIONS console=Auto'
+        said('requested.txt') == 'requested=<:classes> system=[grails.spec.given:a&b|"c" %d%] project=[:] log=LIFECYCLE stacktrace=INTERNAL_EXCEPTIONS console=Auto offline=false'
 
         when: 'by the wrapper as a process'
         GradleBuild.setRunner(GradleBuild.PROCESS)
