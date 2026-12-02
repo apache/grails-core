@@ -103,34 +103,6 @@ class AssociationJoinTypeSpec extends GrailsDataTckSpec<GrailsDataHibernate5TckM
         manager.session.clear()
     }
 
-    @IgnoreIf({ instance.leftJoinSort })
-    void '#api applies the inner join that the fetch argument requests to a sort by the association'() {
-        when:
-        final List<Team> results = query.call()
-
-        then:
-        results*.name.sort() == TEAMS_WITH_A_CLUB
-        results*.club*.name == ['Arsenal', 'Arsenal', 'Chelsea', 'Manchester United']
-
-        where:
-        api                  | query
-        'findAll by example' | { Team.findAll(new Team(), [sort: 'club.name', fetch: [club: JoinType.INNER]]) }
-        'list'               | { Team.list(sort: 'club.name', fetch: [club: JoinType.INNER]) }
-        'a paged list'       | { Team.list(sort: 'club.name', max: 10, fetch: [club: JoinType.INNER]) }
-    }
-
-    @IgnoreIf({ instance.leftJoinSort })
-    void '#api sorted by an association does not find an instance without it when the fetch argument requests an inner join'() {
-        expect:
-        query.call() == expected
-
-        where:
-        api               | query                                                                                                            || expected
-        'findAllWhere'    | { Team.findAllWhere([name: 'Unattached First Team'], [sort: 'club.name', fetch: [club: JoinType.INNER]]) }      || []
-        'findWhere'       | { Team.findWhere([name: 'Unattached First Team'], [sort: 'club.name', fetch: [club: JoinType.INNER]]) }         || null
-        'find by example' | { Team.find(new Team(name: 'Unattached First Team'), [sort: 'club.name', fetch: [club: JoinType.INNER]]) }     || null
-    }
-
     void 'a requested left join applies to an existing criteria #associationForm regardless of #request'() {
         when:
         final arguments = request == 'fetch' ? [fetch: [club: JoinType.LEFT]] : [:]
@@ -161,6 +133,230 @@ class AssociationJoinTypeSpec extends GrailsDataTckSpec<GrailsDataHibernate5TckM
 
         where:
         [associationForm, request] << [['block', 'alias'], ['before', 'after', 'fetch']].combinations()
+    }
+
+    void '#api keeps an empty collection requested with LEFT when sorting by it'() {
+        when:
+        final result = query.call('Playerless First Team', [fetch: [players: JoinType.LEFT], sort: sort])
+        final results = result instanceof List ? result : result == null ? [] : [result]
+
+        then:
+        results*.name == ['Playerless First Team']
+        results.first().players.empty
+
+        where:
+        [api, sort] << [['findAllWhere', 'findWhere', 'findAll by example', 'find by example'], ['players.name', ['players.name': 'asc', name: 'asc']]].combinations()
+        query = exampleQuery(api)
+    }
+
+    void '#api keeps every collection element when its requested left sort has pagination #paged'() {
+        given:
+        saveTeamWithAPlayerWithoutContract()
+        final arguments = [fetch: [players: JoinType.LEFT], sort: 'players.name']
+        if (paged) {
+            arguments.max = 2
+            arguments.offset = 1
+        }
+
+        when:
+        final result = query.call('Squad Team', arguments)
+        final results = result instanceof List ? result : [result]
+
+        then:
+        results.every { it?.name == 'Squad Team' }
+        results.size() == 1
+        results.first().players*.name.sort() == ['Squad Player A', 'Squad Player B', 'Squad Player without contract']
+
+        where:
+        [api, paged] << [['findAllWhere', 'findWhere', 'findAll by example', 'find by example'], [false, true]].combinations()
+        query = exampleQuery(api)
+    }
+
+    private static Closure exampleQuery(String api) {
+        switch (api) {
+            case 'findAllWhere':
+                return { String name, Map arguments -> Team.findAllWhere([name: name], arguments) }
+            case 'findWhere':
+                return { String name, Map arguments -> Team.findWhere([name: name], arguments) }
+            case 'findAll by example':
+                return { String name, Map arguments -> Team.findAll(new Team(name: name), arguments) }
+            default:
+                return { String name, Map arguments -> Team.find(new Team(name: name), arguments) }
+        }
+    }
+
+    void '#api returns distinct roots for typed #joinType fetch of #path with sort #sort and pagination #paged'() {
+        given:
+        final first = new Team(name: 'Typed fetch team').save(failOnError: true)
+        final second = new Team(name: 'Typed fetch team').save(failOnError: true)
+        final empty = new Team(name: 'Typed fetch team').save(failOnError: true)
+        savePlayer('Typed A', first)
+        savePlayer('Typed B', first)
+        new Player(name: 'Typed C', team: first).save(validate: false, flush: true)
+        savePlayer('Typed D', second)
+        final expectedIds = joinType == JoinType.LEFT ? [first.id, second.id, empty.id] : [first.id, second.id]
+        final expectedPlayers = [(first.id): ['Typed A', 'Typed B', 'Typed C'], (second.id): ['Typed D'], (empty.id): []]
+        manager.session.clear()
+
+        when:
+        final results = exampleQuery(api).call('Typed fetch team', [fetch: [(path): joinType]] + sort + (paged ? [max: 100] : [:]))
+
+        then:
+        results*.id.sort() == expectedIds.sort()
+        results.every { it.players*.name.sort() == expectedPlayers[it.id] }
+
+        where:
+        [api, path, joinType, sort, paged] << [
+                ['findAll by example', 'findAllWhere'],
+                ['players', 'players.contract'],
+                [JoinType.LEFT, JoinType.INNER],
+                [[:], [sort: 'id'], [sort: 'name'], [sort: 'players.name'], [sort: ['players.name': 'asc', id: 'asc']]],
+                [false, true],
+        ].combinations()
+    }
+
+    void '#api retains plain #fetch collection multiplicity with typed to-one #typedToOne and pagination #paged'() {
+        given:
+        saveTeamWithAPlayerWithoutContract()
+        final fetches = [players: fetch] + (typedToOne ? [club: JoinType.LEFT] : [:])
+        manager.session.clear()
+
+        when:
+        final results = exampleQuery(api).call('Squad Team', [sort: 'id', fetch: fetches] + (paged ? [max: 100] : [:]))
+
+        then:
+        results*.name == Collections.nCopies(api == 'findAll by example' ? 3 : 1, 'Squad Team')
+        results.every { it.players*.name.sort() == ['Squad Player A', 'Squad Player B', 'Squad Player without contract'] }
+
+        where:
+        [api, fetch, typedToOne, paged] << [['findAll by example', 'findAllWhere'], ['join', 'eager'], [false, true], [false, true]].combinations()
+    }
+
+    void '#api keeps both players when a requested LEFT collection sort has a one-row page'() {
+        given:
+        final team = new Team(name: 'One-row page team').save(failOnError: true)
+        savePlayer('Page A', team)
+        savePlayer('Page B', team)
+        manager.session.clear()
+
+        when:
+        final arguments = [max: 1, sort: 'players.name', fetch: [players: JoinType.LEFT]]
+        final result = exampleQuery(api).call('One-row page team', arguments)
+        final results = result instanceof List ? result : [result]
+
+        then:
+        results*.name == ['One-row page team']
+        results.first().players*.name.sort() == ['Page A', 'Page B']
+
+        where:
+        api << ['findAllWhere', 'findWhere', 'findAll by example', 'find by example']
+    }
+
+    void 'example API #api loads complete #path collections with typed #joinType and page #paging without an association sort'() {
+        given:
+        final first = new Team(name: 'Paged team').save(failOnError: true)
+        final second = new Team(name: 'Paged team').save(failOnError: true)
+        [first, second].eachWithIndex { Team team, int index ->
+            ['A', 'B', 'C'].each { String suffix -> savePlayer("Player ${index} ${suffix}", team) }
+        }
+        final expectedPlayers = [(first.id): ['Player 0 A', 'Player 0 B', 'Player 0 C'],
+                               (second.id): ['Player 1 A', 'Player 1 B', 'Player 1 C']]
+        final expectedIds = paging.offset ? [second.id] : paging.max || api in ['findWhere', 'find by example'] ? [first.id] : [first.id, second.id]
+        manager.session.clear()
+
+        when:
+        final result = query.call('Paged team', [sort: 'id', fetch: [(path): joinType]] + paging)
+        final results = result instanceof List ? result : [result]
+
+        then:
+        results*.id.unique() == expectedIds
+        results.every { it.players*.name.sort() == expectedPlayers[it.id] }
+
+        where:
+        [api, path, joinType, paging] << [
+                ['findAllWhere', 'findWhere', 'findAll by example', 'find by example'],
+                ['players', 'players.contract'],
+                [JoinType.LEFT, JoinType.INNER],
+                [[:], [max: 1], [max: 1, offset: 1], [offset: 1]],
+        ].combinations()
+        query = exampleQuery(api)
+    }
+
+    void 'example API #api keeps #teamName through a nested LEFT sort with map #sortMap and pagination #paged'() {
+        given:
+        saveTeamWithAPlayerWithoutContract()
+        final uncontracted = new Team(name: 'Uncontracted Team').save(failOnError: true)
+        new Player(name: 'Uncontracted Player', team: uncontracted).save(validate: false, flush: true)
+        manager.session.clear()
+        final arguments = [fetch: ['players.contract': JoinType.LEFT],
+                               sort: sortMap ? ['players.contract.salary': 'asc', name: 'asc'] : 'players.contract.salary']
+        if (paged) {
+            arguments.max = 2
+            arguments.offset = teamName == 'Squad Team' ? 1 : 0
+        }
+
+        when:
+        final result = query.call(teamName, arguments)
+        final results = result instanceof List ? result : result == null ? [] : [result]
+
+        then: 'neither a missing collection nor a missing nested association removes the matching team'
+        results*.name == Collections.nCopies(expectedRows, teamName)
+
+        and: 'a limited sort does not initialize a partial collection'
+        results.every { Hibernate.isInitialized(it.players) == (!paged && api in ['findAllWhere', 'findAll by example']) }
+        results.every { it.players*.name.sort() == players }
+        results.every { it.players.findAll { it.contract == null }*.name.sort() == missingContracts }
+
+        where:
+        [api, sortMap, paged, teamName, players, missingContracts] << [
+                ['findAllWhere', 'findWhere', 'findAll by example', 'find by example'],
+                [false, true],
+                [false, true],
+                [
+                        ['Playerless First Team', [], []],
+                        ['Uncontracted Team', ['Uncontracted Player'], ['Uncontracted Player']],
+                        ['Squad Team', ['Squad Player A', 'Squad Player B', 'Squad Player without contract'], ['Squad Player without contract']],
+                ],
+        ].combinations().collect { List row -> row[0..2] + row[3] }
+        query = exampleQuery(api)
+        expectedRows = 1
+    }
+
+    void 'example API #api keeps an explicit intermediate INNER before a nested LEFT with map #sortMap and reversed requests #reverse'() {
+        given:
+        final team = new Team(name: 'Uncontracted Team').save(failOnError: true)
+        new Player(name: 'Uncontracted Player', team: team).save(validate: false, flush: true)
+        manager.session.clear()
+        final fetch = reverse ? ['players.contract': JoinType.LEFT, players: JoinType.INNER] : [players: JoinType.INNER, 'players.contract': JoinType.LEFT]
+        final arguments = [fetch: fetch, sort: sortMap ? ['players.contract.salary': 'asc', name: 'asc'] : 'players.contract.salary']
+
+        when:
+        final empty = query.call('Playerless First Team', arguments)
+        final uncontracted = query.call('Uncontracted Team', arguments)
+        final results = uncontracted instanceof List ? uncontracted : [uncontracted]
+
+        then:
+        !empty
+        results*.name == ['Uncontracted Team']
+        results.first().players*.name == ['Uncontracted Player']
+        results.first().players.every { it.contract == null }
+
+        where:
+        [api, sortMap, reverse] << [['findAllWhere', 'findWhere', 'findAll by example', 'find by example'], [false, true], [false, true]].combinations()
+        query = exampleQuery(api)
+    }
+
+    void 'example API #api does not infer a LEFT sort join from the unresolved path #path'() {
+        when:
+        final withoutFetch = query.call('Playerless First Team', [sort: 'players.contract.salary'])
+        final withFetch = query.call('Playerless First Team', [fetch: [(path): JoinType.LEFT], sort: 'players.contract.salary'])
+
+        then: 'an unresolved fetch keeps the default sort behavior of the compatibility setting'
+        (withFetch instanceof List ? withFetch*.name : withFetch?.name) == (withoutFetch instanceof List ? withoutFetch*.name : withoutFetch?.name)
+
+        where:
+        [api, path] << [['findAllWhere', 'findWhere', 'findAll by example', 'find by example'], ['playersExtra.contract', 'players.missing']].combinations()
+        query = exampleQuery(api)
     }
 
     void 'a criteria #ordering by #sortProperty keeps the left join of #path from #request with pagination #paged'() {
@@ -806,6 +1002,25 @@ class AssociationJoinTypeSpec extends GrailsDataTckSpec<GrailsDataHibernate5TckM
         listed == [noses.last().id]
         updated == 1
         AssociationJoinTypeNose.findAllByFreckles(false)*.id == [noses.last().id]
+    }
+
+    void '#description applies an inner join requested for a collection of a basic type'() {
+        given:
+        new AssociationJoinTypePost(title: 'Tagged post', tags: ['x', 'y']).save(failOnError: true)
+        new AssociationJoinTypePost(title: 'Untagged post').save(failOnError: true, flush: true)
+        manager.session.clear()
+
+        expect: 'a fetched collection repeats the post for each element in some of the queries'
+        query.call()*.title.unique() == ['Tagged post']
+
+        where:
+        description           | query
+        'a where query'       | { AssociationJoinTypePost.where { title ==~ '%post' }.join('tags', JoinType.INNER).list() }
+        'the fetch argument'  | { AssociationJoinTypePost.where { title ==~ '%post' }.list(fetch: [tags: JoinType.INNER]) }
+        'a criteria query'    | { AssociationJoinTypePost.createCriteria().list { like('title', '%post'); join('tags', JoinType.INNER) } }
+        'a dynamic finder'    | { AssociationJoinTypePost.findAllByTitleLike('%post', [fetch: [tags: JoinType.INNER]]) }
+        'findAll by example'  | { AssociationJoinTypePost.findAll(new AssociationJoinTypePost(), [fetch: [tags: JoinType.INNER]]) }
+        'list'                | { AssociationJoinTypePost.list(fetch: [tags: JoinType.INNER]) }
     }
 
     void 'count and updateAll apply an inner join requested for a collection of a basic type'() {
@@ -1639,6 +1854,72 @@ class AssociationJoinTypeSpec extends GrailsDataTckSpec<GrailsDataHibernate5TckM
 
         then:
         results*.name.sort() == TEAMS_WITH_A_CLUB
+    }
+
+    void '#api applies the inner join that the fetch argument requests to a sort by the association'() {
+        when:
+        final List<Team> results = query.call()
+
+        then:
+        results*.name.sort() == TEAMS_WITH_A_CLUB
+        results*.club*.name == ['Arsenal', 'Arsenal', 'Chelsea', 'Manchester United']
+
+        where:
+        api                  | query
+        'findAll by example' | { Team.findAll(new Team(), [sort: 'club.name', fetch: [club: JoinType.INNER]]) }
+        'list'               | { Team.list(sort: 'club.name', fetch: [club: JoinType.INNER]) }
+        'a paged list'       | { Team.list(sort: 'club.name', max: 10, fetch: [club: JoinType.INNER]) }
+    }
+
+    void 'static list keeps the requested LEFT join when sorting by #sort'() {
+        when:
+        final results = Team.list(sort: sort, fetch: [(association): JoinType.LEFT])
+
+        then:
+        results*.name.sort() == ALL_TEAMS
+        results.every { it."$association" == null || Hibernate.isInitialized(it."$association") }
+        association != 'players' || results.every { it.players.size() == (it.name == 'Playerless First Team' ? 0 : 1) }
+
+        where:
+        association | sort
+        'club'      | 'club.name'
+        'players'   | 'players.name'
+    }
+
+    void '#api sorted by an association does not find an instance without it when the fetch argument requests an inner join'() {
+        expect:
+        query.call() == expected
+
+        where:
+        api               | query                                                                                                            || expected
+        'findAllWhere'    | { Team.findAllWhere([name: 'Unattached First Team'], [sort: 'club.name', fetch: [club: JoinType.INNER]]) }      || []
+        'findWhere'       | { Team.findWhere([name: 'Unattached First Team'], [sort: 'club.name', fetch: [club: JoinType.INNER]]) }         || null
+        'find by example' | { Team.find(new Team(name: 'Unattached First Team'), [sort: 'club.name', fetch: [club: JoinType.INNER]]) }     || null
+    }
+
+    void '#api applies an inner join that the fetch argument requests for #path without a sort'() {
+        given:
+        saveTeamWithAPlayerWithoutContract()
+
+        expect:
+        query.call()*.name.unique().sort() == expected
+
+        where:
+        api                  | path               | query                                                                                         || expected
+        'findAll by example' | 'club'             | { Team.findAll(new Team(), [fetch: [club: JoinType.INNER]]) }                                || TEAMS_WITH_A_CLUB + 'Squad Team'
+        'list'               | 'club'             | { Team.list(fetch: [club: JoinType.INNER]) }                                                 || TEAMS_WITH_A_CLUB + 'Squad Team'
+        'findAllWhere'       | 'players'          | { Team.findAllWhere([name: 'Playerless First Team'], [fetch: [players: JoinType.INNER]]) }   || []
+        'list'               | 'players'          | { Team.list(fetch: [players: JoinType.INNER]) }                                              || (TEAMS_WITH_PLAYERS + 'Squad Team').sort()
+        'list'               | 'players.contract' | { Team.list(fetch: ['players.contract': JoinType.INNER]) }                                   || (TEAMS_WITH_PLAYERS + 'Squad Team').sort()
+    }
+
+    void 'the total count of a paged list counts the instances that an inner join the fetch argument requests leaves'() {
+        when:
+        final results = Team.list(max: 2, fetch: [club: JoinType.INNER])
+
+        then:
+        results.size() == 2
+        results.totalCount == TEAMS_WITH_A_CLUB.size()
     }
 
     void 'a join type requested for a property that is not an association is ignored'() {
