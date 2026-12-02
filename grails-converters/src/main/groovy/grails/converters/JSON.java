@@ -478,7 +478,7 @@ public class JSON extends AbstractConverter<JSONWriter> implements IncludeExclud
      * Performs the conversion and returns the resulting JSON as String
      *
      * @param prettyPrint true, if the output should be indented, otherwise false
-     * @return a JSON String
+     * @return a JSON String, with its numbers as the converter wrote them, whatever their length
      * @throws JSONException
      */
     public String toString(boolean prettyPrint) throws JSONException {
@@ -486,7 +486,7 @@ public class JSON extends AbstractConverter<JSONWriter> implements IncludeExclud
             // as Grails 8 rendered it: with the configured pretty printing, and indented by three spaces for true
             String json = super.toString();
             if (prettyPrint) {
-                Object value = new JSONTokener(json).nextValue();
+                Object value = new JSONTokener(json, true).nextValue();
                 if (value instanceof JSONObject jsonObject) {
                     return jsonObject.toString(3);
                 }
