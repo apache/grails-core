@@ -1,0 +1,528 @@
+/*
+ *  Licensed to the Apache Software Foundation (ASF) under one
+ *  or more contributor license agreements.  See the NOTICE file
+ *  distributed with this work for additional information
+ *  regarding copyright ownership.  The ASF licenses this file
+ *  to you under the Apache License, Version 2.0 (the
+ *  "License"); you may not use this file except in compliance
+ *  with the License.  You may obtain a copy of the License at
+ *
+ *    https://www.apache.org/licenses/LICENSE-2.0
+ *
+ *  Unless required by applicable law or agreed to in writing,
+ *  software distributed under the License is distributed on an
+ *  "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY
+ *  KIND, either express or implied.  See the License for the
+ *  specific language governing permissions and limitations
+ *  under the License.
+ */
+package org.grails.gradle.plugin.views.gsp
+
+import org.gradle.testkit.runner.BuildResult
+import org.gradle.testkit.runner.TaskOutcome
+
+import org.grails.gradle.plugin.core.GradleSpecification
+
+/**
+ * Covers which changes to the project's classes have its pages compiled, and its scaffolded pages
+ * expanded, again.
+ *
+ * <p>Both read the project's classes for what a class compiled against them sees: the classes, their
+ * members and signatures, and the annotations on them. A change to a method body or a private member
+ * leaves them as they were. The project's AST transformations run while the pages are compiled, so a
+ * change to what one does, or to a resource of theirs that registers one, compiles the pages again.</p>
+ *
+ * @since 9.0
+ */
+class GroovyPageCompileAvoidanceFunctionalSpec extends GradleSpecification {
+
+    private File projectDir
+
+    def "a change to the project's classes that a page cannot see leaves the pages as they were"() {
+        given:
+        project()
+        compile('compileGroovyPages')
+
+        when: 'a method body changes, and a private method is added'
+        write('src/main/groovy/Shelf.groovy', '''
+            class Shelf {
+                String label() { 'shelf ' + size() }
+                private int size() { 3 }
+            }
+        ''')
+        BuildResult result = compile('compileGroovyPages')
+
+        then: 'the class is compiled again, and the pages are not'
+        result.task(':compileGroovy').outcome == TaskOutcome.SUCCESS
+        result.task(':compileGroovyPages').outcome == TaskOutcome.UP_TO_DATE
+
+        and: 'the classpath, read for the inputs of the pages, is read when they are fingerprinted, not as the build is configured'
+        result.output.contains('Configuration cache entry reused')
+    }
+
+    def "a change to the project's classes that a page can see compiles the pages again"() {
+        given:
+        project()
+        compile('compileGroovyPages')
+
+        when: 'a public method is added'
+        write('src/main/groovy/Shelf.groovy', '''
+            class Shelf {
+                String label() { 'shelf' }
+                int capacity() { 3 }
+            }
+        ''')
+        BuildResult result = compile('compileGroovyPages')
+
+        then:
+        result.task(':compileGroovyPages').outcome == TaskOutcome.SUCCESS
+    }
+
+    def "a change to what an AST transformation of the project does compiles the pages again"() {
+        given: 'a transformation in an ast source set, copied into the main classes directory as a plugin build does'
+        project()
+        astSourceSet()
+        write('src/ast/groovy/Stamp.groovy', '''
+            class Stamp {
+                String stamp() { 'one' }
+            }
+        ''')
+        compile('compileGroovyPages')
+
+        when: 'a method body of the transformation changes'
+        write('src/ast/groovy/Stamp.groovy', '''
+            class Stamp {
+                String stamp() { 'two' }
+            }
+        ''')
+        BuildResult result = compile('compileGroovyPages')
+
+        then: 'its ABI is the same, and the pages are compiled again all the same'
+        result.task(':compileAstGroovy').outcome == TaskOutcome.SUCCESS
+        result.task(':compileGroovyPages').outcome == TaskOutcome.SUCCESS
+    }
+
+    def "a change to a resource of the ast source set compiles the pages again"() {
+        given: 'transformations registered by a resource of the ast source set, copied into the main classes directory as a plugin build does'
+        project()
+        astSourceSet()
+        write('src/ast/groovy/Stamp.groovy', "class Stamp { String stamp() { 'one' } }")
+        write('src/ast/groovy/OtherStamp.groovy', "class OtherStamp { String stamp() { 'two' } }")
+        write("src/ast/resources/${resource}", 'Stamp')
+        write('src/main/webapp/index.gsp', 'a webapp page')
+        BuildResult first = compile('compileGroovyPages')
+        assert first.task(':compileWebappGroovyPages').outcome == TaskOutcome.SUCCESS
+
+        when: 'only the resource changes, to name a class already compiled'
+        write("src/ast/resources/${resource}", 'Stamp\nOtherStamp')
+        BuildResult result = compile('compileGroovyPages')
+
+        then: 'what the page compiler loads from the classpath has changed, so both page compilations run again'
+        result.task(':processAstResources').outcome == TaskOutcome.SUCCESS
+        result.task(':compileAstGroovy').outcome == TaskOutcome.UP_TO_DATE
+        result.task(':compileGroovyPages').outcome == TaskOutcome.SUCCESS
+        result.task(':compileWebappGroovyPages').outcome == TaskOutcome.SUCCESS
+
+        where:
+        resource << ['META-INF/services/org.codehaus.groovy.transform.ASTTransformation',
+                     'META-INF/groovy/org.codehaus.groovy.runtime.ExtensionModule']
+    }
+
+    def "a change to a file other than a class in the project's classes directory compiles the pages again"() {
+        given: 'a transformation registration a task of the build copies into the main classes directory'
+        project()
+        new File(projectDir, 'build.gradle').append('''
+            def copyRegistrations = tasks.register('copyRegistrations', Copy) {
+                from('registrations')
+                into(layout.buildDirectory.dir('classes/groovy/main'))
+            }
+            sourceSets.main.output.classesDirs.builtBy(copyRegistrations)
+            tasks.named('classes') { dependsOn(copyRegistrations) }
+        ''')
+        write('registrations/META-INF/services/org.codehaus.groovy.transform.ASTTransformation', 'Shelf')
+        write('src/main/webapp/index.gsp', 'a webapp page')
+        BuildResult first = compile('compileGroovyPages')
+        assert first.task(':compileWebappGroovyPages').outcome == TaskOutcome.SUCCESS
+
+        when: 'only the registration changes'
+        write('registrations/META-INF/services/org.codehaus.groovy.transform.ASTTransformation', 'Shelf\nBookController')
+        BuildResult result = compile('compileGroovyPages')
+
+        then: 'no class changed, and what the page compiler loads from the classpath did, so both page compilations run again'
+        result.task(':copyRegistrations').outcome == TaskOutcome.SUCCESS
+        result.task(':compileGroovy').outcome == TaskOutcome.UP_TO_DATE
+        result.task(':compileGroovyPages').outcome == TaskOutcome.SUCCESS
+        result.task(':compileWebappGroovyPages').outcome == TaskOutcome.SUCCESS
+    }
+
+    def "moving the project's classes to another place on the classpath compiles the pages again: #order"() {
+        given: 'classes in both of the class directories of the source set'
+        project()
+        write('src/main/java/JavaShelf.java', 'public class JavaShelf { }')
+        compile('compileGroovyPages')
+        assert new File(projectDir, 'build/classes/java/main/JavaShelf.class').isFile()
+        assert new File(projectDir, 'build/classes/groovy/main/Shelf.class').isFile()
+
+        when: 'the classpath is put in another order, so a class two entries have is loaded from another of them'
+        new File(projectDir, 'build.gradle').append("""
+            tasks.named('compileGroovyPages') {
+                def libraries = classpath
+                classpath = ${reordered}
+            }
+        """)
+        BuildResult result = compile('compileGroovyPages')
+
+        then: 'no class changed, and which copy of a class a page is compiled against may have'
+        result.task(':compileGroovy').outcome == TaskOutcome.UP_TO_DATE
+        result.task(':compileGroovyPages').outcome == TaskOutcome.SUCCESS
+
+        when: 'the classpath stays in that order'
+        BuildResult again = compile('compileGroovyPages')
+
+        then:
+        again.task(':compileGroovyPages').outcome == TaskOutcome.UP_TO_DATE
+
+        where:
+        order                                            | reordered
+        'the project ahead of the libraries'             | 'files(sourceSets.main.output.classesDirs) + libraries'
+        "the project's class directories swapped, in place" | '''files({
+                    List<File> entries = libraries.files.toList()
+                    List<File> dirs = sourceSets.main.output.classesDirs.files.toList()
+                    Collections.swap(entries, entries.indexOf(dirs[0]), entries.indexOf(dirs[1]))
+                    entries
+                }).builtBy(libraries)'''
+    }
+
+    def "a library moved across the project's classes compiles the pages again, whatever else moves with it: #skipped"() {
+        given: 'a classpath with an entry that holds nothing, after the classes of the project'
+        project()
+        if (skipped == 'an empty directory') {
+            new File(projectDir, 'nothing').mkdirs()
+        }
+        new File(projectDir, 'build.gradle').append('''
+            def order = providers.gradleProperty('order').getOrElse('before')
+            tasks.named('compileGroovyPages') {
+                def libraries = classpath
+                def dirs = sourceSets.main.output.classesDirs
+                def nothing = file('nothing')
+                classpath = files({
+                    List<File> project = dirs.files.toList()
+                    List<File> entries = libraries.files.toList() - project - [nothing]
+                    order == 'before' ? entries + project + [nothing] : [nothing] + entries.dropRight(1) + project + [entries.last()]
+                }).builtBy(libraries)
+            }
+        ''')
+        compile('compileGroovyPages')
+
+        when: 'the last library moves behind the classes of the project, and the entry that holds nothing moves ahead of them'
+        BuildResult result = executeTask('compileGroovyPages', ['-Porder=after'])
+
+        then: 'which copy of a class both have the pages are compiled against may have changed'
+        result.task(':compileGroovy').outcome == TaskOutcome.UP_TO_DATE
+        result.task(':compileGroovyPages').outcome == TaskOutcome.SUCCESS
+
+        where:
+        skipped << ['an empty directory', 'a missing path']
+    }
+
+    def "a library a build adds to the classpath of the pages is compared by content"() {
+        given: 'a library added to the classpath the plugin gives the task'
+        project()
+        new File(projectDir, 'build.gradle').append("""
+            tasks.named('compileGroovyPages') { classpath.from('extra-library') }
+        """)
+        write('extra-library/Extra.groovy', 'one')
+        compile('compileGroovyPages')
+
+        when: 'only the library changes'
+        write('extra-library/Extra.groovy', 'two')
+        BuildResult result = compile('compileGroovyPages')
+
+        then:
+        result.task(':compileGroovyPages').outcome == TaskOutcome.SUCCESS
+    }
+
+    def "a namespace a class of the project declares in a private field for a plugin's controller expands its namespace's pages"() {
+        given: 'a plugin whose scaffolded controller extends a class the project has a copy of, which is the one loaded'
+        project()
+        new File(projectDir, 'build.gradle').append("""
+            sourceSets { plugin }
+            dependencies { pluginImplementation localGroovy() }
+            def pluginDir = tasks.register('pluginDir', Sync) {
+                from(sourceSets.plugin.output)
+                into(layout.buildDirectory.dir('plugin'))
+            }
+            dependencies { runtimeOnly files(pluginDir) }
+        """)
+        write('src/plugin/resources/META-INF/grails-plugin.xml', '<plugin/>')
+        write('src/plugin/groovy/grails/plugin/scaffolding/annotation/Scaffold.groovy', '''
+            package grails.plugin.scaffolding.annotation
+            import java.lang.annotation.Retention
+            import java.lang.annotation.RetentionPolicy
+            @Retention(RetentionPolicy.RUNTIME)
+            @interface Scaffold { Class value() }
+        ''')
+        write('src/plugin/groovy/Base.groovy', 'class Base { }')
+        write('src/plugin/groovy/WidgetController.groovy', '''
+            import grails.plugin.scaffolding.annotation.Scaffold
+            @Scaffold(Long)
+            class WidgetController extends Base { }
+        ''')
+        write('src/main/groovy/Base.groovy', 'class Base { }')
+        compile('generateScaffoldedViews')
+        assert scaffolded('java.lang.Long').listFiles().any { File copy -> new File(copy, 'show.gsp').isFile() }
+        assert !scaffolded('java.lang.Long').listFiles().any { File copy -> new File(copy, 'admin/show.gsp').isFile() }
+
+        when: 'the copy the project has gains a private field naming a namespace, which its ABI leaves out'
+        write('src/main/groovy/Base.groovy', "class Base { private static String namespace = 'admin' }")
+        BuildResult result = compile('generateScaffoldedViews')
+
+        then: 'the namespace is seen, and the page is expanded for the domain class the plugin scaffolds'
+        result.task(':compileGroovy').outcome == TaskOutcome.SUCCESS
+        result.task(':generateScaffoldedViews').outcome == TaskOutcome.SUCCESS
+        scaffolded('java.lang.Long').listFiles().any { File copy -> new File(copy, 'admin/show.gsp').isFile() }
+    }
+
+    def "exchanging a file other than a class between the class directories of the project compiles the pages again"() {
+        given: 'a descriptor at the same path in both class directories, naming another extension in each'
+        project()
+        write('src/main/java/JavaShelf.java', 'public class JavaShelf { }')
+        new File(projectDir, 'build.gradle').append("""
+            ['java', 'groovy'].each { String language ->
+                def copy = tasks.register("copy\${language.capitalize()}Descriptor", Copy) {
+                    from("descriptors/\${language}")
+                    into(layout.buildDirectory.dir("classes/\${language}/main"))
+                    // after both compilations, as a plugin's build copies its ast output in
+                    mustRunAfter('compileJava', 'compileGroovy')
+                }
+                sourceSets.main.output.classesDirs.builtBy(copy)
+                tasks.named('classes') { dependsOn(copy) }
+            }
+        """)
+        String descriptor = 'META-INF/groovy/org.codehaus.groovy.runtime.ExtensionModule'
+        write("descriptors/java/${descriptor}", 'moduleName=shelf\nmoduleVersion=1\nextensionClasses=JavaShelf')
+        write("descriptors/groovy/${descriptor}", 'moduleName=shelf\nmoduleVersion=1\nextensionClasses=Shelf')
+        compile('compileGroovyPages')
+
+        when: 'the two descriptors are exchanged, so the one the compiler finds first names the other extension'
+        write("descriptors/java/${descriptor}", 'moduleName=shelf\nmoduleVersion=1\nextensionClasses=Shelf')
+        write("descriptors/groovy/${descriptor}", 'moduleName=shelf\nmoduleVersion=1\nextensionClasses=JavaShelf')
+        BuildResult result = compile('compileGroovyPages')
+
+        then: 'no entry of the classpath moved and no resource changed but its place, and the pages are compiled again'
+        result.task(':copyJavaDescriptor').outcome == TaskOutcome.SUCCESS
+        result.task(':copyGroovyDescriptor').outcome == TaskOutcome.SUCCESS
+        result.task(':compileJava').outcome == TaskOutcome.UP_TO_DATE
+        result.task(':compileGroovyPages').outcome == TaskOutcome.SUCCESS
+        result.output.contains('Configuration cache entry reused')
+    }
+
+    def "a change to a scaffolded controller that is not read for its pages leaves them as they were"() {
+        given:
+        project()
+        compile('generateScaffoldedViews')
+
+        when: 'a private method is added to the controller'
+        write('grails-app/controllers/BookController.groovy', '''
+            import grails.plugin.scaffolding.annotation.Scaffold
+            @Scaffold(Integer)
+            class BookController {
+                private String title() { 'books' }
+            }
+        ''')
+        BuildResult result = compile('generateScaffoldedViews')
+
+        then:
+        result.task(':compileGroovy').outcome == TaskOutcome.SUCCESS
+        result.task(':generateScaffoldedViews').outcome == TaskOutcome.UP_TO_DATE
+
+        and: 'the classes, read for the inputs of the task, are read when it is fingerprinted, not as the build is configured'
+        result.output.contains('Configuration cache entry reused')
+    }
+
+    def "a change to what is read of a scaffolded controller expands its pages again"() {
+        given:
+        project()
+        compile('generateScaffoldedViews')
+
+        when: 'the controller scaffolds another domain class'
+        write('grails-app/controllers/BookController.groovy', '''
+            import grails.plugin.scaffolding.annotation.Scaffold
+            @Scaffold(Long)
+            class BookController { }
+        ''')
+        BuildResult other = compile('generateScaffoldedViews')
+
+        then: 'the pages are expanded for it'
+        other.task(':generateScaffoldedViews').outcome == TaskOutcome.SUCCESS
+        scaffolded('java.lang.Long').isDirectory()
+        !scaffolded('java.lang.Integer').exists()
+
+        when: 'it declares a namespace'
+        write('grails-app/controllers/BookController.groovy', '''
+            import grails.plugin.scaffolding.annotation.Scaffold
+            @Scaffold(Long)
+            class BookController { static namespace = 'admin' }
+        ''')
+        BuildResult namespaced = compile('generateScaffoldedViews')
+
+        then: 'the namespace-specific template is expanded for its domain class'
+        namespaced.task(':generateScaffoldedViews').outcome == TaskOutcome.SUCCESS
+        // under the copy of the templates it was expanded from, as the stand-in writes it
+        scaffolded('java.lang.Long').listFiles().any { File copy -> new File(copy, 'admin/show.gsp').isFile() }
+    }
+
+    def "a namespace a controller declares only in a private field expands its namespace's pages"() {
+        given: 'a page for the admin namespace is already expanded, for another controller'
+        project()
+        write('grails-app/controllers/admin/EventController.groovy', '''
+            package admin
+            import grails.plugin.scaffolding.annotation.Scaffold
+            @Scaffold(String)
+            class EventController { static namespace = 'admin' }
+        ''')
+        compile('generateScaffoldedViews')
+        assert !scaffolded('java.lang.Integer').listFiles().any { File copy -> new File(copy, 'admin/show.gsp').isFile() }
+
+        when: 'a controller gains a private field naming that namespace, with no accessor, which its ABI leaves out'
+        write('grails-app/controllers/BookController.groovy', '''
+            import grails.plugin.scaffolding.annotation.Scaffold
+            @Scaffold(Integer)
+            class BookController { private static String namespace = 'admin' }
+        ''')
+        BuildResult result = compile('generateScaffoldedViews')
+
+        then: 'the namespace is seen, and the page is expanded for the domain class it scaffolds'
+        result.task(':generateScaffoldedViews').outcome == TaskOutcome.SUCCESS
+        scaffolded('java.lang.Integer').listFiles().any { File copy -> new File(copy, 'admin/show.gsp').isFile() }
+    }
+
+    def "a controller in two class directories that declares a namespace in only one expands its namespace's pages"() {
+        given: 'the main classes declare the namespace in a private field, and another directory has the controller without it'
+        project()
+        new File(projectDir, 'build.gradle').append('''
+            sourceSets { extra }
+            dependencies { extraImplementation localGroovy(); extraImplementation sourceSets.main.output }
+            tasks.named('generateScaffoldedViews') { classesDirs.from(sourceSets.extra.output.classesDirs) }
+        ''')
+        write('grails-app/controllers/BookController.groovy', '''
+            import grails.plugin.scaffolding.annotation.Scaffold
+            @Scaffold(Integer)
+            class BookController { private static String namespace = 'admin' }
+        ''')
+        write('src/extra/groovy/BookController.groovy', '''
+            import grails.plugin.scaffolding.annotation.Scaffold
+            @Scaffold(Integer)
+            class BookController { }
+        ''')
+
+        when:
+        BuildResult result = compile('generateScaffoldedViews')
+
+        then: 'the namespace is seen, as it was before the controllers were an input'
+        result.task(':generateScaffoldedViews').outcome == TaskOutcome.SUCCESS
+        scaffolded('java.lang.Integer').listFiles().any { File copy -> new File(copy, 'admin/show.gsp').isFile() }
+    }
+
+    def "adding an application.groovy compiles the pages again, and keeps the configuration cache"() {
+        given:
+        project()
+        compile('compileGroovyPages')
+
+        when: 'the configuration that can compute settings of the pages with the classes of the project is added'
+        write('grails-app/conf/application.groovy', "grails.views.gsp.codecs.expression = 'html'")
+        BuildResult result = compile('compileGroovyPages')
+
+        then: 'whether there is one is looked for when the pages are compiled, not when the task graph is'
+        result.output.contains('Configuration cache entry reused')
+        result.task(':compileGroovyPages').outcome == TaskOutcome.SUCCESS
+    }
+
+    def "with an application.groovy a change to a method body of the project's classes compiles the pages again"() {
+        given: 'a configuration that can compute its settings with the classes of the project'
+        project()
+        write('grails-app/conf/application.groovy', "grails.views.gsp.codecs.expression = 'html'")
+        compile('compileGroovyPages')
+
+        when: 'a method body changes, which leaves the ABI as it was'
+        write('src/main/groovy/Shelf.groovy', '''
+            class Shelf {
+                String label() { 'another shelf' }
+            }
+        ''')
+        BuildResult result = compile('compileGroovyPages')
+
+        then: 'what the configuration computes may have changed, so the pages are compiled again'
+        result.task(':compileGroovy').outcome == TaskOutcome.SUCCESS
+        result.task(':compileGroovyPages').outcome == TaskOutcome.SUCCESS
+    }
+
+    private void project() {
+        projectDir = setupTestResourceProject('gsp-compile-classpath').projectDir
+        new File(projectDir, 'build.gradle').append('''
+            dependencies {
+                implementation localGroovy()
+                implementation files('compiler')
+                runtimeOnly files('generator')
+            }
+            sourceSets.main.groovy.srcDir('grails-app/controllers')
+        ''')
+        // the page compiler comes from grails-web-gsp and the generator from grails-scaffolding, which
+        // this build cannot depend on: the tests' stand-ins record what they are handed instead
+        [['generator', 'org/apache/grails/scaffolding/ScaffoldedPagesGenerator.class'],
+         ['compiler', 'org/grails/web/pages/GroovyPageForkedCompiler.class'],
+         ['compiler', 'org/grails/gradle/plugin/views/RecordingForkedCompiler.class']].each { String dir, String standIn ->
+            File standInClass = new File(projectDir, "${dir}/${standIn}")
+            standInClass.parentFile.mkdirs()
+            standInClass.bytes = getClass().classLoader.getResource(standIn).bytes
+        }
+        write('src/main/groovy/grails/plugin/scaffolding/annotation/Scaffold.groovy', '''
+            package grails.plugin.scaffolding.annotation
+            import java.lang.annotation.Retention
+            import java.lang.annotation.RetentionPolicy
+            @Retention(RetentionPolicy.RUNTIME)
+            @interface Scaffold { Class value() }
+        ''')
+        write('src/main/groovy/Shelf.groovy', '''
+            class Shelf {
+                String label() { 'shelf' }
+            }
+        ''')
+        write('grails-app/controllers/BookController.groovy', '''
+            import grails.plugin.scaffolding.annotation.Scaffold
+            @Scaffold(Integer)
+            class BookController { }
+        ''')
+        write('src/main/templates/scaffolding/show.gsp', 'show ${className}')
+        write('src/main/templates/scaffolding/admin/show.gsp', 'admin show ${className}')
+        write('grails-app/views/book/index.gsp', 'a page')
+    }
+
+    /** An ast source set whose output is copied into the main classes directory, as a plugin's build does. */
+    private void astSourceSet() {
+        new File(projectDir, 'build.gradle').append('''
+            sourceSets { ast }
+            dependencies { astImplementation localGroovy() }
+            def copyAstClasses = tasks.register('copyAstClasses', Copy) {
+                from(sourceSets.ast.output)
+                into(layout.buildDirectory.dir('classes/groovy/main'))
+            }
+            sourceSets.main.output.classesDirs.builtBy(copyAstClasses)
+            tasks.named('classes') { dependsOn(copyAstClasses) }
+        ''')
+    }
+
+    private void write(String path, String content) {
+        File file = new File(projectDir, path)
+        file.parentFile.mkdirs()
+        file.text = content.stripIndent()
+    }
+
+    private File scaffolded(String domain) {
+        new File(projectDir, "build/generated/scaffolded-views/grails-scaffolded/${domain}")
+    }
+
+    private BuildResult compile(String taskName) {
+        executeTask(taskName)
+    }
+}
