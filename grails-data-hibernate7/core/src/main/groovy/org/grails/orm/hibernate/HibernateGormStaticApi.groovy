@@ -831,8 +831,12 @@ class HibernateGormStaticApi<D> extends GormStaticApi<D> {
                 applyQuerySettings((HibernateQuery) query, arguments)
                 ((HibernateQuery) query).setRowForEachElement(true)
             }
-            // a page whenever the arguments name max, as with Hibernate 5, also for a null max, which limits nothing
-            arguments.containsKey(HibernateQueryArgument.MAX.value()) ? new HibernatePagedResultList(query) : query.list()
+            // in the template, as the HQL query of a list without a join type runs, so that a session that the
+            // template makes read-only loads read-only instances, and a Hibernate exception is translated
+            hibernateTemplate.execute { Session templateSession ->
+                // a page whenever the arguments name max, as with Hibernate 5, also for a null max, which limits nothing
+                arguments.containsKey(HibernateQueryArgument.MAX.value()) ? new HibernatePagedResultList(query) : query.list()
+            }
         }
     }
 

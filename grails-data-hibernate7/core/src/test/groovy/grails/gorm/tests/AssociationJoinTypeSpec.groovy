@@ -1008,6 +1008,44 @@ class AssociationJoinTypeSpec extends GrailsDataTckSpec<GrailsDataHibernate7TckM
         'join'                          | { RequestedJoinTwoBagTeam.withCriteria { join('members'); createAlias('coaches', 'c', 1) } }                                            || ['Full', 'Small']
     }
 
+    void 'a criteria list loads a bag that the fetch argument fetches next to an association block of another collection after the query: #description'() {
+        given:
+        saveTwoBagTeamsWithCoaches()
+
+        when:
+        final List<RequestedJoinTwoBagTeam> teams = query.call()
+
+        then: 'the block fetches the coaches, so the members are loaded after the query, and its join does not repeat them'
+        teams*.name == ['Full']
+        Hibernate.isInitialized(teams.first().members)
+        teams.first().members*.name.sort() == ['Member A', 'Member B']
+        Hibernate.isInitialized(teams.first().coaches)
+        !(teams instanceof PagedResultList) || teams.totalCount == 1
+
+        where:
+        description              | query
+        'a fetch mode'           | { RequestedJoinTwoBagTeam.createCriteria().list(fetch: [members: 'join']) { coaches { like('name', '%') } } }
+        'a requested left join'  | { RequestedJoinTwoBagTeam.createCriteria().list(fetch: [members: JoinType.LEFT]) { coaches { like('name', '%') } } }
+        'a page'                 | { RequestedJoinTwoBagTeam.createCriteria().list(fetch: [members: 'join'], max: 10) { coaches { like('name', '%') } } }
+        'a block with a join type' | { RequestedJoinTwoBagTeam.createCriteria().list(fetch: [members: 'join']) { coaches(1) { like('name', '%') } } }
+        'join'                   | { RequestedJoinTwoBagTeam.withCriteria { join('members'); coaches { like('name', '%') } } }
+    }
+
+    void 'a criteria list loads a bag that the fetch argument fetches next to an association block of another collection with a criterion that leaves out an element'() {
+        given:
+        saveTwoBagTeamsWithCoaches()
+
+        when:
+        final List<RequestedJoinTwoBagTeam> teams = RequestedJoinTwoBagTeam.createCriteria().list(fetch: [members: 'join']) {
+            coaches { eq('name', 'Coach A') }
+        }
+
+        then:
+        teams*.name == ['Full']
+        Hibernate.isInitialized(teams.first().members)
+        teams.first().members*.name.sort() == ['Member A', 'Member B']
+    }
+
     void 'a criteria scroll fetches a bag that join requests next to an alias of another collection with the query, as on 8.0.x'() {
         given:
         saveTwoBagTeamsWithCoaches()

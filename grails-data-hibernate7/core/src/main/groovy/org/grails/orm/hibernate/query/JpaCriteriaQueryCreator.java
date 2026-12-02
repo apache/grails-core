@@ -26,6 +26,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
+import java.util.stream.Collectors;
 import java.util.stream.Stream;
 
 import jakarta.persistence.FetchType;
@@ -271,6 +272,23 @@ public class JpaCriteriaQueryCreator<T> {
         long fetchedBags = associationPaths.stream()
                 .filter(path -> !aliasJoinTypes.containsKey(path) || joinedPaths.contains(path))
                 .flatMap(path -> bagsOnPath(path).stream()).distinct().count();
+        // an association block of the queried class fetches its association, so the bag of such a block is fetched
+        // together with a bag that join or the fetch argument fetches, which Hibernate refuses for two bags
+        Set<String> blockPaths = new HashSet<>();
+        CriteriaVisitor.walk(detachedCriteria.getCriteria(), new CriteriaVisitor() {
+            @Override
+            public void block(DetachedAssociationCriteria<?> block) {
+                if (block.getAlias() == null) {
+                    blockPaths.add(block.getAssociationPath());
+                }
+            }
+        });
+        blockPaths.retainAll(associationPaths);
+        blockPaths.removeAll(aliasJoinTypes.keySet());
+        Set<String> blockBags = blockPaths.stream().flatMap(path -> bagsOnPath(path).stream()).collect(Collectors.toSet());
+        long bagsOutsideBlocks = associationPaths.stream()
+                .filter(path -> !blockPaths.contains(path))
+                .flatMap(path -> bagsOnPath(path).stream()).filter(bag -> !blockBags.contains(bag)).distinct().count();
         // An alias joins its path with its own join type, or with the join type that the query requests for the path
         // after the alias, so when the join of the alias has the requested join type, the fetch of the path joins it
         // with a left join, which keeps the rows of the alias's join. A second right join would leave out the
@@ -304,13 +322,18 @@ public class JpaCriteriaQueryCreator<T> {
             // the join of an alias of another collection repeats the elements of the bag as well, so the list loads
             // the bag after the query; the count joins it as before, and a cursor fetches it, see setScrolled
             boolean deferredNextToAlias = !scrolled && !deferred && fetchedBags == 1 && multiplied;
+            // The only bag that the query fetches next to the bag of an association block is loaded after the query
+            // too, where 8.0.x left it to be loaded when it was read. Neither the list nor its count joins it, as on
+            // 8.0.x: its join would repeat the elements of the bag that the block fetches
+            boolean deferredNextToBlock = !scrolled && !deferred && bag != null && bagsOutsideBlocks == 1 &&
+                    !blockBags.isEmpty() && !blockPaths.contains(path) && !blockBags.contains(bag);
             if (deferred && (entitySelect || countsList) || deferredNextToAlias && entitySelect) {
                 // the list loads the collection after the query, so a sort through it joins it as the fetch would
                 // have, and keeps the instances without elements and the rows of a right join, in the list and its count
                 planFetchJoins(tokens, collection, fetchTypes);
             }
             if (entitySelect) {
-                if (deferred || deferredNextToAlias) {
+                if (deferred || deferredNextToAlias || deferredNextToBlock) {
                     deferredCollectionFetches.add(path);
                     return;
                 }
@@ -318,7 +341,7 @@ public class JpaCriteriaQueryCreator<T> {
                 // elements; the subquery decides which instances the query returns
                 fetchPath(root, tokens, collection, fetchTypes, fetches);
             }
-            else if (collection < 0 || countsList && !deferred) {
+            else if (collection < 0 || countsList && !deferred && !deferredNextToBlock) {
                 // A count joins what the list fetches. The list fetches a collection, so Hibernate lists each of its
                 // instances once, and the count counts instances
                 joinProjectionPath(root, tokens, collection, fetchTypes, projectionJoins);
