@@ -18,7 +18,6 @@
  */
 package org.apache.grails.forge.cli.console
 
-import java.nio.file.Files
 import java.util.regex.Pattern
 import groovy.transform.CompileStatic
 import picocli.CommandLine
@@ -59,7 +58,6 @@ class TestAppCommand extends GradleEnvironmentCommand {
     /** The task of the Grails Gradle plugin that runs the test phases of a project. */
     static final String TASK = 'testApp'
 
-    private static final String INTEGRATION_TESTS = 'src/integration-test'
     private static final String UNIT = 'unit'
     private static final String INTEGRATION = 'integration'
     private static final String LONG = '--'
@@ -149,10 +147,8 @@ class TestAppCommand extends GradleEnvironmentCommand {
 
     @Override
     protected List<String> gradleArguments(ConsoleProject project) {
-        if (integration && !unit && phases.isEmpty() && !Files.isDirectory(project.directory.resolve(INTEGRATION_TESTS))) {
-            err("The project in ${GradleRunner.line(project.directory)} has no integration tests: there is no ${INTEGRATION_TESTS} directory in it. Gradle was not run")
-            return null
-        }
+        // Where the integration tests are is the build's to say: a project whose integrationTest task takes
+        // its sources from elsewhere has them all the same, and one without such a task is told by Gradle
         List<String> arguments = [project.task(TASK)]
         for (String phase : selected()) {
             arguments.add('--phase')

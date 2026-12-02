@@ -223,7 +223,7 @@ class ConsoleCommandsSpec extends CommandSpec implements CommandFixture {
         out.toString().contains('ran testApp tests=<*BookSpec.saves a "new" book> debugJvm=false')
     }
 
-    void "a project without integration tests has every phase of its build run, and is told when the integration tests alone are asked for"() {
+    void "a project without integration tests has every phase of its build run"() {
         given:
         plainProject(dir)
 
@@ -233,17 +233,29 @@ class ConsoleCommandsSpec extends CommandSpec implements CommandFixture {
         then:
         exit == 0
         lineOf('requested=') == '<testApp>'
+    }
+
+    @Unroll
+    void "the integration tests alone are asked of the build, which knows where they are: #project"() {
+        given:
+        plainProject(dir)
+        directories.each { String path -> new File(dir, path).mkdirs() }
+        new File(dir, 'build.gradle') << build
 
         when:
-        out.reset()
-        exit = ForgeCli.execute(beanContext, 'test-app', '--integration')
+        int exit = ForgeCli.execute(beanContext, 'test-app', '--integration')
 
-        then:
-        exit == 1
-        errors().size() == 1
-        errors()[0].contains('has no integration tests: there is no src/integration-test directory in it. Gradle was not run')
-        !out.toString().contains('requested=')
-        !out.toString().contains('Usage:')
+        then: 'the command does not look for them in src/integration-test, and Gradle runs the phase'
+        exit == 0
+        !new File(dir, 'src/integration-test').exists()
+        lineOf('requested=') == '<testApp><--phase><integration>'
+        out.toString().contains('phases=<integration> rerunTests=false')
+        errors() == []
+
+        where:
+        project                                                                  | directories       | build
+        'an integrationTest task that takes its sources from src/it/groovy'      | ['src/it/groovy'] | "\ntasks.named('integrationTest') { inputs.dir('src/it/groovy') }\n"
+        'a project without integration tests, which the build says itself'       | []                | ''
     }
 
     void "a build that fails is a failure of the command, with one line after the report of Gradle"() {
