@@ -494,7 +494,7 @@ class ProjectMigrateBaselineSpec extends AbstractFeatureAddCommandSpec {
         EarlierApplication.GRAILS_7_FORGE | 'Grails 7.0.9 generated'
     }
 
-    void "a project that is still on Grails 8 gets its record, and a feature is added once it is on Grails 9"() {
+    void "a project that is still on Grails 8 gets its record, and a feature is added once it is on Grails 10"() {
         given:
         EarlierApplication.copy(EarlierApplication.GRAILS_8_FORGE, dir)
 
@@ -503,7 +503,7 @@ class ProjectMigrateBaselineSpec extends AbstractFeatureAddCommandSpec {
 
         then:
         exit == 0
-        out.toString().contains('The project is on Grails 8.0.0 (gradle.properties): the record is that of an application of Grails 9')
+        out.toString().contains('The project is on Grails 8.0.0 (gradle.properties): the record is that of an application of Grails 10')
         ProjectState.read(dir.toPath()).manifest.generationState == ProjectManifest.ADOPTED
 
         when: 'the command is run as it is typed, which looks at the version of the project first'

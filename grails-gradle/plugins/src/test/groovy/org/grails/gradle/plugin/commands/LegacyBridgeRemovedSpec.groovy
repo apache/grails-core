@@ -29,7 +29,7 @@ import org.gradle.testkit.runner.BuildResult
  */
 class LegacyBridgeRemovedSpec extends CommandProjectSpecification {
 
-    private static final String REMOVED = 'legacyCommandSupport was removed in Grails 9: commands of Grails 7 are not run; see the upgrade notes'
+    private static final String REMOVED = 'legacyCommandSupport was removed in Grails 10: commands of Grails 7 are not run; see the upgrade notes'
 
     def "a build that sets grails { legacyCommandSupport = true } fails with the reason"() {
         given:
@@ -76,7 +76,7 @@ class LegacyBridgeRemovedSpec extends CommandProjectSpecification {
         result.output.contains(REMOVED)
     }
 
-    def "grails { legacyCommandSupport = false }, which is what Grails 9 does, is taken as it is"() {
+    def "grails { legacyCommandSupport = false }, which is what Grails 10 does, is taken as it is"() {
         given:
         setupCommandProject('''
             grails {
@@ -104,7 +104,7 @@ class LegacyBridgeRemovedSpec extends CommandProjectSpecification {
     }
 
     def "a plugin jar compiled for Grails 7 has none of its commands listed, also beside the jar of the bridge, and the catalog and the build name it"() {
-        given: 'a plugin of Grails 7, and the jar of the bridge as a project of Grails 8 had it'
+        given: 'a plugin of Grails 7, and the jar of the bridge as a project of Grails 8 or 9 had it'
         setupCommandProject('''
             dependencies {
                 implementation 'org.example:old-plugin:7.0.0'
@@ -129,9 +129,9 @@ class LegacyBridgeRemovedSpec extends CommandProjectSpecification {
 
         and: 'the catalog says why, and is not complete'
         catalog.complete == false
-        catalog.diagnostics == ['org.example:old-plugin:7.0.0 has commands of Grails 7, which Grails 9 does not run: use a version of the plugin for Grails 9.']
+        catalog.diagnostics == ['org.example:old-plugin:7.0.0 has commands of Grails 7, which Grails 10 does not run: use a version of the plugin for Grails 10.']
 
         and: 'the build says it as a warning'
-        result.output.contains('org.example:old-plugin:7.0.0 has commands of Grails 7, which Grails 9 does not run: use a version of the plugin for Grails 9.')
+        result.output.contains('org.example:old-plugin:7.0.0 has commands of Grails 7, which Grails 10 does not run: use a version of the plugin for Grails 10.')
     }
 }

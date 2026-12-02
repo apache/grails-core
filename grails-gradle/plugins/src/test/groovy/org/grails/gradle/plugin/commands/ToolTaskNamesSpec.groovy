@@ -31,7 +31,7 @@ import org.apache.grails.gradle.model.cli.ToolDescriptor
 class ToolTaskNamesSpec extends CommandProjectSpecification {
 
     def "a tool registered by a companion has a task named after the name of the tool, whichever suffix its class has"() {
-        given: 'a companion that registers tools under the key of the tool contract and under the key of Grails 8'
+        given: 'a companion that registers tools under the key of the tool contract and under the key of Grails 8 and 9'
         setupCommandProject('''
             dependencies {
                 grailsCli 'org.example:tools-cli:1.0'

@@ -43,7 +43,7 @@ import org.grails.forge.cli.ForgeCli
  * there are in the current directory, with their options, as one JSON document on the standard
  * output.</p>
  *
- * <p><strong>What is gone.</strong> Until Grails 9 the {@code grails} command chose between the
+ * <p><strong>What is gone.</strong> Until Grails 10 the {@code grails} command chose between the
  * Grails shell and Grails Forge, by the option {@code -t} or {@code --type} as its first argument or
  * the environment variable {@code GRAILS_PREFERRED_SHELL}. There is one command line: the option is
  * refused with exit code {@code 2} and a line that says so, and the variable is not read.</p>
@@ -61,7 +61,7 @@ import org.grails.forge.cli.ForgeCli
  *
  * <p><strong>The Grails wrapper.</strong> {@code Main-Class} of the jars of {@code org.apache.grails:grails-cli}
  * names this class, and every Grails wrapper starts it through {@code org.apache.grails.cli.DelegatingShellApplication}
- * of the jar it downloads. For the wrapper of Grails 7 and 8, which does not say that it started that class,
+ * of the jar it downloads. For the wrapper of Grails 7, 8 and 9, which does not say that it started that class,
  * {@link #main} first replaces the wrapper of the project by the one of this version, with {@code update-wrapper},
  * where the current directory is in a Grails project of a version this command line works with that has a
  * wrapper; without arguments the JVM then ends with the exit code of that.</p>
@@ -79,7 +79,7 @@ final class GrailsCli {
     // the command that speaks the Model Context Protocol on the standard input and output of the process
     private static final String MCP = 'mcp'
 
-    // what org.apache.grails.cli.DelegatingShellApplication sets to true when the wrapper of Grails 7 or 8 started it
+    // what org.apache.grails.cli.DelegatingShellApplication sets to true when the wrapper of Grails 7, 8 or 9 started it
     private static final String EARLIER_WRAPPER = 'grails.cli.earlierWrapper'
 
     private GrailsCli() {
@@ -89,7 +89,7 @@ final class GrailsCli {
      * Runs a command line and ends the JVM with its exit code.
      *
      * <p>For {@code mcp}, whose standard output is the protocol an agent reads, the standard output is
-     * kept for the protocol before anything else runs, the replacement of the wrapper of Grails 7 and 8
+     * kept for the protocol before anything else runs, the replacement of the wrapper of Grails 7, 8 and 9
      * among it: see {@link CommandStreams#guard()}. Everything else that would write there writes to the
      * standard error, or for the call of a tool that runs.</p>
      *
@@ -135,7 +135,7 @@ final class GrailsCli {
     }
 
     /**
-     * The step from the wrapper of Grails 7 and 8 to the one of this version: replaces the wrapper of the
+     * The step from the wrapper of Grails 7, 8 and 9 to the one of this version: replaces the wrapper of the
      * project of the current directory, runs the command line and ends the JVM with its exit code. The
      * earlier wrapper takes {@code update-wrapper} from the front of the command line, so a command line
      * without arguments is what is left of {@code ./grailsw update-wrapper}, and ends once the wrapper is
@@ -198,8 +198,8 @@ final class GrailsCli {
      */
     static int execute(String... args) {
         if (args && args[0] in FORMER_TYPE_OPTIONS) {
-            // until Grails 9 the first argument could choose between the Grails shell and Grails Forge
-            System.err.println("${NAME} has no option ${args[0]} since Grails 9: it chose between the Grails shell and Grails Forge, and there is one command line now. Give the command without it.")
+            // until Grails 10 the first argument could choose between the Grails shell and Grails Forge
+            System.err.println("${NAME} has no option ${args[0]} since Grails 10: it chose between the Grails shell and Grails Forge, and there is one command line now. Give the command without it.")
             System.err.println("Run '${NAME} help' for the commands")
             return 2
         }

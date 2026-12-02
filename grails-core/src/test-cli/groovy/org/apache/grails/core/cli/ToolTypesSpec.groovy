@@ -26,7 +26,7 @@ import org.grails.build.parsing.CommandLineParser
 
 /**
  * The types a tool of an application or a plugin is written with: the two kinds of tool, the
- * helpers either kind can add, the names Grails 8 had for them, and what a tool is told of its
+ * helpers either kind can add, the names Grails 8 and 9 had for them, and what a tool is told of its
  * project.
  */
 class ToolTypesSpec extends Specification {

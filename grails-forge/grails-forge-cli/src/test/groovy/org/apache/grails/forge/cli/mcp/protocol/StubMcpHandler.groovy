@@ -101,7 +101,7 @@ class StubMcpHandler implements McpHandler {
 
     @Override
     Map<String, Object> serverInfo() {
-        return [name: McpNames.SERVER_NAME, title: McpNames.SERVER_TITLE, version: '9.0.0-SPEC', websiteUrl: 'https://grails.apache.org']
+        return [name: McpNames.SERVER_NAME, title: McpNames.SERVER_TITLE, version: '10.0.0-SPEC', websiteUrl: 'https://grails.apache.org']
     }
 
     @Override

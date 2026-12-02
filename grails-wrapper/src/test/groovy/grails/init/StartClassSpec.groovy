@@ -64,7 +64,7 @@ class StartClassSpec extends Specification {
         System.clearProperty(StartClass.WRAPPER_VERSION_PROPERTY)
     }
 
-    def "the start class has the name the wrappers of Grails 7 and 8 start, and the system property is that the command line reads"() {
+    def "the start class has the name the wrappers of Grails 7, 8 and 9 start, and the system property is that the command line reads"() {
         expect:
         StartClass.NAME == START_CLASS
         StartClass.WRAPPER_VERSION_PROPERTY == 'grails.wrapper.version'
@@ -118,7 +118,7 @@ class StartClassSpec extends Specification {
         situation                             | mainClass
         'names no start class'                | null
         'names a class the jar has'           | 'org.example.cli.Other'
-        'names the start class of earlier builds of Grails 9' | 'org.apache.grails.cli.GrailsCli'
+        'names the start class of earlier builds of Grails 10' | 'org.apache.grails.cli.GrailsCli'
     }
 
     def "the jar of a start class is held by its class loader, and a jar that is refused is let go of at once"() {
@@ -224,7 +224,7 @@ class StartClassSpec extends Specification {
         File other = new File(dir, 'other-classes')
         compile(other, START_CLASS, 'System.out.println("the class of the class path");')
         File home = new File(dir, 'home')
-        File installed = new File(home, 'wrapper/9.0.0/grails-cli-9.0.0-all.jar')
+        File installed = new File(home, 'wrapper/10.0.0/grails-cli-10.0.0-all.jar')
         installed.parentFile.mkdirs()
         Files.copy(cliJar('published.jar', null, [START_CLASS]).toPath(), installed.toPath())
         String wrapperClasses = new File(StartClass.protectionDomain.codeSource.location.toURI()).path
@@ -271,10 +271,11 @@ class StartClassSpec extends Specification {
         Thread.currentThread().contextClassLoader = contextClassLoader
 
         where:
-        version | mainClass
-        '9.0.0' | 'org.apache.grails.forge.cli.GrailsCli'
-        '8.1.0' | START_CLASS
-        '7.0.0' | START_CLASS
+        version  | mainClass
+        '10.0.0' | 'org.apache.grails.forge.cli.GrailsCli'
+        '9.0.0'  | START_CLASS
+        '8.1.0'  | START_CLASS
+        '7.0.0'  | START_CLASS
     }
 
     @Unroll
@@ -317,12 +318,13 @@ class StartClassSpec extends Specification {
 
         where:
         version          | typed                                | given                                | does
-        '9.0.0'          | ['update-wrapper']                   | ['update-wrapper']                   | 'has the command'
-        '9.1.0-RC1'      | ['update-wrapper', '--plain-output'] | ['update-wrapper', '--plain-output'] | 'has the command'
         '10.0.0'         | ['update-wrapper']                   | ['update-wrapper']                   | 'has the command'
+        '10.1.0-RC1'     | ['update-wrapper', '--plain-output'] | ['update-wrapper', '--plain-output'] | 'has the command'
+        '11.0.0'         | ['update-wrapper']                   | ['update-wrapper']                   | 'has the command'
+        '9.1.0'          | ['update-wrapper']                   | []                                   | 'has no such command and is started without it'
         '8.1.0'          | ['update-wrapper']                   | []                                   | 'has no such command and is started without it'
         '7.0.14'         | ['update-wrapper', 'help']           | ['help']                             | 'has no such command and is started without it'
-        '9.0.0'          | ['help', 'update-wrapper']           | ['help', 'update-wrapper']           | 'is given every command line as it is'
+        '10.0.0'         | ['help', 'update-wrapper']           | ['help', 'update-wrapper']           | 'is given every command line as it is'
     }
 
     def "the jar of the wrapper gives the start class its version, and the exit code of the command line is the one of the wrapper"() {
@@ -335,7 +337,7 @@ class StartClassSpec extends Specification {
             System.exit(Integer.parseInt(args[0]));
             """)
         File home = new File(dir, 'home')
-        File installed = new File(home, 'wrapper/9.0.0/grails-cli-9.0.0-all.jar')
+        File installed = new File(home, 'wrapper/10.0.0/grails-cli-10.0.0-all.jar')
         installed.parentFile.mkdirs()
         jar(installed, classes, [START_CLASS])
 
@@ -349,7 +351,7 @@ class StartClassSpec extends Specification {
     }
 
     /**
-     * Runs the wrapper in a JVM of its own with the class path, for the version 9.0.0, which is installed in the home.
+     * Runs the wrapper in a JVM of its own with the class path, for the version 10.0.0, which is installed in the home.
      */
     private Map run(String classPath, File home, List<String> arguments) {
         File working = new File(dir, 'working')
@@ -361,7 +363,7 @@ class StartClassSpec extends Specification {
         ProcessBuilder builder = new ProcessBuilder(command).directory(working).redirectOutput(out).redirectError(err)
         ['GRAILS_REPO_URL', 'GRAILS_WRAPPER_ALLOWED_TYPES', 'JAVA_TOOL_OPTIONS'].each { String name -> builder.environment().remove(name) }
         builder.environment().put('GRAILS_WRAPPER_HOME', home.path)
-        builder.environment().put('PREFERRED_GRAILS_VERSION', '9.0.0')
+        builder.environment().put('PREFERRED_GRAILS_VERSION', '10.0.0')
         Process process = builder.start()
         try {
             assert process.waitFor(2, TimeUnit.MINUTES)

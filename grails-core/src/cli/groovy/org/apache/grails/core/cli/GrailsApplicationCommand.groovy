@@ -19,7 +19,7 @@
 package org.apache.grails.core.cli
 
 /**
- * The name Grails 8 had for an {@link ApplicationTool} with {@link ToolSupport}: a class that
+ * The name Grails 8 and 9 had for an {@link ApplicationTool} with {@link ToolSupport}: a class that
  * implements it is both and runs as before.
  *
  * @since 3.0

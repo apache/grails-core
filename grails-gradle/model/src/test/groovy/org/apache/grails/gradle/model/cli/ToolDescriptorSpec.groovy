@@ -99,7 +99,7 @@ class ToolDescriptorSpec extends Specification {
         refusal(ToolDescriptor.toJson(CLASS, 'greet', 'Greets someone', 'application', true, ['type', 'name'])) == 'has a deprecated that is not a list of type and folder'
     }
 
-    def "the keys a tool is registered under are the one of the tool contract and the one Grails 8 wrote"() {
+    def "the keys a tool is registered under are the one of the tool contract and the one Grails 8 and 9 wrote"() {
         expect:
         ToolDescriptor.FACTORIES_KEY_TOOL == 'org.apache.grails.core.cli.GrailsTool'
         ToolDescriptor.FACTORIES_KEY_COMMAND == 'org.apache.grails.core.cli.ApplicationCommand'

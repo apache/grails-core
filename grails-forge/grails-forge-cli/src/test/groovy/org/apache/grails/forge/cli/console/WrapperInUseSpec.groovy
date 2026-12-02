@@ -262,7 +262,7 @@ class WrapperInUseSpec extends Specification {
         new File(project, 'grailsw.bat').setText(batch, 'ISO-8859-1')
 
         expect:
-        WrapperFiles.betweenRuns(new File(project, 'grailsw.bat').toPath(), '9.0.0') == null
+        WrapperFiles.betweenRuns(new File(project, 'grailsw.bat').toPath(), '10.0.0') == null
 
         when: 'the new one is then written beside it, and the batch file is as it was'
         WrapperFiles files = new WrapperFiles(project.toPath())
@@ -294,7 +294,7 @@ class WrapperInUseSpec extends Specification {
         Files.write(batch, (before + start + ':end\r\n').getBytes(StandardCharsets.ISO_8859_1))
 
         when:
-        byte[] between = WrapperFiles.betweenRuns(batch, '9.0.0')
+        byte[] between = WrapperFiles.betweenRuns(batch, '10.0.0')
         String text = between == null ? null : new String(between, StandardCharsets.ISO_8859_1)
 
         then:
@@ -314,7 +314,7 @@ class WrapperInUseSpec extends Specification {
         File file = File.createTempFile('grailsw', '.bat')
         try {
             file.setText('"%JAVA_EXE%" x\r\n' * 400 + '"%JAVA_EXE%" grails.init.Start %*\r\n', 'ISO-8859-1')
-            String text = new String(WrapperFiles.betweenRuns(file.toPath(), '9.0.0'), StandardCharsets.ISO_8859_1)
+            String text = new String(WrapperFiles.betweenRuns(file.toPath(), '10.0.0'), StandardCharsets.ISO_8859_1)
             return text.indexOf('@exit /b 1\r\n') + '@exit /b 1\r\n'.length()
         } finally {
             file.delete()

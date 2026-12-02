@@ -29,13 +29,13 @@ import spock.lang.TempDir
  * The Grails wrapper of this version on the jar it downloads, {@code grails-cli-VERSION-all.jar}, as this build
  * makes both: the wrapper is the {@code grails-wrapper.jar} the jar has with it, which {@code update-wrapper} and
  * {@code create-app} write, and it starts the class whose name it has compiled into it, with the property that
- * says it is no wrapper of Grails 7 or 8. That class starts the command line and nothing else: the wrapper of the
+ * says it is no wrapper of Grails 7, 8 or 9. That class starts the command line and nothing else: the wrapper of the
  * project is replaced only when {@code update-wrapper} is asked for.
  */
 class WrapperOfThisVersionSpec extends Specification {
 
     private static final List<String> WRAPPER = ['grailsw', 'grailsw.bat', 'grails-wrapper.jar']
-    private static final String VERSION = '9.0.0'
+    private static final String VERSION = '10.0.0'
 
     @Shared
     File allJar = new File(System.getProperty('grails.cli.all.jar'))
@@ -129,7 +129,7 @@ class WrapperOfThisVersionSpec extends Specification {
         !result.out.contains('The Grails wrapper of')
     }
 
-    void "the class replaces the wrapper of the project first when it is not told that a wrapper of Grails 9 or later started it"() {
+    void "the class replaces the wrapper of the project first when it is not told that a wrapper of Grails 10 or later started it"() {
         given: 'a project whose files of the wrapper are not those of this version'
         WRAPPER.each { String name -> new File(project, name).text = "the ${name} of Grails 8\n" }
 
@@ -142,7 +142,7 @@ class WrapperOfThisVersionSpec extends Specification {
         !told.out.contains('The Grails wrapper of')
         WRAPPER.every { String name -> new File(project, name).text == "the ${name} of Grails 8\n" }
 
-        when: 'it is started without the property, as the wrapper of Grails 7 and 8 starts it'
+        when: 'it is started without the property, as the wrapper of Grails 7, 8 and 9 starts it'
         Map earlier = startClass(project, [], 'stats')
 
         then: 'the files are replaced, and the command runs after it'

@@ -32,7 +32,7 @@ import org.grails.core.io.support.GrailsFactoriesLoader
  *
  * <p>The tools are the classes {@code META-INF/grails-cli.factories} of the class path registers under the key
  * {@code org.apache.grails.core.cli.GrailsTool}, which the compiler writes, or under the key
- * {@code org.apache.grails.core.cli.ApplicationCommand}, which the companions of Grails 8 have; a class registered
+ * {@code org.apache.grails.core.cli.ApplicationCommand}, which the companions of Grails 8 and 9 have; a class registered
  * under both, or by more than one resource, is made once. Commands of Grails 7 are not run: the registry only says
  * which plugins have them ({@link #getMissingCommandHint()}).</p>
  *
@@ -104,7 +104,7 @@ class ApplicationContextCommandRegistry {
     private static void addApplicationCommandClasses(
             Map<Class<? extends GrailsTool>, String> commandOrigins,
             ClassLoader classLoader) {
-        // a tool is registered under the key of the tool contract, and by a companion of Grails 8 under the key of the command contract
+        // a tool is registered under the key of the tool contract, and by a companion of Grails 8 or 9 under the key of the command contract
         Map<String, String> declaredOrigins = new LinkedHashMap<>()
         for (String key : ToolDescriptor.FACTORIES_KEYS) {
             Map<String, List<String>> declarations
@@ -319,7 +319,7 @@ class ApplicationContextCommandRegistry {
 
     /**
      * What to say beside a name that is no tool of the class path: one line for each plugin on it that
-     * has commands of Grails 7, which Grails 9 does not run, naming the jar or directory of the plugin.
+     * has commands of Grails 7, which Grails 10 does not run, naming the jar or directory of the plugin.
      * Nothing is said of a plugin whose commands a provider says it handles
      * ({@link ApplicationCommandFactoryKeyProvider}, deprecated).
      *

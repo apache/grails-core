@@ -49,7 +49,7 @@ final class EarlierGrailsProject {
     private static final Pattern MAJOR = Pattern.compile(/^(\d{1,4})\..*/)
 
     /** The first major version of Grails whose projects this command line works with: the one it came with. */
-    static final int FIRST_MAJOR = 9
+    static final int FIRST_MAJOR = 10
 
     private EarlierGrailsProject() {
     }

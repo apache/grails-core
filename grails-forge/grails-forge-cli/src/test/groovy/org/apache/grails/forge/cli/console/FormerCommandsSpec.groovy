@@ -405,7 +405,7 @@ class FormerCommandsSpec extends CommandSpec {
         File catalog = new File(top, 'web/.grails/cache/tool-catalog.json')
         catalog.parentFile.mkdirs()
         catalog.text = '{"format":1,"complete":true,"diagnostics":[],"tools":[{"name":"generate-all","aliases":[],"description":"Generates all",' +
-                '"origin":"org.apache.grails:grails-scaffolding-cli:9.0.0","target":"application","registration":"descriptor"}]}'
+                '"origin":"org.apache.grails:grails-scaffolding-cli:10.0.0","target":"application","registration":"descriptor"}]}'
 
         when:
         int exit = ForgeCli.execute(beanContext, 'help', 'generate-all')
@@ -638,7 +638,7 @@ class FormerCommandsSpec extends CommandSpec {
     }
 
     void "every command the Grails shell and its profiles had, as the record of them has it, is a command here or is in the table"() {
-        given: 'the record of the commands of Grails 8, written from the sources of the shell and of the profiles before they were removed'
+        given: 'the record of the commands of Grails 8 and 9, written from the sources of the shell and of the profiles before they were removed'
         List<List<String>> recorded = getClass().getResourceAsStream(RECORD).readLines('UTF-8')
                 .findAll { !it.startsWith('#') }
                 .collect { it.split('\t', -1) as List<String> }

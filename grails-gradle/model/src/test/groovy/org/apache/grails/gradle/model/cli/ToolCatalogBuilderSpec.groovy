@@ -217,7 +217,7 @@ class ToolCatalogBuilderSpec extends Specification {
         then:
         catalog.tools == []
         catalog.complete == false
-        catalog.diagnostics == ['org.example:old-plugin:7.0.0 has commands of Grails 7, which Grails 9 does not run: use a version of the plugin for Grails 9.']
+        catalog.diagnostics == ['org.example:old-plugin:7.0.0 has commands of Grails 7, which Grails 10 does not run: use a version of the plugin for Grails 10.']
     }
 
     def "the catalog copies what a tool declares from its descriptor, a descriptor written by hand as well, each member only where it says something"() {

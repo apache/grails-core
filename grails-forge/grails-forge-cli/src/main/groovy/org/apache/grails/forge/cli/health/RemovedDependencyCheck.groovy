@@ -22,7 +22,7 @@ import groovy.transform.CompileStatic
 import org.apache.grails.forge.cli.console.ProjectEvidence
 
 /**
- * {@code removed-dependency}: what the build file declares that Grails 9 has no version of, so that
+ * {@code removed-dependency}: what the build file declares that Grails 10 has no version of, so that
  * the build fails: a {@code profile} dependency, the Grails shell and the profiles, the Gradle plugins
  * of the profiles, and the terminals of JLine for JNA and Jansi. The build file is read as
  * {@link ProjectEvidence} reads it.

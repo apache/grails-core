@@ -77,7 +77,7 @@ class HelpJsonSamplesSpec extends CommandSpec implements CommandFixture {
             [name       : 'legacy-task', aliases: [], origin: APPLICATION, target: APPLICATION, startsApplication: false, registration: DESCRIPTOR,
              incomplete : ['description', 'arguments', 'hints']],
             [name       : 'dbm-update', aliases: [], description: 'Updates the database to the current version of the change log',
-             origin     : 'org.apache.grails:grails-data-hibernate7-dbmigration-cli:9.0.0', target: APPLICATION, startsApplication: true, registration: DESCRIPTOR,
+             origin     : 'org.apache.grails:grails-data-hibernate7-dbmigration-cli:10.0.0', target: APPLICATION, startsApplication: true, registration: DESCRIPTOR,
              options    : [option(['--dataSource'], '1', 'string', 'DATASOURCE', 'The data source to update', null, null),
                            option(['--defaultSchema'], '1', 'string', 'SCHEMA', 'The schema to update', null, null),
                            option(['--contexts'], '1', 'string', 'CONTEXTS', 'The contexts of the change sets to run', null, null)],
@@ -87,7 +87,7 @@ class HelpJsonSamplesSpec extends CommandSpec implements CommandFixture {
              options    : [option(['--verbose'], '0', 'boolean', null, 'Says more', null, null)],
              hints      : [readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false]],
             [name       : 'generate-all', aliases: [], description: 'Generates a controller and views for a domain class',
-             origin     : 'org.apache.grails:grails-scaffolding-cli-standalone:9.0.0', target: 'standalone', startsApplication: false, registration: DESCRIPTOR,
+             origin     : 'org.apache.grails:grails-scaffolding-cli-standalone:10.0.0', target: 'standalone', startsApplication: false, registration: DESCRIPTOR,
              options    : [option(['-f', '--force'], '0', 'boolean', null, 'Replaces the files that are there', null, null)],
              parameters : [parameter('DOMAIN-CLASS', '1', 'The domain class to generate for')],
              hints      : DEFAULT_HINTS + [openWorldHint: false]]

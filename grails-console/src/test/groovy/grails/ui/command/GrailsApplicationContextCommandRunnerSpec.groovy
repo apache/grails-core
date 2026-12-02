@@ -35,7 +35,7 @@ import spock.lang.Unroll
 class GrailsApplicationContextCommandRunnerSpec extends Specification {
 
     private static final String LEGACY_COMMAND_HINT =
-            '/plugins/old.jar has commands of Grails 7, which Grails 9 does not run: use a version of the plugin for Grails 9'
+            '/plugins/old.jar has commands of Grails 7, which Grails 10 does not run: use a version of the plugin for Grails 10'
 
     @Unroll
     def "the application is started around #kind: #starts"() {

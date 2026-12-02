@@ -370,7 +370,7 @@ class UsageHelp extends CommandLine.Help {
             }
             String instead = FORMER_OPTIONS.get(arg)
             if (instead != null) {
-                return "${named(spec)} has no option ${arg} since Grails 9: ${instead}"
+                return "${named(spec)} has no option ${arg} since Grails 10: ${instead}"
             }
         }
         return null

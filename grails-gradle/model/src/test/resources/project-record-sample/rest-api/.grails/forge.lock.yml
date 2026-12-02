@@ -3,9 +3,9 @@ manifest:
   sha256: 79504595eafa150a88b3352a152f013873d9125224859781bba852bdfabbc8ba
 generator:
   name: grails-forge
-  version: 9.0.0-SNAPSHOT
+  version: 10.0.0-SNAPSHOT
   sha256: ab9acc8be5be70e353889945306b3c5f5b16154107444d11c28c9ac18249b7f1
-grailsVersion: 9.0.0-SNAPSHOT
+grailsVersion: 10.0.0-SNAPSHOT
 templateApi: 1
 applicationType: rest-api
 options:

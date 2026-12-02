@@ -23,7 +23,7 @@ import org.gradle.testkit.runner.GradleRunner
 import spock.lang.Unroll
 
 /**
- * Grails 9 has no profiles. The {@code profile} configuration of an application or a plugin project is
+ * Grails 10 has no profiles. The {@code profile} configuration of an application or a plugin project is
  * there to refuse a dependency with a message that says what to do, where Gradle would only say that it
  * found no method {@code profile()}.
  */
@@ -40,10 +40,10 @@ class RemovedProfileConfigurationSpec extends GradleSpecification {
 
         then: 'the one message names the dependency, the project and the upgrade note'
         result.output.contains(
-                "Grails 9 has no profiles: remove the 'profile' dependency '${notation}' from the build of " +
-                "root project '${fixture}'. Nothing reads it, and the profiles are not published for Grails 9. " +
+                "Grails 10 has no profiles: remove the 'profile' dependency '${notation}' from the build of " +
+                "root project '${fixture}'. Nothing reads it, and the profiles are not published for Grails 10. " +
                 'See "The Grails Shell and the Profiles Are Not Published, and a Build Cannot Declare a Profile" ' +
-                'in the Grails 9 upgrade notes: https://grails.apache.org/docs/latest/guide/upgrading.html')
+                'in the Grails 10 upgrade notes: https://grails.apache.org/docs/latest/guide/upgrading.html')
 
         and: 'Gradle names the line of the build script that declares it'
         result.output.contains("build.gradle' line: ")

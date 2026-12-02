@@ -26,7 +26,7 @@ import org.apache.grails.forge.cli.console.ProjectEvidence
 import org.apache.grails.forge.core.state.ProjectState
 
 /**
- * {@code leftover}: what an earlier version of Grails read and Grails 9 does not, and is still there:
+ * {@code leftover}: what an earlier version of Grails read and Grails 10 does not, and is still there:
  * {@code ~/.grails/settings.groovy}, the record of an earlier version beside {@code .grails},
  * {@code grails.profile} in the configuration of the application, and the environment variable
  * {@code GRAILS_PREFERRED_SHELL}. Of the configuration only the name of the key is said, never its value.

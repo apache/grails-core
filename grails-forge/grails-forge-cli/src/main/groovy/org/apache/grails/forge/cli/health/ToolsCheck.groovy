@@ -32,11 +32,11 @@ import org.apache.grails.forge.cli.console.ToolCatalogFile
 import org.apache.grails.forge.cli.console.ToolDeclarations
 
 /**
- * {@code tools}: what of the tools of the project is written as Grails 9 deprecates it or no longer
+ * {@code tools}: what of the tools of the project is written as Grails 10 deprecates it or no longer
  * has it. The sources are read as text, within bounds, and nothing is compiled:
  * <ul>
  * <li>{@code grails7-imports}, an error: a source of the project that imports a type of
- * {@code grails.dev.commands}, the commands of Grails 7, which Grails 9 does not have, so that the
+ * {@code grails.dev.commands}, the commands of Grails 7, which Grails 10 does not have, so that the
  * source does not compile. Each such source is named, with the import to write instead;</li>
  * <li>{@code legacy-folder}, advice: sources in {@code grails-app/commands}, which is deprecated, and
  * which the build still compiles with the tools of {@code src/cli};</li>

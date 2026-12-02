@@ -37,7 +37,7 @@ import spock.lang.Unroll
 /**
  * {@link DelegatingShellApplication}, the class every Grails wrapper starts, on a jar of its own with a command
  * line that writes down how it was started: it starts the {@code Main-Class} of its jar, and tells it whether the
- * wrapper that started it is one of Grails 9 and later. The class is loaded as a wrapper loads it, from a class
+ * wrapper that started it is one of Grails 10 and later. The class is loaded as a wrapper loads it, from a class
  * loader of the jar, here with nothing but the JDK behind it.
  */
 class DelegatingShellApplicationSpec extends Specification {
@@ -55,7 +55,7 @@ class DelegatingShellApplicationSpec extends Specification {
         }
     }
 
-    void "started without the property of the wrapper of Grails 9, the command line of the jar is told that an earlier wrapper started it"() {
+    void "started without the property of the wrapper of Grails 10, the command line of the jar is told that an earlier wrapper started it"() {
         given:
         File jar = cliJar(COMMAND_LINE)
 
@@ -67,10 +67,10 @@ class DelegatingShellApplicationSpec extends Specification {
         System.getProperty(TOLD) == 'true'
     }
 
-    void "started by the wrapper of Grails 9 or later the command line is only started, also where the JVM was given the other property"() {
+    void "started by the wrapper of Grails 10 or later the command line is only started, also where the JVM was given the other property"() {
         given:
         File jar = cliJar(COMMAND_LINE)
-        System.setProperty(DelegatingShellApplication.WRAPPER_VERSION, '9.0.0')
+        System.setProperty(DelegatingShellApplication.WRAPPER_VERSION, '10.0.0')
         System.setProperty(DelegatingShellApplication.EARLIER_WRAPPER, 'true')
 
         when:

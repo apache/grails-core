@@ -285,7 +285,7 @@ class ApplicationCommandProviderSpec extends Specification {
         failure << [new StackOverflowError(), new OutOfMemoryError()]
     }
 
-    def "says of each plugin with commands of Grails 7 once, by its jar, that Grails 9 does not run them, without loading them"() {
+    def "says of each plugin with commands of Grails 7 once, by its jar, that Grails 10 does not run them, without loading them"() {
         given:
         URL firstPlugin = createFactoryJar('first-plugin.jar',
                 'grails.dev.commands.ApplicationCommand=missing.FirstLegacyCommand')
@@ -299,10 +299,10 @@ class ApplicationCommandProviderSpec extends Specification {
         when:
         ApplicationContextCommandRegistry registry = new ApplicationContextCommandRegistry()
 
-        then: 'the hint has one line for each plugin, and names neither the bridge of Grails 8 nor how to turn it on'
+        then: 'the hint has one line for each plugin, and names neither the bridge of Grails 8 and 9 nor how to turn it on'
         registry.missingCommandHint.readLines() == [
-                "${first} has commands of Grails 7, which Grails 9 does not run: use a version of the plugin for Grails 9".toString(),
-                "${second} has commands of Grails 7, which Grails 9 does not run: use a version of the plugin for Grails 9".toString(),
+                "${first} has commands of Grails 7, which Grails 10 does not run: use a version of the plugin for Grails 10".toString(),
+                "${second} has commands of Grails 7, which Grails 10 does not run: use a version of the plugin for Grails 10".toString(),
         ]
         !registry.missingCommandHint.contains('legacyCommandSupport')
         !((TrackingFactoryClassLoader) factoryClassLoader).legacyCommandClassLoaded
@@ -406,8 +406,8 @@ class ApplicationCommandProviderSpec extends Specification {
         ApplicationContextCommandRegistry registry = new ApplicationContextCommandRegistry()
 
         then:
-        registry.missingCommandHint == 'memory:legacy-plugin/META-INF/grails.factories has commands of Grails 7, which Grails 9 does not run: ' +
-                'use a version of the plugin for Grails 9'
+        registry.missingCommandHint == 'memory:legacy-plugin/META-INF/grails.factories has commands of Grails 7, which Grails 10 does not run: ' +
+                'use a version of the plugin for Grails 10'
         logCapture.events.any {
             it.level == Level.WARN && it.formattedMessage == registry.missingCommandHint
         }

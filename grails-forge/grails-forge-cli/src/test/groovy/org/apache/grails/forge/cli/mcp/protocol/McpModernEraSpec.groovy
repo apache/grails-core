@@ -77,7 +77,7 @@ class McpModernEraSpec extends Specification {
         discovered.capabilities().prompts() == null
         discovered.capabilities().completions() == null
         discovered.instructions() == StubMcpHandler.INSTRUCTIONS
-        discovered.meta()['io.modelcontextprotocol/serverInfo'] == [name: 'grails', title: 'Grails', version: '9.0.0-SPEC', websiteUrl: 'https://grails.apache.org']
+        discovered.meta()['io.modelcontextprotocol/serverInfo'] == [name: 'grails', title: 'Grails', version: '10.0.0-SPEC', websiteUrl: 'https://grails.apache.org']
     }
 
     void "tools/list lists the tools the handler has when it is asked, with all the handler says of each"() {

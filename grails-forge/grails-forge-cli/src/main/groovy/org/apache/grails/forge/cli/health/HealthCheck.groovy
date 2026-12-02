@@ -34,7 +34,7 @@ import org.grails.forge.util.VersionInfo
 abstract class HealthCheck {
 
     // The upgrade notes a finding names, by the anchors the notes have in the guide: a number moves from one release to the next
-    static final String NOTE_UPGRADE = 'upgrading90x'
+    static final String NOTE_UPGRADE = 'upgrading100x'
     static final String NOTE_GROOVY = 'upgradingGroovy6'
     static final String NOTE_GPARS = 'upgradingGpars'
     static final String NOTE_RXJAVA = 'upgradingRxJavaModules'

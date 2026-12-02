@@ -489,7 +489,7 @@ class ScriptCommandRunnerSpec extends Specification {
         new File(project, 'grails-app/conf/application.yml').text = 'grails:\n    codegen:\n        defaultPackage: com.example\n'
         new File(project, 'grails-app/i18n').mkdirs()
         new File(project, 'grails-app/i18n/messages.properties').text = ''
-        new File(project, 'gradle.properties').text = 'grailsVersion=9.0.0\n'
+        new File(project, 'gradle.properties').text = 'grailsVersion=10.0.0\n'
         new File(project, 'grails-app/domain/com/example').mkdirs()
         new File(project, 'grails-app/domain/com/example/Book.groovy').text = 'package com.example\n\nclass Book {\n    String title\n}\n'
 

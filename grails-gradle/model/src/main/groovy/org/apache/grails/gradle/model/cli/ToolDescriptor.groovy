@@ -80,7 +80,7 @@ final class ToolDescriptor {
     public static final String FACTORIES_KEY_TOOL = 'org.apache.grails.core.cli.GrailsTool'
 
     /**
-     * The key of {@code META-INF/grails-cli.factories} the companions of Grails 8 register their
+     * The key of {@code META-INF/grails-cli.factories} the companions of Grails 8 and 9 register their
      * classes under, which is read as {@link #FACTORIES_KEY_TOOL} is, and no longer written.
      */
     public static final String FACTORIES_KEY_COMMAND = 'org.apache.grails.core.cli.ApplicationCommand'
