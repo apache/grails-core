@@ -31,7 +31,8 @@ class IdentityLengthSpec extends GrailsDataTckSpec<GrailsDataHibernate5TckManage
 
     void setupSpec() {
         manager.domainClasses.addAll([BuilderIdLength, ClosureIdLength, BuilderIdLengthWildcard, ClosureIdLengthWildcard,
-                                      IdLengthThenColumn, ColumnThenIdLength, WildcardIdLengthThenColumn, IdLengthThenSqlType])
+                                      IdLengthThenColumn, ColumnThenIdLength, WildcardIdLengthThenColumn, IdLengthThenSqlType,
+                                      IdLengthThenName, NameThenIdLength])
     }
 
     private int idColumnLength(String table) {
@@ -87,6 +88,14 @@ class IdentityLengthSpec extends GrailsDataTckSpec<GrailsDataHibernate5TckManage
         expect:
         columnNames('ID_LENGTH_THEN_SQL_TYPE') == ['ID', 'NAME', 'VERSION']
         columnType('ID_LENGTH_THEN_SQL_TYPE', 'ID').type == 'CHARACTER'
+    }
+
+    void 'a length given to the id moves with the name a later call gives the id'() {
+        expect: 'the id is code, and its column has the length, whichever call came first'
+        columnNames('ID_LENGTH_THEN_NAME') == ['CODE', 'VERSION']
+        columnType('ID_LENGTH_THEN_NAME', 'CODE').length == 20
+        columnNames('NAME_THEN_ID_LENGTH') == ['CODE', 'VERSION']
+        columnType('NAME_THEN_ID_LENGTH', 'CODE').length == 20
     }
 
     void 'a wildcard SQL type still reaches the id when the mapping closure gives the id a length'() {
@@ -201,5 +210,25 @@ class IdLengthThenSqlType {
                 sqlType 'char(20)'
             }
         }
+    }
+}
+
+@Entity
+class IdLengthThenName {
+    String code
+
+    static mapping = MappingBuilder.orm {
+        id generator: 'assigned', length: 20
+        id name: 'code'
+    }
+}
+
+@Entity
+class NameThenIdLength {
+    String code
+
+    static mapping = MappingBuilder.orm {
+        id generator: 'assigned', name: 'code'
+        id length: 20
     }
 }

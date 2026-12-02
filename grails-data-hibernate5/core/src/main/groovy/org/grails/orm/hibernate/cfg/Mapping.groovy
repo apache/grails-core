@@ -97,6 +97,9 @@ class Mapping extends Entity<PropertyConfig> {
      */
     Map<String, PropertyConfig> columns = [:]
 
+    /** The column name under which a length given to the id created or took over the id's column, so a later name moves it. */
+    private String identityLengthColumn
+
     /**
      * The identity definition
      */
@@ -197,7 +200,9 @@ class Mapping extends Entity<PropertyConfig> {
         if (identity instanceof Identity) {
             Map config = new LinkedHashMap(identityConfig)
             Object length = config.remove('length')
+            String nameBefore = ((Identity) identity).name ?: 'id'
             Identity.configureExisting((Identity) identity, config)
+            moveIdentityLengthWithName(nameBefore, ((Identity) identity).name ?: 'id')
             if (length instanceof Number) {
                 bindIdentityColumnLength((Identity) identity, ((Number) length).intValue())
             }
@@ -205,8 +210,20 @@ class Mapping extends Entity<PropertyConfig> {
         return this
     }
 
+    /**
+     * The column that a length created is the identifier's, and a call that names the identifier afterwards moves it to
+     * the new name, so the column of the named identifier has the length, whichever call came first.
+     */
+    private void moveIdentityLengthWithName(String nameBefore, String nameAfter) {
+        if (nameBefore != nameAfter && nameBefore == identityLengthColumn && columns[nameAfter] == null) {
+            columns[nameAfter] = columns.remove(nameBefore)
+            identityLengthColumn = nameAfter
+        }
+    }
+
     private void bindIdentityColumnLength(Identity id, int length) {
         String name = id.name ?: 'id'
+        identityLengthColumn = name
         PropertyConfig pc = columns[name]
         if (pc == null) {
             // start from the wildcard defaults, as every other property does, so the id keeps the SQL type they give
