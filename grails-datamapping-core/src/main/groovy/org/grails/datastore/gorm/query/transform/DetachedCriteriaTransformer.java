@@ -104,6 +104,9 @@ public class DetachedCriteriaTransformer extends ClassCodeVisitorSupport {
     public static final ConstantExpression WHERE_LAZY = new ConstantExpression("whereLazy");
 
     private SourceUnit sourceUnit;
+    /** Marks a method call that the transform writes. */
+    private static final String WRITTEN_CALL = DetachedCriteriaTransformer.class.getName() + ".writtenCall";
+
     private static final Set<String> CANDIDATE_METHODS = newSet("where", "whereLazy", "whereAny", "findAll", "find");
 
     private static final Set<String> SUPPORTED_FUNCTIONS = newSet(
@@ -251,7 +254,23 @@ public class DetachedCriteriaTransformer extends ClassCodeVisitorSupport {
      * they are not read again.
      */
     private void processVariableScopes(ClassNode classNode, MethodNode methodNode) {
-        HiddenCalls hiddenCalls = new HiddenCalls();
+        processVariableScopes(classNode, methodNode, new HiddenCalls(false));
+    }
+
+    /**
+     * Computes the variable scopes of a method that was given a closure this transformer rewrote, such as the query
+     * method of a data service {@code @Where}. The compiler has not computed them for that closure, so a call of the
+     * source on the implicit this is still read as a call on a variable of its name; the calls the transform wrote, and
+     * the calls on another receiver, such as the criteria of the method, are not.
+     *
+     * @param classNode The class of the method
+     * @param methodNode The method
+     */
+    public void processQueryMethodVariableScopes(ClassNode classNode, MethodNode methodNode) {
+        processVariableScopes(classNode, methodNode, new HiddenCalls(true));
+    }
+
+    private void processVariableScopes(ClassNode classNode, MethodNode methodNode, HiddenCalls hiddenCalls) {
         if (methodNode == null) {
             hiddenCalls.visitClass(classNode);
         } else {
@@ -262,6 +281,21 @@ public class DetachedCriteriaTransformer extends ClassCodeVisitorSupport {
         } finally {
             hiddenCalls.restore();
         }
+        CallsNamedAsVariables callsNamedAsVariables = new CallsNamedAsVariables();
+        if (methodNode == null) {
+            callsNamedAsVariables.visitClass(classNode);
+        } else {
+            callsNamedAsVariables.visitMethod(methodNode);
+        }
+    }
+
+    private static MethodCallExpression writtenCall(Expression receiver, String methodName, Expression arguments) {
+        MethodCallExpression call = new MethodCallExpression(receiver, methodName, arguments);
+        call.putNodeMetaData(WRITTEN_CALL, Boolean.TRUE);
+        if (!(receiver instanceof VariableExpression && ((VariableExpression) receiver).isThisExpression())) {
+            call.setImplicitThis(false);
+        }
+        return call;
     }
 
     @Override
@@ -347,7 +381,7 @@ public class DetachedCriteriaTransformer extends ClassCodeVisitorSupport {
                             String buildMethod = mce.getMethodAsString().equals("whereLazy") ? "buildLazy" : "build";
                             ClassNode detachedCriteriaClassNode = getParameterizedDetachedCriteriaClassNode(queriedClassNode);
 
-                            MethodCallExpression newInitialExpression = new MethodCallExpression(new ConstructorCallExpression(detachedCriteriaClassNode, new ArgumentListExpression(new ClassExpression(queriedClassNode))), buildMethod, new ArgumentListExpression(closureExpression));
+                            MethodCallExpression newInitialExpression = writtenCall(new ConstructorCallExpression(detachedCriteriaClassNode, new ArgumentListExpression(new ClassExpression(queriedClassNode))), buildMethod, new ArgumentListExpression(closureExpression));
                             node.setInitialValueExpression(newInitialExpression);
                             node.setType(detachedCriteriaClassNode);
                             staticDetachedCriteriaVariables.put(node.getName(), queriedClassNode);
@@ -790,7 +824,7 @@ public class DetachedCriteriaTransformer extends ClassCodeVisitorSupport {
                         String aliasName = leftExpression.getText();
                         aliases.put(aliasName, currentClassNode);
                         arguments.addExpression(new ConstantExpression(aliasName));
-                        MethodCallExpression setAliasMethodCall = new MethodCallExpression(new VariableExpression("this"), "setAlias", arguments);
+                        MethodCallExpression setAliasMethodCall = writtenCall(new VariableExpression("this"), "setAlias", arguments);
                         newCode.addStatement(new ExpressionStatement(setAliasMethodCall));
                     }
                     newCode.addStatement(es);
@@ -803,7 +837,7 @@ public class DetachedCriteriaTransformer extends ClassCodeVisitorSupport {
                         String aliasName = leftExpression.getText();
                         aliases.put(aliasName, referencedProperty);
                         arguments.addExpression(new ConstantExpression(aliasName));
-                        MethodCallExpression createAliasMethodCall = new MethodCallExpression(new VariableExpression("this"), "createAlias", arguments);
+                        MethodCallExpression createAliasMethodCall = writtenCall(new VariableExpression("this"), "createAlias", arguments);
                         newCode.addStatement(new ExpressionStatement(createAliasMethodCall));
                     }
                     newCode.addStatement(es);
@@ -919,7 +953,7 @@ public class DetachedCriteriaTransformer extends ClassCodeVisitorSupport {
             ClosureExpression associationQuery = (ClosureExpression) arguments.getExpression(0);
             BlockStatement currentBody = closureAndArguments.getCurrentBody();
             ArgumentListExpression argList = closureAndArguments.getArguments();
-            MethodCallExpression delegateCall = new MethodCallExpression(new VariableExpression("delegate"), methodName, argList);
+            MethodCallExpression delegateCall = writtenCall(new VariableExpression("delegate"), methodName, argList);
             delegateCall.setImplicitThis(false);
             newCode.addStatement(new ExpressionStatement(delegateCall));
             Statement associationCode = associationQuery.getCode();
@@ -1015,7 +1049,7 @@ public class DetachedCriteriaTransformer extends ClassCodeVisitorSupport {
             arguments.addExpression(newClosureExpression);
             addBinaryExpressionToNewBody(propertyNames, currentBody, (BinaryExpression) subExpression, false, variableScope);
 
-            newCode.addStatement(new ExpressionStatement(new MethodCallExpression(new VariableExpression("this"), "not", arguments)));
+            newCode.addStatement(new ExpressionStatement(writtenCall(new VariableExpression("this"), "not", arguments)));
         } else {
             sourceUnit.getErrorCollector().addError(new LocatedMessage("You can only negate a binary expressions in queries.", Token.newString(not.getText(), not.getLineNumber(), not.getColumnNumber()), sourceUnit));
         }
@@ -1093,7 +1127,7 @@ public class DetachedCriteriaTransformer extends ClassCodeVisitorSupport {
             newClosureExpression.setVariableScope(variableScope);
             arguments.addExpression(newClosureExpression);
             if (methodNameToCall != null) {
-                newCode.addStatement(new ExpressionStatement(new MethodCallExpression(new VariableExpression("this"), methodNameToCall, arguments)));
+                newCode.addStatement(new ExpressionStatement(writtenCall(new VariableExpression("this"), methodNameToCall, arguments)));
             } else {
                 List<Statement> statements = currentBody.getStatements();
                 for (Statement statement : statements) {
@@ -1132,7 +1166,7 @@ public class DetachedCriteriaTransformer extends ClassCodeVisitorSupport {
             constructorArgs.addExpression(new ConstructorCallExpression(criterionClassNode, criterionConstructorArguments));
             ConstructorCallExpression constructorCallExpression = new ConstructorCallExpression(FUNCTION_CALL_CRITERION, constructorArgs);
             newArgs.addExpression(constructorCallExpression);
-            newCode.addStatement(new ExpressionStatement(new MethodCallExpression(new VariableExpression("this"), "add", newArgs)));
+            newCode.addStatement(new ExpressionStatement(writtenCall(new VariableExpression("this"), "add", newArgs)));
         } else {
             sourceUnit.getErrorCollector().addError(new LocatedMessage("Unsupported operator [" + operator + "] used with function call [" + functionName + "] in query", Token.newString(functionName, rightExpression.getLineNumber(), rightExpression.getColumnNumber()), sourceUnit));
         }
@@ -1193,7 +1227,7 @@ public class DetachedCriteriaTransformer extends ClassCodeVisitorSupport {
                     if (type == null) break;
 
                     currentType = type;
-                    MethodCallExpression assocDelegateCall = new MethodCallExpression(delegateExpression, associationMethodCall, arguments);
+                    MethodCallExpression assocDelegateCall = writtenCall(delegateExpression, associationMethodCall, arguments);
                     assocDelegateCall.setImplicitThis(false);
                     currentBody.addStatement(new ExpressionStatement(assocDelegateCall));
                     currentBody = closureAndArguments.getCurrentBody();
@@ -1256,7 +1290,7 @@ public class DetachedCriteriaTransformer extends ClassCodeVisitorSupport {
                             this.currentClassNode = existing;
                         }
 
-                        MethodCallExpression embeddedDelegateCall = new MethodCallExpression(new VariableExpression("delegate"), actualPropertyName, arguments);
+                        MethodCallExpression embeddedDelegateCall = writtenCall(new VariableExpression("delegate"), actualPropertyName, arguments);
                         embeddedDelegateCall.setImplicitThis(false);
                         newCode.addStatement(new ExpressionStatement(embeddedDelegateCall));
                     }
@@ -1290,7 +1324,7 @@ public class DetachedCriteriaTransformer extends ClassCodeVisitorSupport {
                     } finally {
                         this.currentClassNode = existing;
                     }
-                    MethodCallExpression domainDelegateCall = new MethodCallExpression(new VariableExpression("delegate"), actualPropertyName, arguments);
+                    MethodCallExpression domainDelegateCall = writtenCall(new VariableExpression("delegate"), actualPropertyName, arguments);
                     domainDelegateCall.setImplicitThis(false);
                     newCode.addStatement(new ExpressionStatement(domainDelegateCall));
                 }
@@ -1303,7 +1337,7 @@ public class DetachedCriteriaTransformer extends ClassCodeVisitorSupport {
                     ArgumentListExpression args = new ArgumentListExpression();
                     args.addExpression(new ConstantExpression(rootReference));
                     args.addExpression(new ConstantExpression(oppositeProperty.getText()));
-                    newCode.addStatement(new ExpressionStatement(new MethodCallExpression(new VariableExpression("this"), methodToCall, args)));
+                    newCode.addStatement(new ExpressionStatement(writtenCall(new VariableExpression("this"), methodToCall, args)));
                 }
 
             } else if (!variableScope.isReferencedLocalVariable(propertyName)) {
@@ -1367,7 +1401,7 @@ public class DetachedCriteriaTransformer extends ClassCodeVisitorSupport {
                         if (validProperty) {
                             BlockStatement bs = (BlockStatement) ce.getCode();
                             addProjectionToCurrentBody(bs, aggregateFunctionName, aggregatePropertyName, variableScope);
-                            rightExpression = new MethodCallExpression(new ConstructorCallExpression(getParameterizedDetachedCriteriaClassNode(null), new ArgumentListExpression(new ClassExpression(this.currentClassNode))), "build", new ArgumentListExpression(ce));
+                            rightExpression = writtenCall(new ConstructorCallExpression(getParameterizedDetachedCriteriaClassNode(null), new ArgumentListExpression(new ClassExpression(this.currentClassNode))), "build", new ArgumentListExpression(ce));
                         }
                     }
                 }
@@ -1507,7 +1541,7 @@ public class DetachedCriteriaTransformer extends ClassCodeVisitorSupport {
             arguments.addExpression(new ConstantExpression(propertyName))
                     .addExpression(rightExpression);
         }
-        newCode.addStatement(new ExpressionStatement(new MethodCallExpression(new VariableExpression("this"), methodToCall, arguments)));
+        newCode.addStatement(new ExpressionStatement(writtenCall(new VariableExpression("this"), methodToCall, arguments)));
     }
 
     private void addProjectionToCurrentBody(BlockStatement currentBody, String functionName, String aggregatePropertyName, VariableScope variableScope) {
@@ -1515,8 +1549,8 @@ public class DetachedCriteriaTransformer extends ClassCodeVisitorSupport {
         ArgumentListExpression aggregateArgs = new ArgumentListExpression();
         aggregateArgs.addExpression(new ConstantExpression(aggregatePropertyName));
         VariableExpression thisExpression = new VariableExpression("this");
-        projectionsBody.getCurrentBody().addStatement(new ExpressionStatement(new MethodCallExpression(thisExpression, functionName, aggregateArgs)));
-        currentBody.addStatement(new ExpressionStatement(new MethodCallExpression(thisExpression, "projections", projectionsBody.getArguments())));
+        projectionsBody.getCurrentBody().addStatement(new ExpressionStatement(writtenCall(thisExpression, functionName, aggregateArgs)));
+        currentBody.addStatement(new ExpressionStatement(writtenCall(thisExpression, "projections", projectionsBody.getArguments())));
     }
 
     @Override
@@ -1524,23 +1558,8 @@ public class DetachedCriteriaTransformer extends ClassCodeVisitorSupport {
         return this.sourceUnit;
     }
 
-    /** Hides from the variable scope pass the names of the calls it would read as variables, until they are restored. */
-    private class HiddenCalls extends ClassCodeVisitorSupport {
-
-        private final List<Runnable> restorations = new ArrayList<>();
-
-        @Override
-        public void visitMethodCallExpression(MethodCallExpression call) {
-            super.visitMethodCallExpression(call);
-            Expression receiver = call.getObjectExpression();
-            if (call.isImplicitThis()) {
-                call.setImplicitThis(false);
-                restorations.add(() -> call.setImplicitThis(true));
-            } else if (isUnscopedDelegate(receiver)) {
-                call.setObjectExpression(new VariableExpression("this"));
-                restorations.add(() -> call.setObjectExpression(receiver));
-            }
-        }
+    /** Visits the code the variable scope pass visits, which includes the body of each anonymous class. */
+    private abstract class ScopedCodeVisitor extends ClassCodeVisitorSupport {
 
         @Override
         public void visitConstructorCallExpression(ConstructorCallExpression call) {
@@ -1548,6 +1567,92 @@ public class DetachedCriteriaTransformer extends ClassCodeVisitorSupport {
             if (call.isUsingAnonymousInnerClass()) {
                 // the variable scope pass reaches the body of an anonymous class from the code that creates it
                 visitClass(call.getType());
+            }
+        }
+
+        @Override
+        protected SourceUnit getSourceUnit() {
+            return sourceUnit;
+        }
+    }
+
+    /**
+     * Sends a call the transform wrote to the delegate of its closure when a variable around the closure has the name of
+     * the call, or the name {@code delegate}. The class generator calls such a variable in place of a method on the
+     * implicit this and reads it for a written {@code delegate}, and so does a transform that computes the variable
+     * scopes again afterwards, such as {@code @Transactional}.
+     */
+    private class CallsNamedAsVariables extends ScopedCodeVisitor {
+
+        private VariableScope closureScope;
+
+        @Override
+        public void visitClosureExpression(ClosureExpression expression) {
+            VariableScope enclosingScope = closureScope;
+            closureScope = expression.getVariableScope();
+            try {
+                super.visitClosureExpression(expression);
+            } finally {
+                closureScope = enclosingScope;
+            }
+        }
+
+        @Override
+        public void visitMethodCallExpression(MethodCallExpression call) {
+            super.visitMethodCallExpression(call);
+            if (closureScope == null || call.getNodeMetaData(WRITTEN_CALL) == null) return;
+            boolean delegateIsAVariable = isVariableAround("delegate");
+            if (call.isImplicitThis()) {
+                if (!isVariableAround(call.getMethodAsString())) return;
+            } else if (!delegateIsAVariable || !isWrittenDelegate(call.getObjectExpression())) {
+                return;
+            }
+            call.setObjectExpression(delegateIsAVariable ?
+                    new MethodCallExpression(new VariableExpression("this"), "getDelegate", new ArgumentListExpression()) :
+                    new VariableExpression("delegate"));
+            call.setImplicitThis(false);
+        }
+
+        private boolean isVariableAround(String name) {
+            if (closureScope.getReferencedLocalVariable(name) != null) return true;
+            for (VariableScope scope = closureScope; scope != null; scope = scope.getParent()) {
+                if (scope.getDeclaredVariable(name) != null) return true;
+            }
+            return false;
+        }
+
+        private boolean isWrittenDelegate(Expression receiver) {
+            return receiver instanceof VariableExpression && "delegate".equals(((VariableExpression) receiver).getName());
+        }
+    }
+
+    /** Hides from the variable scope pass the names of the calls it would read as variables, until they are restored. */
+    private class HiddenCalls extends ScopedCodeVisitor {
+
+        private final List<Runnable> restorations = new ArrayList<>();
+
+        private final boolean writtenCallsOnly;
+
+        private HiddenCalls(boolean writtenCallsOnly) {
+            this.writtenCallsOnly = writtenCallsOnly;
+        }
+
+        @Override
+        public void visitMethodCallExpression(MethodCallExpression call) {
+            super.visitMethodCallExpression(call);
+            Expression receiver = call.getObjectExpression();
+            boolean onThis = receiver instanceof VariableExpression && ((VariableExpression) receiver).isThisExpression();
+            if (writtenCallsOnly && !onThis) {
+                // such a call of a query method, as on its criteria, is never one on a variable, for a later pass either
+                call.setImplicitThis(false);
+            }
+            if (writtenCallsOnly && call.getNodeMetaData(WRITTEN_CALL) == null) return;
+            if (call.isImplicitThis()) {
+                call.setImplicitThis(false);
+                restorations.add(() -> call.setImplicitThis(true));
+            } else if (isUnscopedDelegate(receiver)) {
+                call.setObjectExpression(new VariableExpression("this"));
+                restorations.add(() -> call.setObjectExpression(receiver));
             }
         }
 
@@ -1559,11 +1664,6 @@ public class DetachedCriteriaTransformer extends ClassCodeVisitorSupport {
 
         private void restore() {
             restorations.forEach(Runnable::run);
-        }
-
-        @Override
-        protected SourceUnit getSourceUnit() {
-            return sourceUnit;
         }
     }
 

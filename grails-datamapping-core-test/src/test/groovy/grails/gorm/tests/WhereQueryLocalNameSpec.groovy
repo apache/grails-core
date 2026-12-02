@@ -89,15 +89,59 @@ class WhereQueryLocalNameSpec extends Specification {
         'a parameter of a method of an anonymous class': { String name, String q -> "static find() { new Object() { def search(String ${name}) { ${q} } }.search('unused') }" },
         'a variable of an initializer block of an anonymous class': { String name, String q -> "static find() { new Object() { def found\n { String ${name} = 'unused'; found = ${q} } }.found }" },
         'a variable of a method of a nested class': { String name, String q -> "static class Helper { static search() { String ${name} = 'unused'; ${q} } }\n    static find() { Helper.search() }" },
+        'a variable of a transactional method': { String name, String q -> "@Transactional\n    def search() { String ${name} = 'unused'; ${q} }\n    static find() { new LocalNameQueries().search() }" },
+        'a parameter of a read only method': { String name, String q -> "@ReadOnly\n    def search(String ${name}) { ${q} }\n    static find() { new LocalNameQueries().search('unused') }" },
     ]
 
     /** Queries that static compilation rejects with any variable name, as it did before the transform scoped them again. */
     private static final List<String> NOT_STATICALLY_COMPILED = ['a restricted aggregate', 'an alias of the class', 'an alias of an association']
 
+    /** Queries that use the value of a variable that is named like a call or a variable the transform writes for them. */
+    private static final Map<String, List<String>> QUERIES_USING_A_VARIABLE = [
+        'an equality'                  : ['LocalNameBook', 'eq', 'title == VALUE'],
+        'an inequality'                : ['LocalNameBook', 'ne', 'title != VALUE'],
+        'greater than'                 : ['LocalNameBook', 'gt', 'title > VALUE'],
+        'less than'                    : ['LocalNameBook', 'lt', 'title < VALUE'],
+        'greater or equal'             : ['LocalNameBook', 'ge', 'title >= VALUE'],
+        'less or equal'                : ['LocalNameBook', 'le', 'title <= VALUE'],
+        'like'                         : ['LocalNameBook', 'like', 'title ==~ VALUE'],
+        'ilike'                        : ['LocalNameBook', 'ilike', 'title =~ VALUE'],
+        'a list'                       : ['LocalNameBook', 'inList', 'title in [VALUE]'],
+        'a range'                      : ['LocalNameBook', 'between', 'title in VALUE..VALUE'],
+        'either of two'                : ['LocalNameBook', 'or', "title == VALUE || title == 'b'"],
+        'either of two, compared'      : ['LocalNameBook', 'eq', "title == VALUE || title == 'b'"],
+        'both of two'                  : ['LocalNameBook', 'and', "title == VALUE && title == 'b'"],
+        'a negation'                   : ['LocalNameBook', 'not', '!(title == VALUE)'],
+        'a negated comparison'         : ['LocalNameBook', 'eq', '!(title == VALUE)'],
+        'a function'                   : ['LocalNameBook', 'add', 'lower(title) == VALUE'],
+        'a property of an association' : ['LocalNameBook', 'eq', 'author.name == VALUE'],
+        'a value named delegate, compared' : ['LocalNameBook', 'delegate', 'title == VALUE'],
+        'a value named delegate, of an association' : ['LocalNameBook', 'delegate', 'author.name == VALUE'],
+        'a value named delegate, in an association block' : ['LocalNameBook', 'delegate', 'author { name == VALUE }'],
+        'an association block'         : ['LocalNameBook', 'eq', 'author { name == VALUE }'],
+        'the size of a collection'     : ['LocalNameAuthor', 'sizeEq', 'books.size() == VALUE.size()'],
+    ]
+
+    @Unroll
+    void '#query that uses a variable named like a call it writes is unchanged, in #holder'() {
+        given:
+        def (String domain, String name, String body) = QUERIES_USING_A_VARIABLE[query]
+        Closure<String> source = { String variable -> HOLDERS[holder].call(variable, "${domain}.where { ${body.replace('VALUE', variable)} }".toString()) }
+
+        expect:
+        describe(compile(source('unrelated')).find()) == describe(compile(source('unrelated2')).find())
+        describe(compile(source(name)).find()) == describe(compile(source('unrelated')).find())
+
+        where:
+        [query, holder] << [QUERIES_USING_A_VARIABLE.keySet().toList(), HOLDERS.keySet().toList()].combinations()
+    }
+
     private static Class<?> compile(String holder) {
         new GroovyClassLoader(WhereQueryLocalNameSpec.classLoader).parseClass("""
 import grails.gorm.tests.LocalNameAuthor
 import grails.gorm.tests.LocalNameBook
+import grails.gorm.transactions.ReadOnly
+import grails.gorm.transactions.Transactional
 import groovy.transform.CompileStatic
 import org.grails.datastore.gorm.query.transform.ApplyDetachedCriteriaTransform
 
@@ -171,11 +215,67 @@ class LocalNameQueries {
         }
     }
 
+    @Issue('https://github.com/apache/grails-core/issues/17209')
+    @Unroll
+    void "a data service @Where method with a parameter named #name finds the same rows, with #query"() {
+        given:
+        datastore.clearData()
+        LocalNameBook.withNewSession {
+            def author = new LocalNameAuthor(name: 'a').save(flush: true, failOnError: true)
+            new LocalNameBook(title: 'a', subtitle: 'x', pages: 1, sales: 1, author: author).save(flush: true, failOnError: true)
+            new LocalNameBook(title: 'b', subtitle: 'x', pages: 5, sales: 1, author: author).save(flush: true, failOnError: true)
+        }
+
+        expect:
+        findThroughService(name, query) == findThroughService('wanted', query)
+        findThroughService('wanted', query)
+
+        where:
+        [name, query] << [['eq', 'ne', 'or', 'and', 'not', 'add', 'build', 'inList', 'find'],
+                          ['title == VALUE', 'title != VALUE', "title == VALUE || title == 'b'", "title == VALUE && pages == 1",
+                           "!(title == VALUE)", 'title in [VALUE]', 'author.name == VALUE', 'author { name == VALUE }']].combinations()
+    }
+
+    void "a data service @Where method calls a closure parameter that its query calls"() {
+        given:
+        datastore.clearData()
+        LocalNameBook.withNewSession {
+            def author = new LocalNameAuthor(name: 'a').save(flush: true, failOnError: true)
+            new LocalNameBook(title: 'a', subtitle: 'x', pages: 1, sales: 1, author: author).save(flush: true, failOnError: true)
+        }
+        def service = service('title == wanted()', 'Closure wanted')
+
+        expect:
+        service.find({ -> 'a' })*.title == ['a']
+    }
+
+    private List<String> findThroughService(String name, String query) {
+        service(query.replace('VALUE', name), "String ${name}").find('a')*.title.sort()
+    }
+
+    private Object service(String query, String parameter) {
+        GroovyClassLoader loader = new GroovyClassLoader(WhereQueryLocalNameSpec.classLoader)
+        loader.parseClass("""
+import grails.gorm.services.Service
+import grails.gorm.services.Where
+import grails.gorm.tests.LocalNameBook
+
+@Service(LocalNameBook)
+interface LocalNameFinder {
+    @Where({ ${query} })
+    List<LocalNameBook> find(${parameter})
+}
+""")
+        def service = loader.loadClass('$LocalNameFinderImplementation').getDeclaredConstructor().newInstance()
+        service.datastore = datastore
+        service
+    }
+
     @Unroll
     void "a where query finds its rows in a method with a variable named #name"() {
         given:
+        datastore.clearData()
         LocalNameBook.withNewSession {
-            LocalNameBook.where { }.deleteAll()
             def author = new LocalNameAuthor(name: 'a').save(flush: true, failOnError: true)
             new LocalNameBook(title: 'a', subtitle: 'x', pages: 1, sales: 1, author: author).save(flush: true, failOnError: true)
             new LocalNameBook(title: 'b', subtitle: 'x', pages: 5, sales: 1, author: author).save(flush: true, failOnError: true)
