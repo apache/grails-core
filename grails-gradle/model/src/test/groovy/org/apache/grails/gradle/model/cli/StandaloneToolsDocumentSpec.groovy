@@ -100,7 +100,7 @@ class StandaloneToolsDocumentSpec extends Specification {
         File source = new File(nested, 'Thing.groovy')
         source.text = 'class Thing { }\n'
         long then = System.currentTimeMillis() - 60_000
-        [source, nested, sources]*.setLastModified(then)
+        [source, nested, sources, sources.parentFile, sources.parentFile.parentFile, dir]*.setLastModified(then)
         List<String> directories = [new File(dir, 'not/there').path, sources.path]
 
         expect: 'nothing was changed after the newest of them'
@@ -119,6 +119,35 @@ class StandaloneToolsDocumentSpec extends Specification {
         then:
         StandaloneToolsDocument.changedSince(directories, FileTime.fromMillis(then + 5000)) == sources.path
         StandaloneToolsDocument.changedSince(directories, FileTime.fromMillis(System.currentTimeMillis() + 60_000)) == null
+    }
+
+    def "a directory of sources that was deleted after an instant is found, and one that never was there is not"() {
+        given:
+        File sources = new File(dir, 'src/standalone')
+        File groovy = new File(sources, 'groovy')
+        groovy.mkdirs()
+        new File(groovy, 'Thing.groovy').text = 'class Thing { }\n'
+        long then = System.currentTimeMillis() - 60_000
+        groovy.eachFile { File each -> assert each.setLastModified(then) }
+        [groovy, sources, sources.parentFile, dir]*.setLastModified(then)
+        List<String> directories = [groovy.path, new File(sources, 'java').path]
+
+        expect: 'the directory that never was there counts for nothing'
+        StandaloneToolsDocument.changedSince(directories, FileTime.fromMillis(then)) == null
+
+        when: 'one directory of the sources is deleted, which changes the directory it was in'
+        assert groovy.deleteDir()
+
+        then:
+        StandaloneToolsDocument.changedSince(directories, FileTime.fromMillis(then)) == groovy.path
+        StandaloneToolsDocument.changedSince(directories, FileTime.fromMillis(System.currentTimeMillis() + 60_000)) == null
+
+        when: 'all of the sources are deleted, which changes the directory above them'
+        assert sources.setLastModified(then)
+        assert sources.deleteDir()
+
+        then:
+        StandaloneToolsDocument.changedSince([sources.path], FileTime.fromMillis(then)) == sources.path
     }
 
     private File element(String name, List<List<String>> commands) {
