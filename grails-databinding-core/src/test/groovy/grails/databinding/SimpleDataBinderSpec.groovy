@@ -21,6 +21,7 @@ package grails.databinding
 import grails.databinding.converters.ValueConverter
 import grails.databinding.errors.BindingError
 import grails.databinding.events.DataBindingListenerAdapter
+import org.grails.databinding.converters.ConversionService
 import org.grails.databinding.converters.DateConversionHelper
 import org.grails.databinding.converters.LocalDateTimeConverter
 import spock.lang.Issue
@@ -746,6 +747,264 @@ class SimpleDataBinderSpec extends Specification {
         then:
         widget.stringStaticProp == 'unchanged'
     }
+
+    void "a BigDecimal with a scale beyond 1000 either way is not bound"() {
+        given:
+        final binder = new SimpleDataBinder()
+        final bindingErrors = []
+        final listener = new DataBindingListenerAdapter() {
+            void bindingError(BindingError error, errors) {
+                bindingErrors << error
+            }
+        }
+        final numbers = new Numbers()
+
+        when:
+        binder.bind(numbers, new SimpleMapDataBindingSource([(property): value]), listener)
+
+        then: 'the property is not set and gets a binding error'
+        numbers[property] == null
+        bindingErrors*.propertyName == [property]
+        bindingErrors[0].rejectedValue == value
+        bindingErrors[0].cause instanceof NumberFormatException
+
+        where:
+        property          | value
+        'bigDecimalValue' | new BigDecimal('1e-1001')
+        'bigDecimalValue' | new BigDecimal('1e1001')
+        'bigDecimalValue' | new BigDecimal('0.' + '0' * 1000 + '1')
+        'bigIntegerValue' | new BigDecimal('1e-1001')
+        'bigIntegerValue' | new BigDecimal('1e1001')
+        'longValue'       | new BigDecimal('1e-1001')
+        'integerValue'    | new BigDecimal('1e-1001')
+        'doubleValue'     | new BigDecimal('1e-1001')
+        'stringValue'     | new BigDecimal('1e-1001')
+        'objectValue'     | new BigDecimal('1e-1001')
+        'bigDecimals'     | [new BigDecimal('1.5'), new BigDecimal('1e-1001')]
+        'integers'        | [1, new BigDecimal('1e-1001')]
+        'bigDecimalArray' | [new BigDecimal('1.5'), new BigDecimal('1e-1001')] as BigDecimal[]
+        'bigDecimalMap'   | [low: new BigDecimal('1.5'), high: new BigDecimal('1e1001')]
+        'nested'          | [name: 'n', amount: new BigDecimal('1e-1001')]
+        'nestedAmounts'   | [[name: 'n', amount: new BigDecimal('1.5')], [name: 'm', amount: new BigDecimal('1e-1001')]]
+        'objectValue'     | [[new BigDecimal('1.5')], [new BigDecimal('1e-1001')]]
+        'objectValue'     | [a: [b: [new BigDecimal('1.5'), new BigDecimal('1e1001')]]]
+        'objectValue'     | [[new BigDecimal('1e-1001')] as Object[]]
+        'objectValue'     | [[new BigDecimal('1e-1001')]] as Object[]
+    }
+
+    void "a BigDecimal with a scale of up to 1000 either way is bound as before"() {
+        given:
+        final binder = new SimpleDataBinder()
+        final bindingErrors = []
+        final listener = new DataBindingListenerAdapter() {
+            void bindingError(BindingError error, errors) {
+                bindingErrors << error
+            }
+        }
+        final numbers = new Numbers()
+
+        when:
+        binder.bind(numbers, new SimpleMapDataBindingSource([(property): value]), listener)
+
+        then:
+        bindingErrors.empty
+        numbers[property] == expected
+
+        where:
+        property          | value                             | expected
+        'bigDecimalValue' | new BigDecimal('1e-1000')         | new BigDecimal('1e-1000')
+        'bigDecimalValue' | new BigDecimal('1e1000')          | new BigDecimal('1e1000')
+        'bigDecimalValue' | new BigDecimal('12.5')            | new BigDecimal('12.5')
+        'doubleValue'     | new BigDecimal('1e-1000')         | 0.0d
+        'bigDecimals'     | [new BigDecimal('1e-1000')]       | [new BigDecimal('1e-1000')]
+        'objectValue'     | [[a: [new BigDecimal('1e1000')]]] | [[a: [new BigDecimal('1e1000')]]]
+    }
+
+    void "a value that holds itself is looked into once"() {
+        given:
+        final binder = new SimpleDataBinder()
+        final bindingErrors = []
+        final listener = new DataBindingListenerAdapter() {
+            void bindingError(BindingError error, errors) {
+                bindingErrors << error
+            }
+        }
+        final inRange = [amount: new BigDecimal('1.5')]
+        inRange.self = inRange
+        inRange.list = [inRange, new BigDecimal('2.5')]
+        final beyond = [name: 'n']
+        beyond.list = [beyond, [amount: new BigDecimal('1e-1001')]]
+        final numbers = new Numbers()
+
+        when:
+        binder.bind(numbers, new SimpleMapDataBindingSource([objectValue: inRange, nested: beyond]), listener)
+
+        then: 'the value in range is bound and the other gets a binding error'
+        bindingErrors*.propertyName == ['nested']
+        numbers.nested == null
+        numbers.objectValue.is(inRange)
+    }
+
+    void "the binding of a nested object does not look into its part of the value again"() {
+        given: 'three levels of nested objects, the innermost holding a map that counts how often it is looked into'
+        final binder = new SimpleDataBinder()
+        final extra = new KeyCountingMap()
+        extra.amount = new BigDecimal('1.5')
+        final source = [name: 'outer', children: [[name: 'middle', children: [[name: 'inner', extra: extra]]]]]
+        final tree = new TreeNode()
+
+        when:
+        binder.bind(tree, new SimpleMapDataBindingSource(source))
+
+        then:
+        tree.children[0].children[0].extra.is(extra)
+        extra.keySetCalls() == 1
+    }
+
+    void "a value is looked into again when it is bound again"() {
+        given:
+        final binder = new SimpleDataBinder()
+        final bindingErrors = []
+        final listener = new DataBindingListenerAdapter() {
+            void bindingError(BindingError error, errors) {
+                bindingErrors << error
+            }
+        }
+        final amounts = [new BigDecimal('1.5')]
+        binder.bind(new Numbers(), new SimpleMapDataBindingSource([objectValue: amounts]), listener)
+        amounts << new BigDecimal('1e-1001')
+        final numbers = new Numbers()
+
+        when:
+        binder.bind(numbers, new SimpleMapDataBindingSource([objectValue: amounts]), listener)
+
+        then:
+        bindingErrors*.propertyName == ['objectValue']
+        numbers.objectValue == null
+    }
+
+    void "an indexed property is not bound to a BigDecimal with a scale beyond 1000 either way"() {
+        given:
+        final binder = new SimpleDataBinder()
+        final bindingErrors = []
+        final listener = new DataBindingListenerAdapter() {
+            void bindingError(BindingError error, errors) {
+                bindingErrors << error
+            }
+        }
+        final numbers = new Numbers()
+
+        when:
+        binder.bind(numbers, new SimpleMapDataBindingSource(['bigDecimals[0]': new BigDecimal('1.5'), 'bigDecimals[1]': new BigDecimal('1e-1001')]), listener)
+
+        then: 'the element in range is bound and the other gets a binding error'
+        numbers.bigDecimals == [new BigDecimal('1.5')]
+        bindingErrors*.propertyName == ['bigDecimals[1]']
+    }
+
+    void "a BigDecimal with a scale beyond 1000 either way that a listener puts into a nested list in place is not converted"() {
+        given: 'a listener that turns the texts of a nested list into numbers in place, after the binder has looked into the list'
+        final conversionService = Mock(ConversionService)
+        final binder = new SimpleDataBinder(conversionService: conversionService)
+        final bindingErrors = []
+        final listener = new DataBindingListenerAdapter() {
+            Boolean beforeBinding(Object obj, String propertyName, Object value, Object errors) {
+                if (propertyName == 'nested') {
+                    ((List) ((Map) value).counts).replaceAll { new BigDecimal(it.toString()) }
+                }
+                true
+            }
+
+            void bindingError(BindingError error, errors) {
+                bindingErrors << error
+            }
+        }
+        final numbers = new Numbers()
+
+        when:
+        binder.bind(numbers, new SimpleMapDataBindingSource([nested: [name: 'n', counts: [text]]]), listener)
+
+        then: 'the nested list gets a binding error before the conversion service is asked'
+        0 * conversionService._
+        numbers.nested.name == 'n'
+        !numbers.nested.counts
+        bindingErrors*.propertyName == ['counts']
+        bindingErrors[0].cause instanceof NumberFormatException
+
+        where:
+        text << ['1e-1001', '1e1001']
+    }
+
+    void "a BigDecimal with a scale of up to 1000 either way that a listener puts into a nested list in place is converted as before"() {
+        given:
+        final conversionService = Mock(ConversionService)
+        final binder = new SimpleDataBinder(conversionService: conversionService)
+        final listener = new DataBindingListenerAdapter() {
+            Boolean beforeBinding(Object obj, String propertyName, Object value, Object errors) {
+                if (propertyName == 'nested') {
+                    ((List) ((Map) value).counts).replaceAll { new BigDecimal(it.toString()) }
+                }
+                true
+            }
+        }
+        final numbers = new Numbers()
+
+        when:
+        binder.bind(numbers, new SimpleMapDataBindingSource([nested: [name: 'n', counts: [text]]]), listener)
+
+        then:
+        1 * conversionService.canConvert(BigDecimal, Integer) >> true
+        1 * conversionService.convert(new BigDecimal(text), Integer) >> count
+        numbers.nested.counts == [count]
+
+        where:
+        text      | count
+        '5'       | 5
+        '1e-1000' | 0
+    }
+}
+
+class Numbers {
+    BigDecimal bigDecimalValue
+    BigInteger bigIntegerValue
+    Long longValue
+    Integer integerValue
+    Double doubleValue
+    String stringValue
+    Object objectValue
+    List<BigDecimal> bigDecimals
+    List<Integer> integers
+    BigDecimal[] bigDecimalArray
+    Map<String, BigDecimal> bigDecimalMap
+    NestedAmount nested
+    List<NestedAmount> nestedAmounts
+}
+
+class TreeNode {
+    String name
+    List<TreeNode> children
+    Object extra
+}
+
+class KeyCountingMap extends LinkedHashMap<String, Object> {
+
+    private int keySetCalls
+
+    @Override
+    Set<String> keySet() {
+        keySetCalls++
+        super.keySet()
+    }
+
+    int keySetCalls() {
+        keySetCalls
+    }
+}
+
+class NestedAmount {
+    String name
+    BigDecimal amount
+    List<Integer> counts
 }
 
 class Factory {

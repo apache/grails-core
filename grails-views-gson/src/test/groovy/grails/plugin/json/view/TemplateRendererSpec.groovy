@@ -20,12 +20,13 @@ package grails.plugin.json.view
 
 import grails.plugin.json.view.api.GrailsJsonViewHelper
 import grails.plugin.json.view.api.internal.TemplateRenderer
+import grails.plugin.json.view.test.JsonViewTest
 import spock.lang.Specification
 
 /**
  * Created by graemerocher on 13/04/16.
  */
-class TemplateRendererSpec extends Specification {
+class TemplateRendererSpec extends Specification implements JsonViewTest {
 
     void "Test template renderer calls the correct render method"() {
         given:"A template renderer"
@@ -88,4 +89,35 @@ class TemplateRendererSpec extends Specification {
         then:
         1 * mockViewHelper.render([template:"/foo/foo", model:[foo:null], collection:[o], var:'foo'])
     }
+
+    void 'a statically compiled view calls the JSON delegate from the closure in #source'() {
+        when:
+        final result = render("""
+            import grails.plugin.json.view.TemplateBook
+
+            model {
+                TemplateBook book
+            }
+
+            ${source}
+        """, [book: new TemplateBook(title: 'Grails')])
+
+        then:
+        result.json == [title: 'Grails', extra: true]
+
+        where:
+        source << [
+                "json tmpl.render(book) { delegate.call('extra', true) }",
+                "json tmpl.render(book) { call('extra', true) }",
+                "json tmpl.render(book, [includes: ['title']]) { delegate.call('extra', true) }",
+                "json tmpl.render(book, [includes: ['title']]) { call('extra', true) }",
+                "json { tmpl.inline(book) { delegate.call('extra', true) } }",
+                "json { tmpl.inline(book, [includes: ['title']]) { delegate.call('extra', true) } }",
+        ]
+    }
+}
+
+class TemplateBook {
+
+    String title
 }

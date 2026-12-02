@@ -38,13 +38,17 @@ import groovy.util.logging.Slf4j
 
 import org.grails.datastore.mapping.query.Query as GormQuery
 
+import jakarta.persistence.FetchType
+import jakarta.persistence.FlushModeType
 import jakarta.persistence.LockModeType
 import jakarta.persistence.TransactionRequiredException
 import jakarta.persistence.criteria.CriteriaBuilder
 import jakarta.persistence.criteria.CriteriaQuery
 import jakarta.persistence.criteria.Expression
+import jakarta.persistence.criteria.JoinType
 import jakarta.persistence.criteria.Root
 
+import org.hibernate.FlushMode
 import org.hibernate.Session
 import org.hibernate.SessionFactory
 import org.hibernate.engine.spi.EntityKey
@@ -52,6 +56,7 @@ import org.hibernate.engine.spi.PersistenceContext
 import org.hibernate.engine.spi.SessionImplementor
 import org.hibernate.jpa.AvailableHints
 import org.hibernate.persister.entity.EntityPersister
+import org.hibernate.query.QueryFlushMode
 
 import org.springframework.core.convert.ConversionService
 import org.springframework.transaction.PlatformTransactionManager
@@ -60,8 +65,10 @@ import grails.orm.HibernateCriteriaBuilder
 import grails.gorm.DetachedCriteria
 import org.grails.datastore.gorm.GormStaticApi
 import org.grails.datastore.gorm.events.AutoTimestampEventListener
+import org.grails.datastore.gorm.finders.DynamicFinder
 import org.grails.datastore.gorm.finders.FinderMethod
 import org.grails.datastore.gorm.internal.RefreshLockArguments
+import org.grails.datastore.mapping.core.Session as DatastoreSession
 import org.grails.datastore.mapping.core.connections.ConnectionSource
 import org.grails.datastore.mapping.proxy.ProxyHandler
 import org.grails.datastore.mapping.model.PersistentProperty
@@ -69,6 +76,7 @@ import org.grails.datastore.mapping.query.api.BuildableCriteria as GrailsCriteri
 import org.grails.datastore.mapping.query.event.PostQueryEvent
 import org.grails.datastore.mapping.query.event.PreQueryEvent
 import org.grails.orm.hibernate.cfg.domainbinding.hibernate.GrailsHibernatePersistentEntity
+import org.grails.orm.hibernate.query.GrailsQueryFlushMode
 import org.grails.orm.hibernate.query.HibernateHqlQueryCreator
 import org.grails.orm.hibernate.query.HibernatePagedResultList
 import org.grails.orm.hibernate.query.MutationHqlQuery
@@ -76,6 +84,7 @@ import org.grails.orm.hibernate.query.HibernateQuery
 import org.grails.orm.hibernate.query.HibernateQueryArgument
 import org.grails.orm.hibernate.query.HqlListQueryBuilder
 import org.grails.orm.hibernate.query.HqlQueryContext
+import org.grails.orm.hibernate.query.HqlQueryMethods
 import org.grails.orm.hibernate.support.HibernateRuntimeUtils
 
 /**
@@ -441,6 +450,9 @@ class HibernateGormStaticApi<D> extends GormStaticApi<D> {
     D findWhere(Map queryMap, Map args) {
         validateWhereSort(args)
         if (!queryMap) return null
+        if (requestsSort(args)) {
+            return (D) withWhereCriteria(queryMap, buildFindWhereArgs(args)) { GormQuery query -> query.singleResult() }
+        }
         executeSingleHqlQuery(prepareWhereHqlQuery(queryMap, buildFindWhereArgs(args)))
     }
 
@@ -448,6 +460,13 @@ class HibernateGormStaticApi<D> extends GormStaticApi<D> {
     List<D> findAllWhere(Map queryMap, Map args) {
         validateWhereSort(args)
         if (!queryMap) return null
+        if (requestsSort(args)) {
+            // a plain list, as an unsorted call returns. The criteria query takes a limit only when it is positive, and
+            // max: 0 lists nothing, as Hibernate does for the HQL query of an unsorted call
+            return new ArrayList<D>((List<D>) withWhereCriteria(queryMap, buildQuerySettings(args)) { GormQuery query ->
+                query.getMax() == 0 ? Collections.emptyList() : query.list()
+            })
+        }
         executeListHqlQuery(prepareWhereHqlQuery(queryMap, buildQuerySettings(args)))
     }
 
@@ -456,6 +475,134 @@ class HibernateGormStaticApi<D> extends GormStaticApi<D> {
             // These calls declare no aliases, including when an empty example returns before querying.
             new HqlListQueryBuilder((GrailsHibernatePersistentEntity) persistentEntity, [sort: args.sort]).buildListHql()
         }
+    }
+
+    /**
+     * Whether the arguments sort the query. The HQL of {@code findWhere} and {@code findAllWhere} has no order, so
+     * a sorted query is run as a criteria query, which sorts it and joins the associations of the sort as the
+     * {@code grails.gorm.leftJoinAssociationSort} setting says, as GORM for Hibernate 5 does.
+     */
+    private static boolean requestsSort(Map args) {
+        args?.get(DynamicFinder.ARGUMENT_SORT) != null
+    }
+
+    /**
+     * Runs the criteria of {@code findWhere} or {@code findAllWhere} as a detached criteria runs them, and applies
+     * the {@code readOnly}, {@code flushMode}, {@code fetchSize} and {@code timeout} arguments and the read-only,
+     * flush mode, fetch size and timeout hints,
+     * and rejects a negative {@code max} or {@code offset}, as the HQL query of an unsorted call does. A detached
+     * criteria does not read them.
+     */
+    private Object withWhereCriteria(Map queryMap, Map<String, Object> args, Closure callable) {
+        DetachedCriteria<D> criteria = whereCriteria(queryMap)
+        withDatastoreSession { DatastoreSession session ->
+            GormQuery query = session.createQuery(persistentClass)
+            DynamicFinder.applyDetachedCriteria(query, criteria)
+            DynamicFinder.populateArgumentsForCriteria(persistentClass, query, withoutLazyFetches(args))
+            if (query instanceof HibernateQuery) {
+                applyQuerySettings((HibernateQuery) query, args)
+            }
+            // in the template, as the HQL query of an unsorted call runs, so that a session that the template makes
+            // read-only loads read-only instances, and a Hibernate exception is translated
+            hibernateTemplate.execute { Session templateSession -> callable.call(query) }
+        }
+    }
+
+    /**
+     * The arguments without the {@code fetch} entries that leave a path to be loaded when it is read, which the HQL
+     * query of a call without a sort leaves out as well. The criteria query would select such a path, and so return
+     * the values of a property that is not an association, or reject a path that names no property.
+     */
+    private static Map<String, Object> withoutLazyFetches(Map<String, Object> args) {
+        Object fetch = args.get(DynamicFinder.ARGUMENT_FETCH)
+        if (!(fetch instanceof Map)) {
+            return args
+        }
+        Map<String, Object> arguments = new LinkedHashMap<>(args)
+        arguments.put(DynamicFinder.ARGUMENT_FETCH, ((Map) fetch).findAll { Object path, Object mode ->
+            mode instanceof JoinType || (mode instanceof FetchType ? mode : DynamicFinder.getFetchMode(mode)) == FetchType.EAGER
+        })
+        arguments
+    }
+
+    private static void applyQuerySettings(HibernateQuery query, Map<String, Object> args) {
+        // the criteria query leaves out a negative max or offset and lists every row, where Hibernate rejects it for
+        // the HQL query of an unsorted call
+        Object max = args.get(HibernateQueryArgument.MAX.value())
+        if (max != null && HqlQueryMethods.toInteger(max) < 0) {
+            throw new IllegalArgumentException('Max results cannot be negative')
+        }
+        Object offset = args.get(HibernateQueryArgument.OFFSET.value())
+        if (offset != null && HqlQueryMethods.toInteger(offset) < 0) {
+            throw new IllegalArgumentException('First result cannot be negative')
+        }
+        if (args.containsKey(HibernateQueryArgument.READ_ONLY.value())) {
+            query.setReadOnly(HqlQueryMethods.toBoolean(args.get(HibernateQueryArgument.READ_ONLY.value())))
+        }
+        // the HQL query sets its hints after the arguments, so the read-only hint wins over readOnly there too
+        if (args.containsKey(AvailableHints.HINT_READ_ONLY)) {
+            query.setReadOnly(HqlQueryMethods.toBoolean(args.get(AvailableHints.HINT_READ_ONLY)))
+        }
+        if (args.containsKey(HibernateQueryArgument.FLUSH_MODE.value())) {
+            query.setHibernateFlushMode(toFlushMode(args.get(HibernateQueryArgument.FLUSH_MODE.value())))
+        }
+        if (args.containsKey(HibernateQueryArgument.FETCH_SIZE.value())) {
+            query.setFetchSize(HqlQueryMethods.toInteger(args.get(HibernateQueryArgument.FETCH_SIZE.value())))
+        }
+        if (args.containsKey(HibernateQueryArgument.TIMEOUT.value())) {
+            query.setTimeout(HqlQueryMethods.toInteger(args.get(HibernateQueryArgument.TIMEOUT.value())))
+        }
+        // the HQL query hands Hibernate the hints after the arguments, so the hints that the criteria query has a
+        // setting for win over the arguments here too, read as Hibernate reads them
+        if (args.containsKey(AvailableHints.HINT_FLUSH_MODE)) {
+            query.setHibernateFlushMode(hintFlushMode(args.get(AvailableHints.HINT_FLUSH_MODE)))
+        }
+        if (args.containsKey(AvailableHints.HINT_FETCH_SIZE)) {
+            query.setFetchSize(HqlQueryMethods.toInteger(args.get(AvailableHints.HINT_FETCH_SIZE)))
+        }
+        if (args.containsKey(AvailableHints.HINT_TIMEOUT)) {
+            query.setTimeout(HqlQueryMethods.toInteger(args.get(AvailableHints.HINT_TIMEOUT)))
+        }
+        if (args.containsKey(AvailableHints.HINT_SPEC_QUERY_TIMEOUT)) {
+            // in milliseconds, which Hibernate rounds to the seconds of the query timeout
+            query.setTimeout((int) Math.round(HqlQueryMethods.toInteger(args.get(AvailableHints.HINT_SPEC_QUERY_TIMEOUT)) / 1000.0d))
+        }
+    }
+
+    /**
+     * The flush mode of the flush mode hint, read as Hibernate reads it for the HQL query.
+     */
+    private static FlushMode hintFlushMode(Object flushMode) {
+        if (flushMode instanceof FlushMode) {
+            return (FlushMode) flushMode
+        }
+        if (flushMode instanceof FlushModeType) {
+            return FlushMode.fromJpaFlushMode((FlushModeType) flushMode)
+        }
+        return FlushMode.interpretExternalSetting(String.valueOf(flushMode))
+    }
+
+    /**
+     * The flush mode whose query flush mode is the one that the HQL query reads from a {@code flushMode} argument.
+     */
+    private static FlushMode toFlushMode(Object flushMode) {
+        switch (GrailsQueryFlushMode.mapToHibernateQueryFlushMode(flushMode)) {
+            case QueryFlushMode.FLUSH:
+                return FlushMode.ALWAYS
+            case QueryFlushMode.NO_FLUSH:
+                return FlushMode.MANUAL
+            default:
+                return FlushMode.AUTO
+        }
+    }
+
+    private DetachedCriteria<D> whereCriteria(Map queryMap) {
+        DetachedCriteria<D> criteria = new DetachedCriteria<D>(persistentClass)
+        queryMap?.each { Object key, Object value ->
+            String propertyName = validateWherePropertyName(key.toString())
+            criteria = value == null ? criteria.isNull(propertyName) : criteria.eq(propertyName, value)
+        }
+        criteria
     }
 
     private GormQuery prepareWhereHqlQuery(Map queryMap, Map<String, Object> querySettings) {
