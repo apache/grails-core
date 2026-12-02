@@ -48,7 +48,7 @@ import org.gradle.api.tasks.TaskAction
  * than the classes of a multi-release jar) and without the unnamed package. The report lists the
  * packages of each jar.</p>
  *
- * @since 9.0
+ * @since 10.0
  */
 @CacheableTask
 @CompileStatic

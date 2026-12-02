@@ -27,7 +27,7 @@ import java.util.concurrent.Callable
 /**
  * The commands for the features of the application in the current directory.
  *
- * @since 9.0
+ * @since 10.0
  */
 @CommandLine.Command(name = FeatureCommand.NAME, description = 'Works with the features of the application in the current directory',
         subcommands = [FeatureAddCommand, FeatureListCommand, FeatureFindCommand, FeatureShowCommand, FeatureDiffCommand])

@@ -23,6 +23,6 @@ package org.apache.grails.forge.cli.console
  * The catalog of the commands says so for the tools that read it; the mark changes nothing in how
  * the command is run.
  *
- * @since 9.0
+ * @since 10.0
  */
 interface ProjectCommand { }

@@ -32,7 +32,7 @@ import picocli.CommandLine
  * {@code create-domain-resource}: a domain class with {@code @Resource}, and its unit test. It is a command of a
  * REST API application, as it was of its profile.
  *
- * @since 9.0
+ * @since 10.0
  */
 @CommandLine.Command(name = CreateDomainResourceCommand.NAME, description = 'Creates a domain class that is a REST resource')
 @CompileStatic

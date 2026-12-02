@@ -34,7 +34,7 @@ import picocli.CommandLine
  * <p>This is a line of the console only: on a command line of its own an argument that starts with
  * an exclamation mark is no command, and nothing is run for it.</p>
  *
- * @since 9.0
+ * @since 10.0
  */
 @CompileStatic
 final class ConsoleProgram {

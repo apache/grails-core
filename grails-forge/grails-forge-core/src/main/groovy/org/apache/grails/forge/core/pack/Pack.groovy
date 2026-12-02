@@ -29,7 +29,7 @@ import org.apache.grails.forge.core.pack.PackDescriptor.PackFile
  * A feature pack that was read: its descriptor, and the content of the files it adds to an application,
  * as it was when the pack was read.
  *
- * @since 9.0
+ * @since 10.0
  * @see PackLoader
  */
 @CompileStatic

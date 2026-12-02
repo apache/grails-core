@@ -46,7 +46,7 @@ final class NameUtils {
      * @param name the name of an application, with or without its package
      * @param portable whether a package is refused that could not be checked out on Windows, as it is
      * for a new application; the package of an application there already is, is taken as it is
-     * @since 9.0
+     * @since 10.0
      */
     static ProjectIdentifier parseProjectIdentifier(String name, boolean portable) throws IllegalArgumentException {
         if (!isValidAppName(name)) {
@@ -120,7 +120,7 @@ final class NameUtils {
     /**
      * @param name the name of an application, with or without its package
      * @param portable see {@link #parseProjectIdentifier(String, boolean)}
-     * @since 9.0
+     * @since 10.0
      */
     static Project parse(String name, boolean portable) throws IllegalArgumentException {
         ProjectIdentifier projectIdentifier = parseProjectIdentifier(name, portable)

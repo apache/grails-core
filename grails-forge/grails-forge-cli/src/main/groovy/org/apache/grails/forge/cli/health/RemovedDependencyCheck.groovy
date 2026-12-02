@@ -27,7 +27,7 @@ import org.apache.grails.forge.cli.console.ProjectEvidence
  * of the profiles, and the terminals of JLine for JNA and Jansi. The build file is read as
  * {@link ProjectEvidence} reads it.
  *
- * @since 9.0
+ * @since 10.0
  */
 @CompileStatic
 final class RemovedDependencyCheck extends HealthCheck {

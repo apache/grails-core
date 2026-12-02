@@ -48,7 +48,7 @@ import groovy.transform.CompileStatic
  * elements of a list keep their order, and the keys of a map that is in a list are ordered
  * alphabetically.</p>
  *
- * @since 9.0
+ * @since 10.0
  */
 @CompileStatic
 final class YamlKeyOrder {

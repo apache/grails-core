@@ -44,7 +44,7 @@ import org.gradle.api.provider.ValueSourceParameters
  * source set would. No more than {@link #MAX_WALKED} entries of each folder are looked at; a folder
  * that has more is taken to have a source.</p>
  *
- * @since 9.0
+ * @since 10.0
  */
 @CompileStatic
 abstract class ToolSourcesValueSource implements ValueSource<Boolean, Parameters> {

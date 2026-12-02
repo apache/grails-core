@@ -36,7 +36,7 @@ import picocli.CommandLine
  * is, one for one: the command has no options of its own, so that {@code -x}, {@code -v} or
  * {@code --help} mean what they mean to Gradle.
  *
- * @since 9.0
+ * @since 10.0
  */
 @CommandLine.Command(name = GradleCommand.NAME,
         description = [

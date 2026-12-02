@@ -67,7 +67,7 @@ import java.util.stream.Stream
  * {@code .grails}: into another directory, or only to say which files of the project are not what
  * the generator makes. The project itself is not changed.
  *
- * @since 9.0
+ * @since 10.0
  */
 @CommandLine.Command(name = ProjectRegenerateCommand.NAME, description = [
         'Generates the application in the current directory again as its record says it was generated, and changes nothing in it.',
@@ -553,7 +553,7 @@ class ProjectRegenerateCommand extends BaseCommand implements Callable<Integer>,
          * @param directory whether it is a directory
          * @return whether the last line that matches the path leaves it out, or takes it back;
          * {@code null} when no line matches it, so that a {@code .gitignore} further up decides
-         * @since 9.0
+         * @since 10.0
          */
         Boolean decides(String path, boolean directory) {
             Boolean ignored = null

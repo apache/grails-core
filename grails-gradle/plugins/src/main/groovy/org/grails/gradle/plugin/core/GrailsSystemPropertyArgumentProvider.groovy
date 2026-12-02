@@ -51,7 +51,7 @@ import org.gradle.process.JavaForkOptions
  * {@link #addTo} gives the task the action that hands them to the provider then, and a task class
  * that adds the provider itself hands them over in its own action ({@link #readTaskSystemProperties}).</p>
  *
- * @since 9.0
+ * @since 10.0
  */
 @CompileStatic
 class GrailsSystemPropertyArgumentProvider implements CommandLineArgumentProvider {

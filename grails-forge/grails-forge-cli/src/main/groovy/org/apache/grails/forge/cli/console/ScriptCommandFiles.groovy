@@ -41,7 +41,7 @@ import groovy.transform.CompileStatic
  * ({@code ScriptCommandRunner} of the command line tier of Grails), and a table of cases that both
  * are tested against keeps the two from drifting apart.</p>
  *
- * @since 9.0
+ * @since 10.0
  */
 @CompileStatic
 final class ScriptCommandFiles {

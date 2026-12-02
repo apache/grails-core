@@ -31,7 +31,7 @@ import java.nio.file.NoSuchFileException
  * project. It is an {@link IllegalArgumentException}, as every other reason is for which an
  * application cannot be made where it was asked for.
  *
- * @since 9.0
+ * @since 10.0
  */
 @CompileStatic
 class OutputFailedException extends IllegalArgumentException {

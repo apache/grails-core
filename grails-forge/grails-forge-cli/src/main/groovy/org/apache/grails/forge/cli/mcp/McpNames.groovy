@@ -25,7 +25,7 @@ import groovy.transform.CompileStatic
  * what it adds to the {@code _meta} of a tool and of a result, the name of its own tool, and the name
  * of a tool of the protocol for a command of the command line.
  *
- * @since 9.0
+ * @since 10.0
  */
 @CompileStatic
 final class McpNames {

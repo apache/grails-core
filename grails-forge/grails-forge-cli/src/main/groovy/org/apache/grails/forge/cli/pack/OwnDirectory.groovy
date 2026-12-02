@@ -32,7 +32,7 @@ import org.apache.grails.forge.cli.console.ProcessUser
  * else can write to, or that is reached through a link, is not a copy this command made, and is not
  * read as one.
  *
- * @since 9.0
+ * @since 10.0
  */
 @CompileStatic
 final class OwnDirectory {

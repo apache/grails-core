@@ -53,7 +53,7 @@ import picocli.CommandLine
  * application the pack is for, and the plugin, the feature catalog and the repository the pack is
  * taken from wherever the create command would otherwise take another ({@link #commandsOf}).</p>
  *
- * @since 9.0
+ * @since 10.0
  */
 @CompileStatic
 abstract class PluginsCommand extends BaseCommand implements Callable<Integer> {

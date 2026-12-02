@@ -34,7 +34,7 @@ import org.apache.grails.core.cli.ToolSupport
  * The command takes no arguments. A class that is already in the project is kept as it is, so the command only
  * adds files, and a second run adds nothing.</p>
  *
- * @since 9.0
+ * @since 10.0
  */
 @CompileStatic
 @ToolHints(readOnlyHint = false, destructiveHint = false, idempotentHint = true, openWorldHint = false)

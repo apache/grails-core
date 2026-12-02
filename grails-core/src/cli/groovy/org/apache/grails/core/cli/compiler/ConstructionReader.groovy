@@ -121,7 +121,7 @@ import org.codehaus.groovy.transform.trait.Traits
  * undone, and makes the property unknown, as what the code says is not what the command is. The
  * getters and the setters that trait adds to the class read and write its field and nothing else.</p>
  *
- * @since 9.0
+ * @since 10.0
  */
 @PackageScope
 @CompileStatic

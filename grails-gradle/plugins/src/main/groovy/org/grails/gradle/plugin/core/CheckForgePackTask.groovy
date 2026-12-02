@@ -44,7 +44,7 @@ import org.gradle.work.DisableCachingByDefault
  * a check. It does not keep a template from writing the line itself and ending the JVM: the templates of
  * a pack are code of its author, who is the one running the check.</p>
  *
- * @since 9.0
+ * @since 10.0
  */
 @CompileStatic
 @DisableCachingByDefault(because = 'A pack is checked faster than its result would be fetched')

@@ -35,7 +35,7 @@ import org.grails.forge.io.FileSystemOutputHandler
  * of application. The features are those of the generator, which is started when they are first asked
  * for; where it cannot be, nothing is offered.
  *
- * @since 9.0
+ * @since 10.0
  */
 @CompileStatic
 class FeatureNameCandidates implements Iterable<String> {

@@ -108,7 +108,7 @@ import java.util.function.Predicate
  * are compared, so that the keys of the feature arrive among those that are there and nothing
  * moves.</p>
  *
- * @since 9.0
+ * @since 10.0
  */
 @CompileStatic
 final class FeatureAddition {
@@ -199,7 +199,7 @@ final class FeatureAddition {
      * @param projectDirectory the directory of the project
      * @return whether the project is half changed by a change of this user; {@code false} also where
      * the home directory cannot keep the records of changes, where none is looked for
-     * @since 9.0
+     * @since 10.0
      */
     boolean isHalfChanged(Path projectDirectory) {
         return ProjectTransaction.isHalfMade(projectDirectory, home)
@@ -273,7 +273,7 @@ final class FeatureAddition {
      * @throws ProjectChangeException also for a pack among {@code added} whose feature the application
      * has, or does not get with the features that are added ({@link ProjectChangeException#PACK_DIFFERS})
      * @see #plan(Path, List, OperatingSystem, ConsoleOutput, boolean, List)
-     * @since 9.0
+     * @since 10.0
      */
     ChangePlan plan(Path projectDirectory, List<String> names, @Nullable OperatingSystem operatingSystem, ConsoleOutput console, boolean replace, List<Pack> packs,
                     List<Pack> added) {
@@ -1948,7 +1948,7 @@ final class FeatureAddition {
      * this generator does not have a feature the record names or cannot generate the application from
      * its choices ({@link ProjectChangeException#NOT_REGENERABLE}), or it gives another record for them,
      * as with other repositories ({@link ProjectChangeException#RECORD_DIFFERS})
-     * @since 9.0
+     * @since 10.0
      */
     RecordMigration migrate(Path projectDirectory, @Nullable OperatingSystem operatingSystem, List<Pack> packs) {
         if (ProjectTransaction.isHalfMade(projectDirectory, home)) {
@@ -2076,7 +2076,7 @@ final class FeatureAddition {
      * ({@link ProjectChangeException#INTERRUPTED_CHANGE}), the project has the record of a generated
      * application ({@link ProjectChangeException#GENERATED_RECORD}), or the generator does not make
      * an application of the choices ({@link ProjectChangeException#NOT_REGENERABLE})
-     * @since 9.0
+     * @since 10.0
      */
     RecordAdoption adopt(Path projectDirectory, ApplicationType applicationType, String name, String defaultPackage, GenerationOptions options, List<String> requested,
                          List<String> found, List<String> excluded, @Nullable OperatingSystem operatingSystem, List<Pack> packs) {

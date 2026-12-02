@@ -34,7 +34,7 @@ import org.grails.forge.io.FileSystemOutputHandler
  * the directory of an application the features of Grails for its type, whether it has them or not,
  * and anywhere else those of every type of application.
  *
- * @since 9.0
+ * @since 10.0
  */
 @CompileStatic
 class KnownFeatureCandidates implements Iterable<String> {

@@ -41,7 +41,7 @@ enum DevelopmentReloading {
 
     /**
      * @return the name of the feature that reloads this way, or {@code null} for no reloading
-     * @since 9.0
+     * @since 10.0
      */
     @Nullable
     String getFeatureName() {
@@ -51,7 +51,7 @@ enum DevelopmentReloading {
     /**
      * @param featureName the name of a feature
      * @return the way of reloading that feature is, or {@code null} when it is no feature that reloads
-     * @since 9.0
+     * @since 10.0
      */
     @Nullable
     static DevelopmentReloading ofFeature(String featureName) {

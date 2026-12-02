@@ -33,7 +33,7 @@ import picocli.CommandLine
  * sets that property while a command line that was given the option is run, so whatever writes that
  * way, now or later, follows it without knowing of it.</p>
  *
- * @since 9.0
+ * @since 10.0
  */
 @CompileStatic
 final class PlainOutput {

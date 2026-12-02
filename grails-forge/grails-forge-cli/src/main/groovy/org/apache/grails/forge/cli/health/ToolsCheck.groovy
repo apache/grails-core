@@ -48,7 +48,7 @@ import org.apache.grails.forge.cli.console.ToolDeclarations
  * plugins are not named: their authors were told by the compiler.</li>
  * </ul>
  *
- * @since 9.0
+ * @since 10.0
  */
 @CompileStatic
 final class ToolsCheck extends HealthCheck {

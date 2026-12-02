@@ -32,7 +32,7 @@ import org.apache.grails.forge.cli.console.ProjectEvidence
  * earlier major version of Grails or one with an error or a warning of an upgrade note; anywhere else
  * every new application would be told of it.
  *
- * @since 9.0
+ * @since 10.0
  */
 @CompileStatic
 final class AgentSkillsCheck extends HealthCheck {

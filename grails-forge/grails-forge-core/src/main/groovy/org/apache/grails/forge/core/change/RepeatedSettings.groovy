@@ -53,7 +53,7 @@ import java.nio.charset.StandardCharsets
  * The maps of a list are not looked into, since a list is one value, and neither is a key that is
  * no scalar or the merge key {@code <<}.</p>
  *
- * @since 9.0
+ * @since 10.0
  */
 @CompileStatic
 @PackageScope

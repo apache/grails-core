@@ -33,7 +33,7 @@ import org.apache.grails.forge.core.pack.PackArtefact
  * what a pack can declare, a name that is not one of the command line itself, a template below the
  * templates of the feature and files below the project.</p>
  *
- * @since 9.0
+ * @since 10.0
  */
 @CompileStatic
 @EqualsAndHashCode

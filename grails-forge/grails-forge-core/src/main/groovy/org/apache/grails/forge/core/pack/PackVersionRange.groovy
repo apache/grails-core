@@ -37,7 +37,7 @@ import java.util.regex.Pattern
  * before the release is there. A version that is not a release with nothing or a qualifier after it,
  * such as {@code 10.0.1a} or one of five numbers, is in no range.</p>
  *
- * @since 9.0
+ * @since 10.0
  */
 @CompileStatic
 final class PackVersionRange {

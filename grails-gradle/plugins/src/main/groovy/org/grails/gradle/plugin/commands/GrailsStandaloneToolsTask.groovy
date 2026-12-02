@@ -74,7 +74,7 @@ import org.apache.grails.gradle.model.cli.ToolDescriptor
  * it does not resolve completely, the file has no path either and says why, and the command line runs
  * the tools with Gradle.</p>
  *
- * @since 9.0
+ * @since 10.0
  */
 @CompileStatic
 @DisableCachingByDefault(because = 'The file holds paths of this machine')

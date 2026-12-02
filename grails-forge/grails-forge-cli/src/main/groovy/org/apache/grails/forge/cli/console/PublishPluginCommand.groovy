@@ -24,7 +24,7 @@ import picocli.CommandLine
 /**
  * {@code publish-plugin}, in a plugin project: the Gradle task {@code publish}.
  *
- * @since 9.0
+ * @since 10.0
  */
 @CommandLine.Command(name = 'publish-plugin',
         description = [

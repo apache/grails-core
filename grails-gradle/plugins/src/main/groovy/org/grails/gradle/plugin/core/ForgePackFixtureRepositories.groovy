@@ -40,7 +40,7 @@ import org.gradle.api.artifacts.repositories.MavenArtifactRepository
  * where nobody chose to have it copied, and neither is one the generator would refuse for its
  * protocol.</p>
  *
- * @since 9.0
+ * @since 10.0
  */
 @CompileStatic
 class ForgePackFixtureRepositories implements Serializable {

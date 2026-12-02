@@ -38,7 +38,7 @@ final class OutputUtils {
      * steps and none of them is {@code ..}.
      *
      * @param path the path of a file of a generated application
-     * @since 9.0
+     * @since 10.0
      */
     static boolean isRelativePath(String path) {
         if (path == null || path.isEmpty() || path.startsWith('/') || path.contains('\\') || path ==~ /[A-Za-z]:.*/) {

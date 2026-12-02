@@ -31,7 +31,7 @@ import java.util.regex.Pattern
  * whether it can be executed. The content itself is kept under {@code .grails/baseline/files}, each
  * file under {@link #copyPath(String) the path of its copy}.
  *
- * @since 9.0
+ * @since 10.0
  */
 @CompileStatic
 final class BaselineIndex {

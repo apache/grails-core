@@ -46,7 +46,7 @@ import java.nio.charset.StandardCharsets
  * <p>The work is bounded: a file of more than {@link #MAX_LINES} lines, and a file that differs from
  * its base in more than {@link #MAX_CHANGED} lines, is not merged, and is a conflict.</p>
  *
- * @since 9.0
+ * @since 10.0
  */
 @CompileStatic
 final class ThreeWayMerge {

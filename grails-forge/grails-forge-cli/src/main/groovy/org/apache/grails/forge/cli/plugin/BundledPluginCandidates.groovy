@@ -24,7 +24,7 @@ import groovy.transform.CompileStatic
  * What the name of a plugin is completed with: the artifacts of the plugins of this release of
  * Grails, which the command line has in itself. The plugin index is not read to complete a word.
  *
- * @since 9.0
+ * @since 10.0
  */
 @CompileStatic
 class BundledPluginCandidates extends ArrayList<String> {

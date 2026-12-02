@@ -41,7 +41,7 @@ import org.grails.io.support.Resource
  * <p>The parameters are declared on the class, and the command reads them from its command line itself, which
  * says which types there are: the type is not case-sensitive.</p>
  *
- * @since 9.0
+ * @since 10.0
  */
 @CompileStatic
 @ToolParameter(index = 0, label = 'TYPE', arity = '1', caseInsensitive = true,

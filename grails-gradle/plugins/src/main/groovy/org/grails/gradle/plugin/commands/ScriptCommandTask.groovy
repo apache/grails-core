@@ -55,7 +55,7 @@ import org.grails.gradle.plugin.core.GrailsSystemPropertyArgumentProvider
  *       given its path and not what it holds; it is left where it is.</li>
  * </ul>
  *
- * @since 9.0
+ * @since 10.0
  */
 @CompileStatic
 @DisableCachingByDefault(because = 'A script command produces no cacheable output')

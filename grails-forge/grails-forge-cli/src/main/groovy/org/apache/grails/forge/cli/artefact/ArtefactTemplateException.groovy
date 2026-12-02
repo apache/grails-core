@@ -24,7 +24,7 @@ import groovy.transform.CompileStatic
  * A template of a project that cannot be used: its message is one line that names the template by its
  * path in the project.
  *
- * @since 9.0
+ * @since 10.0
  */
 @CompileStatic
 class ArtefactTemplateException extends RuntimeException {

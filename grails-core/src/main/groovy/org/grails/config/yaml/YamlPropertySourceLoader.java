@@ -119,7 +119,7 @@ public class YamlPropertySourceLoader extends YamlProcessor implements PropertyS
      * the command line does for the application it starts, gives the environment of that application.
      *
      * @return the name of the environment, or {@code null} for none
-     * @since 9.0
+     * @since 10.0
      */
     protected String environmentName() {
         final Environment env = Environment.getCurrentEnvironment();
@@ -133,7 +133,7 @@ public class YamlPropertySourceLoader extends YamlProcessor implements PropertyS
      * an application which runs elsewhere gives the value that application is started with.
      *
      * @return the active profiles, or {@code null} for none
-     * @since 9.0
+     * @since 10.0
      */
     protected String activeProfiles() {
         return System.getProperty("spring.profiles.active", "");

@@ -51,7 +51,7 @@ import org.apache.grails.gradle.model.cli.ToolDescriptor
  * of the class at the root of the tool's classes down to the tool, each in the order of its fields. The
  * parameters are in the order of their indexes.</p>
  *
- * @since 9.0
+ * @since 10.0
  */
 @PackageScope
 @CompileStatic

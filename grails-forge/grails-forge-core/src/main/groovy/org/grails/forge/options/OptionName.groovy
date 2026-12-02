@@ -24,7 +24,7 @@ import groovy.transform.CompileStatic
  * The options of a generation that choose a feature: an option that was given is a choice of whoever
  * asked for the application, and one that was not given has a default, which gives way to the features.
  *
- * @since 9.0
+ * @since 10.0
  * @see Options#withGiven(java.util.Collection)
  */
 @CompileStatic

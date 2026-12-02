@@ -48,7 +48,7 @@ import org.grails.forge.options.Options
  * default, those selected when the selection is processed for an addition, and the features of the
  * application for a contribution.</p>
  *
- * @since 9.0
+ * @since 10.0
  */
 @CompileStatic
 @EqualsAndHashCode

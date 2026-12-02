@@ -43,7 +43,7 @@ import picocli.CommandLine
  * what is taken is said before it is asked for: which plugin a catalog made of a name, with which
  * digest, and which repositories are asked.</p>
  *
- * @since 9.0
+ * @since 10.0
  */
 @CompileStatic
 final class PackSelection {

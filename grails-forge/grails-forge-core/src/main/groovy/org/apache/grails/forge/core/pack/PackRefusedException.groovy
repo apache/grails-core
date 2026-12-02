@@ -25,7 +25,7 @@ import groovy.transform.CompileStatic
  * which packs, and whether it is a pack itself that cannot be used here, whatever it is given with, or
  * the packs that were given together.
  *
- * @since 9.0
+ * @since 10.0
  */
 @CompileStatic
 class PackRefusedException extends IllegalArgumentException {

@@ -32,7 +32,7 @@ import org.grails.forge.feature.FeatureSelectionException
  * has a dot or an equals sign, so the first dot and the first equals sign after it are where the three
  * parts end, and the value is everything after, as it is.
  *
- * @since 9.0
+ * @since 10.0
  */
 @CompileStatic
 final class FeatureOptions {

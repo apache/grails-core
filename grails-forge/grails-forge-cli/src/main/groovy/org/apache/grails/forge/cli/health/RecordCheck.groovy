@@ -40,7 +40,7 @@ import org.grails.forge.util.VersionInfo
  * interrupted. A project that an earlier version of Forge generated has {@code grails-forge-cli.yml}
  * instead, which the commands read as well.
  *
- * @since 9.0
+ * @since 10.0
  */
 @CompileStatic
 final class RecordCheck extends HealthCheck {

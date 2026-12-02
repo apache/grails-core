@@ -27,7 +27,7 @@ import picocli.CommandLine
  * {@code -Dname=value} is given to Gradle as it is, and {@code -Dgrails.env=NAME} selects the
  * environment, which is otherwise the one the command has by default.
  *
- * @since 9.0
+ * @since 10.0
  */
 @CompileStatic
 abstract class GradleEnvironmentCommand extends GradleTaskCommand {

@@ -36,7 +36,7 @@ import java.util.regex.Pattern
  * What adding features to a project comes to, worked out for every file before any is written: see
  * {@link FeatureAddition#plan}. Nothing of the project is changed until {@link #apply()}.
  *
- * @since 9.0
+ * @since 10.0
  */
 @CompileStatic
 final class ChangePlan {
@@ -66,7 +66,7 @@ final class ChangePlan {
          * not have: the file is not written, the features are added without it, and what they would
          * have changed in it is said
          *
-         * @since 9.0
+         * @since 10.0
          */
         LEAVE,
 

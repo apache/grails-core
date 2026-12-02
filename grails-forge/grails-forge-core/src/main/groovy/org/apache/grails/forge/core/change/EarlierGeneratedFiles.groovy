@@ -33,7 +33,7 @@ import java.nio.charset.StandardCharsets
  * a file ends with. The specifications hold them to the applications the released versions
  * created.</p>
  *
- * @since 9.0
+ * @since 10.0
  */
 @CompileStatic
 final class EarlierGeneratedFiles {

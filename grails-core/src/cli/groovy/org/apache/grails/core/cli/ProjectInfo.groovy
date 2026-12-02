@@ -28,7 +28,7 @@ import org.apache.grails.gradle.model.cli.ProjectFacts
  * {@link ExecutionContext#getProject()}, whatever started the tool, and never reads the record
  * itself. A project that was not generated or migrated by the command line has no record.
  *
- * @since 9.0
+ * @since 10.0
  */
 @CompileStatic
 final class ProjectInfo {

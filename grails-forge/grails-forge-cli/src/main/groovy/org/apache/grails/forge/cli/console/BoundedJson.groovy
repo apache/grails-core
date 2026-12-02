@@ -31,7 +31,7 @@ import groovy.transform.CompileStatic
  * are themselves. An object that has a key twice is refused: which of the two a reader takes would
  * be the reader's choice.</p>
  *
- * @since 9.0
+ * @since 10.0
  */
 @CompileStatic
 final class BoundedJson {

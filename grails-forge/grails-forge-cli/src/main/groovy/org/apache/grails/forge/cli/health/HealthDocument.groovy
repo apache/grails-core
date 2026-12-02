@@ -29,7 +29,7 @@ import org.grails.forge.util.VersionInfo
  * not apply; the {@code format} changes only when a reader of the earlier format would misread the
  * document, and a member that is added later comes after the others.
  *
- * @since 9.0
+ * @since 10.0
  */
 @CompileStatic
 final class HealthDocument {

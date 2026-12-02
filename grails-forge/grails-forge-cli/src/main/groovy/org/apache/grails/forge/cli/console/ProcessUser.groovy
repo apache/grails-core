@@ -64,7 +64,7 @@ import groovy.transform.CompileStatic
  * elevated does not take it for its own, although its user is an administrator. No file is taken
  * for the user's own by the name of a group.</p>
  *
- * @since 9.0
+ * @since 10.0
  */
 @CompileStatic
 final class ProcessUser {

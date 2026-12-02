@@ -68,7 +68,7 @@ class GrailsBase implements DefaultFeature {
      * @param neo4j whether the application has GORM for Neo4j
      * @return the artifact of the BOM of Grails such an application is generated with, see
      * {@link #bomArtifactId(Collection)}
-     * @since 9.0
+     * @since 10.0
      */
     static String bomArtifactId(boolean micronaut, boolean hibernate7, boolean neo4j) {
         if (micronaut) {
@@ -99,7 +99,7 @@ class GrailsBase implements DefaultFeature {
      *
      * @param features the names of the features of the application
      * @return the artifact id of the Grails BOM
-     * @since 9.0
+     * @since 10.0
      */
     static String bomArtifactId(Collection<String> features) {
         return bomArtifactId(features.contains(MICRONAUT), features.contains(HIBERNATE7), features.contains(NEO4J))

@@ -56,7 +56,7 @@ import java.util.jar.Manifest;
  * <p>The JVM ends with the exit code of the command line, which ends it. What the command line throws is
  * thrown by {@link #main} as it is.</p>
  *
- * @since 9.0
+ * @since 10.0
  */
 public final class DelegatingShellApplication {
 

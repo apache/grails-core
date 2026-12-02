@@ -45,7 +45,7 @@ import org.apache.grails.forge.cli.pack.PackArtifacts
  * else: it is read element after element, within bounds, with no document type and nothing from
  * outside the document, and every text is kept as {@link PluginRecord#line} makes it.</p>
  *
- * @since 9.0
+ * @since 10.0
  */
 @CompileStatic
 final class PluginArtifacts {

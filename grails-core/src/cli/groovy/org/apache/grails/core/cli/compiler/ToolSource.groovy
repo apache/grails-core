@@ -26,7 +26,7 @@ import groovy.transform.PackageScope
  * against and how it runs. The folder is the nearest directory above the file that is the root of the
  * sources of one: {@code src/<source set>/<language>}, or {@code grails-app/<kind of artefact>}.
  *
- * @since 9.0
+ * @since 10.0
  */
 @PackageScope
 @CompileStatic

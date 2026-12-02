@@ -45,7 +45,7 @@ import java.security.MessageDigest
  * the digest of every file of the baseline. That shows a change made to one file by hand. It is no
  * proof of where a project came from: whoever writes all the digests again has a record that reads.</p>
  *
- * @since 9.0
+ * @since 10.0
  */
 @CompileStatic
 final class ProjectState {
@@ -134,7 +134,7 @@ final class ProjectState {
      * @return the bytes of the file as they were when this state was read
      * @throws IllegalArgumentException for another path
      * @throws IllegalStateException for the index of a state that was read without it, see {@link #readSelection(Path)}
-     * @since 9.0
+     * @since 10.0
      */
     byte[] content(String file) {
         byte[] bytes = read.get(file)
@@ -174,7 +174,7 @@ final class ProjectState {
      * the Gradle wrapper, the settings, the Grails wrapper, and the rules for Git that are there for
      * the wrapper scripts. An application that is created as a project of an existing build is
      * written without them
-     * @since 9.0
+     * @since 10.0
      */
     static boolean isOfBuildRoot(String path) {
         String steps = path.split('/').findAll { String step -> !step.isEmpty() && step != '.' }.join('/')

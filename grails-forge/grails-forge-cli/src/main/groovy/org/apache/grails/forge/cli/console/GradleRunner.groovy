@@ -44,7 +44,7 @@ import org.grails.forge.feature.FeatureSelectionException
  * as each call of {@code grails mcp} does ({@link CommandStreams#current()}), the bytes Gradle writes are
  * copied there.</p>
  *
- * @since 9.0
+ * @since 10.0
  */
 @CompileStatic
 final class GradleRunner extends GradleBuild {

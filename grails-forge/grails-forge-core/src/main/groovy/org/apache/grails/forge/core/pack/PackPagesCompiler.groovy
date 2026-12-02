@@ -36,7 +36,7 @@ import org.apache.grails.forge.core.pack.PackDescriptor.PackFile
  * for the same templates, whenever and wherever it is written: the name of a class is made of the key
  * of its template, the index is in the order of the keys, and nothing has a time in it.</p>
  *
- * @since 9.0
+ * @since 10.0
  */
 @CompileStatic
 final class PackPagesCompiler {

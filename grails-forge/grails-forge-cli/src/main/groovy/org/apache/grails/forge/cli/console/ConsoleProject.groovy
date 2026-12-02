@@ -62,7 +62,7 @@ import org.apache.grails.forge.core.state.ProjectState
  * it and what is in it are owned by: the way out where the files are another user's by design, as
  * for root in a container over a directory of the host.</p>
  *
- * @since 9.0
+ * @since 10.0
  */
 @CompileStatic
 final class ConsoleProject {

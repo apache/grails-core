@@ -52,7 +52,7 @@ import picocli.CommandLine
  * <p>Nothing of the MCP Java SDK is named here: a program that runs the command line in its own JVM, and
  * never this command, can leave the SDK out.</p>
  *
- * @since 9.0
+ * @since 10.0
  */
 @CommandLine.Command(name = McpCommand.NAME, hidden = true, description = [
         'Serves the commands of grails, and the tools of the project, to an AI agent over the Model Context Protocol, on the standard input and output.',

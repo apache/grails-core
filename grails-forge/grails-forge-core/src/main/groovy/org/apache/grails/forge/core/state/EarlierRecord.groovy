@@ -31,7 +31,7 @@ import java.util.regex.Pattern
  * anchors or tags, and every single value of it is text. What a value has to be is for whoever uses
  * it to say.
  *
- * @since 9.0
+ * @since 10.0
  */
 @CompileStatic
 final class EarlierRecord {

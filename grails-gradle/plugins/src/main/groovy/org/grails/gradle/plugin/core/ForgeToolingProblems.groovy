@@ -35,7 +35,7 @@ import org.gradle.api.artifacts.result.UnresolvedDependencyResult
  * that checks a feature pack can say it in words of its own and not run Forge on a part of its class
  * path: Gradle would fail before the task for the one and say nothing for the other.
  *
- * @since 9.0
+ * @since 10.0
  */
 @CompileStatic
 class ForgeToolingProblems implements Serializable {

@@ -32,7 +32,7 @@ import groovy.transform.CompileStatic
  * as the one of a Grails before 9.0, takes it for the class of the application and ends saying
  * that there is no such class: it does not run the command without its arguments.</p>
  *
- * @since 9.0
+ * @since 10.0
  */
 @CompileStatic
 final class CommandArgumentsFile {

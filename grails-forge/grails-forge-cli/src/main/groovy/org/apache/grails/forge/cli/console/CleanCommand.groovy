@@ -24,7 +24,7 @@ import picocli.CommandLine
 /**
  * {@code clean}: the Gradle task {@code clean} of the project.
  *
- * @since 9.0
+ * @since 10.0
  */
 @CommandLine.Command(name = 'clean',
         description = [

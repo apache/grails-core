@@ -51,7 +51,7 @@ import org.gradle.language.base.plugins.LifecycleBasePlugin
  * a time. The unit tests are run first, then the integration tests, then the other phases, where
  * the build script does not ask for another order: see {@link TestPhaseOrder}.</p>
  *
- * @since 9.0
+ * @since 10.0
  */
 @CompileStatic
 class TestAppEntryPoint {

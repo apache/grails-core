@@ -39,7 +39,7 @@ import org.grails.forge.template.Writable
  * a file is written only when every directory from the project down to it is a directory and not a
  * link, wherever the link leads, and has the very name that is asked for.
  *
- * @since 9.0
+ * @since 10.0
  */
 @CompileStatic
 class ProjectOutputHandler extends FileSystemOutputHandler {

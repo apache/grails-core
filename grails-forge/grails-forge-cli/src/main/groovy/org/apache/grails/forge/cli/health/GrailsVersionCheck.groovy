@@ -24,7 +24,7 @@ import groovy.transform.CompileStatic
  * {@code grails-version}: the version of Grails the project is on, the {@code grailsVersion} of its
  * {@code gradle.properties} as its build reads it, against the version of the command line.
  *
- * @since 9.0
+ * @since 10.0
  */
 @CompileStatic
 final class GrailsVersionCheck extends HealthCheck {

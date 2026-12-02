@@ -71,7 +71,7 @@ import org.grails.forge.feature.FeatureSelectionException
  * <p>This is in the command line and not in the generator, so that the hosted Forge, which is built on
  * the generator alone, has no way to fetch a pack.</p>
  *
- * @since 9.0
+ * @since 10.0
  */
 @CompileStatic
 class PackArtifacts {

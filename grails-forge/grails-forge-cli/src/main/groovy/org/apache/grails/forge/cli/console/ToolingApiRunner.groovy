@@ -96,7 +96,7 @@ import org.gradle.tooling.ResultHandler
  * A build that is a session at the terminal, {@code shell}, is for that reason not run here at all, see
  * {@link GradleBuild#of}.</p>
  *
- * @since 9.0
+ * @since 10.0
  */
 @CompileStatic
 final class ToolingApiRunner extends GradleBuild {

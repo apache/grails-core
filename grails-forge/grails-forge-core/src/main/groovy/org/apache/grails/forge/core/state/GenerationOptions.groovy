@@ -37,7 +37,7 @@ import org.grails.forge.options.ServletImpl
  * under {@code featureOptions}, by the name of the feature and then of the option; one that was given
  * none has no {@code featureOptions}.
  *
- * @since 9.0
+ * @since 10.0
  */
 @CompileStatic
 @EqualsAndHashCode(excludes = 'notRecorded')

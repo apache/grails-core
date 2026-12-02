@@ -40,7 +40,7 @@ import groovy.transform.CompileStatic
  *       exception with 1.</li>
  * </ul>
  *
- * @since 9.0
+ * @since 10.0
  */
 @CompileStatic
 trait StandaloneTool implements GrailsTool {

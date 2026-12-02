@@ -236,7 +236,7 @@ final class ForgeCli {
      * @param streams where the command line writes
      * @param args the command line
      * @return the exit code
-     * @since 9.0
+     * @since 10.0
      */
     static int execute(ForgeContext context, CommandStreams streams, String... args) {
         Objects.requireNonNull(streams, 'streams')

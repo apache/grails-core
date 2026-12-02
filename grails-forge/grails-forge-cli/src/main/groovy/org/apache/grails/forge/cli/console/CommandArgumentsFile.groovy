@@ -39,7 +39,7 @@ import groovy.transform.CompileStatic
  * Beside it is a file that names the process that wrote it. A file whose process is no longer
  * there, as after a CLI that was killed, is deleted by the next command that writes one.</p>
  *
- * @since 9.0
+ * @since 10.0
  */
 @CompileStatic
 final class CommandArgumentsFile implements Closeable {

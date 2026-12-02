@@ -28,7 +28,7 @@ import picocli.CommandLine
  * {@code list-plugins} and {@code plugin show} is {@code plugin-info}, each one command with two
  * names; {@code plugin find} is the list with the text it is listed by.
  *
- * @since 9.0
+ * @since 10.0
  */
 @CommandLine.Command(name = PluginGroupCommand.NAME, description = 'Says which Grails plugins there are, and what is known of one',
         subcommands = [PluginListCommand, PluginFindCommand, PluginShowCommand])

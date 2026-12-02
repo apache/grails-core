@@ -45,7 +45,7 @@ import org.grails.config.CodeGenConfig
  * here and has no profile: it has no {@code gradle}, {@code spring} or {@code profile}, and a method
  * that names a command of the command line that is no script is a method that is missing.</p>
  *
- * @since 9.0
+ * @since 10.0
  * @deprecated script commands are kept for the applications and plugins that have them; a new
  * command is written as an {@link org.apache.grails.core.cli.ApplicationCommand}
  */

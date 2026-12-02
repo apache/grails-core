@@ -32,7 +32,7 @@ import org.apache.grails.forge.core.state.ProjectState
  * worked out by the generator: from what {@code feature add} would do to the application of the
  * current directory, or from an application of a type generated with the feature and without it.
  *
- * @since 9.0
+ * @since 10.0
  */
 @CompileStatic
 final class FeatureContribution {

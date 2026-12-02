@@ -42,7 +42,7 @@ import picocli.CommandLine
  * their name are left out, and so is what a build left behind. The configuration of the application
  * is part of the sources and is in it, which the command says before anything else.
  *
- * @since 9.0
+ * @since 10.0
  */
 @CommandLine.Command(name = 'bug-report',
         description = [

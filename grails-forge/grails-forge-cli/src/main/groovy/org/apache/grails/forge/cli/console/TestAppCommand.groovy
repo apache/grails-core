@@ -40,7 +40,7 @@ import picocli.CommandLine
  * it has. An option of the command is never a phase: a phase whose switch would be one is run by
  * its task.</p>
  *
- * @since 9.0
+ * @since 10.0
  */
 @CommandLine.Command(name = 'test-app',
         description = [

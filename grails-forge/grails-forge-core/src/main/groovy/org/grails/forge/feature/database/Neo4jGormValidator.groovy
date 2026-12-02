@@ -38,7 +38,7 @@ import org.grails.forge.options.Options
  * in, so that the application is refused before anything is written: by a create command, by
  * {@code feature add}, and in what {@code feature list} says.</p>
  *
- * @since 9.0
+ * @since 10.0
  */
 @Component
 @CompileStatic

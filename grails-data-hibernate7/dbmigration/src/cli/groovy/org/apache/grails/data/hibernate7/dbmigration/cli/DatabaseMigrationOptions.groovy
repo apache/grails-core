@@ -28,7 +28,7 @@ import org.apache.grails.core.cli.ToolOption
  * {@code --defaultSchema} and {@code --contexts}. A tool of the plugin puts this annotation on its class,
  * beside the options and parameters of its own, so that {@code help}, completion and agents know them.
  *
- * @since 9.0
+ * @since 10.0
  */
 @ToolOption(names = ['--dataSource'], arity = '1',
         description = 'The data source to work with, by its name under dataSources in the configuration, as reports; the default data source when not given')

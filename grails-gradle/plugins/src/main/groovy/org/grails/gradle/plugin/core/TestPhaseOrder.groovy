@@ -44,7 +44,7 @@ import org.gradle.api.tasks.testing.Test
  * finalized by it. That is worked out once, when Gradle asks for the order, which is after every
  * build script was read.</p>
  *
- * @since 9.0
+ * @since 10.0
  */
 @CompileStatic
 class TestPhaseOrder {

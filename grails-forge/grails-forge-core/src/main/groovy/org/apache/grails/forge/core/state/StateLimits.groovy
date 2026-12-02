@@ -26,7 +26,7 @@ import groovy.transform.CompileStatic
  * not be read, and the reader applies the numbers to the text of a file before any of it is parsed,
  * so a file costs time and memory in proportion to its size and no more.
  *
- * @since 9.0
+ * @since 10.0
  */
 @CompileStatic
 final class StateLimits {

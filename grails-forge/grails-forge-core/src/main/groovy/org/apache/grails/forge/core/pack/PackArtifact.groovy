@@ -24,7 +24,7 @@ import groovy.transform.CompileStatic
  * The published jar a feature pack was read from: what was asked for, where it was found and the digest
  * of the bytes that were read. It says what was used; it is no proof of who wrote it.
  *
- * @since 9.0
+ * @since 10.0
  */
 @CompileStatic
 final class PackArtifact {

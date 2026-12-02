@@ -36,7 +36,7 @@ import picocli.CommandLine
  * the browser runs in a container ({@code geb-with-testcontainers}) and {@code GebSpec} where it is a
  * browser of the machine ({@code geb-with-local-browsers}).
  *
- * @since 9.0
+ * @since 10.0
  */
 @CommandLine.Command(name = CreateFunctionalTestCommand.NAME, description = 'Creates a functional test')
 @CompileStatic

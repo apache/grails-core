@@ -35,7 +35,7 @@ import picocli.CommandLine
  * {@code create-domain-resource} do; without it {@code respond} negotiates every format the
  * application has a MIME type for.
  *
- * @since 9.0
+ * @since 10.0
  */
 @CommandLine.Command(name = CreateControllerCommand.NAME, description = 'Creates a Grails Controller')
 @CompileStatic

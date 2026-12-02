@@ -35,7 +35,7 @@ import org.grails.forge.feature.FeatureSelectionException
  * directory is therefore given as {@code ./acme-preset}, and a directory whose name is that of a preset
  * of a catalog does not take the place of the preset.</p>
  *
- * @since 9.0
+ * @since 10.0
  */
 @CompileStatic
 final class PresetReference {

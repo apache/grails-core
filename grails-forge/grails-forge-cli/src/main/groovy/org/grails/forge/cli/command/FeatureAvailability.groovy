@@ -51,7 +51,7 @@ import org.grails.forge.util.VersionInfo
  * features worked out here. What adding finds in the files of the application, a change of yours in
  * the way of a feature, is not looked for: {@code feature add --dry-run} shows that.
  *
- * @since 9.0
+ * @since 10.0
  */
 @CompileStatic
 final class FeatureAvailability {

@@ -74,7 +74,7 @@ import java.lang.annotation.Target
  *   <li>a tool declares at most 32 options.</li>
  * </ul>
  *
- * @since 9.0
+ * @since 10.0
  */
 @Documented
 @Retention(RetentionPolicy.RUNTIME)
@@ -119,7 +119,7 @@ import java.lang.annotation.Target
      * option without this is, or {@code 'integer'}, a whole number, which the tool still reads as the text
      * it was given ({@code ToolDescriptor.TYPE_STRING} and {@code ToolDescriptor.TYPE_INTEGER} of
      * {@code grails-gradle-model}). On a field the type of the field says it, and this is left out.
-     * @since 9.0
+     * @since 10.0
      */
     String type() default ''
 
@@ -127,14 +127,14 @@ import java.lang.annotation.Target
      * @return the values the option takes, and no other, as {@code ['gsp', 'json']}: on the class, or on a
      * field of the type {@code String}; on a field of any other type its type says what it takes, and an
      * enum has its constants for choices. None when empty.
-     * @since 9.0
+     * @since 10.0
      */
     String[] choices() default []
 
     /**
      * @return whether a value is one of the {@link #choices()} whatever its case, as {@code JSON} for
      * {@code json}; the tool is given the value as it was given. Only with choices
-     * @since 9.0
+     * @since 10.0
      */
     boolean caseInsensitive() default false
 

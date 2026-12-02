@@ -37,7 +37,7 @@ import picocli.CommandLine
  * command is used, and where its help is: not with the whole help, in which what is wrong is some
  * sixty lines above the prompt.</p>
  *
- * @since 9.0
+ * @since 10.0
  */
 @CompileStatic
 class UsageHelp extends CommandLine.Help {

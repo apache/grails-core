@@ -36,7 +36,7 @@ interface OutputHandler extends Closeable {
      * generated.
      *
      * @param files the files that were not written, by the path each would have been written to
-     * @since 9.0
+     * @since 10.0
      */
     default void kept(Map<String, Template> files) {
     }

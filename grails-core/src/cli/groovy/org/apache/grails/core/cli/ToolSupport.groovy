@@ -31,7 +31,7 @@ import org.apache.grails.core.cli.template.TemplateRendererImpl
  * ({@link #getArgs()}), the {@link ExecutionContext}, and the methods of {@link TemplateRenderer},
  * {@link FileSystemInteraction} and {@link ModelBuilder} as its own.
  *
- * @since 9.0
+ * @since 10.0
  */
 trait ToolSupport implements GrailsTool, ModelBuilder {
 

@@ -156,7 +156,7 @@ interface Feature {
      *
      * @param applicationType the type of application that is generated
      * @return the names of the features relied on, none by default
-     * @since 9.0
+     * @since 10.0
      */
     default List<String> getFeaturesReliedOn(ApplicationType applicationType) {
         return Collections.emptyList()

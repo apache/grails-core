@@ -26,7 +26,7 @@ import groovy.transform.CompileStatic
  * Versions as Grails, Gradle and SDKMAN! write them: a release of up to three numbers, and what
  * follows it after a hyphen (a milestone, a release candidate, a snapshot, the vendor of a JDK).
  *
- * @since 9.0
+ * @since 10.0
  */
 @CompileStatic
 final class Versions {

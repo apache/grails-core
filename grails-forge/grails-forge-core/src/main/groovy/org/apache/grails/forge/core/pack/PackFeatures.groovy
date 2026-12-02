@@ -34,7 +34,7 @@ import org.grails.forge.util.VersionInfo
  * those of the packs that generation was given. It is made for a generation and is not shared, so the
  * packs of one generation are never the features of another.
  *
- * @since 9.0
+ * @since 10.0
  */
 @CompileStatic
 final class PackFeatures implements AvailableFeatures {

@@ -27,7 +27,7 @@ import groovy.transform.CompileStatic
  * are said with one as well, by {@link McpTool#commandLine}, and are answered with a result that is an
  * error and says what is wrong, since they are a mistake of the call and not of the request.
  *
- * @since 9.0
+ * @since 10.0
  */
 @CompileStatic
 final class McpException extends Exception {

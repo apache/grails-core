@@ -69,7 +69,7 @@ class VersionInfo {
      *
      * @return the SHA-256 digest in hexadecimal, or {@code null} for a generator that was not built with
      * one, as when it runs from the classes an editor compiled
-     * @since 9.0
+     * @since 10.0
      */
     static String getGeneratorSha256() {
         return GENERATOR_SHA256
@@ -149,7 +149,7 @@ class VersionInfo {
      *
      * @return the version, as {@code 9.9.2}
      * @throws IllegalStateException for a generator that was not built with it
-     * @since 9.0
+     * @since 10.0
      */
     static String getGradleVersion() {
         return required(GRADLE_VERSION)
@@ -163,7 +163,7 @@ class VersionInfo {
      *
      * @return the checksum, as 64 lowercase hexadecimal digits
      * @throws IllegalStateException for a generator that was not built with it
-     * @since 9.0
+     * @since 10.0
      */
     static String getGradleDistributionSha256Sum() {
         return required(GRADLE_SHA256)
@@ -175,7 +175,7 @@ class VersionInfo {
      *
      * @return the version, as {@code 9.7}
      * @throws IllegalStateException for a generator that was not built with it
-     * @since 9.0
+     * @since 10.0
      */
     static String getMinimumGradleVersion() {
         return required(GRADLE_MINIMUM)

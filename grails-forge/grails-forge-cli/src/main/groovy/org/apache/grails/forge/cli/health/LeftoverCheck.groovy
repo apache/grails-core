@@ -31,7 +31,7 @@ import org.apache.grails.forge.core.state.ProjectState
  * {@code grails.profile} in the configuration of the application, and the environment variable
  * {@code GRAILS_PREFERRED_SHELL}. Of the configuration only the name of the key is said, never its value.
  *
- * @since 9.0
+ * @since 10.0
  */
 @CompileStatic
 final class LeftoverCheck extends HealthCheck {

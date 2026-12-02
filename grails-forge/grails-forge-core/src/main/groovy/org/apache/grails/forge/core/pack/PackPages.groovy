@@ -78,7 +78,7 @@ import org.grails.taglib.encoder.OutputContext
  * compiled from, is not compiled. The build compiles those pages with {@link #precompile}, which is
  * what compiles a template here, so that a page of the build is the page a run would have compiled.</p>
  *
- * @since 9.0
+ * @since 10.0
  * @see PackModel
  */
 @CompileStatic

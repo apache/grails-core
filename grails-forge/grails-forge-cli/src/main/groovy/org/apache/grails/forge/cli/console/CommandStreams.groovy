@@ -43,7 +43,7 @@ import groovy.transform.PackageScope
  * writes to {@code System.out} or {@code System.err} write for the command line that is run on its
  * thread, or to the standard error of the process where none is.</p>
  *
- * @since 9.0
+ * @since 10.0
  */
 @CompileStatic
 final class CommandStreams {
@@ -241,7 +241,7 @@ final class CommandStreams {
      * is there.</p>
      *
      * @return the guard of this process
-     * @since 9.0
+     * @since 10.0
      */
     static Guard guard() {
         synchronized (CommandStreams) {
@@ -261,7 +261,7 @@ final class CommandStreams {
      * @return the guard, which puts back what {@code System.in}, {@code System.out} and {@code System.err}
      * were when it is closed
      * @throws IllegalStateException when a guard is there already
-     * @since 9.0
+     * @since 10.0
      */
     static Guard guard(InputStream input, OutputStream output, PrintStream error) {
         Objects.requireNonNull(input, 'input')
@@ -277,7 +277,7 @@ final class CommandStreams {
 
     /**
      * @return the guard that keeps the standard output of this process, or {@code null} where none does
-     * @since 9.0
+     * @since 10.0
      */
     static Guard guarded() {
         return installed
@@ -314,7 +314,7 @@ final class CommandStreams {
      * What keeps the standard streams of a process for a program that speaks a protocol on them: see
      * {@link CommandStreams#guard()}.
      *
-     * @since 9.0
+     * @since 10.0
      */
     @CompileStatic
     static final class Guard implements Closeable {

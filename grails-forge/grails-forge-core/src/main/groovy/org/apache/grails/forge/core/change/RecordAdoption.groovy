@@ -37,7 +37,7 @@ import java.util.stream.Stream
  * application has otherwise, or does not have, is to a feature that is added later a change of the
  * application.
  *
- * @since 9.0
+ * @since 10.0
  */
 @CompileStatic
 final class RecordAdoption {

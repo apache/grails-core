@@ -63,7 +63,7 @@ import groovy.transform.CompileStatic
  * the project, which the configuration cache of Gradle needs to reuse an entry. Gradle is given it before
  * the arguments of the command, which can end the options of Gradle with a {@code --} of their own.</p>
  *
- * @since 9.0
+ * @since 10.0
  */
 @CompileStatic
 final class ProjectPathCheck {

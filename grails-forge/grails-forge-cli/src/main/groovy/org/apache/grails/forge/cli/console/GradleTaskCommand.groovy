@@ -28,7 +28,7 @@ import picocli.CommandLine
  * arguments of Gradle, one argument each. What follows {@code --} on the command line is not read by
  * the command and is given to Gradle after everything else, as it is.
  *
- * @since 9.0
+ * @since 10.0
  */
 @CompileStatic
 abstract class GradleTaskCommand extends InProjectCommand {

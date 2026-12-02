@@ -37,7 +37,7 @@ interface OneOfFeature extends Feature {
      *
      * @return the identifier of the group. The groups of the framework are named in lower case with
      * hyphens, such as {@code database-driver}.
-     * @since 9.0
+     * @since 10.0
      */
     String getGroup()
 
@@ -46,7 +46,7 @@ interface OneOfFeature extends Feature {
      * and not for the type of {@link #getFeatureClass()}. Only then can a feature that is a pack be in
      * the group beside this one: a default that looked for the type would not see the pack and would be
      * selected with it.
-     * @since 9.0
+     * @since 10.0
      */
     default boolean isFoundByGroup() {
         return false

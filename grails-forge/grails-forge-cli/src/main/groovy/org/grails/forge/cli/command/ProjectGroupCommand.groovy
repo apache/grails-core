@@ -29,7 +29,7 @@ import java.util.concurrent.Callable
  * one that writes a record for an application that has none, and the one that says what the files
  * of the project show of its state.
  *
- * @since 9.0
+ * @since 10.0
  */
 @CommandLine.Command(name = ProjectGroupCommand.NAME, description = 'Works with the record of how the application in the current directory was generated, ' +
         'and says what the files of the project show of its state',

@@ -30,7 +30,7 @@ import java.util.regex.Pattern
  * The manifest of a project, {@code .grails/project.yml}: what was asked for when the application was
  * generated. What that came to is in the {@link ProjectLock}.
  *
- * @since 9.0
+ * @since 10.0
  */
 @CompileStatic
 final class ProjectManifest {
@@ -55,7 +55,7 @@ final class ProjectManifest {
      * choices, it is a change of the application, as it is in a project that was generated. The state
      * stays as it is when a feature is added and when the record is moved to another version
      *
-     * @since 9.0
+     * @since 10.0
      */
     public static final String ADOPTED = 'adopted'
 
@@ -119,7 +119,7 @@ final class ProjectManifest {
     /**
      * @return whether the baseline of the project was written for an application that was there, from
      * what the application is taken to be, see {@link #ADOPTED}
-     * @since 9.0
+     * @since 10.0
      */
     boolean isAdopted() {
         return generationState == ADOPTED
@@ -128,7 +128,7 @@ final class ProjectManifest {
     /**
      * @return whether the project has a baseline of the generator, which a feature is added against:
      * the one the application was generated with, or the one that was adopted for it
-     * @since 9.0
+     * @since 10.0
      */
     boolean hasBaseline() {
         return generationState == TRACKED || generationState == ADOPTED

@@ -61,7 +61,7 @@ import org.grails.build.parsing.DefaultCommandLine
  * are its parameters, and an option that was given has its value, or {@code true} for a switch, under
  * each of its names without the hyphens, as {@code optionValue('since')} and {@code optionValue('s')}.</p>
  *
- * @since 9.0
+ * @since 10.0
  */
 @CompileStatic
 final class ToolArguments {

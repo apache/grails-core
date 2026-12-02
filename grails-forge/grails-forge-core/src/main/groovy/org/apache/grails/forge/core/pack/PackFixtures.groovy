@@ -65,7 +65,7 @@ import org.springframework.context.annotation.AnnotationConfigApplicationContext
  * a list, and an option a fixture does not give is the one of the preset, as it is for the create
  * commands.</p>
  *
- * @since 9.0
+ * @since 10.0
  */
 @CompileStatic
 final class PackFixtures {

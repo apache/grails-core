@@ -67,7 +67,7 @@ import java.util.Map;
  * them anew when asked to: a list made while the jar is built would make the jar depend on the
  * machine that builds it.</p>
  *
- * @since 9.0
+ * @since 10.0
  */
 public final class StartupPreload {
 

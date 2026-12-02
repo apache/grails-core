@@ -27,7 +27,7 @@ import org.apache.grails.forge.cli.console.ProjectEvidence
  * and 2 libraries themselves, and a GPars module beside the Groovy module that takes its place, of
  * which only one is used. The build file is read as {@link ProjectEvidence} reads it.
  *
- * @since 9.0
+ * @since 10.0
  */
 @CompileStatic
 final class DeprecatedDependencyCheck extends HealthCheck {

@@ -24,7 +24,7 @@ import groovy.transform.CompileStatic
  * Thrown when the jar of a feature pack could not be taken from the repositories. The message is one
  * line that names the coordinates and, for each repository that was asked, why it did not give the jar.
  *
- * @since 9.0
+ * @since 10.0
  */
 @CompileStatic
 class PackArtifactException extends RuntimeException {

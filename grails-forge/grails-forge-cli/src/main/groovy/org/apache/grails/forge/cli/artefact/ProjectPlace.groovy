@@ -56,7 +56,7 @@ import org.grails.forge.feature.FeatureSelectionException
  * directory that was changed at that moment gets an empty directory made where it leads, and the
  * place is then not opened.</p>
  *
- * @since 9.0
+ * @since 10.0
  */
 @CompileStatic
 class ProjectPlace implements Closeable {

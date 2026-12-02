@@ -33,7 +33,7 @@ import java.util.regex.Pattern
  * file it is made to. The digests are no signature: whoever changes all three and writes the digests
  * again has a record that reads.
  *
- * @since 9.0
+ * @since 10.0
  */
 @CompileStatic
 final class ProjectLock {
@@ -97,7 +97,7 @@ final class ProjectLock {
      * @param generatorSha256 the identity of the build of the generator, see {@link #generatorSha256}, or
      * {@code null} when it is not known
      * @param repositoriesNotNamed how many repositories were given beyond those that are named
-     * @since 9.0
+     * @since 10.0
      */
     ProjectLock(String manifestSha256, String generatorName, String generatorVersion, String generatorSha256, String grailsVersion, int templateApi,
                 ApplicationType applicationType, GenerationOptions options, String lineEndings, List<LockedRepository> repositories,
@@ -163,7 +163,7 @@ final class ProjectLock {
      *
      * @param one the bytes of a lock
      * @param other the bytes of another
-     * @since 9.0
+     * @since 10.0
      */
     static boolean sameButForTheBuild(byte[] one, byte[] other) {
         return withoutTheBuild(one) == withoutTheBuild(other)
@@ -172,7 +172,7 @@ final class ProjectLock {
     /**
      * @param lock the bytes of a lock
      * @return its text up to its seal, without the identity of the build of the generator
-     * @since 9.0
+     * @since 10.0
      */
     static String withoutTheBuild(byte[] lock) {
         String text = new String(lock, StandardCharsets.ISO_8859_1)

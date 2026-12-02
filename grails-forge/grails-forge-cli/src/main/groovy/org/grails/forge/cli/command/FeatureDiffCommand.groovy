@@ -53,7 +53,7 @@ import picocli.CommandLine
  * <p>The diff is all that is written on the standard output; what else there is to say, as which
  * feature is replaced, is said on the standard error.</p>
  *
- * @since 9.0
+ * @since 10.0
  */
 @CommandLine.Command(name = FeatureDiffCommand.NAME, description = [
         'Shows what feature add would change in the files of the application in the current directory, as a unified diff, and changes nothing. ' +

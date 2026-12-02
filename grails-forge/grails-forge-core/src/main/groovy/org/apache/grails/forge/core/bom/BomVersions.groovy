@@ -32,7 +32,7 @@ import java.nio.charset.StandardCharsets
  * of its plugins. It is a resource, {@code META-INF/grails-forge-boms/<artifact of the BOM>.tsv}, with a
  * line of {@code group:artifact}, a tab and the version for each, sorted.</p>
  *
- * @since 9.0
+ * @since 10.0
  */
 @CompileStatic
 final class BomVersions {

@@ -30,7 +30,7 @@ import org.grails.forge.feature.Feature
  * line is cut at {@link #MAX_LINE} characters, at most {@link #MAX_LINES} lines are shown, and no
  * character that acts on a terminal is among them. Nothing of it is run or read as markup.</p>
  *
- * @since 9.0
+ * @since 10.0
  */
 @CompileStatic
 final class PackInstructions {

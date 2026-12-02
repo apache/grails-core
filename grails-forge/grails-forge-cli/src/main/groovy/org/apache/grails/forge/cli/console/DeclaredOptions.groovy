@@ -37,7 +37,7 @@ import picocli.CommandLine
  * {@code grails.} and the name of the property, which the Grails Gradle plugin hands the application
  * without that prefix: the way {@code --port} and a {@code -Dgrails.NAME=VALUE} of the command take.</p>
  *
- * @since 9.0
+ * @since 10.0
  */
 @CompileStatic
 final class DeclaredOptions {

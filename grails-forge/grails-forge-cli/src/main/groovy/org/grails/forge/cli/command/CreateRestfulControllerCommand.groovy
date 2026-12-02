@@ -32,7 +32,7 @@ import picocli.CommandLine
  * {@code create-restful-controller}: a controller that extends {@code RestfulController} for a domain class. It
  * is a command of a REST API application, as it was of its profile.
  *
- * @since 9.0
+ * @since 10.0
  */
 @CommandLine.Command(name = CreateRestfulControllerCommand.NAME, description = 'Creates a REST controller for a domain class')
 @CompileStatic

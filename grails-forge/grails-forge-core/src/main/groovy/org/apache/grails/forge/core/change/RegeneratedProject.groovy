@@ -28,7 +28,7 @@ import org.apache.grails.forge.core.state.ProjectState
  * {@code .grails} among them. It was held to the state of the project when it was made, see
  * {@link FeatureAddition#regenerate}.
  *
- * @since 9.0
+ * @since 10.0
  */
 @CompileStatic
 final class RegeneratedProject {

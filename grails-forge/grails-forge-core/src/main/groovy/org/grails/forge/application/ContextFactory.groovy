@@ -67,7 +67,7 @@ class ContextFactory {
      * environment variable {@code GRAILS_REPO_URL}, which it is taken from; {@code null} for those of
      * Grails. They are part of what an application is generated from, and its lock says so.
      *
-     * @since 9.0
+     * @since 10.0
      */
     String repositoryOverride = System.getenv('GRAILS_REPO_URL')
 
@@ -94,7 +94,7 @@ class ContextFactory {
      * that a feature of the application requires, or without which the application would lose a feature
      * it cannot be without, is refused
      * @throws FeatureSelectionException when the features cannot be selected as they were asked for
-     * @since 9.0
+     * @since 10.0
      */
     FeatureContext createFeatureContext(AvailableFeatures availableFeatures,
                                                List<String> selectedFeatures,

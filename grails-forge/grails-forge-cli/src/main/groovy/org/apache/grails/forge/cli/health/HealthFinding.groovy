@@ -26,7 +26,7 @@ import org.apache.grails.forge.cli.console.GradleRunner
  * could not decide. The id is the name of the check and of the finding, as {@code java-target.release},
  * and is never renamed: a tool and the upgrade skill go by it.
  *
- * @since 9.0
+ * @since 10.0
  */
 @CompileStatic
 final class HealthFinding {

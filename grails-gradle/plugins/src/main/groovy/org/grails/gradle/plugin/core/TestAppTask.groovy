@@ -42,7 +42,7 @@ import org.gradle.work.DisableCachingByDefault
  * from the build cache; one that is left out of the build ({@code -x}) or skipped (an
  * {@code onlyIf}, {@code enabled = false}) ran no test, whatever it found in an earlier build.</p>
  *
- * @since 9.0
+ * @since 10.0
  */
 @CompileStatic
 @DisableCachingByDefault(because = 'It runs other tasks, reads a few numbers and has no output')

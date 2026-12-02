@@ -42,7 +42,7 @@ import groovy.transform.CompileStatic
  * the directory it is to be in, can be written to as its attributes and its access control list have
  * it, so that a file that is read-only or of another user fails at once.</p>
  *
- * @since 9.0
+ * @since 10.0
  */
 @CompileStatic
 final class FilesInUse {

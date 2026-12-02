@@ -43,7 +43,7 @@ import picocli.CommandLine
  * with it; a program that runs a command line in its own process, as {@code grails mcp} does, takes it
  * with {@link #take} when the command line has ended.</p>
  *
- * @since 9.0
+ * @since 10.0
  */
 @CompileStatic
 final class ToolResult {

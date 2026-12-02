@@ -48,7 +48,7 @@ import org.grails.gsp.GroovyPage
  * class path, and nothing it holds is looked at here, so a pack can neither bring a class of its own
  * nor be given the class of another template.</p>
  *
- * @since 9.0
+ * @since 10.0
  */
 @CompileStatic
 final class PrecompiledPackPages {

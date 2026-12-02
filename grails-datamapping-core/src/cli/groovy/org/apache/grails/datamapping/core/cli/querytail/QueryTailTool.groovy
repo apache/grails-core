@@ -38,7 +38,7 @@ import org.grails.config.CodeGenConfig
  * itself, as {@link QueryTailOptions#from} reads them, which says what a number of rows that is none is. It
  * only reads the capture: it changes no file and no data.</p>
  *
- * @since 9.0
+ * @since 10.0
  */
 @CompileStatic
 @ToolOption(names = ['--statements'], arity = '0', description = 'Ranks the statements themselves instead of the pages that run them')

@@ -38,7 +38,7 @@ import java.util.regex.Pattern
  * file: the files of the application stay as they are, and where they are not what this generator
  * makes of the choices, a feature that is added later takes them for changes of the application.
  *
- * @since 9.0
+ * @since 10.0
  */
 @CompileStatic
 final class RecordMigration {

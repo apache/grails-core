@@ -66,7 +66,7 @@ import org.grails.forge.cli.ForgeCli
  * where the current directory is in a Grails project of a version this command line works with that has a
  * wrapper; without arguments the JVM then ends with the exit code of that.</p>
  *
- * @since 9.0
+ * @since 10.0
  */
 @CompileStatic
 final class GrailsCli {

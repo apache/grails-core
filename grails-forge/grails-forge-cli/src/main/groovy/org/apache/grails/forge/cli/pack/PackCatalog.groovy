@@ -78,7 +78,7 @@ import org.grails.forge.feature.FeatureSelectionException
  * at most 678 characters in November 2026): what is not read is checked to be JSON and is not kept,
  * so reading costs little more memory than the document has bytes.</p>
  *
- * @since 9.0
+ * @since 10.0
  */
 @CompileStatic
 final class PackCatalog {

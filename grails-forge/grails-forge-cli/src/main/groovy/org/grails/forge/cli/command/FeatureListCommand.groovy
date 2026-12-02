@@ -50,7 +50,7 @@ import picocli.CommandLine
  * written, and the files of the application are not read. The feature packs that are not part of
  * Grails the application was generated with are given again as {@code feature add} is given them.
  *
- * @since 9.0
+ * @since 10.0
  */
 @CommandLine.Command(name = FeatureListCommand.NAME, description = [
         'Lists the features of the application in the current directory, from its record: those it has, which of them were asked for by name, ' +

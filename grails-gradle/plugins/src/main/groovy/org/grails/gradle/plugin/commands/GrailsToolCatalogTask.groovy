@@ -87,7 +87,7 @@ import org.apache.grails.gradle.model.cli.ToolDescriptor
  * it: the catalog lists the tools of what resolves, says in its diagnostics what does not, and is not
  * complete. Running a tool with that class path fails as the application does.</p>
  *
- * @since 9.0
+ * @since 10.0
  */
 @CompileStatic
 @CacheableTask

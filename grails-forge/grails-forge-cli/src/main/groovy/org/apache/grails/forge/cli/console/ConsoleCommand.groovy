@@ -25,7 +25,7 @@ import picocli.CommandLine
  * {@code console}: the Gradle task {@code console} of the project, the Swing console of the
  * application. The command stays with it until the console is closed.
  *
- * @since 9.0
+ * @since 10.0
  */
 @CommandLine.Command(name = 'console',
         description = [

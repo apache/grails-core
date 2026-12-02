@@ -37,7 +37,7 @@ import org.grails.forge.util.VersionInfo
  * The version is the {@code grailsVersion} of the {@code gradle.properties} of the project, as the
  * build of an application reads it.
  *
- * @since 9.0
+ * @since 10.0
  */
 @CompileStatic
 final class EarlierGrailsProject {
@@ -95,7 +95,7 @@ final class EarlierGrailsProject {
      * @param from the directory a command is run in
      * @return the version of Grails the project of the directory is on, as its build reads it, whichever
      * version that is; {@code null} outside a project and where none can be read
-     * @since 9.0
+     * @since 10.0
      */
     static String projectVersion(Path from) {
         ConsoleProject project = ConsoleProject.find(from)

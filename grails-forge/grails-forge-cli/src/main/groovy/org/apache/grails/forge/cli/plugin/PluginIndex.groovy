@@ -48,7 +48,7 @@ import org.apache.grails.forge.cli.plugin.PluginRecord.Release
  * A version that the index says has no artifact is not kept, and neither is one that was published
  * under other coordinates than the plugin has now.</p>
  *
- * @since 9.0
+ * @since 10.0
  */
 @CompileStatic
 final class PluginIndex {

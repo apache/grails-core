@@ -27,7 +27,7 @@ import picocli.CommandLine
  * among the commands of {@code plugin}. It is that command, with its options and what it writes; only
  * the commands it names are those of {@code plugin}.
  *
- * @since 9.0
+ * @since 10.0
  */
 @CommandLine.Command(name = PluginShowCommand.NAME, aliases = [PluginShowCommand.OTHER_NAME], description = [
         'Says what is known of one Grails plugin: its versions, what it is for, its license, where its documentation, issues and sources are,',

@@ -32,7 +32,7 @@ import picocli.CommandLine
  * {@code create-integration-test}: a specification under {@code src/integration-test/groovy} that runs in the
  * application. A plugin without the web layer has no such tests, as it had none with its profile.
  *
- * @since 9.0
+ * @since 10.0
  */
 @CommandLine.Command(name = CreateIntegrationTestCommand.NAME, description = 'Creates an integration test')
 @CompileStatic

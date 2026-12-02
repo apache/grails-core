@@ -39,7 +39,7 @@ import org.apache.grails.forge.cli.mcp.Lane
  * or by the server when it gives up on a command that does not end. Giving it back again does nothing,
  * so a lane is never given back twice.</p>
  *
- * @since 9.0
+ * @since 10.0
  */
 @CompileStatic
 final class CallLanes {
@@ -240,7 +240,7 @@ final class CallLanes {
      * A place in a lane, held by one call: which lane, for which tool, and since when the call that holds
      * it was cancelled while what it runs goes on, where it was.
      *
-     * @since 9.0
+     * @since 10.0
      */
     @CompileStatic
     static final class Ticket {

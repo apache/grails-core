@@ -38,7 +38,7 @@ import org.gradle.api.GradleException
  * through a link would be taken for checked after a template was changed where the link leads. A
  * link is never followed here, so links that lead to each other are refused like any other.</p>
  *
- * @since 9.0
+ * @since 10.0
  */
 @CompileStatic
 class ForgePackLinks {

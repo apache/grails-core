@@ -27,7 +27,7 @@ import groovy.transform.CompileStatic
  * no Git and nothing of the network. A check that fails in a way it did not foresee is reported as
  * one that could not decide, and the others run all the same.</p>
  *
- * @since 9.0
+ * @since 10.0
  */
 @CompileStatic
 final class ProjectHealth {

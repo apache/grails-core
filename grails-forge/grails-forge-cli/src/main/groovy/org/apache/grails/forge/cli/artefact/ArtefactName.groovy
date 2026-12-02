@@ -32,7 +32,7 @@ import org.grails.forge.util.NameUtils
  * name of Java and nothing else: no path, no character that is not shown, and no step a file system
  * could not have.
  *
- * @since 9.0
+ * @since 10.0
  */
 @CompileStatic
 final class ArtefactName {
