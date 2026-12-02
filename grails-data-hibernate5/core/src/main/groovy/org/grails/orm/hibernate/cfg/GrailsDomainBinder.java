@@ -3710,29 +3710,20 @@ public class GrailsDomainBinder implements MetadataContributor {
 
         /**
          * The type name Hibernate treats as a user collection type class. A basic collection (a list, set or map of
-         * simple values) maps its mapped {@code type} to the element, so a name that is not a user collection type, such
-         * as {@code text}, names no collection type. A user collection type that a basic collection names is kept, as
-         * it always was.
+         * simple values) maps its mapped {@code type} to the element, so a type that is not a user collection type class,
+         * such as {@code 'text'}, names no collection type. A user collection type class that a basic collection names
+         * is kept, as it always was.
          */
         public String getTypeName(ToMany property) {
             String typeName = binder.getTypeName(property, binder.getPropertyConfig(property), getMapping(property.getOwner()));
-            if (property instanceof Basic && !isUserCollectionType(typeName)) {
+            if (property instanceof Basic && !namesUserCollectionType(binder.getPropertyConfig(property))) {
                 return null;
             }
             return typeName;
         }
 
-        private static boolean isUserCollectionType(String typeName) {
-            if (typeName == null) {
-                return false;
-            }
-            try {
-                ClassLoader loader = Thread.currentThread().getContextClassLoader();
-                return UserCollectionType.class.isAssignableFrom(Class.forName(typeName, false, loader != null ? loader : CollectionType.class.getClassLoader()));
-            }
-            catch (ClassNotFoundException | LinkageError ignored) {
-                return false;
-            }
+        private static boolean namesUserCollectionType(PropertyConfig config) {
+            return config != null && config.getType() instanceof Class<?> && UserCollectionType.class.isAssignableFrom((Class<?>) config.getType());
         }
 
     }

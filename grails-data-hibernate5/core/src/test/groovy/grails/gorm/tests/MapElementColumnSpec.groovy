@@ -110,6 +110,22 @@ class MapElementColumnSpec extends Specification {
         datastore.metadata.getCollectionBinding(MapEltText.name + '.body').typeName == null
     }
 
+    void "a user collection type is kept without loading its class by name"() {
+        given: 'a context class loader that sees no class of the application, as in a thread of another module'
+        ClassLoader original = Thread.currentThread().contextClassLoader
+        Thread.currentThread().contextClassLoader = new ClassLoader(null) { }
+
+        when:
+        HibernateDatastore other = new HibernateDatastore(MapEltCustomType)
+
+        then: 'the mapping holds the class, so the type stays the collection type whichever loader is current'
+        other.metadata.getCollectionBinding(MapEltCustomType.name + '.body').typeName == MapEltUserType.name
+
+        cleanup:
+        Thread.currentThread().contextClassLoader = original
+        other?.close()
+    }
+
     void "the key column of a map is not changed by the mapping of its values"() {
         expect:
         indexColumn(MapEltText, 'body').length == Column.DEFAULT_LENGTH
