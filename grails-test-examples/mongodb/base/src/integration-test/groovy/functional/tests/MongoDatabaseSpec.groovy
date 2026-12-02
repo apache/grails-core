@@ -1,0 +1,44 @@
+/*
+ * Licensed to the Apache Software Foundation (ASF) under one
+ * or more contributor license agreements.  See the NOTICE file
+ * distributed with this work for additional information
+ * regarding copyright ownership.  The ASF licenses this file
+ * to you under the Apache License, Version 2.0 (the
+ * "License"); you may not use this file except in compliance
+ * with the License.  You may obtain a copy of the License at
+ *
+ *   https://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing,
+ * software distributed under the License is distributed on an
+ * "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY
+ * KIND, either express or implied.  See the License for the
+ * specific language governing permissions and limitations
+ * under the License.
+ */
+
+package functional.tests
+
+import grails.testing.mixin.integration.Integration
+import org.apache.grails.testing.mongo.StartMongoGrailsIntegrationExtension
+import org.springframework.beans.factory.annotation.Value
+import spock.lang.Specification
+
+/**
+ * The integration tests run against the MongoDB server that grails-testing-support-mongodb provides, a container or
+ * a MongoDB already running on localhost:27017, with the database of the grails.mongodb.url in application.yml.
+ */
+@Integration(applicationClass = Application)
+class MongoDatabaseSpec extends Specification {
+
+    @Value('${grails.mongodb.url}')
+    String url
+
+    void 'the tests use the database of the configuration, on the server of the test run'() {
+        expect: 'the database of grails.mongodb.url in application.yml'
+        Book.collection.namespace.databaseName == 'mydb'
+
+        and: 'the server that grails-testing-support-mongodb provides'
+        url == "${StartMongoGrailsIntegrationExtension.connectionString}/mydb"
+    }
+}

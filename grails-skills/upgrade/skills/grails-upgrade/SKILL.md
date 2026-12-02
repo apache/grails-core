@@ -651,6 +651,14 @@ The cache annotations and `GrailsCacheAdminService` cache with the bean named `g
 - Search the main sources for classes implementing `ASTTransformation` that the pages apply. Move them to `src/ast` or a library to have the pages compiled again when only what they do changes; one in the main sources is compared by its ABI only, and its pages keep the previous result until a change they can see, or a `clean`.
 - A `GroovyPageForkCompileTask` the build registers itself still compares its whole `classpath` by content unless it sets `projectClasses`.
 
+## MongoDB Integration Tests Use the Database of the Application's Configuration
+
+With `grails-testing-support-mongodb`, the integration tests use the database of the application's configuration, on the container the library starts or on a MongoDB listening on `localhost:27017`. The library points a configured `grails.mongodb.url` at that server and keeps its database, without the URL's hosts, credentials and options. Grails 8 used the database `myDb` in a container, and the configured URL unchanged when MongoDB was already running. The library no longer sets the `grails.mongodb.url` system property, and `StartMongoGrailsIntegrationExtension.connectionString` names the server without a database. The new `mongodbAlwaysStartContainer` system property, `false` by default, starts a container even when MongoDB listens on `localhost:27017`.
+
+- Search the integration tests for `myDb`, `System.getProperty('grails.mongodb.url')` and `StartMongoGrailsIntegrationExtension.connectionString`, and read the database and URL from the application's configuration instead.
+- If the `test` environment uses the database of an environment whose data matters, such as `development`, and that MongoDB listens on `localhost:27017`, give the `test` environment a database of its own, or set `systemProperty('mongodbAlwaysStartContainer', 'true')` on the `integrationTest` task.
+- Integration tests whose `grails.mongodb.url` names another server, while a MongoDB listens on `localhost:27017`, now run against `localhost:27017`.
+
 # After the Upgrade
 
 ## Verification Checklist

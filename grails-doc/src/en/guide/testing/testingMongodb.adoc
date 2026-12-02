@@ -82,9 +82,19 @@ specification or helper can still need the container.
 
 == Integration Testing
 
-For integration tests, Spock global extensions start a single MongoDB container for the test run when MongoDB is not already listening on port `27017`. Connection details are exposed via system properties such as `grails.mongodb.url`, `grails.mongodb.host`, and `grails.mongodb.port`.
+For integration tests, a Spock global extension provides one MongoDB server for the test run: the MongoDB listening on `localhost:27017`, if there is one, or else a container that it starts. It stops a container it started when the test run ends. It does not stop an existing MongoDB server.
 
-The extension stops a container it started when the test run ends. It does not stop an existing MongoDB server.
+The application is given the server through the `grails.mongodb.host` and `grails.mongodb.port` system properties. When its configuration sets `grails.mongodb.url`, the URL is pointed at the server and keeps the database it names; the hosts, credentials and options of the configured URL are not used. The integration tests therefore use the database of the application's configuration for the `test` environment, whether the extension started a container or found a running MongoDB. Without a database in the URL, GORM chooses the database as it does outside the tests, from `grails.mongodb.databaseName` for example.
+
+A MongoDB listening on `localhost:27017` can hold data that the integration tests must not change, such as the database of the `development` environment when the `test` environment uses the same one. Give the `test` environment a database of its own, or have the extension start a container even then with the `mongodbAlwaysStartContainer` system property:
+
+[source,groovy]
+.build.gradle
+----
+tasks.named('integrationTest') {
+    systemProperty('mongodbAlwaysStartContainer', 'true')
+}
+----
 
 == MongoDB Container Version
 
