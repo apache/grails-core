@@ -1124,9 +1124,29 @@ class AssociationJoinTypeSpec extends GrailsDataTckSpec<GrailsDataHibernate7TckM
             order('members.name')
         }
 
-        then: 'the sort reads the left join of the fetch'
+        then: 'the sort reads the left join of the fetch, and the count counts its rows, which the pages go through'
         teams*.name.unique().sort() == ['Full', 'No members']
-        count == 2
+        count == 5
+        teams.totalCount == 5
+    }
+
+    void 'the pages of a criteria list sorted by a bag that it loads after the query next to an association block go through the rows that the total counts'() {
+        given: 'a team with two coaches and two members, and a team with a coach and no members'
+        saveTwoBagTeamsWithCoaches()
+        new RequestedJoinTwoBagTeam(name: 'No members').addToCoaches(name: 'Coach C').save(failOnError: true, flush: true)
+        manager.session.clear()
+
+        when: 'each page of one row'
+        final List<PagedResultList> pages = (0..5).collect { int offset ->
+            RequestedJoinTwoBagTeam.createCriteria().list(fetch: [members: 'join'], sort: 'members.name', max: 1, offset: offset) {
+                coaches { like('name', '%') }
+            }
+        }
+
+        then: 'a row for each coach and member of a team, and one for the team without members'
+        pages*.totalCount.unique() == [5]
+        pages.take(5).collectMany { it*.name }.sort() == ['Full', 'Full', 'Full', 'Full', 'No members']
+        pages.last().empty
     }
 
     void 'two bags that #api fetches next to an association block still fail, as on 8.0.x'() {

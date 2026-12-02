@@ -349,6 +349,12 @@ public class JpaCriteriaQueryCreator<T> {
                 return;
             }
             deferredNextToBlock |= deferredNextToCriteria;
+            if (countsList && deferredNextToBlock && goesThrough(sortedPaths, path)) {
+                // the pages of a list sorted by the bag go through the rows of its join, so the total counts those
+                // rows, as for any sort by a collection; the sort joins the bag as the fetch would have
+                planFetchJoins(tokens, collection, fetchTypes);
+                return;
+            }
             if (deferred && (entitySelect || countsList) || (deferredNextToAlias || deferredNextToBlock) && entitySelect) {
                 // the list loads the collection after the query, so a sort through it joins it as the fetch would
                 // have, and keeps the instances without elements and the rows of a right join, in the list and its count
