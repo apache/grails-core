@@ -326,17 +326,6 @@ class RunAppCommand extends GradleEnvironmentCommand implements OptionRelation.D
         // the system properties of the build as Gradle reads them, from the same arguments: what follows -- among them
         Map<String, String> told = systemPropertiesOf(arguments + passedOn)
         checkTold(detached, told)
-        RunningApplication running = RunningApplication.find(project, windows)
-        if (running.state == RunningApplication.State.RUNNING) {
-            err("An application that run-app started is running for this project already: process ${running.pid}${running.port > 0 ? ', for port ' + running.port : ''}. " +
-                    'Run stop-app first. Nothing was started')
-            return 1
-        }
-        if (running.state == RunningApplication.State.REFUSED || running.state == RunningApplication.State.UNCONFIRMED) {
-            err("The application was not started, because it could not be recorded for stop-app: ${GradleRunner.line(running.reason)}" +
-                    (running.state == RunningApplication.State.UNCONFIRMED ? ". End that process yourself if it is the application, and delete ${RunDirectory.LOCATION}/${RunningApplication.RECORD}" : ''))
-            return 1
-        }
         Path directory
         try {
             directory = RunDirectory.of(project)
@@ -344,32 +333,60 @@ class RunAppCommand extends GradleEnvironmentCommand implements OptionRelation.D
             err("The application was not started, because it could not be recorded for stop-app: ${GradleRunner.line(e.getMessage())}")
             return 1
         }
-        Configured configured = configured(project, told)
-        int answersOn = configured.port
-        if (detached && (configured.portUnknown != null || configured.addressUnknown != null)) {
-            err(undetermined(configured))
+        // Held from before the record is looked for until this run's own is written: another run-app of the
+        // project, which would find no record either until then, starts nothing meanwhile
+        RunningApplication.Starting starting
+        try {
+            starting = RunningApplication.starting(directory)
+        } catch (IOException e) {
+            err("The application was not started, because it could not be recorded for stop-app: ${GradleRunner.line(e.getMessage())}")
             return 1
         }
-        if (https) {
-            if (answersOn == 0 && configured.portUnknown == null) {
-                answersOn = DEFAULT_HTTPS_PORT
-                arguments.add("-D${PORT_PROPERTY}=${DEFAULT_HTTPS_PORT}".toString())
-            }
-            arguments.addAll(certificateArguments(project, told))
+        if (starting == null) {
+            err('Another run-app is starting an application for this project. Nothing was started')
+            return 1
         }
-        if (answersOn == 0 && configured.portUnknown == null) {
-            answersOn = DEFAULT_PORT
-        }
-        if (showStacktrace()) {
-            arguments.add('--stacktrace')
-            arguments.add('-Dgrails.full.stacktrace=true')
-        }
-        arguments.addAll(passedOn)
         try {
-            return detached ? startAndReturn(project, windows, directory, arguments, answersOn, configured.address) :
-                    stayWith(project, windows, directory, arguments, answersOn, configured.address)
-        } catch (GradleRunner.RefusedArgumentException e) {
-            throw new CommandLine.ParameterException(spec.commandLine(), e.getMessage())
+            RunningApplication running = RunningApplication.find(project, windows)
+            if (running.state == RunningApplication.State.RUNNING) {
+                err("An application that run-app started is running for this project already: process ${running.pid}${running.port > 0 ? ', for port ' + running.port : ''}. " +
+                        'Run stop-app first. Nothing was started')
+                return 1
+            }
+            if (running.state == RunningApplication.State.REFUSED || running.state == RunningApplication.State.UNCONFIRMED) {
+                err("The application was not started, because it could not be recorded for stop-app: ${GradleRunner.line(running.reason)}" +
+                        (running.state == RunningApplication.State.UNCONFIRMED ? ". End that process yourself if it is the application, and delete ${RunDirectory.LOCATION}/${RunningApplication.RECORD}" : ''))
+                return 1
+            }
+            Configured configured = configured(project, told)
+            int answersOn = configured.port
+            if (detached && (configured.portUnknown != null || configured.addressUnknown != null)) {
+                err(undetermined(configured))
+                return 1
+            }
+            if (https) {
+                if (answersOn == 0 && configured.portUnknown == null) {
+                    answersOn = DEFAULT_HTTPS_PORT
+                    arguments.add("-D${PORT_PROPERTY}=${DEFAULT_HTTPS_PORT}".toString())
+                }
+                arguments.addAll(certificateArguments(project, told))
+            }
+            if (answersOn == 0 && configured.portUnknown == null) {
+                answersOn = DEFAULT_PORT
+            }
+            if (showStacktrace()) {
+                arguments.add('--stacktrace')
+                arguments.add('-Dgrails.full.stacktrace=true')
+            }
+            arguments.addAll(passedOn)
+            try {
+                return detached ? startAndReturn(project, windows, directory, arguments, answersOn, configured.address, starting) :
+                        stayWith(project, windows, directory, arguments, answersOn, configured.address, starting)
+            } catch (GradleRunner.RefusedArgumentException e) {
+                throw new CommandLine.ParameterException(spec.commandLine(), e.getMessage())
+            }
+        } finally {
+            starting.close()
         }
     }
 
@@ -489,7 +506,8 @@ class RunAppCommand extends GradleEnvironmentCommand implements OptionRelation.D
     // time Gradle has ended, another run-app can have started and recorded another one. Where the build
     // is run from this JVM there is no process for stop-app to end: the record names this command, which
     // looks for what stop-app says while the build runs, and cancels the build itself.
-    private int stayWith(ConsoleProject project, boolean windows, Path directory, List<String> arguments, int answersOn, String address) throws GradleRunner.RefusedArgumentException {
+    private int stayWith(ConsoleProject project, boolean windows, Path directory, List<String> arguments, int answersOn, String address,
+                         RunningApplication.Starting starting) throws GradleRunner.RefusedArgumentException {
         List<String> failures = []
         // set where the build is told to have started, which can be a thread of the runner, and read here after it
         AtomicReference<long[]> recorded = new AtomicReference<long[]>([0L, 0L] as long[])
@@ -511,6 +529,8 @@ class RunAppCommand extends GradleEnvironmentCommand implements OptionRelation.D
                 if (started.process.isAlive()) {
                     warning("${GradleRunner.line(e.getMessage())}. The application runs, and stop-app will not find it: end this command to stop it")
                 }
+            } finally {
+                starting.close()
             }
         } as Consumer<GradleBuild.Running>)
         looking.get()?.interrupt()
@@ -547,7 +567,8 @@ class RunAppCommand extends GradleEnvironmentCommand implements OptionRelation.D
         return thread
     }
 
-    private int startAndReturn(ConsoleProject project, boolean windows, Path directory, List<String> arguments, int answersOn, String address) throws GradleRunner.RefusedArgumentException {
+    private int startAndReturn(ConsoleProject project, boolean windows, Path directory, List<String> arguments, int answersOn, String address,
+                               RunningApplication.Starting starting) throws GradleRunner.RefusedArgumentException {
         if (!ApplicationPort.isReachedOnLoopback(address)) {
             err("The application is bound to ${FeatureSelectionException.shown(address)} by its configuration, a system property or the environment, and the command waits for it " +
                     'on the loopback address of this computer, where it would not answer. Nothing was started; give --foreground to stay with the application instead')
@@ -606,6 +627,8 @@ class RunAppCommand extends GradleEnvironmentCommand implements OptionRelation.D
                 // the pid and the instant are set together: the hook never sees the one without the other
                 long instant = RunningApplication.record(directory, started, answersOn, true, false, ApplicationPort.boundLoopback(address))
                 recorded.set([started.pid(), instant] as long[])
+                // another run-app finds the record from here on
+                starting.close()
             } catch (IOException e) {
                 if (!started.isAlive()) {
                     // nothing is there to record: the build has ended already, which is what there is to say

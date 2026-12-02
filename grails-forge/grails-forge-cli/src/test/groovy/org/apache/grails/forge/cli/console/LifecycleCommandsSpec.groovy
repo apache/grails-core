@@ -22,8 +22,10 @@ import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.attribute.PosixFilePermissions
 import java.time.Duration
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
+import java.util.function.Function
 import java.util.function.Predicate
 import groovy.json.JsonOutput
 import groovy.json.JsonSlurper
@@ -577,6 +579,49 @@ class LifecycleCommandsSpec extends CommandSpec implements CommandFixture {
         errors() == ['| Error No application that run-app started is running for this project: there is no record of one, .grails/run/app.json. Nothing was stopped']
     }
 
+    void "of two run-app --detach of a project at the same moment, for two ports, one starts the application and the other starts nothing"() {
+        given: 'a wrapper that says each time it is run'
+        scriptedProject('serve')
+        File wrapper = new File(dir, 'gradlew')
+        wrapper.text = wrapper.text.replace('#!/bin/sh\n', '#!/bin/sh\necho started >> wrappers.txt\n')
+        int first = freePort()
+        int second = SpecWaits.value('a second free port') { -> int port = freePort(); port != first ? port : null }
+        Map<Integer, Integer> exits = new ConcurrentHashMap<Integer, Integer>()
+        List<Thread> commands = [first, second].collect { int port ->
+            new Thread({ exits.put(port, ForgeCli.execute(beanContext, 'run-app', '--detach', '--port', port as String)) } as Runnable)
+        }
+        Set<Thread> reached = ConcurrentHashMap.newKeySet()
+
+        and: 'a command that has looked for the record of an application, and asks for the port of the environment next, waits there until the other one has come there too or has ended'
+        RunAppCommand.setEnvironmentVariables({ String name ->
+            Thread current = Thread.currentThread()
+            if (current in commands) {
+                reached.add(current)
+                SpecWaits.until('the other run-app') { -> reached.size() == 2 || commands.any { Thread each -> each != current && !each.alive } }
+            }
+            return null
+        } as Function<String, String>)
+
+        when:
+        commands*.start()
+        commands.each { Thread command -> SpecWaits.join(command, 'the end of a run-app') }
+        int started = exits.find { Integer port, Integer exit -> exit == 0 }?.key ?: 0
+        int refused = started == first ? second : first
+
+        then: 'one of them started the application, and the other did not run the wrapper'
+        exits.values().sort() == [0, 1]
+        new File(dir, 'wrappers.txt').readLines() == ['started']
+        errors() == ['| Error Another run-app is starting an application for this project. Nothing was started']
+        ApplicationPort.isOpen(started)
+        !ApplicationPort.isOpen(refused)
+
+        and: 'the record is of the application that was started, which stop-app finds'
+        record().port == started
+        ForgeCli.execute(beanContext, 'stop-app') == 0
+        !ApplicationPort.isOpen(started)
+        !new File(dir, '.grails/run/app.json').exists()
+    }
+
     @Unroll
     void "#asked run-app #how is told through the environment that nothing may wait for what a user types #told"() {
         given:
@@ -639,7 +684,7 @@ class LifecycleCommandsSpec extends CommandSpec implements CommandFixture {
         errors() == []
         out.toString().contains('| Application stopped')
         !alive(server)
-        new File(dir, '.grails/run').list().toList() == ['.gitignore']
+        new File(dir, '.grails/run').list().toList().sort() == ['.gitignore', 'app.starting']
     }
 
     void "when run-app is cancelled the application is ended, and the record is gone"() {
@@ -1198,7 +1243,7 @@ class LifecycleCommandsSpec extends CommandSpec implements CommandFixture {
 
         and: 'what was in the way is as it was, and nothing was left beside it'
         new File(dir, '.grails/run/app.json/kept').isDirectory()
-        new File(dir, '.grails/run').list().toList().sort() == ['.gitignore', 'app.json', 'app.log']
+        new File(dir, '.grails/run').list().toList().sort() == ['.gitignore', 'app.json', 'app.log', 'app.starting']
     }
 
     void "a run-app that stays with the application says so when it cannot record it, and ending the command ends the application all the same"() {
@@ -1265,7 +1310,7 @@ class LifecycleCommandsSpec extends CommandSpec implements CommandFixture {
         !out.toString().contains('stop-app will not find it')
 
         and: 'and nothing says that an application runs'
-        new File(dir, '.grails/run').list().toList() == ['.gitignore']
+        new File(dir, '.grails/run').list().toList().sort() == ['.gitignore', 'app.starting']
 
         when:
         out.reset()
@@ -1323,7 +1368,7 @@ class LifecycleCommandsSpec extends CommandSpec implements CommandFixture {
         and: 'what the wrapper wrote is shown, and there is no record of an application'
         wrote == null || out.toString().contains('The last lines of .grails/run/app.log:')
         wrote == null || out.toString().readLines().contains("  ${wrote}".toString())
-        new File(dir, '.grails/run').list().toList().sort() == ['.gitignore', 'app.log']
+        new File(dir, '.grails/run').list().toList().sort() == ['.gitignore', 'app.log', 'app.starting']
 
         when:
         out.reset()
