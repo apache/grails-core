@@ -40,7 +40,7 @@ import org.apache.grails.data.testing.tck.domains.UniqueNullRoute
 class UniqueConstraintNullGroupValueSpec extends GrailsDataTckSpec {
 
     void setupSpec() {
-        manager.registerDomainClasses(UniqueNullRoute, UniqueNullLanguage, UniqueNullFolder, UniqueNullMulti)
+        manager.domainClasses.addAll([UniqueNullRoute, UniqueNullLanguage, UniqueNullFolder, UniqueNullMulti])
     }
 
     void 'a null group value does not conflict with a row that has a group value'() {
