@@ -19,8 +19,8 @@ kind: feature
 templateApi: 1
 name: grails-spring-security-ui
 compatibility:
-  grails: '[9.0.0,10.0.0)'
-  forge: '[9.0.0,10.0.0)'
+  grails: '[10.0.0,11.0.0)'
+  forge: '[10.0.0,11.0.0)'
 title: Grails Spring Security UI Plugin
 description: "Supplements the Grails Spring Security Core plugin - added automatically when selected - with the Spring Security UI plugin's administration screens, rendered through the application's own layout: user and role CRUD, registration and forgot-password flows (sending mail requires SMTP configuration), all on the same classic User/Role/UserRole domain model."
 category: Spring Security

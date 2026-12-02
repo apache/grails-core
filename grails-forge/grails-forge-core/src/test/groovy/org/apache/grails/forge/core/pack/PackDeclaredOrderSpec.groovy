@@ -116,7 +116,7 @@ configuration:
     private Pack pack(String name, String more) {
         Path pack = Files.createDirectories(directory.resolve("packs/${name}"))
         Files.writeString(pack.resolve('feature.yml'), "format: 1\nkind: feature\ntemplateApi: 1\nname: ${name}\n" +
-                "compatibility:\n  grails: '[9.0.0,10.0.0)'\n  forge: '[9.0.0,10.0.0)'\n" + more.stripIndent())
+                "compatibility:\n  grails: '[10.0.0,11.0.0)'\n  forge: '[10.0.0,11.0.0)'\n" + more.stripIndent())
         return new PackLoader().fromDirectory(pack)
     }
 

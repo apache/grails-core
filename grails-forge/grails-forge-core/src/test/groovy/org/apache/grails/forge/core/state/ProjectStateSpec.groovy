@@ -1655,7 +1655,7 @@ class ProjectStateSpec extends ApplicationContextSpec {
     private Pack pack(String name, String to = 'grails-app/conf/audit.txt') {
         Path packDirectory = Files.createDirectories(directory.resolve('packs').resolve(name))
         Files.writeString(packDirectory.resolve('feature.yml'), 'format: 1\nkind: feature\ntemplateApi: 1\n' +
-                "compatibility:\n  grails: '[9.0.0,10.0.0)'\n  forge: '[9.0.0,10.0.0)'\n" +
+                "compatibility:\n  grails: '[10.0.0,11.0.0)'\n  forge: '[10.0.0,11.0.0)'\n" +
                 "name: ${name}\nfiles:\n  - from: audit.txt\n    to: ${to}\n")
         Files.createDirectories(packDirectory.resolve('templates'))
         Files.writeString(packDirectory.resolve('templates/audit.txt'), 'kept as it is\n')

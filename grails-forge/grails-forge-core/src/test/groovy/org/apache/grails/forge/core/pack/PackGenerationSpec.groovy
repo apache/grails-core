@@ -37,7 +37,7 @@ import spock.lang.Unroll
 class PackGenerationSpec extends ApplicationContextSpec {
 
     static final String HEADER = 'format: 1\nkind: feature\ntemplateApi: 1\n' +
-            "compatibility:\n  grails: '[9.0.0,10.0.0)'\n  forge: '[9.0.0,10.0.0)'\n"
+            "compatibility:\n  grails: '[10.0.0,11.0.0)'\n  forge: '[10.0.0,11.0.0)'\n"
 
     @TempDir
     Path directory
@@ -590,9 +590,9 @@ class PackGenerationSpec extends ApplicationContextSpec {
 
         where:
         what                | grails            | forge             || of       | range
-        'another Grails'    | '[10.0.0,11.0.0)' | '[9.0.0,10.0.0)'  || 'Grails' | '[10.0.0,11.0.0)'
-        'an earlier Grails' | '[7.0.0,9.0.0)'   | '[9.0.0,10.0.0)'  || 'Grails' | '[7.0.0,9.0.0)'
-        'another Forge'     | '[9.0.0,10.0.0)'  | '(,9.0.0)'        || 'Forge'  | '(,9.0.0)'
+        'another Grails'    | '[11.0.0,12.0.0)' | '[10.0.0,11.0.0)' || 'Grails' | '[11.0.0,12.0.0)'
+        'an earlier Grails' | '[7.0.0,10.0.0)'  | '[10.0.0,11.0.0)' || 'Grails' | '[7.0.0,10.0.0)'
+        'another Forge'     | '[10.0.0,11.0.0)' | '(,10.0.0)'       || 'Forge'  | '(,10.0.0)'
     }
 
     void "the lock of a project says which artifact a pack was taken from, and nothing of a directory"() {

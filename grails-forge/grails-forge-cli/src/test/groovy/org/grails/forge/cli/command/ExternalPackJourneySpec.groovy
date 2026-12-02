@@ -54,7 +54,7 @@ class ExternalPackJourneySpec extends CommandSpec implements CommandFixture {
     static final String BASE_PLUGIN = 'com.acme:acme-base-grails'
     static final String BASE = BASE_PLUGIN + ':1.4.0'
     static final String BASE_DESCRIPTOR = 'format: 1\nkind: feature\ntemplateApi: 1\nname: acme-base\n' +
-            "compatibility:\n  grails: '[9.0.0,10.0.0)'\n  forge: '[9.0.0,10.0.0)'\n" +
+            "compatibility:\n  grails: '[10.0.0,11.0.0)'\n  forge: '[10.0.0,11.0.0)'\n" +
             'description: The base of the Acme plugins\n' +
             'dependencies:\n  - scope: implementation\n    coordinates: com.acme:acme-base-grails\n    version: 1.4.0\n' +
             'files:\n  - from: audit.txt\n    to: grails-app/conf/base.txt\n'

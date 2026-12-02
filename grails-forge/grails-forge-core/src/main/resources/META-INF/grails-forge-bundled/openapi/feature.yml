@@ -19,8 +19,8 @@ kind: feature
 templateApi: 1
 name: openapi
 compatibility:
-  grails: '[9.0.0,10.0.0)'
-  forge: '[9.0.0,10.0.0)'
+  grails: '[10.0.0,11.0.0)'
+  forge: '[10.0.0,11.0.0)'
 title: OpenAPI / Swagger UI
 description: "Describes the application's URL mappings and domain classes as an OpenAPI document, served at /v3/api-docs and browsable at /swagger-ui/index.html outside production."
 category: API

@@ -19,8 +19,8 @@ kind: feature
 templateApi: 1
 name: gorm-hibernate5
 compatibility:
-  grails: '[9.0.0,10.0.0)'
-  forge: '[9.0.0,10.0.0)'
+  grails: '[10.0.0,11.0.0)'
+  forge: '[10.0.0,11.0.0)'
 title: Grails Data for Hibernate 5
 description: Configure Grails Data for using Hibernate 5.
 category: Database

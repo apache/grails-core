@@ -47,7 +47,7 @@ class FeatureShowPackSpec extends CommandSpec {
 
     static final String PLUGIN = 'com.acme:acme-audit-grails'
     static final String COORDINATES = PLUGIN + ':2.3.0'
-    static final String RANGE = '[9.0.0,10.0.0)'
+    static final String RANGE = '[10.0.0,11.0.0)'
     static final String REMOTE = 'https://repository.invalid/maven/'
     static final String JAR = REMOTE + 'com/acme/acme-audit-grails/2.3.0/acme-audit-grails-2.3.0.jar'
     static final String DESCRIPTOR = FeatureOptionSpec.DESCRIPTOR + PackInstructionsSpec.INSTRUCTIONS + '''\

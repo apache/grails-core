@@ -19,8 +19,8 @@ kind: feature
 templateApi: 1
 name: gsp
 compatibility:
-  grails: '[9.0.0,10.0.0)'
-  forge: '[9.0.0,10.0.0)'
+  grails: '[10.0.0,11.0.0)'
+  forge: '[10.0.0,11.0.0)'
 title: GSP
 description: GSP (Groovy Server Pages) is the server-side view technology used in Grails. It is designed to be familiar to developers with experience in ASP or JSP, while providing a more flexible, expressive, and intuitive way to build web pages.
 category: View Rendering

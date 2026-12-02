@@ -19,8 +19,8 @@ kind: feature
 templateApi: 1
 name: h2
 compatibility:
-  grails: '[9.0.0,10.0.0)'
-  forge: '[9.0.0,10.0.0)'
+  grails: '[10.0.0,11.0.0)'
+  forge: '[10.0.0,11.0.0)'
 title: H2 Database
 description: Add the H2 database with default configuration. H2 is a lightweight in-memory database, perfect for development and testing.
 category: Database

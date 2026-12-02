@@ -47,7 +47,7 @@ class FeatureAddPackSpec extends CommandSpec implements CommandFixture {
 
     static final String PLUGIN = 'com.acme:acme-audit-grails'
     static final String COORDINATES = PLUGIN + ':2.3.0'
-    static final String RANGE = '[9.0.0,10.0.0)'
+    static final String RANGE = '[10.0.0,11.0.0)'
 
     PrintStream originalOut
     PrintStream originalErr

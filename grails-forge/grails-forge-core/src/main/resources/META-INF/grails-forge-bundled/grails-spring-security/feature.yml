@@ -19,8 +19,8 @@ kind: feature
 templateApi: 1
 name: grails-spring-security
 compatibility:
-  grails: '[9.0.0,10.0.0)'
-  forge: '[9.0.0,10.0.0)'
+  grails: '[10.0.0,11.0.0)'
+  forge: '[10.0.0,11.0.0)'
 title: Grails Spring Security Plugin
 description: "Secures the application with the Grails Spring Security Core plugin: @Secured annotations, the sec taglib, the plugin's login pages backed by the classic GORM User/Role/UserRole model, static URL rules that lock the application down (the scaffolded user admin requires ROLE_ADMIN), and a bootstrapped admin account with a generated password."
 category: Spring Security

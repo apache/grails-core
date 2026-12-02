@@ -19,8 +19,8 @@ kind: feature
 templateApi: 1
 name: mongodb-testing-support
 compatibility:
-  grails: '[9.0.0,10.0.0)'
-  forge: '[9.0.0,10.0.0)'
+  grails: '[10.0.0,11.0.0)'
+  forge: '[10.0.0,11.0.0)'
 title: MongoDB Testing Support
 description: Adds Grails MongoDB testing support with Testcontainers for unit and integration tests.
 category: Testing

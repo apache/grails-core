@@ -85,11 +85,11 @@ class PackVersionRangeSpec extends Specification {
 
         where:
         range                    || problem
-        '9.0.0-SNAPSHOT'         || 'is not one release, such as 9.0.0, or intervals of releases, such as [9.0.0,10.0.0)'
-        '[9.0.0-RC1,10.0.0)'     || 'is not one release, such as 9.0.0, or intervals of releases, such as [9.0.0,10.0.0)'
-        '9.+'                    || 'is not one release, such as 9.0.0, or intervals of releases, such as [9.0.0,10.0.0)'
-        '[9.0.0,10.0.0'          || 'is not one release, such as 9.0.0, or intervals of releases, such as [9.0.0,10.0.0)'
-        '1.2.3.4.5'              || 'is not one release, such as 9.0.0, or intervals of releases, such as [9.0.0,10.0.0)'
+        '9.0.0-SNAPSHOT'         || 'is not one release, such as 10.0.0, or intervals of releases, such as [10.0.0,11.0.0)'
+        '[9.0.0-RC1,10.0.0)'     || 'is not one release, such as 10.0.0, or intervals of releases, such as [10.0.0,11.0.0)'
+        '9.+'                    || 'is not one release, such as 10.0.0, or intervals of releases, such as [10.0.0,11.0.0)'
+        '[9.0.0,10.0.0'          || 'is not one release, such as 10.0.0, or intervals of releases, such as [10.0.0,11.0.0)'
+        '1.2.3.4.5'              || 'is not one release, such as 10.0.0, or intervals of releases, such as [10.0.0,11.0.0)'
         '[10.0.0,9.0.0)'         || 'has the interval [10.0.0,9.0.0), which no version is in'
         '[9.0.0,9.0.0)'          || 'has the interval [9.0.0,9.0.0), which no version is in'
         '(,)'                    || 'has an interval with no version at either end'

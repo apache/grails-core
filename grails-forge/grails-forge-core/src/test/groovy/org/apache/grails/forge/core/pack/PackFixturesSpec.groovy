@@ -34,7 +34,7 @@ import spock.lang.Unroll
 class PackFixturesSpec extends Specification {
 
     static final String HEADER = 'format: 1\nkind: feature\ntemplateApi: 1\nname: acme-audit\n' +
-            "compatibility:\n  grails: '[9.0.0,10.0.0)'\n  forge: '[9.0.0,10.0.0)'\n"
+            "compatibility:\n  grails: '[10.0.0,11.0.0)'\n  forge: '[10.0.0,11.0.0)'\n"
     static final String FILES = 'files:\n  - from: Audit.groovy.gsp\n    to: src/main/groovy/{packagePath}/Audit.groovy\n'
     static final Map<String, String> TEMPLATES = ['Audit.groovy.gsp': 'package ${project.packageName}\n\n// ${applicationType} ${options.data}\nclass Audit {\n}\n']
 
@@ -212,7 +212,7 @@ class PackFixturesSpec extends Specification {
     void "a pack that is not for the Grails that generates is refused for every fixture"() {
         given:
         Path pack = pack(FILES, TEMPLATES)
-        Files.writeString(pack.resolve('feature.yml'), HEADER.replace("grails: '[9.0.0,10.0.0)'", "grails: '[1.0.0,2.0.0)'") + 'applicationTypes: [web]\n' + FILES)
+        Files.writeString(pack.resolve('feature.yml'), HEADER.replace("grails: '[10.0.0,11.0.0)'", "grails: '[1.0.0,2.0.0)'") + 'applicationTypes: [web]\n' + FILES)
 
         when:
         Map<String, Object> result = run(pack.toString(), directory.resolve('fixtures').toString())

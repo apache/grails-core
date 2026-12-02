@@ -365,7 +365,7 @@ class ProjectCommandsSpec extends CommandSpec {
         File preset = new File(other, 'acme-service')
         new File(preset, 'templates').mkdirs()
         new File(preset, 'feature.yml').setText('format: 1\nkind: preset\nname: acme-service\ntemplateApi: 1\ntitle: Acme Service\ndescription: How Acme makes a service\n' +
-                "compatibility:\n  grails: '[9.0.0,10.0.0)'\n  forge: '[9.0.0,10.0.0)'\napplicationType: rest-api\noptions: { data: mongodb, jdk: 25 }\n", 'UTF-8')
+                "compatibility:\n  grails: '[10.0.0,11.0.0)'\n  forge: '[10.0.0,11.0.0)'\napplicationType: rest-api\noptions: { data: mongodb, jdk: 25 }\n", 'UTF-8')
         create(dir, ['create-restapi', 'com.example.shop', '--preset', preset.absolutePath, '--data', 'hibernate5'])
 
         when:
@@ -1122,7 +1122,7 @@ class ProjectCommandsSpec extends CommandSpec {
     }
 
     private static final String DESCRIPTOR = 'format: 1\nkind: feature\ntemplateApi: 1\nname: acme-audit\n' +
-            "compatibility:\n  grails: '[9.0.0,10.0.0)'\n  forge: '[9.0.0,10.0.0)'\n" +
+            "compatibility:\n  grails: '[10.0.0,11.0.0)'\n  forge: '[10.0.0,11.0.0)'\n" +
             "files:\n  - from: audit.txt\n    to: 'grails-app/conf/audit.txt'\n"
 
     // a create command, in a directory of its own

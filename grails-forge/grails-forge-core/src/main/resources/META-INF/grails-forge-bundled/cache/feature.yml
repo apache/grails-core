@@ -19,8 +19,8 @@ kind: feature
 templateApi: 1
 name: cache
 compatibility:
-  grails: '[9.0.0,10.0.0)'
-  forge: '[9.0.0,10.0.0)'
+  grails: '[10.0.0,11.0.0)'
+  forge: '[10.0.0,11.0.0)'
 title: Cache
 description: The Cache Plugin provides powerful and easy-to-use caching functionality for Grails applications and plugins.
 category: Cache

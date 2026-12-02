@@ -19,8 +19,8 @@ kind: feature
 templateApi: 1
 name: spring-ai-anthropic
 compatibility:
-  grails: '[9.0.0,10.0.0)'
-  forge: '[9.0.0,10.0.0)'
+  grails: '[10.0.0,11.0.0)'
+  forge: '[10.0.0,11.0.0)'
 title: Spring AI Anthropic
 description: 'Uses Anthropic Claude models through Spring AI, which reads the API key from the ANTHROPIC_API_KEY environment variable.'
 category: AI

@@ -39,7 +39,7 @@ import spock.lang.Unroll
  */
 class CreatePresetSpec extends CommandSpec {
 
-    static final String RANGE = '[9.0.0,10.0.0)'
+    static final String RANGE = '[10.0.0,11.0.0)'
 
     static final String COORDINATES = 'com.acme:acme-preset:1.0.0'
 

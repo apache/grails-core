@@ -40,7 +40,7 @@ class FeatureDiffPackSpec extends CommandSpec {
 
     static final String PLUGIN = 'com.acme:acme-audit-grails'
     static final String COORDINATES = PLUGIN + ':2.3.0'
-    static final String RANGE = '[9.0.0,10.0.0)'
+    static final String RANGE = '[10.0.0,11.0.0)'
     // what feature add takes that is of what it does with the plan, and not of what is added
     static final List<String> OF_ADDING = ['--dry-run', '--diff', '--json']
 

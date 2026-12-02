@@ -26,7 +26,7 @@ import org.grails.forge.cli.CommandSpec
 class CreateAppFeaturePackSpec extends CommandSpec implements CommandFixture {
 
     static final String DESCRIPTOR = 'format: 1\nkind: feature\ntemplateApi: 1\nname: acme-audit\n' +
-            "compatibility:\n  grails: '[9.0.0,10.0.0)'\n  forge: '[9.0.0,10.0.0)'\n" +
+            "compatibility:\n  grails: '[10.0.0,11.0.0)'\n  forge: '[10.0.0,11.0.0)'\n" +
             'title: Acme Audit Trail\ndescription: Adds the Acme audit plugin\n' +
             'dependencies:\n  - scope: implementation\n    coordinates: com.acme:acme-audit-grails\n    version: 2.3.0\n' +
             "files:\n  - from: audit.txt\n    to: 'grails-app/conf/{packagePath}/audit.txt'\n"
@@ -255,7 +255,7 @@ class CreateAppFeaturePackSpec extends CommandSpec implements CommandFixture {
     void "the build of an application made with a pack is one Gradle can run"() {
         given:
         File pack = pack('acme', 'format: 1\nkind: feature\ntemplateApi: 1\nname: acme-text\n' +
-                "compatibility:\n  grails: '[9.0.0,10.0.0)'\n  forge: '[9.0.0,10.0.0)'\n" +
+                "compatibility:\n  grails: '[10.0.0,11.0.0)'\n  forge: '[10.0.0,11.0.0)'\n" +
                 'dependencies:\n' +
                 '  - scope: implementation\n    coordinates: org.apache.commons:commons-lang3\n' +
                 "    excludes: ['org.slf4j:slf4j-simple', commons-logging]\n" +

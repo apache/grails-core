@@ -52,7 +52,7 @@ class PluginSuggestionsSpec extends CommandSpec implements CommandFixture {
 
     static final String PLUGIN = 'com.acme:acme-audit-grails'
     static final String OTHER = 'com.other:other-audit-grails'
-    static final String RANGE = '[9.0.0,10.0.0)'
+    static final String RANGE = '[10.0.0,11.0.0)'
     static final String OF_THE_INDEX = 'https://repo.example.org/maven/'
     static final String OF_THE_VERSION = 'https://releases.example.org/grails/'
     static final String INDEX_SITE = 'https://plugins.example.org/'
@@ -402,7 +402,7 @@ class PluginSuggestionsSpec extends CommandSpec implements CommandFixture {
 
     private static Map<String, Object> plugin(String coordinates, Map<String, Map> packs) {
         return [coords  : coordinates, name: 'Acme Audit', desc: 'Audits everything', licenses: ['Apache-2.0'],
-                versions: packs.collect { String version, Map pack -> [version: version, grailsVersion: '9.0.0 > *', pack: pack] as Map<String, Object> }] as Map<String, Object>
+                versions: packs.collect { String version, Map pack -> [version: version, grailsVersion: '10.0.0 > *', pack: pack] as Map<String, Object> }] as Map<String, Object>
     }
 
     private static Map<String, Object> pack(File jar, Map overrides = [:]) {

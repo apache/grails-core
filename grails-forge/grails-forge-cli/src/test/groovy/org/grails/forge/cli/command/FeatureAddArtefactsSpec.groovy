@@ -133,7 +133,7 @@ class FeatureAddArtefactsSpec extends CommandSpec implements CommandFixture {
         File second = new File(work, 'other')
         new File(second, 'templates/artefacts').mkdirs()
         new File(second, 'feature.yml').setText('format: 1\nkind: feature\ntemplateApi: 1\nname: other-audit\n' +
-                "compatibility:\n  grails: '[9.0.0,10.0.0)'\n  forge: '[9.0.0,10.0.0)'\n" +
+                "compatibility:\n  grails: '[10.0.0,11.0.0)'\n  forge: '[10.0.0,11.0.0)'\n" +
                 'artefacts:\n  - name: audit-report\n    description: Another report\n    template: artefacts/Other.groovy\n' +
                 "    to: 'src/main/groovy/{packagePath}/{className}Other.groovy'\n", 'UTF-8')
         new File(second, 'templates/artefacts/Other.groovy').setText(PackArtefactCommandsSpec.REPORT, 'UTF-8')

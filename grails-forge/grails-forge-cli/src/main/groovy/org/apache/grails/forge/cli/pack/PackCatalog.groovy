@@ -45,7 +45,7 @@ import org.grails.forge.feature.FeatureSelectionException
  *       { "version": "5.0.3", "grailsVersion": "7.0.0 > *",
  *         "pack": { "format": 1, "kind": "feature", "name": "mail", "templateApi": 1,
  *                   "applicationTypes": ["web"],
- *                   "compatibility": { "grails": "[9.0.0,10.0.0)", "forge": "[9.0.0,10.0.0)" },
+ *                   "compatibility": { "grails": "[10.0.0,11.0.0)", "forge": "[10.0.0,11.0.0)" },
  *                   "sha256": "..." } },
  *       { "version": "4.0.2", "grailsVersion": "6.0.0 > *", "coords": "org.grails.plugins:mail",
  *         "maven-repo": "https://repo.grails.org/plugins", "artifactAvailable": false } ] } ]

@@ -709,7 +709,7 @@ class CreateAppPackCoordinatesSpec extends CommandSpec implements CommandFixture
 
         where:
         what                                       | descriptor                                                                              || message
-        'is for another Grails'                    | CreateAppFeaturePackSpec.DESCRIPTOR.replace("grails: '[9.0.0,10.0.0)'", "grails: '[1.0.0,2.0.0)'") || 'The feature pack acme-audit from ORIGIN is for Grails'
+        'is for another Grails'                    | CreateAppFeaturePackSpec.DESCRIPTOR.replace("grails: '[10.0.0,11.0.0)'", "grails: '[1.0.0,2.0.0)'") || 'The feature pack acme-audit from ORIGIN is for Grails'
         'names an exclusive group of the framework' | CreateAppFeaturePackSpec.DESCRIPTOR + 'oneOf: database-driver\n'                       || 'The feature pack ORIGIN names the exclusive group database-driver of the framework, which a pack cannot join yet'
     }
 
