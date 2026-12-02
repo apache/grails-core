@@ -18,6 +18,8 @@
  */
 package org.grails.plugins.web.async
 
+import java.lang.ref.WeakReference
+
 import groovy.transform.CompileStatic
 
 import jakarta.servlet.http.HttpServletRequest
@@ -47,6 +49,17 @@ import org.grails.web.util.GrailsApplicationAttributes
  */
 @CompileStatic
 class GrailsWebRequestTaskDecorator implements TaskDecorator {
+
+    // Run inline, on the thread rendering the request, as a caller-runs executor does, a task is part of rendering
+    // the request, so it shares what the view keeps as it renders: the request thread's own web request is bound, or
+    // the web request of a task that itself runs that way, such as one this task was decorated within
+    private static boolean isRendering(RequestAttributes previous, GrailsWebRequest captured) {
+        if (previous instanceof TaskWebRequest) {
+            Object request = ((TaskWebRequest) previous).currentRequest
+            return request instanceof TaskRequest && ((TaskRequest) request).rendering
+        }
+        return previous != null && previous.is(captured)
+    }
 
     @Override
     Runnable decorate(Runnable task) {
@@ -82,8 +95,11 @@ class GrailsWebRequestTaskDecorator implements TaskDecorator {
         TaskRequest request = new TaskRequest(current, lifecycle)
         HttpServletResponse response = currentResponse == null ? null : new TaskResponse(currentResponse, lifecycle)
         GrailsApplicationAttributes attributes = captured.attributes
+        // Held weakly, as the task must not keep the request once the container is done with it
+        WeakReference<GrailsWebRequest> bound = new WeakReference<>(captured)
         return () -> {
             RequestAttributes previous = RequestContextHolder.getRequestAttributes()
+            boolean rendering = isRendering(previous, bound.get())
             try {
                 // Nothing is bound while the task's web request is created, so whichever thread runs the task, it
                 // starts with an encoding state of its own, not the one of a web request bound to that thread
@@ -97,7 +113,12 @@ class GrailsWebRequestTaskDecorator implements TaskDecorator {
                 if (taskRequest != null) {
                     RequestContextHolder.setRequestAttributes(taskRequest)
                 }
-                task.run()
+                if (rendering) {
+                    request.runRendering(task)
+                }
+                else {
+                    task.run()
+                }
             }
             finally {
                 if (previous == null) {

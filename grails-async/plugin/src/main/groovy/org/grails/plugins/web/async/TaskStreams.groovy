@@ -97,12 +97,12 @@ final class TaskStreams {
     // unless a read listener was set through a task's stream. A nonblocking read asks whether more is ready, which
     // the container may answer on the connection's own lock, held by a thread completing the request while it waits
     // for the lifecycle's lock, so then it is checked before and after instead
-    private static <S, T> T readBody(TaskRequestLifecycle lifecycle, S live, Object reader, String what, BodyCall<S, T> call)
-            throws IOException {
-        if (!lifecycle.readingWithoutLock) {
+    private static <S, T> T readBody(TaskRequestLifecycle lifecycle, boolean withoutLock, S live, Object reader, String what,
+            BodyCall<S, T> call) throws IOException {
+        if (!withoutLock) {
             S body = lifecycle.enter(live, what)
             try {
-                return call.call(body)
+                return lifecycle.returned(what, call.call(body))
             }
             catch (IOException | RuntimeException failure) {
                 throw lifecycle.abandoned(what, failure)
@@ -135,6 +135,11 @@ final class TaskStreams {
             this.what = what
         }
 
+        // Whether a read may not block, once a read listener was set through a task's stream
+        private boolean unlocked() {
+            return lifecycle.readingWithoutLock
+        }
+
         @Override
         void detach() {
             live = null
@@ -143,12 +148,12 @@ final class TaskStreams {
         // Written out, as the reads a task makes most
         @Override
         int read() throws IOException {
-            if (lifecycle.readingWithoutLock) {
-                return readBody(lifecycle, live, this, what, (ServletInputStream body) -> body.read())
+            if (unlocked()) {
+                return readBody(lifecycle, true, live, this, what, (ServletInputStream body) -> body.read())
             }
             ServletInputStream stream = lifecycle.enter(live, what)
             try {
-                return stream.read()
+                return lifecycle.returned(what, stream.read())
             }
             catch (IOException | RuntimeException failure) {
                 throw lifecycle.abandoned(what, failure)
@@ -160,12 +165,12 @@ final class TaskStreams {
 
         @Override
         int read(byte[] destination, int offset, int length) throws IOException {
-            if (lifecycle.readingWithoutLock) {
-                return readBody(lifecycle, live, this, what, (ServletInputStream body) -> body.read(destination, offset, length))
+            if (unlocked()) {
+                return readBody(lifecycle, true, live, this, what, (ServletInputStream body) -> body.read(destination, offset, length))
             }
             ServletInputStream stream = lifecycle.enter(live, what)
             try {
-                return stream.read(destination, offset, length)
+                return lifecycle.returned(what, stream.read(destination, offset, length))
             }
             catch (IOException | RuntimeException failure) {
                 throw lifecycle.abandoned(what, failure)
@@ -177,27 +182,27 @@ final class TaskStreams {
 
         @Override
         int readLine(byte[] destination, int offset, int length) throws IOException {
-            return readBody(lifecycle, live, this, what, (ServletInputStream body) -> body.readLine(destination, offset, length))
+            return readBody(lifecycle, unlocked(), live, this, what, (ServletInputStream body) -> body.readLine(destination, offset, length))
         }
 
         @Override
         long skip(long count) throws IOException {
-            return readBody(lifecycle, live, this, what, (ServletInputStream body) -> body.skip(count))
+            return readBody(lifecycle, unlocked(), live, this, what, (ServletInputStream body) -> body.skip(count))
         }
 
         @Override
         int available() throws IOException {
-            return readBody(lifecycle, live, this, what, (ServletInputStream body) -> body.available())
+            return readBody(lifecycle, unlocked(), live, this, what, (ServletInputStream body) -> body.available())
         }
 
         @Override
         boolean markSupported() {
-            return readBody(lifecycle, live, this, what, (ServletInputStream body) -> body.markSupported())
+            return readBody(lifecycle, unlocked(), live, this, what, (ServletInputStream body) -> body.markSupported())
         }
 
         @Override
         void mark(int readLimit) {
-            readBody(lifecycle, live, this, what, (ServletInputStream body) -> {
+            readBody(lifecycle, unlocked(), live, this, what, (ServletInputStream body) -> {
                 body.mark(readLimit)
                 return null
             })
@@ -205,7 +210,7 @@ final class TaskStreams {
 
         @Override
         void reset() throws IOException {
-            readBody(lifecycle, live, this, what, (ServletInputStream body) -> {
+            readBody(lifecycle, unlocked(), live, this, what, (ServletInputStream body) -> {
                 body.reset()
                 return null
             })
@@ -213,7 +218,7 @@ final class TaskStreams {
 
         @Override
         void close() throws IOException {
-            readBody(lifecycle, live, this, what, (ServletInputStream body) -> {
+            readBody(lifecycle, unlocked(), live, this, what, (ServletInputStream body) -> {
                 body.close()
                 return null
             })
@@ -221,7 +226,7 @@ final class TaskStreams {
 
         @Override
         boolean isFinished() {
-            return readBody(lifecycle, live, this, what, (ServletInputStream body) -> body.isFinished())
+            return readBody(lifecycle, unlocked(), live, this, what, (ServletInputStream body) -> body.isFinished())
         }
 
         // Without the lock: at the end of the body, off a thread of the container, the container answers it on the
@@ -276,6 +281,11 @@ final class TaskStreams {
             this.what = what
         }
 
+        // Whether a read may not block, once a read listener was set through a task's stream
+        private boolean unlocked() {
+            return lifecycle.readingWithoutLock
+        }
+
         @Override
         void detach() {
             live = null
@@ -284,12 +294,12 @@ final class TaskStreams {
         // Written out, as the reads a task makes most
         @Override
         int read() throws IOException {
-            if (lifecycle.readingWithoutLock) {
-                return readBody(lifecycle, live, this, what, (BufferedReader body) -> body.read())
+            if (unlocked()) {
+                return readBody(lifecycle, true, live, this, what, (BufferedReader body) -> body.read())
             }
             BufferedReader reader = lifecycle.enter(live, what)
             try {
-                return reader.read()
+                return lifecycle.returned(what, reader.read())
             }
             catch (IOException | RuntimeException failure) {
                 throw lifecycle.abandoned(what, failure)
@@ -301,12 +311,12 @@ final class TaskStreams {
 
         @Override
         int read(char[] destination, int offset, int length) throws IOException {
-            if (lifecycle.readingWithoutLock) {
-                return readBody(lifecycle, live, this, what, (BufferedReader body) -> body.read(destination, offset, length))
+            if (unlocked()) {
+                return readBody(lifecycle, true, live, this, what, (BufferedReader body) -> body.read(destination, offset, length))
             }
             BufferedReader reader = lifecycle.enter(live, what)
             try {
-                return reader.read(destination, offset, length)
+                return lifecycle.returned(what, reader.read(destination, offset, length))
             }
             catch (IOException | RuntimeException failure) {
                 throw lifecycle.abandoned(what, failure)
@@ -318,12 +328,12 @@ final class TaskStreams {
 
         @Override
         String readLine() throws IOException {
-            if (lifecycle.readingWithoutLock) {
-                return readBody(lifecycle, live, this, what, (BufferedReader body) -> body.readLine())
+            if (unlocked()) {
+                return readBody(lifecycle, true, live, this, what, (BufferedReader body) -> body.readLine())
             }
             BufferedReader reader = lifecycle.enter(live, what)
             try {
-                return reader.readLine()
+                return lifecycle.returned(what, reader.readLine())
             }
             catch (IOException | RuntimeException failure) {
                 throw lifecycle.abandoned(what, failure)
@@ -335,22 +345,22 @@ final class TaskStreams {
 
         @Override
         long skip(long count) throws IOException {
-            return readBody(lifecycle, live, this, what, (BufferedReader body) -> body.skip(count))
+            return readBody(lifecycle, unlocked(), live, this, what, (BufferedReader body) -> body.skip(count))
         }
 
         @Override
         boolean ready() throws IOException {
-            return readBody(lifecycle, live, this, what, (BufferedReader body) -> body.ready())
+            return readBody(lifecycle, unlocked(), live, this, what, (BufferedReader body) -> body.ready())
         }
 
         @Override
         boolean markSupported() {
-            return readBody(lifecycle, live, this, what, (BufferedReader body) -> body.markSupported())
+            return readBody(lifecycle, unlocked(), live, this, what, (BufferedReader body) -> body.markSupported())
         }
 
         @Override
         void mark(int readAheadLimit) throws IOException {
-            readBody(lifecycle, live, this, what, (BufferedReader body) -> {
+            readBody(lifecycle, unlocked(), live, this, what, (BufferedReader body) -> {
                 body.mark(readAheadLimit)
                 return null
             })
@@ -358,7 +368,7 @@ final class TaskStreams {
 
         @Override
         void reset() throws IOException {
-            readBody(lifecycle, live, this, what, (BufferedReader body) -> {
+            readBody(lifecycle, unlocked(), live, this, what, (BufferedReader body) -> {
                 body.reset()
                 return null
             })
@@ -366,7 +376,7 @@ final class TaskStreams {
 
         @Override
         void close() throws IOException {
-            readBody(lifecycle, live, this, what, (BufferedReader body) -> {
+            readBody(lifecycle, unlocked(), live, this, what, (BufferedReader body) -> {
                 body.close()
                 return null
             })
@@ -403,6 +413,7 @@ final class TaskStreams {
             ServletOutputStream stream = lifecycle.enter(live, what)
             try {
                 stream.write(b)
+                lifecycle.returned(what, null)
             }
             catch (IOException | RuntimeException failure) {
                 throw lifecycle.abandoned(what, failure)
@@ -417,6 +428,7 @@ final class TaskStreams {
             ServletOutputStream stream = lifecycle.enter(live, what)
             try {
                 stream.write(source, offset, length)
+                lifecycle.returned(what, null)
             }
             catch (IOException | RuntimeException failure) {
                 throw lifecycle.abandoned(what, failure)
@@ -431,6 +443,7 @@ final class TaskStreams {
             ServletOutputStream stream = lifecycle.enter(live, what)
             try {
                 stream.flush()
+                lifecycle.returned(what, null)
             }
             catch (IOException | RuntimeException failure) {
                 throw lifecycle.abandoned(what, failure)
@@ -445,6 +458,7 @@ final class TaskStreams {
             ServletOutputStream stream = lifecycle.enter(live, what)
             try {
                 stream.close()
+                lifecycle.returned(what, null)
             }
             catch (IOException | RuntimeException failure) {
                 throw lifecycle.abandoned(what, failure)
@@ -458,7 +472,7 @@ final class TaskStreams {
         boolean isReady() {
             ServletOutputStream stream = lifecycle.enter(live, what)
             try {
-                return stream.isReady()
+                return lifecycle.returned(what, stream.isReady())
             }
             catch (IOException | RuntimeException failure) {
                 throw lifecycle.abandoned(what, failure)
@@ -506,6 +520,7 @@ final class TaskStreams {
             PrintWriter writer = lifecycle.enter(live, what)
             try {
                 writer.write(c)
+                lifecycle.returned(what, null)
             }
             catch (IOException | RuntimeException failure) {
                 throw lifecycle.abandoned(what, failure)
@@ -520,6 +535,7 @@ final class TaskStreams {
             PrintWriter writer = lifecycle.enter(live, what)
             try {
                 writer.write(source, offset, length)
+                lifecycle.returned(what, null)
             }
             catch (IOException | RuntimeException failure) {
                 throw lifecycle.abandoned(what, failure)
@@ -534,6 +550,7 @@ final class TaskStreams {
             PrintWriter writer = lifecycle.enter(live, what)
             try {
                 writer.write(source, offset, length)
+                lifecycle.returned(what, null)
             }
             catch (IOException | RuntimeException failure) {
                 throw lifecycle.abandoned(what, failure)
@@ -548,6 +565,7 @@ final class TaskStreams {
             PrintWriter writer = lifecycle.enter(live, what)
             try {
                 writer.flush()
+                lifecycle.returned(what, null)
             }
             catch (IOException | RuntimeException failure) {
                 throw lifecycle.abandoned(what, failure)
@@ -562,6 +580,7 @@ final class TaskStreams {
             PrintWriter writer = lifecycle.enter(live, what)
             try {
                 writer.close()
+                lifecycle.returned(what, null)
             }
             catch (IOException | RuntimeException failure) {
                 throw lifecycle.abandoned(what, failure)
@@ -578,6 +597,7 @@ final class TaskStreams {
             PrintWriter writer = lifecycle.enter(live, what)
             try {
                 print.accept(writer)
+                lifecycle.returned(what, null)
             }
             catch (RuntimeException failure) {
                 throw lifecycle.abandoned(what, failure)
@@ -591,7 +611,7 @@ final class TaskStreams {
         boolean liveError() {
             PrintWriter writer = lifecycle.enter(live, what)
             try {
-                return writer.checkError()
+                return lifecycle.returned(what, writer.checkError())
             }
             catch (IOException | RuntimeException failure) {
                 throw lifecycle.abandoned(what, failure)
@@ -618,11 +638,60 @@ final class TaskStreams {
             return super.checkError() || writer.liveError()
         }
 
-        // Ending a line and formatting are what a PrintWriter that flushes automatically flushes on, so the live
-        // one does them. Every println ends with this one
+        // Each println and format is one call on the live writer, under its own lock, so what the live writer does
+        // as it prints a line, such as flushing when it flushes automatically or its own println(String), stays as
+        // it is, and a line is not split from its end by a write through another task's writer
         @Override
         void println() {
             writer.printing { PrintWriter live -> live.println() }
+        }
+
+        @Override
+        void println(boolean value) {
+            writer.printing { PrintWriter live -> live.println(value) }
+        }
+
+        @Override
+        void println(char value) {
+            writer.printing { PrintWriter live -> live.println(value) }
+        }
+
+        @Override
+        void println(int value) {
+            writer.printing { PrintWriter live -> live.println(value) }
+        }
+
+        @Override
+        void println(long value) {
+            writer.printing { PrintWriter live -> live.println(value) }
+        }
+
+        @Override
+        void println(float value) {
+            writer.printing { PrintWriter live -> live.println(value) }
+        }
+
+        @Override
+        void println(double value) {
+            writer.printing { PrintWriter live -> live.println(value) }
+        }
+
+        @Override
+        void println(char[] value) {
+            writer.printing { PrintWriter live -> live.println(value) }
+        }
+
+        @Override
+        void println(String value) {
+            writer.printing { PrintWriter live -> live.println(value) }
+        }
+
+        // The value's text is taken before the lock, as PrintWriter takes it, so the request completing does not
+        // wait for an application's toString
+        @Override
+        void println(Object value) {
+            String text = String.valueOf(value)
+            writer.printing { PrintWriter live -> live.println(text) }
         }
 
         // printf formats through these

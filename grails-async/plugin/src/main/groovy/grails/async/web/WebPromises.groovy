@@ -77,12 +77,24 @@ class WebPromises {
 
         @Override
         <D> Closure<D> decorate(Closure<D> work) {
-            GrailsWebRequest captured = GrailsWebRequest.lookup()
+            // Decorated as the promise is created, so the task is tied to the request it was created during, not to
+            // whatever request the container has reused the request object for by the time the work runs
+            // Each call keeps its arguments and result on its own thread, as the decorated work runs on the caller's
+            ThreadLocal<Object[]> call = new ThreadLocal<>()
+            Runnable decorated = new GrailsWebRequestTaskDecorator().decorate(() -> {
+                Object[] current = call.get()
+                current[1] = invokeWork(work, (Object[]) current[0])
+            }, GrailsWebRequest.lookup())
             return { Object... args ->
-                Object[] result = new Object[1]
-                Runnable decorated = new GrailsWebRequestTaskDecorator().decorate(() -> { result[0] = invokeWork(work, args) }, captured)
-                decorated.run()
-                return (D) result[0]
+                Object[] current = [args, null] as Object[]
+                call.set(current)
+                try {
+                    decorated.run()
+                }
+                finally {
+                    call.remove()
+                }
+                return (D) current[1]
             }
         }
 

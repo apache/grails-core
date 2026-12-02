@@ -151,7 +151,7 @@ final class TaskGuard implements InvocationHandler, TaskRequestLifecycle.Detacha
         }
         Object target = lifecycle.enter(live, what)
         try {
-            return guard(method, method.invoke(target, args))
+            return guard(method, lifecycle.returned(what, method.invoke(target, args)))
         }
         catch (InvocationTargetException e) {
             // A call completing did not wait for reports that the request has completed

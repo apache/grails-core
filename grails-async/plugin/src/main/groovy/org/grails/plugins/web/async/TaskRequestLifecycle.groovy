@@ -443,7 +443,30 @@ final class TaskRequestLifecycle implements AsyncListener {
      * @return the failure to throw
      */
     Throwable abandoned(String what, Throwable failure) {
+        // Asking whether the request has completed detects one the container recycled after a dispatch ended without
+        // waiting for the call any longer
+        isCompleted()
         return abandoned ? completed(what, failure) : failure
+    }
+
+    /**
+     * What a call made under the lock returns: its value, unless completing did not wait for the call, which then
+     * kept running while the container recycled the request and may have read from, or written to, the request that
+     * followed.
+     *
+     * @param what what the object is, for the failure
+     * @param value what the call returned, or null for a call that returns nothing
+     * @return the value
+     * @throws IllegalStateException when completing did not wait for the call
+     */
+    def <T> T returned(String what, T value) {
+        // Asking whether the request has completed detects one the container recycled after a dispatch ended without
+        // waiting for the call any longer
+        isCompleted()
+        if (abandoned) {
+            throw completedFailure(what)
+        }
+        return value
     }
 
     private static Throwable completed(String what, Throwable failure) {

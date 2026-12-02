@@ -65,6 +65,10 @@ class TaskRequest extends HttpServletRequestWrapper {
     // The task's own values of those
     private final Map<String, Object> own = new ConcurrentHashMap<>()
 
+    // The thread running the task inline, on the thread rendering the request, such as under a caller-runs
+    // executor: there what the view keeps is the task's too
+    private volatile Thread renderingThread
+
     @PackageScope
     final TaskRequestLifecycle lifecycle
 
@@ -120,7 +124,7 @@ class TaskRequest extends HttpServletRequestWrapper {
         if (name == GrailsApplicationAttributes.WEB_REQUEST) {
             return null
         }
-        if (OWN.contains(name)) {
+        if (OWN.contains(name) && !rendering) {
             lifecycle.check(this, 'request')
             return own.get(name)
         }
@@ -131,8 +135,10 @@ class TaskRequest extends HttpServletRequestWrapper {
     Enumeration<String> getAttributeNames() {
         List<String> names = Collections.list(super.attributeNames)
         names.remove(GrailsApplicationAttributes.WEB_REQUEST)
-        names.removeAll(OWN)
-        names.addAll(own.keySet())
+        if (!rendering) {
+            names.removeAll(OWN)
+            names.addAll(own.keySet())
+        }
         return Collections.enumeration(names)
     }
 
@@ -145,7 +151,7 @@ class TaskRequest extends HttpServletRequestWrapper {
         if (name == GrailsApplicationAttributes.WEB_REQUEST) {
             return
         }
-        if (OWN.contains(name)) {
+        if (OWN.contains(name) && !rendering) {
             lifecycle.check(this, 'request')
             if (value == null) {
                 own.remove(name)
@@ -163,12 +169,37 @@ class TaskRequest extends HttpServletRequestWrapper {
         if (name == GrailsApplicationAttributes.WEB_REQUEST) {
             return
         }
-        if (OWN.contains(name)) {
+        if (OWN.contains(name) && !rendering) {
             lifecycle.check(this, 'request')
             own.remove(name)
             return
         }
         super.removeAttribute(name)
+    }
+
+    /**
+     * Runs the task inline, on the thread rendering the request, which shares what the view keeps as it renders.
+     *
+     * @param task the task
+     */
+    @PackageScope
+    void runRendering(Runnable task) {
+        Thread previous = renderingThread
+        renderingThread = Thread.currentThread()
+        try {
+            task.run()
+        }
+        finally {
+            renderingThread = previous
+        }
+    }
+
+    /**
+     * @return whether the task runs inline, on the thread rendering the request, right now
+     */
+    @PackageScope
+    boolean isRendering() {
+        return Thread.currentThread().is(renderingThread)
     }
 
     @Override

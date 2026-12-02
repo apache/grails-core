@@ -44,9 +44,11 @@ import org.springframework.web.context.request.RequestContextHolder
 import org.springframework.web.util.ContentCachingRequestWrapper
 
 import grails.async.web.AsyncController
+import grails.async.web.WebPromises
 import grails.util.GrailsWebMockUtil
 import grails.web.mime.MimeType
 import grails.web.mime.MimeTypeUtils
+import org.grails.async.factory.future.CachedThreadPoolPromiseFactory
 import org.grails.async.factory.future.CompletableFuturePromise
 import org.grails.plugins.web.async.mvc.AsyncActionResultTransformer
 import org.grails.web.mime.DefaultMimeTypeResolver
@@ -688,28 +690,31 @@ class GrailsWebRequestTaskDecoratorSpec extends Specification {
     }
 
     @Issue('https://github.com/apache/grails-core/issues/15851')
-    void 'completing the request gives up waiting, after the wait the listener was given, for a call that waits for what the completing thread holds'() {
+    void 'completing the request gives up waiting, after the wait the listener was given, for a call that waits for what the completing thread holds, and the value that call then reads never reaches the task'() {
         given:
         Object containerLock = new Object()
         MockServletContext servletContext = new MockServletContext()
         LockingRequest live = new LockingRequest(containerLock)
+        live.setAttribute('locked', 'this request')
         TaskRequestListener listener = new TaskRequestListener(Duration.ofMillis(500))
         listener.requestInitialized(new ServletRequestEvent(servletContext, live))
         GrailsWebMockUtil.bindMockWebRequest(servletContext, live, new MockHttpServletResponse())
         Map seen = [:]
         Runnable decorated = new GrailsWebRequestTaskDecorator().decorate {
             HttpServletRequest request = GrailsWebRequest.lookup().currentRequest
-            seen.during = request.getAttribute('locked')
+            seen.during = failureOf { seen.value = request.getAttribute('locked') }
             seen.after = failureOf { request.getAttribute('locked') }
         }
         RequestContextHolder.resetRequestAttributes()
 
-        when: 'the container completes the request holding a lock a call the task is making waits for'
+        when: 'the container completes the request holding a lock a call the task is making waits for, and then reuses the request object for the next request'
         Thread completing = Thread.start {
             synchronized (containerLock) {
                 live.held.countDown()
                 assert live.entered.await(10, TimeUnit.SECONDS)
                 listener.requestDestroyed(new ServletRequestEvent(servletContext, live))
+                live.clearAttributes()
+                live.setAttribute('locked', 'the next request')
             }
         }
         assert live.held.await(10, TimeUnit.SECONDS)
@@ -717,15 +722,17 @@ class GrailsWebRequestTaskDecoratorSpec extends Specification {
         completing.join(10000)
         task.join(10000)
 
-        then: 'completing went on after the wait, and then the call finished'
+        then: 'completing went on after the wait, and the call, which then read the next request, failed instead'
         !completing.alive
         !task.alive
-        seen.during == 'locked value'
+        live.read == 'the next request'
+        seen.during.message == "$COMPLETED request"
+        !seen.containsKey('value')
         seen.after.message == "$COMPLETED request"
     }
 
     @Issue('https://github.com/apache/grails-core/issues/15851')
-    void 'what #getter returns as the request completes without waiting for the call is detached, and the task does not keep the live one'() {
+    void 'what #getter returns as the request completes without waiting for the call never reaches the task, which does not keep the live one'() {
         given:
         MockServletContext servletContext = new MockServletContext()
         BlockingStreams blocking = new BlockingStreams()
@@ -737,8 +744,7 @@ class GrailsWebRequestTaskDecoratorSpec extends Specification {
         Runnable decorated = new GrailsWebRequestTaskDecorator().decorate {
             seen.request = GrailsWebRequest.lookup().currentRequest
             seen.response = GrailsWebRequest.lookup().currentResponse
-            seen.stream = seen[target]."$getter"()
-            seen.use = failureOf { use(seen.stream) }
+            seen.got = failureOf { seen.stream = seen[target]."$getter"() }
         }
         RequestContextHolder.resetRequestAttributes()
 
@@ -757,19 +763,20 @@ class GrailsWebRequestTaskDecoratorSpec extends Specification {
             Thread.sleep(20)
         }
 
-        then: 'the task cannot use what it got, and its request and response no longer hold the live one'
+        then: 'the call fails instead of giving the task what it returned, and its request and response do not keep it'
         !task.alive
         blocking.calls == 1
         seen.request != null && seen.response != null
-        seen.use.message == "$COMPLETED $failed"
+        seen.got.message == "$COMPLETED $target"
+        !seen.containsKey('stream')
         blocking.returned.get() == null
 
         where:
-        getter            | target     | failed            | use
-        'getInputStream'  | 'request'  | 'request body'    | { ServletInputStream stream -> stream.read() }
-        'getReader'       | 'request'  | 'request body'    | { BufferedReader reader -> reader.readLine() }
-        'getOutputStream' | 'response' | 'response output' | { ServletOutputStream stream -> stream.write(1) }
-        'getWriter'       | 'response' | 'response output' | { PrintWriter writer -> writer.print('late') }
+        getter            | target
+        'getInputStream'  | 'request'
+        'getReader'       | 'request'
+        'getOutputStream' | 'response'
+        'getWriter'       | 'response'
     }
 
     @Issue('https://github.com/apache/grails-core/issues/15851')
@@ -905,7 +912,50 @@ class GrailsWebRequestTaskDecoratorSpec extends Specification {
     }
 
     @Issue('https://github.com/apache/grails-core/issues/15851')
-    void 'unwrapping is the first thing a task does once the container recycled a request whose asynchronous processing completed before the dispatch ended, which #recycling'() {
+    void 'the work of a third-party promise factory that runs once the container reused the request object for the next request does not reach that request'() {
+        given: 'a request, with the listener the plugin registers'
+        MockServletContext servletContext = new MockServletContext()
+        MockHttpServletRequest live = new MockHttpServletRequest(servletContext)
+        TaskRequestListener listener = new TaskRequestListener()
+        listener.requestInitialized(new ServletRequestEvent(servletContext, live))
+        GrailsWebRequest original = GrailsWebMockUtil.bindMockWebRequest(servletContext, live, new MockHttpServletResponse())
+        CachedThreadPoolPromiseFactory factory = new CachedThreadPoolPromiseFactory()
+        WebPromises.promiseFactory = factory
+        Map seen = [:]
+
+        when: 'a promise is created, which decorates its work as the factory does, and its work is queued'
+        Closure<Object> queued = factory.applyDecorators({
+            GrailsWebRequest found = GrailsWebRequest.lookup()
+            seen.lookup = found
+            seen.owner = found?.currentRequest?.getAttribute('owner')
+            return 'ran'
+        }, null)
+
+        and: 'the request completes, and the container reuses the request object for the next request'
+        original.requestCompleted()
+        listener.requestDestroyed(new ServletRequestEvent(servletContext, live))
+        live.clearAttributes()
+        listener.requestInitialized(new ServletRequestEvent(servletContext, live))
+        GrailsWebMockUtil.bindMockWebRequest(servletContext, live, new MockHttpServletResponse())
+        live.setAttribute('owner', 'the next request')
+        RequestContextHolder.resetRequestAttributes()
+
+        and: 'only then the queued work runs'
+        Object result = queued.call()
+
+        then: 'it runs without a request, and never sees the next one'
+        result == 'ran'
+        seen.containsKey('lookup')
+        seen.lookup == null
+        seen.owner == null
+
+        cleanup:
+        WebPromises.promiseFactory = null
+        factory.close()
+    }
+
+    @Issue('https://github.com/apache/grails-core/issues/15851')
+    void 'unwrapping #first is the first thing a task does once the container recycled a request whose asynchronous processing completed before the dispatch ended, which #recycling'() {
         given:
         MockServletContext servletContext = new MockServletContext()
         RecyclableRequest live = new RecyclableRequest()
@@ -934,7 +984,10 @@ class GrailsWebRequestTaskDecoratorSpec extends Specification {
         listener.requestDestroyed(new ServletRequestEvent(servletContext, live))
         recycle.call(live)
 
-        then: 'unwrapping, before anything else asks, no longer gives the request or the response'
+        then: 'unwrapping it, before anything else asks, no longer gives what the container created'
+        !(first == 'the request' ? taskRequest.request.is(live) : taskResponse.response.is(liveResponse))
+
+        and: 'nor does anything after it'
         !taskRequest.request.is(live)
         !taskResponse.response.is(liveResponse)
         !taskRequest.isWrapperFor(live)
@@ -943,9 +996,11 @@ class GrailsWebRequestTaskDecoratorSpec extends Specification {
         failureOf { taskResponse.response.contentType }.message == "$COMPLETED response"
 
         where:
-        recycling                     | recycle
-        'clears its attributes'       | { RecyclableRequest request -> request.clearAttributes() }
-        'throws as its facade does'   | { RecyclableRequest request -> request.recycled = true }
+        first          | recycling                     | recycle
+        'the request'  | 'clears its attributes'       | { RecyclableRequest request -> request.clearAttributes() }
+        'the request'  | 'throws as its facade does'   | { RecyclableRequest request -> request.recycled = true }
+        'the response' | 'clears its attributes'       | { RecyclableRequest request -> request.clearAttributes() }
+        'the response' | 'throws as its facade does'   | { RecyclableRequest request -> request.recycled = true }
     }
 
     @Issue('https://github.com/apache/grails-core/issues/15851')
@@ -1040,7 +1095,7 @@ class GrailsWebRequestTaskDecoratorSpec extends Specification {
     }
 
     @Issue('https://github.com/apache/grails-core/issues/15851')
-    void 'the container is done with a request whose asynchronous processing was started through the servlet API once a call in progress finishes or the wait for it ends'() {
+    void 'the container is done with a request whose asynchronous processing was started through the servlet API once a call in progress finishes or the wait for it ends, and what that call then reads never reaches the task'() {
         given:
         MockServletContext servletContext = new MockServletContext()
         BlockingRequest live = new BlockingRequest()
@@ -1048,8 +1103,10 @@ class GrailsWebRequestTaskDecoratorSpec extends Specification {
         TaskRequestListener listener = new TaskRequestListener(Duration.ofMillis(500))
         listener.requestInitialized(new ServletRequestEvent(servletContext, live))
         GrailsWebMockUtil.bindMockWebRequest(servletContext, live, new MockHttpServletResponse())
+        Map seen = [:]
         Runnable decorated = new GrailsWebRequestTaskDecorator().decorate {
-            GrailsWebRequest.lookup().currentRequest.getAttribute('slow')
+            HttpServletRequest request = GrailsWebRequest.lookup().currentRequest
+            seen.failure = failureOf { seen.value = request.getAttribute('slow') }
         }
 
         when: 'a call the task is making does not finish'
@@ -1069,6 +1126,16 @@ class GrailsWebRequestTaskDecoratorSpec extends Specification {
         !completing.alive
         waited >= 400
         task.alive
+
+        when: 'the container recycles the request, and then the call returns'
+        live.clearAttributes()
+        live.release.countDown()
+        task.join(10000)
+
+        then: 'the call fails instead of giving the task what it read'
+        !task.alive
+        seen.failure.message == "$COMPLETED request"
+        !seen.containsKey('value')
 
         cleanup:
         live.release.countDown()
@@ -1784,6 +1851,129 @@ class GrailsWebRequestTaskDecoratorSpec extends Specification {
         0 * listener._
     }
 
+    @Issue('https://github.com/apache/grails-core/issues/15851')
+    void 'a task an executor runs inline, on the thread rendering the request, renders into the view as that thread does'() {
+        given: 'a view rendering into a buffer it set as the out, with GSP keeping its output stack'
+        String outputStack = 'org.grails.web.encoder.OUTPUT_ENCODING_STACK'
+        GrailsWebRequest original = GrailsWebMockUtil.bindMockWebRequest()
+        StringWriter rendered = new StringWriter()
+        Writer viewOut = new PrintWriter(rendered)
+        original.setOut(viewOut)
+        Object viewStack = new Object()
+        original.currentRequest.setAttribute(outputStack, viewStack)
+        Map seen = [:]
+        Runnable decorated = new GrailsWebRequestTaskDecorator().decorate {
+            GrailsWebRequest webRequest = GrailsWebRequest.lookup()
+            seen.webRequest = webRequest
+            seen.out = webRequest.out
+            seen.stack = webRequest.currentRequest.getAttribute(outputStack)
+            seen.names = Collections.list(webRequest.currentRequest.attributeNames)
+            ((Writer) seen.out).write('from the task')
+            ((Writer) seen.out).flush()
+        }
+
+        when: 'the executor runs it on the request thread, with the request still bound'
+        decorated.run()
+
+        then: 'the task rendered into the view, as the request thread renders, and not to the response'
+        !seen.webRequest.is(original)
+        seen.out.is(viewOut)
+        seen.stack.is(viewStack)
+        seen.names.contains(GrailsApplicationAttributes.OUT)
+        rendered.toString() == 'from the task'
+        ((MockHttpServletResponse) original.currentResponse).contentAsString == ''
+
+        and: 'the request thread has its own web request bound again, rendering as before'
+        GrailsWebRequest.lookup().is(original)
+        original.out.is(viewOut)
+    }
+
+    @Issue('https://github.com/apache/grails-core/issues/15851')
+    void 'println of a value through a task is one call on the live writer, which keeps its own println(String)'() {
+        given:
+        LineRecordingResponse liveResponse = new LineRecordingResponse()
+        GrailsWebRequest original = GrailsWebMockUtil.bindMockWebRequest(new MockServletContext(), new MockHttpServletRequest(), liveResponse)
+        Runnable decorated = new GrailsWebRequestTaskDecorator().decorate {
+            PrintWriter writer = GrailsWebRequest.lookup().currentResponse.writer
+            writer.println('a line')
+            writer.println(new StringBuilder('an object'))
+        }
+        RequestContextHolder.resetRequestAttributes()
+
+        when:
+        decorated.run()
+        original.requestCompleted()
+
+        then: 'the live writer printed each line itself'
+        liveResponse.lines == ['a line', 'an object']
+        liveResponse.written.toString() == 'a line' + System.lineSeparator() + 'an object' + System.lineSeparator()
+    }
+
+    @Issue('https://github.com/apache/grails-core/issues/15851')
+    void 'a task decorated within a task an executor runs inline, on the thread rendering the request, renders into the view too'() {
+        given:
+        GrailsWebRequest original = GrailsWebMockUtil.bindMockWebRequest()
+        StringWriter rendered = new StringWriter()
+        Writer viewOut = new PrintWriter(rendered)
+        original.setOut(viewOut)
+        Map seen = [:]
+        GrailsWebRequestTaskDecorator decorator = new GrailsWebRequestTaskDecorator()
+        Runnable decorated = decorator.decorate(decorator.decorate {
+            seen.out = GrailsWebRequest.lookup().out
+        })
+
+        when: 'the executor runs it on the request thread, with the request still bound'
+        decorated.run()
+
+        then:
+        seen.out.is(viewOut)
+    }
+
+    @Issue('https://github.com/apache/grails-core/issues/15851')
+    void '#call that completing the request stopped waiting for fails once it returns, instead of reaching the task'() {
+        given:
+        MockServletContext servletContext = new MockServletContext()
+        ArmedBody blocking = new ArmedBody()
+        ArmedBodyRequest live = new ArmedBodyRequest(blocking)
+        TaskRequestListener listener = new TaskRequestListener(Duration.ofMillis(500))
+        listener.requestInitialized(new ServletRequestEvent(servletContext, live))
+        GrailsWebMockUtil.bindMockWebRequest(servletContext, live, new ArmedBodyResponse(blocking))
+        Map seen = [:]
+        Runnable decorated = new GrailsWebRequestTaskDecorator().decorate {
+            GrailsWebRequest webRequest = GrailsWebRequest.lookup()
+            Object taken = take.call(webRequest)
+            blocking.armed = true
+            seen.failure = failureOf { seen.value = calling.call(taken) }
+        }
+        RequestContextHolder.resetRequestAttributes()
+
+        when: 'the request completes, giving up waiting for the call, and then the call returns'
+        Thread task = Thread.start { decorated.run() }
+        assert blocking.entered.await(10, TimeUnit.SECONDS)
+        Thread completing = Thread.start {
+            listener.requestDestroyed(new ServletRequestEvent(servletContext, live))
+        }
+        completing.join(5000)
+        assert !completing.alive
+        blocking.release.countDown()
+        task.join(10000)
+
+        then:
+        !task.alive
+        seen.failure.message == "$COMPLETED $failed"
+        !seen.containsKey('value')
+
+        cleanup:
+        blocking.release.countDown()
+
+        where:
+        call                     | failed            | take                                                         | calling
+        'a read of the body'     | 'request body'    | { GrailsWebRequest webRequest -> webRequest.currentRequest.inputStream } | { Object taken -> ((ServletInputStream) taken).read() }
+        'a line of the body'     | 'request body'    | { GrailsWebRequest webRequest -> webRequest.currentRequest.reader }      | { Object taken -> ((BufferedReader) taken).readLine() }
+        'a write of the output'  | 'response output' | { GrailsWebRequest webRequest -> webRequest.currentResponse.outputStream } | { Object taken -> ((ServletOutputStream) taken).write(1) }
+        'a flush of the writer'  | 'response output' | { GrailsWebRequest webRequest -> webRequest.currentResponse.writer }    | { Object taken -> ((PrintWriter) taken).flush() }
+    }
+
     private static void runOnAnotherThread(Runnable task) {
         Throwable[] failure = new Throwable[1]
         Thread thread = new Thread({
@@ -2059,6 +2249,138 @@ class GrailsWebRequestTaskDecoratorSpec extends Specification {
         }
     }
 
+    // A response whose writer prints a line through a println(String) of its own, which records it
+    static class LineRecordingResponse extends MockHttpServletResponse {
+
+        final List<String> lines = []
+        final StringWriter written = new StringWriter()
+        private PrintWriter writer
+
+        @Override
+        PrintWriter getWriter() {
+            if (writer == null) {
+                writer = new PrintWriter(written) {
+                    @Override
+                    void println(String line) {
+                        lines << line
+                        super.println(line)
+                    }
+                }
+            }
+            return writer
+        }
+    }
+
+    // What a body stream, reader, output stream or writer waits for once armed, until the test releases it
+    static class ArmedBody {
+
+        final CountDownLatch entered = new CountDownLatch(1)
+        final CountDownLatch release = new CountDownLatch(1)
+        volatile boolean armed
+
+        void block() {
+            if (armed) {
+                entered.countDown()
+                release.await(10, TimeUnit.SECONDS)
+            }
+        }
+    }
+
+    // A request whose body stream and reader block once armed
+    static class ArmedBodyRequest extends MockHttpServletRequest {
+
+        final ArmedBody blocking
+
+        ArmedBodyRequest(ArmedBody blocking) {
+            this.blocking = blocking
+            content = 'a line\n'.bytes
+        }
+
+        @Override
+        ServletInputStream getInputStream() {
+            ServletInputStream body = super.getInputStream()
+            return new ServletInputStream() {
+                @Override
+                int read() {
+                    blocking.block()
+                    return body.read()
+                }
+
+                @Override
+                boolean isFinished() {
+                    return body.finished
+                }
+
+                @Override
+                boolean isReady() {
+                    return true
+                }
+
+                @Override
+                void setReadListener(ReadListener readListener) {
+                }
+            }
+        }
+
+        @Override
+        BufferedReader getReader() {
+            BufferedReader reader = super.getReader()
+            return new BufferedReader(reader) {
+                @Override
+                String readLine() {
+                    blocking.block()
+                    return reader.readLine()
+                }
+            }
+        }
+    }
+
+    // A response whose output stream and writer block once armed
+    static class ArmedBodyResponse extends MockHttpServletResponse {
+
+        final ArmedBody blocking
+        private PrintWriter writer
+
+        ArmedBodyResponse(ArmedBody blocking) {
+            this.blocking = blocking
+        }
+
+        @Override
+        ServletOutputStream getOutputStream() {
+            ServletOutputStream output = super.getOutputStream()
+            return new ServletOutputStream() {
+                @Override
+                void write(int b) {
+                    blocking.block()
+                    output.write(b)
+                }
+
+                @Override
+                boolean isReady() {
+                    return true
+                }
+
+                @Override
+                void setWriteListener(WriteListener writeListener) {
+                }
+            }
+        }
+
+        @Override
+        PrintWriter getWriter() {
+            if (writer == null) {
+                writer = new PrintWriter(new StringWriter()) {
+                    @Override
+                    void flush() {
+                        blocking.block()
+                        super.flush()
+                    }
+                }
+            }
+            return writer
+        }
+    }
+
     // A response whose output blocks a write until the test releases it, and then fails it if it was given a failure
     static class BlockingResponse extends MockHttpServletResponse {
 
@@ -2155,12 +2477,15 @@ class GrailsWebRequestTaskDecoratorSpec extends Specification {
             this.containerLock = containerLock
         }
 
+        volatile Object read
+
         @Override
         Object getAttribute(String name) {
             if (name == 'locked') {
                 entered.countDown()
                 synchronized (containerLock) {
-                    return 'locked value'
+                    read = super.getAttribute(name)
+                    return read
                 }
             }
             return super.getAttribute(name)
