@@ -18,12 +18,16 @@
  */
 package org.apache.grails.forge.cli.console
 
+import java.nio.channels.FileChannel
+import java.nio.channels.FileLock
+import java.nio.channels.OverlappingFileLockException
 import java.nio.charset.StandardCharsets
 import java.nio.file.Files
 import java.nio.file.InvalidPathException
 import java.nio.file.LinkOption
 import java.nio.file.Path
 import java.nio.file.StandardCopyOption
+import java.nio.file.StandardOpenOption
 import java.time.Instant
 import groovy.transform.CompileStatic
 
@@ -86,6 +90,14 @@ final class RunningApplication {
      * {@code .grails/run}. It names the process it is for, and is for no other.
      */
     public static final String STOPPING = 'app.stopping'
+
+    /**
+     * What a {@code run-app} holds a lock of, in {@code .grails/run}, from before it looks for the
+     * record of an application of the project until it has written its own: two of them would
+     * otherwise both find none, both start an application, and the record would name only the one
+     * that was written last.
+     */
+    public static final String STARTING = 'app.starting'
 
     private static final int FORMAT = 1
     private static final int MAX_RECORD = 64 * 1024
@@ -248,6 +260,87 @@ final class RunningApplication {
         } catch (IOException e) {
             Files.deleteIfExists(written)
             throw new IOException("${RunDirectory.LOCATION}/${RECORD} cannot be written: ${GradleRunner.line(e.getMessage())}")
+        }
+    }
+
+    /**
+     * Takes the lock of the start of an application of the project, see {@link #STARTING}. One
+     * {@code run-app} holds it at a time, of this program or of another one, until it lets it go
+     * with {@link Starting#close} or ends.
+     *
+     * @param run the directory {@code .grails/run} of the project
+     * @return the lock, or {@code null} while another {@code run-app} holds it
+     * @throws IOException with one line, when what has the name is not a file, or it cannot be locked
+     */
+    static Starting starting(Path run) throws IOException {
+        Path file = run.resolve(STARTING)
+        // for its owner alone, as everything else in the directory; another run-app may create it at the same moment
+        if (!Files.exists(file, LinkOption.NOFOLLOW_LINKS)) {
+            RunDirectory.createNew(run, STARTING)
+        }
+        // what is opened is a file: nothing is followed, and a pipe of the name would keep the command waiting for its other end
+        if (!Files.isRegularFile(file, LinkOption.NOFOLLOW_LINKS)) {
+            throw new IOException("${RunDirectory.LOCATION}/${STARTING} is not a file")
+        }
+        FileChannel channel
+        try {
+            channel = FileChannel.open(file, StandardOpenOption.WRITE, LinkOption.NOFOLLOW_LINKS)
+        } catch (IOException e) {
+            throw new IOException("${RunDirectory.LOCATION}/${STARTING} cannot be opened: ${GradleRunner.line(e.getMessage())}")
+        }
+        FileLock lock
+        try {
+            lock = channel.tryLock()
+        } catch (OverlappingFileLockException ignored) {
+            // held by another run-app of this program, as two calls of an MCP client can be
+            lock = null
+        } catch (IOException e) {
+            channel.close()
+            throw new IOException("${RunDirectory.LOCATION}/${STARTING} cannot be locked: ${GradleRunner.line(e.getMessage())}")
+        }
+        if (lock == null) {
+            channel.close()
+            return null
+        }
+        return new Starting(channel, lock)
+    }
+
+    /**
+     * The lock of the start of an application of a project, see {@link #starting}.
+     */
+    @CompileStatic
+    static final class Starting implements Closeable {
+
+        private final FileChannel channel
+        private final FileLock lock
+        private boolean closed
+
+        private Starting(FileChannel channel, FileLock lock) {
+            this.channel = channel
+            this.lock = lock
+        }
+
+        /**
+         * Lets the lock go: once the record is written, or nothing was started. It can be called from
+         * any thread, and again, which does nothing.
+         */
+        @Override
+        synchronized void close() {
+            if (closed) {
+                return
+            }
+            closed = true
+            try {
+                lock.release()
+            } catch (IOException ignored) {
+                // closing the channel lets it go all the same
+            } finally {
+                try {
+                    channel.close()
+                } catch (IOException ignored) {
+                    // the lock goes with the program at the latest
+                }
+            }
         }
     }
 
