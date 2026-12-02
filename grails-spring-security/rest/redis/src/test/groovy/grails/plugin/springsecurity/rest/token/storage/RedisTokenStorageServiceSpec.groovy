@@ -58,9 +58,9 @@ class RedisTokenStorageServiceSpec extends Specification {
     void "a removed token is no longer found"() {
         given:
         service.storeToken('12345', new User('foo', 'bar', []))
+        service.removeToken('12345')
 
         when:
-        service.removeToken('12345')
         service.loadUserByToken('12345')
 
         then:
