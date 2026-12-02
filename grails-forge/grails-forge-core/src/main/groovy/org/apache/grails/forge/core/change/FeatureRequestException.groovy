@@ -27,7 +27,7 @@ import org.grails.forge.feature.FeatureSelectionException
  * as every {@link FeatureSelectionException} is. What the selection of the features refuses, as a
  * feature that does not exist, is a {@link FeatureSelectionException} of its own.
  *
- * @since 9.0
+ * @since 10.0
  */
 @CompileStatic
 class FeatureRequestException extends FeatureSelectionException {
@@ -47,7 +47,7 @@ class FeatureRequestException extends FeatureSelectionException {
     /**
      * A preset was given to add its feature: an application is made from a preset when it is created.
      *
-     * @since 9.0
+     * @since 10.0
      */
     public static final String PRESET = 'preset-not-added'
 

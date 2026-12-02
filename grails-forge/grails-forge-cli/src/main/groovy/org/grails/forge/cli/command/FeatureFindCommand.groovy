@@ -44,7 +44,7 @@ import picocli.CommandLine
  * description or their category, among those there are for the application of the current directory
  * or for a new application of a type.
  *
- * @since 9.0
+ * @since 10.0
  */
 @CommandLine.Command(name = FeatureFindCommand.NAME, description = [
         'Lists the features that have a text in their name, their title, their description or their category, in whichever case.',

@@ -58,7 +58,7 @@ import picocli.CommandLine
  * it, from what {@code feature add} would do there, and otherwise from an application of the type
  * that is generated with the feature and without it.
  *
- * @since 9.0
+ * @since 10.0
  */
 @CommandLine.Command(name = FeatureShowCommand.NAME, aliases = [FeatureShowCommand.OTHER_NAME], description = [
         'Says what is known of one feature: its title, what it is for, its category, the types of application it is for, the features it requires, ' +

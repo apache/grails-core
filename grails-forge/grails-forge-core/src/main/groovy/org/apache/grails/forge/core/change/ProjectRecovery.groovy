@@ -24,7 +24,7 @@ import groovy.transform.PackageScope
 /**
  * What was done about a change of a project that was interrupted: see {@link FeatureAddition#recover}.
  *
- * @since 9.0
+ * @since 10.0
  */
 @CompileStatic
 final class ProjectRecovery {

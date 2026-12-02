@@ -54,7 +54,7 @@ import org.apache.grails.forge.cli.mcp.tools.CommandPolicy
  * URI of the whole output.</li>
  * </ul>
  *
- * @since 9.0
+ * @since 10.0
  */
 @CompileStatic
 final class CommandOutput {
@@ -246,7 +246,7 @@ final class CommandOutput {
     /**
      * A text that may have been cut.
      *
-     * @since 9.0
+     * @since 10.0
      */
     @CompileStatic
     static final class Cut {
@@ -266,7 +266,7 @@ final class CommandOutput {
     /**
      * What a call ran, how it ended and what it wrote.
      *
-     * @since 9.0
+     * @since 10.0
      */
     @CompileStatic
     static final class Ran {

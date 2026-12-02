@@ -43,7 +43,7 @@ import org.apache.grails.forge.cli.mcp.McpNames
  * these commands writes a document for a failure too, with another outcome, so it is the outcome, and not
  * the exit code, that tells a report from a failure.</p>
  *
- * @since 9.0
+ * @since 10.0
  */
 @CompileStatic
 final class CommandPolicy {

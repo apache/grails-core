@@ -87,7 +87,7 @@ import org.grails.forge.util.VersionInfo
  * of the project, read by the URI its result links.</li>
  * </ul>
  *
- * @since 9.0
+ * @since 10.0
  */
 @CompileStatic
 final class GrailsMcpServer implements McpHandler, Closeable {
@@ -582,7 +582,7 @@ final class GrailsMcpServer implements McpHandler, Closeable {
      * How long the server waits for what. Every value has the default the design gives it; a specification
      * gives shorter ones.
      *
-     * @since 9.0
+     * @since 10.0
      */
     @CompileStatic
     static final class Settings {

@@ -27,7 +27,7 @@ import groovy.transform.CompileStatic
  * strings, numbers and booleans, in the shape the protocol gives the answer, so nothing here depends
  * on the library.
  *
- * @since 9.0
+ * @since 10.0
  */
 @CompileStatic
 interface McpHandler {

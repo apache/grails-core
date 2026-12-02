@@ -40,7 +40,7 @@ import org.grails.forge.util.NameUtils
  * {@link ArtefactTemplate.Syntax}. Nothing of a template is run. A template of a project is read
  * within a bound, as UTF-8, and only from inside the project.</p>
  *
- * @since 9.0
+ * @since 10.0
  */
 @CompileStatic
 final class ArtefactTemplates {

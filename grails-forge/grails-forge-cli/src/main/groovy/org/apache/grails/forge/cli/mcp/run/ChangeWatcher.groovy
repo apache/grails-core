@@ -59,7 +59,7 @@ import org.apache.grails.forge.cli.mcp.McpToolSet
  * are waited for, for a while.</li>
  * </ul>
  *
- * @since 9.0
+ * @since 10.0
  */
 @CompileStatic
 final class ChangeWatcher implements Closeable {

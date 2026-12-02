@@ -38,7 +38,7 @@ import org.grails.forge.cli.ForgeContext
  * connection to Gradle is closed, the project generator is closed, and the applications the session
  * started and stays with are stopped.
  *
- * @since 9.0
+ * @since 10.0
  */
 @CompileStatic
 final class McpSession {

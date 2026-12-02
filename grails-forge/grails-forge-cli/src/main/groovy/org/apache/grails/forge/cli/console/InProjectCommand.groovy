@@ -27,7 +27,7 @@ import org.grails.forge.io.FileSystemOutputHandler
 /**
  * A command that works on the Grails project the current directory is in, and does nothing outside one.
  *
- * @since 9.0
+ * @since 10.0
  */
 @CompileStatic
 abstract class InProjectCommand extends BaseCommand implements Callable<Integer>, ProjectCommand {

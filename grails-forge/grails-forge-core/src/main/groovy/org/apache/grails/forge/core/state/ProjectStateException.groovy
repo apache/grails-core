@@ -25,7 +25,7 @@ import groovy.transform.CompileStatic
  * file and what is wrong with it, and is safe to show: it has no control character and none of the
  * markup of the command line.
  *
- * @since 9.0
+ * @since 10.0
  */
 @CompileStatic
 class ProjectStateException extends RuntimeException {

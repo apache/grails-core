@@ -25,7 +25,7 @@ import groovy.transform.CompileStatic
  * location and the syntax the template of the same purpose had for the commands of a profile, so a
  * template written for those is read here as it is.
  *
- * @since 9.0
+ * @since 10.0
  */
 @CompileStatic
 enum ArtefactTemplate {

@@ -36,7 +36,7 @@ import picocli.CommandLine
  * given: each one is put between quotes of the kind it does not have, piece by piece where it has
  * both, which the task reads as one argument.</p>
  *
- * @since 9.0
+ * @since 10.0
  */
 @CommandLine.Command(name = 'run-script',
         description = [

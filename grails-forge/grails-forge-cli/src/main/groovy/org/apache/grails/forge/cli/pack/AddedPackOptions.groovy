@@ -27,7 +27,7 @@ import picocli.CommandLine
  * options: {@code feature add} and {@code feature diff} declare them here, once, so that what the one
  * takes the other takes. The packs the application has are given again with {@link RecordedPackOptions}.
  *
- * @since 9.0
+ * @since 10.0
  */
 @CompileStatic
 class AddedPackOptions {

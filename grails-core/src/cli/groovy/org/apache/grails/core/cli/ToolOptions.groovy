@@ -28,7 +28,7 @@ import java.lang.annotation.Target
  * The options of a tool that are declared on its class, where {@link ToolOption} is given more than
  * once. It is not written by hand: giving {@link ToolOption} several times on the class makes it.
  *
- * @since 9.0
+ * @since 10.0
  */
 @Documented
 @Retention(RetentionPolicy.RUNTIME)

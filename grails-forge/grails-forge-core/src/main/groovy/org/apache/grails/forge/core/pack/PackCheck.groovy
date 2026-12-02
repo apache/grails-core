@@ -43,7 +43,7 @@ import org.grails.forge.util.VersionInfo
  * the checks made that need the application a pack is used for, which {@link PackFeature} makes when
  * one is generated.</p>
  *
- * @since 9.0
+ * @since 10.0
  */
 @CompileStatic
 final class PackCheck {

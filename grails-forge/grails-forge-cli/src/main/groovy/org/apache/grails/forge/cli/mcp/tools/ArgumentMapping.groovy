@@ -51,7 +51,7 @@ import org.apache.grails.forge.cli.mcp.McpTool
  * value that names a feature, and has {@code :} or {@code #} in it, names a plugin by its coordinates:
  * its feature pack is code, and is refused over MCP.</p>
  *
- * @since 9.0
+ * @since 10.0
  */
 @CompileStatic
 final class ArgumentMapping implements McpTool.Mapping {

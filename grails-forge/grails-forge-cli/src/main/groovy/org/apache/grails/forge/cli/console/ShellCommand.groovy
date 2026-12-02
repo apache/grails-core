@@ -26,7 +26,7 @@ import picocli.CommandLine
  * Gradle is given the input and the output of the CLI, and is quiet, so that what is on the terminal
  * is the shell.
  *
- * @since 9.0
+ * @since 10.0
  */
 @CommandLine.Command(name = 'shell',
         description = [

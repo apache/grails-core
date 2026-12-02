@@ -79,7 +79,7 @@ class FeatureContext {
     /**
      * @return the names of the features that were asked for by name, without what they require and
      * without the defaults
-     * @since 9.0
+     * @since 10.0
      */
     List<String> getRequestedFeatures() {
         return requestedFeatures
@@ -87,7 +87,7 @@ class FeatureContext {
 
     /**
      * @param requestedFeatures the names of the features that were asked for by name
-     * @since 9.0
+     * @since 10.0
      */
     void setRequestedFeatures(List<String> requestedFeatures) {
         this.requestedFeatures = Collections.unmodifiableList(new ArrayList<String>(requestedFeatures))
@@ -95,7 +95,7 @@ class FeatureContext {
 
     /**
      * @return the names of the features the application cannot be without, whatever is excluded
-     * @since 9.0
+     * @since 10.0
      */
     Set<String> getStructure() {
         return structure
@@ -103,7 +103,7 @@ class FeatureContext {
 
     /**
      * @param structure the names of the features the application cannot be without
-     * @since 9.0
+     * @since 10.0
      */
     void setStructure(Set<String> structure) {
         this.structure = Collections.unmodifiableSet(new TreeSet<String>(structure))
@@ -112,7 +112,7 @@ class FeatureContext {
     /**
      * @return the options whose value names a feature this type of application can have. The servlet
      * container Tomcat is none for a plugin, which has no feature for it.
-     * @since 9.0
+     * @since 10.0
      */
     Set<OptionName> getApplicableOptions() {
         return applicableOptions
@@ -120,7 +120,7 @@ class FeatureContext {
 
     /**
      * @param applicableOptions the options that choose a feature this type of application can have
-     * @since 9.0
+     * @since 10.0
      */
     void setApplicableOptions(Set<OptionName> applicableOptions) {
         this.applicableOptions = Collections.unmodifiableSet(new HashSet<OptionName>(applicableOptions))
@@ -131,7 +131,7 @@ class FeatureContext {
      *
      * @param required the name of the feature that is required
      * @param by the name of the feature that requires it
-     * @since 9.0
+     * @since 10.0
      */
     void requiredBy(String required, String by) {
         requiredBy.putIfAbsent(required, by)
@@ -141,7 +141,7 @@ class FeatureContext {
      * @param name the name of a feature
      * @return the names of the features that led to it through what each requires, from the one that was
      * selected or is a default to the feature itself; only the feature when nothing is known to require it
-     * @since 9.0
+     * @since 10.0
      */
     List<String> requirementsTo(String name) {
         List<String> names = []
@@ -172,7 +172,7 @@ class FeatureContext {
      * without it, is refused.
      *
      * @param name the name of a feature
-     * @since 9.0
+     * @since 10.0
      */
     void exclude(String name) {
         if (excludedNames.add(name)) {
@@ -182,7 +182,7 @@ class FeatureContext {
 
     /**
      * @return the names given to {@link #exclude(String)}, sorted
-     * @since 9.0
+     * @since 10.0
      */
     List<String> getExcludedFeatures() {
         return Collections.unmodifiableList(new ArrayList<String>(excludedNames))
@@ -283,7 +283,7 @@ class FeatureContext {
     /**
      * @param name the name of a feature
      * @return whether a feature of that name is selected and not excluded
-     * @since 9.0
+     * @since 10.0
      */
     boolean isPresent(String name) {
         return selected().anyMatch(f -> f.getName() == name)
@@ -292,7 +292,7 @@ class FeatureContext {
     /**
      * @param group the identifier of an exclusive group, see {@link OneOfFeature#getGroup()}
      * @return whether a feature of that group is selected and not excluded
-     * @since 9.0
+     * @since 10.0
      */
     boolean isGroupPresent(String group) {
         return selected().anyMatch(f -> f instanceof OneOfFeature && ((OneOfFeature) f).getGroup() == group)

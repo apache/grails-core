@@ -64,7 +64,7 @@ import groovy.transform.CompileStatic
  * an expression, a comment, a directive or an instruction tag is never touched. No line break is
  * added or removed: a line of the page is the line of the template.</p>
  *
- * @since 9.0
+ * @since 10.0
  */
 @CompileStatic
 final class PackTemplateSource {

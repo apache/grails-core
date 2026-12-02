@@ -25,7 +25,7 @@ import groovy.transform.CompileStatic
  * not say so, as it does for an enum: {@code help --json} gives them as the choices of the option.
  * Values that are only suggestions, such as the names of plugins, are not marked.
  *
- * @since 9.0
+ * @since 10.0
  */
 @CompileStatic
 interface OptionChoices {}

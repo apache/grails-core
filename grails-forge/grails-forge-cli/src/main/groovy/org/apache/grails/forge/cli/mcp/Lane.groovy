@@ -24,7 +24,7 @@ import groovy.transform.CompileStatic
  * Which calls of {@code grails mcp} run beside which: the calls of one lane wait for each other as
  * the lane says, and the three lanes run beside each other.
  *
- * @since 9.0
+ * @since 10.0
  */
 @CompileStatic
 enum Lane {

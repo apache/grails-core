@@ -29,7 +29,7 @@ import org.grails.forge.application.ApplicationType
  * the descriptor nor anything reached from it can be changed, and two descriptors read from the same
  * text are equal.
  *
- * @since 9.0
+ * @since 10.0
  */
 @CompileStatic
 @ToString(includeNames = true, includePackage = false)

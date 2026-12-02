@@ -95,7 +95,7 @@ import java.util.function.Supplier
  * baseline and the record become what this version writes for them, see {@link FeatureAddition#migrate}.
  * No file of the application outside {@code .grails} is written.</p>
  *
- * @since 9.0
+ * @since 10.0
  */
 @CommandLine.Command(name = ProjectMigrateCommand.NAME, description = [
         'Writes the record of the application in the current directory, for an application that has none: one that was created with the Grails shell or ' +

@@ -27,7 +27,7 @@ import org.grails.forge.options.OptionName
  * a mistake of whoever asked, found when the features are selected and before any of them is applied.
  * It is an {@link IllegalArgumentException} as every refusal of a selection has been.
  *
- * @since 9.0
+ * @since 10.0
  */
 @CompileStatic
 class FeatureSelectionException extends IllegalArgumentException {

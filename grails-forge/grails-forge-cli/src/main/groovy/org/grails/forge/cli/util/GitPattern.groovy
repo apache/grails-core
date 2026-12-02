@@ -34,7 +34,7 @@ import groovy.transform.CompileStatic
  * for hours. A path is matched step by step, and a step only ever goes back to its last star, so the
  * time is bounded by the product of the lengths of the pattern and the path.</p>
  *
- * @since 9.0
+ * @since 10.0
  */
 @CompileStatic
 final class GitPattern {

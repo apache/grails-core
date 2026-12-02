@@ -41,7 +41,7 @@ import org.apache.grails.forge.cli.mcp.McpToolSet
  * {@code .grails/run/mcp}, is a resource too, which the result of the call links and nothing lists: the
  * server reads it itself.
  *
- * @since 9.0
+ * @since 10.0
  */
 @CompileStatic
 final class McpResources {

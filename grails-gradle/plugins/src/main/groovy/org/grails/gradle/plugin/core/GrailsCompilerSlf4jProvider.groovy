@@ -41,7 +41,7 @@ import org.gradle.process.CommandLineArgumentProvider
  * compilation. Every compilation of the project gets the same property, so the compilations of a
  * project share their worker JVMs as they did.</p>
  *
- * @since 9.0
+ * @since 10.0
  */
 @CompileStatic
 class GrailsCompilerSlf4jProvider implements CommandLineArgumentProvider {

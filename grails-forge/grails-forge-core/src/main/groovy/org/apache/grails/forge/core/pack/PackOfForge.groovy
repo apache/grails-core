@@ -29,7 +29,7 @@ import org.grails.forge.feature.FeaturePhase
  * classes do, and the contributions that depend on the other features. The pack of a plugin has
  * {@link #NONE}.
  *
- * @since 9.0
+ * @since 10.0
  */
 @CompileStatic
 @ToString(includeNames = true, includePackage = false)

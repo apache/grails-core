@@ -50,7 +50,7 @@ import org.apache.grails.forge.cli.console.CommandCatalog
  * {@code anyOf} or {@code oneOf}: they are in the {@code _meta} of the tool, and the command line
  * refuses a breach of one.</p>
  *
- * @since 9.0
+ * @since 10.0
  */
 @CompileStatic
 final class InputSchemas {

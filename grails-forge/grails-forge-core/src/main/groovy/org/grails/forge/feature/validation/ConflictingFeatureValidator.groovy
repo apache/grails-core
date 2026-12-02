@@ -32,7 +32,7 @@ import org.springframework.stereotype.Component
  * the application is made of in the end, with the defaults and with what other features brought in,
  * so the conflict is found when the features are chosen and before any of them is applied.
  *
- * @since 9.0
+ * @since 10.0
  */
 @Component
 @CompileStatic

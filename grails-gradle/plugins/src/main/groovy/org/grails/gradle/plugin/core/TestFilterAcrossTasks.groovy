@@ -60,7 +60,7 @@ import org.gradle.api.tasks.testing.TestResult
  * property and without {@code testApp} nothing is changed: {@code gradlew test --tests X} fails in
  * {@code test}, as Gradle has it, when the task has no such test.</p>
  *
- * @since 9.0
+ * @since 10.0
  */
 @CompileStatic
 class TestFilterAcrossTasks {

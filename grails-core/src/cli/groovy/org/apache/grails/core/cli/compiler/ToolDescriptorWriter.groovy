@@ -83,7 +83,7 @@ import org.apache.grails.gradle.model.cli.ToolDescriptor
  * its own code reads ({@link ToolCodeReader}), and its hints. A tool whose declarations break a rule, or
  * do not fit in a descriptor, gets none; the compilation fails with an error for each ({@link ToolRules}).</p>
  *
- * @since 9.0
+ * @since 10.0
  */
 @CompileStatic
 class ToolDescriptorWriter {

@@ -48,7 +48,7 @@ import org.grails.forge.options.ServletImpl
  * have been read (another file it applies, a version catalog, what it declares for other projects)
  * is kept as well, see {@link #notRead}, so that it can be said too.</p>
  *
- * @since 9.0
+ * @since 10.0
  */
 @CompileStatic
 final class ProjectEvidence {

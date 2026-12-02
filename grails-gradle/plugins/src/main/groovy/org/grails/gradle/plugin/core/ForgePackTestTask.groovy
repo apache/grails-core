@@ -73,7 +73,7 @@ import org.gradle.work.DisableCachingByDefault
  * Java of the toolchain of the project. All of what it writes goes to a log of the fixture, and it
  * has {@link #getFixtureTimeout()} to be done in.</p>
  *
- * @since 9.0
+ * @since 10.0
  */
 @CompileStatic
 @DisableCachingByDefault(because = 'What is tested is that applications can be generated and built here')

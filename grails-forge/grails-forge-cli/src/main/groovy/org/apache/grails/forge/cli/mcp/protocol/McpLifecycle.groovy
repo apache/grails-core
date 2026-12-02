@@ -45,7 +45,7 @@ import groovy.transform.CompileStatic
  * <li>it exits with the exit code, unless the JVM ends already, as it does on a signal.</li>
  * </ol>
  *
- * @since 9.0
+ * @since 10.0
  */
 @CompileStatic
 final class McpLifecycle {
@@ -53,7 +53,7 @@ final class McpLifecycle {
     /**
      * Why the server ends, and how long it waits for the running calls to end once it has interrupted them.
      *
-     * @since 9.0
+     * @since 10.0
      */
     @CompileStatic
     static enum Reason {

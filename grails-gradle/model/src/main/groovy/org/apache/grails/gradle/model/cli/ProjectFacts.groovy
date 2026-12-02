@@ -46,7 +46,7 @@ import org.yaml.snakeyaml.resolver.Resolver
  * format than {@link #FORMAT}. Whether the record is the one the command line wrote, untouched, is not
  * checked: the command line does that.</p>
  *
- * @since 9.0
+ * @since 10.0
  */
 @CompileStatic
 final class ProjectFacts {

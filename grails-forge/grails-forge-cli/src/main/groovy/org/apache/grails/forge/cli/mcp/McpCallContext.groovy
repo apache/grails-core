@@ -24,7 +24,7 @@ import groovy.transform.CompileStatic
  * One call of a tool, as the protocol has it: what the client asked to be told of its progress by, a
  * way to tell it, and whether the client has cancelled the call.
  *
- * @since 9.0
+ * @since 10.0
  */
 @CompileStatic
 interface McpCallContext {

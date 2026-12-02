@@ -34,7 +34,7 @@ import org.apache.grails.forge.cli.console.CommandStreams
  * <p>Asking whether it is on reads one field: the environment is read once, when this class is
  * initialized, and what a line says is put together only where it is on.</p>
  *
- * @since 9.0
+ * @since 10.0
  */
 @CompileStatic
 final class Diagnostics {

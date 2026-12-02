@@ -57,7 +57,7 @@ import org.gradle.process.JavaForkOptions
  * {@code doFirst}) counts too, with or without the configuration cache. The arguments of other providers of the task
  * are not read.</p>
  *
- * @since 9.0
+ * @since 10.0
  */
 @CompileStatic
 class GrailsDefaultHeapProvider implements CommandLineArgumentProvider {

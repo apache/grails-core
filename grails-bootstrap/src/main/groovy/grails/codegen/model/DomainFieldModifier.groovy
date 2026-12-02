@@ -203,7 +203,7 @@ class DomainFieldModifier {
      * @return the source with the member
      * @throws IllegalStateException when the source cannot be parsed, is an interface, or is written
      * in a way the member cannot be added to line by line; the message says which
-     * @since 9.0
+     * @since 10.0
      */
     String withMember(String fileName, String source, AbstractMemberDefinition member) {
         member.validate()

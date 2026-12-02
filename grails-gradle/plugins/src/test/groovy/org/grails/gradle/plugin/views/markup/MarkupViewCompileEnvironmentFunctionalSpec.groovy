@@ -26,7 +26,7 @@ import org.grails.gradle.plugin.views.AbstractViewCompileEnvironmentFunctionalSp
  * to a build at all: the task once declared the properties of its parent a second time and left them
  * unset, and the plugin failed on the first of them it read.
  *
- * @since 9.0
+ * @since 10.0
  */
 class MarkupViewCompileEnvironmentFunctionalSpec extends AbstractViewCompileEnvironmentFunctionalSpec {
 

@@ -65,7 +65,7 @@ import org.apache.grails.forge.cli.mcp.McpToolSet
  * tool set holds, which is the resource {@code grails://commands}. With {@code readOnly}, only the
  * tools whose annotations say they change nothing are offered, and {@code refresh_tools} is not.</p>
  *
- * @since 9.0
+ * @since 10.0
  */
 @CompileStatic
 final class ToolProjection {

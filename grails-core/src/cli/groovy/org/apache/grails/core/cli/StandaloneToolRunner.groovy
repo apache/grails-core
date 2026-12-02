@@ -50,7 +50,7 @@ import org.grails.build.parsing.CommandLineParser
  * <p>What the runner says, each one line, goes to the standard error the process was started with, also
  * when making a tool replaced {@code System.err}, as the console of Grails does.</p>
  *
- * @since 9.0
+ * @since 10.0
  */
 @CompileStatic
 final class StandaloneToolRunner {

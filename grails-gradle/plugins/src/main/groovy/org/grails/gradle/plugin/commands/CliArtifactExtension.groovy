@@ -41,7 +41,7 @@ abstract class CliArtifactExtension {
      * {@code "${project.name}-cli-standalone"}. Customized, it is an additional capability of the
      * companion's variants, as {@link #getArtifactId} is.
      *
-     * @since 9.0
+     * @since 10.0
      */
     abstract Property<String> getStandaloneArtifactId()
 
@@ -58,7 +58,7 @@ abstract class CliArtifactExtension {
      * {@code com.example.myplugin.cli.standalone}), and is left out when neither is set. Two jars on one
      * module path cannot have the same module name, nor a package each.
      *
-     * @since 9.0
+     * @since 10.0
      */
     abstract Property<String> getStandaloneAutomaticModuleName()
 

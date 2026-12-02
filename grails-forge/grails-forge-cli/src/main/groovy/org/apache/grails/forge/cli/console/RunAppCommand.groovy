@@ -65,7 +65,7 @@ import picocli.CommandLine
  * <p>The plugins of the project, and the project itself, can declare more options of the command,
  * each of which sets a property of the application: see {@link DeclaredOptions}.</p>
  *
- * @since 9.0
+ * @since 10.0
  */
 @CommandLine.Command(name = 'run-app', aliases = ['run'],
         description = [

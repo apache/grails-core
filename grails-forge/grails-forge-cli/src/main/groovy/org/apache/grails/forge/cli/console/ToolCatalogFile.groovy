@@ -63,7 +63,7 @@ import groovy.transform.PackageScope
  * descriptor the compiler wrote ({@link #DESCRIPTOR_DIRECTORIES}). This is the rule the task holds
  * itself to, {@code ToolCatalogFreshness} of {@code grails-gradle-model}.</p>
  *
- * @since 9.0
+ * @since 10.0
  */
 @CompileStatic
 final class ToolCatalogFile {

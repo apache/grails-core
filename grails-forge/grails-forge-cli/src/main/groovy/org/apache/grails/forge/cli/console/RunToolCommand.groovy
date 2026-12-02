@@ -39,7 +39,7 @@ import picocli.CommandLine
  * it as the arguments it was: the name and the arguments are written to a file the task reads, see
  * {@link CommandArgumentsFile}, and are not on the command line of Gradle.</p>
  *
- * @since 9.0
+ * @since 10.0
  */
 @CommandLine.Command(name = RunToolCommand.NAME, aliases = [RunToolCommand.DEPRECATED_NAME],
         description = [

@@ -32,7 +32,7 @@ import groovy.transform.CompileStatic
  * on, and from Java 24 on so does code that loads a native library. A JVM of Java 22 or later is therefore
  * started with {@link #NATIVE_ACCESS}. Java 17 to 21 take the option as well, but have no reason for it.</p>
  *
- * @since 9.0
+ * @since 10.0
  */
 @CompileStatic
 final class JvmOptions {

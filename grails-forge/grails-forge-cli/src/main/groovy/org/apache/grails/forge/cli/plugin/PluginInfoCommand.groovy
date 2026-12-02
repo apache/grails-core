@@ -42,7 +42,7 @@ import picocli.CommandLine
  * plugin. A plugin neither list has is looked for in the repositories when it is given by its
  * coordinates.</p>
  *
- * @since 9.0
+ * @since 10.0
  */
 @CommandLine.Command(name = PluginInfoCommand.NAME, description = [
         'Says what is known of one Grails plugin: its versions, what it is for, its license, where its documentation, issues and sources are,',

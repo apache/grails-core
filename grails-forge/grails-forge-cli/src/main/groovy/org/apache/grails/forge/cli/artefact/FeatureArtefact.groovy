@@ -28,7 +28,7 @@ import org.apache.grails.forge.core.state.ProjectLock
  * record of the project says of it, which is all the command line knows of it. Neither the feature
  * pack nor the project generator is asked.
  *
- * @since 9.0
+ * @since 10.0
  */
 @CompileStatic
 final class FeatureArtefact {

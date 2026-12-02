@@ -58,7 +58,7 @@ import org.grails.forge.util.VersionInfo
  * in its place when it is next run. Only where neither can be done is the user told the one thing
  * that is left to do.</p>
  *
- * @since 9.0
+ * @since 10.0
  */
 @CompileStatic
 final class WrapperFiles {
@@ -417,7 +417,7 @@ final class WrapperFiles {
      * @return the version of Grails the {@code grails-wrapper.jar} of the directory is of, as its
      * manifest says; {@code null} where it does not say, and where the jar is no file of a size a
      * wrapper has
-     * @since 9.0
+     * @since 10.0
      */
     static String versionOf(Path directory) {
         Path jar = directory.resolve(JAR)
@@ -440,7 +440,7 @@ final class WrapperFiles {
      * @return the files of the wrapper that are not those of this version of Grails, which
      * {@code update-wrapper} would write, in the order of {@link #NAMES}: a file that is missing, a
      * link, and a file that cannot be read among them
-     * @since 9.0
+     * @since 10.0
      */
     static List<String> differing(Path directory) {
         return NAMES.findAll { String name ->
@@ -515,7 +515,7 @@ final class WrapperFiles {
         /**
          * @return whether a wrapper of an earlier major version of Grails than this one was replaced, or
          * one that does not say its version, as a step of an upgrade
-         * @since 9.0
+         * @since 10.0
          */
         boolean isFromEarlierMajor() {
             if (replaced.isEmpty() && pending.isEmpty()) {

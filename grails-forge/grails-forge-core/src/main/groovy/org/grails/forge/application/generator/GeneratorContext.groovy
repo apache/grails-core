@@ -110,7 +110,7 @@ class GeneratorContext implements DependencyContext {
 
     /**
      * @param excludedFeatures the names of the features that were excluded when the features were selected
-     * @since 9.0
+     * @since 10.0
      */
     GeneratorContext(Project project,
                             ApplicationType type,
@@ -126,7 +126,7 @@ class GeneratorContext implements DependencyContext {
      * @param excludedFeatures the names of the features that were excluded when the features were selected
      * @param repositoryOverride the repositories the build is given in place of those of Grails, as
      * the environment variable {@code GRAILS_REPO_URL} has them, or {@code null} for those of Grails
-     * @since 9.0
+     * @since 10.0
      */
     GeneratorContext(Project project,
                             ApplicationType type,
@@ -285,7 +285,7 @@ class GeneratorContext implements DependencyContext {
     /**
      * @return the options the application was asked for with, as they were given or defaulted: what the
      * features are applied with. See {@link #getApplicationOptions()} for what the application has
-     * @since 9.0
+     * @since 10.0
      */
     @Nonnull Options getOptions() {
         return options
@@ -299,7 +299,7 @@ class GeneratorContext implements DependencyContext {
      * as they were given or defaulted.
      *
      * @return the options, each naming what the application has
-     * @since 9.0
+     * @since 10.0
      */
     @Nonnull Options getApplicationOptions() {
         Options applied = options
@@ -350,7 +350,7 @@ class GeneratorContext implements DependencyContext {
     /**
      * @return the names of the features that were asked for by name, without what they require and
      * without the defaults
-     * @since 9.0
+     * @since 10.0
      */
     @Nonnull List<String> getRequestedFeatures() {
         return requestedFeatures
@@ -358,7 +358,7 @@ class GeneratorContext implements DependencyContext {
 
     /**
      * @param requestedFeatures the names of the features that were asked for by name
-     * @since 9.0
+     * @since 10.0
      */
     void setRequestedFeatures(@Nonnull List<String> requestedFeatures) {
         this.requestedFeatures = Collections.unmodifiableList(new ArrayList<String>(requestedFeatures))
@@ -366,7 +366,7 @@ class GeneratorContext implements DependencyContext {
 
     /**
      * @return the names of the features that were excluded when the features were selected, sorted
-     * @since 9.0
+     * @since 10.0
      */
     @Nonnull List<String> getExcludedFeatures() {
         return excludedFeatures
@@ -375,7 +375,7 @@ class GeneratorContext implements DependencyContext {
     /**
      * @return the repositories the build was given in place of those of Grails, as the environment
      * variable {@code GRAILS_REPO_URL} has them, or {@code null}
-     * @since 9.0
+     * @since 10.0
      */
     @Nullable String getRepositoryOverride() {
         return repositoryOverride
@@ -433,7 +433,7 @@ class GeneratorContext implements DependencyContext {
      * still what it added, after the features applied later than it.
      *
      * @param check the check, which throws an {@link IllegalArgumentException} for what it finds
-     * @since 9.0
+     * @since 10.0
      */
     void afterFeaturesApplied(Runnable check) {
         checks.add(check)
@@ -606,7 +606,7 @@ class GeneratorContext implements DependencyContext {
 
     /**
      * @return what the features add to the build file besides dependencies, plugins and repositories
-     * @since 9.0
+     * @since 10.0
      */
     @Nonnull
     BuildFileContributions getBuildContributions() {

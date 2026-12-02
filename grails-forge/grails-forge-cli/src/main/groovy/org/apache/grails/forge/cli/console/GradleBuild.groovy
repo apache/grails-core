@@ -36,7 +36,7 @@ import org.apache.grails.forge.cli.Diagnostics
  * line that says why; and a build is cancelled when the thread that waits for it is interrupted, and
  * when the JVM of the command line ends.</p>
  *
- * @since 9.0
+ * @since 10.0
  */
 @CompileStatic
 abstract class GradleBuild {

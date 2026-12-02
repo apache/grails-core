@@ -33,7 +33,7 @@ import java.util.regex.Pattern
  * them is run. When an application is generated they are written into it as they are, below
  * {@link #DIRECTORY}, so the command reads them from the project and the pack is not needed again.</p>
  *
- * @since 9.0
+ * @since 10.0
  */
 @CompileStatic
 @EqualsAndHashCode

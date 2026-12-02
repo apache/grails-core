@@ -41,7 +41,7 @@ import picocli.CommandLine
  * was given as a directory is given again with {@code --feature-pack-dir}, and is held to the digest
  * of its content the record has. Nothing is read or asked for an application without such packs.
  *
- * @since 9.0
+ * @since 10.0
  */
 @CompileStatic
 class RecordedPackOptions {

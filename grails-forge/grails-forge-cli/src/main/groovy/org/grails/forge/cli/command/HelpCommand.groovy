@@ -34,7 +34,7 @@ import picocli.CommandLine
  * commands there are in the current directory when none is named, and with {@code --json} writes
  * them as a document for a tool.
  *
- * @since 9.0
+ * @since 10.0
  */
 @CommandLine.Command(name = HelpCommand.NAME, description = [
         'Shows how a command is used, or without a command which commands there are here.',

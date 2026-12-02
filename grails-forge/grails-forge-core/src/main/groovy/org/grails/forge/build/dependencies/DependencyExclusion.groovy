@@ -25,7 +25,7 @@ import jakarta.annotation.Nullable
 /**
  * A transitive dependency that a {@link Dependency} is declared without.
  *
- * @since 9.0
+ * @since 10.0
  */
 @CompileStatic
 final class DependencyExclusion {

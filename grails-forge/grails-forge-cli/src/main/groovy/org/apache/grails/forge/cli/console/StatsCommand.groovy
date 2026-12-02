@@ -34,7 +34,7 @@ import picocli.CommandLine
  * {@code stats}: the number of source files of the project and of their lines of code, by the kind of
  * class. Gradle is not run for it, and nothing of the project is loaded: the files are read as text.
  *
- * @since 9.0
+ * @since 10.0
  */
 @CommandLine.Command(name = 'stats', description = 'Prints how many source files the Grails project has, and how many lines of code, by the kind of class')
 @CompileStatic

@@ -51,7 +51,7 @@ import org.grails.gradle.plugin.core.PruneGeneratedFactories
  * as. Both the Grails Gradle plugin (the consuming side) and the plugin that publishes the companions
  * of a Grails plugin (the producing side) make them, whichever is applied first.
  *
- * @since 9.0
+ * @since 10.0
  */
 @CompileStatic
 final class ToolSourceSets {

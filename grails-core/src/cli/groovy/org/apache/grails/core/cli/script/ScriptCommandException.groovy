@@ -24,7 +24,7 @@ import groovy.transform.CompileStatic
  * Says why a script command was not run, or what it used that a script does not have where the
  * build runs it. The message is all there is to say: it is shown without a stack trace.
  *
- * @since 9.0
+ * @since 10.0
  */
 @CompileStatic
 class ScriptCommandException extends RuntimeException {

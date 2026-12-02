@@ -39,7 +39,7 @@ import groovy.transform.CompileStatic
  * changes to reload. The templates of feature packs do not depend on the environment:
  * {@link org.apache.grails.forge.core.pack.PackPages} compiles them for production in any.</p>
  *
- * @since 9.0
+ * @since 10.0
  */
 @CompileStatic
 final class ForgeEnvironment {

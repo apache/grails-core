@@ -64,7 +64,7 @@ interface ProjectGenerator {
      *
      * @param selectedFeatures the names of the selected features, of the framework or of a pack
      * @param packs the feature packs to choose from
-     * @since 9.0
+     * @since 10.0
      */
     default GeneratorContext createGeneratorContext(
             ApplicationType applicationType,
@@ -89,7 +89,7 @@ interface ProjectGenerator {
      * default and is named here is not applied. A name that is no feature, that cannot be selected by
      * name, that is selected too or that a feature of the application requires is refused with an
      * {@link IllegalArgumentException}
-     * @since 9.0
+     * @since 10.0
      */
     default GeneratorContext createGeneratorContext(
             ApplicationType applicationType,
@@ -110,7 +110,7 @@ interface ProjectGenerator {
      * The features an application of a type can have when the given feature packs are there to choose
      * from besides the features of the framework, for listing them.
      *
-     * @since 9.0
+     * @since 10.0
      */
     default AvailableFeatures availableFeatures(ApplicationType applicationType, Collection<Pack> packs) {
         throw new UnsupportedOperationException('This generator does not take feature packs')

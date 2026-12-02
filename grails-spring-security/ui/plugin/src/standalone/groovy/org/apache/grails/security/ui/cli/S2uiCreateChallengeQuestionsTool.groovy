@@ -40,7 +40,7 @@ import org.apache.grails.core.cli.ToolSupport
  * <p>The parameters are declared on the class, and the command reads them from its command line itself, which
  * says what a number of questions that is none is.</p>
  *
- * @since 9.0
+ * @since 10.0
  */
 @CompileStatic
 @ToolParameter(index = 0, label = 'DOMAIN-CLASS-PACKAGE', arity = '1',

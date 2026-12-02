@@ -42,7 +42,7 @@ import jakarta.annotation.Nonnull
  * contribute before that: a contribution made afterwards is an error, not a line that silently goes
  * missing.</p>
  *
- * @since 9.0
+ * @since 10.0
  */
 @CompileStatic
 class BuildFileContributions {

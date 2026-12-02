@@ -35,7 +35,7 @@ import org.grails.forge.options.Options
  * one of the values the descriptor lists ({@code choice}). It is data: nothing of it is run, and where
  * it is written is for the templates of the pack to say.</p>
  *
- * @since 9.0
+ * @since 10.0
  */
 @CompileStatic
 @EqualsAndHashCode

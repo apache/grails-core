@@ -24,7 +24,7 @@ import groovy.transform.CompileStatic
  * Thrown when the descriptor of a feature pack cannot be used. It lists every problem found, each with
  * the place in the descriptor it was found at, so an author can correct them in one pass.
  *
- * @since 9.0
+ * @since 10.0
  */
 @CompileStatic
 class PackDescriptorException extends RuntimeException {

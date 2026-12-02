@@ -50,7 +50,7 @@ import groovy.transform.CompileStatic
  * rule is checked and nothing of a declaration that breaks one is used or repeated. A reader ignores
  * a member it does not know.</p>
  *
- * @since 9.0
+ * @since 10.0
  */
 @CompileStatic
 final class CommandOptions {

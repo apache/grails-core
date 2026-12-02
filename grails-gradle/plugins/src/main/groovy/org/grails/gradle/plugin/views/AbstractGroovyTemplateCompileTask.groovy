@@ -150,7 +150,7 @@ abstract class AbstractGroovyTemplateCompileTask extends AbstractCompile {
      * exist. Fingerprinted by path under the directory, so a checkout elsewhere reuses what this one
      * compiled.
      *
-     * @since 9.0
+     * @since 10.0
      */
     @InputFiles
     @IgnoreEmptyDirectories

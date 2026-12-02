@@ -46,7 +46,7 @@ import org.gradle.api.provider.Property
  *     }
  * }</code></pre>
  *
- * @since 9.0
+ * @since 10.0
  */
 @CompileStatic
 class GrailsForgePackTestOptions {

@@ -55,7 +55,7 @@ import groovy.transform.CompileStatic
  * catalog of the tools does not make the file out of date, and a tool runs while the application
  * does not compile.</p>
  *
- * @since 9.0
+ * @since 10.0
  */
 @CompileStatic
 final class StandaloneToolsFile {

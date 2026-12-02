@@ -58,7 +58,7 @@ class DefaultTemplateRenderer implements TemplateRenderer {
      *
      * @param path the path of a template
      * @param replacements the values of the placeholders, see {@link org.grails.forge.application.Project#getProperties()}
-     * @since 9.0
+     * @since 10.0
      */
     static String resolvePath(String path, Map<String, String> replacements) {
         Pattern pattern = Pattern.compile('\\{(.+?)\\}')

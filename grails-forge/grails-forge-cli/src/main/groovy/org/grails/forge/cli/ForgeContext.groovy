@@ -32,7 +32,7 @@ import org.springframework.context.ConfigurableApplicationContext
  * the others, the help and the list of commands among them, never do. So a command that needs
  * nothing of the generator runs without it, and runs when the generator cannot be started.
  *
- * @since 9.0
+ * @since 10.0
  */
 @CompileStatic
 final class ForgeContext implements Supplier<ApplicationContext>, Closeable {

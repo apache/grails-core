@@ -52,7 +52,7 @@ import picocli.CommandLine
  * named; with {@code --type}, and anywhere else, it is a new application of the type, which is
  * {@code web} when none is named, as {@code create-app} creates it.
  *
- * @since 9.0
+ * @since 10.0
  */
 @CompileStatic
 final class FeatureScope {

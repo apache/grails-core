@@ -24,7 +24,7 @@ import groovy.transform.CompileStatic
  * A generated project cannot be changed as it was asked. The message is one line that says why and,
  * where there is something to do about it, what; it names files by their paths in the project.
  *
- * @since 9.0
+ * @since 10.0
  */
 @CompileStatic
 class ProjectChangeException extends RuntimeException {
@@ -35,7 +35,7 @@ class ProjectChangeException extends RuntimeException {
     /**
      * The application has the record of how it was generated, which is not replaced by one that is worked out from its files.
      *
-     * @since 9.0
+     * @since 10.0
      */
     public static final String GENERATED_RECORD = 'generated-record'
 

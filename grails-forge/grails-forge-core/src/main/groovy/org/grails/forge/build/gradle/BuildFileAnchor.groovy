@@ -23,7 +23,7 @@ import groovy.transform.CompileStatic
 /**
  * The places in the generated build file where a feature can add a free-form block.
  *
- * @since 9.0
+ * @since 10.0
  * @see BuildFileContributions#block(BuildFileAnchor, String)
  */
 @CompileStatic

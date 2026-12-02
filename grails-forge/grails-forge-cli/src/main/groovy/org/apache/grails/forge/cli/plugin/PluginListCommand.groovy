@@ -27,7 +27,7 @@ import picocli.CommandLine
  * that command, with its options and what it writes; only the commands it names are those of
  * {@code plugin}.
  *
- * @since 9.0
+ * @since 10.0
  */
 @CommandLine.Command(name = PluginListCommand.NAME, description = [
         'Lists the Grails plugins: those of this release of Grails, and those of the plugin index of Grails, which is read from the network.',

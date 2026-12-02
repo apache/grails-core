@@ -65,7 +65,7 @@ import java.util.function.Supplier
  * Adds features to the application in the current directory, which has to have the state the
  * generator wrote under {@code .grails}.
  *
- * @since 9.0
+ * @since 10.0
  */
 @CommandLine.Command(name = FeatureAddCommand.NAME, description = [
         'Adds features to the application in the current directory: its files and its record become those of an application that was created with them. ' +

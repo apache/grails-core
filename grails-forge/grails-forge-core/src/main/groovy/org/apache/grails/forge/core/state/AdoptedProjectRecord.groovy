@@ -39,7 +39,7 @@ import java.nio.charset.StandardCharsets
  * that create the classes of an application read from both what they read from the record of a
  * generated one.
  *
- * @since 9.0
+ * @since 10.0
  */
 @CompileStatic
 final class AdoptedProjectRecord {
@@ -112,7 +112,7 @@ final class AdoptedProjectRecord {
      * @param lockBytes the lock the generator wrote with it
      * @return the manifest and the lock of the adopted record, by their paths in the project
      * @throws ProjectStateException when the two are not a manifest and a lock this version reads
-     * @since 9.0
+     * @since 10.0
      */
     static Map<String, byte[]> adopted(byte[] manifestBytes, byte[] lockBytes) {
         ProjectManifest written = ProjectManifest.read(manifestBytes)

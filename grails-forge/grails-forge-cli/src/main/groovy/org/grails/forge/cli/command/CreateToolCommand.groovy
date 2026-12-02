@@ -62,7 +62,7 @@ import picocli.CommandLine
  * package is taken as it is given, with a warning in a plugin when a source of that package is in a
  * folder of another of its jars.</p>
  *
- * @since 9.0
+ * @since 10.0
  */
 @CommandLine.Command(name = CreateToolCommand.NAME, description = [
         'Creates a tool of the application: a class the grails command runs by its name.',

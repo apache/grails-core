@@ -27,7 +27,7 @@ import org.grails.forge.util.VersionInfo
  * selects for {@code sdk env}: Java, the {@code grails} command line, Gradle and Groovy. A project
  * without the file has nothing to check: Forge does not write one.
  *
- * @since 9.0
+ * @since 10.0
  */
 @CompileStatic
 final class SdkmanrcCheck extends HealthCheck {

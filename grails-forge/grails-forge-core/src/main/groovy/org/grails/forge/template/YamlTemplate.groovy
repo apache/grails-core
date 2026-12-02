@@ -44,7 +44,7 @@ class YamlTemplate implements Template {
     /**
      * @param config the content of a configuration file, with its keys in the order they are to have
      * @return the YAML the generator writes for it
-     * @since 9.0
+     * @since 10.0
      */
     static String dump(Map<String, Object> config) {
         DumperOptions options = new DumperOptions()

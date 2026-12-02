@@ -25,7 +25,7 @@ import picocli.CommandLine
  * {@code assemble}, also {@code war} and {@code package}: the Gradle task {@code assemble} of the
  * project, for the production environment unless another one is given.
  *
- * @since 9.0
+ * @since 10.0
  */
 @CommandLine.Command(name = 'assemble', aliases = ['war', 'package'],
         description = [

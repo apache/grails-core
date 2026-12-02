@@ -27,7 +27,7 @@ import groovy.transform.CompileStatic
  * network, and their versions are those the Grails BOM of this release manages, which the list
  * therefore does not have.
  *
- * @since 9.0
+ * @since 10.0
  */
 @CompileStatic
 final class BundledPlugins {

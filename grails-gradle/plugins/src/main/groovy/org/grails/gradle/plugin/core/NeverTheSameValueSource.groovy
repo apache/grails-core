@@ -31,7 +31,7 @@ import org.gradle.api.provider.ValueSourceParameters
  * instead of failing it: a dependency a repository did not have, which the next build has to look for
  * again.</p>
  *
- * @since 9.0
+ * @since 10.0
  */
 @CompileStatic
 abstract class NeverTheSameValueSource implements ValueSource<String, ValueSourceParameters.None> {

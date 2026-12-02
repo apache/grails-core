@@ -33,7 +33,7 @@ import groovy.transform.CompileStatic
  * task whose name ends in {@code Test}, before any other: the task that is not the phase has none,
  * and is run by its own name.</p>
  *
- * @since 9.0
+ * @since 10.0
  */
 @CompileStatic
 final class TestPhaseNames {

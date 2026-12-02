@@ -48,7 +48,7 @@ import picocli.CommandLine
  * whole, and nothing is short for them, so that {@code r} and {@code ru}, which start
  * {@code run-script} and {@code run-tool} too, are no command, and {@code st} is {@code stats}.</p>
  *
- * @since 9.0
+ * @since 10.0
  */
 @CompileStatic
 final class ShortForms {

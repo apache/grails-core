@@ -29,7 +29,7 @@ import org.grails.forge.options.JdkVersion
  * built for, and, for a record that {@code project migrate} wrote, the version of Java the record has
  * against the one the classes are compiled for. Each setting is named with its line.
  *
- * @since 9.0
+ * @since 10.0
  */
 @CompileStatic
 final class JavaTargetCheck extends HealthCheck {

@@ -41,7 +41,7 @@ import picocli.CommandLine
  * A feature of a feature pack the application does not have is spoken of as {@code feature add}
  * would add it: the pack is taken with the options of that command, by that command.
  *
- * @since 9.0
+ * @since 10.0
  */
 @CompileStatic
 abstract class FeatureQueryCommand extends BaseCommand implements Callable<Integer> {

@@ -81,7 +81,7 @@ import org.yaml.snakeyaml.resolver.Resolver
  * {@code applicationTypes}, {@code requires}, {@code oneOf} or {@code category}, and a feature has
  * none of the three keys of a preset. A pack Forge has in itself is a feature.</p>
  *
- * @since 9.0
+ * @since 10.0
  */
 @CompileStatic
 class PackDescriptorParser {
@@ -1647,7 +1647,7 @@ class PackDescriptorParser {
      * @return whether it has a character that a name, a key or an address cannot have: a control
      * character, a format character, which is not shown, half of a pair, a character of private use
      * or a line or paragraph separator
-     * @since 9.0
+     * @since 10.0
      */
     static boolean hasUnsafeCharacter(String text) {
         return UNSAFE_CHARACTER.matcher(text).find()
@@ -1657,7 +1657,7 @@ class PackDescriptorParser {
      * @param step one step of a path
      * @return whether a file or a directory of that name cannot be made on Windows, whatever comes
      * after its first dot: the name of a device, such as {@code aux} or {@code com1}
-     * @since 9.0
+     * @since 10.0
      */
     static boolean isDeviceName(String step) {
         return !step.equalsIgnoreCase('.git') && RESERVED_STEP.matcher(step).matches()

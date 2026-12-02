@@ -74,7 +74,7 @@ import org.grails.build.parsing.DefaultCommandLine
  * argument {@code --grails-args-file=<path>} that names a file that holds them (see
  * {@link CommandArgumentsFile}).</p>
  *
- * @since 9.0
+ * @since 10.0
  */
 @CompileStatic
 class ScriptCommandRunner {

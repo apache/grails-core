@@ -25,7 +25,7 @@ import groovy.transform.CompileStatic
  * {@code help --json} of the directory, whether the directory is in a project, and the fingerprint of
  * the files the tools depend on. Nothing of it can be changed: a change of the directory makes a new one.
  *
- * @since 9.0
+ * @since 10.0
  */
 @CompileStatic
 final class McpToolSet {

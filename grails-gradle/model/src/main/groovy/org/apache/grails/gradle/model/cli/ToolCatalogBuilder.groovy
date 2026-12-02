@@ -47,7 +47,7 @@ import org.grails.io.support.FactoriesLoaderSupport
  * without control characters and no more than that: who shows them treats them as text of a
  * stranger.</p>
  *
- * @since 9.0
+ * @since 10.0
  */
 @CompileStatic
 class ToolCatalogBuilder {

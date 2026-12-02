@@ -38,7 +38,7 @@ import picocli.CommandLine
  * the same cases ({@code tool-arguments-cases.json}), except that whether a whole number fits a field of
  * the type {@code int} is known only to the class that runs the tool.</p>
  *
- * @since 9.0
+ * @since 10.0
  */
 @CompileStatic
 final class ToolDeclarations {

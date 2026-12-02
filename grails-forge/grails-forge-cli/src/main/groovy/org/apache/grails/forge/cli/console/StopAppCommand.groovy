@@ -36,7 +36,7 @@ import picocli.CommandLine
  * process is ended. A {@code run-app} that stays with its application recorded itself: it is asked to
  * end the build it runs, which it does, and no process is ended by this command.</p>
  *
- * @since 9.0
+ * @since 10.0
  */
 @CommandLine.Command(name = 'stop-app', aliases = ['stop'],
         description = [

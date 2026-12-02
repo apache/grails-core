@@ -58,7 +58,7 @@ import org.grails.forge.template.Writable
  * framework like one written as a class, and like that one it is not held to what the other features
  * set: the pack that is given to a generation is, and is the one a refusal names.</p>
  *
- * @since 9.0
+ * @since 10.0
  */
 @CompileStatic
 class PackFeature implements Feature {

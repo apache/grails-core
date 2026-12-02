@@ -57,7 +57,7 @@ import org.apache.grails.forge.cli.pack.PackCatalog.Version
  * and no link, to belong to the user and to be writable by nobody else, or no copy is read or
  * written. A catalog of a file is read every time.</p>
  *
- * @since 9.0
+ * @since 10.0
  */
 @CompileStatic
 final class PackCatalogs {

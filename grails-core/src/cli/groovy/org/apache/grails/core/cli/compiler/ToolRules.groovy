@@ -44,7 +44,7 @@ import org.apache.grails.gradle.model.cli.ToolDescriptor
  * <p>Nothing of this is checked for a source in a folder of tests ({@link ToolSource#isExempt()}),
  * and the compiler does not see a source without a file.</p>
  *
- * @since 9.0
+ * @since 10.0
  */
 @PackageScope
 @CompileStatic

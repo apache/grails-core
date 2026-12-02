@@ -51,7 +51,7 @@ import java.util.regex.Pattern
  * beside its place and then moved into it; and what is in it is a copy, which can be removed at any
  * time.</p>
  *
- * @since 9.0
+ * @since 10.0
  */
 @CompileStatic
 final class PackJarCache {

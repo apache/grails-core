@@ -33,7 +33,7 @@ import org.grails.forge.util.VersionInfo
  * {@code distributionSha256Sum}, against the SHA-256 Gradle publishes where the wrapper names the
  * binary distribution {@code create-app} generates with, from {@code services.gradle.org}.
  *
- * @since 9.0
+ * @since 10.0
  */
 @CompileStatic
 final class GradleWrapperCheck extends HealthCheck {

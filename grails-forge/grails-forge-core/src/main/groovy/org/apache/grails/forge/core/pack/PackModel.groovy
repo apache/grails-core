@@ -66,7 +66,7 @@ import org.grails.forge.util.VersionInfo
  * one name more, which is not of the template API: {@code versionsOfForge}, the version of each of
  * those artifacts by its name.</p>
  *
- * @since 9.0
+ * @since 10.0
  */
 @CompileStatic
 final class PackModel {

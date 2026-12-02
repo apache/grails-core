@@ -35,7 +35,7 @@ import org.grails.forge.cli.util.GitPattern
  * {@code .gitignore} in a directory decides for what is below it, a deeper one before one above, and
  * nothing below a directory that is left out is committed, as Git does it.
  *
- * @since 9.0
+ * @since 10.0
  */
 @CompileStatic
 final class GitFilesCheck extends HealthCheck {

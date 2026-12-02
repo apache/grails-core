@@ -39,7 +39,7 @@ import groovy.transform.CompileStatic
  * {@code .grails} are directories, not links, and it is owned by the user who runs the command; a
  * file in it is read and replaced only when it is a regular file.</p>
  *
- * @since 9.0
+ * @since 10.0
  */
 @CompileStatic
 final class RunDirectory {

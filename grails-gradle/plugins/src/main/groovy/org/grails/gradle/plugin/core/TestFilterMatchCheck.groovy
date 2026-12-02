@@ -36,7 +36,7 @@ import org.gradle.work.DisableCachingByDefault
  * tasks of the build that ran, each of which passes without a match when the filter is given to
  * several of them, see {@link TestFilterAcrossTasks}.
  *
- * @since 9.0
+ * @since 10.0
  */
 @CompileStatic
 @DisableCachingByDefault(because = 'It reads a few numbers and has no output')

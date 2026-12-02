@@ -27,7 +27,7 @@ import picocli.CommandLine
  * an application of this Grails gets and what it is for. See {@link PluginsCommand} for where the
  * plugins are known from.
  *
- * @since 9.0
+ * @since 10.0
  */
 @CommandLine.Command(name = ListPluginsCommand.NAME, description = [
         'Lists the Grails plugins: those of this release of Grails, and those of the plugin index of Grails, which is read from the network.',

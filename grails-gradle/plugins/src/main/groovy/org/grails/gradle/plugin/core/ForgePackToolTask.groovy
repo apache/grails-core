@@ -52,7 +52,7 @@ import org.gradle.work.DisableCachingByDefault
  * of what the Grails plugins do to the versions of every other configuration of the project. A class
  * path of Forge that the repositories of the build gave only a part of is not started.</p>
  *
- * @since 9.0
+ * @since 10.0
  */
 @CompileStatic
 @DisableCachingByDefault(because = 'Each task of a pack tool says for itself why its result is not kept')

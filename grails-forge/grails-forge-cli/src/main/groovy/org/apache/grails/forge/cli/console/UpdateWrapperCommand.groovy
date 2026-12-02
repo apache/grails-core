@@ -31,7 +31,7 @@ import picocli.CommandLine
  * {@code ./grailsw update-wrapper}, the wrapper first downloads the command line of the version the
  * project names again, and that command line then replaces the wrapper it was started by.
  *
- * @since 9.0
+ * @since 10.0
  */
 @CommandLine.Command(name = WrapperFiles.COMMAND, description = [
         'Replaces the Grails wrapper of the project by that of this version of Grails.',

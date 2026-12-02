@@ -48,7 +48,7 @@ import groovy.transform.CompileStatic
  * {@code null}. Numbers are written as Java writes them; {@code NaN} and the infinities are no JSON,
  * and a result with one is not written.</p>
  *
- * @since 9.0
+ * @since 10.0
  */
 @CompileStatic
 final class ToolResultFile {

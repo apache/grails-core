@@ -31,7 +31,7 @@ import picocli.CommandLine
  * {@code create-unit-test}: a specification under {@code src/test/groovy} that needs nothing of a running
  * application.
  *
- * @since 9.0
+ * @since 10.0
  */
 @CommandLine.Command(name = CreateUnitTestCommand.NAME, description = 'Creates a unit test')
 @CompileStatic

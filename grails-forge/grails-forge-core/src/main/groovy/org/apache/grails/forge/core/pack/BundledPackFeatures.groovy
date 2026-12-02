@@ -47,7 +47,7 @@ import org.springframework.beans.factory.support.RootBeanDefinition
  * {@link #PRECOMPILED_PROPERTY} set to {@code false} every template is compiled, as it is for a pack
  * that is not of Forge.</p>
  *
- * @since 9.0
+ * @since 10.0
  */
 @CompileStatic
 class BundledPackFeatures implements BeanDefinitionRegistryPostProcessor {

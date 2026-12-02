@@ -28,7 +28,7 @@ import org.apache.grails.forge.cli.console.ToolCatalogFile
  * current and says that the build could not list everything, such as when the class path the tools
  * run with does not resolve, is named with the first thing the build says.
  *
- * @since 9.0
+ * @since 10.0
  */
 @CompileStatic
 final class ToolCatalogCheck extends HealthCheck {

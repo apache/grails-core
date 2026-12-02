@@ -41,7 +41,7 @@ import org.grails.forge.options.ServletImpl
  * framework. An option a preset gives is not a choice the features have to keep to, as an option that is
  * given is: it is what the application gets when nothing else decides.</p>
  *
- * @since 9.0
+ * @since 10.0
  */
 @CompileStatic
 @EqualsAndHashCode

@@ -40,7 +40,7 @@ import org.apache.grails.gradle.model.cli.ToolDescriptor
  * <p>Either kind can also implement {@link ToolSupport}, which adds what a tool that writes files
  * needs: templates, files, models and the arguments of the command line.</p>
  *
- * @since 9.0
+ * @since 10.0
  */
 @CompileStatic
 trait GrailsTool implements Named, Described {
@@ -55,7 +55,7 @@ trait GrailsTool implements Named, Described {
      * <p>The value has to be the constant {@code true} or {@code false}: the compiler reads it from the
      * source, without running the tool.</p>
      *
-     * @since 9.0
+     * @since 10.0
      */
     boolean readsInput = false
 

@@ -30,7 +30,7 @@ import groovy.transform.CompileStatic
  * name is named. Declarations that say the same of an option are one declaration, of the first
  * element that has it.</p>
  *
- * @since 9.0
+ * @since 10.0
  */
 @CompileStatic
 class CommandOptionCatalog {

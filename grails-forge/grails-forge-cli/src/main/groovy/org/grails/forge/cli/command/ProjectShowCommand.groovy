@@ -65,7 +65,7 @@ import java.util.regex.Pattern
  * Says how the application in the current directory was generated, from the record the generator
  * left under {@code .grails}, and with which command line it is created again.
  *
- * @since 9.0
+ * @since 10.0
  */
 @CommandLine.Command(name = ProjectShowCommand.NAME, description = [
         'Says how the application in the current directory was generated: its type, name and package, its options, the features that were asked for ' +

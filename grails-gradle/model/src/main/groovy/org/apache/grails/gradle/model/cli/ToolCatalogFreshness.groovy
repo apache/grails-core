@@ -50,7 +50,7 @@ import groovy.transform.CompileStatic
  * the build reads: when the link itself was made says nothing of it. A link that leads to no file is
  * no file. A link to a directory below one of the directories is not followed.</p>
  *
- * @since 9.0
+ * @since 10.0
  */
 @CompileStatic
 final class ToolCatalogFreshness {

@@ -31,7 +31,7 @@ import org.apache.grails.forge.cli.console.WrapperFiles
  * and what an update of it that did not end left beside it. A project without one has nothing to
  * check: the installed {@code grails} runs its commands.
  *
- * @since 9.0
+ * @since 10.0
  */
 @CompileStatic
 final class GrailsWrapperCheck extends HealthCheck {

@@ -66,7 +66,7 @@ import java.nio.file.attribute.BasicFileAttributes
  * <p>The manifest is written last. A directory that has other files of the state and no manifest was
  * not generated to the end: generating into it again replaces what is there.</p>
  *
- * @since 9.0
+ * @since 10.0
  */
 @CompileStatic
 final class ProjectStateRecorder {
@@ -315,7 +315,7 @@ final class ProjectStateRecorder {
      * @param feature a feature of an application
      * @return the feature as the lock of the application has it: where it is from, and the commands it
      * gives the command line
-     * @since 9.0
+     * @since 10.0
      */
     static LockedFeature locked(Feature feature) {
         if (!(feature instanceof PackFeature)) {

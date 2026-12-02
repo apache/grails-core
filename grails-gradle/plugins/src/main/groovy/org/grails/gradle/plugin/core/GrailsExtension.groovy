@@ -70,7 +70,7 @@ class GrailsExtension {
      * {@code grails { legacyCommandSupport = true }} or the project property
      * {@code grailsLegacyCommandSupport}.
      *
-     * @since 9.0
+     * @since 10.0
      */
     public static final String LEGACY_COMMAND_SUPPORT_REMOVED =
             'legacyCommandSupport was removed in Grails 10: commands of Grails 7 are not run; see the upgrade notes'
@@ -228,7 +228,7 @@ class GrailsExtension {
      * }
      * </pre>
      *
-     * @since 9.0
+     * @since 10.0
      */
     final GrailsForgePackTestOptions forgePackTest
 
@@ -236,7 +236,7 @@ class GrailsExtension {
      * Configures the nested {@link #forgePackTest} options.
      *
      * @param configureClosure a closure applied to the {@link GrailsForgePackTestOptions}
-     * @since 9.0
+     * @since 10.0
      */
     void forgePackTest(@DelegatesTo(value = GrailsForgePackTestOptions, strategy = Closure.DELEGATE_FIRST) Closure<?> configureClosure) {
         configureClosure.delegate = this.forgePackTest

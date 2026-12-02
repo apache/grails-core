@@ -23,7 +23,7 @@ import groovy.transform.CompileStatic
 /**
  * How much a finding of {@code project health} matters, in the order the findings are reported.
  *
- * @since 9.0
+ * @since 10.0
  */
 @CompileStatic
 enum HealthLevel {

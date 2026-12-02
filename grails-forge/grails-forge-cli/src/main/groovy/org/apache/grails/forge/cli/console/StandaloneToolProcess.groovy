@@ -46,7 +46,7 @@ import org.apache.grails.gradle.model.cli.JvmOptions
  * every process it started when the command is cancelled or the command line ends, and its exit code
  * is that of the command: 0 when the command succeeded.</p>
  *
- * @since 9.0
+ * @since 10.0
  */
 @CompileStatic
 final class StandaloneToolProcess {

@@ -55,7 +55,7 @@ import groovy.transform.CompileStatic
  *
  * <p>A project without such a tool has a document without a path in it.</p>
  *
- * @since 9.0
+ * @since 10.0
  */
 @CompileStatic
 final class StandaloneToolsDocument {

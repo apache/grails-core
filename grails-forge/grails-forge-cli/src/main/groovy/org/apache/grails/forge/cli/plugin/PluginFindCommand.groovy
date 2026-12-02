@@ -27,7 +27,7 @@ import picocli.CommandLine
  * coordinates or their description. It is {@code plugin list} with the text it lists by, which this
  * command is not run without: the text is an argument the command line requires.
  *
- * @since 9.0
+ * @since 10.0
  */
 @CommandLine.Command(name = PluginFindCommand.NAME, description = [
         'Lists the Grails plugins that have a text in their name, their coordinates or their description, in whichever case: ' +

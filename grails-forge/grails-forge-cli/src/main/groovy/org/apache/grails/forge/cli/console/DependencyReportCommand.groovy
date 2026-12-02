@@ -25,7 +25,7 @@ import picocli.CommandLine
  * {@code dependency-report}: the Gradle task {@code dependencies} of the project, for all of its
  * configurations or for the one that is named.
  *
- * @since 9.0
+ * @since 10.0
  */
 @CommandLine.Command(name = 'dependency-report',
         description = [

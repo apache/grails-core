@@ -29,7 +29,7 @@ import org.apache.grails.forge.cli.pack.PackCatalog
  * index. Every text of a record is one line that a terminal and the command line take as text: what is
  * read from elsewhere is made so before it is kept, see {@link #line}.
  *
- * @since 9.0
+ * @since 10.0
  */
 @CompileStatic
 final class PluginRecord {

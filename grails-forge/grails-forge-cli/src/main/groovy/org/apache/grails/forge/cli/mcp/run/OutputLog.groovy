@@ -47,7 +47,7 @@ import org.apache.grails.forge.cli.mcp.McpNames
  *
  * <p>Outside a project nothing is kept.</p>
  *
- * @since 9.0
+ * @since 10.0
  */
 @CompileStatic
 final class OutputLog {
@@ -237,7 +237,7 @@ final class OutputLog {
     /**
      * Where the whole output of a call was kept, or why it was not.
      *
-     * @since 9.0
+     * @since 10.0
      */
     @CompileStatic
     static final class Kept {

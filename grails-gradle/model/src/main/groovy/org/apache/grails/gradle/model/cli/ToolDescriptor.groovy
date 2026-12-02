@@ -59,7 +59,7 @@ import grails.util.GrailsNameUtils
  * <p>This class holds what the writer of a descriptor (the compiler, in {@code grails-core-cli}) and
  * its reader (the catalog of the Grails Gradle plugin) have to agree on, the writing and the reading.</p>
  *
- * @since 9.0
+ * @since 10.0
  */
 @CompileStatic
 final class ToolDescriptor {

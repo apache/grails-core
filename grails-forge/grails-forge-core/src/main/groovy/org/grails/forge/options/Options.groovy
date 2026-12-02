@@ -151,7 +151,7 @@ class Options {
      * feature of their kind that is selected or required. Of the Grails Data implementation only the
      * default value gives way, to a selected Hibernate 7: another value is a choice also when it is
      * not marked as given here, since a caller that passes one has no other way to say so.
-     * @since 9.0
+     * @since 10.0
      */
     Set<OptionName> getGiven() {
         return given
@@ -160,7 +160,7 @@ class Options {
     /**
      * @param given the options that were given by whoever asked for the application
      * @return these options with those marked as given, and no others
-     * @since 9.0
+     * @since 10.0
      */
     Options withGiven(Collection<OptionName> given) {
         Set<OptionName> names = given.isEmpty() ? Collections.<OptionName>emptySet() : Collections.unmodifiableSet(EnumSet.copyOf(given))
@@ -171,7 +171,7 @@ class Options {
      * @return whether the application is a project of a Gradle build that is not its own: it then has
      * only its own files, and none of those that belong to the root of a build, such as the Gradle
      * wrapper and the settings
-     * @since 9.0
+     * @since 10.0
      */
     boolean isSubproject() {
         return subproject
@@ -180,7 +180,7 @@ class Options {
     /**
      * @param subproject whether the application is a project of a Gradle build that is not its own
      * @return these options for such an application, or for one that is a build of its own
-     * @since 9.0
+     * @since 10.0
      */
     Options withSubproject(boolean subproject) {
         return new Options(reloading, gormImpl, servletImpl, javaVersion, operatingSystem, given, subproject, featureOptions)
@@ -190,7 +190,7 @@ class Options {
      * @return the options that were given for features, as they were given: by the name of the feature,
      * the value of each option by its name. A feature pack declares the options its feature takes as
      * {@code parameters}
-     * @since 9.0
+     * @since 10.0
      */
     Map<String, Map<String, String>> getFeatureOptions() {
         return featureOptions
@@ -199,7 +199,7 @@ class Options {
     /**
      * @param featureOptions the options of features, by the name of the feature and then of the option
      * @return these options with those of the features
-     * @since 9.0
+     * @since 10.0
      */
     Options withFeatureOptions(Map<String, Map<String, String>> featureOptions) {
         Map<String, Map<String, String>> copy = new TreeMap<>()

@@ -29,7 +29,7 @@ import groovy.transform.CompileStatic
  * {@code org.apache.grails} or starts with {@code org.apache.grails.}. The tools of any other origin
  * get the defaults of the protocol, and their declaration is still in the {@code _meta} of the tool.
  *
- * @since 9.0
+ * @since 10.0
  */
 @CompileStatic
 final class ProjectToolHints {

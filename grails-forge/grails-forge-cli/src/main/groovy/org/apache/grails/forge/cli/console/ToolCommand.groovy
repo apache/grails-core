@@ -56,7 +56,7 @@ import picocli.CommandLine
  * and kept for whoever ran the command line in its process ({@link ToolResult}); at the terminal
  * nothing is said of it.</p>
  *
- * @since 9.0
+ * @since 10.0
  */
 @CommandLine.Command(name = 'tool', preprocessor = ToolCommand.EverythingIsTheTools)
 @CompileStatic

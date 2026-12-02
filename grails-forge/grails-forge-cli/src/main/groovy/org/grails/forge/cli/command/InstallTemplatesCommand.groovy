@@ -35,7 +35,7 @@ import picocli.CommandLine
  * {@code src/main/templates}, where those commands read them from then on. A template the project has
  * already is kept unless the command is forced.
  *
- * @since 9.0
+ * @since 10.0
  */
 @CommandLine.Command(name = InstallTemplatesCommand.NAME, description = 'Copies the templates of the code generation commands into src/main/templates')
 @CompileStatic

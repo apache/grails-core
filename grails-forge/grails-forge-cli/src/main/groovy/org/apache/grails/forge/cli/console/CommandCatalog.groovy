@@ -44,7 +44,7 @@ import picocli.CommandLine
  * commands of the CLI itself come first: a short form that fits one of them is not one of a command
  * of the application or of its plugins.</p>
  *
- * @since 9.0
+ * @since 10.0
  */
 @CompileStatic
 final class CommandCatalog {

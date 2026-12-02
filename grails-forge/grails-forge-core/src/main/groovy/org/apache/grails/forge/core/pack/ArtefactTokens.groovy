@@ -28,7 +28,7 @@ import java.util.regex.Pattern
  * such a template is run. The command line renders the templates; what a token is, and which there
  * are, is said here, so that a feature pack is checked against the same tokens when it is read.
  *
- * @since 9.0
+ * @since 10.0
  */
 @CompileStatic
 final class ArtefactTokens {

@@ -40,7 +40,7 @@ import java.lang.annotation.Target
  * <p>The members have to be constants: the compiler reads them from the source, without running the
  * tool. They are hints, which a program may trust or not; they are no permission.</p>
  *
- * @since 9.0
+ * @since 10.0
  */
 @Documented
 @Retention(RetentionPolicy.RUNTIME)

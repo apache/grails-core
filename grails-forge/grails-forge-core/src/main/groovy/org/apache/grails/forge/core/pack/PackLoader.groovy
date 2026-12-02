@@ -32,7 +32,7 @@ import org.apache.grails.forge.core.pack.PackDescriptor.PackFile
 /**
  * Reads a feature pack from where it is kept.
  *
- * @since 9.0
+ * @since 10.0
  */
 @CompileStatic
 class PackLoader {

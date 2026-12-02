@@ -37,7 +37,7 @@ import org.grails.forge.util.VersionInfo
  * it they share, each read once, as text and within bounds, when a check first asks for it. Nothing
  * of the project is run, and nothing is asked of the network.
  *
- * @since 9.0
+ * @since 10.0
  */
 @CompileStatic
 final class HealthContext {

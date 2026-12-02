@@ -46,7 +46,7 @@ import picocli.CommandLine
  * the same rules, after the tools the build lists: a script does not take the name of one of
  * those either.</p>
  *
- * @since 9.0
+ * @since 10.0
  */
 @CompileStatic
 final class ProjectTools {

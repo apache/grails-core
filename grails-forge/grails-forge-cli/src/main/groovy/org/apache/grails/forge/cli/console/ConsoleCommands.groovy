@@ -33,7 +33,7 @@ import picocli.CommandLine
  * they are added to the command line. Most are there in every directory and say so when it is in no
  * project; the two that package and publish a plugin are there in a plugin project only.
  *
- * @since 9.0
+ * @since 10.0
  */
 @CompileStatic
 final class ConsoleCommands {
@@ -49,7 +49,7 @@ final class ConsoleCommands {
      * What the commands of this process run in: one command line, the interactive shell, or a server of
      * the Model Context Protocol that runs a command line for each call of a tool.
      *
-     * @since 9.0
+     * @since 10.0
      */
     enum Session {
 
@@ -79,7 +79,7 @@ final class ConsoleCommands {
     /**
      * @return what the commands of this process run in now; {@link Session#NONE} unless the interactive
      * shell or {@code grails mcp} said otherwise
-     * @since 9.0
+     * @since 10.0
      */
     static Session getSession() {
         return session
@@ -90,7 +90,7 @@ final class ConsoleCommands {
      * while they run, and say {@link Session#NONE} when they end.
      *
      * @param running what the commands run in; {@code null} is {@link Session#NONE}
-     * @since 9.0
+     * @since 10.0
      */
     static void setSession(Session running) {
         session = running ?: Session.NONE

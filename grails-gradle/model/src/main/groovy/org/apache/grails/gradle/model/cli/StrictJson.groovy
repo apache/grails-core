@@ -40,7 +40,7 @@ import groovy.transform.CompileStatic
  * <p>A value is a {@link Map} (in the order of the text), a {@link List}, a {@link String}, a
  * {@link Numeral}, a {@link Boolean} or {@code null}.</p>
  *
- * @since 9.0
+ * @since 10.0
  */
 @CompileStatic
 final class StrictJson {

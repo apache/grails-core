@@ -43,7 +43,7 @@ import java.util.function.Function
  * the project as text and changes nothing; it runs no Gradle, no generator and nothing of the network.
  * It is run in a project that is still on Grails 7, 8 or 9 as well, where it says what Grails 10 asks of it.
  *
- * @since 9.0
+ * @since 10.0
  */
 @CommandLine.Command(name = ProjectHealthCommand.NAME, description = [
         'Says what the files of the project in the current directory show of its state: what makes its build fail (error), what the upgrade notes ask for ' +

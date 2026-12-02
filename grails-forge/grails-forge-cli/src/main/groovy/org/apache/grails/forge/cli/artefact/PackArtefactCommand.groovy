@@ -40,7 +40,7 @@ import picocli.CommandLine
  * are text in which tokens are replaced, and nothing of them is run. Neither the feature pack nor the
  * project generator is asked for anything.</p>
  *
- * @since 9.0
+ * @since 10.0
  */
 @CommandLine.Command(name = 'create-class-of-feature')
 @CompileStatic

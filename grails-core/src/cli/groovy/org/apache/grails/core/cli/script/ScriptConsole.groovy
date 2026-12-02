@@ -31,7 +31,7 @@ import grails.build.logging.GrailsConsole
  * and no line reader, and so reads and writes no history file in the home directory of the user:
  * the JVM of the build has no terminal, and the build gives a script nothing to read.
  *
- * @since 9.0
+ * @since 10.0
  */
 @CompileStatic
 class ScriptConsole extends GrailsConsole {

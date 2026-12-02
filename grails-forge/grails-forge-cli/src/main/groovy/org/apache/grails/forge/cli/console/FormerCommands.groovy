@@ -35,7 +35,7 @@ import picocli.CommandLine
  * command line to type, with the environment after the command as {@code -Dgrails.env}: the
  * command that follows is named in it only by a name it has here.</p>
  *
- * @since 9.0
+ * @since 10.0
  */
 @CompileStatic
 final class FormerCommands {

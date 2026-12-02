@@ -31,7 +31,7 @@ import org.grails.forge.template.StringTemplate
  * Writes the files of one command into a project, all of them or none: when one cannot be written,
  * what the command wrote before it is taken back, and a file it replaced is what it was again.
  *
- * @since 9.0
+ * @since 10.0
  */
 @CompileStatic
 final class ProjectFiles {

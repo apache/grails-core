@@ -29,7 +29,7 @@ import picocli.CommandLine
  * into the local Maven repository by {@code publishToMavenLocal} now, so the command runs nothing and
  * says what to run.
  *
- * @since 9.0
+ * @since 10.0
  */
 @CommandLine.Command(name = 'install', hidden = true,
         description = 'Says how a plugin is installed into the local Maven repository: with the Gradle task publishToMavenLocal')

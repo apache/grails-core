@@ -27,7 +27,7 @@ import groovy.transform.PackageScope
  * nothing of the protocol's library: its schema, annotations and {@code _meta} are maps, lists,
  * strings, numbers and booleans, ready to be written as JSON, and none of them can be changed.
  *
- * @since 9.0
+ * @since 10.0
  */
 @CompileStatic
 final class McpTool {

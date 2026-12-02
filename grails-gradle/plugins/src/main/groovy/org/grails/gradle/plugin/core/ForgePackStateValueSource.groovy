@@ -51,7 +51,7 @@ import org.gradle.api.provider.ValueSourceParameters
  * <p>Read while the build is configured, the value is an input of the configuration cache. Read as the
  * input of a task only, it is read again by every build.</p>
  *
- * @since 9.0
+ * @since 10.0
  */
 @CompileStatic
 abstract class ForgePackStateValueSource implements ValueSource<String, Parameters> {

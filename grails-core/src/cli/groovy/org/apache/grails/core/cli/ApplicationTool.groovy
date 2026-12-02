@@ -42,7 +42,7 @@ import org.springframework.context.ConfigurableApplicationContext
  * it: {@link #getApplicationContext()} is {@code null}. The value has to be the constant
  * {@code true} or {@code false}: the build reads it from the source, without running the tool.</p>
  *
- * @since 9.0
+ * @since 10.0
  */
 @CompileStatic
 trait ApplicationTool implements GrailsTool {

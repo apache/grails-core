@@ -31,7 +31,7 @@ import picocli.CommandLine
  * by each command, which says whether it is run without one. See {@link PluginsCommand} for where the
  * plugins are known from.
  *
- * @since 9.0
+ * @since 10.0
  */
 @CompileStatic
 abstract class PluginListingCommand extends PluginsCommand {

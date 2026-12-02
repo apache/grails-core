@@ -28,7 +28,7 @@ import org.grails.forge.util.VersionInfo
  * {@link HealthLevel#SKIPPED} finding with the reason when it cannot decide. A check that cannot
  * decide never says that it found nothing.
  *
- * @since 9.0
+ * @since 10.0
  */
 @CompileStatic
 abstract class HealthCheck {

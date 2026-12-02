@@ -55,7 +55,7 @@ class ExecutionContext {
      * executionContext.result = [count: 3, files: written]
      * </pre>
      *
-     * @since 9.0
+     * @since 10.0
      */
     Object result
 
@@ -80,7 +80,7 @@ class ExecutionContext {
      *
      * @return the type of the application and its features; never {@code null}, and for a project
      * without a record one that is not recorded
-     * @since 9.0
+     * @since 10.0
      */
     ProjectInfo getProject() {
         if (project == null) {

@@ -43,7 +43,7 @@ import org.codehaus.groovy.transform.trait.Traits
  * a tool that reads what is typed. These are heuristics: they see the names the code uses, not what
  * the code does, and only warn.
  *
- * @since 9.0
+ * @since 10.0
  */
 @PackageScope
 @CompileStatic

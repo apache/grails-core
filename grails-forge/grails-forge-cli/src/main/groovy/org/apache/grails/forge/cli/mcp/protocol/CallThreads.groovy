@@ -42,7 +42,7 @@ import org.apache.grails.forge.cli.mcp.McpException
  * <p>Once the server ends, it takes no new calls: a call that arrives then is refused with
  * {@link McpException#INTERNAL_ERROR}.</p>
  *
- * @since 9.0
+ * @since 10.0
  */
 @CompileStatic
 final class CallThreads {
@@ -209,7 +209,7 @@ final class CallThreads {
     /**
      * A call that is running: which it is, on which thread, since when, and since when it was interrupted.
      *
-     * @since 9.0
+     * @since 10.0
      */
     @CompileStatic
     static final class RunningCall {

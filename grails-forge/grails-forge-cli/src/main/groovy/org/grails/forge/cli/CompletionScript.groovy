@@ -36,7 +36,7 @@ import picocli.CommandLine
  * application and its plugins are not in it: they are those of one project, and the interactive
  * console completes them there.</p>
  *
- * @since 9.0
+ * @since 10.0
  */
 @CompileStatic
 final class CompletionScript {

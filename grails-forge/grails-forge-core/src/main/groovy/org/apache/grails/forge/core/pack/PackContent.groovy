@@ -25,7 +25,7 @@ import org.grails.forge.template.Template
  * A file of a feature pack that is written to the application as it is. What writes it checks where,
  * since the destination is the pack's to choose: see {@link PackDescriptorParser#isPathBelowRoot(String)}.
  *
- * @since 9.0
+ * @since 10.0
  */
 @CompileStatic
 final class PackContent implements Template {

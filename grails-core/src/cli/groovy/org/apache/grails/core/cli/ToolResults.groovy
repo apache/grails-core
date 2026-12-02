@@ -27,7 +27,7 @@ import org.apache.grails.gradle.model.cli.ToolResultFile
  * the result a tool sets, {@link ExecutionContext#getResult()}, to the program that started the tool, in
  * the file {@link ToolResultFile} says, beside the file of arguments the tool was started with.
  *
- * @since 9.0
+ * @since 10.0
  */
 @CompileStatic
 final class ToolResults {

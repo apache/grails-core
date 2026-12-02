@@ -26,7 +26,7 @@ import groovy.transform.CompileStatic
  * its tools are in. The Grails Gradle plugin, which makes them, and the {@code grails} command line,
  * which asks a build for them, agree on them here.
  *
- * @since 9.0
+ * @since 10.0
  */
 @CompileStatic
 final class ToolBuildNames {

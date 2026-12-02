@@ -43,7 +43,7 @@ import org.gradle.api.tasks.TaskProvider
  * <p>The publications are read when the files are asked for, which is after every build script has
  * declared and configured its own.</p>
  *
- * @since 9.0
+ * @since 10.0
  */
 @CompileStatic
 final class ForgePackPublications {
