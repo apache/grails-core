@@ -858,6 +858,67 @@ class FeatureAdditionSpec extends AbstractFeatureAdditionSpec {
     }
 
     @IgnoreIf({ os.windows })
+    void "a project is said to be half changed by the mode of a file of which the change only changes the mode, as the undoing tells that file"() {
+        given:
+        ProjectGenerator generator = generator { GeneratorContext context ->
+            context.addTemplate('tool', new Fixed('tool.sh', '#!/bin/sh\necho tool\n'.bytes, false, context.features.contains(FEATURE)))
+        }
+        Path project = create(generator, 'app', [])
+        Path pristine = copy(project, 'pristine')
+        Map<String, String> before = tree(project)
+
+        when: 'the change ends after it made the script executable, and every other file it wrote is made what it was by hand'
+        try {
+            planOf(generator, project).apply { String path ->
+                if (path == 'tool.sh') {
+                    throw new Stopped()
+                }
+            }
+        } catch (Stopped ignored) {
+        }
+        List<String> byHand = differing(tree(project), before).findAll { String path -> path != 'tool.sh' && !path.startsWith('.grails/transactions/') }
+        byHand.each { String path -> Files.write(project.resolve(path), Files.readAllBytes(pristine.resolve(path))) }
+
+        then: 'only the mode of the script is of the change, and the project is half changed by it'
+        !byHand.isEmpty()
+        differing(tree(project), before).findAll { String path -> !path.startsWith('.grails/transactions/') } == ['tool.sh']
+        addition(generator).isHalfChanged(project)
+
+        when:
+        ProjectRecovery recovery = addition(generator).recover(project)
+
+        then: 'the undoing puts the script back, and nothing is half changed after it'
+        recovery.undone
+        recovery.putBack == ['tool.sh']
+        tree(project) == before
+        !addition(generator).isHalfChanged(project)
+
+        when: 'the change ends after its last file, and the script is given back the mode it had by hand'
+        try {
+            planOf(generator, project).apply { String path ->
+                if (path == ProjectState.MANIFEST) {
+                    throw new Stopped()
+                }
+            }
+        } catch (Stopped ignored) {
+        }
+        Files.setPosixFilePermissions(project.resolve('tool.sh'), PosixFilePermissions.fromString(mode(pristine.resolve('tool.sh'))))
+
+        then: 'the change is not complete: the project is half changed'
+        addition(generator).isHalfChanged(project)
+
+        when:
+        recovery = addition(generator).recover(project)
+
+        then: 'the undoing puts back the files the change wrote, and leaves the script as it is'
+        recovery.undone
+        !recovery.completed
+        !recovery.putBack.isEmpty()
+        !recovery.putBack.contains('tool.sh')
+        tree(project) == before
+    }
+
+    @IgnoreIf({ os.windows })
     void "a file the change wrote whose mode was changed after the interruption stops the undoing, and nothing is put back"() {
         given: 'a change that was interrupted after it had written the configuration, whose mode is then made rw------- with its bytes as the change wrote them'
         ProjectGenerator generator = generator()

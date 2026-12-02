@@ -155,7 +155,8 @@ final class ProjectTransaction {
      * @return whether a change of this user was interrupted and left the project half changed. A
      * record of a change that had not begun to write, or whose every file is what it was before the
      * change, as in a fresh checkout at the same path, or what the change makes of it, is in the way
-     * of nothing
+     * of nothing. A file is told by its content and its mode as the undoing tells it, see
+     * {@code settle}: what is said here is what the undoing then does
      */
     static boolean isHalfMade(Path project, Path home) {
         if (!isInterrupted(project, home)) {
@@ -166,12 +167,17 @@ final class ProjectTransaction {
             if (change.staging) {
                 return false
             }
+            Path directory = project.resolve('.grails').resolve('transactions').resolve(change.name)
+            if (!keptInDirectories(directory)) {
+                return true
+            }
+            boolean posix = project.getFileSystem().supportedFileAttributeViews().contains('posix')
             boolean asBefore = true
             boolean asAfter = true
             for (Put put : change.puts) {
-                String now = digest(target(project, put.path))
-                asBefore = asBefore && now == put.before
-                asAfter = asAfter && now == put.after
+                Side side = found(project, directory, put, posix).side
+                asBefore = asBefore && side != Side.AFTER && side != Side.NEITHER
+                asAfter = asAfter && side != Side.BEFORE && side != Side.NEITHER
             }
             return !asBefore && !asAfter
         } catch (IOException | IllegalArgumentException ignored) {
@@ -361,7 +367,8 @@ final class ProjectTransaction {
      *
      * @param reached for a change that fails while it is made, how many of its files it wrote: only
      * those are looked at and put back, and a file it had not come to is left as it is, whatever it
-     * is now; -1 for a change that is found by its journal
+     * is now, also where a directory above it is no directory any more; -1 for a change that is
+     * found by its journal
      */
     private static ProjectRecovery settle(Path project, Path journal, Journal change, int reached, Consumer<String> restored) {
         Path directory = project.resolve('.grails').resolve('transactions').resolve(change.name)
@@ -370,11 +377,9 @@ final class ProjectTransaction {
             abandon(directory, journal)
             return new ProjectRecovery(false, false, true, [], [], [])
         }
-        for (Path each : [directory, directory.resolve('new'), directory.resolve('backup'), directory.resolve('after')]) {
-            if (Files.exists(each, LinkOption.NOFOLLOW_LINKS) && !Files.isDirectory(each, LinkOption.NOFOLLOW_LINKS)) {
-                throw new ProjectChangeException("${DIRECTORY}/${change.name}, where the change that was interrupted keeps the files it replaced, is not the directory " +
-                        'it was; nothing was put back. Restore the project from version control and ' + removal(journal))
-            }
+        if (!keptInDirectories(directory)) {
+            throw new ProjectChangeException("${DIRECTORY}/${change.name}, where the change that was interrupted keeps the files it replaced, is not the directory " +
+                    'it was; nothing was put back. Restore the project from version control and ' + removal(journal))
         }
         List<Put> written = []
         List<String> neither = []
@@ -388,39 +393,27 @@ final class ProjectTransaction {
         boolean posix = project.getFileSystem().supportedFileAttributeViews().contains('posix')
         try {
             for (Put put : change.puts) {
-                Path target = target(project, put.path)
-                String now = digest(target)
                 if (reached >= 0 && put.index >= reached) {
-                    if (now != put.before) {
-                        kept << put.path
+                    // looked at before its path is: nothing of a file the change had not come to stops the
+                    // undoing of the files it wrote, and what is other than it was is only named
+                    String changed = changedSince(project, put)
+                    if (changed != null && !kept.contains(changed)) {
+                        kept << changed
                     }
-                } else if (put.before == put.after && now == put.after) {
-                    // Only the mode of the file changes, so its digest is what it was and what it
-                    // becomes at once. The copy that was kept has the mode it had, and the journal the
-                    // one the change gives it: the file was written when it has that one, and was
-                    // changed since when it has neither
-                    Path backup = directory.resolve('backup').resolve(String.valueOf(put.index))
-                    if (Files.isRegularFile(backup, LinkOption.NOFOLLOW_LINKS)) {
-                        String has = posix ? mode(target) : null
-                        if (!posix || has == mode(backup)) {
-                            allAfter = false
-                        } else if (put.mode == null || has == put.mode) {
-                            written << put
-                            allBefore = false
-                        } else {
-                            neitherMode.put(put, has)
-                        }
-                    }
-                } else if (now == put.after) {
+                    continue
+                }
+                Found found = found(project, directory, put, posix)
+                if (found.side == Side.BEFORE) {
+                    allAfter = false
+                } else if (found.side == Side.AFTER) {
                     written << put
                     allBefore = false
-                    String has = posix && put.mode != null ? mode(target) : null
-                    if (has != null && has != put.mode) {
-                        changedMode.put(put, has)
+                    if (found.mode != null) {
+                        changedMode.put(put, found.mode)
                     }
-                } else if (now == put.before) {
-                    allAfter = false
-                } else {
+                } else if (found.side == Side.NEITHER && found.mode != null) {
+                    neitherMode.put(put, found.mode)
+                } else if (found.side == Side.NEITHER) {
                     neither << put.path
                 }
             }
@@ -499,6 +492,67 @@ final class ProjectTransaction {
             return new ProjectRecovery(true, false, false, putBack.reverse(), kept, [])
         } catch (IOException e) {
             throw new ProjectChangeException("A file of the change that was interrupted could not be put back (${e.getClass().getSimpleName()}); run the command again", e)
+        }
+    }
+
+    /**
+     * What a file of a change is now, by its content and, where the file system has modes, by its
+     * mode: what it was before the change, what the change makes of it, or neither. The status of an
+     * interrupted change, {@code isHalfMade}, and its undoing, {@code settle}, both go by this.
+     *
+     * <p>A file of which the change changes only the mode has a digest that is what it was and what it
+     * becomes at once. The copy that was kept has the mode it had, and the journal the one the change
+     * gives it: the file was written when it has that one, and was changed since when it has neither.
+     * Without the copy its mode tells nothing. A file whose content is what the change makes of it is
+     * that also with another mode than the change gave it, which is then given with it.</p>
+     *
+     * @param directory the directory of the change in the project
+     */
+    private static Found found(Path project, Path directory, Put put, boolean posix) throws IOException {
+        Path target = target(project, put.path)
+        String now = digest(target)
+        if (put.before == put.after && now == put.after) {
+            Path backup = directory.resolve('backup').resolve(String.valueOf(put.index))
+            if (!Files.isRegularFile(backup, LinkOption.NOFOLLOW_LINKS)) {
+                return new Found(null, null)
+            }
+            String has = posix ? mode(target) : null
+            if (!posix || has == mode(backup)) {
+                return new Found(Side.BEFORE, null)
+            }
+            return put.mode == null || has == put.mode ? new Found(Side.AFTER, null) : new Found(Side.NEITHER, has)
+        }
+        if (now == put.after) {
+            String has = posix && put.mode != null ? mode(target) : null
+            return new Found(Side.AFTER, has != null && has != put.mode ? has : null)
+        }
+        return new Found(now == put.before ? Side.BEFORE : Side.NEITHER, null)
+    }
+
+    // whether the directory of a change and those it keeps its files in are directories, where they are there
+    private static boolean keptInDirectories(Path directory) {
+        for (Path each : [directory, directory.resolve('new'), directory.resolve('backup'), directory.resolve('after')]) {
+            if (Files.exists(each, LinkOption.NOFOLLOW_LINKS) && !Files.isDirectory(each, LinkOption.NOFOLLOW_LINKS)) {
+                return false
+            }
+        }
+        return true
+    }
+
+    /**
+     * @return what of a file the change had not come to is not what it was, as far as it can be told:
+     * a directory above it that is something else now, or the file itself, also when it cannot be read;
+     * {@code null} when it is what it was
+     */
+    private static String changedSince(Path project, Put put) {
+        String blocked = inTheWay(project, put.path)
+        if (blocked != null) {
+            return blocked
+        }
+        try {
+            return digest(target(project, put.path)) == put.before ? null : put.path
+        } catch (IOException ignored) {
+            return put.path
         }
     }
 
@@ -951,15 +1005,28 @@ final class ProjectTransaction {
     // where a file of the project is, when every directory on the way that is there is a directory
     // of the project and not a link out of it
     private static Path target(Path project, String path) throws IOException {
+        if (inTheWay(project, path) != null) {
+            throw new IOException('Not a directory')
+        }
         Path target = project
-        List<String> steps = path.split('/').toList()
-        for (String step : steps.subList(0, steps.size() - 1)) {
+        for (String step : path.split('/')) {
             target = target.resolve(step)
-            if (Files.exists(target, LinkOption.NOFOLLOW_LINKS) && !Files.isDirectory(target, LinkOption.NOFOLLOW_LINKS)) {
-                throw new IOException('Not a directory')
+        }
+        return target
+    }
+
+    // the first directory on the way to a file of the project that is there and is no directory, a
+    // link among them; null when there is none
+    private static String inTheWay(Path project, String path) {
+        Path at = project
+        List<String> steps = path.split('/').toList()
+        for (int index = 0; index < steps.size() - 1; index++) {
+            at = at.resolve(steps[index])
+            if (Files.exists(at, LinkOption.NOFOLLOW_LINKS) && !Files.isDirectory(at, LinkOption.NOFOLLOW_LINKS)) {
+                return steps.subList(0, index + 1).join('/')
             }
         }
-        return target.resolve(steps.last())
+        return null
     }
 
     /**
@@ -1092,6 +1159,28 @@ final class ProjectTransaction {
         Journal(String project, String name) {
             this.project = project
             this.name = name
+        }
+    }
+
+    // what a file of a change is now, see found
+    private enum Side {
+        BEFORE,
+        AFTER,
+        NEITHER
+    }
+
+    @CompileStatic
+    private static final class Found {
+
+        // null where the file tells nothing
+        final Side side
+        // the mode the file has where it is not the one the change gives it, and that is what tells it
+        // from what it was, or what is other of a file that is what the change makes of it
+        final String mode
+
+        Found(Side side, String mode) {
+            this.side = side
+            this.mode = mode
         }
     }
 
