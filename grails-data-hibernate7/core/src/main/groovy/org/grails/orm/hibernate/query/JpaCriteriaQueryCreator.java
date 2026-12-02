@@ -85,6 +85,8 @@ public class JpaCriteriaQueryCreator<T> {
     // the restrictions of the join types that the query requests for a path through a collection
     private final List<Predicate> requestedJoinRestrictions = new ArrayList<>();
     private boolean sortedByCollection;
+    // whether the query is read with a cursor, see setScrolled
+    private boolean scrolled;
 
     public JpaCriteriaQueryCreator(
             Query.ProjectionList projections,
@@ -145,6 +147,17 @@ public class JpaCriteriaQueryCreator<T> {
      */
     public boolean isSortedByCollection() {
         return sortedByCollection;
+    }
+
+    /**
+     * Sets whether the query is read with a cursor. A cursor returns an instance once for each row of a join that does
+     * not fetch, so it fetches with the query a bag that the join of an alias of another collection repeats the elements
+     * of, and returns the instance once, as on 8.0.x; a list loads such a bag after the query.
+     *
+     * @param scrolled whether the query is read with a cursor
+     */
+    void setScrolled(boolean scrolled) {
+        this.scrolled = scrolled;
     }
 
     public JpaCriteriaQuery<?> createQuery() {
@@ -253,6 +266,11 @@ public class JpaCriteriaQueryCreator<T> {
         collectAliasedPaths(detachedCriteria, "", aliasJoinTypes);
         // the paths that join or the fetch argument fetch, which an alias of the path does not replace, as on 8.0.x
         Set<String> joinedPaths = hibernateQuery != null ? hibernateQuery.getFetchJoinPaths() : Collections.emptySet();
+        // the join of an alias that the query declares fetches nothing, see below, so the bag of such an alias is not
+        // fetched together with a bag that the query fetches, but its join repeats the elements of that bag
+        long fetchedBags = associationPaths.stream()
+                .filter(path -> !aliasJoinTypes.containsKey(path) || joinedPaths.contains(path))
+                .flatMap(path -> bagsOnPath(path).stream()).distinct().count();
         // An alias joins its path with its own join type, or with the join type that the query requests for the path
         // after the alias, so when the join of the alias has the requested join type, the fetch of the path joins it
         // with a left join, which keeps the rows of the alias's join. A second right join would leave out the
@@ -280,15 +298,19 @@ public class JpaCriteriaQueryCreator<T> {
             }
             List<String> bagsOfPath = bagsOnPath(path);
             String bag = bagsOfPath.isEmpty() ? null : bagsOfPath.get(0);
-            boolean deferred = deferForRightJoin && collection >= 0 ||
-                    bags == 1 && bag != null && joinedCollections.stream().anyMatch(collectionPath -> !collectionPath.equals(bag));
-            if (deferred && (entitySelect || countsList)) {
+            boolean multiplied = bag != null &&
+                    joinedCollections.stream().anyMatch(collectionPath -> !collectionPath.equals(bag));
+            boolean deferred = deferForRightJoin && collection >= 0 || bags == 1 && multiplied;
+            // the join of an alias of another collection repeats the elements of the bag as well, so the list loads
+            // the bag after the query; the count joins it as before, and a cursor fetches it, see setScrolled
+            boolean deferredNextToAlias = !scrolled && !deferred && fetchedBags == 1 && multiplied;
+            if (deferred && (entitySelect || countsList) || deferredNextToAlias && entitySelect) {
                 // the list loads the collection after the query, so a sort through it joins it as the fetch would
                 // have, and keeps the instances without elements and the rows of a right join, in the list and its count
                 planFetchJoins(tokens, collection, fetchTypes);
             }
             if (entitySelect) {
-                if (deferred) {
+                if (deferred || deferredNextToAlias) {
                     deferredCollectionFetches.add(path);
                     return;
                 }
@@ -448,11 +470,15 @@ public class JpaCriteriaQueryCreator<T> {
         return paths.stream().anyMatch(other -> other.equals(path) || other.startsWith(path + '.'));
     }
 
-    private static void collectRequestedFetches(DetachedCriteria<?> owner, String prefix, Map<String, JoinType> requested) {
+    private void collectRequestedFetches(DetachedCriteria<?> owner, String prefix, Map<String, JoinType> requested) {
         CriteriaVisitor.walk(owner.getCriteria(), new CriteriaVisitor() {
             @Override
             public void block(DetachedAssociationCriteria<?> block) {
-                collectRequestedFetches(block, prefix + block.getAssociationPath() + '.', requested);
+                // a join that an association block of a detached criteria or a where query requests is left alone, as
+                // with Hibernate 5, which applies only one that a block of a criteria query requests
+                if (hibernateQuery != null && hibernateQuery.isCriteriaQueryBlock(block)) {
+                    collectRequestedFetches(block, prefix + block.getAssociationPath() + '.', requested);
+                }
             }
         });
         owner.getFetchStrategies().forEach((path, fetchType) -> {

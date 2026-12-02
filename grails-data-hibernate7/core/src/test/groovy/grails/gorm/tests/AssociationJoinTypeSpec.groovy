@@ -41,6 +41,7 @@ class AssociationJoinTypeSpec extends GrailsDataTckSpec<GrailsDataHibernate7TckM
     private static final List<String> TEAMS_WITH_A_CLUB = ['Arsenal First Team', 'Chelsea First Team', 'MU First Team', 'Playerless First Team']
     private static final List<String> TEAMS_WITH_PLAYERS = ['Arsenal First Team', 'Chelsea First Team', 'MU First Team', 'Unattached First Team']
     private static final List<String> ALL_TEAMS = (TEAMS_WITH_A_CLUB + 'Unattached First Team').sort()
+    private static final List<String> PLAYERS_WITH_A_TEAM = ['Arsenal Player', 'Chelsea Player', 'MU Player', 'Unattached Player']
 
     @Shared
     final AssociationSortSqlCapture sqlCapture = new AssociationSortSqlCapture()
@@ -400,6 +401,25 @@ class AssociationJoinTypeSpec extends GrailsDataTckSpec<GrailsDataHibernate7TckM
         Player.createCriteria().list {
             team { join('club', JoinType.INNER) }
         }*.name.sort() == ['Arsenal Player', 'Chelsea Player', 'MU Player']
+    }
+
+    void 'a join type requested inside an association block of #api is left alone, as on 8.0.x and with Hibernate 5'() {
+        given: 'a player without a team'
+        new Player(name: 'No team').save(validate: false, flush: true)
+        manager.session.clear()
+
+        expect: 'the block joins the team, and the player of the team without a club stays, as without the join type'
+        query.call() == expected
+
+        where:
+        api                                           | query                                                                                                                                         || expected
+        'a detached criteria'                         | { new DetachedCriteria(Player).build { team { join('club', JoinType.INNER) } }.list()*.name.sort() }                                         || PLAYERS_WITH_A_TEAM
+        'a detached criteria with criteria in it'     | { new DetachedCriteria(Player).build { team { join('club', JoinType.INNER); like('name', '%') } }.list()*.name.sort() }                      || PLAYERS_WITH_A_TEAM
+        'a detached criteria inside or'               | { new DetachedCriteria(Player).build { or { team { join('club', JoinType.INNER) }; like('name', '%') } }.list()*.name.sort() }               || PLAYERS_WITH_A_TEAM
+        'a detached criteria inside or next to eq'    | { new DetachedCriteria(Player).build { or { team { join('club', JoinType.INNER) }; eq('name', 'Unattached Player') } }.list()*.name.sort() } || ['Unattached Player']
+        'a where query'                               | { Player.where { name == 'Unattached Player' || team { join('club', JoinType.INNER) } }.list()*.name.sort() }                                || ['Unattached Player']
+        'the count of a detached criteria'            | { new DetachedCriteria(Player).build { team { join('club', JoinType.INNER) } }.count() }                                                     || PLAYERS_WITH_A_TEAM.size()
+        'the total of a page of a detached criteria'  | { new DetachedCriteria(Player).build { team { join('club', JoinType.INNER) } }.list(max: 10).totalCount }                                    || PLAYERS_WITH_A_TEAM.size()
     }
 
     void 'a requested left join applies to an existing criteria #associationForm regardless of #request'() {
@@ -963,6 +983,81 @@ class AssociationJoinTypeSpec extends GrailsDataTckSpec<GrailsDataHibernate7TckM
         'a sorted where query' | 'coaches.'      | { Map fetch -> RequestedJoinTwoBagTeam.where { name ==~ '%' }.list(sort: 'coaches.name', fetch: fetch) }                 || 0
         'a paged right join'   | 'coaches.bogus' | { Map fetch -> new DetachedCriteria(RequestedJoinTwoBagTeam).join('club', JoinType.RIGHT).list(max: 10, fetch: fetch) } || 2
         'a paged right join'   | 'coaches.'      | { Map fetch -> new DetachedCriteria(RequestedJoinTwoBagTeam).join('club', JoinType.RIGHT).list(max: 10, fetch: fetch) } || 2
+    }
+
+    void 'a criteria query loads a bag that it fetches next to an alias of another collection after the query, without repeated elements: #description'() {
+        given:
+        saveTwoBagTeamsWithCoaches()
+
+        when:
+        final List<RequestedJoinTwoBagTeam> teams = query.call()
+
+        then: 'the members are loaded before anything reads them, and the join of the coaches does not repeat them'
+        teams*.name.sort() == names
+        teams.every { Hibernate.isInitialized(it.members) }
+        teams.find { it.name == 'Full' }.members*.name.sort() == ['Member A', 'Member B']
+
+        where:
+        description                     | query                                                                                                                                  || names
+        'a left join alias'             | { RequestedJoinTwoBagTeam.createCriteria().list(fetch: [members: 'join']) { createAlias('coaches', 'c', 1) } }                        || ['Full', 'Small']
+        'a requested left join'         | { RequestedJoinTwoBagTeam.createCriteria().list(fetch: [members: JoinType.LEFT]) { createAlias('coaches', 'c', 1) } }                 || ['Full', 'Small']
+        'a page'                        | { RequestedJoinTwoBagTeam.createCriteria().list(fetch: [members: 'join'], max: 10) { createAlias('coaches', 'c', 1) } }               || ['Full', 'Small']
+        'criteria on the team'          | { RequestedJoinTwoBagTeam.createCriteria().list(fetch: [members: 'join']) { createAlias('coaches', 'c', 1); eq('name', 'Full') } }    || ['Full']
+        'criteria on the alias'         | { RequestedJoinTwoBagTeam.createCriteria().list(fetch: [members: 'join']) { createAlias('coaches', 'c', 1); like('c.name', '%') } }   || ['Full']
+        'an alias without a join type'  | { RequestedJoinTwoBagTeam.createCriteria().list(fetch: [members: 'join']) { createAlias('coaches', 'c') } }                           || ['Full']
+        'join'                          | { RequestedJoinTwoBagTeam.withCriteria { join('members'); createAlias('coaches', 'c', 1) } }                                            || ['Full', 'Small']
+    }
+
+    void 'a criteria scroll fetches a bag that join requests next to an alias of another collection with the query, as on 8.0.x'() {
+        given:
+        saveTwoBagTeamsWithCoaches()
+
+        when: 'the cursor returns each team'
+        final List<RequestedJoinTwoBagTeam> teams = []
+        final results = RequestedJoinTwoBagTeam.createCriteria().scroll {
+            join('members')
+            createAlias('coaches', 'c', 1)
+        }
+        try {
+            while (results.next()) {
+                teams << (RequestedJoinTwoBagTeam) results.get()
+            }
+        }
+        finally {
+            results.close()
+        }
+
+        then: 'each team once, with the members that the query fetches, which the join of the coaches repeats, as on 8.0.x'
+        teams*.name.sort() == ['Full', 'Small']
+        teams.every { Hibernate.isInitialized(it.members) }
+        teams.find { it.name == 'Full' }.members*.name.sort() == ['Member A', 'Member A', 'Member B', 'Member B']
+    }
+
+    void 'the total of a criteria page that fetches a bag next to an alias of another collection and a right join alias counts the teams, as without loading the bag after the query'() {
+        given: 'two teams with a club, and a club without such a team'
+        saveTwoBagTeamsWithCoaches()
+        RequestedJoinTwoBagTeam.findByName('Full').club = Club.findByName('Arsenal')
+        RequestedJoinTwoBagTeam.findByName('Small').club = Club.findByName('Chelsea')
+        manager.session.flush()
+        manager.session.clear()
+
+        when:
+        final results = RequestedJoinTwoBagTeam.createCriteria().list(fetch: [members: 'join'], max: 10) {
+            createAlias('coaches', 'c', 1)
+            createAlias('club', 'k', 2)
+        }
+
+        then:
+        results.totalCount == 2
+    }
+
+    private void saveTwoBagTeamsWithCoaches() {
+        final full = new RequestedJoinTwoBagTeam(name: 'Full')
+        full.addToMembers(name: 'Member A').addToMembers(name: 'Member B')
+        full.addToCoaches(name: 'Coach A').addToCoaches(name: 'Coach B')
+        full.save(failOnError: true)
+        new RequestedJoinTwoBagTeam(name: 'Small').addToMembers(name: 'Member C').save(failOnError: true, flush: true)
+        manager.session.clear()
     }
 
     void 'a fetch mode for a path through a collection that names no association does not make a query load a bag after it'() {
@@ -2587,18 +2682,21 @@ class AssociationJoinTypeSpec extends GrailsDataTckSpec<GrailsDataHibernate7TckM
         results*.name.sort() == TEAMS_WITH_A_CLUB
     }
 
-    void '#api applies the inner join that the fetch argument requests to a sort by the association'() {
+    void '#api applies the #joinType join that the fetch argument requests to a sort by the association'() {
         when:
-        final List<Team> results = query.call()
+        final List<Team> results = query.call(joinType)
 
-        then:
-        results*.name.sort() == TEAMS_WITH_A_CLUB
-        results*.club*.name == ['Arsenal', 'Arsenal', 'Chelsea', 'Manchester United']
+        then: 'the join type decides whether the team without a club is listed, and the query fetches the clubs'
+        results*.name.sort() == expected
+        results.findAll { it.club != null }.every { Hibernate.isInitialized(it.club) }
+        results*.club.findAll { it != null }*.name == ['Arsenal', 'Arsenal', 'Chelsea', 'Manchester United']
 
         where:
-        api                  | query
-        'list'               | { Team.list(sort: 'club.name', fetch: [club: JoinType.INNER]) }
-        'a paged list'       | { Team.list(sort: 'club.name', max: 10, fetch: [club: JoinType.INNER]) }
+        api            | joinType       | query                                                                                  || expected
+        'list'         | JoinType.INNER | { JoinType type -> Team.list(sort: 'club.name', fetch: [club: type]) }                 || TEAMS_WITH_A_CLUB
+        'list'         | JoinType.LEFT  | { JoinType type -> Team.list(sort: 'club.name', fetch: [club: type]) }                 || ALL_TEAMS
+        'a paged list' | JoinType.INNER | { JoinType type -> Team.list(sort: 'club.name', max: 10, fetch: [club: type]) }        || TEAMS_WITH_A_CLUB
+        'a paged list' | JoinType.LEFT  | { JoinType type -> Team.list(sort: 'club.name', max: 10, fetch: [club: type]) }        || ALL_TEAMS
     }
 
     void '#api sorted by a property of the class does not find an instance without an association when the fetch argument requests an inner join of it'() {

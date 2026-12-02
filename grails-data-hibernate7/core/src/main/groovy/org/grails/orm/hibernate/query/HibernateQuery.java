@@ -92,6 +92,8 @@ public class HibernateQuery extends Query {
     private boolean listSelectsProperties;
     // the orders that clearOrders removed: a count keeps their joins, which decide the rows that a list pages through
     private final List<Order> clearedOrders = new ArrayList<>();
+    // the association blocks of a criteria query, which the builder makes the criteria of this query to read them
+    private final Set<DetachedCriteria<?>> criteriaQueryBlocks = Collections.newSetFromMap(new IdentityHashMap<>());
     protected String alias;
     protected int aliasCount;
     protected Deque<GrailsHibernatePersistentEntity> entityStack = new LinkedList<>();
@@ -120,6 +122,18 @@ public class HibernateQuery extends Query {
 
     public void setDetachedCriteria(DetachedCriteria<?> detachedCriteria) {
         this.detachedCriteria = detachedCriteria;
+        if (detachedCriteria instanceof DetachedAssociationCriteria<?>) {
+            criteriaQueryBlocks.add(detachedCriteria);
+        }
+    }
+
+    /**
+     * Whether an association block is one of a criteria query, which the builder made the criteria of this query while
+     * it read the block. The query applies a join that such a block requests, and leaves alone one that a block of a
+     * detached criteria or a where query requests, as Hibernate 5 does.
+     */
+    boolean isCriteriaQueryBlock(DetachedCriteria<?> block) {
+        return criteriaQueryBlocks.contains(block);
     }
 
     public List<HibernateAlias> getAliases() {
@@ -698,6 +712,7 @@ public class HibernateQuery extends Query {
 
     public Object scroll(Session session) {
         var creator = createJpaCriteriaQueryCreator();
+        creator.setScrolled(true);
         Object results = getHibernateQueryExecutor().scroll(session, creator.createQuery(), creator.getParameterValues());
         Set<String> deferred = creator.getDeferredCollectionFetches();
         if (deferred.isEmpty()) {
@@ -1008,6 +1023,7 @@ public class HibernateQuery extends Query {
                     }
                     hibernateQuery.setDetachedCriteria(this.detachedCriteria.clone());
                     hibernateQuery.aliases.addAll(this.aliases);
+                    hibernateQuery.criteriaQueryBlocks.addAll(this.criteriaQueryBlocks);
                     hibernateQuery.rowForEachElement = this.rowForEachElement;
                     hibernateQuery.clearedOrders.addAll(this.clearedOrders);
                     hibernateQuery.listSelectsProperties =
