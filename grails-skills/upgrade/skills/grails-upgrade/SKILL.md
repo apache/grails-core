@@ -924,6 +924,7 @@ These bugs are fixed, which changes what the browser submits or what the page co
 - `<g:radio>` encodes its `value` once. It encoded it twice, so a value with `&`, `<`, `>`, `"` or `'` was submitted with character references in it, such as `R&amp;D` for `R&D`. Remove any code that decoded the submitted value to undo this.
 - A value encoded beforehand is no longer encoded twice in the `value` of `<g:textField>`, `<g:hiddenField>` and the other field tags when a `RequestDataValueProcessor` returns it unchanged, nor in an option of `<g:select>`.
 - `<g:paginate>` and `<g:sortableColumn>` write a `class` that was encoded beforehand once next to the classes they add, such as `step` and `sortable`. They encoded it twice.
+- `<g:select>` writes a space between the `data-*` attributes that `dataAttrs` adds to an option, and between the last of them and `selected` or `disabled`. They ran together, as in `data-name="Foo"data-id="1"`, which browsers read but an XML parser rejects. An option with a single data attribute and neither `selected` nor `disabled` is written as before. Update tests that compare the rendered markup of the other options.
 
 ## GORM for Hibernate: setting for a sort by an association
 
