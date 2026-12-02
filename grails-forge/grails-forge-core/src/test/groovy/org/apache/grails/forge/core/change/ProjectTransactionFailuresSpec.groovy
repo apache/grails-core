@@ -145,6 +145,40 @@ class ProjectTransactionFailuresSpec extends AbstractFeatureAdditionSpec {
     }
 
     @IgnoreIf({ os.windows })
+    void "a file that takes the place of a directory while the change is made, where the change has not come to, ends the change, the files written are put back, and it stays"() {
+        given: 'a feature with a file in a directory of its own, which the change comes to after the build file'
+        ProjectGenerator generator = generator { GeneratorContext context ->
+            if (context.features.contains(FEATURE)) {
+                context.addTemplate('notes', new Fixed('notes/feature.txt', 'of the feature\n'.bytes, false, false))
+            }
+        }
+        Path project = create(generator, 'app', [])
+        Map<String, String> before = tree(project)
+        List<String> written = []
+
+        when: 'a file is written where the change makes the directory of that file, after the change replaced the build file'
+        planOf(generator, project).apply { String path ->
+            written << path
+            if (path == 'build.gradle') {
+                Files.writeString(project.resolve('notes'), 'the user wrote this\n')
+            }
+        }
+
+        then: 'the files the change wrote are put back, and what took the place of the directory is named'
+        ProjectChangeException e = thrown()
+        e.message == 'notes/feature.txt could not be written (IOException); nothing was added, and the project is as it was before, with what was changed in notes meanwhile'
+        written.contains('build.gradle')
+        !written.contains('notes/feature.txt')
+
+        and: 'the build file is as it was, the file of the user is neither replaced nor removed, and nothing is left of the change'
+        Files.isRegularFile(project.resolve('notes'))
+        project.resolve('notes').toFile().text == 'the user wrote this\n'
+        differing(tree(project), before) == ['notes']
+        left(project) == []
+        journals() == []
+        ProjectState.read(project).verifyBaseline(project)
+    }
+
     void "a link that takes the place of a file while the change is made, where the change has not come to, ends the change, and is not followed"() {
         given:
         ProjectGenerator generator = generator()
