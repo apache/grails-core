@@ -1266,7 +1266,6 @@ A where query beside a variable or parameter named like a criterion, such as `eq
 - Search domain classes for a static field or static property that holds a `where` or `whereLazy` query on another domain class, such as `static recent = Author.where { name == 'x' }` in `Book`. It queried `Book`, the class that holds it, and now queries `Author`. To keep the previous result, name the holding class: `Book.where { ... }`.
 - Search such fields and properties for a `find`, `findAll` or `where` call with a closure on a class that is not a domain class. The call is now left as written; it became a query on the holding class.
 - Search for an unqualified `find`, `findAll` or `where` with a closure that follows a where query on another domain class in the same class. In a class that is not a domain class, it now calls the class's own method, where it failed with a `MissingMethodException`. In a domain class, its closure is checked against that class: if it names a property that only the other class has, it no longer compiles. Name that class, as in `Author.findAll { ... }`.
-- A static field or property that holds a chain of `where` queries is not covered: it still holds only the last query, on the class that holds it (issue https://github.com/apache/grails-core/issues/17212).
 
 # After the Upgrade
 
