@@ -46,8 +46,10 @@ import org.grails.datastore.mapping.query.api.QueryableCriteria
  * of the criteria from then on.</strong> Every method that touches state therefore calls
  * {@link #applyLazyCriteria()} first: the methods that change state, the getters, and {@link #clone()}, which the
  * clone-and-modify methods ({@code max}, {@code offset}, {@code withConnection}, {@code buildLazy}) use. A query reads
- * the criteria through {@link #materializeLazyCriteria()}, which returns a copy, so a translator that extends the
- * result never changes the criteria it was given. A method added to this class that reads or writes state must
+ * the criteria through {@link #materializeLazyCriteria()}, which returns a copy of the lists, the junctions and the
+ * association nodes, so a translator that adds to the result does not change the criteria it was given. The other
+ * criteria are shared: a translator that changes one in place, as setting the value of a property criterion does,
+ * changes it in the original too. A method added to this class that reads or writes state must
  * follow the same rule; {@code DetachedCriteriaDeferredQuerySpec} lists the ways in and fails for one that does not.</p>
  *
  * @author Graeme Rocher
@@ -959,7 +961,8 @@ abstract class AbstractDetachedCriteria<T> implements Criteria, Cloneable {
     /**
      * Copies a criterion for a clone. An association node is copied once per clone, and a junction ({@code and},
      * {@code or}, {@code not}) is copied with its children through the same map, so the criteria tree and the
-     * association map of the copy always refer to the same nodes. Any other criterion is immutable and is shared.
+     * association map of the copy always refer to the same nodes. Any other criterion is shared: a query implementation that
+     * sets its value, as Hibernate 5 does when it converts a value or translates a subquery, sets it in the original as well.
      */
     @CompileStatic
     private static Query.Criterion copyCriterion(Query.Criterion source,
@@ -1260,9 +1263,10 @@ abstract class AbstractDetachedCriteria<T> implements Criteria, Cloneable {
 
     /**
      * Returns the criteria a query reads. A criteria with a deferred query runs it once, on this criteria, and
-     * every call returns a fresh copy of the result, so the query can extend or translate the copy without changing
-     * this criteria, which stays as it is, including what was added to it after the first query. A criteria without
-     * a deferred query returns itself.
+     * every call returns a fresh copy of the result's lists, junctions and association nodes, so the query can add to
+     * the copy without changing this criteria, which stays as it is, including what was added to it after the first
+     * query. The other criteria are shared: a query that changes one in place changes it in this criteria too. A
+     * criteria without a deferred query returns itself.
      */
     AbstractDetachedCriteria<T> materializeLazyCriteria() {
         if (lazyQuery == null && !lazyApplied) {
