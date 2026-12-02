@@ -34,6 +34,7 @@ import grails.databinding.converters.FormattedValueConverter
 import grails.databinding.converters.ValueConverter
 import grails.databinding.events.DataBindingListener
 import grails.databinding.initializers.ValueInitializer
+import org.grails.databinding.BigDecimalScaleCheck
 import org.grails.databinding.ClosureValueConverter
 import org.grails.databinding.ClosureValueInitializer
 import org.grails.databinding.IndexedPropertyReferenceDescriptor
@@ -92,7 +93,24 @@ class SimpleDataBinder implements DataBinder {
         Character
     ] as List<Class>
 
+    /**
+     * The length of the longest text that is converted to a {@code BigDecimal}, a {@code BigInteger} or a
+     * {@code Number}. A longer text is not converted: the property gets a binding error, as it does for a text that is
+     * not a number. The same holds for a text in an array or a list, such as a repeated form field, and for each
+     * comma-separated part of a text that is converted to an array.
+     */
+    private static final int MAX_NUMBER_TEXT_LENGTH = 1000
+
     static final INDEXED_PROPERTY_REGEX = /(.*)\[\s*([^\s]*)\s*\]\s*$/
+
+    /**
+     * The lists, arrays and maps found to hold no {@code BigDecimal} with a scale beyond
+     * {@link BigDecimalScaleCheck#MAX_SCALE} while the outermost {@link #doBind} of the thread runs. A nested object is
+     * bound from a part of the value of the property that holds it, so its binding does not look into that part again.
+     * {@link #convert} checks each value it converts once more, so a value changed in place while it is bound, such as
+     * by a listener, is not converted either.
+     */
+    private static final ThreadLocal<Set<Object>> SCALE_CHECKED_CONTAINERS = new ThreadLocal<Set<Object>>()
 
     /** A name with more than one indexer, split after the first one: {@code columns[0]} and {@code [data]}. */
     static final MULTIPLE_INDEXERS_REGEX = /^([^\[\]]+\[[^\[\]]*\])(\[[^\[\]]*\].*)$/
@@ -223,6 +241,20 @@ class SimpleDataBinder implements DataBinder {
     }
 
     protected void doBind(obj, DataBindingSource source, String filter, List whiteList, List blackList, DataBindingListener listener, errors) {
+        boolean outermost = SCALE_CHECKED_CONTAINERS.get() == null
+        if (outermost) {
+            SCALE_CHECKED_CONTAINERS.set(Collections.newSetFromMap(new IdentityHashMap<Object, Boolean>()))
+        }
+        try {
+            bindProperties(obj, source, filter, whiteList, blackList, listener, errors)
+        } finally {
+            if (outermost) {
+                SCALE_CHECKED_CONTAINERS.remove()
+            }
+        }
+    }
+
+    private void bindProperties(obj, DataBindingSource source, String filter, List whiteList, List blackList, DataBindingListener listener, errors) {
 
         Map<Object, Map<String, Object>> deferred = new IdentityHashMap<Object, Map<String, Object>>()
         source = groupMultipleIndexers(obj, source, filter, whiteList, blackList, deferred)
@@ -238,6 +270,11 @@ class SimpleDataBinder implements DataBinder {
                 if (metaProperty) { // normal property
                     if (isOkToBind(metaProperty, whiteList, blackList)) {
                         def val = source[key]
+                        def scaleError = BigDecimalScaleCheck.check(val, SCALE_CHECKED_CONTAINERS.get())
+                        if (scaleError != null) {
+                            addBindingError(obj, propName, val, scaleError, listener, errors)
+                            continue
+                        }
                         try {
                             def converter = getValueConverter(obj, metaProperty.name)
                             if (converter) {
@@ -255,7 +292,12 @@ class SimpleDataBinder implements DataBinder {
                         metaProperty = obj.metaClass.getMetaProperty(descriptor.propertyName)
                         if (metaProperty && isOkToBind(metaProperty, whiteList, blackList)) {
                             def val = source.getPropertyValue(key)
-                            processIndexedProperty(obj, metaProperty, descriptor, val, source, listener, errors)
+                            def scaleError = BigDecimalScaleCheck.check(val, SCALE_CHECKED_CONTAINERS.get())
+                            if (scaleError != null) {
+                                addBindingError(obj, propName, val, scaleError, listener, errors)
+                            } else {
+                                processIndexedProperty(obj, metaProperty, descriptor, val, source, listener, errors)
+                            }
                         }
                     } else if (propName.startsWith('_') && propName.length() > 1) { // boolean special handling
                         def restOfPropertyName = propName[1..-1]
@@ -969,8 +1011,15 @@ class SimpleDataBinder implements DataBinder {
     }
 
     protected convert(Class typeToConvertTo, value) {
+        NumberFormatException scaleError = BigDecimalScaleCheck.checkOutsideMaps(value)
+        if (scaleError != null) {
+            throw scaleError
+        }
         if (value == null || typeToConvertTo.isAssignableFrom(value?.getClass())) {
             return value
+        }
+        if (isBigNumberType(typeToConvertTo)) {
+            checkNumberTextLength(typeToConvertTo, value)
         }
         if (conversionHelpers.containsKey(typeToConvertTo)) {
             ValueConverter converter = getConverter(typeToConvertTo, value)
@@ -998,6 +1047,47 @@ class SimpleDataBinder implements DataBinder {
             return convertStringToEnum((Class<? extends Enum>) typeToConvertTo, value)
         }
         typeToConvertTo.newInstance(value)
+    }
+
+    private static boolean isBigNumberType(Class type) {
+        Class elementType = type
+        while (elementType.isArray()) {
+            elementType = elementType.componentType
+        }
+        elementType == BigDecimal || elementType == BigInteger || elementType == Number
+    }
+
+    /**
+     * Throws a {@code NumberFormatException} when the value holds a text of more than {@link #MAX_NUMBER_TEXT_LENGTH}
+     * characters to be converted to the given type, a {@code BigDecimal}, a {@code BigInteger} or a {@code Number}, or an
+     * array of one of them. The texts in an array or a collection are checked too, because a conversion service converts
+     * those itself: the first element to a single number, and each element, or each comma-separated part of a text, to
+     * an element of an array.
+     */
+    private static void checkNumberTextLength(Class type, Object value) {
+        if (value instanceof CharSequence) {
+            CharSequence text = (CharSequence) value
+            if (text.length() > MAX_NUMBER_TEXT_LENGTH) {
+                if (type.isArray()) {
+                    int start = 0
+                    for (int i = 0; i <= text.length(); i++) {
+                        if (i == text.length() || text.charAt(i) == (char) ',') {
+                            checkNumberTextLength(type.componentType, text.subSequence(start, i))
+                            start = i + 1
+                        }
+                    }
+                } else {
+                    throw new NumberFormatException('A text of ' + text.length() + ' characters is not converted to a ' +
+                            type.simpleName + ': the text may have at most ' + MAX_NUMBER_TEXT_LENGTH + ' characters')
+                }
+            }
+        } else if (value instanceof Object[] || value instanceof Collection) {
+            Class elementType = type.isArray() ? type.componentType : type
+            Iterable elements = value instanceof Object[] ? Arrays.asList((Object[]) value) : (Collection) value
+            for (element in elements) {
+                checkNumberTextLength(elementType, element)
+            }
+        }
     }
 
     protected ValueConverter getConverter(Class typeToConvertTo, value) {
