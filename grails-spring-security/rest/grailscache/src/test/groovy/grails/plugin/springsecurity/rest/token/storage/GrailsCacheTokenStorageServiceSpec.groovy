@@ -51,7 +51,8 @@ class GrailsCacheTokenStorageServiceSpec extends Specification {
 
     private static final String NOT_IMPLEMENTED = 'does not implement Cache.evictIfPresent'
 
-    private static final String NOT_REPORTED = 'did not report from Cache.evictIfPresent that it held a token it removed'
+    private static final String NOT_REPORTED =
+            'did not report from Cache.evictIfPresent the removal of a token it held when it was looked up'
 
     private service
 
@@ -155,6 +156,36 @@ class GrailsCacheTokenStorageServiceSpec extends Specification {
         1 * cache.evictIfPresent('67890') >> false
         0 * cache._
         thrown(TokenNotFoundException)
+    }
+
+    void "a token that is gone by the time it is evicted does not keep the token storage looking tokens up"() {
+        given:
+        Cache cache = Mock(Cache)
+        def storage = newService(cacheManagerOf(cache))
+
+        when: 'a stored token expires, or is removed elsewhere, between its look-up and its eviction'
+        storage.removeToken('12345')
+
+        then: 'the removal returns, as the cache held the token when it was looked up'
+        1 * cache.get('12345') >> new SimpleValueWrapper(new User('foo', 'bar', []))
+        1 * cache.evictIfPresent('12345') >> false
+        _ * cache.getName() >> 'tokenStorage'
+        0 * cache._
+
+        when: 'another stored token is removed'
+        storage.removeToken('67890')
+
+        then: 'it is looked up, and the cache reports that it held it'
+        1 * cache.get('67890') >> new SimpleValueWrapper(new User('foo', 'bar', []))
+        1 * cache.evictIfPresent('67890') >> true
+        0 * cache._
+
+        when: 'a third token is removed'
+        storage.removeToken('abcde')
+
+        then: 'the cache is asked nothing but evictIfPresent'
+        1 * cache.evictIfPresent('abcde') >> true
+        0 * cache._
     }
 
     @Unroll
