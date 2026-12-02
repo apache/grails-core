@@ -19,8 +19,8 @@ kind: feature
 templateApi: 1
 name: jrebel
 compatibility:
-  grails: '[9.0.0,10.0.0)'
-  forge: '[9.0.0,10.0.0)'
+  grails: '[10.0.0,11.0.0)'
+  forge: '[10.0.0,11.0.0)'
 title: JRebel JVM Agent
 description: Adds support for class reloading with JRebel (requires separate JRebel installation)
 category: Development Tools

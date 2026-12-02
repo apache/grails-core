@@ -19,8 +19,8 @@ kind: feature
 templateApi: 1
 name: gorm-neo4j
 compatibility:
-  grails: '[9.0.0,10.0.0)'
-  forge: '[9.0.0,10.0.0)'
+  grails: '[10.0.0,11.0.0)'
+  forge: '[10.0.0,11.0.0)'
 title: GORM for Neo4j
 description: Configure GORM for using Neo4j
 category: Database

@@ -42,7 +42,7 @@ class PluginCommandsSpec extends Specification {
     static final String INDEX = 'https://plugins.example.org/grails-plugins-index.json'
     static final String REPOSITORY = 'https://repo.example.org/maven/'
     static final String OF_THE_INDEX = 'https://repo.other.example.org/plugins/'
-    static final String GRAILS = '9.0.0'
+    static final String GRAILS = '10.0.0'
     static final String CACHE = 'org.apache.grails:grails-cache'
     static final String ESCAPE = '\u001b'
 
@@ -278,7 +278,7 @@ class PluginCommandsSpec extends Specification {
     void "the environment names the plugin index, the option names it over the environment, and none is for no index"() {
         given:
         String other = 'https://mirror.example.org/index.json'
-        served[other] = JsonOutput.toJson([[coords: 'org.mirror:only-here', name: 'Only Here', versions: [[version: '1.0.0', grailsVersion: '9.0.0 > *']]]]).bytes
+        served[other] = JsonOutput.toJson([[coords: 'org.mirror:only-here', name: 'Only Here', versions: [[version: '1.0.0', grailsVersion: '10.0.0 > *']]]]).bytes
 
         when:
         setting = other
@@ -601,7 +601,7 @@ class PluginCommandsSpec extends Specification {
         served["${REPOSITORY}com/acme/internal/acme-audit/maven-metadata.xml".toString()] = ('<?xml version="1.0" encoding="UTF-8"?><metadata><groupId>com.acme.internal</groupId>' +
                 '<artifactId>acme-audit</artifactId><versioning><latest>2.1.0-SNAPSHOT</latest><release>2.0.0</release><versions><version>1.0.0</version>' +
                 '<version>2.0.0</version><version>2.1.0-SNAPSHOT</version></versions></versioning></metadata>').bytes
-        served["${REPOSITORY}com/acme/internal/acme-audit/2.0.0/acme-audit-2.0.0-plugin.xml".toString()] = ("<plugin name='acme-audit' version='2.0.0' grailsVersion='9.0.0 &gt; *'>" +
+        served["${REPOSITORY}com/acme/internal/acme-audit/2.0.0/acme-audit-2.0.0-plugin.xml".toString()] = ("<plugin name='acme-audit' version='2.0.0' grailsVersion='10.0.0 &gt; *'>" +
                 '<title>Acme Audit</title><description>Audits what Acme does</description><license>Proprietary</license></plugin>').bytes
 
         when:
@@ -618,7 +618,7 @@ class PluginCommandsSpec extends Specification {
                                        "* Version for Grails ${GRAILS}: none is known",
                                        '* Latest Version: 2.0.0',
                                        '* All Versions (https://repo.example.org/maven/): 1.0.0, 2.0.0',
-                                       '* Grails Version: 9.0.0 > *',
+                                       '* Grails Version: 10.0.0 > *',
                                        '* License: Proprietary',
                                        '* Definition:',
                                        '',
@@ -699,7 +699,7 @@ class PluginCommandsSpec extends Specification {
                                        "* Version for Grails ${GRAILS}: none is known",
                                        '* Latest Version: 2.0.0',
                                        "* All Versions (${address}): 2.0.0",
-                                       '* Grails Version: 9.0.0 > *',
+                                       '* Grails Version: 10.0.0 > *',
                                        '* License: Proprietary',
                                        '* Definition:',
                                        '',
@@ -817,7 +817,7 @@ class PluginCommandsSpec extends Specification {
                 '2.0.0/acme-audit-2.0.0.jar'                      : 'a jar',
                 '2.0.0/acme-audit-2.0.0.pom'                      : '<project/>',
                 '2.0.0/acme-audit-2.0.0.module'                   : '{}',
-                '2.0.0/acme-audit-2.0.0-plugin.xml'               : "<plugin name='acme-audit' version='2.0.0' grailsVersion='9.0.0 &gt; *'><title>Acme Audit</title>" +
+                '2.0.0/acme-audit-2.0.0-plugin.xml'               : "<plugin name='acme-audit' version='2.0.0' grailsVersion='10.0.0 &gt; *'><title>Acme Audit</title>" +
                         '<description>Audits what Acme does</description><license>Proprietary</license></plugin>\n',
                 '2.1.0-SNAPSHOT/maven-metadata-local.xml'         : '<?xml version="1.0" encoding="UTF-8"?>\n<metadata modelVersion="1.1.0">\n' +
                         '  <groupId>com.acme.internal</groupId>\n  <artifactId>acme-audit</artifactId>\n  <versioning>\n' +
@@ -843,8 +843,8 @@ class PluginCommandsSpec extends Specification {
                 [name    : 'Audit Logging', desc: 'Tracks changes to domain objects', coords: 'org.example.plugins:audit-logging', owner: 'example',
                  vcs     : 'https://github.com/example/audit', docs: 'https://docs.example.org/audit', 'maven-repo': OF_THE_INDEX, labels: ['audit'],
                  licenses: ['Apache-2.0', 'MIT'],
-                 versions: [[version: '5.9.0', grailsVersion: '7.0.0 > *'], [version: '6.1.0-SNAPSHOT', grailsVersion: '9.0.0 > *'], [version: '5.10.0', grailsVersion: '7.0.0 > *'],
-                            [version: '6.0.0-RC1', grailsVersion: '9.1.0 > *'], [version: '6.0.0', grailsVersion: '9.1.0 > *'], [version: '4.0.0', grailsVersion: '3.0.0 > 6.9.9'],
+                 versions: [[version: '5.9.0', grailsVersion: '7.0.0 > *'], [version: '6.1.0-SNAPSHOT', grailsVersion: '10.0.0 > *'], [version: '5.10.0', grailsVersion: '7.0.0 > *'],
+                            [version: '6.0.0-RC1', grailsVersion: '10.1.0 > *'], [version: '6.0.0', grailsVersion: '10.1.0 > *'], [version: '4.0.0', grailsVersion: '3.0.0 > 6.9.9'],
                             [version: '3.0.0', grailsVersion: '3.0.0 > *', coords: 'org.example.plugins:audit', 'maven-repo': 'https://repo.grails.org/plugins']]],
                 [name    : 'Old Thing', desc: 'Did things', coords: 'org.example.plugins:old-thing', owner: 'example', vcs: 'https://github.com/example/old',
                  'maven-repo': 'https://repo1.maven.org/maven2', licenses: ['Apache-2.0'], deprecated: 'Use audit-logging',

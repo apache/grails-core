@@ -19,8 +19,8 @@ kind: feature
 templateApi: 1
 name: geb-with-local-browsers
 compatibility:
-  grails: '[9.0.0,10.0.0)'
-  forge: '[9.0.0,10.0.0)'
+  grails: '[10.0.0,11.0.0)'
+  forge: '[10.0.0,11.0.0)'
 title: Geb Functional Testing with locally installed browsers
 description: Configures Geb to run functional tests against browsers installed on your machine. Selenium Manager downloads the WebDriver binary that matches each browser.
 category: Testing

@@ -19,8 +19,8 @@ kind: feature
 templateApi: 1
 name: sitemesh3
 compatibility:
-  grails: '[9.0.0,10.0.0)'
-  forge: '[9.0.0,10.0.0)'
+  grails: '[10.0.0,11.0.0)'
+  forge: '[10.0.0,11.0.0)'
 title: GSP SiteMesh 3 Layouts
 description: Adds support for SiteMesh 3 based GSP layouts
 category: View Rendering

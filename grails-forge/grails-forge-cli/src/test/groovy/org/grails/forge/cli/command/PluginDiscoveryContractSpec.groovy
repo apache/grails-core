@@ -61,7 +61,7 @@ import spock.lang.Unroll
 class PluginDiscoveryContractSpec extends CommandSpec implements CommandFixture {
 
     static final String PLUGIN = 'com.acme:acme-audit-grails'
-    static final String RANGE = '[9.0.0,10.0.0)'
+    static final String RANGE = '[10.0.0,11.0.0)'
 
     /** A pack as a later Forge could record it: nothing of it is what this Forge reads */
     static final Map<String, Object> OF_A_LATER_FORMAT = [format: 2, kind: 42, name: ['acme-audit'], features: [[name: 'acme-audit', templateApi: 'two']],
@@ -227,7 +227,7 @@ class PluginDiscoveryContractSpec extends CommandSpec implements CommandFixture 
     void "a plugin whose pack is for another Grails is described with the reason no application is created with it"() {
         given:
         File jar = publish("${PLUGIN}:2.3.0")
-        File index = index([plugin(PLUGIN, ['2.3.0': pack(jar, [compatibility: [grails: '[10.0.0,11.0.0)', forge: '[10.0.0,11.0.0)']])])])
+        File index = index([plugin(PLUGIN, ['2.3.0': pack(jar, [compatibility: [grails: '[11.0.0,12.0.0)', forge: '[11.0.0,12.0.0)']])])])
 
         when:
         int exit = info('--plugin-index', index.toURI().toString(), PLUGIN)
@@ -444,7 +444,7 @@ class PluginDiscoveryContractSpec extends CommandSpec implements CommandFixture 
 
     private static Map<String, Object> plugin(String coordinates, Map<String, Map> packs) {
         return [coords  : coordinates, name: 'Acme Audit', desc: 'Audits everything', licenses: ['Apache-2.0'],
-                versions: packs.collect { String version, Map pack -> [version: version, grailsVersion: '9.0.0 > *', pack: pack] }] as Map<String, Object>
+                versions: packs.collect { String version, Map pack -> [version: version, grailsVersion: '10.0.0 > *', pack: pack] }] as Map<String, Object>
     }
 
     private static Map<String, Object> pack(File jar, Map overrides = [:]) {

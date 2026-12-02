@@ -19,8 +19,8 @@ kind: feature
 templateApi: 1
 name: mongo-sync
 compatibility:
-  grails: '[9.0.0,10.0.0)'
-  forge: '[9.0.0,10.0.0)'
+  grails: '[10.0.0,11.0.0)'
+  forge: '[10.0.0,11.0.0)'
 title: MongoDB Synchronous Driver
 description: Add support for the MongoDB Synchronous Driver.
 category: Database

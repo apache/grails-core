@@ -19,8 +19,8 @@ kind: feature
 templateApi: 1
 name: asset-pipeline-grails
 compatibility:
-  grails: '[9.0.0,10.0.0)'
-  forge: '[9.0.0,10.0.0)'
+  grails: '[10.0.0,11.0.0)'
+  forge: '[10.0.0,11.0.0)'
 title: Asset Pipeline
 description: Asset Pipeline is used for managing and processing static assets (such as JavaScript, CSS and image files) in Grails applications. Read more at https://github.com/wondrify/asset-pipeline.
 category: View Rendering

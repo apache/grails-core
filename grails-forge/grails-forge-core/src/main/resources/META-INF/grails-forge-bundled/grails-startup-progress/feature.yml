@@ -19,8 +19,8 @@ kind: feature
 templateApi: 1
 name: grails-startup-progress
 compatibility:
-  grails: '[9.0.0,10.0.0)'
-  forge: '[9.0.0,10.0.0)'
+  grails: '[10.0.0,11.0.0)'
+  forge: '[10.0.0,11.0.0)'
 # the startup progress page answers on the port of the application while the application starts, and the
 # application serves the report of how the start went once it is running
 title: Startup Progress Page

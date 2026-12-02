@@ -19,8 +19,8 @@ kind: feature
 templateApi: 1
 name: grails-mcp
 compatibility:
-  grails: '[9.0.0,10.0.0)'
-  forge: '[9.0.0,10.0.0)'
+  grails: '[10.0.0,11.0.0)'
+  forge: '[10.0.0,11.0.0)'
 # Selected only when it is asked for, never by default: a committed .mcp.json registers the server for the agent of
 # everyone who works on the project, which is the team's choice. The entry runs the Grails wrapper, so the server is
 # the command line of the version the project names.

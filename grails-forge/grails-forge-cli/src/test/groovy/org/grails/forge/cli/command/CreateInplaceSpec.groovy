@@ -42,8 +42,8 @@ class CreateInplaceSpec extends CommandSpec {
         name: acme-service
         templateApi: 1
         compatibility:
-          grails: '[9.0.0,10.0.0)'
-          forge: '[9.0.0,10.0.0)'
+          grails: '[10.0.0,11.0.0)'
+          forge: '[10.0.0,11.0.0)'
         title: Acme Service
         description: How Acme makes a service
         applicationType: rest-api

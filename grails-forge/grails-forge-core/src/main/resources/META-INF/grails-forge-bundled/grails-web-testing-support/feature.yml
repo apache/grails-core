@@ -19,8 +19,8 @@ kind: feature
 templateApi: 1
 name: grails-web-testing-support
 compatibility:
-  grails: '[9.0.0,10.0.0)'
-  forge: '[9.0.0,10.0.0)'
+  grails: '[10.0.0,11.0.0)'
+  forge: '[10.0.0,11.0.0)'
 category: Testing
 visible: false
 # every type of project has controllers and interceptors, and create-controller and create-interceptor

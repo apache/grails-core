@@ -19,8 +19,8 @@ kind: feature
 templateApi: 1
 name: grails-spring-ai
 compatibility:
-  grails: '[9.0.0,10.0.0)'
-  forge: '[9.0.0,10.0.0)'
+  grails: '[10.0.0,11.0.0)'
+  forge: '[10.0.0,11.0.0)'
 title: Grails Spring AI
 description: 'Integrates Spring AI: a chat client over the provider of your choice, chat responses streamed from controller actions, and scripted models for tests.'
 category: AI

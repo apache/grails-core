@@ -25,7 +25,7 @@ import spock.lang.Unroll
 
 class PackDescriptorParserSpec extends Specification {
 
-    static final String COMPATIBILITY = "compatibility:\n  grails: '[9.0.0,10.0.0)'\n  forge: '[9.0.0,10.0.0)'\n"
+    static final String COMPATIBILITY = "compatibility:\n  grails: '[10.0.0,11.0.0)'\n  forge: '[10.0.0,11.0.0)'\n"
 
     static final String MINIMAL = 'format: 1\nkind: feature\nname: acme-audit\ntemplateApi: 1\n' + COMPATIBILITY
 
@@ -56,8 +56,8 @@ class PackDescriptorParserSpec extends Specification {
         descriptor.description == 'acme-audit'
         descriptor.category == 'Other'
         descriptor.documentation == null
-        descriptor.grailsCompatibility == '[9.0.0,10.0.0)'
-        descriptor.forgeCompatibility == '[9.0.0,10.0.0)'
+        descriptor.grailsCompatibility == '[10.0.0,11.0.0)'
+        descriptor.forgeCompatibility == '[10.0.0,11.0.0)'
         descriptor.applicationTypes == ApplicationType.values() as Set
         descriptor.requires == []
         descriptor.conflicts == []
@@ -251,11 +251,11 @@ configuration:
         'the compatibility is missing'             | COMPATIBILITY         | 'title: T\n'                                                   || 'compatibility: is required'
         'the compatibility is empty'               | COMPATIBILITY         | 'compatibility: ~\n'                                           || 'compatibility: is required'
         'the compatibility is a list'              | COMPATIBILITY         | 'compatibility: []\n'                                          || 'compatibility: must be a mapping of keys to values, but is a list'
-        'the Forge compatibility is missing'       | "  forge: '[9.0.0,10.0.0)'\n" | 'title: T\n'                                           || 'compatibility.forge: is required'
-        'the Grails compatibility is missing'      | "  grails: '[9.0.0,10.0.0)'\n" | ''                                                    || 'compatibility.grails: is required'
-        'the compatibility has another key'        | "  forge: '[9.0.0,10.0.0)'\n" | "  forge: '[9.0.0,10.0.0)'\n  java: '21'\n"            || "compatibility: has the key 'java', which this version of Forge does not read here; the keys are [grails, forge]"
-        'a compatibility is not a range'           | "grails: '[9.0.0,10.0.0)'" | "grails: '9.0\"; x'"                                      || "compatibility.grails: must be a version or a range of versions, such as '[9.0.0,10.0.0)', but is '9.0\"; x'"
-        'a compatibility is read as a number'      | "grails: '[9.0.0,10.0.0)'" | 'grails: 9.0'                                             || 'compatibility.grails: must be text, but is the number 9.0; put it in quotes'
+        'the Forge compatibility is missing'       | "  forge: '[10.0.0,11.0.0)'\n" | 'title: T\n'                                           || 'compatibility.forge: is required'
+        'the Grails compatibility is missing'      | "  grails: '[10.0.0,11.0.0)'\n" | ''                                                    || 'compatibility.grails: is required'
+        'the compatibility has another key'        | "  forge: '[10.0.0,11.0.0)'\n" | "  forge: '[10.0.0,11.0.0)'\n  java: '21'\n"            || "compatibility: has the key 'java', which this version of Forge does not read here; the keys are [grails, forge]"
+        'a compatibility is not a range'           | "grails: '[10.0.0,11.0.0)'" | "grails: '9.0\"; x'"                                      || "compatibility.grails: must be a version or a range of versions, such as '[10.0.0,11.0.0)', but is '9.0\"; x'"
+        'a compatibility is read as a number'      | "grails: '[10.0.0,11.0.0)'" | 'grails: 9.0'                                             || 'compatibility.grails: must be text, but is the number 9.0; put it in quotes'
         'an application type is unknown'           | null                  | 'applicationTypes: [web, rest_api]\n'                          || "applicationTypes[1]: must be among [plugin, rest-api, rest-api-plugin, web, web-plugin], but is 'rest_api'"
         'an application type is a number'          | null                  | 'applicationTypes: [1]\n'                                      || 'applicationTypes[0]: must be text, but is the number 1; put it in quotes'
         'no application type is left'              | null                  | 'applicationTypes: []\n'                                       || 'applicationTypes: must name at least one application type, or be left out for all of them'
@@ -353,7 +353,7 @@ configuration:
         'a step is the directory of Git'           | null                  | FILE + '.git/hooks/pre-commit\n'                              || "files[0].to: ${PATH_RULE}'.git/hooks/pre-commit'"
         'a file is also a directory'               | null                  | 'files:\n  - from: a\n    to: src/a\n  - from: b\n    to: SRC/A/b\n' || "files[1].to: 'SRC/A/b' and the earlier destination 'src/a' make one path both a file and a directory"
         'two destinations differ by a long s'      | null                  | "files:\n  - from: a\n    to: 'src/a'\n  - from: b\n    to: '\u017Frc/a'\n" || "files[1].to: '\u017Frc/a' is the destination of an earlier file too, at least where the case of letters does not count"
-        'the compatibility uses an operator'       | "grails: '[9.0.0,10.0.0)'" | "grails: '>=9.0.0'"                                      || "compatibility.grails: must be a version or a range of versions, such as '[9.0.0,10.0.0)', but is '>=9.0.0'"
+        'the compatibility uses an operator'       | "grails: '[10.0.0,11.0.0)'" | "grails: '>=9.0.0'"                                      || "compatibility.grails: must be a version or a range of versions, such as '[10.0.0,11.0.0)', but is '>=9.0.0'"
         'a dependency version is a range'          | null                  | DEPENDENCY + "com.acme:a\n    version: '[1.0,2.0)'\n"         || "dependencies[0].version: ${VERSION_RULE}'[1.0,2.0)'"
         'the documentation has markup'             | null                  | "documentation: 'https://a/\"><script>'\n"                    || "documentation: must be an http or https address, without spaces, quotes, '<', '>' or '\$', but is 'https://a/\"><script>'"
     }
@@ -535,7 +535,7 @@ configuration:
 
     void "a range of versions can have a space after its comma, and be open"() {
         expect:
-        parser.parse(MINIMAL.replace("grails: '[9.0.0,10.0.0)'", "grails: '[9.0.0, )'"), 'acme.yml').grailsCompatibility == '[9.0.0, )'
+        parser.parse(MINIMAL.replace("grails: '[10.0.0,11.0.0)'", "grails: '[9.0.0, )'"), 'acme.yml').grailsCompatibility == '[9.0.0, )'
     }
 
     void "a descriptor that starts with a byte order mark and ends its lines with a carriage return is read"() {

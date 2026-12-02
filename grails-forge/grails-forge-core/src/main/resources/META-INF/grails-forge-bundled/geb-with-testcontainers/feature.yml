@@ -19,8 +19,8 @@ kind: feature
 templateApi: 1
 name: geb-with-testcontainers
 compatibility:
-  grails: '[9.0.0,10.0.0)'
-  forge: '[9.0.0,10.0.0)'
+  grails: '[10.0.0,11.0.0)'
+  forge: '[10.0.0,11.0.0)'
 title: Geb Functional Testing for Grails with Testcontainers
 description: This plugins configure Geb for Grails framework to write automation tests that run with Testcontainers.
 category: Testing

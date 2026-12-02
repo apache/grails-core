@@ -19,8 +19,8 @@ kind: feature
 templateApi: 1
 name: grails-compile-static
 compatibility:
-  grails: '[9.0.0,10.0.0)'
-  forge: '[9.0.0,10.0.0)'
+  grails: '[10.0.0,11.0.0)'
+  forge: '[10.0.0,11.0.0)'
 title: Compile Static
 description: "Compiles controllers, services and tag libraries statically, and GSP views in applications that use GSP, by enabling the Grails Gradle plugin's compileStatic options."
 category: Configuration

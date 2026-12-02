@@ -46,7 +46,7 @@ import spock.lang.Unroll
  */
 class PackPresetSpec extends ApplicationContextSpec {
 
-    static final String COMPATIBILITY = "compatibility:\n  grails: '[9.0.0,10.0.0)'\n  forge: '[9.0.0,10.0.0)'\n"
+    static final String COMPATIBILITY = "compatibility:\n  grails: '[10.0.0,11.0.0)'\n  forge: '[10.0.0,11.0.0)'\n"
 
     static final String PRESET = 'format: 1\nkind: preset\nname: acme-service\ntemplateApi: 1\n' + COMPATIBILITY + 'applicationType: rest-api\n'
 

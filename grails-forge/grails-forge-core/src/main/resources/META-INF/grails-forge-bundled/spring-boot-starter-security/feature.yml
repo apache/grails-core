@@ -19,8 +19,8 @@ kind: feature
 templateApi: 1
 name: spring-boot-starter-security
 compatibility:
-  grails: '[9.0.0,10.0.0)'
-  forge: '[9.0.0,10.0.0)'
+  grails: '[10.0.0,11.0.0)'
+  forge: '[10.0.0,11.0.0)'
 title: Spring Boot Starter Security
 description: "Secures the application with a lightweight, plain Spring Security setup that does NOT use any Grails plugins: spring-boot-starter-security, a GORM-backed User domain implementing UserDetails, form login and logout, a scaffolded user admin, and a bootstrapped admin account with a generated password."
 category: Spring Security

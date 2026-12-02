@@ -722,11 +722,11 @@ class ProjectMigrateGeneratedSpec extends CommandSpec {
     }
 
     static final String PACK = 'format: 1\nkind: feature\ntemplateApi: 1\nname: acme-audit\n' +
-            "compatibility:\n  grails: '[9.0.0,10.0.0)'\n  forge: '[9.0.0,10.0.0)'\n" +
+            "compatibility:\n  grails: '[10.0.0,11.0.0)'\n  forge: '[10.0.0,11.0.0)'\n" +
             "files:\n  - from: audit.txt\n    to: 'grails-app/conf/audit.txt'\n"
 
     static final String PRESET = 'format: 1\nkind: preset\nname: acme-service\ntemplateApi: 1\ntitle: Acme Service\ndescription: How Acme makes a service\n' +
-            "compatibility:\n  grails: '[9.0.0,10.0.0)'\n  forge: '[9.0.0,10.0.0)'\n" +
+            "compatibility:\n  grails: '[10.0.0,11.0.0)'\n  forge: '[10.0.0,11.0.0)'\n" +
             'applicationType: rest-api\nfeatures: [grails-quartz]\n' +
             "files:\n  - from: audit.txt\n    to: 'grails-app/conf/audit.txt'\n"
 

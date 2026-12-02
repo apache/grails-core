@@ -198,7 +198,7 @@ class PluginIndexCatalogSpec extends CommandSpec implements CommandFixture {
         where:
         name                | why                                                         | said
         'elasticsearch'     | 'the descriptor of the plugin has it for another Grails'    | "org.grails.plugins:grails-elasticsearch has it in no version for Grails ${VersionInfo.grailsVersion} and Forge " +
-                "${VersionInfo.version} (4.0.0 is for Grails [9.0.0,10.0.0), which the descriptor of the plugin gives as 5.3.0 > 6.2.3 and Forge [9.0.0,10.0.0))"
+                "${VersionInfo.version} (4.0.0 is for Grails [10.0.0,11.0.0), which the descriptor of the plugin gives as 5.3.0 > 6.2.3 and Forge [10.0.0,11.0.0))"
         'schwartz'          | 'its plugin is deprecated'                                  | 'com.agileorbit:schwartz is deprecated (Source repository is archived.), and is used only by its ' +
                 'coordinates, such as com.agileorbit:schwartz:1.0.1'
         'hibernate-filter'  | 'the index says its only version has no artifact'           | 'The requested feature does not exist: hibernate-filter'

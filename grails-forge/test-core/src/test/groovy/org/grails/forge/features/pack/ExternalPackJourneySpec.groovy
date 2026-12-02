@@ -47,8 +47,8 @@ class ExternalPackJourneySpec extends CommandSpec {
         templateApi: 1
         name: acme-audit
         compatibility:
-          grails: '[9.0.0,10.0.0)'
-          forge: '[9.0.0,10.0.0)'
+          grails: '[10.0.0,11.0.0)'
+          forge: '[10.0.0,11.0.0)'
         title: Acme Audit Trail
         description: Adds the Acme audit plugin
         applicationTypes: [web]

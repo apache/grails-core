@@ -25,17 +25,17 @@ import java.util.regex.Pattern
 /**
  * The versions of Grails, or of Forge, a feature pack says it is for.
  *
- * <p>A range is one version, {@code 9.0.0}, which is that version and no other, or one or more
- * intervals: {@code [9.0.0,10.0.0)} is 9.0.0 and later and before 10.0.0, {@code [9.1.0,)} is 9.1.0 and
- * later, {@code (,10.0.0)} is before 10.0.0, and {@code [9.0.0,9.1.0),[9.2.0,10.0.0)} is either. A
+ * <p>A range is one version, {@code 10.0.0}, which is that version and no other, or one or more
+ * intervals: {@code [10.0.0,11.0.0)} is 10.0.0 and later and before 11.0.0, {@code [10.1.0,)} is 10.1.0 and
+ * later, {@code (,11.0.0)} is before 11.0.0, and {@code [10.0.0,10.1.0),[10.2.0,11.0.0)} is either. A
  * square bracket has the version at that end in the range, a round one has it out.</p>
  *
  * <p>The versions of a range are releases, up to four numbers with dots between them; a number left
- * out is zero, so {@code 9} is {@code 9.0.0}. A version that is compared with a range is taken for the
- * release it leads to: {@code 9.0.0-SNAPSHOT}, {@code 9.0.0-M2} and {@code 9.0.0-RC1} are in the range
- * when 9.0.0 is. A pack that is for a release is for what leads to it, so that it can be tried
+ * out is zero, so {@code 10} is {@code 10.0.0}. A version that is compared with a range is taken for the
+ * release it leads to: {@code 10.0.0-SNAPSHOT}, {@code 10.0.0-M2} and {@code 10.0.0-RC1} are in the range
+ * when 10.0.0 is. A pack that is for a release is for what leads to it, so that it can be tried
  * before the release is there. A version that is not a release with nothing or a qualifier after it,
- * such as {@code 9.0.1a} or one of five numbers, is in no range.</p>
+ * such as {@code 10.0.1a} or one of five numbers, is in no range.</p>
  *
  * @since 9.0
  */
@@ -99,7 +99,7 @@ final class PackVersionRange {
                 intervals << new Interval(version, true, version, true)
                 at = only.end()
             } else {
-                throw new IllegalArgumentException('is not one release, such as 9.0.0, or intervals of releases, such as [9.0.0,10.0.0)')
+                throw new IllegalArgumentException('is not one release, such as 10.0.0, or intervals of releases, such as [10.0.0,11.0.0)')
             }
             Matcher comma = BETWEEN.matcher(range).region(at, range.length())
             if (at < range.length()) {

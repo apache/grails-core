@@ -61,7 +61,7 @@ class CreateAppFeatureCatalogSpec extends CommandSpec implements CommandFixture 
     static final String PLUGIN = 'com.acme:acme-audit-grails'
     static final String COORDINATES = PLUGIN + ':2.3.0'
     static final String HOSTED = 'https://catalog.invalid/index.json'
-    static final String RANGE = '[9.0.0,10.0.0)'
+    static final String RANGE = '[10.0.0,11.0.0)'
 
     PrintStream originalOut
     PrintStream originalErr
@@ -423,8 +423,8 @@ class CreateAppFeatureCatalogSpec extends CommandSpec implements CommandFixture 
         ['2.3.0.0': [:], '2.3.0': [:], '2.3': [:]]                                                || '2.3.0.0'
         ['2.03.0': [:], '2.3.0': [:]]                                                             || '2.3.0'
         ['2.3.0': [:], '2.03.0': [:]]                                                             || '2.3.0'
-        ['3.0.0': [compatibility: [grails: '[10.0.0,11.0.0)', forge: RANGE]], '2.3.0': [:]]        || '2.3.0'
-        ['3.0.0': [compatibility: [grails: RANGE, forge: '[10.0.0,)']], '2.3.0': [:]]              || '2.3.0'
+        ['3.0.0': [compatibility: [grails: '[11.0.0,12.0.0)', forge: RANGE]], '2.3.0': [:]]        || '2.3.0'
+        ['3.0.0': [compatibility: [grails: RANGE, forge: '[11.0.0,)']], '2.3.0': [:]]              || '2.3.0'
         ['3.0.0-SNAPSHOT': [:], '3.0.0-RC1': [:], '3.0.0.M1': [:], '2.3.0': [:]]                   || '2.3.0'
         ['3.0.0': [format: 2], '2.4.0': [templateApi: 2], '2.3.0': [:]]                            || '2.3.0'
         ['3.0.0': [applicationTypes: ['plugin', 'rest-api']], '2.3.0': [applicationTypes: ['web']]] || '2.3.0'
@@ -1319,7 +1319,7 @@ class CreateAppFeatureCatalogSpec extends CommandSpec implements CommandFixture 
             withPacks.append(plugins++ == 0 ? '' : ',').append('{"coords": "com.acme:p').append(plugins).append('", "versions": [')
             (1..12).each { int version ->
                 withPacks.append(version == 1 ? '' : ',').append('{"version": "1.').append(version).append('", "pack": {"format": 1, "kind": "feature", "name": "f')
-                        .append(plugins).append('", "templateApi": 1, "compatibility": {"grails": "[9.0.0,10.0.0)", "forge": "[9.0.0,10.0.0)"}, "sha256": "')
+                        .append(plugins).append('", "templateApi": 1, "compatibility": {"grails": "[10.0.0,11.0.0)", "forge": "[10.0.0,11.0.0)"}, "sha256": "')
                         .append(digest).append('"}}')
             }
             withPacks.append(']}')
@@ -1446,16 +1446,16 @@ class CreateAppFeatureCatalogSpec extends CommandSpec implements CommandFixture 
         '7.0.0  > *'              | true    | null
         '2.4 >= *'                | true    | null
         '3.1.* > *'               | true    | null
-        '9.0.0-SNAPSHOT > *'      | true    | null
+        '10.0.0-SNAPSHOT > *'     | true    | null
         '7.0.0.BUILD-SNAPSHOT > *' | true   | null
-        '9.0.0.RC1 > *'           | true    | null
+        '10.0.0.RC1 > *'          | true    | null
         '3 > *'                   | true    | null
-        '7.0.0 > 9.9.9'           | true    | null
-        '7.0.0 > 9.*'             | true    | null
+        '7.0.0 > 10.9.9'          | true    | null
+        '7.0.0 > 10.*'            | true    | null
         '5.3.0 > 6.2.3'           | false   | "${PLUGIN} has it in no version for Grails ${org.grails.forge.util.VersionInfo.grailsVersion} and Forge ${org.grails.forge.util.VersionInfo.version} " +
                 "(2.3.0 is for Grails ${RANGE}, which the descriptor of the plugin gives as 5.3.0 > 6.2.3 and Forge ${RANGE})"
-        '10.0.0 > *'              | false   | 'which the descriptor of the plugin gives as 10.0.0 > *'
-        '9.1 > *'                 | false   | 'which the descriptor of the plugin gives as 9.1 > *'
+        '11.0.0 > *'              | false   | 'which the descriptor of the plugin gives as 11.0.0 > *'
+        '10.1 > *'                | false   | 'which the descriptor of the plugin gives as 10.1 > *'
         'any'                     | false   | "1 version left out for what the catalog says of it; the first: plugin 1: ${PLUGIN}: version 2.3.0 is left out: its grailsVersion is not a range " +
                 'of the form 7.0.0 > *, but any'
         '7.0.0 < *'               | false   | 'its grailsVersion is not a range of the form 7.0.0 > *, but 7.0.0 < *'

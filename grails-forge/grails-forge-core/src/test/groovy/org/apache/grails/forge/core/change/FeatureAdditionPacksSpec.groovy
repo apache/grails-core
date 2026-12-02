@@ -120,7 +120,7 @@ class FeatureAdditionPacksSpec extends AbstractFeatureAdditionSpec {
     private Pack pack(String at, String content) {
         Path pack = Files.createDirectories(directory.resolve(at))
         Files.writeString(pack.resolve('feature.yml'), 'format: 1\nkind: feature\ntemplateApi: 1\nname: acme-audit\n' +
-                "compatibility:\n  grails: '[9.0.0,10.0.0)'\n  forge: '[9.0.0,10.0.0)'\n" +
+                "compatibility:\n  grails: '[10.0.0,11.0.0)'\n  forge: '[10.0.0,11.0.0)'\n" +
                 "files:\n  - from: audit.txt\n    to: grails-app/conf/audit.txt\n")
         Files.createDirectories(pack.resolve('templates'))
         Files.writeString(pack.resolve('templates/audit.txt'), content)

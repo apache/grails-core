@@ -41,7 +41,7 @@ class PackDirectoryLinkSpec extends Specification {
         given:
         Path real = Files.createDirectories(directory.resolve('real/templates')).parent
         Files.writeString(real.resolve('feature.yml'), 'format: 1\nkind: feature\ntemplateApi: 1\nname: acme\n' +
-                "compatibility:\n  grails: '[9.0.0,10.0.0)'\n  forge: '[9.0.0,10.0.0)'\n" +
+                "compatibility:\n  grails: '[10.0.0,11.0.0)'\n  forge: '[10.0.0,11.0.0)'\n" +
                 'files:\n  - from: a.txt\n    to: a.txt\n')
         Files.writeString(real.resolve('templates/a.txt'), 'of the pack')
         Path link = Files.createSymbolicLink(directory.resolve('link'), real)

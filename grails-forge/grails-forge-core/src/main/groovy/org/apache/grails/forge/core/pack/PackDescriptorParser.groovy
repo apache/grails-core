@@ -1433,7 +1433,7 @@ class PackDescriptorParser {
 
     private static String versionRange(Map<String, Object> compatibility, String key, List<String> problems) {
         String range = matching(requiredText(compatibility, key, 'compatibility.', MAX_LINE, problems), VERSION_RANGE, 'compatibility.' + key,
-                "must be a version or a range of versions, such as '[9.0.0,10.0.0)'", problems)
+                "must be a version or a range of versions, such as '[10.0.0,11.0.0)'", problems)
         if (range != null) {
             try {
                 PackVersionRange.parse(range)

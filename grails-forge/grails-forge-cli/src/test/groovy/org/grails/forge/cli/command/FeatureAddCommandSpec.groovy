@@ -1387,7 +1387,7 @@ class FeatureAddCommandSpec extends CommandSpec implements CommandFixture {
         File pack = Files.createTempDirectory(with.toPath(), 'pack').toFile()
         new File(pack, 'templates').mkdirs()
         new File(pack, 'feature.yml').setText('format: 1\nkind: feature\ntemplateApi: 1\nname: acme-audit\n' +
-                "compatibility:\n  grails: '[9.0.0,10.0.0)'\n  forge: '[9.0.0,10.0.0)'\n" +
+                "compatibility:\n  grails: '[10.0.0,11.0.0)'\n  forge: '[10.0.0,11.0.0)'\n" +
                 "files:\n  - from: audit.txt\n    to: 'grails-app/conf/audit.txt'\n", 'UTF-8')
         new File(pack, 'templates/audit.txt').setText('kept as it is', 'UTF-8')
         create(dir, CreateAppCommand, ['--features', 'acme-audit', '--feature-pack-dir', pack.absolutePath])

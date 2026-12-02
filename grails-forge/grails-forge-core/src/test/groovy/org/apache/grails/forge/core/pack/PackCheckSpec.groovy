@@ -35,7 +35,7 @@ import spock.lang.Unroll
 class PackCheckSpec extends Specification {
 
     static final String HEADER = 'format: 1\nkind: feature\ntemplateApi: 1\nname: acme-audit\n'
-    static final String COMPATIBILITY = "compatibility:\n  grails: '[9.0.0,10.0.0)'\n  forge: '[9.0.0,10.0.0)'\n"
+    static final String COMPATIBILITY = "compatibility:\n  grails: '[10.0.0,11.0.0)'\n  forge: '[10.0.0,11.0.0)'\n"
     static final String TEMPLATE = 'files:\n  - from: Audit.groovy.gsp\n    to: src/main/groovy/{packagePath}/Audit.groovy\n'
 
     @TempDir
@@ -76,7 +76,7 @@ class PackCheckSpec extends Specification {
         'has a key there is not'             | HEADER + COMPATIBILITY + 'colour: red\n'                                         || "the descriptor: has the key 'colour', which this version of Forge does not read here"
         'has no name'                        | 'format: 1\nkind: feature\ntemplateApi: 1\n' + COMPATIBILITY                     || 'name: '
         'writes outside the application'     | HEADER + COMPATIBILITY + 'files:\n  - from: a.txt\n    to: ../a.txt\n'           || 'files[0].to: '
-        'is for versions that are not ones'  | HEADER + "compatibility:\n  grails: 'nine'\n  forge: '[9.0.0,10.0.0)'\n"         || 'compatibility.grails: '
+        'is for versions that are not ones'  | HEADER + "compatibility:\n  grails: 'nine'\n  forge: '[10.0.0,11.0.0)'\n"         || 'compatibility.grails: '
         'names a scope there is not'         | HEADER + COMPATIBILITY + 'dependencies:\n  - scope: api\n    coordinates: a:b\n' || 'dependencies[0].scope: '
         'is not YAML'                        | 'name: [\n'                                                                      || 'It is not YAML this version of Forge can read: '
         'is not a mapping'                   | '- a\n- b\n'                                                                     || 'It must be a mapping of keys to values'
@@ -266,8 +266,8 @@ class PackCheckSpec extends Specification {
 
         where:
         of       | key      | grails           | forge
-        'Grails' | 'grails' | '[1.0.0,2.0.0)'  | '[9.0.0,10.0.0)'
-        'Forge'  | 'forge'  | '[9.0.0,10.0.0)' | '[1.0.0,2.0.0)'
+        'Grails' | 'grails' | '[1.0.0,2.0.0)'  | '[10.0.0,11.0.0)'
+        'Forge'  | 'forge'  | '[10.0.0,11.0.0)' | '[1.0.0,2.0.0)'
     }
 
     void "the problems are written one on a line, and the result says there are some"() {

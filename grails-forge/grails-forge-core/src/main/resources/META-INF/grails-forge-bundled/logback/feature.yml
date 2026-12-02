@@ -19,8 +19,8 @@ kind: feature
 templateApi: 1
 name: logback
 compatibility:
-  grails: '[9.0.0,10.0.0)'
-  forge: '[9.0.0,10.0.0)'
+  grails: '[10.0.0,11.0.0)'
+  forge: '[10.0.0,11.0.0)'
 title: Logback Logging
 description: Add Logback Logging library.
 category: Logging

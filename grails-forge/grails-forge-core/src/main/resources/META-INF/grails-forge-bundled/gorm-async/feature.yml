@@ -19,8 +19,8 @@ kind: feature
 templateApi: 1
 name: gorm-async
 compatibility:
-  grails: '[9.0.0,10.0.0)'
-  forge: '[9.0.0,10.0.0)'
+  grails: '[10.0.0,11.0.0)'
+  forge: '[10.0.0,11.0.0)'
 title: Asynchronous Grails Data
 description: Adds the asynchronous programming model for Grails Data, including the AsyncEntity trait and the async namespace.
 category: Database

@@ -19,8 +19,8 @@ kind: feature
 templateApi: 1
 name: grails-layout
 compatibility:
-  grails: '[9.0.0,10.0.0)'
-  forge: '[9.0.0,10.0.0)'
+  grails: '[10.0.0,11.0.0)'
+  forge: '[10.0.0,11.0.0)'
 title: GSP SiteMesh 2 Layouts
 description: Adds support for legacy SiteMesh 2 based GSP layouts (grails-layout) instead of SiteMesh 3
 category: View Rendering
