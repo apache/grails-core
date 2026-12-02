@@ -288,6 +288,15 @@ public class JpaCriteriaQueryCreator<T> {
         // the path of an alias that fetches nothing is not fetched by a block either
         blockPaths.removeIf(path -> aliasJoinTypes.containsKey(path) && !joinedPaths.contains(path));
         Set<String> blockBags = blockPaths.stream().flatMap(path -> bagsOnPath(path).stream()).collect(Collectors.toSet());
+        // the count of a criteria query with a block of a collection counts the rows of the join of the block
+        boolean countsBlockRows = blockPaths.stream().anyMatch(path -> firstCollection(path.split("\\.", -1)) >= 0);
+        // the collections that only the criteria of a criteria query join, as a block inside a junction and a property
+        // of a collection do: such a join fetches nothing, and repeats the elements of a bag that the query fetches
+        Set<String> criteriaCollections = new HashSet<>();
+        if (hibernateQuery != null && hibernateQuery.isRowForEachElement()) {
+            criteriaPaths.forEach(path -> collectCollectionPaths(path, criteriaCollections));
+            criteriaCollections.removeAll(joinedCollections);
+        }
         long bagsOutsideBlocks = associationPaths.stream()
                 .filter(path -> !blockPaths.contains(path))
                 .flatMap(path -> bagsOnPath(path).stream()).filter(bag -> !blockBags.contains(bag)).distinct().count();
@@ -328,6 +337,18 @@ public class JpaCriteriaQueryCreator<T> {
             // too, where the fetch argument of a criteria list was ignored on 8.0.x; the count joins it as before
             boolean deferredNextToBlock = !scrolled && !deferred && bag != null && bagsOutsideBlocks == 1 &&
                     !blockBags.isEmpty() && !blockBags.contains(bag);
+            // and so is the only bag that the query fetches next to a collection that only its criteria join
+            boolean deferredNextToCriteria = !scrolled && !deferred && !deferredNextToAlias && bag != null && bags == 1 &&
+                    criteriaCollections.stream().anyMatch(collectionPath -> !collectionPath.equals(bag));
+            // The count of such a query, and of one with a block of a collection, counts the rows of the joins that its
+            // criteria make, as on 8.0.x: it leaves the collection of a block to the join of the block, and does not
+            // join a collection that the list only fetches, unless the query sorts by it or has criteria on it
+            boolean fetchedOnly = (countsBlockRows || deferredNextToCriteria) && !goesThrough(sortedPaths, path) &&
+                    !goesThrough(criteriaPaths, path);
+            if (countsList && collection >= 0 && (blockPaths.contains(path) || fetchedOnly)) {
+                return;
+            }
+            deferredNextToBlock |= deferredNextToCriteria;
             if (deferred && (entitySelect || countsList) || (deferredNextToAlias || deferredNextToBlock) && entitySelect) {
                 // the list loads the collection after the query, so a sort through it joins it as the fetch would
                 // have, and keeps the instances without elements and the rows of a right join, in the list and its count

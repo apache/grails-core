@@ -1019,21 +1019,23 @@ class AssociationJoinTypeSpec extends GrailsDataTckSpec<GrailsDataHibernate7TckM
         teams*.name == ['Full']
         Hibernate.isInitialized(teams.first().members)
         teams.first().members*.name.sort() == ['Member A', 'Member B']
-        !(teams instanceof PagedResultList) || teams.totalCount == 1
+
+        and: 'the total counts the rows of the join of the block, as on 8.0.x, and the teams when an alias joins the coaches as well'
+        !(teams instanceof PagedResultList) || teams.totalCount == total
 
         and: 'the join of the requested bag does not repeat the coaches that the block fetches'
         teams.first().coaches*.name.unique().sort() == ['Coach A', 'Coach B']
         teams.first().coaches.size() <= coachesWithoutTheRequestedBag()
 
         where:
-        description              | query
-        'a fetch mode'           | { RequestedJoinTwoBagTeam.createCriteria().list(fetch: [members: 'join']) { coaches { like('name', '%') } } }
-        'a requested left join'  | { RequestedJoinTwoBagTeam.createCriteria().list(fetch: [members: JoinType.LEFT]) { coaches { like('name', '%') } } }
-        'a page'                 | { RequestedJoinTwoBagTeam.createCriteria().list(fetch: [members: 'join'], max: 10) { coaches { like('name', '%') } } }
-        'a block with a join type' | { RequestedJoinTwoBagTeam.createCriteria().list(fetch: [members: 'join']) { coaches(1) { like('name', '%') } } }
-        'join'                   | { RequestedJoinTwoBagTeam.withCriteria { join('members'); coaches { like('name', '%') } } }
-        'an alias after the block'  | { RequestedJoinTwoBagTeam.createCriteria().list(fetch: [members: 'join']) { coaches { like('name', '%') }; createAlias('coaches', 'c', 1) } }
-        'an alias before the block' | { RequestedJoinTwoBagTeam.createCriteria().list(fetch: [members: 'join']) { createAlias('coaches', 'c', 1); coaches { like('name', '%') } } }
+        description              | query || total
+        'a fetch mode'           | { RequestedJoinTwoBagTeam.createCriteria().list(fetch: [members: 'join']) { coaches { like('name', '%') } } } || 2
+        'a requested left join'  | { RequestedJoinTwoBagTeam.createCriteria().list(fetch: [members: JoinType.LEFT]) { coaches { like('name', '%') } } } || 2
+        'a page'                 | { RequestedJoinTwoBagTeam.createCriteria().list(fetch: [members: 'join'], max: 10) { coaches { like('name', '%') } } } || 2
+        'a block with a join type' | { RequestedJoinTwoBagTeam.createCriteria().list(fetch: [members: 'join']) { coaches(1) { like('name', '%') } } } || 2
+        'join'                   | { RequestedJoinTwoBagTeam.withCriteria { join('members'); coaches { like('name', '%') } } } || 2
+        'an alias after the block'  | { RequestedJoinTwoBagTeam.createCriteria().list(fetch: [members: 'join']) { coaches { like('name', '%') }; createAlias('coaches', 'c', 1) } } || 1
+        'an alias before the block' | { RequestedJoinTwoBagTeam.createCriteria().list(fetch: [members: 'join']) { createAlias('coaches', 'c', 1); coaches { like('name', '%') } } } || 1
     }
 
     void 'a criteria list loads a bag that the fetch argument fetches next to an association block of another collection with a criterion that leaves out an element'() {
@@ -1049,6 +1051,54 @@ class AssociationJoinTypeSpec extends GrailsDataTckSpec<GrailsDataHibernate7TckM
         teams*.name == ['Full']
         Hibernate.isInitialized(teams.first().members)
         teams.first().members*.name.sort() == ['Member A', 'Member B']
+    }
+
+    void 'a criteria list loads a bag that it fetches next to a collection that only its criteria join after the query: #description'() {
+        given: 'a team with coaches and no members'
+        saveTwoBagTeamsWithCoaches()
+        new RequestedJoinTwoBagTeam(name: 'No members').addToCoaches(name: 'Coach C').save(failOnError: true, flush: true)
+        manager.session.clear()
+
+        when:
+        final List<RequestedJoinTwoBagTeam> teams = query.call()
+
+        then: 'the join of the coaches fetches nothing, and does not repeat the members'
+        teams*.name.sort() == ['Full', 'No members']
+        teams.every { Hibernate.isInitialized(it.members) }
+        teams.find { it.name == 'Full' }.members*.name.sort() == ['Member A', 'Member B']
+
+        and: 'the total counts the rows of the join of the coaches, as on 8.0.x'
+        !(teams instanceof PagedResultList) || teams.totalCount == 3
+
+        where:
+        description                  | query
+        'a block inside or'          | { RequestedJoinTwoBagTeam.createCriteria().list(fetch: [members: 'join']) { or { coaches { like('name', '%') }; eq('name', 'none') } } }
+        'a requested left join'      | { RequestedJoinTwoBagTeam.createCriteria().list(fetch: [members: JoinType.LEFT]) { or { coaches { like('name', '%') }; eq('name', 'none') } } }
+        'a page'                     | { RequestedJoinTwoBagTeam.createCriteria().list(fetch: [members: 'join'], max: 10) { or { coaches { like('name', '%') }; eq('name', 'none') } } }
+        'a block inside and'         | { RequestedJoinTwoBagTeam.createCriteria().list(fetch: [members: 'join']) { and { coaches { like('name', '%') }; like('name', '%') } } }
+        'a block inside not'         | { RequestedJoinTwoBagTeam.createCriteria().list(fetch: [members: 'join']) { not { coaches { eq('name', 'none') } } } }
+        'a property of a collection' | { RequestedJoinTwoBagTeam.createCriteria().list(fetch: [members: 'join']) { like('coaches.name', '%') } }
+        'join'                       | { RequestedJoinTwoBagTeam.withCriteria { join('members'); or { coaches { like('name', '%') }; eq('name', 'none') } } }
+    }
+
+    void 'a criteria query with an association block of a collection counts the rows of the join of the block, as on 8.0.x: #description'() {
+        given: 'a team with two coaches and two members, a team without coaches, and a team with a set of players'
+        saveTwoBagTeamsWithCoaches()
+        saveTeamWithAPlayerWithoutContract()
+
+        expect:
+        query.call() == 2
+
+        where:
+        description                              | query
+        'count'                                  | { RequestedJoinTwoBagTeam.createCriteria().count { coaches { like('name', '%') } } }
+        'count with another criterion'           | { RequestedJoinTwoBagTeam.createCriteria().count { coaches { like('name', '%') }; eq('name', 'Full') } }
+        'count of a block with a join type'      | { RequestedJoinTwoBagTeam.createCriteria().count { coaches(1) { like('name', '%') } } }
+        'count with a join of the collection'    | { RequestedJoinTwoBagTeam.createCriteria().count { join('coaches'); coaches { like('name', '%') } } }
+        'the row count projection'               | { RequestedJoinTwoBagTeam.createCriteria().get { projections { rowCount() }; coaches { like('name', '%') } } }
+        'the total of a page'                    | { RequestedJoinTwoBagTeam.createCriteria().list(max: 10) { coaches { like('name', '%') } }.totalCount }
+        'the total of a page that fetches a bag' | { RequestedJoinTwoBagTeam.createCriteria().list(max: 10, fetch: [members: 'join']) { coaches { like('name', '%') } }.totalCount }
+        'the total of a page of a set'           | { Team.createCriteria().list(max: 10) { eq('name', 'Squad Team'); players { like('name', 'Squad Player _') } }.totalCount }
     }
 
     private int coachesWithoutTheRequestedBag() {

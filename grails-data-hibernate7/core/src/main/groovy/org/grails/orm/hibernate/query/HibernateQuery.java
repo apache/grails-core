@@ -562,6 +562,14 @@ public class HibernateQuery extends Query {
         this.rowForEachElement = rowForEachElement;
     }
 
+    /**
+     * Whether the query is a criteria query, which lists an instance once for each element of a collection that it
+     * sorts by, see {@link #setRowForEachElement(boolean)}.
+     */
+    boolean isRowForEachElement() {
+        return rowForEachElement;
+    }
+
     public List list(Session session) {
         var creator = createJpaCriteriaQueryCreator();
         List results = getHibernateQueryExecutor().list(session, creator.createQuery(), creator.getParameterValues());
