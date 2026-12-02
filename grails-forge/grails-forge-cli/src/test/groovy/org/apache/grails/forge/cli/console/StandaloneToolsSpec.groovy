@@ -297,6 +297,7 @@ class StandaloneToolsSpec extends CommandSpec implements CommandFixture {
         'a source of src/standalone is newer than the file'        | 'local' | 'src/standalone was changed after .grails/cache/standalone-tools.json was written'          | { StandaloneToolsSpec spec -> spec.older(StandaloneToolsFile.LOCATION, 'src/standalone/groovy/LocalTool.groovy') }
         'a source of src/standalone is newer, for a plugin tool'   | 'tool'  | 'src/standalone was changed after .grails/cache/standalone-tools.json was written'          | { StandaloneToolsSpec spec -> spec.older(StandaloneToolsFile.LOCATION, 'src/standalone/groovy/LocalTool.groovy') }
         'a new source of src/standalone'                           | 'local' | 'src/standalone was changed after .grails/cache/standalone-tools.json was written'          | { StandaloneToolsSpec spec -> spec.created('src/standalone/groovy/example/OtherTool.groovy') }
+        'src/standalone was deleted'                               | 'local' | 'src/standalone was changed after .grails/cache/standalone-tools.json was written'          | { StandaloneToolsSpec spec -> spec.deleted('src/standalone') }
         'the file does not list the tool'                          | 'tool'  | '.grails/cache/standalone-tools.json does not have the tool'                                | { StandaloneToolsSpec spec -> spec.written([local: 'application']) }
         'the file is not the document the build writes'            | 'tool'  | '.grails/cache/standalone-tools.json is not the document of format 1 the build writes'      | { StandaloneToolsSpec spec -> new File(spec.dir, StandaloneToolsFile.LOCATION).text = '{"format":2}\n' }
     }
@@ -675,6 +676,12 @@ class StandaloneToolsSpec extends CommandSpec implements CommandFixture {
         file.parentFile.mkdirs()
         file.text = 'class Created { }\n'
         older(StandaloneToolsFile.LOCATION, path)
+    }
+
+    // a directory of the project, deleted after the file of the class path was written
+    void deleted(String path) {
+        older(StandaloneToolsFile.LOCATION, path)
+        assert new File(dir, path).deleteDir()
     }
 
     // a new file of the project, newer than everything the build wrote

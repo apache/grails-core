@@ -231,7 +231,8 @@ final class StandaloneToolsDocument {
     }
 
     /**
-     * @param sources directories of sources; one that is not there has nothing that was changed
+     * @param sources directories of sources; one that is not there counts as changed when the nearest
+     * directory above it that is there was changed after the instant, which is so when it was deleted
      * @param since an instant
      * @return the first of the directories in which a directory or a file was changed after the
      * instant, or which has more than {@link #MAX_WALKED} entries with the ones before it, so that it
@@ -244,6 +245,9 @@ final class StandaloneToolsDocument {
         for (String source : sources) {
             Path top = new File(source).toPath()
             if (!Files.isDirectory(top, LinkOption.NOFOLLOW_LINKS)) {
+                if (goneSince(top, since)) {
+                    return source
+                }
                 continue
             }
             Walk walk = new Walk(since, seen)
@@ -257,6 +261,22 @@ final class StandaloneToolsDocument {
             }
         }
         null
+    }
+
+    // Whether a directory of sources that is not there may have been there at the instant: the nearest
+    // directory above it that is there was changed after it, as it is when what is in it is deleted. A
+    // directory that never was has one above it that was not changed.
+    private static boolean goneSince(Path top, FileTime since) {
+        try {
+            for (Path above = top.toAbsolutePath().parent; above != null; above = above.parent) {
+                if (Files.isDirectory(above, LinkOption.NOFOLLOW_LINKS)) {
+                    return Files.getLastModifiedTime(above, LinkOption.NOFOLLOW_LINKS) > since
+                }
+            }
+        } catch (IOException | RuntimeException ignored) {
+            return true
+        }
+        false
     }
 
     @CompileStatic

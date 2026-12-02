@@ -444,12 +444,19 @@ final class StandaloneToolsFile {
     // The first of the directories of sources in which a directory or a file was changed after an
     // instant: a new or a deleted file changes its directory, a file that was written again only
     // itself. A link to a file counts with the time of that file; a link to a directory is not
-    // followed. With more entries than are looked at it cannot be said that nothing was changed.
+    // followed. With more entries than are looked at it cannot be said that nothing was changed. A
+    // directory that is not there counts as changed when it may have been deleted since.
     private static String changedSince(List<String> sources, FileTime since) {
         int[] seen = [0] as int[]
         for (String source : sources) {
             Path top = Path.of(source)
-            if (!top.isAbsolute() || !Files.isDirectory(top, LinkOption.NOFOLLOW_LINKS)) {
+            if (!top.isAbsolute()) {
+                continue
+            }
+            if (!Files.isDirectory(top, LinkOption.NOFOLLOW_LINKS)) {
+                if (goneSince(top, since)) {
+                    return source
+                }
                 continue
             }
             boolean[] changed = [false] as boolean[]
@@ -504,6 +511,22 @@ final class StandaloneToolsFile {
             }
         }
         return null
+    }
+
+    // Whether a directory of sources that is not there may have been there at the instant: the nearest
+    // directory above it that is there was changed after it, as it is when what is in it is deleted. A
+    // directory that never was has one above it that was not changed.
+    private static boolean goneSince(Path top, FileTime since) {
+        try {
+            for (Path above = top.getParent(); above != null; above = above.getParent()) {
+                if (Files.isDirectory(above, LinkOption.NOFOLLOW_LINKS)) {
+                    return Files.getLastModifiedTime(above, LinkOption.NOFOLLOW_LINKS).compareTo(since) > 0
+                }
+            }
+        } catch (IOException | RuntimeException ignored) {
+            return true
+        }
+        return false
     }
 
     // a path of the project as a path in the project, and any other as it is, in one line
