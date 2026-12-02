@@ -118,6 +118,15 @@ abstract class GrailsDataTckManager {
         true
     }
 
+    /**
+     * Whether the store runs queries that join associations: a restriction through a nested association
+     * path and explicit left joins. MongoDB rejects join queries and the simple in-memory datastore has no
+     * join support, so a store has to say that it supports them for those specs to run.
+     */
+    boolean supportsJoinQueries() {
+        false
+    }
+
     void setupMultiDataSource(Class... domainClasses) {
         // noop - override in implementations that support multiple datasources
     }
