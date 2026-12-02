@@ -5127,3 +5127,47 @@ With Hibernate 5 and Hibernate 7:
 * A proxy loaded for a superclass, as for a to-one association typed as the root of a hierarchy, may stand for an instance of a subclass. Once it was initialized, dynamic Groovy code that called through it a method the subclass declares, implements or overrides failed with an `IllegalArgumentException` (`object is not an instance of declaring class`) or a `ClassCastException`, and so did reading a field only the subclass declares. Such a call is now made on the instance behind the proxy. The proxy still answers the metaclass of that instance, and the calls that worked in 8.0.0 give the same results: among them, `getClass()`, `equals()`, `hashCode()` and `is()` answer for the proxy itself.
 * A method added through the `metaClass` property of an uninitialized proxy was added to the metaclass of the persistent class, so that every instance had it, or failed with a `MissingPropertyException` when that metaclass was not an `ExpandoMetaClass`. This was a regression in 8.0.0 for an application on Hibernate's own proxies, the default in Grails 7, which initialized the proxy and kept the method on that instance. Adding the method now does the same: it initializes the proxy and adds the method to the metaclass of the instance behind it, which keeps what the metaclass of its class has. An application that used `org.yakworks:hibernate-groovy-proxy` with Grails 7 had 8.0.0's results there too. To add a method to every instance, add it to the class, for example `Person.metaClass.greet = { -> 'Hello' }`.
 * With `hibernate.jpa.compliance.proxy` enabled, `Hibernate.isInitialized()`, asking an uninitialized proxy for its metaclass and `ProxyHandler.getIdentifier()` initialized the proxy with Hibernate 5, and with Hibernate 7 the proxy overflowed the stack. None of them initializes the proxy now. Reading the identifier through the proxy, with `getId()`, the `id` property or `ident()`, still initializes it under that setting, as JPA requires.
+
+==== `<g:select>` separates the data attributes of its options
+
+`<g:select>` now writes a space between the `data-*` attributes that `dataAttrs` adds to an option, and between the last of them and `selected` or `disabled`. Previously they ran together, as in `+data-name="Foo"data-id="1"+`, which is not valid HTML. Browsers read every attribute anyway, so pages behave as before, but a parser that reads the page as XML rejects it. An option with a single data attribute and neither `selected` nor `disabled` is written as before. Tests that compare the rendered markup of the other options need the space.
+
+==== A role hierarchy line written without spaces around `>` now grants its roles
+
+As of Grails 8.0.1, and 7.0.18 on the 7.0.x line, the Spring Security plugin reads a role hierarchy line in which no `>` has a space on each side, such as `ROLE_ADMIN>ROLE_USER`, the same as `ROLE_ADMIN > ROLE_USER`, both in `grails.plugin.springsecurity.roleHierarchy` and in the entries of the class named by `grails.plugin.springsecurity.roleHierarchyEntryClassName` (issue https://github.com/apache/grails-core/issues/15892[#15892]). Before, Spring Security ignored such a line without a message, so the role on the left did not get the role on the right.
+
+This widens what users can do: a user with the role on the left now also has the roles on the right of each such line, at startup and when the hierarchy is reloaded. Before upgrading, check every line and entry of your role hierarchy in which no `>` has a space on each side, and remove any assignment you do not want granted. A line that has a `>` with a space on each side is read as before, so a `>` inside a role name stays part of the name there.
+
+==== A JSON number of more than 1,000 characters is parsed as a string
+
+`request.JSON`, `JSON.parse` and the `JSONObject` and `JSONArray` constructors that take a `String` no longer convert an
+unquoted value of more than 1,000 characters to a number. Such a value is kept as a `String`, as a value that isn't a
+number is. Previously it was converted to a number, usually a `BigInteger` or a `BigDecimal`. An application that reads
+numbers that long can convert the `String` with `new BigDecimal(value)` or `new BigInteger(value)`. Numbers of up to
+1,000 characters are converted as before.
+
+==== A text of more than 1,000 characters is not bound to a BigDecimal, BigInteger or Number property
+
+Data binding no longer converts a text of more than 1,000 characters, such as a form field or a quoted value in a JSON
+request body, to a `BigDecimal`, a `BigInteger` or a `Number`. A property of one of these types, or a list or an array of
+one of them, that is given such a text gets a type mismatch error instead, as it does for a text that is not a number.
+Previously such a text was converted. The same holds when the text is one value of a repeated form field or one element
+of a JSON array: a property of one of these types gets the error even where it was previously given another of the
+values, such as the first value of a repeated field. Texts of up to 1,000 characters are converted as before, and so is a
+text bound to an array whose parts separated by commas have at most 1,000 characters each, such as a list of numbers in
+one form field. A property of another type, such as a `String`, is bound as before.
+
+==== A number with a scale beyond 1,000 is not bound
+
+Data binding no longer binds a `BigDecimal` whose scale is beyond 1,000 either way, such as the value of the JSON number
+`1e-1001` (scale 1,001) or `1e1001` (scale -1,001), to a property of any type, nor a list, an array or a map that holds
+one at any depth, such as the list `[{"id": 1e-1001}]`. The property gets a type mismatch error instead, as it does for
+a value that cannot be converted. Previously such a number was bound, or converted to the type of the property. A domain
+class action argument whose request body has such a number as its `id` is not looked up either, and is `null`, as when the
+lookup fails. Numbers with a scale of up to 1,000 either way are bound and looked up as before.
+
+==== A Closure Passed to `tmpl.render` or `tmpl.inline` in a JSON View Writes to the JSON Delegate
+
+In a statically compiled JSON view, the default, a closure passed to `tmpl.render` or `tmpl.inline` is now checked against the JSON delegate, as one passed to `g.render` or `g.inline` already was. `json tmpl.render(book) { delegate.call('extra', true) }` failed to compile, and the same call in a closure passed to `tmpl.inline` failed with a cast error when the view was rendered. Both now write `"extra":true`.
+
+One result changes: `tmpl.render(book) { call('extra', true) }`, without `delegate.`, wrote a field named `call` that held the arguments, `"call":["extra",true]`. It now writes `"extra":true`, as `g.render(book) { call('extra', true) }` does. Search the JSON views for `call(` in a closure passed to `tmpl.render`. To keep writing a field named `call`, name it: `call('call', ['extra', true])` writes `"call":["extra",true]`. No setting keeps the old output, which contradicted what `call(name, value)` asks for.
