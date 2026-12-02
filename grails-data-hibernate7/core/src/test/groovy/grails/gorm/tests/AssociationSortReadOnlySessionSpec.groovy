@@ -28,7 +28,8 @@ import org.apache.grails.data.testing.tck.base.GrailsDataTckSpec
 
 /**
  * With {@code hibernate.osiv.readonly}, a session bound without a transaction, as in a view with OSIV, loads the
- * instances of a sorted {@code findWhere} or {@code findAllWhere} read-only, as it loads them without a sort.
+ * instances of a sorted {@code findWhere} or {@code findAllWhere}, and of a {@code list} with a join type or a nested
+ * path in the {@code fetch} argument, read-only, as it loads them without a sort or a join type.
  */
 class AssociationSortReadOnlySessionSpec extends GrailsDataTckSpec<GrailsDataHibernate7TckManager> {
 

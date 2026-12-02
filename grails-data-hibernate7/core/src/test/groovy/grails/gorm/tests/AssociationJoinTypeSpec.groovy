@@ -1019,8 +1019,11 @@ class AssociationJoinTypeSpec extends GrailsDataTckSpec<GrailsDataHibernate7TckM
         teams*.name == ['Full']
         Hibernate.isInitialized(teams.first().members)
         teams.first().members*.name.sort() == ['Member A', 'Member B']
-        Hibernate.isInitialized(teams.first().coaches)
         !(teams instanceof PagedResultList) || teams.totalCount == 1
+
+        and: 'the join of the requested bag does not repeat the coaches that the block fetches'
+        teams.first().coaches*.name.unique().sort() == ['Coach A', 'Coach B']
+        teams.first().coaches.size() <= coachesWithoutTheRequestedBag()
 
         where:
         description              | query
@@ -1029,6 +1032,8 @@ class AssociationJoinTypeSpec extends GrailsDataTckSpec<GrailsDataHibernate7TckM
         'a page'                 | { RequestedJoinTwoBagTeam.createCriteria().list(fetch: [members: 'join'], max: 10) { coaches { like('name', '%') } } }
         'a block with a join type' | { RequestedJoinTwoBagTeam.createCriteria().list(fetch: [members: 'join']) { coaches(1) { like('name', '%') } } }
         'join'                   | { RequestedJoinTwoBagTeam.withCriteria { join('members'); coaches { like('name', '%') } } }
+        'an alias after the block'  | { RequestedJoinTwoBagTeam.createCriteria().list(fetch: [members: 'join']) { coaches { like('name', '%') }; createAlias('coaches', 'c', 1) } }
+        'an alias before the block' | { RequestedJoinTwoBagTeam.createCriteria().list(fetch: [members: 'join']) { createAlias('coaches', 'c', 1); coaches { like('name', '%') } } }
     }
 
     void 'a criteria list loads a bag that the fetch argument fetches next to an association block of another collection with a criterion that leaves out an element'() {
@@ -1044,6 +1049,52 @@ class AssociationJoinTypeSpec extends GrailsDataTckSpec<GrailsDataHibernate7TckM
         teams*.name == ['Full']
         Hibernate.isInitialized(teams.first().members)
         teams.first().members*.name.sort() == ['Member A', 'Member B']
+    }
+
+    private int coachesWithoutTheRequestedBag() {
+        manager.session.clear()
+        RequestedJoinTwoBagTeam.createCriteria().list { coaches { like('name', '%') } }.first().coaches.size()
+    }
+
+    void 'a sort through a bag that a criteria query loads after the query next to an association block keeps a team without elements, in the list and the count'() {
+        given: 'a team with coaches and no members'
+        saveTwoBagTeamsWithCoaches()
+        new RequestedJoinTwoBagTeam(name: 'No members').addToCoaches(name: 'Coach C').save(failOnError: true, flush: true)
+        manager.session.clear()
+
+        when:
+        final teams = RequestedJoinTwoBagTeam.createCriteria().list(max: 10) {
+            join('members')
+            coaches { like('name', '%') }
+            order('members.name')
+        }
+        final count = RequestedJoinTwoBagTeam.createCriteria().count {
+            join('members')
+            coaches { like('name', '%') }
+            order('members.name')
+        }
+
+        then: 'the sort reads the left join of the fetch'
+        teams*.name.unique().sort() == ['Full', 'No members']
+        count == 2
+    }
+
+    void 'two bags that #api fetches next to an association block still fail, as on 8.0.x'() {
+        given:
+        saveTwoBagTeamsWithCoaches()
+
+        when:
+        query.call()
+
+        then:
+        final e = thrown(Exception)
+        e instanceof MultipleBagFetchException || e.cause instanceof MultipleBagFetchException
+
+        where:
+        api                   | query
+        'a where query'       | { RequestedJoinTwoBagTeam.where { coaches { name ==~ 'Coach%' } }.join('coaches').join('members').list() }
+        'a detached criteria' | { new DetachedCriteria(RequestedJoinTwoBagTeam).build { coaches { like('name', 'Coach%') } }.join('coaches').join('members').list() }
+        'a criteria scroll'   | { RequestedJoinTwoBagTeam.createCriteria().scroll { join('members'); coaches { like('name', '%') } } }
     }
 
     void 'a criteria scroll fetches a bag that join requests next to an alias of another collection with the query, as on 8.0.x'() {
