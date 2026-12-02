@@ -30,7 +30,7 @@ dataSource:
     username: sa
     password:
     dbCreate: none
-    url: jdbc:h2:file:./multipleFirstDb
+    url: jdbc:h2:mem:multipleFirstDb;DB_CLOSE_DELAY=-1
     logSql: true
     formatSql: true
 dataSources:
@@ -41,4 +41,4 @@ dataSources:
         username: sa
         password:
         dbCreate: none
-        url: jdbc:h2:file:./multipleSecondDb
+        url: jdbc:h2:mem:multipleSecondDb;DB_CLOSE_DELAY=-1
