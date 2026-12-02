@@ -499,7 +499,9 @@ class HibernateGormStaticApi<D> extends GormStaticApi<D> {
             if (query instanceof HibernateQuery) {
                 applyQuerySettings((HibernateQuery) query, args)
             }
-            callable.call(query)
+            // in the template, as the HQL query of an unsorted call runs, so that a session that the template makes
+            // read-only loads read-only instances, and a Hibernate exception is translated
+            hibernateTemplate.execute { Session templateSession -> callable.call(query) }
         }
     }
 
