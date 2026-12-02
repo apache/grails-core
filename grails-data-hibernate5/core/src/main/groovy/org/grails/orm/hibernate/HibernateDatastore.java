@@ -44,6 +44,7 @@ import org.hibernate.event.spi.EventType;
 import org.hibernate.integrator.spi.Integrator;
 import org.hibernate.integrator.spi.IntegratorService;
 import org.hibernate.service.ServiceRegistry;
+import org.hibernate.usertype.UserCollectionType;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -93,11 +94,13 @@ import org.grails.datastore.mapping.model.PersistentProperty;
 import org.grails.datastore.mapping.model.types.Association;
 import org.grails.datastore.mapping.model.types.Embedded;
 import org.grails.datastore.mapping.model.types.EmbeddedCollection;
+import org.grails.datastore.mapping.model.types.ToMany;
 import org.grails.datastore.mapping.multitenancy.AllTenantsResolver;
 import org.grails.datastore.mapping.multitenancy.MultiTenancySettings;
 import org.grails.datastore.mapping.validation.ValidatorRegistry;
 import org.grails.orm.hibernate.cfg.GrailsDomainBinder;
 import org.grails.orm.hibernate.cfg.HibernateMappingContext;
+import org.grails.orm.hibernate.cfg.PropertyConfig;
 import org.grails.orm.hibernate.cfg.Settings;
 import org.grails.orm.hibernate.connections.HibernateConnectionSource;
 import org.grails.orm.hibernate.connections.HibernateConnectionSourceFactory;
@@ -740,7 +743,7 @@ public class HibernateDatastore extends AbstractHibernateDatastore implements Me
                 continue;
             }
             for (PersistentProperty<?> property : entity.getPersistentProperties()) {
-                if (!(property instanceof Association) || property instanceof Embedded || property instanceof EmbeddedCollection) {
+                if (!(property instanceof Association) || property instanceof Embedded || property instanceof EmbeddedCollection || isBoundAsBasicValue(property)) {
                     continue;
                 }
                 PersistentEntity target = ((Association<?>) property).getAssociatedEntity();
@@ -767,7 +770,7 @@ public class HibernateDatastore extends AbstractHibernateDatastore implements Me
         Set<String> names = new LinkedHashSet<>(tenantSchemaNames);
         names.add(ConnectionSource.DEFAULT);
         for (String name : names) {
-            if (ConnectionSourcesSupport.usesConnectionSource(owner, name) && !isMappedOn(target, name)) {
+            if (isMappedByMappingOn(owner, name) && !isMappedOn(target, name)) {
                 return false;
             }
         }
@@ -775,13 +778,53 @@ public class HibernateDatastore extends AbstractHibernateDatastore implements Me
     }
 
     private static boolean isMappedOn(PersistentEntity target, String connectionSourceName) {
-        return ConnectionSourcesSupport.usesConnectionSource(target, connectionSourceName) ||
-                (!target.isMultiTenant() && isMappedByJpaAnnotation(target));
+        return isMappedByMappingOn(target, connectionSourceName) || isMappedByJpaAnnotation(target);
+    }
+
+    /**
+     * Whether the mapping of the entity reaches the connection source. The binder maps a subclass only through its root, and
+     * a {@code TenantDataSourceConfig} exclusion is not inherited, so every ancestor must use the connection source too.
+     */
+    private static boolean isMappedByMappingOn(PersistentEntity entity, String connectionSourceName) {
+        for (PersistentEntity current = entity; current != null; current = current.getParentEntity()) {
+            if (!ConnectionSourcesSupport.usesConnectionSource(current, connectionSourceName)) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    /**
+     * Whether the binder maps the property as a basic value, through a custom type or a serialized collection, so the target
+     * entity need not be mapped in the session factory.
+     */
+    private static boolean isBoundAsBasicValue(PersistentProperty<?> property) {
+        Object mappedForm = property.getMapping().getMappedForm();
+        Object type = mappedForm instanceof PropertyConfig ? ((PropertyConfig) mappedForm).getType() : null;
+        if (type == null) {
+            return false;
+        }
+        Class<?> userType = null;
+        if (type instanceof Class<?>) {
+            userType = (Class<?>) type;
+        }
+        else {
+            try {
+                userType = Class.forName(type.toString(), true, Thread.currentThread().getContextClassLoader());
+            }
+            catch (ClassNotFoundException ignored) {
+                // not a class name: only "serializable" on a collection is a basic value
+            }
+        }
+        if (userType != null) {
+            return !UserCollectionType.class.isAssignableFrom(userType);
+        }
+        return property instanceof ToMany && "serializable".equals(type.toString());
     }
 
     /**
      * Whether the entity is a JPA entity by its annotation. The Hibernate binders add such a class to every session factory,
-     * whatever datasources its mapping lists, so it is mapped on each tenant schema.
+     * whatever datasources its mapping lists or whether it is multi tenant, so it is mapped on each tenant schema.
      */
     private static boolean isMappedByJpaAnnotation(PersistentEntity entity) {
         for (java.lang.annotation.Annotation annotation : entity.getJavaClass().getAnnotations()) {

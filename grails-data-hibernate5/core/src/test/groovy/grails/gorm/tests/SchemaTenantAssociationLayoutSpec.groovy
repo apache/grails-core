@@ -27,9 +27,17 @@ import org.grails.datastore.mapping.multitenancy.AllTenantsResolver
 import org.grails.datastore.mapping.multitenancy.TenantDataSourceConfig
 import org.grails.orm.hibernate.HibernateDatastore
 import org.grails.orm.hibernate.cfg.Settings
+import org.hibernate.HibernateException
+import org.hibernate.engine.spi.SharedSessionContractImplementor
+import org.hibernate.usertype.UserType
 import spock.lang.Issue
 import spock.lang.Specification
 import spock.lang.Unroll
+
+import java.sql.PreparedStatement
+import java.sql.ResultSet
+import java.sql.SQLException
+import java.sql.Types
 
 /**
  * With SCHEMA multi-tenancy a tenant schema maps the multi tenant entities and the others only when they use every
@@ -111,6 +119,10 @@ class SchemaTenantAssociationLayoutSpec extends Specification {
         'is a multi tenant entity that excludes a schema that does not exist' | [KnownOwnerToOtherExcluded, KnownOtherExcludedTarget]
         'excludes the tenant schema, from an owner that excludes it too'      | [KnownOwnerExcludingBoth, KnownExcludingBothTarget]
         'uses every datasource and excludes the tenant schema, from an owner that excludes it too' | [KnownOwnerExcludingAll, KnownAllExcludingTarget2]
+        'is bound as a basic value through a custom type'                       | [KnownOwnerBasicType, KnownBasicTypeTarget]
+        'is bound as a basic value through a serialized collection'             | [KnownOwnerSerialized, KnownSerializedTarget]
+        'is a default only target, from an owner that is a subclass of a root excluding the tenant schema' | [KnownExcludedChild, KnownExcludedRoot, KnownTargetDefaultOnly]
+        'is a JPA entity that is multi tenant and excludes the tenant schema'   | [KnownOwnerToJpaMultiTenant, KnownJpaMultiTenantExcluding]
     }
 
     @Unroll
@@ -446,4 +458,100 @@ class KnownAllExcludingTarget2 implements MultiTenant<KnownAllExcludingTarget2> 
 class KnownOwnerExcludingAll implements MultiTenant<KnownOwnerExcludingAll> {
     String name
     KnownAllExcludingTarget2 target
+}
+
+@Entity
+class KnownBasicTypeTarget {
+    String name
+}
+
+class KnownBasicTypeTargetType implements UserType {
+    @Override
+    int[] sqlTypes() { [Types.VARCHAR] as int[] }
+
+    @Override
+    Class returnedClass() { KnownBasicTypeTarget }
+
+    @Override
+    boolean equals(Object x, Object y) throws HibernateException { x == y }
+
+    @Override
+    int hashCode(Object x) throws HibernateException { x.hashCode() }
+
+    @Override
+    Object nullSafeGet(ResultSet rs, String[] names, SharedSessionContractImplementor session, Object owner) throws HibernateException, SQLException {
+        String name = rs.getString(names[0])
+        name == null ? null : new KnownBasicTypeTarget(name: name)
+    }
+
+    @Override
+    void nullSafeSet(PreparedStatement st, Object value, int index, SharedSessionContractImplementor session) throws HibernateException, SQLException {
+        st.setString(index, value == null ? null : ((KnownBasicTypeTarget) value).name)
+    }
+
+    @Override
+    Object deepCopy(Object value) throws HibernateException { value }
+
+    @Override
+    boolean isMutable() { false }
+
+    @Override
+    Serializable disassemble(Object value) throws HibernateException { (Serializable) value }
+
+    @Override
+    Object assemble(Serializable cached, Object owner) throws HibernateException { cached }
+
+    @Override
+    Object replace(Object original, Object target, Object owner) throws HibernateException { original }
+}
+
+@Entity
+class KnownOwnerBasicType implements MultiTenant<KnownOwnerBasicType> {
+    String name
+    KnownBasicTypeTarget target
+
+    static mapping = {
+        target type: KnownBasicTypeTargetType
+    }
+}
+
+@Entity
+class KnownSerializedTarget implements Serializable {
+    String name
+}
+
+@Entity
+class KnownOwnerSerialized implements MultiTenant<KnownOwnerSerialized> {
+    String name
+    Set<KnownSerializedTarget> targets
+
+    static hasMany = [targets: KnownSerializedTarget]
+    static mapping = {
+        targets type: 'serializable'
+    }
+}
+
+@Entity
+@TenantDataSourceConfig(dataSourcesToExclude = ['tenant1'])
+class KnownExcludedRoot implements MultiTenant<KnownExcludedRoot> {
+    String name
+}
+
+@Entity
+class KnownExcludedChild extends KnownExcludedRoot {
+    KnownTargetDefaultOnly target
+}
+
+@jakarta.persistence.Entity
+@TenantDataSourceConfig(dataSourcesToExclude = ['tenant1'])
+class KnownJpaMultiTenantExcluding implements MultiTenant<KnownJpaMultiTenantExcluding> {
+    @jakarta.persistence.Id
+    Long id
+    String name
+}
+
+@Entity
+class KnownOwnerToJpaMultiTenant implements MultiTenant<KnownOwnerToJpaMultiTenant> {
+    String name
+    KnownJpaMultiTenantExcluding target
 }
