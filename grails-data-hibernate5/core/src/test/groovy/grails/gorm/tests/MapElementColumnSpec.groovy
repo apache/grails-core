@@ -43,7 +43,7 @@ import spock.lang.Unroll
 class MapElementColumnSpec extends Specification {
 
     @Shared @AutoCleanup HibernateDatastore datastore = new HibernateDatastore(
-            MapEltPlain, MapEltText, MapEltMaxSize, MapEltJoinColumn, ListEltText, ListEltMaxSize, ListEltInList, MapEltCustomType
+            MapEltPlain, MapEltText, MapEltMaxSize, MapEltJoinColumn, ListEltText, ListEltMaxSize, ListEltInList, MapEltCustomType, MapEltCustomTypeName, SetEltText
     )
 
     private Column elementColumn(Class<?> type, String property) {
@@ -96,6 +96,24 @@ class MapElementColumnSpec extends Specification {
         label  | type
         'map'  | MapEltText
         'list' | ListEltText
+        'set'  | SetEltText
+    }
+
+    void "a value longer than 255 characters is saved in a map whose elements are text"() {
+        when:
+        MapEltText saved = null
+        MapEltText.withNewTransaction {
+            saved = new MapEltText(body: [key: 'x' * 300]).save(failOnError: true)
+        }
+
+        then:
+        saved.id != null
+        MapEltText.withNewSession { MapEltText.get(saved.id).body.key.length() } == 300
+    }
+
+    void "a user collection type that a map names as the name of its class is its collection type"() {
+        expect:
+        datastore.metadata.getCollectionBinding(MapEltCustomTypeName.name + '.body').typeName == MapEltUserType.name
     }
 
     void "a join table column configuration names the element column of a map"() {
@@ -162,6 +180,26 @@ class MapEltJoinColumn {
 
     static mapping = {
         body joinTable: [column: 'body_value']
+    }
+}
+
+@Entity
+class SetEltText {
+    Set<String> body
+
+    static hasMany = [body: String]
+
+    static mapping = {
+        body type: 'text'
+    }
+}
+
+@Entity
+class MapEltCustomTypeName {
+    Map<String, String> body
+
+    static mapping = {
+        body type: 'grails.gorm.tests.MapEltUserType'
     }
 }
 
