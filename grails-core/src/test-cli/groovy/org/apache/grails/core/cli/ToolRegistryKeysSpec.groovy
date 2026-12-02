@@ -29,7 +29,7 @@ import spock.lang.TempDir
 
 /**
  * A tool is registered in {@code META-INF/grails-cli.factories} under the key of the tool contract,
- * which the compiler writes, and a companion of Grails 8 has its commands under the key of the
+ * which the compiler writes, and a companion of Grails 8 or 9 has its commands under the key of the
  * command contract: the registry reads both, and makes a class registered under both, or by two
  * jars, once.
  */

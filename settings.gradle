@@ -676,7 +676,7 @@ includeBuild('./build-logic') {
 
 // The skeleton of a profile had a .gitignore and a .gitattributes, and Gradle only lets a settings script take
 // them out of the default excludes, in every build of a composite (https://github.com/gradle/gradle/issues/2986).
-// Grails 9 has no profiles and no build packages such a file any more. This stays all the same, because a Gradle
+// Grails 10 has no profiles and no build packages such a file any more. This stays all the same, because a Gradle
 // daemon remembers the default excludes of the builds it ran: in a daemon that ran a build with these lines (a
 // release branch that still has profiles), the Sync tasks of a build without them fail with "Cannot change default
 // excludes during the build" until the daemon is stopped; the reverse order was not tried and should fail alike.

@@ -45,7 +45,7 @@ import org.apache.grails.core.plugins.PluginDiscovery
  * nothing reads, and the only active Spring profiles are the ones that were asked for and the name
  * of the Grails environment. Each fixture is run without the key and with it.
  *
- * <p>Until Grails 9 the value of the key, {@code web} without one, was added to the active profiles
+ * <p>Until Grails 10 the value of the key, {@code web} without one, was added to the active profiles
  * when the application context was handed to the Grails post processor: after the configuration
  * files were read, the conditions of the configuration classes were evaluated and the plugins had
  * registered their beans. A bean of that profile, a file of it and a plugin asking for it were
@@ -252,7 +252,7 @@ class RuntimeProfileBeans {
     }
 }
 
-/** What the web plugin template generated until Grails 9. */
+/** What the web plugin template generated until Grails 10. */
 class DeclaredProfilesGrailsPlugin extends Plugin {
 
     def version = '1.0'

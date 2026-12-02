@@ -153,10 +153,10 @@ public interface GrailsPlugin extends ApplicationContextAware, Comparable, Grail
      * The name of a property plugin descriptors declared to name the profiles they were active for.
      *
      * @deprecated The property is not read: since Grails 7.1 a plugin is enabled whatever it declares
-     * here, and since Grails 9 an application has no profile. A plugin that contributes beans for some
+     * here, and since Grails 10 an application has no profile. A plugin that contributes beans for some
      * Spring profiles only asks the environment of the application context for them.
      */
-    @Deprecated(since = "9.0.0", forRemoval = true)
+    @Deprecated(since = "10.0.0", forRemoval = true)
     String PROFILES = "profiles";
 
     /**

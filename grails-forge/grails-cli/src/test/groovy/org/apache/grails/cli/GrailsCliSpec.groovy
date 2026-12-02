@@ -106,13 +106,13 @@ class GrailsCliSpec extends Specification {
                                                             'Type: grails war -Dgrails.env=production'
         ['development', 'run-app']                        | 'development is the name of an environment. The environment follows the command as -Dgrails.env=development. ' +
                                                             'Type: grails run-app -Dgrails.env=development'
-        ['-version']                                      | 'grails has no option -version since Grails 9: --version or -V shows the version, and -v is --verbose'
-        ['--plain-output', '-version']                    | 'grails has no option -version since Grails 9: --version or -V shows the version, and -v is --verbose'
-        ['-version', 'create-app', 'x']                   | 'grails has no option -version since Grails 9: --version or -V shows the version, and -v is --verbose'
-        ['-verbose', 'compile']                           | 'grails has no option -verbose since Grails 9: it is written with two dashes, --verbose'
-        ['-stacktrace', 'compile']                        | 'grails has no option -stacktrace since Grails 9: it is written with two dashes, --stacktrace'
-        ['-plain-output', 'help']                         | 'grails has no option -plain-output since Grails 9: it is written with two dashes, --plain-output'
-        ['-non-interactive']                              | 'grails has no option -non-interactive since Grails 9: it is written with two dashes, --non-interactive'
+        ['-version']                                      | 'grails has no option -version since Grails 10: --version or -V shows the version, and -v is --verbose'
+        ['--plain-output', '-version']                    | 'grails has no option -version since Grails 10: --version or -V shows the version, and -v is --verbose'
+        ['-version', 'create-app', 'x']                   | 'grails has no option -version since Grails 10: --version or -V shows the version, and -v is --verbose'
+        ['-verbose', 'compile']                           | 'grails has no option -verbose since Grails 10: it is written with two dashes, --verbose'
+        ['-stacktrace', 'compile']                        | 'grails has no option -stacktrace since Grails 10: it is written with two dashes, --stacktrace'
+        ['-plain-output', 'help']                         | 'grails has no option -plain-output since Grails 10: it is written with two dashes, --plain-output'
+        ['-non-interactive']                              | 'grails has no option -non-interactive since Grails 10: it is written with two dashes, --non-interactive'
     }
 
     void "the version is shown with #args, and -v is --verbose"() {
@@ -184,7 +184,7 @@ class GrailsCliSpec extends Specification {
         exit == 2
         out.toString().isEmpty()
         err.toString().readLines() == [
-                "grails has no option ${args[0]} since Grails 9: it chose between the Grails shell and Grails Forge, and there is one command line now. Give the command without it.".toString(),
+                "grails has no option ${args[0]} since Grails 10: it chose between the Grails shell and Grails Forge, and there is one command line now. Give the command without it.".toString(),
                 "Run 'grails help' for the commands"
         ]
         !new File(dir, 'shop').exists()
@@ -199,7 +199,7 @@ class GrailsCliSpec extends Specification {
 
         then:
         exit == 2
-        !err.toString().contains('since Grails 9')
+        !err.toString().contains('since Grails 10')
     }
 
     void "GRAILS_PREFERRED_SHELL is not read, and the artifact has no Grails shell and no class that delegates to one"() {

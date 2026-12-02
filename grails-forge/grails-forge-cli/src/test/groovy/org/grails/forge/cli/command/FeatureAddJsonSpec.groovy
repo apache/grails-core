@@ -187,7 +187,7 @@ class FeatureAddJsonSpec extends AbstractFeatureAddCommandSpec {
         given:
         create(dir, CreateAppCommand, [])
         ProjectLock lock = ProjectState.read(dir.toPath()).lock
-        new File(dir, '.grails/forge.lock.yml').bytes = new ProjectLock(lock.manifestSha256, lock.generatorName, '9.0.0-M1', lock.grailsVersion, lock.templateApi,
+        new File(dir, '.grails/forge.lock.yml').bytes = new ProjectLock(lock.manifestSha256, lock.generatorName, '10.0.0-M1', lock.grailsVersion, lock.templateApi,
                 lock.applicationType, lock.options, lock.lineEndings, lock.repositories, lock.repositoriesNotNamed, lock.features, lock.parameters,
                 lock.baselineIndexSha256).toBytes()
 

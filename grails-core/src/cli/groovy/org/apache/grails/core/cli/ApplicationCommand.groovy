@@ -21,7 +21,7 @@ package org.apache.grails.core.cli
 import groovy.transform.CompileStatic
 
 /**
- * The name Grails 8 had for {@link ApplicationTool}: a class that implements it is an
+ * The name Grails 8 and 9 had for {@link ApplicationTool}: a class that implements it is an
  * {@link ApplicationTool} and runs as before.
  *
  * @since 3.0

@@ -40,7 +40,7 @@ import grails.proxy.SystemPropertiesAuthenticator;
  */
 public class GrailsWrapper {
 
-    private static final int FIRST_MAJOR_WITH_UPDATE_WRAPPER = 9;
+    private static final int FIRST_MAJOR_WITH_UPDATE_WRAPPER = 10;
 
     // the version a wrapper says it is of when it runs from its classes and not from its jar, which only its development does
     private static final String UNKNOWN_VERSION = "unknown";
@@ -70,7 +70,7 @@ public class GrailsWrapper {
 
             updated = installedDefect != null ? updater.repair() : updater.update();
 
-            // The command line of Grails 9 and later has the command update-wrapper, which replaces the wrapper
+            // The command line of Grails 10 and later has the command update-wrapper, which replaces the wrapper
             // that is committed in the project by the one of its version: it is given the argument. An earlier
             // command line has no such command, and for it the argument only asked for this download.
             if (forceUpdate && !hasUpdateWrapperCommand(updater.getSelectedVersion())) {
@@ -96,8 +96,8 @@ public class GrailsWrapper {
         // what the command line finds through the context class loader (services, the configuration of
         // its logging, the generator it starts) is in the downloaded jar and not on the class path of the wrapper
         Thread.currentThread().setContextClassLoader(classToLoad.getClassLoader());
-        // the start class of Grails 9 and later replaces the wrapper of a project when the wrapper does not say it
-        // is no wrapper of Grails 7 or 8; that of Grails 7 and 8 reads nothing
+        // the start class of Grails 10 and later replaces the wrapper of a project when the wrapper does not say it
+        // is no wrapper of Grails 7, 8 or 9; that of Grails 7, 8 and 9 reads nothing
         String version = getVersion();
         System.setProperty(StartClass.WRAPPER_VERSION_PROPERTY, version != null ? version : UNKNOWN_VERSION);
         main.invoke(null, (Object) adjustedArgs);
@@ -105,7 +105,7 @@ public class GrailsWrapper {
 
     /**
      * @param version the version of the command line that is started
-     * @return whether that command line has the command {@code update-wrapper}, as every one since Grails 9 has
+     * @return whether that command line has the command {@code update-wrapper}, as every one since Grails 10 has
      */
     static boolean hasUpdateWrapperCommand(GrailsVersion version) {
         return version != null && version.major >= FIRST_MAJOR_WITH_UPDATE_WRAPPER;

@@ -89,7 +89,7 @@ import java.util.function.Supplier
  * type of the application was assumed, the record has none ({@code generationState: untracked}) and
  * no feature is added by a command until the command is given what it could not work out.</p>
  *
- * <p>The record of an application that Grails 9 generated, which an earlier version of the command
+ * <p>The record of an application that Grails 10 generated, which an earlier version of the command
  * line wrote, or another build of this version that generates other files, is moved to this version:
  * the application is generated again from the choices the record has, by this version, and the
  * baseline and the record become what this version writes for them, see {@link FeatureAddition#migrate}.
@@ -109,7 +109,7 @@ import java.util.function.Supplier
                 'not generate an application from what was found, the record has no such copy and no feature is added until the command is told what it could not find.',
         'Run again with --force, the command reads the files again and keeps the features the record names, those that feature add added among them; ' +
                 '--exclude-features takes one out, and the options and --exclude-features are worked out again or given again.',
-        'An application that Grails 9 generated has the record of how it was generated. When an earlier version of the command line wrote it, the command ' +
+        'An application that Grails 10 generated has the record of how it was generated. When an earlier version of the command line wrote it, the command ' +
                 'moves it to this version: the application is generated again from the choices the record has, and the copy of every generated file and the ' +
                 'record become what this version writes for them. No other file is changed; feature add then takes what the application has otherwise than ' +
                 'this version generates for a change of yours.'])
@@ -295,7 +295,7 @@ class ProjectMigrateCommand extends BaseCommand implements Callable<Integer>, Pr
                     "other commands of a project are run once the project is on Grails ${EarlierGrailsProject.FIRST_MAJOR} or later").toString()
         }
         // A project without settings of its own is a part of the build above it. One that has the Gradle wrapper and
-        // no build above it is a build of its own all the same, as Forge of Grails 7 and 8 generated an application
+        // no build above it is a build of its own all the same, as Forge of Grails 7, 8 and 9 generated an application
         partOfBuildAbove = !evidence.ownBuild && (search.project.getBuildRoot() != null ||
                 !['gradlew', 'gradlew.bat'].any { String wrapper -> Files.isRegularFile(directory.resolve(wrapper), LinkOption.NOFOLLOW_LINKS) })
         if (partOfBuildAbove) {

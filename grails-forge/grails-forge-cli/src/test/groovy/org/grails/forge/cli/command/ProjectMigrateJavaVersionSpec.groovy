@@ -110,8 +110,8 @@ dependencies {
         ProjectState.read(dir.toPath()).manifest.options.jdk.majorVersion() == 21
 
         and: 'that the build is for a version of Java Grails does not run on is said, with what to do about it'
-        said.contains("| build.gradle names Java 17 (compileJava.options.release, line ${line}), and Grails 9 needs Java 21 or later: ".toString() +
-                'change the build to Java 21 or later, or the application does not build with Grails 9')
+        said.contains("| build.gradle names Java 17 (compileJava.options.release, line ${line}), and Grails 10 needs Java 21 or later: ".toString() +
+                'change the build to Java 21 or later, or the application does not build with Grails 10')
         said.any { it.startsWith('| Assumed, because nothing in the project says it: servlet (--servlet), reloading (--reloading). Assumed in place of what the project says, ' +
                 'which this version does not generate for: jdk (--jdk). ') }
 
@@ -176,8 +176,8 @@ dependencies {
         then:
         exit == 0
         row(said, 'jdk') == ['21', "(assumed in place of Java ${version}: ${setting} of build.gradle, line ${lineOf(build, marker)})".toString()]
-        said.contains("| build.gradle names Java ${version} (${setting}, line ${lineOf(build, marker)}), and Grails 9 needs Java 21 or later: ".toString() +
-                'change the build to Java 21 or later, or the application does not build with Grails 9')
+        said.contains("| build.gradle names Java ${version} (${setting}, line ${lineOf(build, marker)}), and Grails 10 needs Java 21 or later: ".toString() +
+                'change the build to Java 21 or later, or the application does not build with Grails 10')
 
         where:
         what            | setting               | version | marker                | declared

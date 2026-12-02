@@ -15,9 +15,10 @@
 # specific language governing permissions and limitations
 # under the License.
 #
-# The record of the commands Grails 8 had: every command of the Grails shell (grails-shell-cli) and of its profiles
-# (grails-profiles), which Grails 9 does not have. It was written once, from the sources of the shell and of the
-# profiles as they were before they were removed, and is not regenerated: there is nothing left to read it from.
+# The record of the commands Grails 8 had, which Grails 9 has as they are: every command of the Grails shell
+# (grails-shell-cli) and of its profiles (grails-profiles), which Grails 10 does not have. It was written once, from the
+# sources of the shell and of the profiles as they were before they were removed, and is not regenerated: there is
+# nothing left to read it from.
 # FormerCommandsSpec holds that each name is a command of the command line or has a line in the table of FormerCommands.
 #
 # The name of the command, a tab, and where it was:

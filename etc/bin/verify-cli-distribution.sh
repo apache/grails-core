@@ -89,7 +89,7 @@ cd "${SRC_DIR}/bin"
 echo "Checking that the distribution has the grails command and no other ..."
 for REMOVED in grails-shell-cli grails-shell-cli.bat grails-forge-cli grails-forge-cli.bat; do
   if [ -e "${REMOVED}" ]; then
-    echo "❌ ${REMOVED} is in the distribution: the grails command is the only one since Grails 9"
+    echo "❌ ${REMOVED} is in the distribution: the grails command is the only one since Grails 10"
     exit 1
   fi
 done

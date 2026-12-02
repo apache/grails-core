@@ -35,9 +35,9 @@ class ToolHelpJsonSpec extends CommandSpec implements CommandFixture {
 
     static final Map APPLICATION_TOOL = [name: 'report', aliases: ['rep'], description: 'Reports', origin: 'application', target: 'application', startsApplication: true,
                                          registration: 'descriptor']
-    static final Map WITHOUT_APPLICATION = [name: 'query-tail', aliases: [], description: 'Tails the queries', origin: 'org.apache.grails:grails-datamapping-core-cli:9.0.0',
+    static final Map WITHOUT_APPLICATION = [name: 'query-tail', aliases: [], description: 'Tails the queries', origin: 'org.apache.grails:grails-datamapping-core-cli:10.0.0',
                                             target: 'application', startsApplication: false, registration: 'descriptor']
-    static final Map STANDALONE = [name: 'generate-all', aliases: [], description: 'Generates', origin: 'org.apache.grails:grails-scaffolding-cli-standalone:9.0.0',
+    static final Map STANDALONE = [name: 'generate-all', aliases: [], description: 'Generates', origin: 'org.apache.grails:grails-scaffolding-cli-standalone:10.0.0',
                                    target: 'standalone', registration: 'descriptor']
     static final Map DEPRECATED = [name: 'old-report', aliases: [], description: 'Written for Grails 8', origin: 'application', target: 'application', registration: 'factories',
                                    deprecated: ['type', 'folder']]
@@ -96,8 +96,8 @@ class ToolHelpJsonSpec extends CommandSpec implements CommandFixture {
         and: '5. the origins as the build says them, and the registrations there are'
         tools.collectEntries { String name, Map tool -> [(name): [tool.origin, tool.registration]] } == [
                 'report'      : ['application', 'descriptor'],
-                'query-tail'  : ['org.apache.grails:grails-datamapping-core-cli:9.0.0', 'descriptor'],
-                'generate-all': ['org.apache.grails:grails-scaffolding-cli-standalone:9.0.0', 'descriptor'],
+                'query-tail'  : ['org.apache.grails:grails-datamapping-core-cli:10.0.0', 'descriptor'],
+                'generate-all': ['org.apache.grails:grails-scaffolding-cli-standalone:10.0.0', 'descriptor'],
                 'old-report'  : ['application', 'factories'],
                 'clean-cache' : ['application', 'script']]
         tools.report.aliases == ['rep']
@@ -154,7 +154,7 @@ class ToolHelpJsonSpec extends CommandSpec implements CommandFixture {
 
         then:
         report.contains('A tool of the application, which runs in the application: it is started by the Gradle task runTool of the project.')
-        queryTail.contains('A tool of org.apache.grails:grails-datamapping-core-cli:9.0.0, which the build runs without the application: ' +
+        queryTail.contains('A tool of org.apache.grails:grails-datamapping-core-cli:10.0.0, which the build runs without the application: ' +
                 'it is started by the Gradle task runTool of the project.')
         ToolCommand.TASK == 'runTool'
     }

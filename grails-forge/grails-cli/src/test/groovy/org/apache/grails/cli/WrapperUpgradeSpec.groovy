@@ -38,13 +38,13 @@ import spock.lang.Specification
 import spock.lang.TempDir
 
 /**
- * The step from the Grails wrapper of Grails 7 and 8 to the one of this version, on the jar the
+ * The step from the Grails wrapper of Grails 7, 8 and 9 to the one of this version, on the jar the
  * wrapper downloads: {@code grails-cli-VERSION-all.jar}, as this build makes it. Every wrapper here
  * is started as its scripts start it, in a JVM of its own with {@code grails-wrapper.jar} as the
  * class path and the project as the current directory.
  *
- * <p>The earlier wrapper is a fixture that does what {@code grails.init.GrailsWrapper} of Grails 7
- * and 8 does once it has the jar: it takes {@code update-wrapper} from the front of the command
+ * <p>The earlier wrapper is a fixture that does what {@code grails.init.GrailsWrapper} of Grails 7,
+ * 8 and 9 does once it has the jar: it takes {@code update-wrapper} from the front of the command
  * line, loads {@code org.apache.grails.cli.DelegatingShellApplication} from a class loader of the
  * jar alone and calls its {@code main}. The wrapper of this version is the one the jar has with it,
  * and it downloads the jar from a repository that is a directory. The last feature runs a
@@ -57,7 +57,7 @@ class WrapperUpgradeSpec extends Specification {
     private static final String BRIDGE = 'org.apache.grails.cli.DelegatingShellApplication'
     private static final List<String> WRAPPER = ['grailsw', 'grailsw.bat', 'grails-wrapper.jar']
     private static final String CLI_JAR_VARIABLE = 'EARLIER_WRAPPER_CLI_JAR'
-    private static final String VERSION = '9.0.0'
+    private static final String VERSION = '10.0.0'
     // what the command line says once it has replaced the wrapper of an earlier major version, as a step of an upgrade
     private static final String HEALTH = 'grails project health says what else the upgrade notes ask of the project, as far as its files show it.'
 
@@ -220,7 +220,7 @@ class WrapperUpgradeSpec extends Specification {
 
         then:
         result.status == 1
-        result.err.contains('This project is on Grails 8.1.0 (gradle.properties), and the command line of Grails 9 works with projects of Grails 9 and later.')
+        result.err.contains('This project is on Grails 8.1.0 (gradle.properties), and the command line of Grails 10 works with projects of Grails 10 and later.')
         !result.out.contains('The Grails wrapper of')
         WRAPPER.every { String name -> new File(project, name).bytes == before[name] }
     }
@@ -574,7 +574,7 @@ class WrapperUpgradeSpec extends Specification {
     }
 
     /**
-     * A {@code grails-wrapper.jar} that starts the command line as the wrapper of Grails 7 and 8 does: its class
+     * A {@code grails-wrapper.jar} that starts the command line as the wrapper of Grails 7, 8 and 9 does: its class
      * {@code grails.init.Start} is the start sequence of {@code grails.init.GrailsWrapper.execute} of those versions,
      * without the download, for which the jar is named in the environment.
      */

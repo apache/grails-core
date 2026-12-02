@@ -42,8 +42,8 @@ import spock.lang.Unroll
  */
 class LauncherSpec extends Specification {
 
-    private static final String REFUSAL = 'This project is on Grails 8.1.2 (gradle.properties), and the command line of Grails 9 works with projects of Grails 9 and later. ' +
-                'Use the command line of Grails 8 for this project, or upgrade the project to Grails 9 first, as the upgrade notes of the Grails guide describe; ' +
+    private static final String REFUSAL = 'This project is on Grails 8.1.2 (gradle.properties), and the command line of Grails 10 works with projects of Grails 10 and later. ' +
+                'Use the command line of Grails 8 for this project, or upgrade the project to Grails 10 first, as the upgrade notes of the Grails guide describe; ' +
                 'project migrate, which writes the record the commands of a project read, and project health, which says what the upgrade notes still ask of ' +
                 'the project, are the commands of a project that run here'
 
@@ -539,14 +539,14 @@ class LauncherSpec extends Specification {
 
         where:
         option            | inProject | console || said
-        '-version'        | false     | false   || 'grails has no option -version since Grails 9: --version or -V shows the version, and -v is --verbose'
-        '-version'        | true      | false   || 'grails has no option -version since Grails 9: --version or -V shows the version, and -v is --verbose'
-        '-version'        | true      | true    || 'grails has no option -version since Grails 9: --version or -V shows the version, and -v is --verbose'
-        '-verbose'        | false     | false   || 'grails has no option -verbose since Grails 9: it is written with two dashes, --verbose'
-        '-verbose'        | true      | true    || 'grails has no option -verbose since Grails 9: it is written with two dashes, --verbose'
-        '-stacktrace'     | false     | false   || 'grails has no option -stacktrace since Grails 9: it is written with two dashes, --stacktrace'
-        '-plain-output'   | false     | false   || 'grails has no option -plain-output since Grails 9: it is written with two dashes, --plain-output'
-        '-non-interactive' | false    | false   || 'grails has no option -non-interactive since Grails 9: it is written with two dashes, --non-interactive'
+        '-version'        | false     | false   || 'grails has no option -version since Grails 10: --version or -V shows the version, and -v is --verbose'
+        '-version'        | true      | false   || 'grails has no option -version since Grails 10: --version or -V shows the version, and -v is --verbose'
+        '-version'        | true      | true    || 'grails has no option -version since Grails 10: --version or -V shows the version, and -v is --verbose'
+        '-verbose'        | false     | false   || 'grails has no option -verbose since Grails 10: it is written with two dashes, --verbose'
+        '-verbose'        | true      | true    || 'grails has no option -verbose since Grails 10: it is written with two dashes, --verbose'
+        '-stacktrace'     | false     | false   || 'grails has no option -stacktrace since Grails 10: it is written with two dashes, --stacktrace'
+        '-plain-output'   | false     | false   || 'grails has no option -plain-output since Grails 10: it is written with two dashes, --plain-output'
+        '-non-interactive' | false    | false   || 'grails has no option -non-interactive since Grails 10: it is written with two dashes, --non-interactive'
         where = (inProject ? 'in a project' : 'outside a project') + (console ? ' at the prompt of the console' : '')
     }
 
@@ -860,14 +860,14 @@ class LauncherSpec extends Specification {
         (EarlierGrailsProject.earlierVersion(dir.toPath()) != null) == refused
 
         where:
-        version   | commandLine      | refused | told
-        '8.1.2'   | '9.0.0'          | true    | false
-        '8.1.2'   | '10.0.0'         | true    | false
-        '7.0.4'   | '9.0.0-SNAPSHOT' | true    | false
-        '9.0.0'   | '9.0.3'          | false   | false
-        '9.2.1'   | '10.0.0'         | false   | true
-        '10.0.0'  | '10.1.0'         | false   | false
-        '10.0.0'  | '9.0.0'          | false   | false
+        version   | commandLine       | refused | told
+        '9.1.2'   | '10.0.0'          | true    | false
+        '9.1.2'   | '11.0.0'          | true    | false
+        '7.0.4'   | '10.0.0-SNAPSHOT' | true    | false
+        '10.0.0'  | '10.0.3'          | false   | false
+        '10.2.1'  | '11.0.0'          | false   | true
+        '11.0.0'  | '11.1.0'          | false   | false
+        '11.0.0'  | '10.0.0'          | false   | false
     }
 
     @IgnoreIf({ os.windows })
@@ -895,10 +895,10 @@ class LauncherSpec extends Specification {
         where:
         what                                               | ofBuild                                      | ofProject                  | version
         'in the properties of the build above the project' | 'grailsVersion=8.1.2\n'                      | null                       | '8.1.2'
-        'in those of the project before those of the build' | 'grailsVersion=9.0.0\n'                     | 'grailsVersion=7.0.4\n'    | '7.0.4'
-        'the project of this version, whatever the build says' | 'grailsVersion=7.0.4\n'                  | 'grailsVersion=9.0.0\n'    | null
-        'the last of two in one file'                      | 'grailsVersion=7.0.0\ngrailsVersion=9.0.0\n' | null                       | null
-        'the last of two, which is the earlier one'        | 'grailsVersion=9.0.0\ngrailsVersion=7.0.0\n' | null                       | '7.0.0'
+        'in those of the project before those of the build' | 'grailsVersion=10.0.0\n'                    | 'grailsVersion=7.0.4\n'    | '7.0.4'
+        'the project of this version, whatever the build says' | 'grailsVersion=7.0.4\n'                  | 'grailsVersion=10.0.0\n'   | null
+        'the last of two in one file'                      | 'grailsVersion=7.0.0\ngrailsVersion=10.0.0\n' | null                      | null
+        'the last of two, which is the earlier one'        | 'grailsVersion=10.0.0\ngrailsVersion=7.0.0\n' | null                      | '7.0.0'
         'none anywhere'                                    | 'org.gradle.caching=true\n'                  | null                       | null
     }
 
@@ -925,12 +925,12 @@ class LauncherSpec extends Specification {
 
         where:
         what                                       | properties                          | state
-        'of this version'                          | 'grailsVersion=9.0.0-SNAPSHOT\n'    | false
-        'of a later version'                       | 'grailsVersion=10.0.0\n'            | false
+        'of this version'                          | 'grailsVersion=10.0.0-SNAPSHOT\n'   | false
+        'of a later version'                       | 'grailsVersion=11.0.0\n'            | false
         'that does not say which it is on'         | 'org.gradle.caching=true\n'         | false
         'without properties of its build'          | null                                | false
         'whose version is no version'              | 'grailsVersion=\u001b[31mold\n'     | false
-        'of this version that has a record'        | 'grailsVersion=9.0.0\n'             | true
+        'of this version that has a record'        | 'grailsVersion=10.0.0\n'            | true
     }
 
     @IgnoreIf({ os.windows || !ForkedCli.available() })

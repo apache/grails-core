@@ -33,7 +33,7 @@ class ToolCatalogSpec extends CommandProjectSpecification {
 
     private static final String LEGACY_KEY = 'grails.dev.commands.ApplicationCommand'
     private static final String CATALOG = '.grails/cache/tool-catalog.json'
-    private static final String GRAILS_7 = 'org.example:old-plugin:7.0.0 has commands of Grails 7, which Grails 9 does not run: use a version of the plugin for Grails 9.'
+    private static final String GRAILS_7 = 'org.example:old-plugin:7.0.0 has commands of Grails 7, which Grails 10 does not run: use a version of the plugin for Grails 10.'
 
     private static final String EVERY_SOURCE = '''
         // what the compiler does with a registration written by hand: it copies it into the classes

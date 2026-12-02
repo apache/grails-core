@@ -25,7 +25,7 @@ import groovy.util.logging.Slf4j
 import org.grails.core.io.support.GrailsFactoriesLoader
 
 /**
- * Tells of the plugins on the class path that have commands of Grails 7, which Grails 9 does not
+ * Tells of the plugins on the class path that have commands of Grails 7, which Grails 10 does not
  * run: a plugin compiled for Grails 7 registers them in {@code META-INF/grails.factories} under the
  * key {@code grails.dev.commands.ApplicationCommand}. Their classes are not loaded.
  *
@@ -62,7 +62,7 @@ class ApplicationCommandDiagnostics {
 
         List<String> lines = []
         for (String resource : factoryDeclarations.keySet()) {
-            String line = "${origin(resource)} has commands of Grails 7, which Grails 9 does not run: use a version of the plugin for Grails 9"
+            String line = "${origin(resource)} has commands of Grails 7, which Grails 10 does not run: use a version of the plugin for Grails 10"
             log.warn(line)
             lines << line
         }

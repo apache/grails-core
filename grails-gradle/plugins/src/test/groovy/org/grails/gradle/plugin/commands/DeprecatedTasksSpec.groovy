@@ -21,7 +21,7 @@ package org.grails.gradle.plugin.commands
 import org.gradle.testkit.runner.BuildResult
 
 /**
- * The tasks of Grails 7 and 8 that run scripts and commands are kept, and say that they are deprecated:
+ * The tasks of Grails 7, 8 and 9 that run scripts and commands are kept, and say that they are deprecated:
  * {@code runScript}, which runs a script against the application context, {@code runCommand}, the other
  * name of {@code runTool}, and {@code runScriptCommand}, which runs a script command of the project or of
  * a plugin. Each runs as it did, says so once in each run, and fails the build as before when what it

@@ -17,7 +17,7 @@
  *  under the License.
  */
 // An application that names the -cli of a plugin whose tools are all standalone tools by hand, as a
-// line earlier builds of Grails 9 wrote for the scaffolding plugin: nothing else of the plugin is declared
+// line earlier builds of Grails 10 wrote for the scaffolding plugin: nothing else of the plugin is declared
 plugins {
     id 'java'
     id 'org.apache.grails.gradle.grails-cli'

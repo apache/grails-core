@@ -32,7 +32,7 @@ class CacheSpec extends ApplicationContextSpec implements CommandOutputFixture {
         GeneratorContext context = buildGeneratorContext(['cache'])
         String configuration = generate(['cache'])['grails-app/conf/application.yml']
 
-        then: 'clearAtStartup is the property of CachePluginConfiguration; cleanAtStartup, which Grails 8 and earlier wrote, is read by nothing'
+        then: 'clearAtStartup is the property of CachePluginConfiguration; cleanAtStartup, which Grails 9 and earlier wrote, is read by nothing'
         context.configuration.get('grails.cache.enabled') == true
         context.configuration.get('grails.cache.clearAtStartup') == false
         !context.configuration.containsKey('grails.cache.cleanAtStartup')

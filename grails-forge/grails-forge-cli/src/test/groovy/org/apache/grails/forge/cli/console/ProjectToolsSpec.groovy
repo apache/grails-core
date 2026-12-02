@@ -711,7 +711,7 @@ class ProjectToolsSpec extends CommandSpec implements CommandFixture {
         given: 'a generated application, which has the code generation commands'
         generateProject(ApplicationType.WEB)
         catalog([HELLO,
-                 [name: 'install-templates', description: 'Installs the scaffolding templates', origin: 'org.apache.grails:grails-scaffolding:9.0.0', target: 'application', registration: 'descriptor'],
+                 [name: 'install-templates', description: 'Installs the scaffolding templates', origin: 'org.apache.grails:grails-scaffolding:10.0.0', target: 'application', registration: 'descriptor'],
                  [name: 'war', origin: 'application', target: 'application', registration: 'factories'],
                  [name: 'stat', origin: 'file:stat.jar', target: 'application', registration: 'factories'],
                  [name: 'ra', origin: 'application', target: 'application', registration: 'factories'],
@@ -729,7 +729,7 @@ class ProjectToolsSpec extends CommandSpec implements CommandFixture {
                 "install is a command of the CLI itself (built-in), so the tool fine of org.example:helper:1 is not a command here. ${how}fine",
                 "gradle is a command of the CLI itself (built-in), so the tool gradle of org.example:helper:1 is not a command here. ${how}gradle",
                 "help is a command of the CLI itself (built-in), so the tool help of org.example:helper:1 is not a command here. ${how}help",
-                "install-templates is a command of the CLI itself (built-in), so the tool install-templates of org.apache.grails:grails-scaffolding:9.0.0 is not a command here. ${how}install-templates",
+                "install-templates is a command of the CLI itself (built-in), so the tool install-templates of org.apache.grails:grails-scaffolding:10.0.0 is not a command here. ${how}install-templates",
                 "ra is short for run-app, a command of the CLI itself (built-in), so the tool ra of application is not a command here. ${how}ra",
                 "stat is short for stats, a command of the CLI itself (built-in), so the tool stat of file:stat.jar is not a command here. ${how}stat",
                 "stop is another name of stop-app, a command of the CLI itself (built-in), so the tool stop of application is not a command here. ${how}stop",

@@ -43,7 +43,7 @@ import org.grails.io.support.UrlResource
  * A global transformation that registers compiled
  * {@link org.apache.grails.core.cli.GrailsTool} implementations in
  * {@code META-INF/grails-cli.factories}, keyed by the tool contract's class name. A registration an
- * earlier compilation made under the key of Grails 8, the name of
+ * earlier compilation made under the key of Grails 8 and 9, the name of
  * {@link org.apache.grails.core.cli.ApplicationCommand}, is taken out when the class is compiled again.
  *
  * The transform ships in the {@code grails-core-cli} artifact, so it is active exactly when a
@@ -64,7 +64,7 @@ class CommandFactoriesTransformation implements ASTTransformation, TransformWith
     /** The tool contract, whose name is the key a tool class is registered under. */
     public static final ClassNode GRAILS_TOOL_CLASS = ClassHelper.make(ToolDescriptor.FACTORIES_KEY_TOOL)
 
-    /** The command contract of Grails 8, whose name is the key its companions registered their classes under. */
+    /** The command contract of Grails 8 and 9, whose name is the key its companions registered their classes under. */
     public static final ClassNode APPLICATION_COMMAND_CLASS = ClassHelper.make(ToolDescriptor.FACTORIES_KEY_COMMAND)
 
     public static final ClassNode APPLICATION_COMMAND_TARGET_AWARE_CLASS = ClassHelper.make('org.apache.grails.core.cli.ApplicationCommandTargetAware')
@@ -120,7 +120,7 @@ class CommandFactoriesTransformation implements ASTTransformation, TransformWith
                 FactoriesFileWriter.removeFromFactories(classNode.name, GRAILS_TOOL_CLASS,
                         compilationTargetDirectory, CLI_FACTORIES_LOCATION, SOURCE_CLI_FACTORIES_LOCATIONS)
             }
-            // what an earlier compilation registered under the key of Grails 8 is registered under one key, the new one
+            // what an earlier compilation registered under the key of Grails 8 and 9 is registered under one key, the new one
             FactoriesFileWriter.removeFromFactories(classNode.name, APPLICATION_COMMAND_CLASS,
                     compilationTargetDirectory, CLI_FACTORIES_LOCATION, SOURCE_CLI_FACTORIES_LOCATIONS)
             // the descriptor goes with the registration this compilation made: a build lists the tool from it

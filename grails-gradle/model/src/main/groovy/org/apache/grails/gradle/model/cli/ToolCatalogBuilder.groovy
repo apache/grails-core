@@ -262,7 +262,7 @@ class ToolCatalogBuilder {
             }
         }
         for (String origin : legacyOrigins) {
-            said << line("${origin} has commands of Grails 7, which Grails 9 does not run: use a version of the plugin for Grails 9.")
+            said << line("${origin} has commands of Grails 7, which Grails 10 does not run: use a version of the plugin for Grails 10.")
         }
         Map<String, List<Entry>> byName = new TreeMap<String, List<Entry>>()
         for (Entry entry : entries) {

@@ -39,11 +39,11 @@ import java.util.jar.Manifest;
  * manifest of the jar names. It names no class of the command line and needs nothing but the JDK, and it is
  * the only class of its package.
  *
- * <p>The wrapper of Grails 9 and later says that it started this class: it sets the system property
+ * <p>The wrapper of Grails 10 and later says that it started this class: it sets the system property
  * {@value #WRAPPER_VERSION} to its version first. The command line is then started with the arguments it
  * is given, and nothing else is done.</p>
  *
- * <p>The wrapper of Grails 7 and 8 sets nothing, and neither does a tool that starts this class. For them
+ * <p>The wrapper of Grails 7, 8 and 9 sets nothing, and neither does a tool that starts this class. For them
  * this class sets the system property {@value #EARLIER_WRAPPER} to {@code true} before it starts the
  * command line, which then replaces the wrapper of the project by that of its version first: in a Grails
  * project that has a wrapper it runs {@code update-wrapper}, which replaces {@code grailsw},
@@ -61,7 +61,7 @@ import java.util.jar.Manifest;
 public final class DelegatingShellApplication {
 
     /**
-     * The system property the Grails wrapper of Grails 9 and later sets, to its version, before it calls
+     * The system property the Grails wrapper of Grails 10 and later sets, to its version, before it calls
      * {@link #main}.
      */
     public static final String WRAPPER_VERSION = "grails.wrapper.version";

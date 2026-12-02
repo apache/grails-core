@@ -104,7 +104,7 @@ import org.springframework.boot.gradle.tasks.run.BootRun
 class GrailsGradlePlugin implements Plugin<Project> {
 
     /**
-     * The configuration a build declared its profile in until Grails 9. It refuses every dependency
+     * The configuration a build declared its profile in until Grails 10. It refuses every dependency
      * and is not a supported dependency configuration.
      */
     public static final String REMOVED_PROFILE_CONFIGURATION = 'profile'
@@ -501,7 +501,7 @@ ${importStatements}
 
     /**
      * Registers the {@code profile} configuration, whose only purpose is to refuse a dependency: until
-     * Grails 9 a build declared the profile of the project in it. Nothing resolves or consumes the
+     * Grails 10 a build declared the profile of the project in it. Nothing resolves or consumes the
      * configuration, and it is not a supported place for dependencies. A listener of the dependency set
      * rather than a check after the project is evaluated, so the build fails at the line that declares the
      * dependency, and a dependency added through a provider is seen too, because a set that is listened to
@@ -515,7 +515,7 @@ ${importStatements}
         rejectsProfileDependencies = true
         String owner = project.displayName
         project.configurations.register(REMOVED_PROFILE_CONFIGURATION) { Configuration configuration ->
-            configuration.description = 'Removed in Grails 9, which has no profiles. A dependency declared here fails the build.'
+            configuration.description = 'Removed in Grails 10, which has no profiles. A dependency declared here fails the build.'
             configuration.canBeConsumed = false
             configuration.canBeResolved = false
             configuration.dependencies.whenObjectAdded { Dependency dependency ->
@@ -526,10 +526,10 @@ ${importStatements}
 
     private static String removedProfileMessage(Dependency dependency, String owner) {
         String notation = [dependency.group, dependency.name, dependency.version].findAll().join(':')
-        "Grails 9 has no profiles: remove the 'profile' dependency '${notation}' from the build of ${owner}. " +
-                'Nothing reads it, and the profiles are not published for Grails 9. ' +
+        "Grails 10 has no profiles: remove the 'profile' dependency '${notation}' from the build of ${owner}. " +
+                'Nothing reads it, and the profiles are not published for Grails 10. ' +
                 'See "The Grails Shell and the Profiles Are Not Published, and a Build Cannot Declare a Profile" ' +
-                "in the Grails 9 upgrade notes: ${UPGRADE_NOTES_URL}"
+                "in the Grails 10 upgrade notes: ${UPGRADE_NOTES_URL}"
     }
 
     protected void applyDefaultPlugins(Project project) {

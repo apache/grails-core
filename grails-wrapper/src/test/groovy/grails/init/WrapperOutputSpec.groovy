@@ -63,8 +63,8 @@ class WrapperOutputSpec extends Specification {
 
     void "a download writes nothing to standard output: what the command line writes is all it has"() {
         given: 'a project of a release that is not installed'
-        inProjectOf('9.0.0')
-        publish('9.0.0')
+        inProjectOf('10.0.0')
+        publish('10.0.0')
 
         when:
         Map result = grailsw('mcp')
@@ -76,24 +76,24 @@ class WrapperOutputSpec extends Specification {
         and: 'what the wrapper says of the download is on standard error'
         result.err.contains("...Update Repository is overridden to prefer [${repository.path}].")
         result.err.contains('Updating Grails wrapper, allowed versions to update to are [RELEASE]...')
-        result.err.contains("...Moved local downloaded jar to: ${installed('9.0.0').canonicalFile.parentFile.path}")
-        result.err.contains('Updated wrapper to version: 9.0.0')
+        result.err.contains("...Moved local downloaded jar to: ${installed('10.0.0').canonicalFile.parentFile.path}")
+        result.err.contains('Updated wrapper to version: 10.0.0')
         proxy.requestedHosts.empty
     }
 
     void "an update writes nothing to standard output, and neither does a start that downloads nothing"() {
         given: 'a project of a release that is installed'
-        inProjectOf('9.0.0')
-        publish('9.0.0')
+        inProjectOf('10.0.0')
+        publish('10.0.0')
         assert grailsw('mcp').status == 0
 
-        when: 'the command line is downloaded again for update-wrapper, which the command line of Grails 9 is given'
+        when: 'the command line is downloaded again for update-wrapper, which the command line of Grails 10 is given'
         Map updated = grailsw('update-wrapper')
 
         then:
         updated.status == 0
         updated.out.readLines() == ["${CliJars.STARTED}update-wrapper".toString()]
-        updated.err.contains('Updated wrapper to version: 9.0.0')
+        updated.err.contains('Updated wrapper to version: 10.0.0')
 
         when: 'the wrapper starts the command line it has'
         Map started = grailsw('mcp', '--read-only')
@@ -106,10 +106,10 @@ class WrapperOutputSpec extends Specification {
 
     void "a snapshot, which is downloaded on every start, writes nothing to standard output"() {
         given: 'a project of a snapshot'
-        inProjectOf('9.0.0-SNAPSHOT')
-        publish('9.0.0-SNAPSHOT')
-        new File(cliDirectory(), '9.0.0-SNAPSHOT/maven-metadata-local.xml').text = '<metadata><versioning><snapshotVersions><snapshotVersion>' +
-                '<classifier>all</classifier><extension>jar</extension><value>9.0.0-SNAPSHOT</value>' +
+        inProjectOf('10.0.0-SNAPSHOT')
+        publish('10.0.0-SNAPSHOT')
+        new File(cliDirectory(), '10.0.0-SNAPSHOT/maven-metadata-local.xml').text = '<metadata><versioning><snapshotVersions><snapshotVersion>' +
+                '<classifier>all</classifier><extension>jar</extension><value>10.0.0-SNAPSHOT</value>' +
                 '</snapshotVersion></snapshotVersions></versioning></metadata>'
 
         when:
@@ -121,16 +121,16 @@ class WrapperOutputSpec extends Specification {
                     result.out.readLines() == ["${CliJars.STARTED}mcp".toString()] &&
                     result.err.contains('...A Grails snapshot version has been detected. Downloading latest snapshot.') &&
                     result.err.contains('... Using Snapshot URL: ') &&
-                    result.err.contains('Updated wrapper to version: 9.0.0-SNAPSHOT')
+                    result.err.contains('Updated wrapper to version: 10.0.0-SNAPSHOT')
         }
     }
 
     void "a command line that is installed and cannot be started is downloaded again, and only standard error says so"() {
         given: 'what an interrupted download left with a wrapper that did not look into it'
-        inProjectOf('9.0.0')
-        publish('9.0.0')
-        installed('9.0.0').parentFile.mkdirs()
-        installed('9.0.0').text = 'PK the start of a jar and no more'
+        inProjectOf('10.0.0')
+        publish('10.0.0')
+        installed('10.0.0').parentFile.mkdirs()
+        installed('10.0.0').text = 'PK the start of a jar and no more'
 
         when:
         Map result = grailsw('mcp')
@@ -143,7 +143,7 @@ class WrapperOutputSpec extends Specification {
 
     void "a wrapper that cannot start the command line says why on standard error, and writes nothing to standard output"() {
         given: 'a project of a release that no repository has'
-        inProjectOf('9.0.0')
+        inProjectOf('10.0.0')
 
         when:
         Map result = grailsw('mcp')

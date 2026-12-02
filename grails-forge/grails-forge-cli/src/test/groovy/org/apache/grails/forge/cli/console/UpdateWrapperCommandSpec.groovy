@@ -56,7 +56,7 @@ class UpdateWrapperCommandSpec extends Specification {
         project = new File(dir, 'shop').canonicalFile
         new File(project, 'grails-app').mkdirs()
         new File(project, 'settings.gradle').text = "rootProject.name = 'shop'\n"
-        new File(project, 'gradle.properties').text = 'grailsVersion=9.0.0\n'
+        new File(project, 'gradle.properties').text = 'grailsVersion=10.0.0\n'
         previousUserDir = System.getProperty('user.dir')
         System.setProperty('user.dir', project.path)
         originalOut = System.out
@@ -182,12 +182,12 @@ class UpdateWrapperCommandSpec extends Specification {
 
         then:
         exit == 1
-        err.toString().contains('This project is on Grails 8.1.0 (gradle.properties), and the command line of Grails 9 works with projects of Grails 9 and later.')
+        err.toString().contains('This project is on Grails 8.1.0 (gradle.properties), and the command line of Grails 10 works with projects of Grails 10 and later.')
         WRAPPER.every { String name -> new File(project, name).bytes == before[name] }
         !WrapperFiles.applies(project.toPath())
 
         when: 'the version is changed, which is the first step of the upgrade'
-        new File(project, 'gradle.properties').text = 'grailsVersion=9.0.0\n'
+        new File(project, 'gradle.properties').text = 'grailsVersion=10.0.0\n'
 
         then:
         WrapperFiles.applies(project.toPath())

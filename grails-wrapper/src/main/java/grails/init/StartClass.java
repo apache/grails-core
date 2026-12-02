@@ -35,13 +35,13 @@ import java.util.jar.JarFile;
 public final class StartClass {
 
     /**
-     * The class the wrapper starts, by the name the wrapper of Grails 7 and 8 starts it by too.
+     * The class the wrapper starts, by the name the wrapper of Grails 7, 8 and 9 starts it by too.
      */
     public static final String NAME = "org.apache.grails.cli.DelegatingShellApplication";
 
     /**
      * The system property the wrapper sets to its version before it starts {@link #NAME}: the command line
-     * of Grails 9 and later then knows that the wrapper is not one of Grails 7 or 8, which it replaces.
+     * of Grails 10 and later then knows that the wrapper is not one of Grails 7, 8 or 9, which it replaces.
      */
     public static final String WRAPPER_VERSION_PROPERTY = "grails.wrapper.version";
 

@@ -73,7 +73,7 @@ class GrailsExtension {
      * @since 9.0
      */
     public static final String LEGACY_COMMAND_SUPPORT_REMOVED =
-            'legacyCommandSupport was removed in Grails 9: commands of Grails 7 are not run; see the upgrade notes'
+            'legacyCommandSupport was removed in Grails 10: commands of Grails 7 are not run; see the upgrade notes'
 
     /**
      * Whether the plugin auto-provisions the tools of the project and its plugins. When enabled (the
@@ -92,7 +92,7 @@ class GrailsExtension {
     /**
      * The bridge that ran the commands of Grails 7 was removed: a build that sets this to
      * {@code true} fails with {@link #LEGACY_COMMAND_SUPPORT_REMOVED}. {@code false}, which is what
-     * Grails 9 does, is taken as it is. Kept for one major version so that the build says why, rather
+     * Grails 10 does, is taken as it is. Kept for one major version so that the build says why, rather
      * than that the property does not exist; remove the line from the build.
      *
      * @param enabled whether the build asks for the bridge

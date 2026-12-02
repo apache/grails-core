@@ -41,8 +41,8 @@ class ProjectToolHintsSpec extends Specification {
         where:
         origin                                                           || vouched
         'application'                                                    || true
-        'org.apache.grails:grails-data-hibernate7-dbmigration-cli:9.0.0' || true
-        'org.apache.grails.data:grails-data-tools:9.0.0'                 || true
+        'org.apache.grails:grails-data-hibernate7-dbmigration-cli:10.0.0' || true
+        'org.apache.grails.data:grails-data-tools:10.0.0'                 || true
         'org.apache.grails:x'                                            || true
         'org.example:example-tools-cli:1.0.0'                            || false
         'org.apache.grailsx:spoof:1.0.0'                                 || false

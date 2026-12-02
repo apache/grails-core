@@ -29,7 +29,7 @@ import spock.lang.Unroll
 
 /**
  * {@code project health} and the tools of a project: the catalog of the tools ({@code tool-catalog}), and
- * what of the tools is written as Grails 9 deprecates it or no longer has it ({@code tools}): sources
+ * what of the tools is written as Grails 10 deprecates it or no longer has it ({@code tools}): sources
  * that import the types of the commands of Grails 7, which no longer compile, sources in the deprecated
  * folder {@code grails-app/commands}, and tools of the application of a deprecated type.
  */
@@ -103,7 +103,7 @@ class ProjectHealthToolsSpec extends CommandSpec {
         then: 'the command fails, as for every error'
         exit == 1
         finding.level == 'error'
-        finding.message == "${path} imports grails.dev.commands.GrailsApplicationCommand, grails.dev.commands.template.TemplateRenderer, which Grails 9 does not have: " +
+        finding.message == "${path} imports grails.dev.commands.GrailsApplicationCommand, grails.dev.commands.template.TemplateRenderer, which Grails 10 does not have: " +
                 'import org.apache.grails.core.cli.GrailsApplicationCommand, org.apache.grails.core.cli.template.TemplateRenderer'
         finding.fix == "Change the imports of ${path} to org.apache.grails.core.cli: a tool implements org.apache.grails.core.cli.ApplicationTool with ToolSupport, " +
                 'or, with no other change, the deprecated org.apache.grails.core.cli.GrailsApplicationCommand, whose members are the same'
@@ -133,8 +133,8 @@ class ProjectHealthToolsSpec extends CommandSpec {
         then: 'the sources of the folders of tools and of the application are read, and the tests are not'
         found*.files == [['src/cli/groovy/example/OneCommand.groovy'], ['src/cli/groovy/example/TwoCommand.groovy']]
         found*.message == [
-                'src/cli/groovy/example/OneCommand.groovy imports grails.dev.commands.*, which Grails 9 does not have: import org.apache.grails.core.cli.*',
-                'src/cli/groovy/example/TwoCommand.groovy imports grails.dev.commands.ExecutionContext.foo, which Grails 9 does not have: import org.apache.grails.core.cli.ExecutionContext.foo']
+                'src/cli/groovy/example/OneCommand.groovy imports grails.dev.commands.*, which Grails 10 does not have: import org.apache.grails.core.cli.*',
+                'src/cli/groovy/example/TwoCommand.groovy imports grails.dev.commands.ExecutionContext.foo, which Grails 10 does not have: import org.apache.grails.core.cli.ExecutionContext.foo']
     }
 
     void "sources in grails-app/commands are advice that names them and the folder to move them to"() {

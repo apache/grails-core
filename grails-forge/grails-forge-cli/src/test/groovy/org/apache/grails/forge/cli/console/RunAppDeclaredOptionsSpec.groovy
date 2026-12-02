@@ -45,7 +45,7 @@ import spock.lang.Unroll
 @IgnoreIf({ os.windows })
 class RunAppDeclaredOptionsSpec extends CommandSpec implements CommandFixture {
 
-    static final String DATA = 'org.apache.grails.data:grails-datamapping-core-cli:9.0.0'
+    static final String DATA = 'org.apache.grails.data:grails-datamapping-core-cli:10.0.0'
     static final Map TAIL = [command: 'run-app', name: 'query-tail', description: 'Capture every statement GORM runs, for the query-tail command.', type: 'boolean',
                              property: 'grails.gorm.queryTail.enabled', value: 'true', origin: DATA]
     static final Map TENANT = [command: 'run-app', name: 'tenant', description: 'The tenant the application runs as.', type: 'string', property: 'demo.tenant',

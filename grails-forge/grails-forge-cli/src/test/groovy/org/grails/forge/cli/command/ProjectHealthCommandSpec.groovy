@@ -208,8 +208,8 @@ class ProjectHealthCommandSpec extends CommandSpec {
         where:
         id                                     | level     | what                                                   | change
         'grails-version.earlier'               | 'warning' | 'the project is on Grails 8'                           | { File p, File h -> grailsVersion(p, '8.0.1') }
-        'grails-version.newer'                 | 'warning' | 'the project is on a later major version'              | { File p, File h -> grailsVersion(p, '10.0.0') }
-        'grails-version.release'               | 'advice'  | 'the project is on another release of Grails 9'        | { File p, File h -> grailsVersion(p, '9.0.99') }
+        'grails-version.newer'                 | 'warning' | 'the project is on a later major version'              | { File p, File h -> grailsVersion(p, '11.0.0') }
+        'grails-version.release'               | 'advice'  | 'the project is on another release of Grails 10'       | { File p, File h -> grailsVersion(p, '10.0.99') }
         'grails-version.skipped'               | 'skipped' | 'gradle.properties names no grailsVersion'             | { File p, File h -> without(p, 'gradle.properties', ~/grailsVersion=.*\n/) }
         'gradle-wrapper.missing'               | 'error'   | 'there is no Gradle wrapper'                           | { File p, File h -> new File(p, 'gradlew').delete(); new File(p, 'gradlew.bat').delete() }
         'gradle-wrapper.missing'               | 'error'   | 'the wrapper names no Gradle'                          | { File p, File h -> new File(p, 'gradle/wrapper/gradle-wrapper.properties').delete() }
@@ -249,8 +249,8 @@ class ProjectHealthCommandSpec extends CommandSpec {
         'record.missing'                       | 'warning' | 'the project has no record'                            | { File p, File h -> new File(p, '.grails').deleteDir() }
         'record.unreadable'                    | 'warning' | 'the record was changed by hand'                       | { File p, File h -> append(p, '.grails/project.yml', 'by: hand\n') }
         'record.baseline'                      | 'warning' | 'a file of the baseline was changed'                   | { File p, File h -> append(p, '.grails/baseline/files/build.gradle', '// changed\n') }
-        'record.earlier-generator'             | 'warning' | 'an earlier version wrote the record'                  | { File p, File h -> writtenBy(p, '9.0.0-M1', 'a' * 64) }
-        'record.version-drift'                 | 'warning' | 'the project was moved to another release by hand'     | { File p, File h -> grailsVersion(p, '9.0.99') }
+        'record.earlier-generator'             | 'warning' | 'an earlier version wrote the record'                  | { File p, File h -> writtenBy(p, '10.0.0-M1', 'a' * 64) }
+        'record.version-drift'                 | 'warning' | 'the project was moved to another release by hand'     | { File p, File h -> grailsVersion(p, '10.0.99') }
         'record.interrupted'                   | 'warning' | 'a change did not come to its end'                     | { File p, File h -> new File(p, '.grails/transactions/t0123456789abcdef01234567').mkdirs() }
         'record.ok'                            | 'ok'      | 'the project has the record grails-forge-cli.yml'      | { File p, File h -> new File(p, '.grails').deleteDir(); new File(p, 'grails-forge-cli.yml').text = 'applicationType: web\ndefaultPackage: com.example\n' }
         'grails-wrapper.version'               | 'warning' | 'the wrapper is that of Grails 8'                      | { File p, File h -> wrapperJar(p, '8.0.1') }
@@ -606,7 +606,7 @@ class ProjectHealthCommandSpec extends CommandSpec {
     }
 
     @Unroll
-    void "an application the Grails shell created, on Grails #version, is checked for what Grails 9 asks of it, as no other command of a project is"() {
+    void "an application the Grails shell created, on Grails #version, is checked for what Grails 10 asks of it, as no other command of a project is"() {
         given:
         File project = new File(dir, 'legacy')
         shellProject(project, version)
@@ -653,13 +653,13 @@ class ProjectHealthCommandSpec extends CommandSpec {
         (document.findings as List<Map>).find { it.check == 'record' }.level == 'ok'
 
         where:
-        version << ['7.0.4', '8.0.1']
+        version << ['7.0.4', '8.0.1', '9.0.1']
     }
 
     void "project migrate points at this command when it moves the record of an earlier version"() {
         given:
         File project = copyOfTemplate()
-        writtenBy(project, '9.0.0-M1', 'a' * 64)
+        writtenBy(project, '10.0.0-M1', 'a' * 64)
 
         when:
         int exit = run(project, 'project', 'migrate')

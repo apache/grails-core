@@ -36,7 +36,7 @@ import spock.lang.IgnoreIf
  */
 class ToolsWithoutApplicationSpec extends CommandSpec implements CommandFixture {
 
-    static final Map TAIL = [name: 'query-tail', aliases: [], description: 'Shows the statements', origin: 'org.apache.grails.data:grails-datamapping-core-cli:9.0.0',
+    static final Map TAIL = [name: 'query-tail', aliases: [], description: 'Shows the statements', origin: 'org.apache.grails.data:grails-datamapping-core-cli:10.0.0',
                              target: 'application', startsApplication: false, registration: 'descriptor']
 
     PrintStream originalOut
@@ -69,7 +69,7 @@ class ToolsWithoutApplicationSpec extends CommandSpec implements CommandFixture 
         then:
         exit == 0
         err.toString().isEmpty()
-        out.toString().readLines()*.replaceAll(/\s+/, ' ').contains(' query-tail Shows the statements (org.apache.grails.data:grails-datamapping-core-cli:9.0.0)')
+        out.toString().readLines()*.replaceAll(/\s+/, ' ').contains(' query-tail Shows the statements (org.apache.grails.data:grails-datamapping-core-cli:10.0.0)')
 
         when:
         out.reset()
@@ -78,7 +78,7 @@ class ToolsWithoutApplicationSpec extends CommandSpec implements CommandFixture 
 
         then:
         exit == 0
-        help.contains('A tool of org.apache.grails.data:grails-datamapping-core-cli:9.0.0, which the build runs without the application: it is started by the Gradle task runTool of the project.')
+        help.contains('A tool of org.apache.grails.data:grails-datamapping-core-cli:10.0.0, which the build runs without the application: it is started by the Gradle task runTool of the project.')
         !help.contains('which runs in the application')
 
         when: 'the other tool is said to run in the application, as before'
@@ -107,7 +107,7 @@ class ToolsWithoutApplicationSpec extends CommandSpec implements CommandFixture 
         commands == [
                 [name: 'hello-world', aliases: [], description: 'Says hello', project: true, origin: 'org.example:hello-cli:1.2.3', target: 'application', startsApplication: true,
                  registration: 'descriptor', commands: []],
-                [name: 'query-tail', aliases: [], description: 'Shows the statements', project: true, origin: 'org.apache.grails.data:grails-datamapping-core-cli:9.0.0',
+                [name: 'query-tail', aliases: [], description: 'Shows the statements', project: true, origin: 'org.apache.grails.data:grails-datamapping-core-cli:10.0.0',
                  target: 'application', startsApplication: false, registration: 'descriptor', commands: []]]
     }
 
@@ -151,7 +151,7 @@ class ToolsWithoutApplicationSpec extends CommandSpec implements CommandFixture 
         line('requested=') == '<runTool><--args-file=>'
         line('system=') == '<grails.env=development>'
         line('vector=') == ['query-tail', '--once', '--file=out/capture.log'].collect { '<' + it.getBytes('UTF-8').encodeHex() + '>' }.join('')
-        err.toString().readLines()[0] == '| Running the tool query-tail of org.apache.grails.data:grails-datamapping-core-cli:9.0.0, with the Gradle task runTool'
+        err.toString().readLines()[0] == '| Running the tool query-tail of org.apache.grails.data:grails-datamapping-core-cli:10.0.0, with the Gradle task runTool'
     }
 
     private String line(String start) {

@@ -199,7 +199,7 @@ class ToolProjectionSpec extends Specification {
         !byName['audit-report'].description.contains('not declared')
 
         and:
-        byName['generate-all'].description.contains('A tool of org.apache.grails:grails-scaffolding-cli-standalone:9.0.0, which runs as a process of its own')
+        byName['generate-all'].description.contains('A tool of org.apache.grails:grails-scaffolding-cli-standalone:10.0.0, which runs as a process of its own')
         !byName['generate-all'].description.contains('environment')
 
         and: 'a script is deprecated'

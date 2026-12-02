@@ -41,15 +41,15 @@ import java.util.function.Function
  * Says what the files of the project in the current directory show of its state: what makes its
  * build fail, what the upgrade notes ask for and is not done, and what the guide recommends. It reads
  * the project as text and changes nothing; it runs no Gradle, no generator and nothing of the network.
- * It is run in a project that is still on Grails 7 or 8 as well, where it says what Grails 9 asks of it.
+ * It is run in a project that is still on Grails 7, 8 or 9 as well, where it says what Grails 10 asks of it.
  *
  * @since 9.0
  */
 @CommandLine.Command(name = ProjectHealthCommand.NAME, description = [
         'Says what the files of the project in the current directory show of its state: what makes its build fail (error), what the upgrade notes ask for ' +
                 'and is not done or what is deprecated (warning), and what the guide recommends (advice), each with what to do.',
-        'The project is read as text and nothing is changed: no Gradle, no generator and nothing of the network is run. A project still on Grails 7 or 8 ' +
-                'is checked for what Grails 9 asks of it.',
+        'The project is read as text and nothing is changed: no Gradle, no generator and nothing of the network is run. A project still on Grails 7, 8 or 9 ' +
+                'is checked for what Grails 10 asks of it.',
         'The command ends with 1 when there is an error, and with --strict when there is a warning too; advice never fails it.'])
 @Component
 @Scope('prototype')

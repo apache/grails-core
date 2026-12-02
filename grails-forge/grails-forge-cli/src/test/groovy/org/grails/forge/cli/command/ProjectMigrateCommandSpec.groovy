@@ -649,7 +649,7 @@ dependencies {
                                    'settings.gradle': "rootProject.name = 'a/b'\n"]                                                   || "is not a name an application can be created with"
     }
 
-    void "a project that is on Grails 7 or 8 gets its record, and the other commands of a project once it is on Grails 9"() {
+    void "a project that is on Grails 7, 8 or 9 gets its record, and the other commands of a project once it is on Grails 10"() {
         given:
         shellProject()
         new File(dir, 'gradle.properties').text = "grailsVersion=${version}\n"
@@ -661,7 +661,7 @@ dependencies {
         then: 'the record is written, and what is said says which version the project is on'
         exit == 0
         err.toString().isEmpty()
-        out.toString().contains("The project is on Grails ${version} (gradle.properties): the record is that of an application of Grails 9")
+        out.toString().contains("The project is on Grails ${version} (gradle.properties): the record is that of an application of Grails 10")
         new File(dir, '.grails/project.yml').file
         tree().findAll { it.key != '.grails' && !it.key.startsWith('.grails/') } == before
 
@@ -684,8 +684,8 @@ dependencies {
         exit == 0
         !(out.toString() + err.toString()).contains('This project is on Grails')
 
-        when: 'the project is on Grails 9'
-        new File(dir, 'gradle.properties').text = 'grailsVersion=9.0.0\n'
+        when: 'the project is on Grails 10'
+        new File(dir, 'gradle.properties').text = 'grailsVersion=10.0.0\n'
         out.reset()
         err.reset()
         exit = ForgeCli.execute(beanContext, 'create-controller', 'Book')
@@ -695,7 +695,7 @@ dependencies {
         !(out.toString() + err.toString()).contains('This project is on Grails')
 
         where:
-        version << ['7.0.4', '8.1.2']
+        version << ['7.0.4', '8.1.2', '9.0.1']
     }
 
     @Unroll
@@ -1034,8 +1034,8 @@ dependencies {
         then:
         exit == 0
         row(said, 'jdk') == [String.valueOf(JdkVersion.DEFAULT_OPTION.majorVersion()), '(assumed in place of Java 11: sourceCompatibility of build.gradle, line 28)']
-        said.contains('| build.gradle names Java 11 (sourceCompatibility, line 28), and Grails 9 needs Java 21 or later: change the build to Java 21 or later, ' +
-                'or the application does not build with Grails 9')
+        said.contains('| build.gradle names Java 11 (sourceCompatibility, line 28), and Grails 10 needs Java 21 or later: change the build to Java 21 or later, ' +
+                'or the application does not build with Grails 10')
 
         when: 'a version above the lowest that this version does not generate for'
         out.reset()

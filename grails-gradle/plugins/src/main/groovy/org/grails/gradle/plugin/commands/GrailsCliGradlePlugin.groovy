@@ -859,7 +859,7 @@ class GrailsCliGradlePlugin implements Plugin<Project> {
      */
     @CompileDynamic
     protected void configureApplicationCommands(Project project) {
-        // a tool is registered under the key of the tool contract, and by a companion of Grails 8 under the key of the command contract
+        // a tool is registered under the key of the tool contract, and by a companion of Grails 8 or 9 under the key of the command contract
         List<String> applicationContextCommands = []
         for (String key : ToolDescriptor.FACTORIES_KEYS) {
             String[] registered = FactoriesLoaderSupport.loadFactoryNames(key,
@@ -1012,7 +1012,7 @@ class GrailsCliGradlePlugin implements Plugin<Project> {
 
     /**
      * Registers {@code runScript}, which runs a Groovy script file against the application context, as in
-     * Grails 7 and 8. It is deprecated: it runs as before, after a warning that says to write a tool.
+     * Grails 7, 8 and 9. It is deprecated: it runs as before, after a warning that says to write a tool.
      */
     @CompileDynamic
     protected void configureRunScript(Project project) {
