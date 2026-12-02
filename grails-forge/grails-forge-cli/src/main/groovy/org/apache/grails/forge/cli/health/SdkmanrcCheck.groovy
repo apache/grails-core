@@ -68,7 +68,7 @@ final class SdkmanrcCheck extends HealthCheck {
         Integer java = Versions.major(selected.get('java'))
         if (java != null && java < minimumJava) {
             findings << found('java', HealthLevel.WARNING, "${name} selects Java ${selected.get('java')} (java), and Grails ${context.commandLineMajor} runs on Java " +
-                    "${minimumJava} or later", "Set java in ${name} to a JDK ${minimumJava} or later, as sdk list java names them", null, [name], NOTE_GROOVY)
+                    "${minimumJava} or later", "Set java in ${name} to a JDK ${minimumJava} or later, as sdk list java names them", null, [name], NOTE_COMMAND_LINE_JAVA)
         }
         String grails = selected.get('grails')
         if (grails != null && context.projectVersion != null && grails != context.projectVersion) {
@@ -89,7 +89,7 @@ final class SdkmanrcCheck extends HealthCheck {
         if (groovy != null && ofTheBom != null && groovy != ofTheBom) {
             findings << found('groovy', HealthLevel.ADVICE, "${name} selects Groovy ${selected.get('groovy')} (groovy), and Grails ${context.commandLineMajor} builds " +
                     "with Groovy ${bomGroovy()}, which the Grails BOM manages: the groovy command of sdk env is not the Groovy of the project",
-                    "Set groovy in ${name} to ${bomGroovy()}, or remove the line", null, [name], NOTE_GROOVY)
+                    "Set groovy in ${name} to ${bomGroovy()}, or remove the line", null, [name], NOTE_GRAILS_9)
         }
         return findings ?: [ok("${name} selects nothing that differs from what the project is built and run with", [name])]
     }

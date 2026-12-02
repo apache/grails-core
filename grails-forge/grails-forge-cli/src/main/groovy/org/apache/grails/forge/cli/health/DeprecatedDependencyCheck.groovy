@@ -66,13 +66,13 @@ final class DeprecatedDependencyCheck extends HealthCheck {
         }
         if (!both.isEmpty()) {
             findings << found('gpars-and-groovy', HealthLevel.ERROR, "${file} declares ${both.join(', and ')}: only one promise factory is used, and the " +
-                    'event bus does not start when it finds two', 'Remove the GPars module, and keep the one of Groovy concurrency', null, [file], NOTE_GPARS)
+                    'event bus does not start when it finds two', 'Remove the GPars module, and keep the one of Groovy concurrency', null, [file], NOTE_GRAILS_9)
         }
         List<String> gpars = GPARS.keySet().findAll { String each -> ofGrails.containsKey(each) && !ofGrails.containsKey(GPARS.get(each)) }.toList()
         if (!gpars.isEmpty()) {
             findings << found('gpars', HealthLevel.WARNING, "${file} declares ${gpars.collect { String each -> ofGrails.get(each) }.join(', ')}, which " +
                     "${gpars.size() == 1 ? 'is' : 'are'} deprecated for removal", "Declare ${gpars.collect { String each -> GPARS.get(each) }.join(' and ')} " +
-                    "in ${gpars.size() == 1 ? 'its' : 'their'} place, of the same group", null, [file], NOTE_GPARS)
+                    "in ${gpars.size() == 1 ? 'its' : 'their'} place, of the same group", null, [file], NOTE_GRAILS_9)
         }
         List<String> rx = RXJAVA.keySet().findAll { String each -> ofGrails.containsKey(each) }.collect { String each -> ofGrails.get(each) } +
                 RXJAVA_LIBRARIES.keySet().findAll { String each -> each in evidence.dependencies }.toList()
@@ -83,7 +83,7 @@ final class DeprecatedDependencyCheck extends HealthCheck {
             replacements = replacements.unique()
             findings << found('rxjava', HealthLevel.WARNING, "${file} declares ${rx.join(', ')}, of RxJava 1 or 2, which ${rx.size() == 1 ? 'is' : 'are'} " +
                     'deprecated for removal', "Declare ${replacements.join(' and ')} in ${rx.size() == 1 ? 'its' : 'their'} place, and port the code to RxJava 3",
-                    null, [file], NOTE_RXJAVA)
+                    null, [file], NOTE_GRAILS_9)
         }
         if (!findings.isEmpty()) {
             return findings

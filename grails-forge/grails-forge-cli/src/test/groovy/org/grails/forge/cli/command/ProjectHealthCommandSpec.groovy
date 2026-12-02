@@ -55,6 +55,9 @@ class ProjectHealthCommandSpec extends CommandSpec {
      */
     static final List<String> ADVICE_OF_A_NEW_PROJECT = ['tool-catalog.missing']
 
+    /** Where the upgrade notes are that a finding names, before the anchor of the note. */
+    static final String NOTES = "https://grails.apache.org/docs/${VersionInfo.documentationVersion}/guide/upgrading.html#"
+
     /** Every finding of every check, by its id: what the reference page of the command lists, and what a tool goes by. */
     static final List<String> IDS = [
             'grails-version.earlier', 'grails-version.newer', 'grails-version.release',
@@ -182,6 +185,9 @@ class ProjectHealthCommandSpec extends CommandSpec {
         finding.message
         (finding.fix != null) == (level in ['error', 'warning', 'advice'])
         finding.origin == 'built-in'
+
+        and: 'the upgrade note it names, if any, is a page of the upgrade notes of the guide of this checkout or an anchor on one'
+        finding.upgradeNote == null || (finding.upgradeNote.startsWith(NOTES) && finding.upgradeNote.substring(NOTES.length()) in upgradeNoteAnchors())
 
         and: 'the command ends with 1 only for an error'
         exit == (document.counts.error > 0 ? 1 : 0)
@@ -781,6 +787,18 @@ class ProjectHealthCommandSpec extends CommandSpec {
 
     private Map parsed() {
         return (Map) new JsonSlurper().parseText(out.toString())
+    }
+
+    // the pages of the upgrade notes in the guide of this checkout, by their names, and the anchors of the notes on them
+    private Set<String> upgradeNoteAnchors() {
+        File notes = new File(previousUsrDir, '../../grails-doc/src/en/guide/upgrading').canonicalFile
+        assert notes.isDirectory()
+        Set<String> anchors = [] as Set
+        notes.eachFileMatch(~/.+\.adoc/) { File page ->
+            anchors << (page.name - '.adoc')
+            (page.getText('UTF-8') =~ /(?m)^\[\[([A-Za-z0-9_-]+)\]\]/).each { List<String> anchor -> anchors << anchor[1] }
+        }
+        return anchors
     }
 
     private static List<String> ids(Map document, String level) {

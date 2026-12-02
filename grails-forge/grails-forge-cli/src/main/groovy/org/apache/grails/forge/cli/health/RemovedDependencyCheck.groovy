@@ -71,7 +71,7 @@ final class RemovedDependencyCheck extends HealthCheck {
         List<String> terminals = evidence.dependencies.findAll { String each -> each in TERMINALS }.toList()
         if (!terminals.isEmpty()) {
             findings << found('jline', HealthLevel.ERROR, "${file} declares ${terminals.join(', ')}, which JLine 4 does not have",
-                    "Remove ${terminals.size() == 1 ? 'it' : 'them'} from ${file}: JLine finds the terminal through its other providers", null, [file], NOTE_JLINE)
+                    "Remove ${terminals.size() == 1 ? 'it' : 'them'} from ${file}: JLine finds the terminal through its other providers", null, [file], NOTE_GRAILS_9)
         }
         if (!findings.isEmpty()) {
             return findings

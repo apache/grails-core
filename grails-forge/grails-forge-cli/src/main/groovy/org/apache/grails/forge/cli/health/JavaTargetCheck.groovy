@@ -53,7 +53,7 @@ final class JavaTargetCheck extends HealthCheck {
             findings << found('release', HealthLevel.WARNING, "${file} names ${named(below)}, and Grails ${context.commandLineMajor} needs Java ${minimum} or later: " +
                     'a class of the project that uses one of Grails does not compile',
                     "In ${file}, set ${below.collect { ProjectEvidence.JavaSetting each -> "${each.setting} (line ${each.line})" }.join(' and ')} to Java ${minimum} or later",
-                    null, [file], NOTE_GROOVY)
+                    null, [file], NOTE_COMMAND_LINE_JAVA)
         }
         ProjectEvidence.JavaSetting compiled = evidence.javaSetting
         ProjectState record = context.selection

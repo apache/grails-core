@@ -33,12 +33,11 @@ import org.grails.forge.util.VersionInfo
 @CompileStatic
 abstract class HealthCheck {
 
-    // The upgrade notes a finding names, by the anchors the notes have in the guide: a number moves from one release to the next
+    // The upgrade notes a finding names, by the anchors the notes have in the guide: a number moves from one release to the next.
+    // The notes of the upgrade to Grails 9 have no anchors of their own, so a finding of one of them names the page of that upgrade.
     static final String NOTE_UPGRADE = 'upgrading100x'
-    static final String NOTE_GROOVY = 'upgradingGroovy6'
-    static final String NOTE_GPARS = 'upgradingGpars'
-    static final String NOTE_RXJAVA = 'upgradingRxJavaModules'
-    static final String NOTE_JLINE = 'upgradingJLine4'
+    static final String NOTE_GRAILS_9 = 'upgrading90x'
+    static final String NOTE_COMMAND_LINE_JAVA = 'upgradingCommandLineJava'
     static final String NOTE_NO_PROFILE_DEPENDENCY = 'upgradingNoProfileDependency'
     static final String NOTE_NO_PROFILE = 'upgradingNoProfileAtRunTime'
     static final String NOTE_ONE_COMMAND_LINE = 'upgradingOneCommandLine'
