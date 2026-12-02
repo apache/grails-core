@@ -77,7 +77,7 @@ The compiler names the file and the line of the class in front of each, as it do
 
 The sources of the tests (`src/test`, `src/integration-test`, `src/testFixtures` and the other test folders) are not held to this, so a spec can declare a tool of either kind where it needs one.
 
-A project of Grails 8 has its tools in `grails-app/commands`. That folder still works, and is deprecated: see <<toolsOfGrails8,Tools Written for Grails 8>>.
+A project of Grails 9 has its tools in `grails-app/commands`. That folder still works, and is deprecated: see <<toolsOfGrails9,Tools Written for Grails 9>>.
 
 [[writingATool]]
 === Writing a Tool
@@ -125,7 +125,7 @@ class DataImportTool implements ApplicationTool, ToolSupport {
 
 The description `create-tool` writes is the class name: replace it with a line that says what the tool does. Replace the body with the work of the tool, and the declarations with what it takes and does. `handle()` returns `true` when the tool succeeded; `false`, or an exception, ends it with exit code 1. The hints `create-tool` writes are the most cautious ones, so that a tool that is edited never claims to do less than it does: change them to what the tool does once it does its work (see <<toolHints,What a Tool Does>>).
 
-* *The name* of a tool is what is typed after `grails`, and its class name gives it: the class name without `Tool` at its end, in words joined by hyphens, so `DataImportTool` is `data-import`. A class whose name does not end with `Tool` loses `Command` at its end instead, so a class written for Grails 8, such as `UrlMappingsReportCommand`, keeps its name, `url-mappings-report`. A tool that is to have another name returns it from `getName()` or sets the property `name`.
+* *The name* of a tool is what is typed after `grails`, and its class name gives it: the class name without `Tool` at its end, in words joined by hyphens, so `DataImportTool` is `data-import`. A class whose name does not end with `Tool` loses `Command` at its end instead, so a class written for Grails 9, such as `UrlMappingsReportCommand`, keeps its name, `url-mappings-report`. A tool that is to have another name returns it from `getName()` or sets the property `name`.
 * *The description* is one line that says what the tool does, which `grails help` shows and an agent reads to choose a tool. It is the string `getDescription()` returns or the property `description` is set to. Without one, the description is the name of the tool, and the compiler warns.
 * *What a tool takes* is declared with `@ToolOption` and `@ToolParameter` on its fields, which are given their values before `handle()` runs: see <<toolDeclarations,Options and Parameters>>. `args` is the arguments after the name of the tool that are no options, which for a tool that declares its options and parameters are the values of its parameters, and `executionContext` has the rest: `executionContext.commandLine` the options as Grails reads them (`executionContext.commandLine.hasOption('dry-run')` for `--dry-run`), `executionContext.baseDir` the directory of the project, and `executionContext.project` what the project is (see <<standaloneTools,A Standalone Tool>>). With `ToolSupport` the tool also has `render`, `template`, `file`, `model` and the other methods of `TemplateRenderer`, `FileSystemInteraction` and `ModelBuilder` as its own.
 * *Without `ToolSupport`* a tool implements `boolean handle(ExecutionContext executionContext)` and is given the context as its argument. That is the form for a tool written in Java, which uses the same annotations. `ApplicationTool` and `StandaloneTool` are Groovy traits, and a Java class that implements one writes every method the trait has: `getName()`, `getDescription()`, `handle`, the accessors of the property `readsInput`, and for an `ApplicationTool` also those of `applicationContext` and `startsApplication`. This one is a standalone tool, which has the fewest:
@@ -185,7 +185,7 @@ public class CountTool implements StandaloneTool {
 +
 The compiler of Groovy does not read a Java class. A tool written in Java is registered by hand, with the line `org.apache.grails.core.cli.GrailsTool=com.example.CountTool` in `META-INF/grails-cli.factories` of the resources of its folder (here `src/standalone/resources`), and has a descriptor written by hand, which says what the annotations say: see <<toolCatalog,Listing Tools Without Running Them>>. When it runs, its fields are given their values by its annotations, as those of a Groovy tool are.
 
-`create-tool` reads its template from `src/main/templates/artifacts/Tool.groovy` of the project when there is one, and with `--standalone` from `src/main/templates/artifacts/StandaloneTool.groovy`, whose tool is the same with `StandaloneTool` in place of `ApplicationTool`; a project of Grails 8 that has `src/main/templates/artifacts/Command.groovy` has that one read for `create-tool` without `--standalone`, with a warning. A template of the project that was copied from an earlier version writes a tool without declarations, which the compiler then warns about: copy the template of this version again with `install-templates`, or add the declarations to it. See link:{commandLineRef}create-tool.html[create-tool].
+`create-tool` reads its template from `src/main/templates/artifacts/Tool.groovy` of the project when there is one, and with `--standalone` from `src/main/templates/artifacts/StandaloneTool.groovy`, whose tool is the same with `StandaloneTool` in place of `ApplicationTool`; a project of Grails 9 that has `src/main/templates/artifacts/Command.groovy` has that one read for `create-tool` without `--standalone`, with a warning. A template of the project that was copied from an earlier version writes a tool without declarations, which the compiler then warns about: copy the template of this version again with `install-templates`, or add the declarations to it. See link:{commandLineRef}create-tool.html[create-tool].
 
 [[toolDeclarations]]
 === Options and Parameters
@@ -553,7 +553,7 @@ When the tool has returned, the class that runs it writes the result as JSON to 
 [[toolChecks]]
 === What the Compiler and `project health` Say
 
-Nothing of the above is needed for a tool to compile and run: a tool without any declaration is listed, run and offered to agents, with free arguments and the most cautious hints, as the tools of Grails 8 are. What a tool leaves out is said where its author sees it:
+Nothing of the above is needed for a tool to compile and run: a tool without any declaration is listed, run and offered to agents, with free arguments and the most cautious hints, as the tools of Grails 9 are. What a tool leaves out is said where its author sees it:
 
 [cols="3,1,4"]
 |===
@@ -788,7 +788,7 @@ $ ./gradlew runTool --arg=data-import --arg=orders.csv
 
 The build lists the tools of the application and its plugins whenever it compiles the project, and `grails` has the build list them when a name it does not know yet is typed, so a new tool is run by its name at once (see "Tools of the Application and its Plugins" in xref:commandLine[The Command Line]). `grails run-tool` runs the same tool, takes an environment in front of its name, and does not depend on the list. `./gradlew runTool` is what both run for a tool of `src/cli`, and runs a standalone tool with the build. A tool of a plugin also has a Gradle task of its own, named by its name in camel case, such as `./gradlew dbmUpdate` for `dbm-update`.
 
-`run-command` and the Gradle task `runCommand` of Grails 8 still run every tool, each after a warning that it is deprecated; `run-command` is another name of `run-tool`.
+`run-command` and the Gradle task `runCommand` of Grails 9 still run every tool, each after a warning that it is deprecated; `run-command` is another name of `run-tool`.
 
 If the Grails application is a subproject of a larger Gradle build (here one named `server`), its tools are run from the Gradle wrapper of the build with the path of the project:
 
@@ -924,7 +924,7 @@ dependencies {
 
 The tools of a plugin declare what they take and do as the tools of an application do, and the compiler warns the author of the plugin about what one leaves out; the declarations are in the companion, so an application that uses the plugin has them in `help`, in completion and in `grails mcp`. `grails mcp` passes the hints of a tool on to agents only for the plugins of Grails itself (see <<toolHints,What a Tool Does>>), so the tools of another plugin are offered with the most cautious hints, whatever they declare.
 
-Every project that applies the Grails plugin Gradle plugin (`org.apache.grails.gradle.grails-plugin`) is built this way. The Gradle plugin that produces the companions, `org.apache.grails.gradle.grails-plugin-cli`, is applied with it, so a build script of Grails 8 that applies it by hand still works, and the line can be removed. A project that is no Grails plugin, such as a library of tools, applies `org.apache.grails.gradle.grails-plugin-cli` itself. Whether a folder has a source is decided when the build is configured, so the first tool in a folder changes the configuration of the build, as a new source set would. The `cliArtifact` block of the build changes what the companions are called:
+Every project that applies the Grails plugin Gradle plugin (`org.apache.grails.gradle.grails-plugin`) is built this way. The Gradle plugin that produces the companions, `org.apache.grails.gradle.grails-plugin-cli`, is applied with it, so a build script of Grails 9 that applies it by hand still works, and the line can be removed. A project that is no Grails plugin, such as a library of tools, applies `org.apache.grails.gradle.grails-plugin-cli` itself. Whether a folder has a source is decided when the build is configured, so the first tool in a folder changes the configuration of the build, as a new source set would. The `cliArtifact` block of the build changes what the companions are called:
 
 [source,groovy]
 .build.gradle
@@ -991,16 +991,16 @@ dependencies {
 
 WARNING: Capability requests are a build-internal addressing scheme. Never declare `requireCapability` on an *external* (binary) Grails dependency: published metadata cannot satisfy it and resolution fails with a capability conflict. External consumers always depend on the plain coordinate, as `grailsCli 'com.example:my-plugin-cli:1.0.0'` or `grailsCliStandalone 'com.example:my-plugin-cli-standalone:1.0.0'`.
 
-A companion of Grails 8, or of an earlier build of Grails 9, has no `-cli-standalone` beside it: its tools are all run by the build, which is correct, and slower for a tool that only works on files.
+A companion of Grails 9, or of an earlier build of Grails 10, has no `-cli-standalone` beside it: its tools are all run by the build, which is correct, and slower for a tool that only works on files.
 
-[[toolsOfGrails8]]
-=== Tools Written for Grails 8
+[[toolsOfGrails9]]
+=== Tools Written for Grails 9
 
-Grails 8 called tools _commands_, wrote them into `grails-app/commands` and had them implement `ApplicationCommand` or `GrailsApplicationCommand`. Both still work, and both are deprecated:
+Grails 9 called tools _commands_, wrote them into `grails-app/commands` and had them implement `ApplicationCommand` or `GrailsApplicationCommand`. Both still work, and both are deprecated:
 
 * *`grails-app/commands` is compiled with `src/cli`*, and its classes are run as before. They are no longer packaged with the application or in the jar of a plugin: a plugin publishes them in its `-cli` companion. The build warns once each time the folder is compiled, and `grails NAME` warns each time such a tool is run.
 * *`org.apache.grails.core.cli.ApplicationCommand` and `GrailsApplicationCommand`* are names of `ApplicationTool` and of `ApplicationTool` with `ToolSupport`: a class that implements one is such a tool, and runs as before. The compiler warns, and so does `grails NAME`.
-* *Nothing new is written there.* `create-tool` never writes into `grails-app/commands` or a class that implements a deprecated type, and `create-command` of Grails 8 is no command any more.
+* *Nothing new is written there.* `create-tool` never writes into `grails-app/commands` or a class that implements a deprecated type, and `create-command` of Grails 9 is no command any more.
 
 ----
 grails-app/commands is deprecated: the classes in it are compiled and run as before, and are no longer packaged with the application. Move them to src/cli/groovy, as they are; a new tool is written there by: grails create-tool
@@ -1009,11 +1009,11 @@ DataImportCommand implements ApplicationCommand, which is deprecated: implement 
 | Warning data-import implements ApplicationCommand, which is deprecated: implement ApplicationTool
 ----
 
-A tool of Grails 8 declares nothing, and needs to declare nothing: it takes its arguments as it always did, `help` shows its description and where it comes from, and `grails mcp` offers it with free arguments and the most cautious hints. The compiler warns where it has no description or reads its arguments without declaring them, and `project health` advises the same; give it a description, its options and parameters, and `@ToolHints` when it is touched (see <<toolDeclarations,Options and Parameters>>). Once it declares an option or a parameter it is held to its declarations, so declare every option it reads.
+A tool of Grails 9 declares nothing, and needs to declare nothing: it takes its arguments as it always did, `help` shows its description and where it comes from, and `grails mcp` offers it with free arguments and the most cautious hints. The compiler warns where it has no description or reads its arguments without declaring them, and `project health` advises the same; give it a description, its options and parameters, and `@ToolHints` when it is touched (see <<toolDeclarations,Options and Parameters>>). Once it declares an option or a parameter it is held to its declarations, so declare every option it reads.
 
-Nothing has to change to upgrade. When a class is touched anyway, move it to `src/cli/groovy`, into the directory of its package, as it is, and replace `implements GrailsApplicationCommand` with `implements ApplicationTool, ToolSupport` (or `implements ApplicationCommand` with `implements ApplicationTool`). Its name stays the same, since the name of `DataImportCommand` is `data-import` either way. A tool that only reads and writes files of the project can move to `src/standalone/groovy` instead and implement `StandaloneTool`, to run without Gradle; note 46 of xref:upgrading#upgrading90x[Upgrading from Grails 8 to Grails 9] says which tools can, and what such a tool loses. `grails project health` lists the files in `grails-app/commands` and the tools of a deprecated type, as advice.
+Nothing has to change to upgrade. When a class is touched anyway, move it to `src/cli/groovy`, into the directory of its package, as it is, and replace `implements GrailsApplicationCommand` with `implements ApplicationTool, ToolSupport` (or `implements ApplicationCommand` with `implements ApplicationTool`). Its name stays the same, since the name of `DataImportCommand` is `data-import` either way. A tool that only reads and writes files of the project can move to `src/standalone/groovy` instead and implement `StandaloneTool`, to run without Gradle; note 18 of xref:upgrading#upgrading100x[Upgrading from Grails 9 to Grails 10] says which tools can, and what such a tool loses. `grails project health` lists the files in `grails-app/commands` and the tools of a deprecated type, as advice.
 
-The tools of Grails 7 implemented `grails.dev.commands.ApplicationCommand`. Grails 9 does not have those types: a source that imports `grails.dev.commands.*` does not compile, and is changed to import `org.apache.grails.core.cli.ApplicationTool` and `ToolSupport` (or, with no other change, `org.apache.grails.core.cli.GrailsApplicationCommand`, whose members are the same). `ExecutionContext` is `org.apache.grails.core.cli.ExecutionContext`, and the types of `grails.dev.commands.io` and `grails.dev.commands.template`, such as `FileSystemInteraction` and `TemplateRenderer`, have the same names in `org.apache.grails.core.cli.io` and `org.apache.grails.core.cli.template`. A plugin jar compiled for Grails 7 that registers commands has none of them listed or run: the build says so with a warning, and a version of the plugin for Grails 9 is needed.
+The tools of Grails 7 implemented `grails.dev.commands.ApplicationCommand`. Grails 10 does not have those types: a source that imports `grails.dev.commands.*` does not compile, and is changed to import `org.apache.grails.core.cli.ApplicationTool` and `ToolSupport` (or, with no other change, `org.apache.grails.core.cli.GrailsApplicationCommand`, whose members are the same). `ExecutionContext` is `org.apache.grails.core.cli.ExecutionContext`, and the types of `grails.dev.commands.io` and `grails.dev.commands.template`, such as `FileSystemInteraction` and `TemplateRenderer`, have the same names in `org.apache.grails.core.cli.io` and `org.apache.grails.core.cli.template`. A plugin jar compiled for Grails 7 that registers commands has none of them listed or run: the build says so with a warning, and a version of the plugin for Grails 10 is needed.
 
 [[toolCatalog]]
 === Listing Tools Without Running Them
@@ -1099,7 +1099,7 @@ Beside the catalog the build writes `.grails/cache/standalone-tools.json`, with 
 {"format": 1,
  "tools": ["create-report", "generate-all"],
  "classpath": ["/work/app/build/classes/groovy/standalone", "/work/app/build/resources/standalone",
-               "/home/me/.gradle/caches/modules-2/files-2.1/.../grails-scaffolding-cli-standalone-9.0.0.jar", "..."],
+               "/home/me/.gradle/caches/modules-2/files-2.1/.../grails-scaffolding-cli-standalone-10.0.0.jar", "..."],
  "sources": ["/work/app/src/standalone/groovy", "/work/app/src/standalone/java", "/work/app/src/standalone/resources"],
  "java": 21}
 ----

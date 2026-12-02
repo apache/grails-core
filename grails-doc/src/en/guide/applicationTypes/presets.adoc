@@ -89,8 +89,8 @@ kind: preset
 templateApi: 1
 name: acme-service
 compatibility:
-  grails: '[9.0.0,10.0.0)'
-  forge: '[9.0.0,10.0.0)'
+  grails: '[10.0.0,11.0.0)'
+  forge: '[10.0.0,11.0.0)'
 title: Acme Service
 description: How Acme makes a REST service
 applicationType: rest-api
@@ -181,7 +181,7 @@ A profile of your own had a skeleton of files, features, the dependencies and se
 |`applicationType`. A profile that extends another profile of your own is written as one preset with what both give.
 
 |The default features, in `profile.yml`
-|`features`. A feature that Grails 9 has under another name, or does not have, is given its Grails 9 name or written into the preset itself.
+|`features`. A feature that Grails 10 has under another name, or does not have, is given its Grails 10 name or written into the preset itself.
 
 |The dependencies of `profile.yml` and the `build.gradle` the profile gave
 |`dependencies`, `platforms`, `buildPlugins`, `build.properties` and `build.extensions`. A dependency whose version the Grails BOM manages is written without a version.
@@ -209,5 +209,5 @@ To convert a profile:
 . Write the descriptor from `profile.yml` and the profiles it extends, by the table above: the type, the features, the dependencies and the configuration.
 . Copy each file of the skeleton that Grails does not write into `src/main/forge/templates`, and name it in `files`; give the ones that have the name or the package of the project the extension `.gsp` and the names of the template API in place of the tokens of the profile, such as `${project.packageName}` for `@grails.codegen.defaultPackage@`.
 . For each file of the skeleton that Grails writes too, compare the two, and move what the profile adds into the descriptor.
-. Run `./gradlew checkForgePack forgePackTest` and compare the application the fixture has with one the profile created with Grails 8.
+. Run `./gradlew checkForgePack forgePackTest` and compare the application the fixture has with one the profile created with Grails 9.
 . Publish the preset, and replace `--profile <coordinates>` with `--preset <coordinates>` in what creates your applications.

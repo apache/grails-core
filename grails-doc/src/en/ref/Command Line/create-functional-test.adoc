@@ -47,7 +47,7 @@ Creates a functional test, `src/integration-test/groovy/<package>/<Name>Spec.gro
 
 In a project that is neither, such as a web application that was created without Geb, it is no command; `grails feature add geb-with-testcontainers` adds the feature, and the command with it, also where the dependency on the Geb plugin was written into `build.gradle` by hand. An application that has no record gets one from `grails project migrate`, which finds the Geb feature in the build: `geb-with-local-browsers` where the build declares the browser drivers that feature adds, and `geb-with-testcontainers` where it declares the Geb plugin without them.
 
-Before Grails 9 the Geb test was written by a script of the Geb plugin, which the plugin no longer has: the command needs the record of the project to list the feature, not the plugin on a class path, and it does not start the application or its build.
+Before Grails 10 the Geb test was written by a script of the Geb plugin, which the plugin no longer has: the command needs the record of the project to list the feature, not the plugin on a class path, and it does not start the application or its build.
 
 The name is needed: the command does not ask for one. It can include a package, such as `org.bookstore` in the last example above; without one, the class goes into the default package of the project. The first letter of the name is made upper case.
 

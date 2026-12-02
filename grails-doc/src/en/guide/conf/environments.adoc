@@ -134,7 +134,7 @@ Other environments are named in the same way:
 grails run-app -Dgrails.env=UAT
 ----
 
-NOTE: Before Grails 9 the environment was given in front of the command, as in `grails test war`. That form is refused: what follows `grails` is the name of a command.
+NOTE: Before Grails 10 the environment was given in front of the command, as in `grails test war`. That form is refused: what follows `grails` is the name of a command.
 
 [source,bash]
 ----

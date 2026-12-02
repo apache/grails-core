@@ -38,7 +38,7 @@ The command writes `AclClass`, `AclEntry`, `AclObjectIdentity` and `AclSid` to `
 
 `s2-create-acl-domains` is a tool of the plugin that only writes files of the project, so it is run without the application being started, and an application that cannot start yet has the tool all the same. `grails s2-create-acl-domains` starts it as a Java process of its own, without Gradle (it is a standalone tool, see xref:commandLine#creatingTools[Creating Tools]), so the project need not compile. The Gradle task above, and `grails run-tool s2-create-acl-domains`, run it with the build, which compiles the project first.
 
-NOTE: Before Grails 9 this was a script in the plugin, which the Grails shell ran as `grails s2-create-acl-domains`, and earlier builds of Grails 9 with `./gradlew runScriptCommand --arg=s2-create-acl-domains`. The script is gone; the command has its name and writes the same files.
+NOTE: Before Grails 10 this was a script in the plugin, which the Grails shell ran as `grails s2-create-acl-domains`, and earlier builds of Grails 10 with `./gradlew runScriptCommand --arg=s2-create-acl-domains`. The script is gone; the command has its name and writes the same files.
 
 The generated classes compare and serialize as the plugin's own classes do: each declares `@EqualsAndHashCode` over its key (`className` for `AclClass`, `sid` and `principal` for `AclSid`, the identity, order, sid and permissions for `AclEntry`, and `objectId` with its superclass for `AclObjectIdentity`) and implements `Serializable`. The ACL services look ACLs up by the equality of these objects, so keep these annotations if you customize the classes.
 

@@ -80,4 +80,4 @@ Without a domain class, with more than one, and with an option it does not have,
 
 When the command fails, the Gradle task fails, and `grails` ends with exit code 1.
 
-Before Grails 9 the Grails shell ran a script of the same name. The plugin has no scripts any more, and the command asks no questions: the name of the domain class has to be given.
+Before Grails 10 the Grails shell ran a script of the same name. The plugin has no scripts any more, and the command asks no questions: the name of the domain class has to be given.

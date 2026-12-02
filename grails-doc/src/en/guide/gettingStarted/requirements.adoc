@@ -25,6 +25,7 @@ We recommend https://bell-sw.com/pages/downloads/#jdk-21-lts[Liberica JDK 21 LTS
 |===
 | Grails version | JDK version (minimum)
 
+| 10 | 21
 | 9 | 21
 | 8 | 21
 | 7 | 17

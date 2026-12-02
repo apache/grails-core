@@ -30,7 +30,7 @@ The commands of `grails` that build, test or run a project run the Gradle of tha
 $ grails compile
 ----
 
-The `grails` command has no Gradle of its own and does not use a Gradle that is installed on the computer: a project without a Gradle wrapper is not built by it. A command line starts the wrapper as a process. The interactive console asks that Gradle for its builds through the Gradle Tooling API: <<howGradleIsRun,How the `grails` Command Runs Gradle>> says which commands, and what differs there. Before Grails 9 the Grails shell ran every build through the Tooling API, with a version of Gradle the shell chose.
+The `grails` command has no Gradle of its own and does not use a Gradle that is installed on the computer: a project without a Gradle wrapper is not built by it. A command line starts the wrapper as a process. The interactive console asks that Gradle for its builds through the Gradle Tooling API: <<howGradleIsRun,How the `grails` Command Runs Gradle>> says which commands, and what differs there. Before Grails 10 the Grails shell ran every build through the Tooling API, with a version of Gradle the shell chose.
 
 You can always run the wrapper yourself:
 
@@ -266,7 +266,7 @@ These things differ from the Grails shell:
 * `test-app` runs every test phase of the project, also the ones the project adds: every `Test` task of its build, and not the tasks `test` and `integrationTest` alone, as the shell did. A phase the project adds is selected as the two others are, with a switch of its name: `test-app --functional` for the task `functionalTest`.
 * `test-app BookControllerSpec`, like the shell, asks every phase it runs for the test, and the test runs where it is found: a phase that has no test of the name passes, and the build fails only when no phase ran a test. A phase that is left out (`-- -x TASK`) or skipped by the build runs none.
 * `test-app --clean` runs the tests of every phase again, also where the build cache of Gradle has their results.
-* `test-app` needs the Grails Gradle plugin of Grails 9, which has the task `testApp`. In a project whose build has an earlier one Gradle says that there is no such task.
+* `test-app` needs the Grails Gradle plugin of Grails 10, which has the task `testApp`. In a project whose build has an earlier one Gradle says that there is no such task.
 * Every command that is a build takes `-Dname=value`, `compile` and `clean` too, and shows it in its help as it is typed, `-DNAME=VALUE`.
 * `assemble --clean` runs `clean` first. The shell accepts the option and does nothing for it.
 * In a project, `package-plugin` and `publish-plugin` are commands only where the project has a plugin class (a file whose name ends with `GrailsPlugin.groovy` under `src/main/groovy`). Outside a project they are listed with the others and say what every command of a project says there. `install` runs nothing: it says that a plugin is installed into the local Maven repository with `gradle publishToMavenLocal`, and ends with exit code 1.
@@ -349,7 +349,7 @@ $ grails run-app --query-tail
 $ grails help run-app
 ...
       --query-tail   Capture every statement GORM runs, for the query-tail command.
-                       (org.apache.grails.data:grails-datamapping-core-cli:9.0.0: sets
+                       (org.apache.grails.data:grails-datamapping-core-cli:10.0.0: sets
                        grails.gorm.queryTail.enabled=true)
 ----
 

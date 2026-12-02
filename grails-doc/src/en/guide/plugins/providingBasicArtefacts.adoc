@@ -65,7 +65,7 @@ dependencies {
 
 The scripts of `src/main/scripts` of a plugin, which are deprecated (see xref:commandLine#creatingCustomScripts[Creating Custom Scripts]), are packaged into the `-cli` companion as `META-INF/commands`, and not into the jar of the plugin.
 
-The tools of a plugin of Grails 8 are in `grails-app/commands`. That folder is compiled with `src/cli` and published in the `-cli` companion, where Grails 8 put it into the jar of the plugin, so the plugin publishes the companion with its next release. The folder is deprecated: move its classes to `src/cli/groovy`, as they are. A plugin released for Grails 7, whose commands implement `grails.dev.commands.ApplicationCommand`, needs a release for Grails 9: Grails 9 does not run those commands.
+The tools of a plugin of Grails 9 are in `grails-app/commands`. That folder is compiled with `src/cli` and published in the `-cli` companion, where Grails 9 put it into the jar of the plugin, so the plugin publishes the companion with its next release. The folder is deprecated: move its classes to `src/cli/groovy`, as they are. A plugin released for Grails 7, whose commands implement `grails.dev.commands.ApplicationCommand`, needs a release for Grails 10: Grails 10 does not run those commands.
 
 xref:commandLine#creatingTools[Creating Tools] has the details: what each folder can use, how a tool is named, how its libraries are declared (`cliImplementation`, `standaloneImplementation`), the `cliArtifact` block that names the companions, how an application takes the standalone tools of a plugin without the plugin, and how a plugin gives `grails run-app` an option of its own, as `--query-tail` of Grails Data does.
 

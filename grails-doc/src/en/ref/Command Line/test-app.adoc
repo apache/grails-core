@@ -104,6 +104,6 @@ Options:
 
 What follows `--` is given to Gradle as it is. See the user guide section on link:{guidePath}commandLine.html#gradleBuild[Building with Gradle] for the details.
 
-The task `testApp` is part of the Grails Gradle plugin of Grails 9. In a project whose build has an earlier version of that plugin, Gradle says that there is no task `testApp` and the command ends with 1: upgrade the project first.
+The task `testApp` is part of the Grails Gradle plugin of Grails 10. In a project whose build has an earlier version of that plugin, Gradle says that there is no task `testApp` and the command ends with 1: upgrade the project first.
 
 See the link:{guidePath}testing.html[Testing] section for examples on how to combine the different options to target tests.

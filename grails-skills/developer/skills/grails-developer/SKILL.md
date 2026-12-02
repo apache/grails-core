@@ -1,6 +1,6 @@
 ---
 name: grails-developer
-description: Comprehensive guide for Grails development, covering web applications, REST APIs, GORM, controllers, services, views, plugins, and testing with Spock and Geb, and the Grails 9 grails command line (create-app and the other create commands, feature add, run-app, test-app, war, the create-* code generation commands, commands of plugins such as dbm-update, writing tools with declared options and hints, the grailsw wrapper, the .grails project record, exit codes and JSON output for tools, and grails mcp, the MCP server of the command line for coding agents)
+description: Comprehensive guide for Grails development, covering web applications, REST APIs, GORM, controllers, services, views, plugins, and testing with Spock and Geb, and the Grails 10 grails command line (create-app and the other create commands, feature add, run-app, test-app, war, the create-* code generation commands, commands of plugins such as dbm-update, writing tools with declared options and hints, the grailsw wrapper, the .grails project record, exit codes and JSON output for tools, and grails mcp, the MCP server of the command line for coding agents)
 license: Apache-2.0
 ---
 <!--
@@ -16,7 +16,7 @@ Licensed to the Apache Software Foundation (ASF) under one or more contributor l
 - Support testing with Spock (unit/integration tests) and Geb for browser automation.
 - Guide plugin usage and development, security implementation, and deployment strategies.
 - Help with configuration, internationalization, async programming, and performance optimization.
-- Drive the Grails 9 `grails` command line: create a project, generate its classes, add features later, build, test and run it, and read its JSON output from a tool, at the terminal or as the tools of `grails mcp`.
+- Drive the Grails 10 `grails` command line: create a project, generate its classes, add features later, build, test and run it, and read its JSON output from a tool, at the terminal or as the tools of `grails mcp`.
 
 ## When to Use Me
 
@@ -47,7 +47,7 @@ Grails is built on:
 myapp/
 ├── .grails/                  # Record of how the project was generated (commit it, never edit it)
 ├── grails-app/
-│   ├── commands/             # Tools of Grails 8 (deprecated; new tools go in src/cli or src/standalone)
+│   ├── commands/             # Tools of Grails 9 (deprecated; new tools go in src/cli or src/standalone)
 │   ├── conf/                 # Configuration
 │   │   ├── application.yml   # Main config
 │   │   ├── logback-spring.xml # Logging config
@@ -588,7 +588,7 @@ dependencies {
 
 ### application.yml
 
-A Grails 9 application has no `grails.profile` key: nothing reads it, and the type of the application is in `.grails/project.yml`. Do not add it.
+A Grails 10 application has no `grails.profile` key: nothing reads it, and the type of the application is in `.grails/project.yml`. Do not add it.
 
 ```yaml
 grails:
@@ -854,7 +854,7 @@ grails.plugin.springsecurity.controllerAnnotations.staticRules = [
 
 ## The `grails` Command Line
 
-Grails 9 has one command line, `grails`. It creates projects with the Grails Forge generator (the one https://start.grails.org uses), writes the classes of a project, adds features to it later, and runs its Gradle build. There are no profiles and no separate Grails shell. In a project, use the project's Grails wrapper, `./grailsw`, which runs the command line of the project's `grailsVersion` and takes the same commands.
+Grails 10 has one command line, `grails`. It creates projects with the Grails Forge generator (the one https://start.grails.org uses), writes the classes of a project, adds features to it later, and runs its Gradle build. There are no profiles and no separate Grails shell. In a project, use the project's Grails wrapper, `./grailsw`, which runs the command line of the project's `grailsVersion` and takes the same commands.
 
 `grails help` lists the commands of the current directory (a project has more than any other directory), and `grails help NAME` describes one without running anything. Check there before writing a command from memory.
 
@@ -869,7 +869,7 @@ The details are in the guide; `<version>` is the application's `grailsVersion`, 
 | `https://grails.apache.org/docs/<version>/guide/commandLine.html#creatingTools` | Writing a tool: folders, `@ToolOption`, `@ToolParameter`, `@ToolHints`, `readsInput`, `executionContext.result` |
 | `https://grails.apache.org/docs/<version>/guide/commandLine.html#mcp` | `grails mcp`: registering a client, what is offered, how a call runs, `--read-only`, troubleshooting |
 | `https://grails.apache.org/docs/<version>/ref/Command%20Line/<command>.html` | One command: `create-app.html`, `feature-add.html`, `project-health.html`, ... |
-| `https://grails.apache.org/docs/<version>/guide/upgrading.html#cliMappingGrails8` | Every Grails 8 command line and what it is in Grails 9 |
+| `https://grails.apache.org/docs/<version>/guide/upgrading.html#cliMappingGrails9` | Every Grails 9 command line and what it is in Grails 10 |
 
 ### Creating a Project
 
@@ -910,7 +910,7 @@ grails create-app com.example.shop --features com.acme:acme-audit-grails:2.3.0  
 - Commit `.grails` with the project. The generated `.gitignore` leaves out only what belongs to one machine: `.grails/cache/`, `.grails/run/`, `.grails/transactions/` and `.grails/history`.
 - Never edit, reformat or regenerate these files by hand. They carry digests of each other, and a record that was changed by hand is not used: restore it from version control.
 - The application does not read the record; the command line does. The `create-*` commands take the type, the package and the features from it, which is why `create-job` is there only with the `grails-quartz` feature and `create-restful-controller` only in a REST API project. `feature add`, `feature list`, `project show` and `project regenerate` work from it.
-- An application that Grails 8 or earlier created has no record: `grails project migrate` writes one, and the `create-*` commands are there afterwards. `feature add` and `project regenerate` still refuse such an application, because it has no baseline.
+- An application that Grails 9 or earlier created has no record: `grails project migrate` writes one, and the `create-*` commands are there afterwards. `feature add` and `project regenerate` still refuse such an application, because it has no baseline.
 
 ### Working in a Project
 
@@ -937,7 +937,7 @@ The commands work in every directory of the project. The ones that build, test o
 | `grails feature list` | The features the project has, those `feature add` can add with what each replaces, and why the others cannot be added |
 | `grails project show` | How the project was generated, ending with the `create-` command that makes it again |
 | `grails project regenerate --diff` | The files that are not as generated; exit code 1 when it lists one. `--output DIR` writes the project as generated |
-| `grails project migrate` | Writes the record of an application that has none, or moves the record to the running Grails 9 version |
+| `grails project migrate` | Writes the record of an application that has none, or moves the record to the running Grails 10 version |
 | `grails project health` | What breaks the build, what the upgrade notes still ask and what the guide recommends, each with a fix; `--strict` fails on warnings as well, `-v` lists the checks that passed |
 | `grails shell`, `grails console` | The Groovy shell or the Swing console of the application, with `ctx` and `grailsApplication` |
 | `grails run-script scripts/load.groovy` | A Groovy script with the application started around it (not a file of `src/main/scripts`) |
@@ -993,7 +993,7 @@ grails run-tool -Dgrails.env=production dbm-update
 - The build lists the tools every time it compiles the project, in `.grails/cache/tool-catalog.json` (not committed). In a checkout that was never built, the first such name you type has the build list them, which compiles the project, and then runs the tool; `grails gradle grailsToolCatalog` lists them on purpose. With `GRAILS_LIST_TOOLS=false` a name that is not listed is refused at once with exit code 2 and no build is started.
 - `grails help NAME` describes a tool without running it, with the options and parameters it declares. `grails NAME --help` shows the same help for a tool that declares its options or parameters; a tool that declares none is run and given `--help`.
 - A plugin's tools are published in companions, `<artifact>-cli` (from `src/cli`) and `<artifact>-cli-standalone` (from `src/standalone`), which an application gets by depending on the plugin.
-- `grails-app/commands` and the types `ApplicationCommand`/`GrailsApplicationCommand` of Grails 8 still work, with warnings; `create-tool` never writes them. Move such a class to `src/cli/groovy` when touching it.
+- `grails-app/commands` and the types `ApplicationCommand`/`GrailsApplicationCommand` of Grails 9 still work, with warnings; `create-tool` never writes them. Move such a class to `src/cli/groovy` when touching it.
 - Scripts in `src/main/scripts/<name>.groovy` are run by their names too. The build runs them (`runScriptCommand`) without the application and its classes. They are deprecated, and no command creates one (`create-script` is removed): write a tool with `create-tool` instead.
 
 #### Writing a Tool
@@ -1052,7 +1052,7 @@ grails> exit
 ### The Wrappers
 
 - `./grailsw` (`grailsw.bat` on Windows) downloads the command line of the project's `grailsVersion` to `~/.grails/wrapper` and runs it. Commit `grailsw`, `grailsw.bat` and `grails-wrapper.jar`. Use it in the project and in CI: `feature add` and `project regenerate` need the version whose record the project has.
-- To move to a later Grails 9 release: change `grailsVersion` in `gradle.properties`, run `./grailsw update-wrapper` and commit the three files, then `./grailsw project migrate` (it moves the record) and `./grailsw project health`. Upgrading from Grails 8 is the job of the `grails-upgrade` skill.
+- To move to a later Grails 10 release: change `grailsVersion` in `gradle.properties`, run `./grailsw update-wrapper` and commit the three files, then `./grailsw project migrate` (it moves the record) and `./grailsw project health`. Upgrading from Grails 9 is the job of the `grails-upgrade` skill.
 - Commit the Gradle wrapper too (`gradlew`, `gradlew.bat`, `gradle/wrapper/`). `grails` has no Gradle of its own: in a project without the wrapper the commands that build end with exit code 1. Change the Gradle version with `./gradlew wrapper --gradle-version VERSION --gradle-distribution-sha256-sum SHA256`, the checksum of that version from https://gradle.org/release-checksums/: the generated wrapper has `distributionSha256Sum` and refuses a download that does not match it.
 - Memory and JVM options: of the build, `org.gradle.jvmargs` in `gradle.properties`; of the application and the tests, the `bootRun` and test tasks in `build.gradle` and the options of `GRAILS_OPTS` (or of `GRAILS_FORK_OPTS` in its place), which the Grails Gradle plugin gives them and which win over `maxHeapSize` and `systemProperty` of `bootRun` (for a test task, the task's `maxHeapSize` and `systemProperty` win); of the `grails` command itself, `GRAILS_OPTS` and `JAVA_OPTS`. Put an option for the `grails` command alone in `JAVA_OPTS`, which the plugin does not give the application. The plugin starts the application and the tests with `-Xms768m -Xmx768m` where their options name no heap: a maximum that is named (`maxHeapSize`, `-Xmx`, `-XX:MaxHeapSize=`) leaves out both, and an initial heap named alone (`minHeapSize`, `-Xms`, `-XX:InitialHeapSize=`, `-XX:MinHeapSize=`) keeps the maximum, raised to that initial heap when it is larger. In a test task set the maximum with `maxHeapSize` or `-Xmx`: Gradle gives a test JVM without `maxHeapSize` an `-Xmx512m` after its `jvmArgs`.
 
@@ -1109,7 +1109,7 @@ grails create-app com.example.shop --features grails-mcp   # a new project with 
 | `NO_COLOR` | No colours |
 | `GRAILS_NON_INTERACTIVE` | Not read by `grails`: set to `true` for the build when `--non-interactive` is given, for your own commands and scripts to read |
 
-### Do Not (Habits from Grails 8 and Earlier)
+### Do Not (Habits from Grails 9 and Earlier)
 
 - No `--profile`, `list-profiles`, `profile-info` or `create-profile`: use the `create-` command of the type, `--list-features` and `feature list`, and `--preset` for a starting point of your own.
 - No `profile` dependency in `build.gradle` (the build fails with it) and no `grails.profile` in `application.yml` (nothing reads it).

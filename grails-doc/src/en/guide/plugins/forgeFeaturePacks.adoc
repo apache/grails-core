@@ -20,7 +20,7 @@ under the License.
 
 A plugin can describe what an application needs in order to use it: the dependency on the plugin, settings, files. That description is a _feature pack_. With it, the plugin is a feature that can be selected when an application is created, like the features Grails itself offers.
 
-NOTE: Feature packs are new in Grails 9 and the first form of them is described here: a pack is given to the `create-` commands as a directory, or is that of a published plugin that is given by its coordinates, or by the name of its feature when you name a feature catalog that has the plugin for that name. The list of published plugins does not record feature packs yet and is not such a catalog.
+NOTE: Feature packs are new in Grails 10 and the first form of them is described here: a pack is given to the `create-` commands as a directory, or is that of a published plugin that is given by its coordinates, or by the name of its feature when you name a feature catalog that has the plugin for that name. The list of published plugins does not record feature packs yet and is not such a catalog.
 
 
 ==== The Layout of a Pack
@@ -55,8 +55,8 @@ kind: feature
 templateApi: 1
 name: acme-audit
 compatibility:
-  grails: '[9.0.0,10.0.0)'
-  forge: '[9.0.0,10.0.0)'
+  grails: '[10.0.0,11.0.0)'
+  forge: '[10.0.0,11.0.0)'
 title: Acme Audit Trail
 description: Records who changed which domain instance
 applicationTypes: [web, rest-api]
@@ -91,7 +91,7 @@ instructions: |
 |Required. The name the feature is selected by: lowercase letters, digits and single hyphens, starting with a letter. It cannot be the name of a feature Grails offers.
 
 |`compatibility`
-|Required. The versions of Grails (`grails`) and of the generator (`forge`) the pack is for. `[9.0.0,10.0.0)` is 9.0.0 and later and before 10.0.0, `[9.1,)` is 9.1.0 and later, `9.0.0` is that release only, and several intervals are separated by commas. A snapshot, milestone or release candidate counts as the release it leads to. A pack that is not for the Grails that generates the application is refused.
+|Required. The versions of Grails (`grails`) and of the generator (`forge`) the pack is for. `[10.0.0,11.0.0)` is 10.0.0 and later and before 11.0.0, `[10.1,)` is 10.1.0 and later, `10.0.0` is that release only, and several intervals are separated by commas. A snapshot, milestone or release candidate counts as the release it leads to. A pack that is not for the Grails that generates the application is refused.
 
 |`title`, `description`, `category`, `documentation`
 |`description` is what `--list-features` shows for the feature, under its `category`. `title` and `documentation`, a link, are for tools that present features.
@@ -499,7 +499,7 @@ A template can refer to these names. Any other name is an error, so a misspelled
 |The value of each <<forgeFeaturePackParameters,parameter>> the descriptor declares, by its name, as `parameters.store`: `true` or `false` for a `boolean`, and text for the others
 |===
 
-These names are template API 1, the one `templateApi: 1` in the descriptor asks for. `parameters` was added to it before the first release of Grails 9: a template that does not use the name is rendered as it was. A template API does not change once it is released: when a later version of Grails gives templates more, that is template API 2, and a pack that declares 1 is still given exactly the names above. A pack that declares a template API the generator does not have is refused, with the ones it has in the message.
+These names are template API 1, the one `templateApi: 1` in the descriptor asks for. `parameters` was added to it before the first release of Grails 10: a template that does not use the name is rendered as it was. A template API does not change once it is released: when a later version of Grails gives templates more, that is template API 2, and a pack that declares 1 is still given exactly the names above. A pack that declares a template API the generator does not have is refused, with the ones it has in the message.
 
 A template has to be text in UTF-8, and a file of a pack can have at most 1 MiB, before and after it is rendered.
 
@@ -754,7 +754,7 @@ The generator runs in a JVM of its own, with the Java of the toolchain of the pr
 .build.gradle
 ----
 dependencies {
-    grailsForgePackTooling 'org.apache.grails.forge:grails-forge-core:9.0.1'
+    grailsForgePackTooling 'org.apache.grails.forge:grails-forge-core:10.0.1'
 }
 ----
 
@@ -992,14 +992,14 @@ A catalog is a JSON document in the format of `grails-plugins-index.json`: an ar
     "versions": [
       {
         "version": "5.0.3",
-        "grailsVersion": "9.0.0 > *",
+        "grailsVersion": "10.0.0 > *",
         "pack": {
           "format": 1,
           "kind": "feature",
           "name": "mail",
           "templateApi": 1,
           "applicationTypes": ["web", "rest-api"],
-          "compatibility": { "grails": "[9.0.0,10.0.0)", "forge": "[9.0.0,10.0.0)" },
+          "compatibility": { "grails": "[10.0.0,11.0.0)", "forge": "[10.0.0,11.0.0)" },
           "sha256": "5f2c..."
         }
       },
@@ -1103,7 +1103,7 @@ It takes the pack by the same steps, writes nothing in the application, and says
 
 The application and its record are afterwards those of an application that was created with the pack: `project.yml` names the feature among those that were asked for, with the coordinates and the version of its plugin, and `forge.lock.yml` has the SHA-256 of the jar, or of the content of a pack of a directory, and the catalog a name was taken from. Everything in <<forgeFeaturePackAfterCreation,After the Application Is Created>> holds from then on: the next `feature add`, `feature list` and `project regenerate` need that very pack again. The files are written all of them or none; where the pack writes a file the application has otherwise, or changes lines you changed, the command names them and changes nothing, the record included.
 
-What is refused, with nothing changed: a preset (an application is made from a preset when it is created, with `--preset`); a pack whose feature is not among the features that are added; and another version of a pack whose feature the application has. Naming the plugin the application already has the feature of changes nothing. The features a pack `requires`, and those it `conflicts` with, by name or by full name, are resolved as when an application is created, and a required feature of another pack needs that pack given too. The same works for an application of Grails 7 or 8 that link:{commandLineRef}project-migrate.html[project migrate] gave its record.
+What is refused, with nothing changed: a preset (an application is made from a preset when it is created, with `--preset`); a pack whose feature is not among the features that are added; and another version of a pack whose feature the application has. Naming the plugin the application already has the feature of changes nothing. The features a pack `requires`, and those it `conflicts` with, by name or by full name, are resolved as when an application is created, and a required feature of another pack needs that pack given too. The same works for an application of Grails 7, 8 or 9 that link:{commandLineRef}project-migrate.html[project migrate] gave its record.
 
 [[forgeFeaturePackCompanyWorkflow]]
 ==== A Pack of Your Organisation, from Start to Finish

@@ -29,7 +29,7 @@ The plugin has two tools. They only write files of the project, so the `grails` 
 
 The `grails` command runs the same tool: `grails s2ui-override user com.yourcompany.yourapp`, or `grails run-tool s2ui-override user com.yourcompany.yourapp`.
 
-Up to Grails 8 the two were scripts of the plugin, which the Grails shell ran by their names, as in `grails s2ui-override user com.yourcompany.yourapp`. The tools take the same arguments and write the same files; the Gradle task `runScriptCommand`, which ran the scripts in earlier builds of Grails 9, does not run them any more.
+Up to Grails 9 the two were scripts of the plugin, which the Grails shell ran by their names, as in `grails s2ui-override user com.yourcompany.yourapp`. The tools take the same arguments and write the same files; the Gradle task `runScriptCommand`, which ran the scripts in earlier builds of Grails 10, does not run them any more.
 
 include::scripts/s2ui-override.adoc[]
 include::scripts/s2ui-create-challenge-questions.adoc[]

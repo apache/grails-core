@@ -242,7 +242,7 @@ working when it is renamed, for example to serve the domain class at a different
 
 ===== Generating JSON Views and a REST Controller
 
-In a REST API application, and in a REST API plugin, the same three commands generate for a REST resource, as the `rest-api` profile did before Grails 9. `generate-views` writes JSON views in place of GSP views, which are `index.gson`, `show.gson` and the template `_book.gson` under `grails-app/views/book`:
+In a REST API application, and in a REST API plugin, the same three commands generate for a REST resource, as the `rest-api` profile did before Grails 10. `generate-views` writes JSON views in place of GSP views, which are `index.gson`, `show.gson` and the template `_book.gson` under `grails-app/views/book`:
 
 [source,groovy]
 .grails-app/views/book/show.gson
