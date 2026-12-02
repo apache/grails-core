@@ -59,9 +59,9 @@ The command works in the directory of a project and outside one. Each plugin is 
 [source,console]
 ----
 $ grails list-plugins cache
-Grails plugins for Grails 9.0.0
+Grails plugins for Grails 10.0.0
   Name   Coordinates                     Version  Description
-  Cache  org.apache.grails:grails-cache  9.0.0    Caches the results of service methods and of parts of views, with annotations and tags
+  Cache  org.apache.grails:grails-cache  10.0.0    Caches the results of service methods and of parts of views, with annotations and tags
 1 plugin: 1 of this release of Grails, with the version the Grails BOM manages, and 0 of the plugin index, with the latest version that says it is for this Grails (- where none does)
 More of one plugin: grails plugin-info NAME
 ----

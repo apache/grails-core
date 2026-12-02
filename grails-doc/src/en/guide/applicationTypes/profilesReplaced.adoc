@@ -17,11 +17,11 @@ specific language governing permissions and limitations
 under the License.
 ////
 
-Until Grails 8 a project was created from a _profile_: an artifact with a skeleton of the project, the features that could be selected for it and the commands the Grails shell then had in the project. Grails 9 has no profiles, and its `grails` command does not start the Grails shell. There is one command line, `grails`, and it creates projects from application types and features.
+Until Grails 9 a project was created from a _profile_: an artifact with a skeleton of the project, the features that could be selected for it and the commands the Grails shell then had in the project. Grails 10 has no profiles, and its `grails` command does not start the Grails shell. There is one command line, `grails`, and it creates projects from application types and features.
 
 [cols="2,3"]
 |===
-|With profiles |In Grails 9
+|With profiles |In Grails 10
 
 |`create-app myapp --profile rest-api`
 |One command for each type of application: `create-restapi myapp`. No command has a `--profile` option.
@@ -66,4 +66,4 @@ Until Grails 8 a project was created from a _profile_: an artifact with a skelet
 |Not written and not read: no Spring profile is active because of the type of an application.
 |===
 
-"Commands of Earlier Versions" in xref:commandLine[The Command Line] has every command of the shell and of the profiles that is not a command under its name any more, with what there is in its place. link:upgrading.html#upgrading90x[Upgrading from Grails 8 to Grails 9] says what an existing application has to change, in the notes "A Generated Application Has No Profile Dependency and No `grails-forge-cli.yml`", "An Application Has No Profile at Run Time: `grails.profile` Is Not Read" and "The `grails` Command Is One Command Line, and the Grails Wrapper Is Replaced".
+"Commands of Earlier Versions" in xref:commandLine[The Command Line] has every command of the shell and of the profiles that is not a command under its name any more, with what there is in its place. link:upgrading.html#upgrading100x[Upgrading from Grails 9 to Grails 10] says what an existing application has to change, in the notes "A Generated Application Has No Profile Dependency and No `grails-forge-cli.yml`", "An Application Has No Profile at Run Time: `grails.profile` Is Not Read" and "The `grails` Command Is One Command Line, and the Grails Wrapper Is Replaced".

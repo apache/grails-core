@@ -50,9 +50,9 @@ Arguments:
 [source,console]
 ----
 $ grails plugin find quartz --offline
-Grails plugins for Grails 9.0.0
+Grails plugins for Grails 10.0.0
   Name    Coordinates                      Version  Description
-  Quartz  org.apache.grails:grails-quartz  9.0.0    Schedules jobs that run at an interval or by a cron expression, with Quartz
+  Quartz  org.apache.grails:grails-quartz  10.0.0    Schedules jobs that run at an interval or by a cron expression, with Quartz
 1 plugin: 1 of this release of Grails, with the version the Grails BOM manages
 More of one plugin: grails plugin show NAME
 ----

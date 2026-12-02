@@ -260,7 +260,7 @@ Each of these values can also be given as a Gradle property, which is read befor
 $ ./gradlew publish -Pversion=0.1.0-SNAPSHOT -PmavenPublishUrl=file:///tmp/repository
 ----
 
-The `README.md` of a plugin with the feature repeats the tasks and the variables. A plugin that publishes with the Maven Publish plugin and a `publishing` block of its own, as the `maven-publish` feature of the `plugin` profile set it up until Grails 8, needs neither the feature nor a change.
+The `README.md` of a plugin with the feature repeats the tasks and the variables. A plugin that publishes with the Maven Publish plugin and a `publishing` block of its own, as the `maven-publish` feature of the `plugin` profile set it up until Grails 9, needs neither the feature nor a change.
 
 ==== Plugins and Multi-Project Builds
 

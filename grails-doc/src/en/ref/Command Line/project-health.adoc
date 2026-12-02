@@ -53,8 +53,8 @@ Options:
 [source,console]
 ----
 $ grails project health
-| Project legacy on Grails 9.0.0 (gradle.properties), checked by the command line of Grails 9.0.0, offline
-| Warning java-target.release        build.gradle names Java 17 (compileJava.options.release, line 68), and Grails 9 needs Java 21 or later: a class of the project that uses one of Grails does not compile. Fix: In build.gradle, set compileJava.options.release (line 68) to Java 21 or later
+| Project legacy on Grails 10.0.0 (gradle.properties), checked by the command line of Grails 10.0.0, offline
+| Warning java-target.release        build.gradle names Java 17 (compileJava.options.release, line 68), and Grails 10 needs Java 21 or later: a class of the project that uses one of Grails does not compile. Fix: In build.gradle, set compileJava.options.release (line 68) to Java 21 or later
 | Advice  gradle-wrapper.older       The Gradle wrapper names Gradle 9.8.0 (gradle/wrapper/gradle-wrapper.properties), and create-app generates applications with Gradle 9.9.2. Fix: ./gradlew wrapper --gradle-version 9.9.2 --gradle-distribution-sha256-sum 971fcd7150ca4ba04852c0b2ca0d2d0ab9468e14b03473eab19528809914c76b, and commit the wrapper
 | Advice  git-files.state-ignored    No .gitignore of the project leaves out .grails/transactions and .grails/history, ... Fix: Add /transactions/ and /history to .grails/.gitignore, as create-app and project migrate write it
 | 10 checks OK (-v lists them). 0 errors, 1 warning, 2 advice, 0 skipped
@@ -93,7 +93,7 @@ The command ends with exit code 0 when no finding fails it, and with 1 when ther
 
 The checks read the project as text, within bounds, and change nothing. They run no Gradle, no generator, no Git and nothing of the network, and they print no value of the configuration of the application, only the names of its keys. What a build file declares through a variable, in a loop, in a convention plugin or in another file is not seen, and where a check can tell that there is something it did not read, it says so as `skipped` rather than finding nothing.
 
-The command is a command of a project, and works in every directory of it. Outside a project it says so and ends with exit code 1. It is run in a project whose `gradle.properties` still names Grails 7 or 8 as well, where the other commands of a project but `project migrate` are refused: what it finds there is what Grails {grailsMajorVersion} asks of the project. link:project-migrate.html[project migrate] and link:update-wrapper.html[update-wrapper], when it replaces the wrapper of an earlier major version, end with a line that names this command.
+The command is a command of a project, and works in every directory of it. Outside a project it says so and ends with exit code 1. It is run in a project whose `gradle.properties` still names Grails 7, 8 or 9 as well, where the other commands of a project but `project migrate` are refused: what it finds there is what Grails {grailsMajorVersion} asks of the project. link:project-migrate.html[project migrate] and link:update-wrapper.html[update-wrapper], when it replaces the wrapper of an earlier major version, end with a line that names this command.
 
 ==== The checks and their findings
 
@@ -305,14 +305,14 @@ The id of a finding is the name of its check and the name of the finding, as `ja
 
 | `tool-catalog.incomplete`
 | advice
-| The list is current and says that the build could not list every tool, with the first thing it could not list: for example that the runtime class path of the project does not resolve completely, or that a plugin has commands of Grails 7, which Grails 9 does not run.
-| `grails help` lists what is not listed and why; correct that, and a build that compiles the project lists the tools again. A plugin with commands of Grails 7 needs a version for Grails 9.
+| The list is current and says that the build could not list every tool, with the first thing it could not list: for example that the runtime class path of the project does not resolve completely, or that a plugin has commands of Grails 7, which Grails 10 does not run.
+| `grails help` lists what is not listed and why; correct that, and a build that compiles the project lists the tools again. A plugin with commands of Grails 7 needs a version for Grails 10.
 
 4+| `tools`: the sources of the tools of the project, read as text, in `src/cli`, `src/standalone`, the deprecated `grails-app/commands` and `src/main/groovy`, and the list of the tools the build wrote. See link:{guidePath}commandLine.html#creatingTools[Creating Tools].
 
 | `tools.grails7-imports`
 | error
-| A source imports a type of `grails.dev.commands`, which the tools of Grails 7 implemented and Grails 9 does not have, so it does not compile. Each file is named, with the import to use in its place.
+| A source imports a type of `grails.dev.commands`, which the tools of Grails 7 implemented and Grails 10 does not have, so it does not compile. Each file is named, with the import to use in its place.
 | Import the type of the same name in `org.apache.grails.core.cli`, or in its packages `io` and `template` for the types of `grails.dev.commands.io` and `grails.dev.commands.template`: `org.apache.grails.core.cli.GrailsApplicationCommand` for `grails.dev.commands.GrailsApplicationCommand`, whose members are the same, or better `ApplicationTool` with `ToolSupport`.
 
 | `tools.legacy-folder`
@@ -389,11 +389,11 @@ With `--json` the command writes one JSON document and nothing else, and ends wi
 [source,json]
 ----
 {"format": 1, "command": "project health", "projectDirectory": "/home/me/legacy", "outcome": "checked", "reason": null, "message": null,
- "projectGrailsVersion": "9.0.0", "commandLineVersion": "9.0.0", "online": false, "strict": false, "passed": true,
+ "projectGrailsVersion": "10.0.0", "commandLineVersion": "10.0.0", "online": false, "strict": false, "passed": true,
  "counts": {"error": 0, "warning": 1, "advice": 2, "ok": 9, "skipped": 0},
  "findings": [{"id": "java-target.release", "check": "java-target", "level": "warning", "message": "build.gradle names Java 17 (compileJava.options.release, line 68) ...",
                "fix": "In build.gradle, set compileJava.options.release (line 68) to Java 21 or later", "command": null, "files": ["build.gradle"],
-               "upgradeNote": "https://grails.apache.org/docs/9.0.0/guide/upgrading.html#upgradingGroovy6", "origin": "built-in"}, ...]}
+               "upgradeNote": "https://grails.apache.org/docs/10.0.0/guide/upgrading.html#upgradingCommandLineJava", "origin": "built-in"}, ...]}
 ----
 
 * `outcome` is `checked` when the checks ran, `refused` outside a project (`reason` `no-project`, or `untrusted-project` for a project above the current directory that is not the user's, with the line the command says as `message`), and `failed` when the command failed (`reason` `error`).

@@ -81,17 +81,17 @@ For running commands, the Grails Wrapper will always pull the Apache Grails vers
 any environment variables. Type `grailsw help` to see the available commands. For more detailed information
 about it, see the [documentation](https://grails.apache.org/docs/snapshot/index.html).
 
-A wrapper committed in an application that was created with Apache Grails 7 or 8 replaces itself when the application
-is upgraded to Apache Grails 9: set `grailsVersion` in `gradle.properties` to the Apache Grails 9 version, run
+A wrapper committed in an application that was created with Apache Grails 7, 8 or 9 replaces itself when the application
+is upgraded to Apache Grails 10: set `grailsVersion` in `gradle.properties` to the Apache Grails 10 version, run
 `grailsw update-wrapper` and commit `grailsw`, `grailsw.bat` and `grails-wrapper.jar`, as the upgrade notes of the
-documentation describe. The Apache Grails 9 wrapper also starts the command lines of Apache Grails 7 and 8.
+documentation describe. The Apache Grails 10 wrapper also starts the command lines of Apache Grails 7, 8 and 9.
 
 ### grails
 
 The Apache Grails CLI creates applications and plugins and runs the commands of an existing Apache Grails
 Application. To use it, download the binary distribution to your preferred location from the
 [release](https://github.com/apache/grails-core/releases) page. You can use the command `./grails help` to see
-what's possible. Since Apache Grails 9 it is the only command of the distribution: the `grails-shell-cli` and
+what's possible. Since Apache Grails 10 it is the only command of the distribution: the `grails-shell-cli` and
 `grails-forge-cli` commands, the `-t`/`--type` option and the `GRAILS_PREFERRED_SHELL` environment variable are gone.
 
 ### SDKMAN
