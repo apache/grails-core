@@ -20,19 +20,24 @@ package org.grails.gradle.plugin.core
 
 import groovy.transform.CompileStatic
 
+import org.gradle.api.file.FileCollection
 import org.gradle.api.provider.Provider
 import org.gradle.api.tasks.Input
+import org.gradle.api.tasks.InputFiles
 import org.gradle.api.tasks.Internal
 import org.gradle.api.tasks.Optional
+import org.gradle.api.tasks.PathSensitive
+import org.gradle.api.tasks.PathSensitivity
 import org.gradle.api.tasks.compile.CompileOptions
 import org.gradle.process.CommandLineArgumentProvider
 
 import grails.util.BuildSettings
 
 /**
- * Gives the Grails annotation processor the version of the Java plugins it writes descriptors for,
- * as the {@code grails.plugin.version} processor option. Nothing is passed when the compilation runs no
- * annotation processor, so javac never warns about an option no processor recognized.
+ * Gives the Grails annotation processor the version and configuration directory of the Java plugins it
+ * writes descriptors for, as the {@code grails.plugin.version} and {@code grails.plugin.configDir}
+ * processor options. Nothing is passed when the compilation runs no annotation processor, so javac never
+ * warns about options no processor recognized.
  *
  * @since 9.0
  */
@@ -40,10 +45,18 @@ import grails.util.BuildSettings
 class JavacPluginVersionProvider implements CommandLineArgumentProvider {
 
     private final Provider<String> version
+    private final File configDirectory
+    private final FileCollection configFiles
     private final CompileOptions options
 
     JavacPluginVersionProvider(Provider<String> version, CompileOptions options) {
+        this(version, null, null, options)
+    }
+
+    JavacPluginVersionProvider(Provider<String> version, File configDirectory, FileCollection configFiles, CompileOptions options) {
         this.version = version
+        this.configDirectory = configDirectory
+        this.configFiles = configFiles
         this.options = options
     }
 
@@ -54,14 +67,36 @@ class JavacPluginVersionProvider implements CommandLineArgumentProvider {
     }
 
     @Internal
+    File getConfigDirectory() {
+        configDirectory
+    }
+
+    @InputFiles
+    @Optional
+    @PathSensitive(PathSensitivity.RELATIVE)
+    FileCollection getConfigFiles() {
+        configFiles
+    }
+
+    @Internal
     CompileOptions getOptions() {
         options
     }
 
     @Override
     Iterable<String> asArguments() {
-        String value = version.orNull
         boolean processes = options.annotationProcessorPath != null && !options.annotationProcessorPath.empty
-        value && processes ? ["-A${BuildSettings.PLUGIN_VERSION}=${value}".toString()] : List.<String>of()
+        if (!processes) {
+            return List.<String>of()
+        }
+        List<String> args = []
+        String value = version.orNull
+        if (value) {
+            args.add("-A${BuildSettings.PLUGIN_VERSION}=${value}".toString())
+        }
+        if (configDirectory != null) {
+            args.add("-A${BuildSettings.PLUGIN_CONFIG_DIR}=${configDirectory.absolutePath}".toString())
+        }
+        args
     }
 }

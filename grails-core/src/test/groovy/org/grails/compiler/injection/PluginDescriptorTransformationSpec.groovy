@@ -209,32 +209,40 @@ class PluginDescriptorTransformationSpec extends Specification {
         !new File(output, PluginUtils.getPluginDescriptorPath('unversioned')).text.readLines().any { it.startsWith('version=') }
     }
 
-    void 'javac discovers an annotated Java plugin without Gradle'() {
+    void 'javac discovers an annotated Java plugin and its artefacts via standard Filer without Gradle'() {
         given:
-        File source = new File(project, 'JavaPlugin.java')
-        source.text = '@grails.plugins.metadata.GrailsPluginDescriptor(name="java-probe") public class JavaPlugin extends grails.plugins.Plugin {}'
+        File pluginSource = new File(project, 'JavaPlugin.java')
+        pluginSource.text = '@grails.plugins.metadata.GrailsPluginDescriptor(name="java-probe", dependsOn={"core:${plugin.version}"}) ' +
+                'public class JavaPlugin extends grails.plugins.Plugin {}'
+        File serviceSource = new File(project, 'JavaProbeService.java')
+        serviceSource.text = '@grails.artefact.Artefact("Service") public class JavaProbeService {}'
+        File configDir = new File(project, 'conf')
+        configDir.mkdirs()
+        new File(configDir, 'plugin.yml').text = 'javaProbe:\n  enabled: true\n'
         File output = new File(project, 'java-classes')
         output.mkdirs()
-        File clean = new File(project, 'clean-java')
-        clean.mkdirs()
 
         when:
-        compileJava(output, source)
+        compileJava(output, configDir, pluginSource, serviceSource)
 
         then:
-        descriptors(output) == [javaProbe: []]
-        new File(output, 'META-INF/grails/plugins/javaProbe/plugin.properties').text.readLines().contains('version=3.0')
+        descriptors(output) == [javaProbe: ['JavaProbeService']]
+        def definition = definitionsOf(output).javaProbe
+        definition.pluginVersion == '3.0'
+        definition.dependsOn == [core: '3.0']
+        new File(output, 'META-INF/grails/plugins/javaProbe/plugin.yml').text.contains('enabled: true')
+    }
 
-        when: 'the last annotated class is recompiled as an ordinary class'
-        source.text = 'public class JavaPlugin extends grails.plugins.Plugin {}'
-        compileJava(output, source)
-        compileJava(clean, source)
+    void 'JavaPluginDescriptorProcessor declares itself as a Gradle aggregating incremental processor'() {
+        when:
+        def urls = JavaPluginDescriptorProcessor.classLoader.getResources('META-INF/gradle/incremental.annotation.processors')
+        List<String> lines = []
+        while (urls.hasMoreElements()) {
+            lines.addAll(urls.nextElement().getText('UTF-8').readLines())
+        }
 
         then:
-        descriptors(output) == descriptors(clean)
-        descriptors(output).isEmpty()
-        !new File(output, 'META-INF/grails/plugins.imports').exists()
-        !new File(output, 'META-INF/grails/plugins/javaProbe/plugin.properties').exists()
+        lines.contains('org.grails.compiler.injection.JavaPluginDescriptorProcessor,aggregating')
     }
 
     void 'javac rejects an annotated Java class that is not a Plugin'() {
@@ -245,7 +253,7 @@ class PluginDescriptorTransformationSpec extends Specification {
         output.mkdirs()
 
         expect:
-        !compileJavaTask(output, source).call()
+        !compileJavaTask(output, null, new StringWriter(), source).call()
         !new File(output, 'META-INF/grails/plugins.imports').exists()
     }
 
@@ -259,21 +267,25 @@ class PluginDescriptorTransformationSpec extends Specification {
         StringWriter messages = new StringWriter()
 
         expect:
-        !compileJavaTask(output, source, messages).call()
+        !compileJavaTask(output, null, messages, source).call()
         messages.toString().contains('JavaHookPlugin declares doWithSpring, which a plugin no longer has')
     }
 
-    private static void compileJava(File output, File source) {
-        assert compileJavaTask(output, source).call()
+    private static void compileJava(File output, File configDir, File... sources) {
+        StringWriter messages = new StringWriter()
+        assert compileJavaTask(output, configDir, messages, sources).call() : messages.toString()
     }
 
-    private static javax.tools.JavaCompiler.CompilationTask compileJavaTask(File output, File source,
-                                                                          Writer messages = new StringWriter()) {
+    private static javax.tools.JavaCompiler.CompilationTask compileJavaTask(File output, File configDir,
+                                                                          Writer messages, File... sources) {
         def compiler = javax.tools.ToolProvider.systemJavaCompiler
         String classpath = System.getProperty('java.class.path')
         def files = compiler.getStandardFileManager(null, null, null)
-        def task = compiler.getTask(messages, files, null, ['-classpath', classpath, '-d', output.path,
-                '-Agrails.plugin.version=3.0'], null, files.getJavaFileObjects(source))
+        List<String> options = ['-classpath', classpath, '-d', output.path, '-Agrails.plugin.version=3.0']
+        if (configDir != null) {
+            options.add("-A${BuildSettings.PLUGIN_CONFIG_DIR}=${configDir.absolutePath}".toString())
+        }
+        def task = compiler.getTask(messages, files, null, options, null, files.getJavaFileObjects(sources))
         task.processors = [new JavaPluginDescriptorProcessor()]
         task
     }

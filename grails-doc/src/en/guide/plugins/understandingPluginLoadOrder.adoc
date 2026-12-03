@@ -182,7 +182,9 @@ names: the plugin's class, version, Grails compatibility, dependency version con
 watched resources and contributed artefacts. Reading the definition requires no classes from the plugin, and it is
 everything Grails knows about a plugin before it creates it.
 
-For a Java plugin built directly with `javac`, put Grails and its dependencies on the processor path, so that the
-`org.grails.compiler.injection.JavaPluginDescriptorProcessor` it registers runs, compile to a class directory with
-`-d`, and supply the version with `-Agrails.plugin.version=1.0`. Package the complete output directory. With Gradle, add
-`grails-core` to the `annotationProcessor` configuration; the Grails Gradle plugin passes the version.
+For a Java plugin built directly with `javac`, put Grails and its dependencies on the processor path so the
+`org.grails.compiler.injection.JavaPluginDescriptorProcessor` (`aggregating` incremental processor) it registers runs,
+compile to a class directory with `-d`, and supply the version with `-Agrails.plugin.version=1.0` (and optionally
+`-Agrails.plugin.config.dir=grails-app/conf` to package `plugin.yml` or `plugin.groovy`). Package the complete output
+directory. With Gradle, add `grails-core` to the `annotationProcessor` configuration; the Grails Gradle plugin passes
+the version and configuration directory automatically.

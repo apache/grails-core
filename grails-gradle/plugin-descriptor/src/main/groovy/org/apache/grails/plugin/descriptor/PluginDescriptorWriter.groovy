@@ -192,7 +192,7 @@ final class PluginDescriptorWriter {
         names
     }
 
-    private static boolean isExcluded(String className, List<String> patterns) {
+    static boolean isExcluded(String className, List<String> patterns) {
         if (!patterns) {
             return false
         }
