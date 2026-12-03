@@ -44,6 +44,7 @@ import org.gradle.api.artifacts.ModuleDependency
 import org.gradle.api.attributes.AttributeMatchingStrategy
 import org.gradle.api.file.DuplicatesStrategy
 import org.gradle.api.file.FileCollection
+import org.gradle.api.file.FileCopyDetails
 import org.gradle.api.file.RegularFile
 import org.gradle.api.plugins.ExtraPropertiesExtension
 import org.gradle.api.plugins.GroovyPlugin
@@ -139,6 +140,8 @@ class GrailsGradlePlugin extends GroovyPlugin {
         String grailsVersion = resolveGrailsVersion(project)
 
         enableNative2Ascii(project, grailsVersion)
+
+        configureIntegrationTestResources(project, grailsVersion)
 
         configureAssetCompilation(project)
 
@@ -864,6 +867,37 @@ class GrailsGradlePlugin extends GroovyPlugin {
     }
 
     /**
+     * The tokens that {@code processResources} replaces in the resources, such as {@code @info.app.version@} in
+     * {@code application.yml}.
+     */
+    protected static Map<String, String> resolveReplaceTokens(Project project, String grailsVersion) {
+        [
+            'info.app.name': project.name,
+            'info.app.version': project.version?.toString(),
+            'info.app.grailsVersion': grailsVersion
+        ]
+    }
+
+    /**
+     * The integration tests have {@code grails-app/conf} as a resource directory of their own, which comes before the
+     * main resources on their classpath, so replace the tokens in their resources as {@code processResources} does in
+     * the main resources. Otherwise, they read the tokens of {@code application.yml} instead of the name, version and
+     * Grails version of the application.
+     */
+    protected void configureIntegrationTestResources(Project project, String grailsVersion) {
+        SourceSet integrationTest = SourceSets.findSourceSet(project, IntegrationTestGradlePlugin.INTEGRATION_TEST_SOURCE_SET_NAME)
+        if (integrationTest == null) {
+            return
+        }
+        project.tasks.named(integrationTest.processResourcesTaskName, ProcessResources).configure { ProcessResources task ->
+            Map<String, String> replaceTokens = resolveReplaceTokens(project, grailsVersion)
+            task.filesMatching(['**/*.groovy', '**/*.yml', '**/*.xml']) { FileCopyDetails details ->
+                details.filter([tokens: replaceTokens], ReplaceTokens)
+            }
+        }
+    }
+
+    /**
      * Enables native2ascii processing of resource bundles
      **/
     @CompileDynamic
@@ -883,11 +917,7 @@ class GrailsGradlePlugin extends GroovyPlugin {
                 }
             }
 
-            Map<String, String> replaceTokens = [
-                'info.app.name': project.name,
-                'info.app.version': project.version?.toString(),
-                'info.app.grailsVersion': grailsVersion
-            ]
+            Map<String, String> replaceTokens = resolveReplaceTokens(project, grailsVersion)
 
             task.from(project.relativePath('src/main/templates')) { spec ->
                 spec.into('META-INF/templates')

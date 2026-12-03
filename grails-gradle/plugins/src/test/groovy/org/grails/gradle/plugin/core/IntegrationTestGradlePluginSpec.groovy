@@ -1,0 +1,63 @@
+/*
+ *  Licensed to the Apache Software Foundation (ASF) under one
+ *  or more contributor license agreements.  See the NOTICE file
+ *  distributed with this work for additional information
+ *  regarding copyright ownership.  The ASF licenses this file
+ *  to you under the Apache License, Version 2.0 (the
+ *  "License"); you may not use this file except in compliance
+ *  with the License.  You may obtain a copy of the License at
+ *
+ *    https://www.apache.org/licenses/LICENSE-2.0
+ *
+ *  Unless required by applicable law or agreed to in writing,
+ *  software distributed under the License is distributed on an
+ *  "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY
+ *  KIND, either express or implied.  See the License for the
+ *  specific language governing permissions and limitations
+ *  under the License.
+ */
+package org.grails.gradle.plugin.core
+
+/**
+ * Tests that the integration tests read the configuration in {@code grails-app/conf} as the application does when it
+ * runs.
+ *
+ * <p>The integration tests have {@code grails-app/conf} as a resource directory of their own, which comes before the
+ * main resources on their classpath. So {@code processIntegrationTestResources} replaces the {@code @info.app.*@}
+ * tokens in it, as {@code processResources} does in the main resources. Otherwise the application would have the
+ * tokens as its name, version and Grails version, and every plugin would log that it may not be compatible with the
+ * Grails version of the application.</p>
+ *
+ * @see GrailsGradlePlugin#configureIntegrationTestResources
+ */
+class IntegrationTestGradlePluginSpec extends GradleSpecification {
+
+    def "integration tests read application.yml with the tokens replaced"() {
+        given:
+        def projectDir = setupTestResourceProject('integration-test-resources').projectDir
+
+        when:
+        executeTask('processIntegrationTestResources')
+
+        then:
+        def applicationYml = new File(projectDir, 'build/resources/integrationTest/application.yml').text
+        applicationYml.contains("name: 'integration-test-resources'")
+        applicationYml.contains("version: '1.2.3'")
+        applicationYml.contains("grailsVersion: '${PROJECT_VERSION}'")
+        !applicationYml.contains('@info.app.')
+    }
+
+    def "the integration tests of a plugin get its spring/resources.groovy"() {
+        given:
+        def projectDir = setupTestResourceProject('integration-test-resources-plugin').projectDir
+
+        when:
+        executeTask('processIntegrationTestResources', ['processResources'])
+
+        then: 'the main resources of a plugin leave it out'
+        !new File(projectDir, 'build/resources/main/spring/resources.groovy').exists()
+
+        and: 'the resources of its integration tests have it'
+        new File(projectDir, 'build/resources/integrationTest/spring/resources.groovy').exists()
+    }
+}
