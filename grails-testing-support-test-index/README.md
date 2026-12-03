@@ -17,7 +17,10 @@ limitations under the License.
 # grails-testing-support-test-index
 
 > **Status:** not published. This module is built and tested with the 8.0.x line but is deliberately left out of
-> the published artifacts and the BOM until the test selection feature is released.
+> the published artifacts, the BOM, the user guide and the agent skills until the test selection feature is released.
+> The documentation of the feature, which will become its user guide chapter, is
+> [`grails-gradle/test-selection/README.md`](../grails-gradle/test-selection/README.md); this file only describes the
+> recorder's internals.
 
 The recorder half of test selection. It is a JUnit Platform `TestExecutionListener` that records, for each test
 class, the JaCoCo execution data of the code that ran while that class ran. The Gradle plugin

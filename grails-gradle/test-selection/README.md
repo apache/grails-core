@@ -17,11 +17,17 @@ limitations under the License.
 Grails Test Selection Plugin
 ========
 
-> **Status:** not published. The plugins (`org.apache.grails.gradle.grails-test-selection` and
-> `org.apache.grails.gradle.grails-test-selection-aggregate`, project `:grails-gradle-test-selection`) and their
-> recorder (`grails-testing-support-test-index`) are built and tested on the 8.0.x line as tooling only. None of them is
-> in the published artifacts, the BOM or the user guide. The DSL, the `-P` properties and the file formats may still
-> change before a release.
+> **Status: not published, and deliberately undocumented elsewhere.** The plugins
+> (`org.apache.grails.gradle.grails-test-selection` and `org.apache.grails.gradle.grails-test-selection-aggregate`,
+> project `:grails-gradle-test-selection`) and their recorder (`grails-testing-support-test-index`) are built and
+> tested on the 8.0.x line as tooling only. They are not in the published artifacts or the BOM, and the DSL, the `-P`
+> properties and the file formats may still change before a release.
+>
+> **This README is the documentation.** It is written to become the user guide chapter for test selection, and covers
+> both unpublished projects. Until they are published it is intentionally the only place the feature is described: it
+> is left out of the user guide (`grails-doc`), the what's new and upgrade notes, and the agent skills under
+> `grails-skills` (the upgrade and developer skills), because those describe what a released Grails version ships. See
+> [When this is published](#when-this-is-published).
 
 Test selection records which test classes execute which classes, and later runs only the tests a change can affect.
 
@@ -70,8 +76,10 @@ Contents
 - [Reporting hooks and CI integration](#reporting-hooks-and-ci-integration)
 - [Reviewing or rewriting a selection](#reviewing-or-rewriting-a-selection)
 - [GitHub Actions](#github-actions)
+- [The recorder](#the-recorder)
 - [Known limitations](#known-limitations)
 - [In this repository](#in-this-repository)
+- [When this is published](#when-this-is-published)
 
 Quick start
 -----------
@@ -670,6 +678,33 @@ group's `test-index.json`, restore each to where its aggregator looks for it, ru
 summary to the job summary, but the step outputs are those of one selection; run each group's `selectTests`
 (`./gradlew :tools:selectTests`) in a step of its own to use them.
 
+The recorder
+------------
+
+The recorder is the second unpublished project, `grails-testing-support-test-index`
+(`org.apache.grails.testing:grails-testing-support-test-index`). It is a JUnit Platform `TestExecutionListener` that
+the launcher finds by itself once the jar is on the test runtime classpath. You do not add it to a build: in an
+indexing run the per-project plugin applies the `jacoco` plugin, puts the recorder (`testSelection.recorder`) on the
+classpath of every test task, and tells it where to write.
+
+It does nothing unless the JaCoCo agent is loaded in the test JVM and the system property `grails.test.index.dir` names
+a directory, so it is inert in every run that is not an indexing run. When an outermost test class starts, and again
+when it finishes, the recorder reads the agent's execution data, resets it, and appends what it read to
+`<directory>/<test class>.exec`:
+
+- A nested class, such as a JUnit Jupiter `@Nested` class, is credited to its outermost test class.
+- What ran between two test classes is credited to the one that starts. That is where Spock creates the shared
+  instance and runs `@Shared` initializers.
+- Reading resets the agent, so every chunk is also appended to the test task's own JaCoCo file
+  (`grails.test.index.passthrough`). A coverage report built from that file still sees everything the tests ran.
+- If the agent is not loaded, or the files cannot be written, the recorder writes a warning to standard error and
+  records nothing. The tests run normally.
+
+| System property | Meaning |
+|---|---|
+| `grails.test.index.dir` | The directory to write one `<test class>.exec` file per outermost test class to. Unset or blank: the recorder is inactive. The plugin sets it to `build/test-index/<task>` and empties that directory before the task runs. |
+| `grails.test.index.passthrough` | A file every chunk is also appended to. The plugin sets it to the task's own JaCoCo file. |
+
 Known limitations
 -----------------
 
@@ -756,3 +791,19 @@ default branch was when it was cloned. Use `-Pgrails.test.base=origin/8.0.x` (or
 
 The plugin's own tests (`./gradlew :grails-gradle-test-selection:test` in `grails-gradle`) run fixture builds with
 Gradle TestKit and the configuration cache. Grails' own CI does not use test selection yet.
+
+When this is published
+----------------------
+
+Nothing below is done yet, on purpose. Publishing the feature in a later Grails version means:
+
+- adding `grails-gradle-test-selection` and `grails-testing-support-test-index` to the `publishedProjects` lists
+  (`grails-gradle/gradle/publish-root-config.gradle`, `gradle/publish-root-config.gradle`) and to the BOMs, and
+  pinning the JaCoCo agent version the recorder is tested with;
+- moving this document into the user guide as a section of the Testing chapter (`grails-doc/src/en/guide/testing`,
+  with its entry in `toc.yml`), dropping the status note, this section and [In this repository](#in-this-repository),
+  and folding in what [`grails-testing-support-test-index/README.md`](../../grails-testing-support-test-index/README.md)
+  says about the recorder;
+- announcing it in the what's new notes of that version;
+- describing it in the agent skills under `grails-skills` where it applies. It is a new, opt-in tool, so the upgrade
+  skills need an entry only if adopting it becomes part of an upgrade.
