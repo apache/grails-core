@@ -25,6 +25,7 @@ import java.util.Collection;
 import java.util.Collections;
 import java.util.Deque;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.IdentityHashMap;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
@@ -87,6 +88,7 @@ public class HibernateQuery extends Query {
     private final Map<String, CriteriaAndAlias> createdAssociationPaths = new HashMap<>();
     private final List<HibernateAlias> aliases = new java.util.ArrayList<>();
     private final Set<String> fetchJoinPaths = new LinkedHashSet<>();
+    private final Set<String> joinTypesReplacedByAlias = new HashSet<>();
     private boolean rowForEachElement;
     // whether the list that this copy counts the page of selects properties, and so fetches nothing
     private boolean listSelectsProperties;
@@ -501,6 +503,21 @@ public class HibernateQuery extends Query {
     }
 
     /**
+     * Records that an alias with a join type of its own was declared for a path that a join type was requested for
+     * before it. The join type of the alias takes the place of the requested one in the criteria.
+     */
+    public void aliasReplacesJoinType(String path) {
+        joinTypesReplacedByAlias.add(path);
+    }
+
+    /**
+     * The paths whose requested join type a later alias with a join type of its own replaced.
+     */
+    Set<String> getJoinTypesReplacedByAlias() {
+        return Collections.unmodifiableSet(joinTypesReplacedByAlias);
+    }
+
+    /**
      * The association paths requested as eager join fetches via {@link #join(String)} - for
      * example by a dynamic finder invoked with {@code [fetch: [assoc: 'join']]}. These are
      * materialized as JPA {@code root.fetch(...)} joins so the associations are eagerly
@@ -636,10 +653,12 @@ public class HibernateQuery extends Query {
     }
 
     private void initializeDeferredCollections(Session session, Collection<?> results, Set<String> paths) {
-        // a read-only query loads the elements read-only, as when the query fetches the collection itself
-        boolean loadsReadOnly = !paths.isEmpty() && Boolean.TRUE.equals(readOnly) && !session.isDefaultReadOnly();
-        if (loadsReadOnly) {
-            session.setDefaultReadOnly(true);
+        // the elements are loaded read-only or writable as the query asks for its instances, whatever the session
+        // loads by default, as when the query fetches the collection itself
+        boolean defaultReadOnly = session.isDefaultReadOnly();
+        boolean loadsAsQuery = !paths.isEmpty() && readOnly != null && readOnly != defaultReadOnly;
+        if (loadsAsQuery) {
+            session.setDefaultReadOnly(readOnly);
         }
         try {
             for (String path : paths) {
@@ -650,8 +669,8 @@ public class HibernateQuery extends Query {
             }
         }
         finally {
-            if (loadsReadOnly) {
-                session.setDefaultReadOnly(false);
+            if (loadsAsQuery) {
+                session.setDefaultReadOnly(defaultReadOnly);
             }
         }
     }
@@ -1044,6 +1063,7 @@ public class HibernateQuery extends Query {
                     hibernateQuery.setDetachedCriteria(this.detachedCriteria.clone());
                     hibernateQuery.aliases.addAll(this.aliases);
                     hibernateQuery.criteriaQueryBlocks.addAll(this.criteriaQueryBlocks);
+                    hibernateQuery.joinTypesReplacedByAlias.addAll(this.joinTypesReplacedByAlias);
                     hibernateQuery.rowForEachElement = this.rowForEachElement;
                     hibernateQuery.clearedOrders.addAll(this.clearedOrders);
                     hibernateQuery.listSelectsProperties =

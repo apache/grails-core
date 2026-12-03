@@ -261,11 +261,18 @@ public class HibernateCriteriaBuilder extends GroovyObjectSupport implements Bui
             String associationPath, String alias, int joinType) {
         var criteria = hibernateQuery.getDetachedCriteria();
         String path = pathFromDeclaredAlias(criteria, associationPath, alias);
+        JoinType aliasJoinType = convertFromInt(joinType);
         if (!(criteria instanceof DetachedAssociationCriteria<?>)) {
             // the fetch argument of the query does not replace the join type of the alias
             criteriaMethodInvoker.typedJoin(path);
+            JoinType requested = criteria.getJoinTypes().get(path);
+            if (requested != null && requested != aliasJoinType && hibernateQuery.getFetchJoinPaths().contains(path)) {
+                // the fetch that the earlier join asked for joins the path with the join type of the alias, in a
+                // join of its own
+                hibernateQuery.aliasReplacesJoinType(path);
+            }
         }
-        return addAlias(criteria, path, alias, convertFromInt(joinType), true);
+        return addAlias(criteria, path, alias, aliasJoinType, true);
     }
 
     private Criteria addAlias(DetachedCriteria<?> criteria, String path, String alias, JoinType joinType, boolean requestJoinType) {

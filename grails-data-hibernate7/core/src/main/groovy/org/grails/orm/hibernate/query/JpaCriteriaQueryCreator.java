@@ -282,14 +282,12 @@ public class JpaCriteriaQueryCreator<T> {
         // association, so the bag of such a block is fetched together with a bag that join or the fetch argument
         // fetches, which Hibernate refuses for two bags. A block of a detached criteria or a where query fetches nothing
         Set<String> blockPaths = new HashSet<>();
-        CriteriaVisitor.walk(detachedCriteria.getCriteria(), new CriteriaVisitor() {
-            @Override
-            public void block(DetachedAssociationCriteria<?> block) {
-                if (block.getAlias() == null && hibernateQuery != null && hibernateQuery.isCriteriaQueryBlock(block)) {
-                    blockPaths.add(block.getAssociationPath());
-                }
+        for (Query.Criterion criterion : detachedCriteria.getCriteria()) {
+            if (criterion instanceof DetachedAssociationCriteria<?> block && block.getAlias() == null &&
+                    hibernateQuery != null && hibernateQuery.isCriteriaQueryBlock(block)) {
+                blockPaths.add(block.getAssociationPath());
             }
-        });
+        }
         blockPaths.retainAll(associationPaths);
         // the path of an alias that fetches nothing is not fetched by a block either
         blockPaths.removeIf(path -> aliasJoinTypes.containsKey(path) && !joinedPaths.contains(path));
@@ -309,16 +307,21 @@ public class JpaCriteriaQueryCreator<T> {
         // An alias joins its path with its own join type, or with the join type that the query requests for the path
         // after the alias, so when the join of the alias has the requested join type, the fetch of the path joins it
         // with a left join, which keeps the rows of the alias's join. A second right join would leave out the
-        // unmatched rows of the first one, and a criterion on the alias the unmatched rows of the second
+        // unmatched rows of the first one, and a criterion on the alias the unmatched rows of the second. A join type that was requested before an alias with another join type is
+        // replaced by the join type of the alias, and the fetch that it asked for joins the path with that join type
+        // in a join of its own, as on 8.0.x
+        Set<String> replacedByAlias = hibernateQuery != null ? hibernateQuery.getJoinTypesReplacedByAlias() : Collections.emptySet();
         Map<String, JoinType> fetchTypes = new HashMap<>(requested);
         aliasJoinTypes.forEach((path, types) -> fetchTypes.computeIfPresent(path, (fetched, type) ->
-                types.contains(type) || type == context.getJoinTracker().plannedType(path) ? JoinType.LEFT : type));
+                !replacedByAlias.contains(path) &&
+                        (types.contains(type) || type == context.getJoinTracker().plannedType(path)) ? JoinType.LEFT : type));
         Map<String, Fetch<?, ?>> fetches = new HashMap<>();
         Map<String, From<?, ?>> projectionJoins = new HashMap<>();
         requested.forEach((path, joinType) -> {
-            if (aliasJoinTypes.containsKey(path) && !joinedPaths.contains(path)) {
+            if (aliasJoinTypes.containsKey(path) && !joinedPaths.contains(path) && !replacedByAlias.contains(path)) {
                 // the join of an alias that the query declares, which the criteria that use the alias make; the join
-                // type of an alias is requested for its path, and fetches nothing by itself
+                // type of an alias is requested for its path, and fetches nothing by itself. The total of a page
+                // does not know what the list fetches, and joins the path of a join that came before the alias
                 return;
             }
             // a path that ends with a dot has an empty last name, which names no association
