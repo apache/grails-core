@@ -1651,10 +1651,11 @@ public abstract class AbstractHibernateCriteriaBuilder extends GroovyObjectSuppo
      * Qualifies the property of an order with the alias that Hibernate resolves it through. A property
      * of an association is resolved through the alias of the join of the association: a join that the
      * criteria already have for the association is used, and an association that they do not join is
-     * joined for the order. With the <code>grails.gorm.leftJoinAssociationSort</code> setting it is
-     * joined with a left join, so that the order keeps the rows where the association is null, and
-     * without it with an inner join. A collection uses an inner join unless a left join was explicitly
-     * requested. A paged collection sort does not fetch the collection from its limited rows. An association
+     * joined for the order. Without the <code>grails.gorm.leftJoinAssociationSort</code> setting it is
+     * joined with an inner join unless a left join is explicitly requested. With the setting it is joined with a left join, so that the order
+     * keeps the rows where the association is null, and a collection is joined without being fetched,
+     * since a row limit would leave elements out of it, unless the query fetches it or another
+     * collection: see {@link GrailsHibernateUtil#keepsSortedCollectionUnfetched(Criteria, String)}. An association
      * after the first one on the path is joined through the alias of the join before it, so that
      * Hibernate does not read the first association of the path as an alias of the same name.
      */
@@ -1698,7 +1699,7 @@ public abstract class AbstractHibernateCriteriaBuilder extends GroovyObjectSuppo
                 aliasMap.put(associationPath, alias);
                 String joinPath = parentAlias != null ? parentAlias + '.' + tokens[i] : associationPath;
                 boolean requestedLeftJoin = isRequestedLeftSortJoin(associationPath);
-                boolean leftJoin = requestedLeftJoin || !(property instanceof ToMany) && GrailsHibernateUtil.isLeftJoinAssociationSort(property.getOwner());
+                boolean leftJoin = requestedLeftJoin || GrailsHibernateUtil.isLeftJoinAssociationSort(property.getOwner());
                 CriteriaImpl root = criteria instanceof CriteriaImpl ? (CriteriaImpl) criteria : null;
                 boolean pagedCollection = requestedLeftJoin && property instanceof ToMany && root != null &&
                         (root.getMaxResults() != null || root.getFirstResult() != null && root.getFirstResult() > 0);
@@ -1706,6 +1707,9 @@ public abstract class AbstractHibernateCriteriaBuilder extends GroovyObjectSuppo
                 // A neutral with-clause keeps it a sort join and leaves the collection to load separately.
                 criteria.createAlias(joinPath, alias, leftJoin ? org.hibernate.sql.JoinType.LEFT_OUTER_JOIN : org.hibernate.sql.JoinType.INNER_JOIN,
                         pagedCollection ? Restrictions.sqlRestriction("1=1") : null);
+                if (leftJoin && property instanceof ToMany && GrailsHibernateUtil.keepsSortedCollectionUnfetched(criteria, associationPath)) {
+                    GrailsHibernateUtil.keepCollectionUnfetched(criteria, alias);
+                }
             }
             entity = ((Association) property).getAssociatedEntity();
         }
@@ -2014,6 +2018,8 @@ public abstract class AbstractHibernateCriteriaBuilder extends GroovyObjectSuppo
             Object result;
             if (!uniqueResult) {
                 if (scroll) {
+                    // the same query as a list: a deferred collection loads when it is first read, since a scroll reads its rows later
+                    GrailsHibernateUtil.deferSortedCollectionFetches(criteria);
                     result = criteria.scroll();
                 }
                 else if (count) {
@@ -2076,11 +2082,19 @@ public abstract class AbstractHibernateCriteriaBuilder extends GroovyObjectSuppo
                     result = createPagedResultList(argMap);
                 }
                 else {
+                    List<String> deferred = GrailsHibernateUtil.deferSortedCollectionFetches(criteria);
                     result = criteria.list();
+                    if (!deferred.isEmpty()) {
+                        GrailsHibernateUtil.initializeCollections(datastore.getMappingContext().getPersistentEntity(targetClass.getName()), (List) result, deferred);
+                    }
                 }
             }
             else {
+                List<String> deferred = GrailsHibernateUtil.deferSortedCollectionFetches(criteria);
                 result = executeUniqueResultWithProxyUnwrap();
+                if (!deferred.isEmpty()) {
+                    GrailsHibernateUtil.initializeCollections(datastore.getMappingContext().getPersistentEntity(targetClass.getName()), Collections.singletonList(result), deferred);
+                }
             }
             if (!participate) {
                 closeSession();
