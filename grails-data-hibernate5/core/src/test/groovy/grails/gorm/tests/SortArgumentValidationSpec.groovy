@@ -216,6 +216,15 @@ class SortArgumentValidationSpec extends HibernateGormDatastoreSpec {
         new DetachedCriteria(Sav5Team, 'club').list(sort: ['club.name': 'desc'])*.name == ['United First', 'Arsenal First']
     }
 
+    void "a sort key after an alias that is not the name of a property is left to the query, as it is without an alias"() {
+        expect: 'a count does not sort, so it counts the teams, as it does for the same key given to sort()'
+        new DetachedCriteria(Sav5Team, 't').count(sort: 't.unknown') == 2
+        new DetachedCriteria(Sav5Team, 't').count(sort: 't.unknown', order: 'desc') == 2
+        new DetachedCriteria(Sav5Team, 't').count(sort: ['t.unknown': 'desc']) == 2
+        new DetachedCriteria(Sav5Team, 't').count(sort: 't.club.unknown') == 2
+        new DetachedCriteria(Sav5Team, 't').sort('t.unknown').count() == 2
+    }
+
     @Unroll
     void "a detached criteria with the alias #alias rejects the sort key #sort #description"() {
         when:
@@ -233,15 +242,14 @@ class SortArgumentValidationSpec extends HibernateGormDatastoreSpec {
         map.message == 'Invalid sort property'
 
         where:
-        alias  | sort                | description
-        null   | 'name.name'         | 'that resolves only through an alias the criteria does not have'
-        't'    | 't.unknown'         | 'whose rest after the alias is not a property'
-        't'    | 't.club.unknown'    | 'whose rest after the alias is not a path'
-        'name' | 'name.unknown'      | 'whose rest after an alias named like a property is not a property'
-        'club' | 'club.club.unknown' | 'whose rest after an alias named like an association is not a path'
-        't'    | 't.name desc'       | 'that carries a direction after the alias'
-        't'    | 't..name'           | 'with an empty segment after the alias'
-        't'    | 't.'                | 'that ends after the alias'
+        alias  | sort                     | description
+        null   | 'name.name'              | 'that resolves only through an alias the criteria does not have'
+        'name' | 'name.unknown'           | 'whose rest after an alias named like a property is not a property'
+        'club' | 'club.club.unknown'      | 'whose rest after an alias named like an association is not a path'
+        'club' | 'club.club.name desc'    | 'that carries a direction after an alias named like an association'
+        't'    | 't.name desc'            | 'that carries a direction after the alias'
+        't'    | 't..name'                | 'with an empty segment after the alias'
+        't'    | 't.'                     | 'that ends after the alias'
 
         criteria = alias == null ? new DetachedCriteria(Sav5Team) : new DetachedCriteria(Sav5Team, alias)
     }

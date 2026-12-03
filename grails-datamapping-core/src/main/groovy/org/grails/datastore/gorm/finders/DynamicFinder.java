@@ -451,8 +451,10 @@ public class DynamicFinder implements FinderGrammar {
     /**
      * Populates arguments for the given query from the given map, as
      * {@link #populateArgumentsForCriteria(Class, Query, Map)} does, for a query whose queried class has the
-     * given alias. The {@code sort} argument and the keys of a sort map are validated with
-     * {@link #validateSortProperty(PersistentEntity, String, String)}, so a key can start with that alias.
+     * given alias. The {@code sort} argument and the keys of a sort map are validated as
+     * {@link #validateSortProperty(PersistentEntity, String)} validates them, except that a key that starts
+     * with an alias that is also the name of a property of the queried class, and that is not a path from
+     * the queried class, is validated through the alias.
      *
      * @param targetClass Unused - kept for call-site/API compatibility with the other overload
      * @param query The query
@@ -816,24 +818,26 @@ public class DynamicFinder implements FinderGrammar {
      * Validates a caller-supplied sort key of a query that gives the queried class an alias, as
      * {@link #validateSortProperty(PersistentEntity, String)} does for a query without one.
      * <p>
-     * A key that starts with the alias is read as a path from the queried class first, so a property
-     * that has the name of the alias keeps its meaning. Only when it does not resolve as one is the alias
-     * stripped, once, and the rest of the key validated as a path from the queried class. With the alias
-     * {@code author} for a book, {@code author.name} is the name of the book's author either way, and
-     * {@code author.author.name} is accepted as the same path through the alias. With the alias
-     * {@code b}, {@code b.unknown} is rejected, as {@code unknown} is.
+     * The alias only matters when it is also the name of a property of the queried class, since that
+     * check leaves a dotted key whose first segment is not a property to the query. A key that starts
+     * with such an alias is read as a path from the queried class first, so the property keeps its
+     * meaning, and only when it does not resolve as one is the alias stripped, once, and the rest of the
+     * key validated as a path from the queried class. With the alias {@code author} for a book,
+     * {@code author.name} is the name of the book's author either way, and {@code author.author.name} is
+     * accepted as the same path through the alias. Every other key, including one that starts with an
+     * alias that is not the name of a property, is validated as it is for a query without an alias.
      *
      * @param entity the entity being queried, or {@code null} when it cannot be resolved
      * @param sort the requested sort property
      * @param rootAlias the alias of the queried class in the query, or {@code null} when it has none
      * @throws IllegalArgumentException if the sort key is malformed or does not resolve
      */
-    public static void validateSortProperty(PersistentEntity entity, String sort, String rootAlias) {
+    private static void validateSortProperty(PersistentEntity entity, String sort, String rootAlias) {
         if (!NameUtils.isValidPropertyPath(sort)) {
             throw new IllegalArgumentException(INVALID_SORT_PROPERTY);
         }
         if (entity != null && rootAlias != null && !rootAlias.isEmpty() && sort.startsWith(rootAlias + '.') &&
-                !isPropertyPath(entity, sort.split("\\."))) {
+                resolveProperty(entity, rootAlias) != null && !isPropertyPath(entity, sort.split("\\."))) {
             validateSortProperty(entity, sort.substring(rootAlias.length() + 1));
             return;
         }
