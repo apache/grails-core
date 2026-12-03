@@ -522,6 +522,30 @@ class HibernateGormStaticApi<D> extends GormStaticApi<D> {
         arguments
     }
 
+    /**
+     * Whether the HQL of {@code list} fetches a path for a value of the {@code fetch} argument: only for {@code join}
+     * and {@code eager} as they are written here, and not in another case.
+     */
+    private static boolean isListFetchMode(Object mode) {
+        HibernateQueryArgument.JOIN.value() == mode?.toString() || HibernateQueryArgument.EAGER.value() == mode?.toString()
+    }
+
+    /**
+     * The arguments of a static {@code list} with the {@code fetch} entries that the HQL of {@code list} fetches, and
+     * those with a join type, so that a list that runs as a criteria query fetches the same paths.
+     */
+    private static Map<String, Object> withListFetches(Map<String, Object> args) {
+        Object fetch = args.get(DynamicFinder.ARGUMENT_FETCH)
+        if (!(fetch instanceof Map)) {
+            return args
+        }
+        Map<String, Object> arguments = new LinkedHashMap<>(args)
+        arguments.put(DynamicFinder.ARGUMENT_FETCH, ((Map) fetch).findAll { Object path, Object mode ->
+            mode instanceof JoinType || isListFetchMode(mode)
+        })
+        arguments
+    }
+
     private static void applyQuerySettings(HibernateQuery query, Map<String, Object> args) {
         // the criteria query leaves out a negative max or offset and lists every row, where Hibernate rejects it for
         // the HQL query of an unsorted call
@@ -826,7 +850,7 @@ class HibernateGormStaticApi<D> extends GormStaticApi<D> {
         boolean listsNoInstance = max != null && conversionService.convert(max, Integer) == 0
         (List<D>) withDatastoreSession { DatastoreSession session ->
             GormQuery query = listsNoInstance ? queryListingNoInstance((HibernateSession) session) : session.createQuery(persistentClass)
-            DynamicFinder.populateArgumentsForCriteria(persistentClass, query, withoutLazyFetches(arguments))
+            DynamicFinder.populateArgumentsForCriteria(persistentClass, query, withListFetches(arguments))
             if (query instanceof HibernateQuery) {
                 applyQuerySettings((HibernateQuery) query, arguments)
                 ((HibernateQuery) query).setRowForEachElement(true)
@@ -869,7 +893,7 @@ class HibernateGormStaticApi<D> extends GormStaticApi<D> {
         for (Object item : ((Map) fetch).entrySet()) {
             Map.Entry entry = (Map.Entry) item
             String mode = entry.value?.toString()
-            if (!('join'.equalsIgnoreCase(mode) || 'eager'.equalsIgnoreCase(mode))) {
+            if (!isListFetchMode(entry.value)) {
                 continue
             }
             String path = entry.key.toString()

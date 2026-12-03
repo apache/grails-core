@@ -102,6 +102,23 @@ class RequestedJoinConnectionSpec extends Specification {
         method << ['findWhere', 'findAllWhere']
     }
 
+    void 'a named #method applies the requested join type on its connection'() {
+        when: 'the book without an author is only in the secondary connection'
+        final left = withBothConnections {
+            RequestedConnectionBook.secondary."$method"([title: 'Secondary unlinked'], [fetch: [author: JoinType.LEFT]])
+        }
+        final inner = withBothConnections {
+            RequestedConnectionBook.secondary."$method"([title: 'Secondary unlinked'], [fetch: [author: JoinType.INNER]])
+        }
+
+        then: 'the left join finds it and the inner join leaves it out'
+        (left instanceof List ? left*.title : [left?.title]) == ['Secondary unlinked']
+        inner instanceof List ? inner.empty : inner == null
+
+        where:
+        method << ['findWhere', 'findAllWhere']
+    }
+
     void 'a bag fetch with a sort retains the named connection'() {
         when:
         final results = withBothConnections {
