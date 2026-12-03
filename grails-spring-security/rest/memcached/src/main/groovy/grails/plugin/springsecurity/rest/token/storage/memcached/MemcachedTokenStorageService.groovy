@@ -18,11 +18,17 @@
  */
 package grails.plugin.springsecurity.rest.token.storage.memcached
 
+import java.util.concurrent.ExecutionException
+
 import groovy.transform.CompileStatic
 import groovy.util.logging.Slf4j
 
 import net.spy.memcached.CASValue
 import net.spy.memcached.MemcachedClient
+import net.spy.memcached.internal.OperationFuture
+import net.spy.memcached.ops.OperationStatus
+import net.spy.memcached.ops.StatusCode
+import net.spy.memcached.util.StringUtils
 
 import org.springframework.security.core.userdetails.UserDetails
 
@@ -59,19 +65,46 @@ class MemcachedTokenStorageService implements TokenStorageService {
         memcachedClient.set tokenValue, expiration, principal
     }
 
+    /**
+     * Looks the token up and deletes it. Memcached answers the delete with whether it held the key, so of two removals
+     * of the same token only the one that removed it returns, and the other throws {@link TokenNotFoundException}. A
+     * delete that memcached refuses for another reason, or that fails, times out or is interrupted, throws a
+     * {@link RuntimeException} that is not a {@link TokenNotFoundException}; an interrupted one leaves the thread
+     * interrupted.
+     */
     void removeToken(String tokenValue) throws TokenNotFoundException {
         log.debug "Removing token ${tokenValue} from memcached"
-        def userDetails = findExistingUserDetails(tokenValue)
-        if (userDetails) {
-            memcachedClient.delete tokenValue
-        } else {
+        if (!findExistingUserDetails(tokenValue) || !delete(tokenValue)) {
             throw new TokenNotFoundException("Token ${tokenValue} not found")
         }
+    }
+
+    private boolean delete(String tokenValue) {
+        OperationFuture<Boolean> deletion = memcachedClient.delete(tokenValue)
+        try {
+            if (deletion.get()) {
+                return true
+            }
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt()
+            throw new RuntimeException('Interrupted waiting for memcached to delete a token', e)
+        } catch (ExecutionException e) {
+            throw new RuntimeException('Exception waiting for memcached to delete a token', e)
+        }
+        OperationStatus status = deletion.status
+        if (status?.statusCode == StatusCode.ERR_NOT_FOUND) {
+            return false
+        }
+        throw new RuntimeException("Memcached did not delete a token: ${status?.statusCode} ${status?.message}")
     }
 
     @SuppressWarnings('GroovyVariableNotAssigned')
     private UserDetails findExistingUserDetails(String tokenValue) {
         log.debug "Searching in Memcached for UserDetails of token ${tokenValue}"
+        if (!isKey(tokenValue)) {
+            log.debug 'The token cannot be a key of memcached, so no UserDetails are stored for it'
+            return null
+        }
         CASValue<Object> result = memcachedClient.getAndTouch(tokenValue, expiration)
         UserDetails userDetails
         if (result) {
@@ -81,5 +114,23 @@ class MemcachedTokenStorageService implements TokenStorageService {
             log.debug 'UserDetails not found'
         }
         return userDetails
+    }
+
+    /**
+     * Whether memcached accepts the token as a key. The token of a request is whatever the caller sent, and the client
+     * throws for a key that is null, empty or longer than 250 bytes; no principal was ever stored under such a token.
+     * The keys are checked by the rules of the binary protocol, which the plugin configures the client with: a space or
+     * a line break is a valid key there, so a token that holds one can be stored and is found.
+     */
+    private static boolean isKey(String tokenValue) {
+        if (!tokenValue) {
+            return false
+        }
+        try {
+            StringUtils.validateKey(tokenValue, true)
+            return true
+        } catch (IllegalArgumentException ignored) {
+            return false
+        }
     }
 }
