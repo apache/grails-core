@@ -21,6 +21,7 @@ package grails.gorm.tests
 import grails.gorm.annotation.Entity
 import org.grails.orm.hibernate.HibernateDatastore
 import org.hibernate.collection.internal.PersistentMap
+import org.hibernate.collection.internal.PersistentSet
 import org.hibernate.collection.spi.PersistentCollection
 import org.hibernate.engine.spi.SharedSessionContractImplementor
 import org.hibernate.mapping.Collection
@@ -43,7 +44,7 @@ import spock.lang.Unroll
 class MapElementColumnSpec extends Specification {
 
     @Shared @AutoCleanup HibernateDatastore datastore = new HibernateDatastore(
-            MapEltPlain, MapEltText, MapEltMaxSize, MapEltJoinColumn, ListEltText, ListEltMaxSize, ListEltInList, MapEltCustomType, MapEltCustomTypeName, SetEltText
+            MapEltPlain, MapEltText, MapEltMaxSize, MapEltJoinColumn, ListEltText, ListEltMaxSize, ListEltInList, MapEltCustomType, MapEltCustomTypeName, SetEltText, MapEltUserTypeMapping, SetEltUserTypeMapping
     )
 
     private Column elementColumn(Class<?> type, String property) {
@@ -128,6 +129,12 @@ class MapElementColumnSpec extends Specification {
         datastore.metadata.getCollectionBinding(MapEltText.name + '.body').typeName == null
     }
 
+    void "a user collection type registered with a user-type mapping is its collection type, for a map and for a set"() {
+        expect:
+        datastore.metadata.getCollectionBinding(MapEltUserTypeMapping.name + '.body').typeName == MapEltUserType.name
+        datastore.metadata.getCollectionBinding(SetEltUserTypeMapping.name + '.tags').typeName == SetEltUserType.name
+    }
+
     void "a user collection type is kept without loading its class by name"() {
         given: 'a context class loader that sees no class of the application, as in a thread of another module'
         ClassLoader original = Thread.currentThread().contextClassLoader
@@ -209,6 +216,59 @@ class MapEltCustomType {
 
     static mapping = {
         body type: MapEltUserType
+    }
+}
+
+@Entity
+class MapEltUserTypeMapping {
+    Map<String, String> body
+
+    static mapping = {
+        'user-type'(type: MapEltUserType, class: Map)
+    }
+}
+
+@Entity
+class SetEltUserTypeMapping {
+    Set<String> tags
+    static hasMany = [tags: String]
+
+    static mapping = {
+        'user-type'(type: SetEltUserType, class: Set)
+    }
+}
+
+class SetEltUserType implements UserCollectionType, Serializable {
+
+    PersistentCollection instantiate(SharedSessionContractImplementor session, CollectionPersister persister) {
+        new PersistentSet(session)
+    }
+
+    PersistentCollection wrap(SharedSessionContractImplementor session, Object collection) {
+        new PersistentSet(session, (Set) collection)
+    }
+
+    Iterator getElementsIterator(Object collection) {
+        ((Set) collection).iterator()
+    }
+
+    boolean contains(Object collection, Object entity) {
+        ((Set) collection).contains(entity)
+    }
+
+    Object indexOf(Object collection, Object entity) {
+        null
+    }
+
+    Object replaceElements(Object original, Object target, CollectionPersister persister, Object owner, Map copyCache,
+                           SharedSessionContractImplementor session) {
+        ((Set) target).clear()
+        ((Set) target).addAll((Set) original)
+        target
+    }
+
+    Object instantiate(int anticipatedSize) {
+        new HashSet()
     }
 }
 

@@ -3711,27 +3711,16 @@ public class GrailsDomainBinder implements MetadataContributor {
         /**
          * The type name Hibernate treats as a user collection type class. A basic collection (a list, set or map of
          * simple values) maps its mapped {@code type} to the element, so a type that is a basic type, such as
-         * {@code 'text'}, names no collection type. A user collection type that a basic collection names, as a class or as
-         * the name of a class, is kept, as it always was.
+         * {@code 'text'}, names no collection type. A user collection type that a basic collection names, as a class, as
+         * the name of a class, or with a {@code 'user-type'} mapping, is kept, as it always was.
          */
         public String getTypeName(ToMany property, InFlightMetadataCollector mappings) {
             String typeName = binder.getTypeName(property, binder.getPropertyConfig(property), getMapping(property.getOwner()));
-            if (property instanceof Basic && !namesUserCollectionType(binder.getPropertyConfig(property), mappings)) {
+            if (property instanceof Basic && typeName != null &&
+                    mappings.getTypeConfiguration().getBasicTypeRegistry().getRegisteredType(typeName) != null) {
                 return null;
             }
             return typeName;
-        }
-
-        private static boolean namesUserCollectionType(PropertyConfig config, InFlightMetadataCollector mappings) {
-            Object type = config != null ? config.getType() : null;
-            if (type == null) {
-                return false;
-            }
-            if (type instanceof Class<?> typeClass) {
-                return UserCollectionType.class.isAssignableFrom(typeClass);
-            }
-            // a name: Hibernate's registry says whether it is a basic type, as 'text' is; any other name is a class
-            return mappings.getTypeConfiguration().getBasicTypeRegistry().getRegisteredType(type.toString()) == null;
         }
 
     }
