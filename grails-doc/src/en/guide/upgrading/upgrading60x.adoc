@@ -1477,3 +1477,11 @@ one at any depth, such as the list `[{"id": 1e-1001}]`. The property gets a type
 a value that cannot be converted. Previously such a number was bound, or converted to the type of the property. A domain
 class action argument whose request body has such a number as its `id` is not looked up either, and is `null`, as when the
 lookup fails. Numbers with a scale of up to 1,000 either way are bound and looked up as before.
+
+==== A finder with `lock: false` no longer locks
+
+Before, with Hibernate 5, `findBy*`, `findAllBy*` and the other finders that take a `lock` argument ended in `for update` when the argument was `false`, as they did when it was `true`. A finder called with `[lock: params.boolean('lock')]`, for example, took a write lock for every request, whatever the parameter said.
+
+Now `lock: false` takes no lock, also after `lock(true)` on a query, and `lock: true` still takes a write lock. A query that was cached before it was asked to lock is cached again when it is asked not to.
+
+To keep the lock, pass `lock: true`. An application that relied on `lock: false` to lock has to say so.
