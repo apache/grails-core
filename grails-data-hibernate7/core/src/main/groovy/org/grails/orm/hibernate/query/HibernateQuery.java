@@ -89,6 +89,7 @@ public class HibernateQuery extends Query {
     private final List<HibernateAlias> aliases = new java.util.ArrayList<>();
     private final Set<String> fetchJoinPaths = new LinkedHashSet<>();
     private final Set<String> joinTypesReplacedByAlias = new HashSet<>();
+    private final Set<String> fetchArgumentPaths = new HashSet<>();
     private boolean rowForEachElement;
     // whether the list that this copy counts the page of selects properties, and so fetches nothing
     private boolean listSelectsProperties;
@@ -500,6 +501,20 @@ public class HibernateQuery extends Query {
         fetchJoinPaths.add(property);
         detachedCriteria.join(property, joinType);
         return this;
+    }
+
+    /**
+     * Records that the {@code fetch} argument of a criteria list fetches a path, and not {@code join} in its criteria.
+     */
+    public void fetchedByArgument(String path) {
+        fetchArgumentPaths.add(path);
+    }
+
+    /**
+     * The paths that the {@code fetch} argument of a criteria list fetches.
+     */
+    Set<String> getFetchArgumentPaths() {
+        return Collections.unmodifiableSet(fetchArgumentPaths);
     }
 
     /**

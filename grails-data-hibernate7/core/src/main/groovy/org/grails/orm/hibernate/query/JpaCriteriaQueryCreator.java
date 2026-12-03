@@ -273,6 +273,7 @@ public class JpaCriteriaQueryCreator<T> {
                         context.getJoinTracker().plannedType(path) == JoinType.RIGHT));
         // the paths that join or the fetch argument fetch, which an alias of the path does not replace, as on 8.0.x
         Set<String> joinedPaths = hibernateQuery != null ? hibernateQuery.getFetchJoinPaths() : Collections.emptySet();
+        Set<String> fetchArgumentPaths = hibernateQuery != null ? hibernateQuery.getFetchArgumentPaths() : Collections.emptySet();
         // the join of an alias that the query declares fetches nothing, see below, so the bag of such an alias is not
         // fetched together with a bag that the query fetches, but its join repeats the elements of that bag
         long fetchedBags = associationPaths.stream()
@@ -352,8 +353,13 @@ public class JpaCriteriaQueryCreator<T> {
             boolean deferredNextToBlock = !scrolled && !deferred && bag != null && bagsOutsideBlocks == 1 &&
                     !blockBags.isEmpty() && !blockBags.contains(bag);
             // and so is the only bag that a criteria query fetches next to a collection that only its criteria join
+            // or that its fetch argument or a fetch mode fetches while its criteria join the bag as well, outside a
+            // block of it: 8.0.x did not fetch the bag there, so it held each element once. After join of the bag, it
+            // holds each element once for each row of the join of the criteria, as on 8.0.x
+            boolean fetchedAsOn80x = joinedPaths.contains(path) && !fetchArgumentPaths.contains(path);
             boolean deferredNextToCriteria = criteriaQuery && !scrolled && !deferred && !deferredNextToAlias && bag != null &&
-                    bags == 1 && criteriaCollections.stream().anyMatch(collectionPath -> !collectionPath.equals(bag));
+                    bags == 1 && (criteriaCollections.stream().anyMatch(collectionPath -> !collectionPath.equals(bag)) ||
+                    criteriaJoinedCollections.contains(bag) && !blockBags.contains(bag) && !fetchedAsOn80x);
             // The count of a query whose criteria join a collection counts the rows of the joins that its criteria make,
             // which the pages go through, as on 8.0.x: it leaves the collection of a block to the join of the block,
             // and does not join a collection that the list fetches, unless the query sorts by it. A sort through a

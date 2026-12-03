@@ -205,10 +205,12 @@ public class CriteriaMethodInvoker {
             if (value instanceof JoinType joinType) {
                 if (!typedJoins.contains(path)) {
                     hibernateQuery.join(path, joinType);
+                    hibernateQuery.fetchedByArgument(path);
                 }
             }
             else if ((value instanceof FetchType fetchType ? fetchType : DynamicFinder.getFetchMode(value)) == FetchType.EAGER) {
                 hibernateQuery.join(path);
+                hibernateQuery.fetchedByArgument(path);
             }
             else {
                 hibernateQuery.getDetachedCriteria().select(path);
