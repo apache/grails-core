@@ -53,7 +53,7 @@ class AssociationSortSpec extends GrailsDataTckSpec<GrailsDataHibernate5TckManag
         manager.configuration['grails.gorm.leftJoinAssociationSort'] = leftJoinSort
         manager.registerDomainClasses(Club, Team, Player, Contract, AssociationSortLeague, AssociationSortEmployee, AssociationSortDepartment,
                                       AssociationSortSquad, AssociationSortMember, AssociationSortBagSquad, AssociationSortBagMember,
-                                      AssociationSortMixedSquad, AssociationSortMixedMember,
+                                      AssociationSortMixedSquad, AssociationSortMixedMember, AssociationSortTrophy,
                                       AssociationSortAuthor, AssociationSortBook, AssociationSortPublisher, AssociationSortAward, AssociationSortCategory,
                                       AssociationSortMappedAuthor, AssociationSortMappedBook, AssociationSortEagerAuthor, AssociationSortEagerBook,
                                       AssociationSortMappedPublisher, AssociationSortMappedAward, AssociationSortMappedNode, AssociationSortMappedLeaf,
@@ -531,6 +531,64 @@ class AssociationSortSpec extends GrailsDataTckSpec<GrailsDataHibernate5TckManag
         results.totalCount == 2
     }
 
+    @Requires({ instance.leftJoinSort })
+    void '#api can sort an unfetched bag beside a fetched set of another class'() {
+        given:
+        final squad = new AssociationSortMixedSquad(name: 'Full squad')
+        squad.addToRegulars(name: 'Member A').addToRegulars(name: 'Member B')
+        squad.addToTrophies(title: 'Trophy A').addToTrophies(title: 'Trophy B')
+        squad.save(failOnError: true, flush: true)
+        manager.session.clear()
+
+        when:
+        final results = query.call()
+
+        then:
+        results*.name.unique() == ['Full squad']
+        results.every { Hibernate.isInitialized(it.trophies) }
+        results.every { it.regulars*.name.sort() == ['Member A', 'Member B'] }
+        results.every { it.trophies*.title.sort() == ['Trophy A', 'Trophy B'] }
+
+        where:
+        api        | query
+        'list'     | { AssociationSortMixedSquad.list(sort: 'regulars.name', fetch: [trophies: 'join']) }
+        'where'    | { AssociationSortMixedSquad.where { name == 'Full squad' }.join('trophies').sort('regulars.name').list() }
+        'criteria' | { AssociationSortMixedSquad.createCriteria().list { join('trophies'); order('regulars.name') } }
+        'finder'   | { AssociationSortMixedSquad.findAllByName('Full squad', [sort: 'regulars.name', fetch: [trophies: 'join']]) }
+    }
+
+    void '#api preserves a fetched bag beside a collection sort with #fetch and pagination #paged'() {
+        given:
+        final squad = new AssociationSortMixedSquad(name: 'Full squad')
+        squad.addToRegulars(name: 'Member A').addToRegulars(name: 'Member B')
+        squad.addToTrophies(title: 'Trophy A').addToTrophies(title: 'Trophy B')
+        squad.save(failOnError: true, flush: true)
+        manager.session.clear()
+
+        when:
+        final arguments = [sort: 'trophies.title', fetch: [regulars: fetch]] + (paged ? [max: 1] : [:])
+        final results = query.call(arguments)
+
+        then:
+        results*.name.unique() == ['Full squad']
+        results.every { Hibernate.isInitialized(it.regulars) }
+        results.every { it.regulars*.name.sort() == ['Member A', 'Member B'] }
+
+        where:
+        [api, fetch, paged] << [['list', 'where', 'finder', 'example', 'findAllWhere', 'criteria'], ['join', 'eager', JoinType.LEFT], [false, true]].combinations().findAll { row ->
+            // Legacy requested joins already load paged collections lazily, independently of sorting.
+            row[0] == 'list' || row[1] != JoinType.LEFT || !row[2]
+        }
+        query = [
+                list: { Map args -> AssociationSortMixedSquad.list(args) },
+                where: { Map args -> AssociationSortMixedSquad.where { name == 'Full squad' }.list(args) },
+                finder: { Map args -> AssociationSortMixedSquad.findAllByName('Full squad', args) },
+                example: { Map args -> AssociationSortMixedSquad.findAll(new AssociationSortMixedSquad(name: 'Full squad'), args) },
+                findAllWhere: { Map args -> AssociationSortMixedSquad.findAllWhere([name: 'Full squad'], args) },
+                criteria: { Map args -> AssociationSortMixedSquad.createCriteria().list(args) { eq('name', 'Full squad') } },
+        ][api]
+    }
+
     protected void saveEmployees() {
         final departmentA = new AssociationSortDepartment(name: 'A dept').save(failOnError: true)
         final departmentB = new AssociationSortDepartment(name: 'B dept').save(failOnError: true)
@@ -543,6 +601,88 @@ class AssociationSortSpec extends GrailsDataTckSpec<GrailsDataHibernate5TckManag
         new AssociationSortEmployee(name: 'e1', manager: managerOne, department: departmentX).save(failOnError: true)
         new AssociationSortEmployee(name: 'e2', manager: managerTwo, department: departmentY).save(failOnError: true, flush: true)
         manager.session.clear()
+    }
+
+    void 'a sort map can also order by the bag whose fetch is deferred'() {
+        given:
+        final squad = new AssociationSortMixedSquad(name: 'Full squad')
+        squad.addToRegulars(name: 'Member A').addToRegulars(name: 'Member B')
+        squad.addToTrophies(title: 'Trophy A').addToTrophies(title: 'Trophy B')
+        squad.save(failOnError: true, flush: true)
+        manager.session.clear()
+
+        when:
+        final results = AssociationSortMixedSquad.list(sort: ['regulars.name': 'asc', 'trophies.title': 'asc'], fetch: [regulars: 'join'], max: 2)
+
+        then:
+        results*.name == ['Full squad']
+        results.totalCount == 4
+        Hibernate.isInitialized(results.first().regulars)
+        results.first().regulars*.name == ['Member A', 'Member B']
+    }
+
+    void 'a sort by a bag whose fetch is deferred keeps the left join of the fetch #fetchValue'() {
+        given:
+        final full = new AssociationSortMixedSquad(name: 'Full squad')
+        full.addToRegulars(name: 'Member A').addToRegulars(name: 'Member B')
+        full.addToTrophies(title: 'Trophy A')
+        full.save(failOnError: true)
+        final withoutRegulars = new AssociationSortMixedSquad(name: 'Without regulars')
+        withoutRegulars.addToTrophies(title: 'Trophy B')
+        withoutRegulars.save(failOnError: true, flush: true)
+        manager.session.clear()
+
+        when: 'the sort by the trophies defers the fetch of the regulars, and the sort by the regulars joins them itself'
+        final results = AssociationSortMixedSquad.list(sort: ['trophies.title': 'asc', 'regulars.name': 'asc'], fetch: [regulars: fetchValue])
+
+        then: 'the squad without regulars is kept, as the fetch keeps it without the sort by the trophies'
+        results*.name == ['Full squad', 'Without regulars']
+        results.every { Hibernate.isInitialized(it.regulars) }
+        results.first().regulars*.name.sort() == ['Member A', 'Member B']
+        results.last().regulars.empty
+
+        and:
+        AssociationSortMixedSquad.list(sort: 'regulars.name', fetch: [regulars: fetchValue])*.name.sort() == ['Full squad', 'Without regulars']
+
+        where:
+        fetchValue << [JoinType.LEFT, 'join', 'eager']
+    }
+
+    void 'a scroll that joins the bag #joined and sorts by the bag #sorted returns the rows of the same list'() {
+        given:
+        final full = new AssociationSortMixedSquad(name: 'Full squad').save(failOnError: true)
+        ['Regular A', 'Regular B'].each { new AssociationSortMixedMember(name: it, squad: full).save(failOnError: true) }
+        ['Substitute A', 'Substitute B'].each { new AssociationSortMixedMember(name: it, substituteSquad: full).save(failOnError: true) }
+        new AssociationSortMixedSquad(name: 'Empty squad').save(failOnError: true, flush: true)
+        manager.session.clear()
+        final query = {
+            join(joined)
+            order("${sorted}.name")
+        }
+
+        when:
+        final listed = AssociationSortMixedSquad.createCriteria().list(query)*.name
+        manager.session.clear()
+        final results = AssociationSortMixedSquad.createCriteria().scroll(query)
+        final scrolled = []
+        while (results.next()) {
+            scrolled << results.get(0)
+        }
+        results.close()
+
+        then: 'the scroll opens, and the setting keeps the squad that has no element of the sorted bag'
+        scrolled*.name.sort() == (leftJoinSort ? ['Empty squad', 'Full squad', 'Full squad'] : ['Full squad', 'Full squad'])
+        scrolled*.name == listed
+
+        and: 'both bags hold their own elements, once each'
+        final squad = scrolled.find { it.name == 'Full squad' }
+        squad.regulars*.name.sort() == ['Regular A', 'Regular B']
+        squad.substitutes*.name.sort() == ['Substitute A', 'Substitute B']
+
+        where:
+        joined        | sorted
+        'substitutes' | 'regulars'
+        'regulars'    | 'substitutes'
     }
 
     void 'an inner join requested for a nested path is not made through an alias that has the name of the first association'() {
@@ -589,6 +729,80 @@ class AssociationSortSpec extends GrailsDataTckSpec<GrailsDataHibernate5TckManag
         'a dynamic finder'          | { AssociationSortSquad.findAllByName('Squad', [sort: 'players.name', fetch: [reserves: 'join']]) }
     }
 
+    void '#api sorted by a collection on a page keeps that collection complete when the query fetches another collection of the same class'() {
+        given:
+        final first = new AssociationSortSquad(name: 'S1').save(failOnError: true)
+        final second = new AssociationSortSquad(name: 'S2').save(failOnError: true)
+        new AssociationSortSquad(name: 'S3').save(failOnError: true)
+        ['p1', 'p2'].each { new AssociationSortMember(name: it, squad: first).save(failOnError: true) }
+        ['r1', 'r2'].each { new AssociationSortMember(name: it, reserveSquad: first).save(failOnError: true) }
+        new AssociationSortMember(name: 'p3', squad: second).save(failOnError: true, flush: true)
+        manager.session.clear()
+
+        when:
+        final List<AssociationSortSquad> results = query.call()
+        final squad = results.find { it.name == 'S1' }
+
+        then:
+        results*.name == names
+        squad.players*.name.sort() == ['p1', 'p2']
+
+        and: 'with the setting, the fetch of the other collection is loaded after the query, with all of its elements'
+        !leftJoinSort || squad.reserves*.name.sort() == ['r1', 'r2']
+
+        where:
+        api                                       | names        | query
+        'a where query with the fetch argument'   | ['S1']       | { AssociationSortSquad.where { name ==~ 'S%' }.list(max: 1, offset: 1, sort: 'players.name', fetch: [reserves: 'join']) }
+        'a where query with join'                 | ['S1']       | { AssociationSortSquad.where { name ==~ 'S%' }.join('reserves').list(max: 1, offset: 1, sort: 'players.name') }
+        'a descending where query'                | ['S2', 'S1'] | { AssociationSortSquad.where { name ==~ 'S%' }.list(max: 2, sort: 'players.name', order: 'desc', fetch: [reserves: 'join']) }
+        'a dynamic finder'                        | ['S1']       | { AssociationSortSquad.findAllByNameLike('S%', [max: 1, offset: 1, sort: 'players.name', fetch: [reserves: 'join']]) }
+        'findAll by example'                      | ['S1']       | { AssociationSortSquad.findAll(new AssociationSortSquad(), [max: 1, offset: 1, sort: 'players.name', fetch: [reserves: 'join']]) }
+        'a criteria query with the sort argument' | ['S1']       | { AssociationSortSquad.createCriteria().list(max: 1, offset: 1, sort: 'players.name') { join('reserves') } }
+        'a criteria query with order'             | ['S1']       | { AssociationSortSquad.createCriteria().list { join('reserves'); order('players.name'); maxResults(1); firstResult(1) } }
+    }
+
+    @Requires({ instance.leftJoinSort })
+    void '#api sorted by a bag initializes the other fetched bag after the query'() {
+        given:
+        saveSquadWithASubstituteOnly()
+
+        when:
+        final results = query.call()
+
+        then:
+        results*.name.unique() == ['Squad']
+        results.every { Hibernate.isInitialized(it.substitutes) }
+        results.every { it.substitutes.size() == 1 }
+
+        where:
+        api                         | query
+        'a where query'             | { AssociationSortBagSquad.where { name == 'Squad' }.join('substitutes').list(sort: 'regulars.name') }
+        'order in a criteria query' | { AssociationSortBagSquad.createCriteria().list { join('substitutes'); order('regulars.name') } }
+        'a paged criteria query'    | { AssociationSortBagSquad.createCriteria().list(sort: 'regulars.name', max: 10) { join('substitutes') } }
+        'findAll by example'        | { AssociationSortBagSquad.findAll(new AssociationSortBagSquad(), [sort: 'regulars.name', fetch: [substitutes: 'join']]) }
+        'a dynamic finder'          | { AssociationSortBagSquad.findAllByName('Squad', [sort: 'regulars.name', fetch: [substitutes: 'join']]) }
+        'a list'                    | { AssociationSortBagSquad.list(sort: 'regulars.name', fetch: [substitutes: 'join']) }
+        'a paged list'              | { AssociationSortBagSquad.list(sort: 'regulars.name', max: 10, fetch: [substitutes: 'join']) }
+        'a list with a join type'   | { AssociationSortBagSquad.list(sort: 'regulars.name', fetch: [substitutes: JoinType.LEFT]) }
+    }
+
+    @Requires({ instance.leftJoinSort })
+    void '#api sorted by an empty bag keeps the instance when the query fetches no other bag'() {
+        given:
+        saveSquadWithASubstituteOnly()
+
+        expect:
+        query.call()*.name.unique() == ['Squad']
+
+        where:
+        api                                         | query
+        'a where query'                             | { AssociationSortBagSquad.where { name == 'Squad' }.list(sort: 'regulars.name') }
+        'a where query that fetches the sorted bag' | { AssociationSortBagSquad.where { name == 'Squad' }.join('regulars').list(sort: 'regulars.name') }
+        'order in a criteria query'                 | { AssociationSortBagSquad.createCriteria().list { eq('name', 'Squad'); order('regulars.name') } }
+        'a list'                                    | { AssociationSortBagSquad.list(sort: 'regulars.name') }
+        'a list that fetches the sorted bag'        | { AssociationSortBagSquad.list(sort: 'regulars.name', fetch: [regulars: 'join']) }
+    }
+
     /**
      * A sort by a property of a collection, in a query that fetches another collection of the same class:
      *
@@ -599,12 +813,51 @@ class AssociationSortSpec extends GrailsDataTckSpec<GrailsDataHibernate5TckManag
      * | a set               | another set       | every squad, and the fetched set holds its own elements once    |
      * | a set               | a list            | every squad, and the fetched list holds its own elements once   |
      * | a list              | a set             | every squad, and the fetched set holds its own elements once    |
-     * | a set               | a bag             | UnsupportedOperationException: the rows repeat, the bag cannot tell |
+     * | a set               | a bag             | the fetched bag is initialized after the query                 |
      * | a bag               | nothing           | every squad, also one whose bag is empty                        |
-     * | a bag               | a set             | UnsupportedOperationException: the rows repeat, the bag cannot tell |
-     * | a bag               | another bag       | UnsupportedOperationException: the rows repeat, the bag cannot tell |
+     * | a bag               | a set             | legacy criteria defer the fetch; static list keeps the sort unfetched |
+     * | a bag               | another bag       | the fetched bag is initialized after the query                 |
      * </pre>
      */
+    @Requires({ instance.leftJoinSort })
+    void '#api sorted by #sort preserves the complete fetch of #fetched'() {
+        given: 'a full squad with two members in each collection, and a squad with a substitute only'
+        final full = new AssociationSortMixedSquad(name: 'Full squad').save(failOnError: true)
+        FETCHED_ELEMENTS.regulars.each { new AssociationSortMixedMember(name: it, squad: full).save(failOnError: true) }
+        FETCHED_ELEMENTS.substitutes.each { new AssociationSortMixedMember(name: it, substituteSquad: full).save(failOnError: true) }
+        FETCHED_ELEMENTS.reserves.each { new AssociationSortMixedMember(name: it, reserveSquad: full).save(failOnError: true) }
+        FETCHED_ELEMENTS.benched.each { new AssociationSortMixedMember(name: it, benchSquad: full).save(failOnError: true) }
+        FETCHED_ELEMENTS.lineup.each { full.addToLineup(new AssociationSortMixedMember(name: it)) }
+        full.save(failOnError: true)
+        final empty = new AssociationSortMixedSquad(name: 'Empty squad').save(failOnError: true)
+        new AssociationSortMixedMember(name: 'Lone substitute', substituteSquad: empty).save(failOnError: true, flush: true)
+        manager.session.clear()
+
+        when:
+        final results = query.call(sort, fetched)
+
+        then:
+        results*.name.unique().sort() == ['Empty squad', 'Full squad']
+        fetched == 'nothing' || results.every { Hibernate.isInitialized(it."$fetched") }
+        fetched == 'nothing' || results.find { it.name == 'Full squad' }."$fetched"*.name.sort() == FETCHED_ELEMENTS[fetched]
+
+        where:
+        [api, sort, fetched] << [
+                ['a where query', 'order in a criteria query', 'a list'],
+                [
+                        ['reserves.name', 'nothing'],
+                        ['reserves.name', 'benched'],
+                        ['reserves.name', 'lineup'],
+                        ['lineup.name', 'reserves'],
+                        ['reserves.name', 'regulars'],
+                        ['regulars.name', 'nothing'],
+                        ['regulars.name', 'reserves'],
+                        ['regulars.name', 'substitutes'],
+                ]
+        ].combinations().collect { List row -> [row[0]] + row[1] }
+        query = MIXED_QUERIES[api]
+    }
+
     void '#api that fetches the collection it sorts by is not rejected next to a bag, since the sort makes no join of its own'() {
         given:
         final squad = new AssociationSortMixedSquad(name: 'Squad').save(failOnError: true)
@@ -632,14 +885,43 @@ class AssociationSortSpec extends GrailsDataTckSpec<GrailsDataHibernate5TckManag
      * |-----------|-------------|------------------------------------------------------|--------------------------------|
      * | a bag     | a set       | the collections of the same query without the sort   | the same                       |
      * | a bag     | a list      | the collections of the same query without the sort   | the same                       |
-     * | a bag     | another bag | UnsupportedOperationException                        | UnsupportedOperationException  |
-     * | a set     | a bag       | the collections of the same query without the sort   | UnsupportedOperationException  |
+     * | a bag     | another bag | complete collections, using a deferred fetch         | the same                       |
+     * | a set     | a bag       | complete collections, using a deferred fetch         | the same                       |
      * </pre>
      *
      * A query fetches the collection that the mapping fetches anyway, so the sort makes no join of its own and
      * leaves the rows of the query as they are. A list does not fetch what the mapping fetches, so its sort
      * joins the collection, and the rows of that join would repeat the elements of a bag that it fetches.
      */
+    @Requires({ instance.leftJoinSort })
+    void '#api preserves the fetched #fetched beside a sort by a mapped #sorted'() {
+        given:
+        saveMappedSquads(squadClass)
+
+        when:
+        final results = query.call(squadClass, 'regulars.name', fetched)
+
+        then:
+        results*.name.unique() == ['Small squad', 'Full squad']
+        results.every { Hibernate.isInitialized(it."$fetched") }
+        results.find { it.name == 'Full squad' }.regulars*.name.sort() == ['Regular B', 'Regular C']
+        results.find { it.name == 'Full squad' }."$fetched".size() == 2
+        results.find { it.name == 'Small squad' }."$fetched".size() == 1
+
+        where:
+        [api, sorted, fetched] << [
+                MAPPED_FETCH_QUERIES.keySet(),
+                [
+                        ['bag', 'reserves'],
+                        ['bag', 'lineup'],
+                        ['bag', 'substitutes'],
+                        ['set', 'substitutes'],
+                ]
+        ].combinations().collect { List row -> [row[0]] + row[1] }
+        squadClass = sorted == 'bag' ? AssociationSortMappedSquad : AssociationSortMappedSetSquad
+        query = MAPPED_FETCH_QUERIES[api]
+    }
+
     protected void saveMappedSquads(Class squadClass) {
         final full = squadClass.newInstance(name: 'Full squad')
         ['Regular B', 'Regular C'].each { full.addToRegulars(name: it) }
@@ -802,6 +1084,54 @@ class AssociationSortSpec extends GrailsDataTckSpec<GrailsDataHibernate5TckManag
         fetch << ['join', JoinType.LEFT, JoinType.INNER]
     }
 
+    @Requires({ instance.leftJoinSort })
+    void 'the total of a list sorted through an association that it fetches keeps an instance without the association: #fetch'() {
+        given: 'an author whose publisher has two awards, and an author without a publisher'
+        saveAuthorAndCategories()
+        new AssociationSortAuthor(name: 'No publisher').save(failOnError: true, flush: true)
+        manager.session.clear()
+
+        when:
+        final results = AssociationSortAuthor.list(max: 10, sort: 'publisher.awards.title', fetch: [publisher: fetch])
+
+        then:
+        results.size() == rows
+        results.totalCount == rows
+
+        where:
+        fetch          || rows
+        'join'         || 3
+        JoinType.LEFT  || 3
+        JoinType.INNER || 2
+    }
+
+    @Requires({ instance.leftJoinSort })
+    void '#api sorted by a collection initializes the complete nested fetch #fetched'() {
+        given:
+        saveAuthorAndCategories()
+
+        when:
+        final results = query.call()
+
+        then:
+        !results.empty
+        results.every { item ->
+            final collection = fetched.tokenize('.').inject(item) { owner, property -> owner?."$property" }
+            collection == null || Hibernate.isInitialized(collection) && collection.size() == 2
+        }
+
+        where:
+        api                                 | fetched            | query
+        'a where query'                     | 'publisher.awards' | { AssociationSortAuthor.where { name ==~ '%' }.list(sort: 'books.title', fetch: ['publisher.awards': JoinType.LEFT]) }
+        'a where query that joins the path' | 'publisher.awards' | { AssociationSortAuthor.where { name ==~ '%' }.join('publisher').join('publisher.awards').list(sort: 'books.title') }
+        'order in a criteria query'         | 'publisher.awards' | { AssociationSortAuthor.createCriteria().list { join('publisher'); join('publisher.awards'); order('books.title') } }
+        'a dynamic finder'                  | 'publisher.awards' | { AssociationSortAuthor.findAllByNameLike('%', [sort: 'books.title', fetch: ['publisher.awards': JoinType.LEFT]]) }
+        'findAll by example'                | 'publisher.awards' | { AssociationSortAuthor.findAll(new AssociationSortAuthor(), [sort: 'books.title', fetch: ['publisher.awards': JoinType.LEFT]]) }
+        'a list'                            | 'publisher.awards' | { AssociationSortAuthor.list(sort: 'books.title', fetch: ['publisher.awards': JoinType.LEFT]) }
+        'a where query on a self-reference' | 'parent.children'  | { AssociationSortCategory.where { name == 'Left' }.list(sort: 'children.name', fetch: ['parent.children': JoinType.LEFT]) }
+        'a list on a self-reference'        | 'parent.children'  | { AssociationSortCategory.list(sort: 'children.name', fetch: ['parent.children': JoinType.LEFT]) }
+    }
+
     void '#api that fetches a bag through an association holds each element once when no collection is sorted'() {
         given:
         saveAuthorAndCategories()
@@ -839,6 +1169,29 @@ class AssociationSortSpec extends GrailsDataTckSpec<GrailsDataHibernate5TckManag
         'a paged criteria query sorted by the bag' | { AssociationSortBagSquad.createCriteria().list(sort: 'regulars.name', max: 10) { projections { property('name') }; join('substitutes') } } || ['Squad']
     }
 
+    @Requires({ instance.leftJoinSort })
+    void '#api sorted by a collection initializes a complete bag fetched by a nested mapping'() {
+        given:
+        saveMappedAuthors()
+
+        when:
+        final results = query.call()
+
+        then:
+        !results.empty
+        results.every { Hibernate.isInitialized(it.publisher.awards) }
+        results.every { it.publisher.awards*.title.sort() == ['W1', 'W2'] }
+
+        where:
+        api                                                   | query
+        'a where query that fetches the association'          | { AssociationSortMappedAuthor.where { name ==~ '%' }.join('publisher').list(sort: 'books.title') }
+        'a where query with the fetch argument'               | { AssociationSortMappedAuthor.where { name ==~ '%' }.list(sort: 'books.title', fetch: [publisher: JoinType.LEFT]) }
+        'a where query whose mapping fetches the association' | { AssociationSortEagerAuthor.where { name ==~ '%' }.list(sort: 'books.title') }
+        'order in a criteria query'                           | { AssociationSortEagerAuthor.createCriteria().list { order('books.title') } }
+        'a dynamic finder'                                    | { AssociationSortEagerAuthor.findAllByNameLike('%', [sort: 'books.title']) }
+        'findAll by example'                                  | { AssociationSortEagerAuthor.findAll(new AssociationSortEagerAuthor(name: 'Eager'), [sort: 'books.title']) }
+    }
+
     void 'a bag that a mapping fetches below the root holds each element once #description'() {
         given:
         saveMappedAuthors()
@@ -862,6 +1215,23 @@ class AssociationSortSpec extends GrailsDataTckSpec<GrailsDataHibernate5TckManag
 
         expect:
         AssociationSortEagerAuthor.list(sort: 'books.title')*.name.unique() == ['Eager']
+    }
+
+    @Requires({ instance.leftJoinSort })
+    void 'a sort by a collection comes to an end when a class fetches itself through its mapping'() {
+        given:
+        final first = new AssociationSortMappedNode(name: 'First').save(failOnError: true)
+        final second = new AssociationSortMappedNode(name: 'Second', next: first).save(failOnError: true)
+        first.next = second
+        first.save(failOnError: true)
+        new AssociationSortMappedLeaf(name: 'Leaf', node: first).save(failOnError: true, flush: true)
+        manager.session.clear()
+
+        when:
+        final results = AssociationSortMappedNode.where { name ==~ '%' }.list(sort: 'leaves.name')
+
+        then:
+        results*.name.unique().sort() == ['First', 'Second']
     }
 
     protected void saveMappedAuthors() {
@@ -1006,6 +1376,50 @@ class AssociationSortSpec extends GrailsDataTckSpec<GrailsDataHibernate5TckManag
         results.first().players.size() == 3
     }
 
+    @Requires({ instance.leftJoinSort })
+    void 'a criteria query ordered by a property of a collection fetches the collection when #description'() {
+        given:
+        saveSquad()
+
+        when:
+        final List<Team> results = query.call()
+
+        then:
+        results*.name.unique() == ['Squad']
+        results.every { Hibernate.isInitialized(it.players) }
+        results.first().players.size() == 3
+
+        where:
+        description                          | query
+        'join requests it before the order'  | { Team.createCriteria().list { eq('name', 'Squad'); join('players'); order('players.name') } }
+        'join requests it after the order'   | { Team.createCriteria().list { eq('name', 'Squad'); order('players.name'); join('players') } }
+        'a fetch mode requests it'           | { Team.createCriteria().list { eq('name', 'Squad'); fetchMode('players', FetchMode.JOIN); order('players.name') } }
+        'the fetch argument requests it'     | { Team.createCriteria().list(fetch: [players: 'join']) { eq('name', 'Squad'); order('players.name') } }
+        'listDistinct requests it with join' | { Team.createCriteria().listDistinct { eq('name', 'Squad'); join('players'); order('players.name') } }
+        'join requests it for a Query.Order' | { Team.createCriteria().list { eq('name', 'Squad'); join('players'); order(Query.Order.asc('players.name')) } }
+    }
+
+    @Requires({ instance.leftJoinSort })
+    void '#api sorted by a property of a collection fetches the collection when the fetch argument requests it'() {
+        given:
+        saveSquad()
+
+        when:
+        final Team team = query.call()
+
+        then:
+        team.name == 'Squad'
+        Hibernate.isInitialized(team.players)
+        team.players.size() == 3
+
+        where:
+        api                                | query
+        'a dynamic finder'                 | { Team.findAllByName('Squad', [sort: 'players.name', fetch: [players: 'join']]).first() }
+        'findAll by example'               | { Team.findAll(new Team(name: 'Squad'), [sort: 'players.name', fetch: [players: 'join']]).first() }
+        'findAllWhere'                     | { Team.findAllWhere([name: 'Squad'], [sort: 'players.name', fetch: [players: 'join']]).first() }
+        'a criteria query with pagination' | { Team.createCriteria().list(sort: 'players.name', fetch: [players: 'join']) { eq('name', 'Squad') }.first() }
+    }
+
     void 'list sorts by every property of the default sort of the mapping'() {
         given:
         [['Second', 'B'], ['First', 'B'], ['First', 'A'], ['Second', 'C']].each { String league, String name ->
@@ -1015,6 +1429,26 @@ class AssociationSortSpec extends GrailsDataTckSpec<GrailsDataHibernate5TckManag
 
         expect:
         AssociationSortLeague.list().collect { it.league + ' ' + it.name } == ['First B', 'First A', 'Second C', 'Second B']
+    }
+
+    @Requires({ instance.leftJoinSort })
+    void '#api sorted by a property of a collection keeps a team without players'() {
+        given:
+        new Team(club: Club.findByName('Arsenal'), name: 'Playerless First Team').save(failOnError: true, flush: true)
+
+        when:
+        final List<Team> results = query.call()
+
+        then:
+        'Playerless First Team' in results*.name
+        results*.name - 'Playerless First Team' == ['Arsenal First Team', 'Chelsea First Team', 'MU First Team', 'Unattached First Team']
+
+        where:
+        api                                | query
+        'list'                             | { Team.list(sort: 'players.name') }
+        'a dynamic finder'                 | { Team.findAllByNameLike('%First%', [sort: 'players.name']) }
+        'findAll by example'               | { Team.findAll(new Team(), [sort: 'players.name']) }
+        'a criteria query with pagination' | { Team.createCriteria().list(sort: 'players.name', max: 10) { like('name', '%First%') } }
     }
 
     void '#api sorted by a property of a collection does not fetch the collection'() {
@@ -1219,12 +1653,18 @@ class AssociationSortMixedSquad {
     List<AssociationSortMixedMember> lineup
     AssociationSortLeague league
     static hasMany = [regulars: AssociationSortMixedMember, substitutes: AssociationSortMixedMember, reserves: AssociationSortMixedMember,
-                      benched: AssociationSortMixedMember, lineup: AssociationSortMixedMember]
+                      benched: AssociationSortMixedMember, lineup: AssociationSortMixedMember, trophies: AssociationSortTrophy]
     static mappedBy = [regulars: 'squad', substitutes: 'substituteSquad', reserves: 'reserveSquad', benched: 'benchSquad', lineup: 'lineupSquad']
 
     static constraints = {
         league nullable: true
     }
+}
+
+@Entity
+class AssociationSortTrophy {
+    String title
+    static belongsTo = [squad: AssociationSortMixedSquad]
 }
 
 @Entity
