@@ -1750,11 +1750,15 @@ The compiler writes the plugin's descriptor beside its classes, whatever builds 
 `META-INF/grails-plugin.xml` is neither written, nor published as an extra artifact, nor read. Discovery reads the
 descriptors only, and it no longer creates a plugin to find out what it is. A descriptor that cannot be read, that names
 a class missing from the class path, or a class that is not a `Plugin`, stops the application from starting instead of
-the plugin being skipped.
+the plugin being skipped. External tools that read `META-INF/grails-plugin.xml` (such as `grails-plugins-metadata`'s
+`grailsVersion` indexing and IntelliJ IDEA's Grails plugin recognition) will not see Grails 9 plugins until updated to
+read `META-INF/grails/plugins.imports` and `META-INF/grails/plugins/<name>/plugin.properties`.
 
 A plugin built for Grails 8 is not skipped either. A jar that has a `META-INF/grails-plugin.xml` and no
 `META-INF/grails/plugins.imports` stops the application from starting, with an error that names the jar: use a
-version of that plugin built for Grails 9, or remove the dependency on it.
+version of that plugin built for Grails 9, or remove the dependency on it. For example,
+`cloud.wondrify:asset-pipeline-grails:5.2.3` (and earlier `5.2.x` releases) ships only `META-INF/grails-plugin.xml` and
+stops startup; upgrade to a Grails 9 release (`5.3.0` or later).
 
 ===== Unmet Plugin Dependencies Stop the Application
 
