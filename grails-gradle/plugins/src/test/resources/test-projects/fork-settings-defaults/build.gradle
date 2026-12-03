@@ -23,6 +23,29 @@ tasks.register('inspectSysProps') {
     }
 }
 
+tasks.register('checkSysPropsLater', JavaExec) {
+    classpath = files()
+    mainClass = 'does.not.Matter'
+}
+
+tasks.register('inspectSysPropsSetByTheBuild') {
+    def seen = providers.provider {
+        def before = tasks.named('checkSysProps', JavaExec).get()
+        System.setProperty('grails.demo.later', 'set')
+        try {
+            def after = tasks.named('checkSysPropsLater', JavaExec).get()
+            [before, after].collect { JavaExec task ->
+                "SET_BY_THE_BUILD ${task.name}: demo.later=${task.systemProperties['demo.later']}".toString()
+            }
+        } finally {
+            System.clearProperty('grails.demo.later')
+        }
+    }
+    doLast {
+        seen.get().each { println(it) }
+    }
+}
+
 tasks.register('inspectForwardedSysProps') {
     def forwarded = providers.provider {
         ['checkSysProps', 'runCommand', 'runScript'].collect { String name ->

@@ -145,6 +145,18 @@ class GrailsGradlePluginToolchainSpec extends GradleSpecification {
         result.output.contains('FORWARDED runScript: demo.greeting=hello, grails.demo.greeting=hello')
     }
 
+    def "a grails. system property the build sets reaches the forked tasks configured after it"() {
+        given:
+        setupTestResourceProject('fork-settings-defaults')
+
+        when: 'the build sets the property after one forked task is configured and before another'
+        final result = executeTask('inspectSysPropsSetByTheBuild')
+
+        then: 'the task configured after it gets it without the prefix, the one configured before does not'
+        result.output.contains('SET_BY_THE_BUILD checkSysProps: demo.later=null')
+        result.output.contains('SET_BY_THE_BUILD checkSysPropsLater: demo.later=set')
+    }
+
     def "BootRun tasks enable Spring Boot console colors"() {
         given:
         setupTestResourceProject('bootrun-console-ansi')

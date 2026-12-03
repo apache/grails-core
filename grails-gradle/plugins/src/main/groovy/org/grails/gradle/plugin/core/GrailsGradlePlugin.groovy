@@ -1023,11 +1023,12 @@ ${importStatements}
     }
 
     protected <T extends JavaForkOptions & DefaultTask> void configureForkSettings(Project project, String grailsVersion) {
-        // Read through the provider rather than System.properties, so that the configuration cache is not reused when
-        // a grails. property is added: Gradle tracks the prefix, not only the properties that were there.
-        final grailsSystemProperties = project.providers.systemPropertiesPrefixedBy('grails.')
         def systemPropertyConfigurer = { String defaultGrailsEnv, T task ->
-            def map = grailsSystemProperties.get()
+            // Read through a provider rather than System.properties, so that the configuration cache is not reused
+            // when a grails. property is added: Gradle tracks the prefix, not only the properties that were there.
+            // A new provider for each task, because a provider keeps the value it read first: a property the build
+            // sets after an earlier task was configured still reaches the tasks configured after it.
+            def map = project.providers.systemPropertiesPrefixedBy('grails.').get()
             for (key in map.keySet()) {
                 def value = map.get(key)
                 if (value) {
