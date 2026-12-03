@@ -22,6 +22,7 @@ import java.io.PrintWriter;
 import java.io.StringWriter;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Collection;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -165,6 +166,7 @@ public class DetachedCriteriaTransformer extends ClassCodeVisitorSupport {
     protected Map<String, ClassNode> staticDetachedCriteriaVariables = new HashMap<>();
     protected Set<Expression> aliasExpressions = new HashSet<>();
     protected ClassNode currentClassNode;
+    private Set<String> reservedParameterNames = Collections.emptySet();
 
     public DetachedCriteriaTransformer(SourceUnit sourceUnit) {
         this.sourceUnit = sourceUnit;
@@ -605,6 +607,21 @@ public class DetachedCriteriaTransformer extends ClassCodeVisitorSupport {
             visitMethodCall(classNode, arguments);
         }
         super.visitStaticMethodCallExpression(call);
+    }
+
+    /**
+     * Transforms the closure of a data service method, whose parameters become variables of the closure after the transformation.
+     *
+     * @param reservedNames The names of the parameters of the method, which the transformation does not use for a variable of its own
+     */
+    public void transformClosureExpression(ClassNode classNode, ClosureExpression closureExpression, Collection<String> reservedNames) {
+        Set<String> previous = this.reservedParameterNames;
+        try {
+            this.reservedParameterNames = new HashSet<>(reservedNames);
+            transformClosureExpression(classNode, closureExpression);
+        } finally {
+            this.reservedParameterNames = previous;
+        }
     }
 
     public void transformClosureExpression(ClassNode classNode, ClosureExpression closureExpression) {
@@ -1395,14 +1412,39 @@ public class DetachedCriteriaTransformer extends ClassCodeVisitorSupport {
     }
 
     /**
+     * The name of the parameter of the generated closure, to which {@code $} is added for as long as the application declares it:
+     * as a variable of an enclosing scope, or as a parameter of the data service method that the closure is moved into, which
+     * {@link #transformClosureExpression(ClassNode, ClosureExpression, Collection)} is given. The compiler refuses to see the
+     * name declared twice.
+     */
+    private static final String SUBQUERY_PARAMETER_NAME = "$subquery";
+
+    /**
      * A closure that adds the aggregate to the criteria it is called with:
      * {@code { DetachedCriteria c -> c.getProjectionList().fn(property) }}. The call names its receiver: in a statically
      * compiled closure, such as the {@code @Where} of a data service, a call without a receiver is not sent to the
      * delegate, and the subquery is left without a projection. The receiver is the parameter of the closure, which no
      * variable of the application can hide.
      */
+    private String subqueryParameterName(VariableScope variableScope) {
+        String name = SUBQUERY_PARAMETER_NAME;
+        while (reservedParameterNames.contains(name) || isDeclaredInScope(variableScope, name)) {
+            name = name + '$';
+        }
+        return name;
+    }
+
+    private static boolean isDeclaredInScope(VariableScope variableScope, String name) {
+        for (VariableScope scope = variableScope; scope != null; scope = scope.getParent()) {
+            if (scope.getDeclaredVariable(name) != null) {
+                return true;
+            }
+        }
+        return false;
+    }
+
     private ClosureExpression projectionsOnParameter(String functionName, String aggregatePropertyName, VariableScope variableScope) {
-        Parameter criteria = new Parameter(getParameterizedDetachedCriteriaClassNode(null), "$subquery");
+        Parameter criteria = new Parameter(getParameterizedDetachedCriteriaClassNode(null), subqueryParameterName(variableScope));
         VariableScope scope = new VariableScope(variableScope);
         scope.putDeclaredVariable(criteria);
         MethodCallExpression projectionList = new MethodCallExpression(new VariableExpression(criteria), "getProjectionList",

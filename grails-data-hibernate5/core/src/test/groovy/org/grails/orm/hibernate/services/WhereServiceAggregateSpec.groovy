@@ -120,6 +120,12 @@ class WhereServiceAggregateSpec extends Specification {
         'local variable' | { WsaReadingFinder finder -> finder.aboveAverageWithLocalVariable() }
     }
 
+    void "an aggregate in a data service @Where runs when a parameter of the service method is named like the generated one"() {
+        expect: 'the quantities are 1, 2, 3, 4 and 10, so the average is 4 and the parameter is the other bound'
+        found(service.aboveAverageAndParameter(9)) == [10]
+        found(service.aboveAverageAndParameter(10)) == []
+    }
+
     void "an aggregate in a statically compiled where query is run as a subquery"() {
         expect:
         found(listOf(staticallyCompiledQuery())) == [10]
@@ -232,4 +238,7 @@ interface WsaReadingService {
 
     @Where({ qty <= count(qty) })
     List<WsaReading> atMostTheCount()
+
+    @Where({ qty > avg(qty) && qty > $subquery })
+    List<WsaReading> aboveAverageAndParameter(Integer $subquery)
 }
