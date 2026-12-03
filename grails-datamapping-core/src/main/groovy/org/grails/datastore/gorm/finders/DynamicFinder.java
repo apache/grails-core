@@ -445,6 +445,23 @@ public class DynamicFinder implements FinderGrammar {
      * @param argMap The query arguments
      */
     public static void populateArgumentsForCriteria(@SuppressWarnings("unused") Class<?> targetClass, Query query, Map argMap) {
+        populateArgumentsForCriteria(targetClass, query, argMap, null);
+    }
+
+    /**
+     * Populates arguments for the given query from the given map, as
+     * {@link #populateArgumentsForCriteria(Class, Query, Map)} does, for a query whose queried class has the
+     * given alias. The {@code sort} argument and the keys of a sort map are validated as
+     * {@link #validateSortProperty(PersistentEntity, String)} validates them, except that a key that starts
+     * with an alias that is also the name of a property of the queried class, and that is not a path from
+     * the queried class, is validated through the alias.
+     *
+     * @param targetClass Unused - kept for call-site/API compatibility with the other overload
+     * @param query The query
+     * @param argMap The query arguments
+     * @param rootAlias The alias of the queried class in the query, or {@code null} when it has none
+     */
+    public static void populateArgumentsForCriteria(@SuppressWarnings("unused") Class<?> targetClass, Query query, Map argMap, String rootAlias) {
         if (argMap == null) {
             return;
         }
@@ -499,10 +516,10 @@ public class DynamicFinder implements FinderGrammar {
 
         if (sortObject instanceof CharSequence) {
             final String sort = sortObject.toString();
-            addSimpleSort(query, sort, orderParam, ignoreCase);
+            addSimpleSort(query, sort, orderParam, ignoreCase, rootAlias);
         }
         else if (sortObject instanceof Map sortMap) {
-            applySortForMap(query, sortMap, ignoreCase);
+            applySortForMap(query, sortMap, ignoreCase, rootAlias);
         }
 
         if (query instanceof QueryArgumentsAware) {
@@ -552,12 +569,16 @@ public class DynamicFinder implements FinderGrammar {
      * @param ignoreCase Whether toi ignore case
      */
     public static void applySortForMap(Query query, Map sortMap, boolean ignoreCase) {
+        applySortForMap(query, sortMap, ignoreCase, null);
+    }
+
+    private static void applySortForMap(Query query, Map sortMap, boolean ignoreCase, String rootAlias) {
         for (Object key : sortMap.keySet()) {
             Object value = sortMap.get(key);
             String sort = key.toString();
             String order = value != null ? value.toString() : ORDER_ASC;
 
-            addSimpleSort(query, sort, order, ignoreCase);
+            addSimpleSort(query, sort, order, ignoreCase, rootAlias);
         }
     }
 
@@ -586,6 +607,11 @@ public class DynamicFinder implements FinderGrammar {
             Map<String, FetchType> fetchStrategies = detachedCriteria.getFetchStrategies();
             for (Map.Entry<String, FetchType> entry : fetchStrategies.entrySet()) {
                 String property = entry.getKey();
+                JoinType supersededJoinType = (JoinType) detachedCriteria.getSupersededJoinTypes().get(property);
+                if (supersededJoinType != null) {
+                    // requested before the fetch mode below, which replaces it
+                    query.join(property, supersededJoinType);
+                }
                 switch (entry.getValue()) {
                     case EAGER:
                         JoinType joinType = (JoinType) detachedCriteria.getJoinTypes().get(property);
@@ -789,6 +815,50 @@ public class DynamicFinder implements FinderGrammar {
     }
 
     /**
+     * Validates a caller-supplied sort key of a query that gives the queried class an alias, as
+     * {@link #validateSortProperty(PersistentEntity, String)} does for a query without one.
+     * <p>
+     * The alias only matters when it is also the name of a property of the queried class, since that
+     * check leaves a dotted key whose first segment is not a property to the query. A key that starts
+     * with such an alias is read as a path from the queried class first, so the property keeps its
+     * meaning, and only when it does not resolve as one is the alias stripped, once, and the rest of the
+     * key validated as a path from the queried class. With the alias {@code author} for a book,
+     * {@code author.name} is the name of the book's author either way, and {@code author.author.name} is
+     * accepted as the same path through the alias. Every other key, including one that starts with an
+     * alias that is not the name of a property, is validated as it is for a query without an alias.
+     *
+     * @param entity the entity being queried, or {@code null} when it cannot be resolved
+     * @param sort the requested sort property
+     * @param rootAlias the alias of the queried class in the query, or {@code null} when it has none
+     * @throws IllegalArgumentException if the sort key is malformed or does not resolve
+     */
+    private static void validateSortProperty(PersistentEntity entity, String sort, String rootAlias) {
+        if (!NameUtils.isValidPropertyPath(sort)) {
+            throw new IllegalArgumentException(INVALID_SORT_PROPERTY);
+        }
+        if (entity != null && rootAlias != null && !rootAlias.isEmpty() && sort.startsWith(rootAlias + '.') &&
+                resolveProperty(entity, rootAlias) != null && !isPropertyPath(entity, sort.split("\\."))) {
+            validateSortProperty(entity, sort.substring(rootAlias.length() + 1));
+            return;
+        }
+        validateSortProperty(entity, sort);
+    }
+
+    /**
+     * Whether every segment of a path resolves, the first one against the entity and each later one
+     * against the entity of the association before it, as {@link #validateSortProperty(PersistentEntity, String)}
+     * requires of a path whose first segment is a property.
+     */
+    private static boolean isPropertyPath(PersistentEntity entity, String[] segments) {
+        PersistentProperty property = resolveProperty(entity, segments[0]);
+        for (int i = 1; property != null && i < segments.length; i++) {
+            PersistentEntity associated = property instanceof Association ? ((Association) property).getAssociatedEntity() : null;
+            property = associated != null ? resolveProperty(associated, segments[i]) : null;
+        }
+        return property != null;
+    }
+
+    /**
      * Resolves one path segment against an entity, including its identity property and the members
      * of a composite identity, which are not guaranteed to be reachable through
      * {@link PersistentEntity#getPropertyByName(String)}.
@@ -842,8 +912,8 @@ public class DynamicFinder implements FinderGrammar {
         return ignoreCase ? order.ignoreCase() : order;
     }
 
-    private static void addSimpleSort(Query q, String sort, String order, boolean ignoreCase) {
-        validateSortProperty(q.getEntity(), sort);
+    private static void addSimpleSort(Query q, String sort, String order, boolean ignoreCase, String rootAlias) {
+        validateSortProperty(q.getEntity(), sort, rootAlias);
         q.order(buildOrder(sort, order, ignoreCase));
     }
 

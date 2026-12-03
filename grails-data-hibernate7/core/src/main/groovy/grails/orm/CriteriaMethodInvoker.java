@@ -19,6 +19,7 @@
 package grails.orm;
 
 import java.beans.PropertyDescriptor;
+import java.util.ArrayList;
 import java.util.Collection;
 import java.util.List;
 import java.util.Map;
@@ -56,6 +57,22 @@ public class CriteriaMethodInvoker {
     private static final Object UNHANDLED = new Object();
 
     private final HibernateCriteriaBuilder builder;
+
+    // the number of and, or and not closures that the builder is evaluating, see evaluatedByBuilder
+    private int junctionDepth;
+
+    // the path from the queried class of the association block that the builder is evaluating
+    private String blockPath = "";
+
+    // the joins of the association blocks inside a junction inside another block, see joinBlocksInJunctions
+    private final List<BlockJoin> blockJoinsInJunctions = new ArrayList<>();
+
+    /**
+     * The join that an association block inside a junction inside another block makes, with the criteria of the
+     * enclosing block, and the path of the association from the queried class.
+     */
+    private record BlockJoin(DetachedCriteria<?> container, String association, JoinType joinType, String path) {
+    }
 
     public CriteriaMethodInvoker(HibernateCriteriaBuilder builder) {
         this.builder = builder;
@@ -99,6 +116,7 @@ public class CriteriaMethodInvoker {
         try {
             return runCriteriaConstruction(method, args);
         } finally {
+            blockJoinsInJunctions.clear();
             builder.resetQueryState();
         }
     }
@@ -129,6 +147,7 @@ public class CriteriaMethodInvoker {
         } else {
             invokeClosureNode(args[0]);
         }
+        joinBlocksInJunctions(hibernateQuery);
 
         Object result;
         if (!builder.isUniqueResult()) {
@@ -200,17 +219,24 @@ public class CriteriaMethodInvoker {
         if (method != null) {
             switch (method) {
                 case AND:
-                    hibernateQuery.and(callable);
+                    hibernateQuery.and(evaluatedByBuilder(callable));
                     return name;
                 case OR:
-                    hibernateQuery.or(callable);
+                    hibernateQuery.or(evaluatedByBuilder(callable));
                     return name;
                 case NOT:
-                    hibernateQuery.not(callable);
+                    hibernateQuery.not(evaluatedByBuilder(callable));
                     return name;
                 case PROJECTIONS:
                     if (args.length == 1 && (args[0] instanceof Closure)) {
-                        invokeClosureNode(callable);
+                        if (isInJunction()) {
+                            // inside and, or and not, projections are those of the criteria, as they were when the
+                            // criteria evaluated the closure of the junction themselves, so the query still returns
+                            // the queried class
+                            hibernateQuery.getDetachedCriteria().projections(callable);
+                        } else {
+                            invokeClosureNode(callable);
+                        }
                         return name;
                     }
                     break;
@@ -237,7 +263,11 @@ public class CriteriaMethodInvoker {
                 Class<?> associationClass = builder.getClassForAssociationType(attribute);
                 builder.setTargetClass(associationClass);
                 try {
-                    if (!embedded) {
+                    // a block inside a junction keeps the join type that the query already requests for its
+                    // association, also over a join type of its own, so the junction can match the rows of that join
+                    boolean requestedJoinType = junctionDepth > 0 &&
+                            hibernateQuery.getDetachedCriteria().getJoinTypes().containsKey(name);
+                    if (!embedded && !requestedJoinType) {
                         JoinType joinType;
                         if (hasMoreThanOneArg) {
                             joinType = builder.convertFromInt((Integer) args[0]);
@@ -247,7 +277,17 @@ public class CriteriaMethodInvoker {
                             joinType = builder.convertFromInt(0);
                         }
 
-                        hibernateQuery.join(name, joinType);
+                        if (junctionDepth > 0 && hibernateQuery.getDetachedCriteria() instanceof DetachedAssociationCriteria<?>) {
+                            blockJoinsInJunctions.add(new BlockJoin(hibernateQuery.getDetachedCriteria(), name, joinType,
+                                    blockPath.isEmpty() ? name : blockPath + '.' + name));
+                        } else if (junctionDepth > 0) {
+                            // a block inside a junction is joined for the criteria of the junction and fetches nothing,
+                            // as on 8.0.0: a fetch would fill a bag once for each element that the block matches, and
+                            // two blocks of bags would fetch two bags
+                            hibernateQuery.getDetachedCriteria().join(name, joinType);
+                        } else {
+                            hibernateQuery.join(name, joinType);
+                        }
                     }
 
                     GrailsHibernatePersistentEntity parentEntity = (GrailsHibernatePersistentEntity)
@@ -257,11 +297,18 @@ public class CriteriaMethodInvoker {
                         DetachedAssociationCriteria<?> associationCriteria =
                                 new DetachedAssociationCriteria<>(associationClass, association);
                         DetachedCriteria<?> oldDetachedCriteria = hibernateQuery.getDetachedCriteria();
+                        String oldBlockPath = blockPath;
                         hibernateQuery.setDetachedCriteria(associationCriteria);
+                        blockPath = oldBlockPath.isEmpty() ? name : oldBlockPath + '.' + name;
                         try {
                             invokeClosureNode(callable);
                         } finally {
                             hibernateQuery.setDetachedCriteria(oldDetachedCriteria);
+                            blockPath = oldBlockPath;
+                        }
+                        if (!embedded) {
+                            // the orders of the block sort the query, in the place they were declared in
+                            moveOrdersOutOf(associationCriteria, hibernateQuery);
                         }
                         hibernateQuery.add((Query.Criterion) associationCriteria);
                     } else {
@@ -277,6 +324,79 @@ public class CriteriaMethodInvoker {
             }
         }
         return UNHANDLED;
+    }
+
+    /**
+     * Joins the association of each block inside a junction inside another block with the join type of the block,
+     * once the closure of the query has been evaluated, unless the query requests a join type for the path of the
+     * block from the queried class, or the enclosing block for its association, before or after the junction. The
+     * request then takes the place of the join type of the block, as it does for a block of an association of the
+     * queried class, whose join type the query keeps for the same path. The join type is given to the criteria of
+     * the enclosing block only, not through the query, which would also fetch an association of the queried class
+     * that has the name of the association of the block.
+     */
+    private void joinBlocksInJunctions(HibernateQuery hibernateQuery) {
+        DetachedCriteria<?> criteria = hibernateQuery.getDetachedCriteria();
+        try {
+            for (BlockJoin join : blockJoinsInJunctions) {
+                if (!criteria.getJoinTypes().containsKey(join.path()) &&
+                        !join.container().getJoinTypes().containsKey(join.association())) {
+                    join.container().join(join.association(), join.joinType());
+                }
+            }
+        } finally {
+            blockJoinsInJunctions.clear();
+        }
+    }
+
+    /**
+     * Moves the orders of an association block to the criteria that enclose the block. Only the orders of the root
+     * criteria reach the query, so an order that stayed in its block had no effect. The order sorts by the property
+     * through the association, as with Hibernate 5, and reuses the join of the block.
+     */
+    private static void moveOrdersOutOf(DetachedAssociationCriteria<?> block, HibernateQuery hibernateQuery) {
+        String associationPath = block.getAssociationPath();
+        for (Query.Order order : block.getOrders()) {
+            Query.Order enclosing = new Query.Order(associationPath + '.' + order.getProperty(), order.getDirection());
+            if (order.isIgnoreCase()) {
+                enclosing.ignoreCase();
+            }
+            hibernateQuery.order(enclosing);
+        }
+        block.getOrders().clear();
+    }
+
+    /**
+     * Returns a closure that has the builder evaluate the closure of {@code and}, {@code or} or {@code not}, as it
+     * evaluates every other closure of a criteria query. The criteria that open the junction would evaluate it
+     * themselves, so an association block inside the junction would not be a block of the builder: a join type
+     * given to it would be ignored, and its orders would stay in the block. A block still keeps the join type that
+     * the query requests for its association, or for its path when it is inside another block, also over a join type
+     * of its own, see joinBlocksInJunctions.
+     */
+    Closure<?> evaluatedByBuilder(Closure<?> callable) {
+        return new Closure<Object>(builder) {
+
+            private static final long serialVersionUID = 1L;
+
+            @SuppressWarnings("unused") // called reflectively by the Groovy runtime as the closure body
+            public Object doCall() {
+                junctionDepth++;
+                try {
+                    invokeClosureNode(callable);
+                } finally {
+                    junctionDepth--;
+                }
+                return null;
+            }
+        };
+    }
+
+    /**
+     * Whether the builder is evaluating the closure of {@code and}, {@code or} or {@code not}, see evaluatedByBuilder.
+     */
+    boolean isInJunction() {
+        return junctionDepth > 0;
     }
 
     @SuppressWarnings("PMD.DataflowAnomalyAnalysis")
