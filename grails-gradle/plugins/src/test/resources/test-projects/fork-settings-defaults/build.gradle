@@ -46,6 +46,23 @@ tasks.register('inspectSysPropsSetByTheBuild') {
     }
 }
 
+tasks.register('inspectNumberSetByTheBuild') {
+    def seen = providers.provider {
+        System.properties.put('grails.demo.number', 42)
+        try {
+            ['checkSysProps', 'runCommand', 'runScript'].collect { String name ->
+                def systemProperties = tasks.named(name, JavaExec).get().systemProperties
+                "NUMBER ${name}: demo.number=${systemProperties['demo.number']}, grails.demo.number=${systemProperties['grails.demo.number']}".toString()
+            }
+        } finally {
+            System.properties.remove('grails.demo.number')
+        }
+    }
+    doLast {
+        seen.get().each { println(it) }
+    }
+}
+
 tasks.register('inspectForwardedSysProps') {
     def forwarded = providers.provider {
         ['checkSysProps', 'runCommand', 'runScript'].collect { String name ->

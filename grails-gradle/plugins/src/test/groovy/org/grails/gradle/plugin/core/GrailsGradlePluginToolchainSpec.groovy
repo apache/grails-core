@@ -157,6 +157,19 @@ class GrailsGradlePluginToolchainSpec extends GradleSpecification {
         result.output.contains('SET_BY_THE_BUILD checkSysPropsLater: demo.later=set')
     }
 
+    def "a grails. system property that the build sets to a number reaches the forked tasks"() {
+        given:
+        setupTestResourceProject('fork-settings-defaults')
+
+        when: 'the build puts a number into the system properties before the forked tasks are configured'
+        final result = executeTask('inspectNumberSetByTheBuild')
+
+        then: 'every forked task gets it without the prefix, the command and script tasks also with it'
+        result.output.contains('NUMBER checkSysProps: demo.number=42, grails.demo.number=null')
+        result.output.contains('NUMBER runCommand: demo.number=42, grails.demo.number=42')
+        result.output.contains('NUMBER runScript: demo.number=42, grails.demo.number=42')
+    }
+
     def "BootRun tasks enable Spring Boot console colors"() {
         given:
         setupTestResourceProject('bootrun-console-ansi')
