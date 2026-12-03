@@ -58,6 +58,7 @@ export GRADLE_OPTS="-Xms2G -Xmx5G"
 12. **GitHub Actions must use ASF-approved references** - Every third-party action SHA must appear in the ASF allowlist; `actions/*` use the full tag of their latest release and `apache/*` use version or branch references, never SHAs. See [GitHub Actions](#github-actions).
 13. **Workflows cache Gradle through one policy** - Every `setup-gradle` step takes `cache-read-only` from `.github/actions/gradle-cache-policy`; never write `true` or `false` there, never cache `~/.gradle` with `actions/cache`, and never pass `cache-writer` outside the core build. See [Gradle caching](#gradle-caching).
 14. **Workflows run tests through one policy** - Every workflow that runs tests calls `.github/workflows/ci-policy.yml` as its first job, `policy`, and gates its test jobs on `needs.policy.outputs.run-tests`; never test `github.event.head_commit.message` in a workflow. Every job of every workflow that reacts to a pull request is skipped by the `no ci` label, and on a draft pull request unless it carries the `run ci` label; the one exception is `cancel-unneeded-pr-runs.yml`, which the `no ci` label runs. See [CI policy](#ci-policy).
+15. **A bug fix keeps to its own scope** - A pull request that fixes, or sets out to fix, a bug or an issue is approved on the bug it claims to fix, the regressions it causes against its base branch, and its own new code. A review finding that behaves the same on the base branch without the pull request is pre-existing: a reviewer can suggest taking it on, but that is optional and never a condition of approval, and by default it goes to an issue or a separate pull request. Contributors are volunteers who set their own priorities ([Committers' FAQ](https://infra.apache.org/committers.html)), and a veto needs "a technical justification showing why the change is bad" ([Apache Voting Process](https://www.apache.org/foundation/voting.html)), so a review, including one written by an agent, labels such a suggestion as optional and never presents it as required. This does not apply to a pull request that adds a feature or other new functionality. See [Bug-fix scope](#bug-fix-scope).
 
 ## Available Skills
 
@@ -308,6 +309,22 @@ Why it is this way:
 | All other changes | Review then Commit | 1 required | - |
 
 See `CONTRIBUTING.md` for full details.
+
+### Bug-fix scope
+
+This section applies to a pull request that fixes, or sets out to fix, a bug or an issue. It does not apply to a pull request that adds a feature or other new functionality.
+
+A fix for an issue that needs fixing soon, such as a regression in a release, should not wait on bugs that were already there. Contributors to an Apache project are volunteers: "All participants in ASF projects are volunteers" ([How the ASF works](https://www.apache.org/foundation/how-it-works.html)), and each has "the right to set your own priorities and do the work that scratches your own itch" ([Committers' FAQ](https://infra.apache.org/committers.html)). A review can suggest more work, but it cannot require it. A veto of a change needs "a technical justification showing why the change is bad" ([Apache Voting Process](https://www.apache.org/foundation/voting.html)), and a bug that was already there does not show that. The Incubator advises the same: "encourage developers by suggesting new related work they may like to volunteer to work on" ([Guide to Successful Community Building](https://incubator.apache.org/guides/community.html)). A bug fix that grows to cover every related case found in review collects new findings against the code added for those cases, and does not merge. Keep each fix to its own scope (see [Keeping a Bug Fix to Its Scope](CONTRIBUTING.md#keeping-a-bug-fix-to-its-scope)):
+
+- **In scope:** the behavior the pull request claims to fix (its description and linked issue), any behavior that differs from the base branch because of the pull request (a regression), defects in the code the pull request adds, and the tests, documentation and upgrade notes for those.
+- **Pre-existing:** anything that behaves the same on the base branch: the same bug through another argument, setting, query form, datastore or Hibernate version; a parity gap the base branch already has; a refactor or a "while you are there" fix.
+- **Measure before you classify.** Run the reviewer's case on the base branch, not on an earlier commit of the pull request, and put the result in the reply. A finding is a regression only when the base branch behaves differently.
+- **Only an in-scope finding or a regression is a condition of approval.** Reviewers label each finding as a regression, in scope, or pre-existing.
+- **Expanding the scope is optional.** A reviewer can suggest that the pull request also takes on a pre-existing finding, but the suggestion never blocks approval and is never a reason to request changes. The author decides; by default the finding goes to an issue or to a separate pull request. Once a pre-existing finding has been answered with the base-branch result, it is not raised again as a blocker; a variant of it belongs in its issue.
+- **Fixing an in-scope finding** should narrow or remove a mechanism the pull request added, not add a new one on top of it. When it would need new machinery, say so in the pull request and wait for the reviewers.
+- **Exception:** a security fix covers the whole vulnerability it claims, including the other request paths to the same flaw.
+- **Agents** sort every review finding into in scope, owned by another pull request, pre-existing, or not reproduced, before changing code. They implement the in-scope findings and list the others for the human with the base-branch result; they take on a pre-existing finding only when the human asks for it.
+- **Agents that review a pull request** present a pre-existing finding as an optional suggestion and label it so. They never present it as a required change, a reason to request changes, or a condition of approval.
 
 ## Common Issues
 
