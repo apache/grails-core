@@ -1477,3 +1477,12 @@ one at any depth, such as the list `[{"id": 1e-1001}]`. The property gets a type
 a value that cannot be converted. Previously such a number was bound, or converted to the type of the property. A domain
 class action argument whose request body has such a number as its `id` is not looked up either, and is `null`, as when the
 lookup fails. Numbers with a scale of up to 1,000 either way are bound and looked up as before.
+
+==== A `unique` Constraint Checks the Connection a Save Names
+
+For a domain class mapped to several data sources, a `save()` that names a connection, such as `book.second.save()`, `Book.second.save(book)` or `Book.second.insert(book)`, checked the `unique` constraint against the *default* data source, whichever connection it named.
+
+* A value that existed only on the default data source was reported as a duplicate while saving to the second, and one that existed only on the second was not found, so the save failed at the unique index with a `DuplicateKeyException` (or, with MongoDB, stored a second copy).
+* `validate()` called through the API of a connection was checked on the default data source in the same way.
+
+The check now runs on the connection the save names, and on the default connection for a save that names none. Unqualified calls inside a connection block, such as `Book.second.withTransaction { }`, still go to the default connection on 7.0.x, so the check does too. If you relied on one value being unique across every data source, enforce that yourself, for example with a check in a service that queries each connection.
