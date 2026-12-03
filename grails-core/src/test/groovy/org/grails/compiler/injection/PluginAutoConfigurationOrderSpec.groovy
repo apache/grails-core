@@ -24,13 +24,17 @@ import org.codehaus.groovy.control.MultipleCompilationErrorsException
 import spock.lang.Specification
 import spock.lang.TempDir
 
-import org.springframework.boot.autoconfigure.AutoConfiguration
+import org.springframework.boot.autoconfigure.AutoConfigureAfter
+import org.springframework.boot.autoconfigure.AutoConfigureBefore
+import org.springframework.core.io.DefaultResourceLoader
+import org.springframework.core.type.classreading.CachingMetadataReaderFactory
 
+import grails.boot.config.GrailsPluginAutoConfigurationOrder
 import org.apache.grails.core.plugins.PluginUtils
 
 /**
- * The compiler orders the auto-configurations that plugins' beans blocks compile to (their siblings) as the
- * plugins themselves are ordered, and publishes each plugin's sibling in its descriptor.
+ * Verifies runtime/AOT plugin auto-configuration ordering ({@link GrailsPluginAutoConfigurationOrder})
+ * and compile-time rejection of hand-written cross-plugin sibling ordering.
  */
 class PluginAutoConfigurationOrderSpec extends Specification {
 
@@ -51,17 +55,21 @@ class PluginAutoConfigurationOrderSpec extends Specification {
                 Epsilon: plugin('Epsilon', "after = ['delta', 'beta']")
         ])
         def loader = loader(output)
+        def defs = definitions(loader)
+        def orderMap = GrailsPluginAutoConfigurationOrder.computeOrder(defs.values())
+        def readerFactory = GrailsPluginAutoConfigurationOrder.wrap(
+                new CachingMetadataReaderFactory(new DefaultResourceLoader(loader)), orderMap)
 
-        then: 'each sibling is ordered against the others as the plugins are'
-        order(loader, 'AlphaAutoConfiguration') == [after: [], before: []]
-        order(loader, 'BetaAutoConfiguration') == [after: ['AlphaAutoConfiguration'], before: []]
-        order(loader, 'GammaAutoConfiguration') == [after: [], before: ['AlphaAutoConfiguration']]
+        then: 'each sibling is ordered against the others as the plugins are via MetadataReaderFactory'
+        readOrder(readerFactory, 'AlphaAutoConfiguration') == [after: [], before: []]
+        readOrder(readerFactory, 'BetaAutoConfiguration') == [after: ['AlphaAutoConfiguration'], before: []]
+        readOrder(readerFactory, 'GammaAutoConfiguration') == [after: [], before: ['AlphaAutoConfiguration']]
 
         and: 'a plugin without a sibling is looked through to the siblings of the plugins it comes after'
-        order(loader, 'EpsilonAutoConfiguration') == [after: ['AlphaAutoConfiguration', 'BetaAutoConfiguration'], before: []]
+        readOrder(readerFactory, 'EpsilonAutoConfiguration') == [after: ['AlphaAutoConfiguration', 'BetaAutoConfiguration'], before: []]
 
         and: 'the descriptor names a plugin\'s sibling, and nothing for a plugin without one'
-        definitions(loader).collectEntries { [(it.key): it.value.autoConfiguration] } ==
+        defs.collectEntries { [(it.key): it.value.autoConfiguration] } ==
                 [alpha: 'AlphaAutoConfiguration', beta: 'BetaAutoConfiguration', gamma: 'GammaAutoConfiguration',
                  delta: null, epsilon: 'EpsilonAutoConfiguration']
 
@@ -69,25 +77,28 @@ class PluginAutoConfigurationOrderSpec extends Specification {
         loader?.close()
     }
 
-    void 'a plugin compiled later finds the sibling of a plugin on its class path through that plugin\'s descriptor'() {
-        given:
-        File library = new File(project, 'library')
-        compile(library, [], [Alpha: plugin('Alpha', '')])
-        File output = new File(project, 'classes')
+    void 'optional after/before plugins absent at compile time are still ordered at runtime'() {
+        given: 'Alpha and Beta/Gamma are compiled independently without each other on their compile classpaths'
+        File alphaDir = new File(project, 'alpha')
+        compile(alphaDir, [], [Alpha: plugin('Alpha', '')])
+        File consumersDir = new File(project, 'consumers')
+        compile(consumersDir, [], [Beta: plugin('Beta', "after = ['alpha']"), Gamma: plugin('Gamma', "before = ['alpha']")])
 
-        when:
-        compile(output, [library], [Beta: plugin('Beta', "after = ['alpha']"), Gamma: plugin('Gamma', "before = ['alpha']")])
-        def loader = loader(library, output)
+        when: 'both jars are on the runtime classpath together'
+        def loader = loader(alphaDir, consumersDir)
+        def orderMap = GrailsPluginAutoConfigurationOrder.computeOrder(definitions(loader).values())
+        def readerFactory = GrailsPluginAutoConfigurationOrder.wrap(
+                new CachingMetadataReaderFactory(new DefaultResourceLoader(loader)), orderMap)
 
-        then:
-        order(loader, 'BetaAutoConfiguration').after == ['AlphaAutoConfiguration']
-        order(loader, 'GammaAutoConfiguration').before == ['AlphaAutoConfiguration']
+        then: 'Spring Boot sees the cross-plugin ordering even though Alpha was absent when Beta and Gamma compiled'
+        readOrder(readerFactory, 'BetaAutoConfiguration').after == ['AlphaAutoConfiguration']
+        readOrder(readerFactory, 'GammaAutoConfiguration').before == ['AlphaAutoConfiguration']
 
         cleanup:
         loader?.close()
     }
 
-    void 'an ordering against an auto-configuration that is not a Grails plugin\'s is kept beside the generated one'() {
+    void 'an ordering against an auto-configuration that is not a Grails plugin\'s is kept beside the plugin order'() {
         given:
         File output = new File(project, 'classes')
 
@@ -99,12 +110,17 @@ class PluginAutoConfigurationOrderSpec extends Specification {
                                 "beforeName = 'org.example.SomethingAutoConfiguration')")
         ])
         def loader = loader(output)
-        def annotation = loader.loadClass('BetaAutoConfiguration').getAnnotation(AutoConfiguration)
+        def orderMap = GrailsPluginAutoConfigurationOrder.computeOrder(definitions(loader).values())
+        def readerFactory = GrailsPluginAutoConfigurationOrder.wrap(
+                new CachingMetadataReaderFactory(new DefaultResourceLoader(loader)), orderMap)
+        def metadata = readerFactory.getMetadataReader('BetaAutoConfiguration').annotationMetadata
+        def afterAttrs = metadata.getAnnotationAttributes(AutoConfigureAfter.name, true)
+        def beforeAttrs = metadata.getAnnotationAttributes(AutoConfigureBefore.name, true)
 
         then:
-        annotation.after()*.name == ['org.springframework.boot.autoconfigure.context.PropertyPlaceholderAutoConfiguration']
-        annotation.afterName() as List == ['AlphaAutoConfiguration']
-        annotation.beforeName() as List == ['org.example.SomethingAutoConfiguration']
+        (afterAttrs.value as List) == ['org.springframework.boot.autoconfigure.context.PropertyPlaceholderAutoConfiguration']
+        (afterAttrs.name as List) == ['AlphaAutoConfiguration']
+        (beforeAttrs.name as List) == ['org.example.SomethingAutoConfiguration']
 
         cleanup:
         loader?.close()
@@ -129,6 +145,63 @@ class PluginAutoConfigurationOrderSpec extends Specification {
         '@AutoConfiguration(beforeName)'  | plugin('Beta', '', "(beforeName = ['AlphaAutoConfiguration'])")
         '@AutoConfigureAfter(name)'       | plugin('Beta', '', '', "@org.springframework.boot.autoconfigure.AutoConfigureAfter(name = 'AlphaAutoConfiguration')")
         '@AutoConfigureBefore(name)'      | plugin('Beta', '', '', "@org.springframework.boot.autoconfigure.AutoConfigureBefore(name = 'AlphaAutoConfiguration')")
+    }
+
+    void 'Spring Boot AutoConfigurationImportSelector orders optional plugin siblings via GrailsPluginLifecycleInitializer'() {
+        given: 'Alpha, Beta (after alpha), and Gamma (before alpha) are compiled independently without each other on their compile classpaths'
+        File alphaDir = new File(project, 'boot-alpha')
+        compile(alphaDir, [], [Alpha: '''
+            @org.springframework.boot.autoconfigure.AutoConfiguration
+            @grails.plugins.metadata.GrailsPluginDescriptor
+            class AlphaGrailsPlugin extends grails.plugins.Plugin {
+                def beans = {
+                    bean('alphaMarker', String) { 'alpha' }
+                }
+            }
+        '''])
+        File betaDir = new File(project, 'boot-beta')
+        compile(betaDir, [], [Beta: '''
+            @org.springframework.boot.autoconfigure.AutoConfiguration
+            @grails.plugins.metadata.GrailsPluginDescriptor(after = ['alpha'])
+            class BetaGrailsPlugin extends grails.plugins.Plugin {
+                def beans = {
+                    bean('betaMarker', String) { 'beta' }
+                }
+            }
+        '''])
+        File gammaDir = new File(project, 'boot-gamma')
+        compile(gammaDir, [], [Gamma: '''
+            @org.springframework.boot.autoconfigure.AutoConfiguration
+            @grails.plugins.metadata.GrailsPluginDescriptor(before = ['alpha'])
+            class GammaGrailsPlugin extends grails.plugins.Plugin {
+                def beans = {
+                    bean('gammaMarker', String) { 'gamma' }
+                }
+            }
+        '''])
+
+        when: 'a Spring Boot context starts with GrailsPluginLifecycleInitializer and all three jars on the class path'
+        def classLoader = loader(alphaDir, betaDir, gammaDir)
+        def previous = Thread.currentThread().contextClassLoader
+        Thread.currentThread().contextClassLoader = classLoader
+        def context = new org.springframework.context.annotation.AnnotationConfigApplicationContext()
+        context.classLoader = classLoader
+        new grails.boot.config.GrailsPluginLifecycleInitializer().initialize(context)
+        context.register(EnableAutoConfigMarker)
+        context.refresh()
+        List<String> markerOrder = context.beanDefinitionNames.findAll { it in ['gammaMarker', 'alphaMarker', 'betaMarker'] }
+
+        then: 'Spring Boot processes GammaAutoConfiguration, then AlphaAutoConfiguration, then BetaAutoConfiguration'
+        markerOrder == ['gammaMarker', 'alphaMarker', 'betaMarker']
+
+        cleanup:
+        context?.close()
+        Thread.currentThread().contextClassLoader = previous
+        classLoader?.close()
+    }
+
+    @org.springframework.boot.autoconfigure.EnableAutoConfiguration
+    static class EnableAutoConfigMarker {
     }
 
     private static String plugin(String name, String descriptor, String autoConfiguration = '', String extra = '') {
@@ -163,9 +236,19 @@ class PluginAutoConfigurationOrderSpec extends Specification {
         new URLClassLoader(directories*.toURI()*.toURL() as URL[], PluginAutoConfigurationOrderSpec.classLoader)
     }
 
-    private static Map<String, List<String>> order(ClassLoader loader, String sibling) {
-        def annotation = loader.loadClass(sibling).getAnnotation(AutoConfiguration)
-        [after: annotation.afterName() as List, before: annotation.beforeName() as List]
+    private static Map<String, List<String>> readOrder(CachingMetadataReaderFactory factory, String sibling) {
+        readOrder((org.springframework.core.type.classreading.MetadataReaderFactory) factory, sibling)
+    }
+
+    private static Map<String, List<String>> readOrder(
+            org.springframework.core.type.classreading.MetadataReaderFactory factory, String sibling) {
+        def metadata = factory.getMetadataReader(sibling).annotationMetadata
+        def afterAttrs = metadata.getAnnotationAttributes(AutoConfigureAfter.name, true)
+        def beforeAttrs = metadata.getAnnotationAttributes(AutoConfigureBefore.name, true)
+        [
+                after : afterAttrs ? (afterAttrs.name as List) : [],
+                before: beforeAttrs ? (beforeAttrs.name as List) : []
+        ]
     }
 
     private static Map<String, grails.plugins.metadata.PluginDefinition> definitions(ClassLoader loader) {

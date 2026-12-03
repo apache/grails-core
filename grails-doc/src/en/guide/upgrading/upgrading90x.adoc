@@ -1799,10 +1799,11 @@ the one order. In it:
   resources and URL mappings. Grails 8 let the earlier plugin win for a view that is not precompiled, for a static
   resource and for a view the `GroovyPagesServlet` serves, and the later plugin for the others; these now follow the
   rule too. The application still wins over every plugin.
-* The auto-configuration a plugin's `beans` block compiles to is ordered by the compiler, after those of the plugins the
-  plugin depends on or names in `after` and before those it names in `before`. Ordering it against another Grails
-  plugin's with `@AutoConfigureAfter`, `@AutoConfigureBefore` or the ordering attributes of `@AutoConfiguration` is a
-  compilation error; ordering against a Spring Boot auto-configuration that is not a Grails plugin's stays allowed.
+* The auto-configuration a plugin's `beans` block compiles to is ordered at startup and ahead-of-time from the
+  discovered plugin descriptors, after those of the plugins the plugin depends on or names in `after` and before those
+  it names in `before` — including optional plugins absent when the plugin was compiled. Ordering it against another
+  Grails plugin's with `@AutoConfigureAfter`, `@AutoConfigureBefore` or the ordering attributes of `@AutoConfiguration`
+  is a compilation error; ordering against a Spring Boot auto-configuration that is not a Grails plugin's stays allowed.
 
 `dependsOn` means the plugin cannot work without the other one, so a dependency of the plugin's project must provide
 it. A plugin that depends on another only to come after it, when it is there, names it in `after` instead.

@@ -1,0 +1,435 @@
+/*
+ *  Licensed to the Apache Software Foundation (ASF) under one
+ *  or more contributor license agreements.  See the NOTICE file
+ *  distributed with this work for additional information
+ *  regarding copyright ownership.  The ASF licenses this file
+ *  to you under the Apache License, Version 2.0 (the
+ *  "License"); you may not use this file except in compliance
+ *  with the License.  You may obtain a copy of the License at
+ *
+ *    https://www.apache.org/licenses/LICENSE-2.0
+ *
+ *  Unless required by applicable law or agreed to in writing, software
+ *  distributed under the License is distributed on an "AS IS" BASIS,
+ *  WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ *  See the License for the specific language governing permissions and
+ *  limitations under the License.
+ */
+package grails.boot.config;
+
+import java.io.IOException;
+import java.util.Collection;
+import java.util.Collections;
+import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+
+import org.jspecify.annotations.Nullable;
+
+import org.springframework.beans.BeansException;
+import org.springframework.beans.factory.config.BeanPostProcessor;
+import org.springframework.beans.factory.config.ConfigurableListableBeanFactory;
+import org.springframework.beans.factory.support.BeanDefinitionRegistry;
+import org.springframework.beans.factory.support.BeanDefinitionRegistryPostProcessor;
+import org.springframework.beans.factory.support.RootBeanDefinition;
+import org.springframework.boot.autoconfigure.AutoConfigureAfter;
+import org.springframework.boot.autoconfigure.AutoConfigureBefore;
+import org.springframework.context.ConfigurableApplicationContext;
+import org.springframework.core.annotation.MergedAnnotations;
+import org.springframework.core.io.Resource;
+import org.springframework.core.io.ResourceLoader;
+import org.springframework.core.type.AnnotationMetadata;
+import org.springframework.core.type.ClassMetadata;
+import org.springframework.core.type.MethodMetadata;
+import org.springframework.core.type.classreading.CachingMetadataReaderFactory;
+import org.springframework.core.type.classreading.MetadataReader;
+import org.springframework.core.type.classreading.MetadataReaderFactory;
+import org.springframework.util.MultiValueMap;
+
+import grails.plugins.metadata.PluginDefinition;
+import org.apache.grails.core.plugins.PluginDiscovery;
+import org.apache.grails.core.plugins.PluginInfo;
+import org.apache.grails.core.plugins.PluginUtils;
+
+/**
+ * Orders the Spring Boot auto-configurations generated for Grails plugins' {@code beans} blocks
+ * according to the resolved Grails plugin graph at startup and during Spring AOT processing.
+ *
+ * <p>Rather than baking cross-plugin {@code @AutoConfiguration(afterName / beforeName)} edges into
+ * bytecode at compile time (which cannot see optional {@code after}/{@code before} plugins absent
+ * from a plugin's compile classpath and goes stale across incremental/module upgrades), this
+ * processor decorates Spring Boot's shared {@link MetadataReaderFactory} so
+ * {@code AutoConfigurationSorter} observes the live plugin ordering edges computed from the
+ * discovered {@link PluginDefinition}s.</p>
+ *
+ * @since 9.0
+ */
+public final class GrailsPluginAutoConfigurationOrder {
+
+    static final String SHARED_METADATA_READER_FACTORY_BEAN_NAME =
+            "org.springframework.boot.autoconfigure.internalCachingMetadataReaderFactory";
+
+    private static final String AUTO_CONFIGURE_AFTER = AutoConfigureAfter.class.getName();
+    private static final String AUTO_CONFIGURE_BEFORE = AutoConfigureBefore.class.getName();
+
+    private GrailsPluginAutoConfigurationOrder() {
+    }
+
+    /**
+     * Registers the runtime/AOT plugin auto-configuration ordering hook on the given context.
+     */
+    public static void register(ConfigurableApplicationContext applicationContext) {
+        PluginOrderMetadataReaderPostProcessor processor = new PluginOrderMetadataReaderPostProcessor(applicationContext);
+        applicationContext.addBeanFactoryPostProcessor(processor);
+    }
+
+    /**
+     * Computes the {@code after} and {@code before} auto-configuration class names for every plugin
+     * that declares a generated {@code autoConfiguration} sibling, following {@code dependsOn},
+     * {@code after}, and {@code before} transitively through plugins that have no sibling of their own.
+     */
+    public static Map<String, SiblingOrder> computeOrder(Collection<PluginDefinition> definitions) {
+        Map<String, PluginDefinition> byName = new LinkedHashMap<>();
+        for (PluginDefinition definition : definitions) {
+            byName.put(definition.getPluginName(), definition);
+        }
+        Map<String, SiblingOrder> result = new LinkedHashMap<>();
+        for (PluginDefinition definition : definitions) {
+            String sibling = definition.getAutoConfiguration();
+            if (sibling == null || sibling.isEmpty()) {
+                continue;
+            }
+            Set<String> after = collectSiblings(definition.getOrderedAfter(), byName, true, new LinkedHashSet<>(List.of(definition.getPluginName())));
+            Set<String> before = collectSiblings(definition.getBefore(), byName, false, new LinkedHashSet<>(List.of(definition.getPluginName())));
+            after.remove(sibling);
+            before.remove(sibling);
+            if (!after.isEmpty() || !before.isEmpty()) {
+                result.put(sibling, new SiblingOrder(
+                        Collections.unmodifiableSet(new LinkedHashSet<>(after)),
+                        Collections.unmodifiableSet(new LinkedHashSet<>(before))));
+            }
+        }
+        return Collections.unmodifiableMap(result);
+    }
+
+    private static Set<String> collectSiblings(
+            List<String> names,
+            Map<String, PluginDefinition> byName,
+            boolean after,
+            Set<String> visited) {
+        Set<String> found = new LinkedHashSet<>();
+        for (String name : names) {
+            if (!visited.add(name)) {
+                continue;
+            }
+            PluginDefinition other = byName.get(name);
+            if (other == null) {
+                continue;
+            }
+            String sibling = other.getAutoConfiguration();
+            if (sibling != null && !sibling.isEmpty()) {
+                found.add(sibling);
+            }
+            else {
+                found.addAll(collectSiblings(after ? other.getOrderedAfter() : other.getBefore(), byName, after, visited));
+            }
+        }
+        return found;
+    }
+
+    /**
+     * Additional {@code @AutoConfigureAfter} / {@code @AutoConfigureBefore} target class names derived
+     * from Grails plugin ordering for one plugin's generated auto-configuration class.
+     */
+    public record SiblingOrder(Set<String> after, Set<String> before) {
+    }
+
+    /**
+     * Wraps a {@link MetadataReaderFactory} so Spring Boot's {@code AutoConfigurationSorter} observes
+     * the computed plugin ordering edges for every plugin sibling auto-configuration.
+     */
+    public static MetadataReaderFactory wrap(MetadataReaderFactory delegate, Map<String, SiblingOrder> orderingBySibling) {
+        if (orderingBySibling.isEmpty()) {
+            return delegate;
+        }
+        return new PluginOrderMetadataReaderFactory(delegate, () -> orderingBySibling);
+    }
+
+    private static final class PluginOrderMetadataReaderPostProcessor
+            implements BeanDefinitionRegistryPostProcessor, BeanPostProcessor {
+
+        private final ConfigurableApplicationContext applicationContext;
+        private volatile @Nullable Map<String, SiblingOrder> cachedOrder;
+
+        PluginOrderMetadataReaderPostProcessor(ConfigurableApplicationContext applicationContext) {
+            this.applicationContext = applicationContext;
+        }
+
+        @Override
+        public void postProcessBeanDefinitionRegistry(BeanDefinitionRegistry registry) throws BeansException {
+            applicationContext.getBeanFactory().addBeanPostProcessor(this);
+            if (!registry.containsBeanDefinition(SHARED_METADATA_READER_FACTORY_BEAN_NAME)) {
+                RootBeanDefinition definition = new RootBeanDefinition(CachingMetadataReaderFactory.class,
+                        () -> new CachingMetadataReaderFactory(applicationContext));
+                registry.registerBeanDefinition(SHARED_METADATA_READER_FACTORY_BEAN_NAME, definition);
+            }
+        }
+
+        @Override
+        public void postProcessBeanFactory(ConfigurableListableBeanFactory beanFactory) throws BeansException {
+            // no-op
+        }
+
+        @Override
+        public Object postProcessAfterInitialization(Object bean, String beanName) throws BeansException {
+            if (SHARED_METADATA_READER_FACTORY_BEAN_NAME.equals(beanName) && bean instanceof MetadataReaderFactory factory &&
+                    !(bean instanceof PluginOrderMetadataReaderFactory)) {
+                return new PluginOrderMetadataReaderFactory(factory, this::resolveOrder);
+            }
+            return bean;
+        }
+
+        private Map<String, SiblingOrder> resolveOrder() {
+            Map<String, SiblingOrder> current = cachedOrder;
+            if (current != null) {
+                return current;
+            }
+            Collection<PluginDefinition> definitions = discoverDefinitions();
+            Map<String, SiblingOrder> computed = definitions.isEmpty() ? Map.of() : computeOrder(definitions);
+            cachedOrder = computed;
+            return computed;
+        }
+
+        private Collection<PluginDefinition> discoverDefinitions() {
+            Object discovery = applicationContext.getBeanFactory().getSingleton(PluginDiscovery.BEAN_NAME);
+            if (discovery instanceof PluginDiscovery pluginDiscovery) {
+                Map<String, PluginDefinition> defs = new LinkedHashMap<>();
+                for (PluginInfo info : pluginDiscovery.getPluginsInTopologicalOrder()) {
+                    PluginDefinition definition = info.getDefinition();
+                    if (definition != null) {
+                        defs.put(definition.getPluginName(), definition);
+                    }
+                }
+                return defs.values();
+            }
+            ClassLoader classLoader = applicationContext.getClassLoader();
+            if (classLoader == null) {
+                classLoader = GrailsPluginAutoConfigurationOrder.class.getClassLoader();
+            }
+            return PluginUtils.scanPluginDescriptorResources(classLoader).values();
+        }
+    }
+
+    @FunctionalInterface
+    private interface OrderSupplier {
+        Map<String, SiblingOrder> get();
+    }
+
+    private static final class PluginOrderMetadataReaderFactory implements MetadataReaderFactory {
+
+        private final MetadataReaderFactory delegate;
+        private final OrderSupplier orderSupplier;
+
+        PluginOrderMetadataReaderFactory(MetadataReaderFactory delegate, OrderSupplier orderSupplier) {
+            this.delegate = delegate;
+            this.orderSupplier = orderSupplier;
+        }
+
+        @Override
+        public ResourceLoader getResourceLoader() {
+            return delegate.getResourceLoader();
+        }
+
+        @Override
+        public MetadataReader getMetadataReader(String className) throws IOException {
+            return decorate(delegate.getMetadataReader(className));
+        }
+
+        @Override
+        public MetadataReader getMetadataReader(Resource resource) throws IOException {
+            return decorate(delegate.getMetadataReader(resource));
+        }
+
+        private MetadataReader decorate(MetadataReader reader) {
+            SiblingOrder order = orderSupplier.get().get(reader.getClassMetadata().getClassName());
+            if (order == null) {
+                return reader;
+            }
+            return new PluginOrderMetadataReader(reader, order);
+        }
+    }
+
+    private static final class PluginOrderMetadataReader implements MetadataReader {
+
+        private final MetadataReader delegate;
+        private final AnnotationMetadata annotationMetadata;
+
+        PluginOrderMetadataReader(MetadataReader delegate, SiblingOrder order) {
+            this.delegate = delegate;
+            this.annotationMetadata = new PluginOrderAnnotationMetadata(delegate.getAnnotationMetadata(), order);
+        }
+
+        @Override
+        public Resource getResource() {
+            return delegate.getResource();
+        }
+
+        @Override
+        public ClassMetadata getClassMetadata() {
+            return delegate.getClassMetadata();
+        }
+
+        @Override
+        public AnnotationMetadata getAnnotationMetadata() {
+            return annotationMetadata;
+        }
+    }
+
+    private static final class PluginOrderAnnotationMetadata implements AnnotationMetadata {
+
+        private final AnnotationMetadata delegate;
+        private final SiblingOrder order;
+
+        PluginOrderAnnotationMetadata(AnnotationMetadata delegate, SiblingOrder order) {
+            this.delegate = delegate;
+            this.order = order;
+        }
+
+        @Override
+        public @Nullable Map<String, Object> getAnnotationAttributes(String annotationName, boolean classValuesAsString) {
+            Map<String, Object> attrs = delegate.getAnnotationAttributes(annotationName, classValuesAsString);
+            if (AUTO_CONFIGURE_AFTER.equals(annotationName) && !order.after().isEmpty()) {
+                return mergeNames(attrs, order.after());
+            }
+            if (AUTO_CONFIGURE_BEFORE.equals(annotationName) && !order.before().isEmpty()) {
+                return mergeNames(attrs, order.before());
+            }
+            return attrs;
+        }
+
+        @Override
+        public @Nullable Map<String, Object> getAnnotationAttributes(String annotationName) {
+            return getAnnotationAttributes(annotationName, false);
+        }
+
+        private static Map<String, Object> mergeNames(@Nullable Map<String, Object> existing, Set<String> extraNames) {
+            Map<String, Object> merged = existing != null ? new LinkedHashMap<>(existing) : new LinkedHashMap<>();
+            merged.putIfAbsent("value", new String[0]);
+            Set<String> names = new LinkedHashSet<>();
+            Object currentNames = merged.get("name");
+            if (currentNames instanceof String[] array) {
+                Collections.addAll(names, array);
+            }
+            names.addAll(extraNames);
+            merged.put("name", names.toArray(String[]::new));
+            return merged;
+        }
+
+        @Override
+        public MergedAnnotations getAnnotations() {
+            return delegate.getAnnotations();
+        }
+
+        @Override
+        public Set<String> getAnnotationTypes() {
+            return delegate.getAnnotationTypes();
+        }
+
+        @Override
+        public Set<String> getMetaAnnotationTypes(String annotationName) {
+            return delegate.getMetaAnnotationTypes(annotationName);
+        }
+
+        @Override
+        public boolean hasAnnotation(String annotationName) {
+            return delegate.hasAnnotation(annotationName);
+        }
+
+        @Override
+        public boolean hasMetaAnnotation(String metaAnnotationName) {
+            return delegate.hasMetaAnnotation(metaAnnotationName);
+        }
+
+        @Override
+        public boolean isAnnotated(String annotationName) {
+            return delegate.isAnnotated(annotationName);
+        }
+
+        @Override
+        public @Nullable MultiValueMap<String, Object> getAllAnnotationAttributes(String annotationName, boolean classValuesAsString) {
+            return delegate.getAllAnnotationAttributes(annotationName, classValuesAsString);
+        }
+
+        @Override
+        public boolean hasAnnotatedMethods(String annotationName) {
+            return delegate.hasAnnotatedMethods(annotationName);
+        }
+
+        @Override
+        public Set<MethodMetadata> getAnnotatedMethods(String annotationName) {
+            return delegate.getAnnotatedMethods(annotationName);
+        }
+
+        @Override
+        public Set<MethodMetadata> getDeclaredMethods() {
+            return delegate.getDeclaredMethods();
+        }
+
+        @Override
+        public String getClassName() {
+            return delegate.getClassName();
+        }
+
+        @Override
+        public boolean isInterface() {
+            return delegate.isInterface();
+        }
+
+        @Override
+        public boolean isAnnotation() {
+            return delegate.isAnnotation();
+        }
+
+        @Override
+        public boolean isAbstract() {
+            return delegate.isAbstract();
+        }
+
+        @Override
+        public boolean isConcrete() {
+            return delegate.isConcrete();
+        }
+
+        @Override
+        public boolean isFinal() {
+            return delegate.isFinal();
+        }
+
+        @Override
+        public boolean isIndependent() {
+            return delegate.isIndependent();
+        }
+
+        @Override
+        public @Nullable String getEnclosingClassName() {
+            return delegate.getEnclosingClassName();
+        }
+
+        @Override
+        public @Nullable String getSuperClassName() {
+            return delegate.getSuperClassName();
+        }
+
+        @Override
+        public String[] getInterfaceNames() {
+            return delegate.getInterfaceNames();
+        }
+
+        @Override
+        public String[] getMemberClassNames() {
+            return delegate.getMemberClassNames();
+        }
+    }
+}

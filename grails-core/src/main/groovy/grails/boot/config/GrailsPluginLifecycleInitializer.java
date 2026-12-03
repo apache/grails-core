@@ -36,5 +36,6 @@ public class GrailsPluginLifecycleInitializer implements ApplicationContextIniti
     @Override
     public void initialize(ConfigurableApplicationContext applicationContext) {
         applicationContext.addBeanFactoryPostProcessor(new GrailsEarlyPluginRegistrationPostProcessor(applicationContext));
+        GrailsPluginAutoConfigurationOrder.register(applicationContext);
     }
 }

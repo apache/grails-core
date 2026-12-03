@@ -142,13 +142,13 @@ The rules for beans of the same name, or of the same type where an auto-configur
   later, so its `@ConditionalOnMissingBean` beans back off to those of the plugin it builds on.
 . To replace a bean that another plugin's `beans` block declares, register it from your plugin's `beanRegistrar()`.
 
-The compiler orders the auto-configuration a plugin's `beans` block compiles to after those of the plugins the plugin
-depends on or names in `after`, and before those it names in `before`, and records it in the plugin's descriptor, so a
-plugin compiled later finds it. Do not order a plugin's `beans` block against another Grails plugin with
-`@AutoConfigureAfter`, `@AutoConfigureBefore` or the `after`, `before`, `afterName` and `beforeName` of
-`@AutoConfiguration`: the compiler reports it as an error, asking for `after` or `before` on `@GrailsPluginDescriptor`.
-Ordering against a Spring Boot auto-configuration that belongs to no Grails plugin, such as
-`WebMvcAutoConfiguration`, stays allowed, and the compiler adds the plugin order to it.
+Grails orders the auto-configuration a plugin's `beans` block compiles to at startup and ahead-of-time from the
+discovered plugin descriptors: after those of the plugins the plugin depends on or names in `after`, and before those it
+names in `before` — including optional plugins that were absent when the plugin was compiled. Do not order a plugin's
+`beans` block against another Grails plugin with `@AutoConfigureAfter`, `@AutoConfigureBefore` or the `after`, `before`,
+`afterName` and `beforeName` of `@AutoConfiguration`: the compiler reports it as an error, asking for `after` or `before`
+on `@GrailsPluginDescriptor`. Ordering against a Spring Boot auto-configuration that belongs to no Grails plugin, such
+as `WebMvcAutoConfiguration`, stays allowed, and Grails merges the plugin order with it.
 
 An application that runs on code generated ahead of time made its beans with the plugins in the order of the build.
 It checks at startup that it runs with the plugins in that same order, and stops with an exception naming both orders

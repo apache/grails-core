@@ -43,17 +43,14 @@ import org.apache.grails.plugin.descriptor.PluginDescriptorWriter
 import org.grails.compiler.beans.GrailsBeansASTTransformation
 
 /**
- * Orders the auto-configuration a plugin's {@code beans} block compiles onto (its sibling) as the plugins
- * are ordered. The sibling comes after the siblings of the plugins the descriptor depends on or names in
- * {@code after}, and before those of the plugins it names in {@code before}; a plugin without a sibling is
- * looked through, to the siblings of the plugins it is ordered against in the same direction. The order is
- * merged into the sibling's {@code @AutoConfiguration} as {@code afterName} and {@code beforeName}, beside
- * any ordering against auto-configurations that are not Grails plugins'.
+ * Validates that a plugin's {@code beans} block auto-configuration does not declare a hand-written
+ * Spring Boot ordering ({@code @AutoConfiguration(after/before)}, {@code @AutoConfigureAfter},
+ * {@code @AutoConfigureBefore}) against another Grails plugin's generated auto-configuration.
  *
- * <p>The other plugins are found in the same compilation, and on the class path through their
- * {@code plugin.properties}, whose {@code autoConfiguration} names their sibling. A hand-written ordering
- * on the plugin that names another plugin's sibling is an error: the plugins' order is declared once, on
- * {@link GrailsPluginDescriptor}.</p>
+ * <p>The actual ordering edges between plugin auto-configurations are applied at startup and AOT time
+ * by {@link grails.boot.config.GrailsPluginAutoConfigurationOrder} from the resolved plugin graph, so
+ * optional {@code after}/{@code before} plugins absent at compile time are still ordered and
+ * cross-module incremental compilations never bake stale ordering into bytecode.</p>
  */
 @CompileStatic
 @PackageScope
@@ -154,8 +151,8 @@ final class PluginAutoConfigurationOrder {
     }
 
     /**
-     * Orders the sibling of a plugin compiled in this compilation, if it has one, and reports a hand-written
-     * ordering on it that names another plugin's sibling.
+     * Validates that a plugin's sibling auto-configuration does not hand-write ordering against
+     * another Grails plugin's sibling.
      */
     static void apply(ClassNode pluginClass, SourceUnit source, CompilationUnit compilationUnit) {
         ClassNode sibling = (ClassNode) pluginClass.getNodeMetaData(GrailsBeansASTTransformation.AUTO_CONFIGURATION_SIBLING_METADATA)
@@ -170,13 +167,6 @@ final class PluginAutoConfigurationOrder {
         }
         Catalog catalog = catalog(compilationUnit)
         rejectHandWrittenPluginOrder(sibling, plugin, catalog, source)
-
-        Set<String> after = siblings(plugin.after, catalog, true, [plugin.name] as Set<String>)
-        Set<String> before = siblings(plugin.before, catalog, false, [plugin.name] as Set<String>)
-        after.remove(sibling.name)
-        before.remove(sibling.name)
-        merge(autoConfiguration, AFTER_NAME, after)
-        merge(autoConfiguration, BEFORE_NAME, before)
     }
 
     private static Catalog catalog(CompilationUnit compilationUnit) {
@@ -204,27 +194,6 @@ final class PluginAutoConfigurationOrder {
         new OrderedPlugin(name, List.copyOf(after), before, sibling?.name)
     }
 
-    /**
-     * The siblings of the named plugins; through a plugin without one, those of the plugins it comes after (or
-     * before) in turn.
-     */
-    private static Set<String> siblings(List<String> names, Catalog catalog, boolean after, Set<String> visited) {
-        Set<String> found = new LinkedHashSet<>()
-        for (String name : names) {
-            if (!visited.add(name)) {
-                continue
-            }
-            OrderedPlugin other = catalog.find(name)
-            if (other?.autoConfiguration) {
-                found.add(other.autoConfiguration)
-            }
-            else if (other != null) {
-                found.addAll(siblings(after ? other.after : other.before, catalog, after, visited))
-            }
-        }
-        found
-    }
-
     private static void rejectHandWrittenPluginOrder(ClassNode sibling, OrderedPlugin plugin, Catalog catalog, SourceUnit source) {
         for (AnnotationNode annotation : sibling.annotations) {
             List<String> members
@@ -243,24 +212,13 @@ final class PluginAutoConfigurationOrder {
                     if (other != null && other != plugin.name) {
                         String message = "@${annotation.classNode.nameWithoutPackage}(${member} = ...) on the Grails " +
                                 "plugin ${plugin.name} names ${named}, the auto-configuration of the Grails plugin " +
-                                "${other}: use after/before on @GrailsPluginDescriptor instead, and the compiler " +
+                                "${other}: use after/before on @GrailsPluginDescriptor instead, and Grails " +
                                 'orders the plugins\' auto-configurations as it orders the plugins'
                         source.addErrorAndContinue(new SyntaxException(message, annotation.lineNumber, annotation.columnNumber))
                     }
                 }
             }
         }
-    }
-
-    private static void merge(AnnotationNode annotation, String member, Set<String> generated) {
-        if (!generated) {
-            return
-        }
-        Set<String> names = new LinkedHashSet<>(strings(annotation.getMember(member)))
-        names.addAll(generated)
-        ListExpression list = new ListExpression()
-        names.each { String name -> list.addExpression(new ConstantExpression(name)) }
-        annotation.setMember(member, list)
     }
 
     /** The strings, or the names of the classes, an annotation member holds. */
