@@ -190,6 +190,9 @@ public class Sitemesh3LayoutFinder implements DecoratorSelector<SiteMeshContext>
         }
 
         String path = GrailsResourceUtils.cleanPath(GrailsResourceUtils.appendPiecesForUri(LAYOUTS_PATH, name));
+        if (!isWithinViews(path)) {
+            return null;
+        }
         GroovyPageScriptSource view = groovyPageLocator != null ? groovyPageLocator.findViewByPath(path) : null;
         String resolved = view != null ? path : null;
 
@@ -197,6 +200,22 @@ public class Sitemesh3LayoutFinder implements DecoratorSelector<SiteMeshContext>
             namedDecoratorCache.put(name, new LayoutCacheValue(resolved));
         }
         return resolved;
+    }
+
+    /**
+     * Whether a cleaned layout path names a view in the views directory. A layout name may use {@code ..} to name
+     * a view outside {@code /layouts}, but not one above the views directory, and may not contain {@code %}.
+     */
+    private static boolean isWithinViews(String path) {
+        if (path.indexOf('%') >= 0) {
+            return false;
+        }
+        for (String segment : path.split("/")) {
+            if ("..".equals(segment)) {
+                return false;
+            }
+        }
+        return true;
     }
 
     private static String[] toArray(String value) {

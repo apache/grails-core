@@ -34,6 +34,7 @@ import org.springframework.mock.web.MockServletContext
 import org.springframework.web.context.request.RequestContextHolder
 
 import spock.lang.Specification
+import spock.lang.Unroll
 
 class Sitemesh3LayoutFinderSpec extends Specification {
 
@@ -83,6 +84,48 @@ class Sitemesh3LayoutFinderSpec extends Specification {
         then:
         1 * locator.findViewByPath('/layouts/meta-layout') >> Mock(GroovyPageScriptSource)
         paths == ['/layouts/meta-layout'] as String[]
+    }
+
+    void 'a layout name may use .. to name a view elsewhere in the views directory'() {
+        given:
+        Content content = contentWithMetaLayout('../shared/main')
+
+        when:
+        String[] paths = finder.selectDecoratorPaths(content, context)
+
+        then:
+        1 * locator.findViewByPath('/shared/main') >> Mock(GroovyPageScriptSource)
+        paths == ['/shared/main'] as String[]
+    }
+
+    @Unroll('a layout name that reaches above the views directory names no layout: #layoutName')
+    void 'a layout name that reaches above the views directory names no layout'() {
+        given:
+        finder.cacheEnabled = true
+        request.setAttribute(WebUtils.LAYOUT_ATTRIBUTE, layoutName)
+
+        when:
+        String[] paths = finder.selectDecoratorPaths(contentWithMetaLayout(layoutName), context)
+
+        then:
+        0 * locator.findViewByPath(_)
+        paths.length == 0
+
+        where:
+        layoutName << ['../../main', '../shared/../../main', '../../../../main', '/../../main', '..\\..\\main',
+                       'x:/../../../main', '%2e%2e/%2e%2e/main', 'main%2f..']
+    }
+
+    void 'a meta layout that reaches above the views directory names no layout'() {
+        given:
+        Content content = contentWithMetaLayout('../../main')
+
+        when:
+        String[] paths = finder.selectDecoratorPaths(content, context)
+
+        then:
+        0 * locator.findViewByPath(_)
+        paths.length == 0
     }
 
     void 'falls back to configured default when no controller is bound'() {
