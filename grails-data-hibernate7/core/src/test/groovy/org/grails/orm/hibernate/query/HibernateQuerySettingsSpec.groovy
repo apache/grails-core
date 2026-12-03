@@ -81,8 +81,9 @@ class HibernateQuerySettingsSpec extends Specification {
         HibernateQuerySettings.from([(key): raw])
 
         then:
-        IllegalArgumentException e = thrown()
+        NumberFormatException e = thrown()
         e.message == "Query argument '${key}' must be a whole number but was '${raw}'".toString()
+        e.cause != null
 
         where:
         key         | raw

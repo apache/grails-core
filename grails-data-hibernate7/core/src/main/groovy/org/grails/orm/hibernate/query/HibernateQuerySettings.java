@@ -46,7 +46,7 @@ record HibernateQuerySettings(Integer fetchSize, Integer timeout, Boolean readOn
      *
      * @param args the arguments, may be {@code null}
      * @return the settings, never {@code null}
-     * @throws IllegalArgumentException when a value cannot be converted; the message names the argument
+     * @throws NumberFormatException (an {@link IllegalArgumentException}) when a value cannot be converted; the message names the argument
      */
     public static HibernateQuerySettings from(Map<?, ?> args) {
         if (args == null || args.isEmpty()) {
@@ -70,8 +70,11 @@ record HibernateQuerySettings(Integer fetchSize, Integer timeout, Boolean readOn
             return HqlQueryMethods.toInteger(value);
         }
         catch (RuntimeException e) {
-            throw new IllegalArgumentException(
-                    "Query argument '" + argument + "' must be a whole number but was '" + value + "'", e);
+            // a NumberFormatException, as a value that is not a number was before: a caller that catches it still does
+            NumberFormatException failure = new NumberFormatException(
+                    "Query argument '" + argument + "' must be a whole number but was '" + value + "'");
+            failure.initCause(e);
+            throw failure;
         }
     }
 }
