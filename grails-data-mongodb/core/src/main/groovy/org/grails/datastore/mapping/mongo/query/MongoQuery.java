@@ -549,6 +549,10 @@ public class MongoQuery extends BsonQuery implements QueryArgumentsAware {
      * negation matches none.
      */
     private Criterion membership(String property, Collection<?> values, boolean negated) {
+        if (values.isEmpty()) {
+            // a test against no value is false, not unknown, for every row, also for one without a value
+            return new In(property, values);
+        }
         if (values.stream().noneMatch(Objects::isNull)) {
             return known(property, new In(property, values), negated);
         }

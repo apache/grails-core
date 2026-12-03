@@ -385,6 +385,23 @@ class AggregateSubquerySpec extends GrailsDataTckSpec<GrailsDataMongoTckManager>
         new DetachedCriteria(AggSubPerson).build { or { notIn('age', young()); eq('firstName', 'Unknown') } }.list()*.firstName.sort() == ['Bart', 'Unknown']
     }
 
+    void "a membership in a subquery that selects no value is false for every row, so its negation keeps the row without a value"() {
+        given: 'two people with an age and one without, and a subquery that selects no row'
+        new AggSubPerson(firstName: 'Homer', age: 10).save(flush: true, failOnError: true)
+        new AggSubPerson(firstName: 'Bart', age: 20).save(flush: true, failOnError: true)
+        new AggSubPerson(firstName: 'Unknown').save(flush: true, failOnError: true)
+        manager.session.clear()
+        def none = { -> new DetachedCriteria(AggSubPerson).build { gt('age', 100) }.property('age') }
+
+        expect: 'in selects no row'
+        new DetachedCriteria(AggSubPerson).build { inList('age', none()) }.list().isEmpty()
+
+        and: 'not in selects every row, also the one without an age, as in SQL'
+        new DetachedCriteria(AggSubPerson).build { notIn('age', none()) }.list()*.firstName.sort() == ['Bart', 'Homer', 'Unknown']
+        new DetachedCriteria(AggSubPerson).build { not { inList('age', none()) } }.list()*.firstName.sort() == ['Bart', 'Homer', 'Unknown']
+        new DetachedCriteria(AggSubPerson).build { not { notIn('age', none()) } }.list().isEmpty()
+    }
+
     void "not in a subquery changes and removes only the rows with another value, not the one without a value"() {
         given:
         new AggSubPerson(firstName: 'Homer', age: 10).save(flush: true, failOnError: true)
