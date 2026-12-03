@@ -137,7 +137,7 @@ public class HibernateCriteriaBuilder extends GroovyObjectSupport implements Bui
     private final SessionFactory sessionFactory;
     private final boolean participate;
     private final org.hibernate.query.criteria.HibernateCriteriaBuilder cb;
-    private final HibernateQuery hibernateQuery;
+    private HibernateQuery hibernateQuery;
     private Class<?> targetClass;
     private CriteriaQuery<?> criteriaQuery;
     private boolean uniqueResult = false;
@@ -171,6 +171,7 @@ public class HibernateCriteriaBuilder extends GroovyObjectSupport implements Bui
         HibernateSession session = (HibernateSession) datastore.connect();
         hibernateQuery = new HibernateQuery(
                 session, (GrailsHibernatePersistentEntity) datastore.getMappingContext().getPersistentEntity(targetClass.getName()));
+        hibernateQuery.setRowForEachElement(true);
         setDefaultFlushMode(GrailsHibernateTemplate.FLUSH_AUTO);
         criteriaMethodInvoker = new CriteriaMethodInvoker(this);
     }
@@ -370,13 +371,26 @@ public class HibernateCriteriaBuilder extends GroovyObjectSupport implements Bui
      */
     @Override
     public BuildableCriteria join(String associationPath) {
-        join(associationPath, JoinType.INNER);
+        if (criteriaMethodInvoker.isInJunction()) {
+            // inside and, or and not, join is only the fetch mode of the criteria, as it was when the criteria
+            // evaluated the closure of the junction themselves, so it neither fetches nor joins the association
+            hibernateQuery.getDetachedCriteria().join(associationPath);
+        } else {
+            join(associationPath, JoinType.INNER);
+        }
         return this;
     }
 
     @Override
     public BuildableCriteria join(String property, JoinType joinType) {
-        hibernateQuery.join(property, joinType);
+        if (criteriaMethodInvoker.isInJunction()) {
+            // inside and, or and not, join gives the criteria the join type of the association and fetches nothing,
+            // as it did when the criteria evaluated the closure of the junction themselves, so the bags of two joins
+            // are not fetched together
+            hibernateQuery.getDetachedCriteria().join(property, joinType);
+        } else {
+            hibernateQuery.join(property, joinType);
+        }
         return this;
     }
 
@@ -396,7 +410,13 @@ public class HibernateCriteriaBuilder extends GroovyObjectSupport implements Bui
      */
     @Override
     public BuildableCriteria select(String associationPath) {
-        hibernateQuery.select(associationPath);
+        if (criteriaMethodInvoker.isInJunction()) {
+            // inside and, or and not, select is only the fetch mode of the criteria, as it was when the criteria
+            // evaluated the closure of the junction themselves, so the query still returns the queried class
+            hibernateQuery.getDetachedCriteria().select(associationPath);
+        } else {
+            hibernateQuery.select(associationPath);
+        }
         return this;
     }
 
@@ -998,19 +1018,19 @@ public class HibernateCriteriaBuilder extends GroovyObjectSupport implements Bui
 
     @Override
     public Criteria and(Closure<?> callable) {
-        hibernateQuery.and(callable);
+        hibernateQuery.and(criteriaMethodInvoker.evaluatedByBuilder(callable));
         return this;
     }
 
     @Override
     public Criteria or(Closure<?> callable) {
-        hibernateQuery.or(callable);
+        hibernateQuery.or(criteriaMethodInvoker.evaluatedByBuilder(callable));
         return this;
     }
 
     @Override
     public Criteria not(Closure<?> callable) {
-        hibernateQuery.not(callable);
+        hibernateQuery.not(criteriaMethodInvoker.evaluatedByBuilder(callable));
         return this;
     }
 
@@ -1390,21 +1410,27 @@ public class HibernateCriteriaBuilder extends GroovyObjectSupport implements Bui
 
     @Override
     public Object list(@DelegatesTo(Criteria.class) Closure<?> c) {
-        hibernateQuery.setDetachedCriteria(new DetachedCriteria<>(targetClass));
         return invokeMethod(CriteriaMethods.LIST_CALL.getName(), new Object[] {c});
     }
 
     public List<?> list() {
-        return hibernateQuery.list();
+        try {
+            return hibernateQuery.list();
+        } finally {
+            resetQueryState();
+        }
     }
 
     public Object singleResult() {
-        return hibernateQuery.singleResult();
+        try {
+            return hibernateQuery.singleResult();
+        } finally {
+            resetQueryState();
+        }
     }
 
     @Override
     public Object list(Map<String, ?> params, @DelegatesTo(Criteria.class) Closure<?> c) {
-        hibernateQuery.setDetachedCriteria(new DetachedCriteria<>(targetClass));
         return invokeMethod(CriteriaMethods.LIST_CALL.getName(), new Object[] {params, c});
     }
 
@@ -1465,6 +1491,23 @@ public class HibernateCriteriaBuilder extends GroovyObjectSupport implements Bui
      */
     public CriteriaQuery<?> getInstance() {
         return criteriaQuery;
+    }
+
+    /**
+     * Ends a call: replaces the query with a new one and clears the result mode the call selected, so
+     * nothing a call set, in its closure or through the builder, reaches the next call. A call runs with
+     * what the builder holds when it starts. The query is replaced and not cleared because a paged
+     * result list keeps the query it was built from, to count its total later.
+     */
+    void resetQueryState() {
+        hibernateQuery = new HibernateQuery(
+                (HibernateSession) hibernateQuery.getSession(), hibernateQuery.getEntity());
+        hibernateQuery.setRowForEachElement(true);
+        uniqueResult = false;
+        scroll = false;
+        count = false;
+        distinct = false;
+        paginationEnabledList = false;
     }
 
     /** Set whether a unique result should be returned */
