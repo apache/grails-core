@@ -253,6 +253,7 @@ class UniqueNullsHibernate7Spec extends HibernateGormDatastoreSpec {
         'Oracle'      || UniqueNulls.VALUE   | true
         'MSSQLServer' || UniqueNulls.VALUE   | false
         'Derby'       || UniqueNulls.VALUE   | false
+        'DB2'         || UniqueNulls.SKIP    | false
         'PostgreSQL'  || UniqueNulls.SKIP    | false
         'MySQL'       || UniqueNulls.SKIP    | false
         'REGULAR'     || UniqueNulls.SKIP    | false

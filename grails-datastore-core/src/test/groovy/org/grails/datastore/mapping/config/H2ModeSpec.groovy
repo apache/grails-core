@@ -42,6 +42,16 @@ class H2ModeSpec extends Specification {
         'jdbc:h2:mem:test;MODE=MariaDB'      || H2Mode.MARIADB     | DatabasePlatform.MARIADB
         'jdbc:h2:mem:test;MODE=DB2'          || H2Mode.DB2         | DatabasePlatform.DB2_LUW
         'jdbc:h2:mem:test;MODE=Sybase'       || H2Mode.SYBASE      | DatabasePlatform.SYBASE
+        'jdbc:h2:mem:test;mode=oracle'       || H2Mode.ORACLE      | DatabasePlatform.ORACLE
+        'jdbc:h2:mem:test;INIT=SELECT 1\\;MODE=Oracle' || H2Mode.REGULAR | DatabasePlatform.H2
+        'jdbc:h2:mem:test;INIT=SELECT 1\\\\;MODE=Oracle' || H2Mode.ORACLE | DatabasePlatform.ORACLE
+        'jdbc:h2:mem:test;MODE =Oracle' || H2Mode.REGULAR | DatabasePlatform.H2
+        'JDBC:H2:MEM:TEST;MODE=ORACLE' || H2Mode.ORACLE | DatabasePlatform.ORACLE
+        'jdbc:h2:mem:test\\;MODE=Oracle' || H2Mode.ORACLE | DatabasePlatform.ORACLE
+        'jdbc:h2:mem:test;MODE=Ora\\cle' || H2Mode.ORACLE | DatabasePlatform.ORACLE
+        'jdbc:h2:mem:test;MODE\\=Oracle' || H2Mode.ORACLE | DatabasePlatform.ORACLE
+        'jdbc:h2:mem:test;INIT=a\\' || H2Mode.REGULAR | DatabasePlatform.H2
+        'jdbc:h2:mem:test;INIT=SET MODE Oracle;MODE=MySQL' || H2Mode.MYSQL | DatabasePlatform.MYSQL
         'Oracle'                             || H2Mode.ORACLE      | DatabasePlatform.ORACLE
         'unknown_mode'                       || H2Mode.REGULAR     | DatabasePlatform.H2
     }

@@ -96,7 +96,7 @@ public enum UniqueNullsPerDialect {
             String modeSpec = (h2Mode != null && !h2Mode.trim().isEmpty()) ? h2Mode : jdbcUrl;
             if (modeSpec != null) {
                 DatabasePlatform platform = DatabasePlatform.resolveForH2(modeSpec);
-                if (platform == DatabasePlatform.ORACLE || platform == DatabasePlatform.DB2_LUW) {
+                if (platform == DatabasePlatform.ORACLE) {
                     return ORACLE;
                 }
                 if (platform == DatabasePlatform.SQL_SERVER || platform == DatabasePlatform.DERBY || platform == DatabasePlatform.SYBASE) {

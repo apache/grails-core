@@ -66,6 +66,7 @@ class UniqueNullsPerDialectSpec extends Specification {
         'jdbc:h2:mem:db;LOCK_TIMEOUT=10000' || UniqueNulls.SKIP  | false
         'jdbc:h2:mem:db;MODE=PostgreSQL'    || UniqueNulls.SKIP  | false
         'jdbc:h2:mem:db;MODE=MySQL'         || UniqueNulls.SKIP  | false
+        'jdbc:h2:mem:db;MODE=DB2'           || UniqueNulls.SKIP  | false
         'jdbc:h2:mem:db;MODE=Oracle'        || UniqueNulls.VALUE | true
         'jdbc:h2:mem:db;MODE=MSSQLServer'   || UniqueNulls.VALUE | false
         'jdbc:h2:mem:db;MODE=Derby'         || UniqueNulls.VALUE | false
