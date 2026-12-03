@@ -293,13 +293,13 @@ public class JpaCriteriaQueryCreator<T> {
         Set<String> blockBags = blockPaths.stream().flatMap(path -> bagsOnPath(path).stream()).collect(Collectors.toSet());
         // the count of a criteria query with a block of a collection counts the rows of the join of the block
         boolean countsBlockRows = blockPaths.stream().anyMatch(path -> firstCollection(path.split("\\.", -1)) >= 0);
-        // the collections that only the criteria of a criteria query join, as a block inside a junction and a property
-        // of a collection do: such a join fetches nothing, and repeats the elements of a bag that the query fetches
+        // the collections that only the criteria of a query join, as a block inside a junction and a property of a
+        // collection of a criteria query do, and a block and an alias of a where query or a detached criteria: such a
+        // join fetches nothing, and repeats the elements of a bag that the query fetches
         Set<String> criteriaCollections = new HashSet<>();
-        if (hibernateQuery != null && hibernateQuery.isRowForEachElement()) {
-            criteriaPaths.forEach(path -> collectCollectionPaths(path, criteriaCollections));
-            criteriaCollections.removeAll(joinedCollections);
-        }
+        criteriaPaths.forEach(path -> collectCollectionPaths(path, criteriaCollections));
+        criteriaCollections.removeAll(joinedCollections);
+        boolean criteriaQuery = hibernateQuery != null && hibernateQuery.isRowForEachElement();
         long bagsOutsideBlocks = associationPaths.stream()
                 .filter(path -> !blockPaths.contains(path))
                 .flatMap(path -> bagsOnPath(path).stream()).filter(bag -> !blockBags.contains(bag)).distinct().count();
@@ -345,14 +345,17 @@ public class JpaCriteriaQueryCreator<T> {
             // too, where the fetch argument of a criteria list was ignored on 8.0.x; the count joins it as before
             boolean deferredNextToBlock = !scrolled && !deferred && bag != null && bagsOutsideBlocks == 1 &&
                     !blockBags.isEmpty() && !blockBags.contains(bag);
-            // and so is the only bag that the query fetches next to a collection that only its criteria join
-            boolean deferredNextToCriteria = !scrolled && !deferred && !deferredNextToAlias && bag != null && bags == 1 &&
-                    criteriaCollections.stream().anyMatch(collectionPath -> !collectionPath.equals(bag));
+            // and so is the only bag that a criteria query fetches next to a collection that only its criteria join
+            boolean deferredNextToCriteria = criteriaQuery && !scrolled && !deferred && !deferredNextToAlias && bag != null &&
+                    bags == 1 && criteriaCollections.stream().anyMatch(collectionPath -> !collectionPath.equals(bag));
+            // a where query and a detached criteria fetch a collection with the query next to such a join
+            boolean nextToCriteriaCollection = !criteriaQuery && collection >= 0 &&
+                    criteriaCollections.stream().anyMatch(collectionPath -> !collectionPath.equals(path));
             // The count of such a query, of one that loads the bag after the query next to an alias, and of one with a
             // block of a collection, counts the rows of the joins that its criteria and aliases make, as on 8.0.x: it
             // leaves the collection of a block to the join of the block, and does not join a collection that the list
             // only fetches, unless the query sorts by it or has criteria on it
-            boolean fetchedOnly = (countsBlockRows || deferredNextToCriteria || deferredNextToAlias) &&
+            boolean fetchedOnly = (countsBlockRows || deferredNextToCriteria || deferredNextToAlias || nextToCriteriaCollection) &&
                     !goesThrough(sortedPaths, path) && !goesThrough(criteriaPaths, path);
             if (countsList && collection >= 0 && (blockPaths.contains(path) || fetchedOnly)) {
                 // a right join loads the collection of the block after the query, so the pages go through the rows of

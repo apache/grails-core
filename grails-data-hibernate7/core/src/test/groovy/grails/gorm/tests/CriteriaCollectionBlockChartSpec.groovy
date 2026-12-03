@@ -18,6 +18,7 @@
  */
 package grails.gorm.tests
 
+import grails.gorm.DetachedCriteria
 import grails.gorm.PagedResultList
 import grails.gorm.annotation.Entity
 import org.apache.grails.data.hibernate7.core.GrailsDataHibernate7TckManager
@@ -28,10 +29,11 @@ import org.hibernate.Hibernate
 import jakarta.persistence.criteria.JoinType
 
 /**
- * The results of a criteria query with criteria on a collection, next to a collection that it fetches or sorts by, as
- * a chart: one row for each query, with what it returns. The chart defines these results on purpose, so that a change
- * to one of them is seen. Many of the rows are the results of 8.0.x, which a count and the total of a page keep: they
- * count the rows of the join of an association block, and not the instances.
+ * The results of a criteria query, and of a where query and a detached criteria, with criteria on a collection, next
+ * to a collection that it fetches or sorts by, as a chart: one row for each query, with what it returns. The chart
+ * defines these results on purpose, so that a change to one of them is seen. Many of the rows are the results of
+ * 8.0.x, which a count and the total of a page keep: they count the rows of the join of an association block or an
+ * alias, and not the instances.
  *
  * <p>The teams have a set of players: t1 has the players p1 and p2, and t2 has none. The squads have a bag of coaches
  * and a bag of members: s1 has the coaches c1 and c2 and the members m1 and m2, s2 has the member m3 and no coach, s3
@@ -148,6 +150,16 @@ class CriteriaCollectionBlockChartSpec extends GrailsDataTckSpec<GrailsDataHiber
         'page 0 of one row of a block of a bag sorted by name'                                | { RequestedJoinChartSquad.createCriteria().list(sort: 'name', max: 1, offset: 0) { coaches { like('name', '%') } } }                                   || 's1 members lazy coaches [c1, c2]; total 4'
         'page 1 of one row of a block of a bag sorted by name'                                | { RequestedJoinChartSquad.createCriteria().list(sort: 'name', max: 1, offset: 1) { coaches { like('name', '%') } } }                                   || 's1 members lazy coaches [c1, c2]; total 4'
         'page 2 of one row of a block of a bag sorted by name'                                | { RequestedJoinChartSquad.createCriteria().list(sort: 'name', max: 1, offset: 2) { coaches { like('name', '%') } } }                                   || 's3 members lazy coaches [c3]; total 4'
+        'page 0 of one row of a where query with a block of a bag, next to a fetched bag'     | { RequestedJoinChartSquad.where { coaches { name ==~ '%' } }.list(fetch: [members: 'join'], max: 1, offset: 0) }                                       || 's1 members [m1, m2] coaches lazy; total 4'
+        'page 1 of one row of a where query with a block of a bag, next to a fetched bag'     | { RequestedJoinChartSquad.where { coaches { name ==~ '%' } }.list(fetch: [members: 'join'], max: 1, offset: 1) }                                       || 's1 members [m1, m2] coaches lazy; total 4'
+        'page 2 of one row of a where query with a block of a bag, next to a fetched bag'     | { RequestedJoinChartSquad.where { coaches { name ==~ '%' } }.list(fetch: [members: 'join'], max: 1, offset: 2) }                                       || 's3 members [] coaches lazy; total 4'
+        'page 3 of one row of a where query with a block of a bag, next to a fetched bag'     | { RequestedJoinChartSquad.where { coaches { name ==~ '%' } }.list(fetch: [members: 'join'], max: 1, offset: 3) }                                       || 's4 members [m4] coaches lazy; total 4'
+        'page of a where query with a block of a bag next to a fetched bag'                   | { RequestedJoinChartSquad.where { coaches { name ==~ '%' } }.list(fetch: [members: 'join'], max: 10) }                                                 || 's1 members [m1, m1, m2, m2] coaches lazy, s3 members [] coaches lazy, s4 members [m4] coaches lazy; total 4'
+        'page of a detached criteria with an alias of a bag after join of another bag'        | { new DetachedCriteria(RequestedJoinChartSquad).build { createAlias('coaches', 'c'); like('c.name', '%'); join('members') }.list(max: 10) }            || 's1 members [m1, m1, m2, m2] coaches lazy, s3 members [] coaches lazy, s4 members [m4] coaches lazy; total 4'
+        'page of a detached criteria with an alias of a bag next to a fetched bag'            | { new DetachedCriteria(RequestedJoinChartSquad).build { createAlias('coaches', 'c'); like('c.name', '%') }.list(max: 10, fetch: [members: 'join']) }   || 's1 members [m1, m1, m2, m2] coaches lazy, s3 members [] coaches lazy, s4 members [m4] coaches lazy; total 4'
+        'count of a where query with a block of a bag after join of another bag'              | { RequestedJoinChartSquad.where { coaches { name ==~ '%' } }.join('members').count() }                                                                 || '4'
+        'count of a where query with a block of a bag'                                        | { RequestedJoinChartSquad.where { coaches { name ==~ '%' } }.count() }                                                                                 || '4'
+        'page of a where query that fetches a bag and has no block'                           | { RequestedJoinChartSquad.where { name ==~ 's%' }.list(fetch: [members: 'join'], max: 10) }                                                            || 's1 members [m1, m2] coaches lazy, s2 members [m3] coaches lazy, s3 members [] coaches lazy, s4 members [m4] coaches lazy; total 4'
     }
 
     private static String describe(Object result) {
