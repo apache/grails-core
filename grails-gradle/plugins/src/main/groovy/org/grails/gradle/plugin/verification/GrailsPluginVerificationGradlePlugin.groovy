@@ -82,7 +82,6 @@ class GrailsPluginVerificationGradlePlugin implements Plugin<Project> {
             configuration.description = 'The class path verifyGrailsPlugins checks the plugins of.'
             configuration.canBeConsumed = false
             configuration.canBeResolved = true
-            configuration.visible = false
             configuration.extendsFrom(project.configurations.getByName(JavaPlugin.IMPLEMENTATION_CONFIGURATION_NAME),
                     project.configurations.getByName(JavaPlugin.RUNTIME_ONLY_CONFIGURATION_NAME),
                     project.configurations.getByName(JavaPlugin.COMPILE_ONLY_CONFIGURATION_NAME))
