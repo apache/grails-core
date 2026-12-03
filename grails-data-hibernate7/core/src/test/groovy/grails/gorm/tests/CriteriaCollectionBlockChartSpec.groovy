@@ -25,6 +25,7 @@ import org.apache.grails.data.hibernate7.core.GrailsDataHibernate7TckManager
 import org.apache.grails.data.testing.tck.base.GrailsDataTckSpec
 import org.hibernate.FetchMode
 import org.hibernate.Hibernate
+import org.hibernate.loader.MultipleBagFetchException
 
 import jakarta.persistence.criteria.JoinType
 
@@ -174,6 +175,193 @@ class CriteriaCollectionBlockChartSpec extends GrailsDataTckSpec<GrailsDataHiber
         'page of a detached criteria with an alias of a bag and a criterion on a joined bag'  | { new DetachedCriteria(RequestedJoinChartSquad).build { createAlias('coaches', 'c'); like('c.name', '%'); like('members.name', '%'); join('members') }.list(max: 10) } || 's1 members [m1, m1, m1, m1, m2, m2, m2, m2] coaches lazy, s4 members [m4] coaches lazy; total 5'
         'page of a where query with a block of a bag that fetches the bag'                    | { RequestedJoinChartSquad.where { coaches { name ==~ '%' } }.list(fetch: [coaches: 'join'], max: 10) }                                                 || 's1 members lazy coaches [c1, c1, c2, c2], s3 members lazy coaches [c3], s4 members lazy coaches [c4]; total 4'
         'page of a where query with a block of a bag that fetches the bag, sorted by it'      | { RequestedJoinChartSquad.where { coaches { name ==~ '%' } }.list(fetch: [coaches: 'join'], sort: 'coaches.name', max: 10) }                           || 's1 members lazy coaches [c1, c1, c2, c2], s3 members lazy coaches [c3], s4 members lazy coaches [c4]; total 4'
+    }
+
+    /**
+     * The queries that fetch a bag next to a sort by another bag, an alias or a criterion of the bag itself, and a right
+     * join of the league next to the fetch, which the chart above does not hold.
+     */
+    void 'a query returns #expected for the #description'() {
+        when:
+        final String outcome = describe(query.call())
+
+        then:
+        outcome == expected
+
+        where:
+        description | query || expected
+        'page of a static list that fetches a bag, sorted by another bag'                                      | { RequestedJoinChartSquad.list(fetch: [members: 'join'], sort: 'coaches.name', max: 10) } || 's1 members [m1, m2] coaches lazy, s1 members [m1, m2] coaches lazy, s3 members [] coaches lazy, s4 members [m4] coaches lazy; total 4'
+        'page 0 of one row of a static list that fetches a bag, sorted by another bag'                         | { RequestedJoinChartSquad.list(fetch: [members: 'join'], sort: 'coaches.name', max: 1, offset: 0) } || 's1 members [m1, m2] coaches lazy; total 4'
+        'page 1 of one row of a static list that fetches a bag, sorted by another bag'                         | { RequestedJoinChartSquad.list(fetch: [members: 'join'], sort: 'coaches.name', max: 1, offset: 1) } || 's1 members [m1, m2] coaches lazy; total 4'
+        'page 2 of one row of a static list that fetches a bag, sorted by another bag'                         | { RequestedJoinChartSquad.list(fetch: [members: 'join'], sort: 'coaches.name', max: 1, offset: 2) } || 's3 members [] coaches lazy; total 4'
+        'page 3 of one row of a static list that fetches a bag, sorted by another bag'                         | { RequestedJoinChartSquad.list(fetch: [members: 'join'], sort: 'coaches.name', max: 1, offset: 3) } || 's4 members [m4] coaches lazy; total 4'
+        'page 4 of one row of a static list that fetches a bag, sorted by another bag'                         | { RequestedJoinChartSquad.list(fetch: [members: 'join'], sort: 'coaches.name', max: 1, offset: 4) } || '; total 4'
+        'page 5 of one row of a static list that fetches a bag, sorted by another bag'                         | { RequestedJoinChartSquad.list(fetch: [members: 'join'], sort: 'coaches.name', max: 1, offset: 5) } || '; total 4'
+        'page of a static list that joins a bag with a left join, sorted by another bag'                       | { RequestedJoinChartSquad.list(fetch: [members: JoinType.LEFT], sort: 'coaches.name', max: 10) } || 's1 members [m1, m2] coaches lazy, s1 members [m1, m2] coaches lazy, s3 members [] coaches lazy, s4 members [m4] coaches lazy; total 4'
+        'page of a static list sorted by a bag, no fetch'                                                      | { RequestedJoinChartSquad.list(sort: 'coaches.name', max: 10) } || 's1 members lazy coaches lazy, s1 members lazy coaches lazy, s3 members lazy coaches lazy, s4 members lazy coaches lazy; total 4'
+        'page after a left join of a bag, sorted by another bag'                                               | { RequestedJoinChartSquad.createCriteria().list(max: 10) { join('members', JoinType.LEFT); order('coaches.name') } } || 's1 members [m1, m2] coaches lazy, s1 members [m1, m2] coaches lazy, s3 members [] coaches lazy, s4 members [m4] coaches lazy; total 4'
+        'page 0 of one row after a left join of a bag, sorted by another bag'                                  | { RequestedJoinChartSquad.createCriteria().list(max: 1, offset: 0) { join('members', JoinType.LEFT); order('coaches.name') } } || 's1 members [m1, m2] coaches lazy; total 4'
+        'page 1 of one row after a left join of a bag, sorted by another bag'                                  | { RequestedJoinChartSquad.createCriteria().list(max: 1, offset: 1) { join('members', JoinType.LEFT); order('coaches.name') } } || 's1 members [m1, m2] coaches lazy; total 4'
+        'page 2 of one row after a left join of a bag, sorted by another bag'                                  | { RequestedJoinChartSquad.createCriteria().list(max: 1, offset: 2) { join('members', JoinType.LEFT); order('coaches.name') } } || 's3 members [] coaches lazy; total 4'
+        'page 3 of one row after a left join of a bag, sorted by another bag'                                  | { RequestedJoinChartSquad.createCriteria().list(max: 1, offset: 3) { join('members', JoinType.LEFT); order('coaches.name') } } || 's4 members [m4] coaches lazy; total 4'
+        'page 4 of one row after a left join of a bag, sorted by another bag'                                  | { RequestedJoinChartSquad.createCriteria().list(max: 1, offset: 4) { join('members', JoinType.LEFT); order('coaches.name') } } || '; total 4'
+        'page 5 of one row after a left join of a bag, sorted by another bag'                                  | { RequestedJoinChartSquad.createCriteria().list(max: 1, offset: 5) { join('members', JoinType.LEFT); order('coaches.name') } } || '; total 4'
+        'page after join of a bag, sorted by another bag'                                                      | { RequestedJoinChartSquad.createCriteria().list(max: 10) { join('members'); order('coaches.name') } } || 's1 members [m1, m2] coaches lazy, s1 members [m1, m2] coaches lazy, s3 members [] coaches lazy, s4 members [m4] coaches lazy; total 4'
+        'page sorted by a bag, no fetch'                                                                       | { RequestedJoinChartSquad.createCriteria().list(max: 10) { order('coaches.name') } } || 's1 members lazy coaches lazy, s1 members lazy coaches lazy, s3 members lazy coaches lazy, s4 members lazy coaches lazy; total 4'
+        'page of a where query after a left join of a bag, sorted by another bag'                              | { RequestedJoinChartSquad.where { name ==~ 's%' }.join('members', JoinType.LEFT).list(sort: 'coaches.name', max: 10) } || 's1 members [m1, m2] coaches lazy, s3 members [] coaches lazy, s4 members [m4] coaches lazy; total 4'
+        'page 0 of one row of a where query after a left join of a bag, sorted by another bag'                 | { RequestedJoinChartSquad.where { name ==~ 's%' }.join('members', JoinType.LEFT).list(sort: 'coaches.name', max: 1, offset: 0) } || 's1 members [m1, m2] coaches lazy; total 4'
+        'page 1 of one row of a where query after a left join of a bag, sorted by another bag'                 | { RequestedJoinChartSquad.where { name ==~ 's%' }.join('members', JoinType.LEFT).list(sort: 'coaches.name', max: 1, offset: 1) } || 's1 members [m1, m2] coaches lazy; total 4'
+        'page 2 of one row of a where query after a left join of a bag, sorted by another bag'                 | { RequestedJoinChartSquad.where { name ==~ 's%' }.join('members', JoinType.LEFT).list(sort: 'coaches.name', max: 1, offset: 2) } || 's3 members [] coaches lazy; total 4'
+        'page 3 of one row of a where query after a left join of a bag, sorted by another bag'                 | { RequestedJoinChartSquad.where { name ==~ 's%' }.join('members', JoinType.LEFT).list(sort: 'coaches.name', max: 1, offset: 3) } || 's4 members [m4] coaches lazy; total 4'
+        'page 4 of one row of a where query after a left join of a bag, sorted by another bag'                 | { RequestedJoinChartSquad.where { name ==~ 's%' }.join('members', JoinType.LEFT).list(sort: 'coaches.name', max: 1, offset: 4) } || '; total 4'
+        'page 5 of one row of a where query after a left join of a bag, sorted by another bag'                 | { RequestedJoinChartSquad.where { name ==~ 's%' }.join('members', JoinType.LEFT).list(sort: 'coaches.name', max: 1, offset: 5) } || '; total 4'
+        'page of a where query sorted by a bag, no fetch'                                                      | { RequestedJoinChartSquad.where { name ==~ 's%' }.list(sort: 'coaches.name', max: 10) } || 's1 members lazy coaches lazy, s3 members lazy coaches lazy, s4 members lazy coaches lazy; total 4'
+        'page of an alias of a bag after join of it, sorted by the alias'                                      | { RequestedJoinChartSquad.createCriteria().list(max: 10) { createAlias('members', 'm'); join('members'); order('m.name') } } || 's1 members [m1, m1, m2, m2] coaches lazy, s2 members [m3] coaches lazy, s4 members [m4] coaches lazy; total 4'
+        'count of an alias of a bag after join of it, sorted by the alias'                                     | { RequestedJoinChartSquad.createCriteria().count { createAlias('members', 'm'); join('members'); order('m.name') } } || '4'
+        'page of an alias of a bag that the fetch argument fetches, sorted by the alias'                       | { RequestedJoinChartSquad.createCriteria().list(max: 10, fetch: [members: 'join'], sort: 'm.name') { createAlias('members', 'm') } } || 's1 members [m1, m1, m2, m2] coaches lazy, s2 members [m3] coaches lazy, s4 members [m4] coaches lazy; total 4'
+        'page of an alias of a bag sorted by the alias, no fetch'                                              | { RequestedJoinChartSquad.createCriteria().list(max: 10) { createAlias('members', 'm'); order('m.name') } } || 's1 members lazy coaches lazy, s2 members lazy coaches lazy, s4 members lazy coaches lazy; total 4'
+        'count of an alias of a bag sorted by the alias'                                                       | { RequestedJoinChartSquad.createCriteria().count { createAlias('members', 'm'); order('m.name') } } || '4'
+        'page of a left join alias of a bag after join of it, sorted by the alias'                             | { RequestedJoinChartSquad.createCriteria().list(max: 10) { createAlias('members', 'm', 1); join('members'); order('m.name') } } || 's1 members [m1, m1, m2, m2] coaches lazy, s2 members [m3] coaches lazy, s3 members [] coaches lazy, s4 members [m4] coaches lazy; total 5'
+        'page of a detached criteria with an alias of a bag after join of it, sorted by the alias'             | { new DetachedCriteria(RequestedJoinChartSquad).build { createAlias('members', 'm') }.join('members').list(max: 10, sort: 'm.name') } || 's1 members [m1, m1, m2, m2] coaches lazy, s2 members [m3] coaches lazy, s4 members [m4] coaches lazy; total 4'
+        'list of a right join alias'                                                                           | { RequestedJoinChartSquad.createCriteria().list { createAlias('league', 'a', 2) } } || 'null, s1 members lazy coaches lazy, s2 members lazy coaches lazy, s4 members lazy coaches lazy'
+        'list of a right join alias after join of a bag'                                                       | { RequestedJoinChartSquad.createCriteria().list { createAlias('league', 'a', 2); join('members') } } || 'null, s1 members [m1, m2] coaches lazy, s2 members [m3] coaches lazy, s4 members [m4] coaches lazy'
+        'list of a right join alias next to a fetched bag'                                                     | { RequestedJoinChartSquad.createCriteria().list(fetch: [members: 'join']) { createAlias('league', 'a', 2) } } || 'null, s1 members [m1, m2] coaches lazy, s2 members [m3] coaches lazy, s4 members [m4] coaches lazy; total 4'
+        'list of a criterion on a bag after join of it'                                                        | { RequestedJoinChartSquad.createCriteria().list { join('members'); like('members.name', '%') } } || 's1 members [m1, m1, m2, m2] coaches lazy, s2 members [m3] coaches lazy, s4 members [m4] coaches lazy'
+        'list of a criterion on a bag after a left join of it'                                                 | { RequestedJoinChartSquad.createCriteria().list { join('members', JoinType.LEFT); like('members.name', '%') } } || 's1 members [m1, m1, m2, m2] coaches lazy, s2 members [m3] coaches lazy, s4 members [m4] coaches lazy'
+        'list of a criterion on a bag that the fetch argument fetches'                                         | { RequestedJoinChartSquad.createCriteria().list(fetch: [members: 'join']) { like('members.name', '%') } } || 's1 members [m1, m1, m2, m2] coaches lazy, s2 members [m3] coaches lazy, s4 members [m4] coaches lazy; total 4'
+        'list of a criterion on a bag that the fetch argument joins with a left join'                          | { RequestedJoinChartSquad.createCriteria().list(fetch: [members: JoinType.LEFT]) { like('members.name', '%') } } || 's1 members [m1, m1, m2, m2] coaches lazy, s2 members [m3] coaches lazy, s4 members [m4] coaches lazy; total 4'
+        'list of a block of a bag after join of it'                                                            | { RequestedJoinChartSquad.createCriteria().list { join('members'); members { like('name', '%') } } } || 's1 members [m1, m1, m2, m2] coaches lazy, s2 members [m3] coaches lazy, s4 members [m4] coaches lazy'
+        'list of a criterion on a bag, no fetch'                                                               | { RequestedJoinChartSquad.createCriteria().list { like('members.name', '%') } } || 's1 members lazy coaches lazy, s2 members lazy coaches lazy, s4 members lazy coaches lazy'
+        'page of a criterion on a bag after join of it'                                                        | { RequestedJoinChartSquad.createCriteria().list(max: 10) { join('members'); like('members.name', '%') } } || 's1 members [m1, m1, m2, m2] coaches lazy, s2 members [m3] coaches lazy, s4 members [m4] coaches lazy; total 4'
+        'list of a where query with a criterion on a bag after join of it'                                     | { RequestedJoinChartSquad.where { members.name ==~ '%' }.join('members').list() } || 's1 members [m1, m1, m2, m2] coaches lazy, s2 members [m3] coaches lazy, s4 members [m4] coaches lazy'
+        'list of a where query with a criterion on a bag that the fetch argument fetches'                      | { RequestedJoinChartSquad.where { members.name ==~ '%' }.list(fetch: [members: 'join']) } || 's1 members [m1, m1, m2, m2] coaches lazy, s2 members [m3] coaches lazy, s4 members [m4] coaches lazy'
+        'list of a detached criteria with a criterion on a bag after join of it'                               | { new DetachedCriteria(RequestedJoinChartSquad).build { like('members.name', '%') }.join('members').list() } || 's1 members [m1, m1, m2, m2] coaches lazy, s2 members [m3] coaches lazy, s4 members [m4] coaches lazy'
+        'page of a block of a bag with a criterion on another bag, ordered by that bag'                        | { RequestedJoinChartSquad.createCriteria().list(max: 10) { coaches { like('name', '%') }; like('members.name', '%'); order('members.name') } } || 's1 members lazy coaches [c1, c1, c1, c1, c2, c2, c2, c2], s4 members lazy coaches [c4]; total 5'
+        'count of a block of a bag with a criterion on another bag, sorted by that bag'                        | { RequestedJoinChartSquad.createCriteria().count { coaches { like('name', '%') }; like('members.name', '%'); order('members.name') } } || '5'
+        'page of a block of a bag with a criterion on another bag'                                             | { RequestedJoinChartSquad.createCriteria().list(max: 10) { coaches { like('name', '%') }; like('members.name', '%') } } || 's1 members lazy coaches [c1, c2], s4 members lazy coaches [c4]; total 5'
+        'count of a block of a bag with a criterion on another bag'                                            | { RequestedJoinChartSquad.createCriteria().count { coaches { like('name', '%') }; like('members.name', '%') } } || '5'
+        'page 0 of one row of a block of a bag with a criterion on another bag, sorted by that bag'            | { RequestedJoinChartSquad.createCriteria().list(sort: 'members.name', max: 1, offset: 0) { coaches { like('name', '%') }; like('members.name', '%') } } || 's1 members lazy coaches [c1, c2]; total 5'
+        'page 1 of one row of a block of a bag with a criterion on another bag, sorted by that bag'            | { RequestedJoinChartSquad.createCriteria().list(sort: 'members.name', max: 1, offset: 1) { coaches { like('name', '%') }; like('members.name', '%') } } || 's1 members lazy coaches [c1, c2]; total 5'
+        'page 2 of one row of a block of a bag with a criterion on another bag, sorted by that bag'            | { RequestedJoinChartSquad.createCriteria().list(sort: 'members.name', max: 1, offset: 2) { coaches { like('name', '%') }; like('members.name', '%') } } || 's1 members lazy coaches [c1, c2]; total 5'
+        'page 3 of one row of a block of a bag with a criterion on another bag, sorted by that bag'            | { RequestedJoinChartSquad.createCriteria().list(sort: 'members.name', max: 1, offset: 3) { coaches { like('name', '%') }; like('members.name', '%') } } || 's1 members lazy coaches [c1, c2]; total 5'
+        'page 4 of one row of a block of a bag with a criterion on another bag, sorted by that bag'            | { RequestedJoinChartSquad.createCriteria().list(sort: 'members.name', max: 1, offset: 4) { coaches { like('name', '%') }; like('members.name', '%') } } || 's4 members lazy coaches [c4]; total 5'
+        'page 5 of one row of a block of a bag with a criterion on another bag, sorted by that bag'            | { RequestedJoinChartSquad.createCriteria().list(sort: 'members.name', max: 1, offset: 5) { coaches { like('name', '%') }; like('members.name', '%') } } || '; total 5'
+        'page of a where query with a block of a bag and a criterion on another bag, sorted by that bag'       | { RequestedJoinChartSquad.where { coaches { name ==~ '%' } && members.name ==~ '%' }.list(sort: 'members.name', max: 10) } || 's1 members lazy coaches lazy, s4 members lazy coaches lazy; total 5'
+        'count of a where query with a block of a bag and a criterion on another bag, sorted by that bag'      | { RequestedJoinChartSquad.where { coaches { name ==~ '%' } && members.name ==~ '%' }.sort('members.name').count() } || '5'
+        'page that fetches a bag with the fetch argument, sorted by another bag'                               | { RequestedJoinChartSquad.createCriteria().list(max: 10, fetch: [members: 'join'], sort: 'coaches.name') { } } || 's1 members [m1, m2] coaches lazy, s1 members [m1, m2] coaches lazy, s3 members [] coaches lazy, s4 members [m4] coaches lazy; total 4'
+        'page that joins a bag with a left join in the fetch argument, sorted by another bag'                  | { RequestedJoinChartSquad.createCriteria().list(max: 10, fetch: [members: JoinType.LEFT], sort: 'coaches.name') { } } || 's1 members [m1, m2] coaches lazy, s1 members [m1, m2] coaches lazy, s3 members [] coaches lazy, s4 members [m4] coaches lazy; total 4'
+        'page of a where query that fetches a bag with the fetch argument, sorted by another bag'              | { RequestedJoinChartSquad.where { name ==~ 's%' }.list(max: 10, fetch: [members: 'join'], sort: 'coaches.name') } || 's1 members [m1, m2] coaches lazy, s3 members [] coaches lazy, s4 members [m4] coaches lazy; total 4'
+        'page of a where query that joins a bag with a left join in the fetch argument, sorted by another bag' | { RequestedJoinChartSquad.where { name ==~ 's%' }.list(max: 10, fetch: [members: JoinType.LEFT], sort: 'coaches.name') } || 's1 members [m1, m2] coaches lazy, s3 members [] coaches lazy, s4 members [m4] coaches lazy; total 4'
+        'page of a where query after join of a bag, sorted by another bag'                                     | { RequestedJoinChartSquad.where { name ==~ 's%' }.join('members').list(max: 10, sort: 'coaches.name') } || 's1 members [m1, m2] coaches lazy, s3 members [] coaches lazy, s4 members [m4] coaches lazy; total 4'
+        'page of a detached criteria after a left join of a bag, sorted by another bag'                        | { new DetachedCriteria(RequestedJoinChartSquad).join('members', JoinType.LEFT).list(max: 10, sort: 'coaches.name') } || 's1 members [m1, m2] coaches lazy, s3 members [] coaches lazy, s4 members [m4] coaches lazy; total 4'
+        'page of an alias of a bag that the fetch argument fetches, ordered by the alias'                      | { RequestedJoinChartSquad.createCriteria().list(max: 10, fetch: [members: 'join']) { createAlias('members', 'm'); order('m.name') } } || 's1 members [m1, m1, m2, m2] coaches lazy, s2 members [m3] coaches lazy, s4 members [m4] coaches lazy; total 4'
+        'page of an alias of a bag that the fetch argument fetches, sorted by the bag'                         | { RequestedJoinChartSquad.createCriteria().list(max: 10, fetch: [members: 'join'], sort: 'members.name') { createAlias('members', 'm') } } || 's1 members [m1, m1, m2, m2] coaches lazy, s2 members [m3] coaches lazy, s4 members [m4] coaches lazy; total 4'
+        'list of a right join alias and a left join alias of the same association'                             | { RequestedJoinChartSquad.createCriteria().list { createAlias('league', 'a', 2); createAlias('league', 'b', 1) } } || 'null, s1 members lazy coaches lazy, s2 members lazy coaches lazy, s4 members lazy coaches lazy'
+        'list of a right join alias and a left join alias of the same association after join of a bag'         | { RequestedJoinChartSquad.createCriteria().list { createAlias('league', 'a', 2); createAlias('league', 'b', 1); join('members') } } || 'null, s1 members [m1, m2] coaches lazy, s2 members [m3] coaches lazy, s4 members [m4] coaches lazy'
+        'list of a right join alias and a left join alias of the same association next to a fetched bag'       | { RequestedJoinChartSquad.createCriteria().list(fetch: [members: 'join']) { createAlias('league', 'a', 2); createAlias('league', 'b', 1) } } || 'null, s1 members [m1, m2] coaches lazy, s2 members [m3] coaches lazy, s4 members [m4] coaches lazy; total 3'
+        'list of an alias declared with a right join and again with a left join'                               | { RequestedJoinChartSquad.createCriteria().list { createAlias('league', 'a', 2); createAlias('league', 'a', 1) } } || 'null, s1 members lazy coaches lazy, s2 members lazy coaches lazy, s4 members lazy coaches lazy'
+        'list of an alias declared with a right join and again with a left join after join of a bag'           | { RequestedJoinChartSquad.createCriteria().list { createAlias('league', 'a', 2); createAlias('league', 'a', 1); join('members') } } || 'null, s1 members [m1, m2] coaches lazy, s2 members [m3] coaches lazy, s4 members [m4] coaches lazy'
+        'list of an alias declared with a right join and again with a left join next to a fetched bag'         | { RequestedJoinChartSquad.createCriteria().list(fetch: [members: 'join']) { createAlias('league', 'a', 2); createAlias('league', 'a', 1) } } || 'null, s1 members [m1, m2] coaches lazy, s2 members [m3] coaches lazy, s4 members [m4] coaches lazy; total 3'
+        'list of a left join alias'                                                                            | { RequestedJoinChartSquad.createCriteria().list { createAlias('league', 'a', 1) } } || 's1 members lazy coaches lazy, s2 members lazy coaches lazy, s3 members lazy coaches lazy, s4 members lazy coaches lazy'
+        'list of a left join alias after join of a bag'                                                        | { RequestedJoinChartSquad.createCriteria().list { createAlias('league', 'a', 1); join('members') } } || 's1 members [m1, m2] coaches lazy, s2 members [m3] coaches lazy, s3 members [] coaches lazy, s4 members [m4] coaches lazy'
+        'list of a left join alias next to a fetched bag'                                                      | { RequestedJoinChartSquad.createCriteria().list(fetch: [members: 'join']) { createAlias('league', 'a', 1) } } || 's1 members [m1, m2] coaches lazy, s2 members [m3] coaches lazy, s3 members [] coaches lazy, s4 members [m4] coaches lazy; total 4'
+        'list of a right join and a left join alias of the same association'                                   | { RequestedJoinChartSquad.createCriteria().list { join('league', JoinType.RIGHT); createAlias('league', 'b', 1) } } || 's1 members lazy coaches lazy, s2 members lazy coaches lazy, s3 members lazy coaches lazy, s4 members lazy coaches lazy'
+        'list of a right join and a left join alias of the same association after join of a bag'               | { RequestedJoinChartSquad.createCriteria().list { join('league', JoinType.RIGHT); createAlias('league', 'b', 1); join('members') } } || 's1 members [m1, m2] coaches lazy, s2 members [m3] coaches lazy, s3 members [] coaches lazy, s4 members [m4] coaches lazy'
+        'list of a right join and a left join alias of the same association next to a fetched bag'             | { RequestedJoinChartSquad.createCriteria().list(fetch: [members: 'join']) { join('league', JoinType.RIGHT); createAlias('league', 'b', 1) } } || 's1 members [m1, m2] coaches lazy, s2 members [m3] coaches lazy, s3 members [] coaches lazy, s4 members [m4] coaches lazy; total 4'
+        'list of a right join alias and a left join of the same association'                                   | { RequestedJoinChartSquad.createCriteria().list { createAlias('league', 'a', 2); join('league', JoinType.LEFT) } } || 's1 members lazy coaches lazy, s2 members lazy coaches lazy, s3 members lazy coaches lazy, s4 members lazy coaches lazy'
+        'list of a right join alias and a left join of the same association after join of a bag'               | { RequestedJoinChartSquad.createCriteria().list { createAlias('league', 'a', 2); join('league', JoinType.LEFT); join('members') } } || 's1 members [m1, m2] coaches lazy, s2 members [m3] coaches lazy, s3 members [] coaches lazy, s4 members [m4] coaches lazy'
+        'list of a right join alias and a left join of the same association next to a fetched bag'             | { RequestedJoinChartSquad.createCriteria().list(fetch: [members: 'join']) { createAlias('league', 'a', 2); join('league', JoinType.LEFT) } } || 's1 members [m1, m2] coaches lazy, s2 members [m3] coaches lazy, s3 members [] coaches lazy, s4 members [m4] coaches lazy; total 4'
+        'list of a right join that a left join replaces'                                                       | { RequestedJoinChartSquad.createCriteria().list { join('league', JoinType.RIGHT); join('league', JoinType.LEFT) } } || 's1 members lazy coaches lazy, s2 members lazy coaches lazy, s3 members lazy coaches lazy, s4 members lazy coaches lazy'
+        'list of a right join that a left join replaces after join of a bag'                                   | { RequestedJoinChartSquad.createCriteria().list { join('league', JoinType.RIGHT); join('league', JoinType.LEFT); join('members') } } || 's1 members [m1, m2] coaches lazy, s2 members [m3] coaches lazy, s3 members [] coaches lazy, s4 members [m4] coaches lazy'
+        'list of a right join that a left join replaces next to a fetched bag'                                 | { RequestedJoinChartSquad.createCriteria().list(fetch: [members: 'join']) { join('league', JoinType.RIGHT); join('league', JoinType.LEFT) } } || 's1 members [m1, m2] coaches lazy, s2 members [m3] coaches lazy, s3 members [] coaches lazy, s4 members [m4] coaches lazy; total 4'
+        'list of a right join'                                                                                 | { RequestedJoinChartSquad.createCriteria().list { join('league', JoinType.RIGHT) } } || 'null, s1 members lazy coaches lazy, s2 members lazy coaches lazy, s4 members lazy coaches lazy'
+        'list of a right join after join of a bag'                                                             | { RequestedJoinChartSquad.createCriteria().list { join('league', JoinType.RIGHT); join('members') } } || 'null, s1 members [m1, m2] coaches lazy, s2 members [m3] coaches lazy, s4 members [m4] coaches lazy'
+        'list of a right join next to a fetched bag'                                                           | { RequestedJoinChartSquad.createCriteria().list(fetch: [members: 'join']) { join('league', JoinType.RIGHT) } } || 'null, s1 members [m1, m2] coaches lazy, s2 members [m3] coaches lazy, s4 members [m4] coaches lazy; total 4'
+        'list of a block of a bag that the fetch argument fetches'                                             | { RequestedJoinChartSquad.createCriteria().list(fetch: [members: 'join']) { members { like('name', '%') } } } || 's1 members [m1, m1, m2, m2] coaches lazy, s2 members [m3] coaches lazy, s4 members [m4] coaches lazy; total 4'
+        'list of a where query with a criterion on a bag after a left join of it'                              | { RequestedJoinChartSquad.where { members.name ==~ '%' }.join('members', JoinType.LEFT).list() } || 's1 members [m1, m1, m2, m2] coaches lazy, s2 members [m3] coaches lazy, s4 members [m4] coaches lazy'
+        'list of a where query with a block of a bag after join of it'                                         | { RequestedJoinChartSquad.where { members { name ==~ '%' } }.join('members').list() } || 's1 members [m1, m1, m2, m2] coaches lazy, s2 members [m3] coaches lazy, s4 members [m4] coaches lazy'
+        'list of a where query with a criterion on a bag that the fetch argument fetches eagerly'              | { RequestedJoinChartSquad.where { members.name ==~ '%' }.list(fetch: [members: 'eager']) } || 's1 members [m1, m1, m2, m2] coaches lazy, s2 members [m3] coaches lazy, s4 members [m4] coaches lazy'
+    }
+
+    void 'a criteria query with a block of each of two bags that sorts by one of them fetches two bags'() {
+        when:
+        RequestedJoinChartSquad.createCriteria().list(sort: 'members.name', max: 10) { coaches { like('name', '%') }; members { like('name', '%') } }
+
+        then:
+        final Exception e = thrown()
+        rootCause(e) instanceof MultipleBagFetchException
+    }
+
+    void 'a read-only #description loads read-only squads with read-only members'() {
+        when:
+        final List<RequestedJoinChartSquad> squads = query.call().findAll { it != null }
+        final List<RequestedJoinChartMember> members = squads*.members.flatten().unique()
+
+        then: 'the members that the query fetches are read-only as the squads are'
+        !members.empty
+        squads.every { manager.hibernateSession.isReadOnly(it) }
+        members.every { manager.hibernateSession.isReadOnly(it) }
+
+        when: 'the squads and the members are renamed and the session is flushed'
+        squads.each { it.name = 'Renamed' }
+        members.each { it.name = 'Renamed' }
+        manager.hibernateSession.flush()
+        manager.hibernateSession.clear()
+
+        then: 'the change is not written'
+        RequestedJoinChartSquad.countByName('Renamed') == 0
+        RequestedJoinChartMember.countByName('Renamed') == 0
+
+        where:
+        description | query
+        'static list that fetches a bag'                                          | { RequestedJoinChartSquad.list(readOnly: true, fetch: [members: 'join']) }
+        'static list that joins a bag with a left join'                           | { RequestedJoinChartSquad.list(readOnly: true, fetch: [members: JoinType.LEFT]) }
+        'static list that fetches a bag, sorted by another bag'                   | { RequestedJoinChartSquad.list(readOnly: true, fetch: [members: 'join'], sort: 'coaches.name') }
+        'static list that joins a bag with a left join, sorted by another bag'    | { RequestedJoinChartSquad.list(readOnly: true, fetch: [members: JoinType.LEFT], sort: 'coaches.name') }
+        'criteria query after join of a bag'                                      | { RequestedJoinChartSquad.createCriteria().list { readOnly(true); join('members') } }
+        'criteria query after join of a bag, ordered by another bag'              | { RequestedJoinChartSquad.createCriteria().list { readOnly(true); join('members'); order('coaches.name') } }
+        'criteria query after join of a bag, with a block of another bag'         | { RequestedJoinChartSquad.createCriteria().list { readOnly(true); join('members'); coaches { like('name', '%') } } }
+        'criteria query after join of a bag and a right join'                     | { RequestedJoinChartSquad.createCriteria().list { readOnly(true); join('members'); join('league', JoinType.RIGHT) } }
+    }
+
+    void 'a read-only #description leaves the members that it does not fetch writable'() {
+        when:
+        final List<RequestedJoinChartSquad> squads = query.call()
+
+        then: 'as on 8.0.x: the members are loaded by the session after the query'
+        squads.every { manager.hibernateSession.isReadOnly(it) }
+        squads*.members.flatten().every { !manager.hibernateSession.isReadOnly(it) }
+
+        where:
+        description | query
+        'static list'                         | { RequestedJoinChartSquad.list(readOnly: true) }
+        'static list sorted by a bag'         | { RequestedJoinChartSquad.list(readOnly: true, sort: 'coaches.name') }
+        'criteria query'                      | { RequestedJoinChartSquad.createCriteria().list { readOnly(true) } }
+    }
+
+    void 'the readOnly argument of a #description is not applied'() {
+        when:
+        final List<RequestedJoinChartSquad> squads = query.call()
+
+        then: 'as on 8.0.x'
+        !squads.empty
+        squads.every { !manager.hibernateSession.isReadOnly(it) }
+
+        where:
+        description | query
+        'criteria list that fetches a bag'                               | { RequestedJoinChartSquad.createCriteria().list(readOnly: true, fetch: [members: 'join']) { } }
+        'criteria list that fetches a bag, sorted by another bag'        | { RequestedJoinChartSquad.createCriteria().list(readOnly: true, fetch: [members: 'join'], sort: 'coaches.name') { } }
+        'where query'                                                    | { RequestedJoinChartSquad.where { name ==~ 's%' }.list(readOnly: true) }
+        'where query after join of a bag'                                | { RequestedJoinChartSquad.where { name ==~ 's%' }.join('members').list(readOnly: true) }
+        'where query after join of a bag, sorted by another bag'         | { RequestedJoinChartSquad.where { name ==~ 's%' }.join('members').list(readOnly: true, sort: 'coaches.name') }
+    }
+
+    private static Throwable rootCause(Throwable e) {
+        Throwable root = e
+        while (root.cause != null && !root.cause.is(root)) {
+            root = root.cause
+        }
+        root
     }
 
     private static String describe(Object result) {

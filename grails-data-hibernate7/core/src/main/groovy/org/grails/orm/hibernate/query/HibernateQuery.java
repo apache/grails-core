@@ -573,7 +573,7 @@ public class HibernateQuery extends Query {
     public List list(Session session) {
         var creator = createJpaCriteriaQueryCreator();
         List results = getHibernateQueryExecutor().list(session, creator.createQuery(), creator.getParameterValues());
-        initializeDeferredCollections(results, creator.getDeferredCollectionFetches());
+        initializeDeferredCollections(session, results, creator.getDeferredCollectionFetches());
         if (!creator.isDistinctInMemory() && (rowForEachElement || !creator.isSortedByCollection())) {
             return results;
         }
@@ -631,15 +631,27 @@ public class HibernateQuery extends Query {
     public Object singleResult(Session session) {
         var creator = createJpaCriteriaQueryCreator();
         Object result = getHibernateQueryExecutor().singleResult(session, creator.createQuery(), creator.getParameterValues());
-        initializeDeferredCollections(Collections.singletonList(result), creator.getDeferredCollectionFetches());
+        initializeDeferredCollections(session, Collections.singletonList(result), creator.getDeferredCollectionFetches());
         return result;
     }
 
-    private void initializeDeferredCollections(Collection<?> results, Set<String> paths) {
-        for (String path : paths) {
-            String[] tokens = path.split("\\.");
-            for (Object result : results) {
-                initializeCollectionPath(entity, result, tokens, 0);
+    private void initializeDeferredCollections(Session session, Collection<?> results, Set<String> paths) {
+        // a read-only query loads the elements read-only, as when the query fetches the collection itself
+        boolean loadsReadOnly = !paths.isEmpty() && Boolean.TRUE.equals(readOnly) && !session.isDefaultReadOnly();
+        if (loadsReadOnly) {
+            session.setDefaultReadOnly(true);
+        }
+        try {
+            for (String path : paths) {
+                String[] tokens = path.split("\\.");
+                for (Object result : results) {
+                    initializeCollectionPath(entity, result, tokens, 0);
+                }
+            }
+        }
+        finally {
+            if (loadsReadOnly) {
+                session.setDefaultReadOnly(false);
             }
         }
     }
@@ -738,7 +750,7 @@ public class HibernateQuery extends Query {
                         throw e.getTargetException();
                     }
                     if ("get".equals(method.getName())) {
-                        initializeDeferredCollections(Collections.singletonList(value), deferred);
+                        initializeDeferredCollections(session, Collections.singletonList(value), deferred);
                     }
                     return value;
                 });
