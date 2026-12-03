@@ -1,0 +1,10 @@
+plugins {
+    id 'org.apache.grails.gradle.grails-web'
+}
+
+version = '1.2.3'
+
+testPhases {
+    functionalTest {
+    }
+}

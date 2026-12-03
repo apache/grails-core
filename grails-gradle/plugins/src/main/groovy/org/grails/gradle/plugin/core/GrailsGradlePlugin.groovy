@@ -34,6 +34,7 @@ import org.apache.tools.ant.filters.ReplaceTokens
 import org.gradle.api.DefaultTask
 import org.gradle.api.GradleException
 import org.gradle.api.JavaVersion
+import org.gradle.api.NamedDomainObjectContainer
 import org.gradle.api.NamedDomainObjectProvider
 import org.gradle.api.Plugin
 import org.gradle.api.Project
@@ -46,6 +47,7 @@ import org.gradle.api.artifacts.ModuleDependency
 import org.gradle.api.attributes.AttributeMatchingStrategy
 import org.gradle.api.file.DuplicatesStrategy
 import org.gradle.api.file.FileCollection
+import org.gradle.api.file.FileCopyDetails
 import org.gradle.api.file.RegularFile
 import org.gradle.api.plugins.ExtraPropertiesExtension
 import org.gradle.api.plugins.GroovyPlugin
@@ -141,6 +143,8 @@ class GrailsGradlePlugin extends GroovyPlugin {
         String grailsVersion = resolveGrailsVersion(project)
 
         enableNative2Ascii(project, grailsVersion)
+
+        configureTestPhaseResources(project, grailsVersion)
 
         configureAssetCompilation(project)
 
@@ -940,6 +944,40 @@ ${importStatements}
     }
 
     /**
+     * The tokens that {@code processResources} replaces in the resources, such as {@code @info.app.version@} in
+     * {@code application.yml}.
+     */
+    protected static Map<String, String> resolveReplaceTokens(Project project, String grailsVersion) {
+        [
+            'info.app.name': project.name,
+            'info.app.version': project.version?.toString(),
+            'info.app.grailsVersion': grailsVersion
+        ]
+    }
+
+    /**
+     * The test phases, such as the integration tests, have {@code grails-app/conf} as a resource directory of their
+     * own, which comes before the main resources on their classpath, so replace the tokens in their resources as
+     * {@code processResources} does in the main resources. Otherwise, they read the tokens of {@code application.yml}
+     * instead of the name, version and Grails version of the application.
+     */
+    protected void configureTestPhaseResources(Project project, String grailsVersion) {
+        NamedDomainObjectContainer<TestPhase> testPhases = project.extensions.findByName(TestPhasesGradlePlugin.EXTENSION_NAME) as NamedDomainObjectContainer<TestPhase>
+        if (testPhases == null) {
+            return
+        }
+        testPhases.configureEach { TestPhase phase ->
+            SourceSet phaseSourceSet = SourceSets.findSourceSet(project, phase.name)
+            project.tasks.named(phaseSourceSet.processResourcesTaskName, ProcessResources).configure { ProcessResources task ->
+                Map<String, String> replaceTokens = resolveReplaceTokens(project, grailsVersion)
+                task.filesMatching(['**/*.groovy', '**/*.yml', '**/*.xml']) { FileCopyDetails details ->
+                    details.filter([tokens: replaceTokens], ReplaceTokens)
+                }
+            }
+        }
+    }
+
+    /**
      * Enables native2ascii processing of resource bundles
      **/
     @CompileDynamic
@@ -959,11 +997,7 @@ ${importStatements}
                 }
             }
 
-            Map<String, String> replaceTokens = [
-                'info.app.name': project.name,
-                'info.app.version': project.version?.toString(),
-                'info.app.grailsVersion': grailsVersion
-            ]
+            Map<String, String> replaceTokens = resolveReplaceTokens(project, grailsVersion)
 
             task.from(project.relativePath('src/main/templates')) { spec ->
                 spec.into('META-INF/templates')
