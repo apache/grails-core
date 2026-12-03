@@ -339,7 +339,7 @@ public class JpaCriteriaQueryCreator<T> {
                     sortedCollections.stream().anyMatch(collectionPath -> !blockPaths.contains(collectionPath));
             boolean deferred = deferForRightJoin && collection >= 0 || bags == 1 && multiplied && !blockSortedByOther;
             // the join of an alias of another collection repeats the elements of the bag as well, so the list loads
-            // the bag after the query; the count joins it as before, and a cursor fetches it, see setScrolled
+            // the bag after the query, and a cursor fetches it, see setScrolled
             boolean deferredNextToAlias = !scrolled && !deferred && fetchedBags == 1 && multiplied && !blockSortedByOther;
             // the only bag that the query fetches next to the bag of an association block is loaded after the query
             // too, where the fetch argument of a criteria list was ignored on 8.0.x; the count joins it as before
@@ -348,11 +348,12 @@ public class JpaCriteriaQueryCreator<T> {
             // and so is the only bag that the query fetches next to a collection that only its criteria join
             boolean deferredNextToCriteria = !scrolled && !deferred && !deferredNextToAlias && bag != null && bags == 1 &&
                     criteriaCollections.stream().anyMatch(collectionPath -> !collectionPath.equals(bag));
-            // The count of such a query, and of one with a block of a collection, counts the rows of the joins that its
-            // criteria make, as on 8.0.x: it leaves the collection of a block to the join of the block, and does not
-            // join a collection that the list only fetches, unless the query sorts by it or has criteria on it
-            boolean fetchedOnly = (countsBlockRows || deferredNextToCriteria) && !goesThrough(sortedPaths, path) &&
-                    !goesThrough(criteriaPaths, path);
+            // The count of such a query, of one that loads the bag after the query next to an alias, and of one with a
+            // block of a collection, counts the rows of the joins that its criteria and aliases make, as on 8.0.x: it
+            // leaves the collection of a block to the join of the block, and does not join a collection that the list
+            // only fetches, unless the query sorts by it or has criteria on it
+            boolean fetchedOnly = (countsBlockRows || deferredNextToCriteria || deferredNextToAlias) &&
+                    !goesThrough(sortedPaths, path) && !goesThrough(criteriaPaths, path);
             if (countsList && collection >= 0 && (blockPaths.contains(path) || fetchedOnly)) {
                 // a right join loads the collection of the block after the query, so the pages go through the rows of
                 // the joins, and the total counts them

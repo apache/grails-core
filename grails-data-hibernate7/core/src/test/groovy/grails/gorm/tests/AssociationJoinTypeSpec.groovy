@@ -1020,7 +1020,7 @@ class AssociationJoinTypeSpec extends GrailsDataTckSpec<GrailsDataHibernate7TckM
         Hibernate.isInitialized(teams.first().members)
         teams.first().members*.name.sort() == ['Member A', 'Member B']
 
-        and: 'the total counts the rows of the join of the block, as on 8.0.x, and the teams when an alias joins the coaches as well'
+        and: 'the total counts the rows of the join of the block, as on 8.0.x, also when an alias joins the coaches as well'
         !(teams instanceof PagedResultList) || teams.totalCount == total
 
         and: 'the join of the requested bag does not repeat the coaches that the block fetches'
@@ -1034,8 +1034,8 @@ class AssociationJoinTypeSpec extends GrailsDataTckSpec<GrailsDataHibernate7TckM
         'a page'                 | { RequestedJoinTwoBagTeam.createCriteria().list(fetch: [members: 'join'], max: 10) { coaches { like('name', '%') } } } || 2
         'a block with a join type' | { RequestedJoinTwoBagTeam.createCriteria().list(fetch: [members: 'join']) { coaches(1) { like('name', '%') } } } || 2
         'join'                   | { RequestedJoinTwoBagTeam.withCriteria { join('members'); coaches { like('name', '%') } } } || 2
-        'an alias after the block'  | { RequestedJoinTwoBagTeam.createCriteria().list(fetch: [members: 'join']) { coaches { like('name', '%') }; createAlias('coaches', 'c', 1) } } || 1
-        'an alias before the block' | { RequestedJoinTwoBagTeam.createCriteria().list(fetch: [members: 'join']) { createAlias('coaches', 'c', 1); coaches { like('name', '%') } } } || 1
+        'an alias after the block'  | { RequestedJoinTwoBagTeam.createCriteria().list(fetch: [members: 'join']) { coaches { like('name', '%') }; createAlias('coaches', 'c', 1) } } || 2
+        'an alias before the block' | { RequestedJoinTwoBagTeam.createCriteria().list(fetch: [members: 'join']) { createAlias('coaches', 'c', 1); coaches { like('name', '%') } } } || 2
     }
 
     void 'a criteria list loads a bag that the fetch argument fetches next to an association block of another collection with a criterion that leaves out an element'() {
@@ -1192,7 +1192,7 @@ class AssociationJoinTypeSpec extends GrailsDataTckSpec<GrailsDataHibernate7TckM
         teams.find { it.name == 'Full' }.members*.name.sort() == ['Member A', 'Member A', 'Member B', 'Member B']
     }
 
-    void 'the total of a criteria page that fetches a bag next to an alias of another collection and a right join alias counts the teams, as without loading the bag after the query'() {
+    void 'the total of a criteria page that fetches a bag next to an alias of another collection and a right join alias counts the rows of the joins of the aliases, as without the fetch argument'() {
         given: 'two teams with a club, and a club without such a team'
         saveTwoBagTeamsWithCoaches()
         RequestedJoinTwoBagTeam.findByName('Full').club = Club.findByName('Arsenal')
@@ -1205,9 +1205,14 @@ class AssociationJoinTypeSpec extends GrailsDataTckSpec<GrailsDataHibernate7TckM
             createAlias('coaches', 'c', 1)
             createAlias('club', 'k', 2)
         }
+        final withoutFetch = RequestedJoinTwoBagTeam.createCriteria().list(max: 10) {
+            createAlias('coaches', 'c', 1)
+            createAlias('club', 'k', 2)
+        }
 
-        then:
-        results.totalCount == 2
+        then: 'a row for each coach of the team with coaches, one for the team without coaches, and one for the club without a team'
+        results.totalCount == 4
+        results.totalCount == withoutFetch.totalCount
     }
 
     private void saveTwoBagTeamsWithCoaches() {
