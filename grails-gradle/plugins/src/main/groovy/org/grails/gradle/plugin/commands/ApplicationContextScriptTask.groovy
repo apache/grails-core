@@ -33,7 +33,8 @@ abstract class ApplicationContextScriptTask extends JavaExec {
     ApplicationContextScriptTask() {
         mainClass.set('grails.ui.script.GrailsApplicationScriptRunner')
         dependsOn('classes', 'findMainClass')
-        systemProperties(System.properties.findAll { it.key.toString().startsWith('grails.') } as Map<String, Object>)
+        // through the provider, so that the configuration cache is not reused when a grails. property is added
+        systemProperties(project.providers.systemPropertiesPrefixedBy('grails.').get())
     }
 
 }

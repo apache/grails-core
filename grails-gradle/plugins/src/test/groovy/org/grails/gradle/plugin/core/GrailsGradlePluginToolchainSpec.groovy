@@ -18,6 +18,8 @@
  */
 package org.grails.gradle.plugin.core
 
+import spock.lang.Issue
+
 /**
  * Tests that {@link GrailsGradlePlugin} propagates the project's Java toolchain
  * to JavaExec tasks via {@code javaLauncher.convention()}.
@@ -120,6 +122,27 @@ class GrailsGradlePluginToolchainSpec extends GradleSpecification {
         result.output.contains('HAS_ENV=true')
         result.output.contains('MIN_HEAP=768m')
         result.output.contains('MAX_HEAP=768m')
+    }
+
+    @Issue('https://github.com/apache/grails-core/issues/17300')
+    def "a grails. system property reaches the forked tasks when the configuration cache entry was stored without it"() {
+        given: 'a configuration cache entry stored by builds without the property'
+        setupTestResourceProject('fork-settings-defaults')
+        executeTask('inspectForwardedSysProps')
+        final reused = executeTask('inspectForwardedSysProps')
+
+        when: 'the property is added on the command line'
+        final result = executeTask('inspectForwardedSysProps', ['-Dgrails.demo.greeting=hello'])
+
+        then: 'the entry the builds without it reuse'
+        reused.output.contains('Configuration cache entry reused')
+        reused.output.contains('FORWARDED checkSysProps: demo.greeting=null, grails.demo.greeting=null')
+
+        and: 'is not reused for it, and every forked task gets it without the prefix, the command and script tasks also with it'
+        result.output.contains('Configuration cache entry stored')
+        result.output.contains('FORWARDED checkSysProps: demo.greeting=hello, grails.demo.greeting=null')
+        result.output.contains('FORWARDED runCommand: demo.greeting=hello, grails.demo.greeting=hello')
+        result.output.contains('FORWARDED runScript: demo.greeting=hello, grails.demo.greeting=hello')
     }
 
     def "BootRun tasks enable Spring Boot console colors"() {

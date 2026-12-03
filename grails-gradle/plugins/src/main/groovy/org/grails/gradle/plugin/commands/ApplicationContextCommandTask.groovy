@@ -39,7 +39,8 @@ abstract class ApplicationContextCommandTask extends JavaExec {
     ApplicationContextCommandTask() {
         mainClass.set('grails.ui.command.GrailsApplicationContextCommandRunner')
         dependsOn('classes', 'findMainClass')
-        systemProperties(System.properties.findAll { it.key.toString().startsWith('grails.') } as Map<String, Object>)
+        // through the provider, so that the configuration cache is not reused when a grails. property is added
+        systemProperties(project.providers.systemPropertiesPrefixedBy('grails.').get())
     }
 
     void setCommand(String commandName) {

@@ -22,3 +22,15 @@ tasks.register('inspectSysProps') {
         println "MAX_HEAP=${settings.get().max}"
     }
 }
+
+tasks.register('inspectForwardedSysProps') {
+    def forwarded = providers.provider {
+        ['checkSysProps', 'runCommand', 'runScript'].collect { String name ->
+            def systemProperties = tasks.named(name, JavaExec).get().systemProperties
+            "FORWARDED ${name}: demo.greeting=${systemProperties['demo.greeting']}, grails.demo.greeting=${systemProperties['grails.demo.greeting']}".toString()
+        }
+    }
+    doLast {
+        forwarded.get().each { println(it) }
+    }
+}
