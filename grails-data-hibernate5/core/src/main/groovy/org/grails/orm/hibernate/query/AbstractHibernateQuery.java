@@ -1357,6 +1357,11 @@ public abstract class AbstractHibernateQuery extends Query {
             leftBlockAliases.put(block.alias, getAssociationPath(associationName));
             PersistentEntity associated = association.getAssociatedEntity();
             PersistentProperty identity = associated != null ? associated.getIdentity() : null;
+            PersistentProperty[] composite = associated != null ? associated.getCompositeIdentity() : null;
+            if (identity == null && composite != null && composite.length > 0) {
+                // an entity with a composite identifier is present when its first identifier property is
+                identity = composite[0];
+            }
             leftBlockIdentifiers.put(block.alias, identity != null ? identity.getName() : "id");
         }
         return block.alias;

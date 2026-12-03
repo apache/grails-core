@@ -40,7 +40,7 @@ class LeftJoinInOrMappedIdentifierSpec extends Specification {
     @Shared
     @AutoCleanup
     HibernateDatastore datastore = new HibernateDatastore(
-            ['dataSource.dbCreate': 'create-drop', 'grails.gorm.leftJoinAssociationInOr': true], MiClub, MiTeam)
+            ['dataSource.dbCreate': 'create-drop', 'grails.gorm.leftJoinAssociationInOr': true], MiClub, MiTeam, MiCompositeClub, MiCompositeTeam)
 
     private void createTeams() {
         new MiTeam(name: 'Arsenal side', club: new MiClub(code: 'ars', name: 'Arsenal').save(flush: true)).save(flush: true)
@@ -80,6 +80,53 @@ class LeftJoinInOrMappedIdentifierSpec extends Specification {
         found*.name.sort() == ['Arsenal side', 'Unattached']
     }
 
+    private void createCompositeTeams() {
+        new MiCompositeTeam(name: 'Attached', club: new MiCompositeClub(code: 'a', region: 'north', name: 'Match').save(flush: true)).save(flush: true)
+        new MiCompositeTeam(name: 'Unattached').save(flush: true)
+    }
+
+    void 'the composite fixture saves and a plain block and a plain property find what they should'() {
+        given:
+        createCompositeTeams()
+
+        expect:
+        MiCompositeTeam.count() == 2
+        MiCompositeTeam.withCriteria { club { eq('name', 'Match') } }*.name == ['Attached']
+        MiCompositeTeam.withCriteria { eq('name', 'Unattached') }*.name == ['Unattached']
+    }
+
+    void 'a criteria block in an or finds the entity whose associated class has an unnamed composite identifier and an ordinary id property'() {
+        given:
+        createCompositeTeams()
+
+        when:
+        def found = MiCompositeTeam.withCriteria {
+            or {
+                club { eq('name', 'Match') }
+                eq('name', 'Unattached')
+            }
+        }
+
+        then:
+        found*.name.sort() == ['Attached', 'Unattached']
+    }
+
+    void 'a where query block in an or finds the entity whose associated class has an unnamed composite identifier and an ordinary id property'() {
+        given:
+        createCompositeTeams()
+
+        when:
+        def found = new DetachedCriteria(MiCompositeTeam).build {
+            or {
+                club { eq('name', 'Match') }
+                eq('name', 'Unattached')
+            }
+        }.list()
+
+        then:
+        found*.name.sort() == ['Attached', 'Unattached']
+    }
+
     void 'a block that requires the associated entity still leaves out the entity without it'() {
         given:
         createTeams()
@@ -110,6 +157,38 @@ class MiClub {
 class MiTeam {
     String name
     MiClub club
+
+    static constraints = {
+        club nullable: true
+    }
+}
+
+@jakarta.persistence.Entity
+class MiCompositeClub implements Serializable {
+    @jakarta.persistence.Id
+    String code
+    @jakarta.persistence.Id
+    String region
+    String id
+    String name
+
+    static constraints = {
+        id nullable: true
+    }
+}
+
+@jakarta.persistence.Entity
+class MiCompositeTeam {
+    @jakarta.persistence.Id
+    @jakarta.persistence.GeneratedValue
+    Long teamId
+    String name
+    @jakarta.persistence.ManyToOne
+    @jakarta.persistence.JoinColumns([
+        @jakarta.persistence.JoinColumn(name = 'club_code', referencedColumnName = 'code'),
+        @jakarta.persistence.JoinColumn(name = 'club_region', referencedColumnName = 'region')
+    ])
+    MiCompositeClub club
 
     static constraints = {
         club nullable: true

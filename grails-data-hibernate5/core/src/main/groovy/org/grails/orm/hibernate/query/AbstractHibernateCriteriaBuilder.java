@@ -70,6 +70,7 @@ import org.hibernate.engine.spi.SessionFactoryImplementor;
 import org.hibernate.internal.CriteriaImpl;
 import org.hibernate.metadata.ClassMetadata;
 import org.hibernate.transform.ResultTransformer;
+import org.hibernate.type.CompositeType;
 import org.hibernate.type.ManyToOneType;
 import org.hibernate.type.Type;
 
@@ -2380,11 +2381,24 @@ public abstract class AbstractHibernateCriteriaBuilder extends GroovyObjectSuppo
         }
     }
 
-    /** The name of the identifier property of a class, or "id" when Hibernate names none, as for a composite identifier. */
+    /**
+     * The name of a property that is null exactly when the entity is missing: the identifier property, or the first
+     * component of a composite identifier that Hibernate names no property for. An ordinary property named "id" is not
+     * the identifier.
+     */
     private String identifierNameOf(Class<?> type) {
         ClassMetadata metadata = sessionFactory.getClassMetadata(type);
-        String name = metadata != null ? metadata.getIdentifierPropertyName() : null;
-        return name != null ? name : "id";
+        if (metadata == null) {
+            return "id";
+        }
+        String name = metadata.getIdentifierPropertyName();
+        if (name != null) {
+            return name;
+        }
+        if (metadata.getIdentifierType() instanceof CompositeType composite && composite.getPropertyNames().length > 0) {
+            return composite.getPropertyNames()[0];
+        }
+        return "id";
     }
 
     /** The outermost "not" around the current block that is inside the nearest "or", or null. */
