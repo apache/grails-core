@@ -35,10 +35,18 @@ import org.springframework.core.env.PropertySourcesPropertyResolver
  * {@link StartMongoGrailsIntegrationExtension} provides for the integration tests, and keeps the database of that URL.
  * The hosts, credentials and options of the configured URL are not used, and a placeholder in them need not be set.
  *
- * <p>An application configured without {@code grails.mongodb.url} is given the server through the
- * {@code grails.mongodb.host} and {@code grails.mongodb.port} system properties that the extension sets, and keeps
- * its database too. Outside an integration test run, when the extension provides no server, the configuration is
- * left as it is.</p>
+ * <p>When MongoDB was already running on {@code localhost:27017}, a configured URL that names that server among its
+ * hosts, such as one with the credentials the server needs, is left as it is; {@code localhost}, {@code 127.0.0.1}
+ * and {@code [::1]} name the same server. An application configured without {@code grails.mongodb.url} is then given
+ * the server through the {@code grails.mongodb.host} and {@code grails.mongodb.port} system properties that the
+ * extension sets, and keeps its database and credentials.</p>
+ *
+ * <p>A container that the extension starts has no users, so no credentials of the configuration reach it. An
+ * application configured without {@code grails.mongodb.url} is given the container as a URL without a database,
+ * which GORM reads in place of the host, the port, the username and the password of the configuration, choosing the
+ * database as it does without a URL.</p>
+ *
+ * <p>Outside an integration test run, when the extension provides no server, the configuration is left as it is.</p>
  *
  * @since 9.0.0
  */
@@ -48,12 +56,23 @@ class MongoIntegrationTestEnvironmentPostProcessor implements EnvironmentPostPro
     public static final String PROPERTY_SOURCE_NAME = 'grailsMongoIntegrationTest'
     public static final String URL_PROPERTY = 'grails.mongodb.url'
 
-    // the scheme, the credentials and the hosts, then the path that names the database, up to the options
-    private static final Pattern CONNECTION_STRING = ~'^mongodb(?:\\+srv)?://(?:[^@/]*@)?[^/?]*(/[^?]*)?'
+    // the scheme and the credentials, then the hosts, then the path that names the database, up to the options
+    private static final Pattern CONNECTION_STRING = ~'^mongodb(?:\\+srv)?://(?:[^@/]*@)?([^/?]*)(/[^?]*)?'
+
+    // a host, a bracketed IPv6 address among them, and its port
+    private static final Pattern HOST = ~'^(\\[[^\\]]*\\]|[^:]*)(?::(\\d+))?$'
+
+    private static final Set<String> LOOPBACK = ['localhost', '127.0.0.1', '[::1]'] as Set<String>
+
+    private static final String DEFAULT_PORT = '27017'
 
     @Override
     void postProcessEnvironment(ConfigurableEnvironment environment, SpringApplication application) {
         val server = StartMongoGrailsIntegrationExtension.connectionString
+        if (!server) {
+            return
+        }
+        val containerStarted = StartMongoGrailsIntegrationExtension.dbContainer != null
         // Read with the placeholders that are not set left in it: only the database of the URL is kept, so a
         // placeholder in its hosts, credentials or options, such as one set only where the application is deployed,
         // must not stop the tests. One in the database is still resolved when the application reads the URL.
@@ -61,16 +80,53 @@ class MongoIntegrationTestEnvironmentPostProcessor implements EnvironmentPostPro
             ignoreUnresolvableNestedPlaceholders = true
         }
         val configured = resolver.getProperty(URL_PROPERTY)
-        if (!server || !configured) {
+        if (!configured) {
+            if (containerStarted) {
+                // GORM sends the username and password of the configuration with the host and port, but not with a URL
+                useUrl(environment, server)
+            }
             return
         }
         val matcher = CONNECTION_STRING.matcher(configured)
         if (!matcher.find()) {
             return
         }
-        val databasePath = matcher.group(1) ?: ''
+        if (!containerStarted && namesServer(matcher.group(1), server)) {
+            return
+        }
+        useUrl(environment, server + (matcher.group(2) ?: ''))
+    }
+
+    private static void useUrl(ConfigurableEnvironment environment, String url) {
         environment.propertySources.addFirst(new MapPropertySource(PROPERTY_SOURCE_NAME,
-                [(URL_PROPERTY): server + databasePath] as Map<String, Object>))
+                [(URL_PROPERTY): url] as Map<String, Object>))
+    }
+
+    /**
+     * Whether the hosts of a URL, such as {@code db1.example.com:27018,db2.example.com}, include the server, given as
+     * a connection string such as {@code mongodb://localhost:27017}.
+     */
+    private static boolean namesServer(String hosts, String server) {
+        val serverMatcher = CONNECTION_STRING.matcher(server)
+        if (!serverMatcher.find()) {
+            return false
+        }
+        val serverAddress = address(serverMatcher.group(1))
+        return hosts.split(',').any { String host -> address(host) == serverAddress }
+    }
+
+    /**
+     * A host with its port, MongoDB's default port when it has none, and with {@code localhost} for each name of the
+     * loopback address.
+     */
+    private static String address(String host) {
+        val name = host.trim().toLowerCase(Locale.ROOT)
+        val matcher = HOST.matcher(name)
+        if (!matcher.matches()) {
+            return name
+        }
+        val hostName = matcher.group(1)
+        return (LOOPBACK.contains(hostName) ? 'localhost' : hostName) + ':' + (matcher.group(2) ?: DEFAULT_PORT)
     }
 
     /**

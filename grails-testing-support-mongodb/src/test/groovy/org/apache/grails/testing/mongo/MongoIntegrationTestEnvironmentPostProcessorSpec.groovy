@@ -24,6 +24,8 @@ import org.springframework.boot.SpringApplication
 import org.springframework.boot.WebApplicationType
 import org.springframework.core.env.ConfigurableEnvironment
 import org.springframework.util.PlaceholderResolutionException
+import org.testcontainers.DockerClientFactory
+import spock.lang.Requires
 import spock.lang.Specification
 import spock.util.environment.RestoreSystemProperties
 
@@ -57,6 +59,48 @@ class MongoIntegrationTestEnvironmentPostProcessorSpec extends Specification {
         'mongodb://${PRODUCTION_MONGO_HOST}/${MONGO_DATABASE:app3}'                                      || 'mongodb://localhost:27017/app3'
         'mongodb://db.example.com:27018'                                                                 || 'mongodb://localhost:27017'
         'mongodb://db.example.com:27018/?tls=true'                                                       || 'mongodb://localhost:27017/'
+        'mongodb://root:secret@localhost:27018/app3?authSource=admin'                                    || 'mongodb://localhost:27017/app3'
+    }
+
+    void 'a configured URL #configured that names the MongoDB already running on localhost:27017 is left as it is'() {
+        given: 'an integration test run that uses the MongoDB on localhost:27017'
+        startIntegrationTestRun()
+
+        expect: 'with the credentials and options that server needs'
+        runApplication(['grails.mongodb.url': configured]).getProperty('grails.mongodb.url') == configured
+
+        where:
+        configured << [
+                'mongodb://root:secret@localhost:27017/app3?authSource=admin',
+                'mongodb://root:secret@LOCALHOST/app3?authSource=admin',
+                'mongodb://root:secret@127.0.0.1:27017/app3?authSource=admin',
+                'mongodb://root:secret@[::1]/app3?authSource=admin',
+                'mongodb://localhost:27017,localhost:27018/app3?replicaSet=rs0',
+        ]
+    }
+
+    @Requires({ os.linux || !System.getenv().containsKey('CI') })
+    @Requires({ DockerClientFactory.instance().dockerAvailable })
+    void 'a container started for the integration tests gets no credentials of the configuration'() {
+        given: 'an integration test run that starts a container, although MongoDB may be running on localhost:27017'
+        System.setProperty('is.grails.integration.test', 'true')
+        System.setProperty(StartMongoGrailsIntegrationExtension.ALWAYS_START_CONTAINER_PROPERTY, 'true')
+        extension.start()
+        val server = StartMongoGrailsIntegrationExtension.connectionString
+
+        expect: 'a URL that names localhost:27017 with credentials is pointed at the container, without them'
+        runApplication(['grails.mongodb.url': 'mongodb://root:secret@localhost:27017/app3?authSource=admin'])
+                .getProperty('grails.mongodb.url') == "${server}/app3"
+
+        when: 'the configuration has a username and a password, and no URL'
+        val environment = runApplication(['grails.mongodb.username': 'someone', 'grails.mongodb.password': 'secret',
+                                          'grails.mongodb.databaseName': 'app3'])
+
+        then: 'the container is given as a URL, which GORM reads in place of the host, the port and the credentials'
+        environment.getProperty('grails.mongodb.url') == server
+
+        and: 'the URL names no database, so GORM still uses the configured one'
+        environment.getProperty('grails.mongodb.databaseName') == 'app3'
     }
 
     void 'a placeholder that is not set in the database of the configured URL still stops the application'() {
@@ -72,7 +116,7 @@ class MongoIntegrationTestEnvironmentPostProcessorSpec extends Specification {
         !e.message.contains('PRODUCTION_MONGO_HOST')
     }
 
-    void 'without a configured URL the application is left to GORM, which reads the host and port of the server'() {
+    void 'without a configured URL the application is left to GORM, which reads the host and port of the MongoDB already running'() {
         given: 'an integration test run that uses the MongoDB on localhost:27017'
         startIntegrationTestRun()
 
