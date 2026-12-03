@@ -120,6 +120,21 @@ class JavaPluginDescriptorProcessor extends AbstractProcessor {
             if (invalidHook) {
                 continue
             }
+            boolean invalidCondition = false
+            for (AnnotationMirror annotationMirror : type.annotationMirrors) {
+                TypeElement annotationType = (TypeElement) annotationMirror.annotationType.asElement()
+                String annotationName = annotationType.qualifiedName.toString()
+                if (PluginDescriptorTransformation.UNSUPPORTED_BEAN_CONDITIONS.contains(annotationName)) {
+                    hasErrors = true
+                    invalidCondition = true
+                    processingEnv.messager.printMessage(Diagnostic.Kind.ERROR,
+                            PluginDescriptorTransformation.unsupportedBeanConditionMessage(type.qualifiedName.toString(), annotationName),
+                            type, annotationMirror)
+                }
+            }
+            if (invalidCondition) {
+                continue
+            }
             String binaryName = processingEnv.elementUtils.getBinaryName(type).toString()
             AnnotationMirror mirror = findAnnotation(type, DESCRIPTOR_ANNOTATION)
             if (mirror != null) {

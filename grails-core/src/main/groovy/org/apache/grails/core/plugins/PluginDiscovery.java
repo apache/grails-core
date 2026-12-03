@@ -20,6 +20,7 @@ package org.apache.grails.core.plugins;
 
 import java.util.Collection;
 import java.util.List;
+import java.util.Set;
 
 import org.springframework.core.env.Environment;
 
@@ -128,6 +129,17 @@ public interface PluginDiscovery {
      * @param pluginClasses the plugin classes
      */
     void setPluginClasses(Class<?>[] pluginClasses);
+
+    /**
+     * Returns the generated {@code beans} sibling auto-configuration class names of plugins that were
+     * discovered but excluded by {@code @Conditional} annotations, so Spring Boot does not import them.
+     *
+     * @return excluded plugin auto-configuration class names
+     * @since 9.0
+     */
+    default Set<String> getExcludedAutoConfigurations() {
+        return Set.of();
+    }
 
     /**
      * Resets the discovery state so plugins can be discovered again.

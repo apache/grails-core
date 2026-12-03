@@ -21,6 +21,7 @@ package org.grails.compiler.injection
 import groovy.transform.CompilationUnitAware
 import groovy.transform.CompileStatic
 import org.codehaus.groovy.ast.ASTNode
+import org.codehaus.groovy.ast.AnnotationNode
 import org.codehaus.groovy.ast.ClassHelper
 import org.codehaus.groovy.ast.ClassNode
 import org.codehaus.groovy.ast.MethodNode
@@ -51,6 +52,11 @@ class PluginDescriptorTransformation implements ASTTransformation, CompilationUn
     private static final ClassNode DESCRIPTOR = ClassHelper.make(GrailsPluginDescriptor)
     private static final String PLUGIN_CLASS = 'grails.plugins.Plugin'
     static final String REMOVED_BEAN_HOOK = 'doWithSpring'
+    static final Set<String> UNSUPPORTED_BEAN_CONDITIONS = Set.of(
+            'org.springframework.boot.autoconfigure.condition.ConditionalOnBean',
+            'org.springframework.boot.autoconfigure.condition.ConditionalOnMissingBean',
+            'org.springframework.boot.autoconfigure.condition.ConditionalOnSingleCandidate'
+    )
 
     /**
      * The error a plugin declaring {@code doWithSpring} fails with: a plugin has no such hook, so the
@@ -60,6 +66,17 @@ class PluginDescriptorTransformation implements ASTTransformation, CompilationUn
         "${pluginClassName} declares ${REMOVED_BEAN_HOOK}, which a plugin no longer has: nothing would call it. " +
                 'Register the beans from beanRegistrar() or a beans block instead; see "Hooking into Runtime ' +
                 'Configuration" in the Grails guide'.toString()
+    }
+
+    /**
+     * The error a plugin declaring a bean-level {@code @Conditional*} annotation fails with: plugin discovery
+     * evaluates conditions before the bean factory is populated.
+     */
+    static String unsupportedBeanConditionMessage(String pluginClassName, String annotationName) {
+        String simpleName = annotationName.substring(annotationName.lastIndexOf('.') + 1)
+        "${pluginClassName} declares @${simpleName}, which cannot be evaluated on a Plugin class because " +
+                'plugin discovery runs before the bean factory is populated. Move bean-level @Conditional ' +
+                'annotations to the plugin\'s beans block or @AutoConfiguration class'.toString()
     }
 
     CompilationUnit compilationUnit
@@ -89,6 +106,14 @@ class PluginDescriptorTransformation implements ASTTransformation, CompilationUn
                 for (MethodNode method : declaring.getMethods(REMOVED_BEAN_HOOK)) {
                     ASTNode at = declaring.is(type) ? method : type
                     source.addErrorAndContinue(new SyntaxException(removedBeanHookMessage(type.name), at.lineNumber, at.columnNumber))
+                }
+            }
+            for (AnnotationNode annotation : type.annotations) {
+                String annotationName = annotation.classNode?.name
+                if (annotationName && UNSUPPORTED_BEAN_CONDITIONS.contains(annotationName)) {
+                    source.addErrorAndContinue(new SyntaxException(
+                            unsupportedBeanConditionMessage(type.name, annotationName),
+                            annotation.lineNumber, annotation.columnNumber))
                 }
             }
             declaresPlugin = true

@@ -177,6 +177,33 @@ In this example, the plugin will only load in the 'development', 'test' and 'myC
 @GrailsPluginDescriptor(environmentsExcludes = ['production'])
 ----
 
+==== Conditional Plugin Activation
+
+Spring `@Conditional` annotations that evaluate against the `Environment`, classpath, or resources — such as
+`@ConditionalOnProperty`, `@ConditionalOnClass`, `@ConditionalOnMissingClass`, `@Profile`, `@ConditionalOnResource`,
+`@ConditionalOnExpression`, and custom `Condition` implementations — may be placed directly on a `Plugin` class:
+
+[source,groovy]
+----
+@GrailsPluginDescriptor
+@ConditionalOnProperty(name = 'my.feature.enabled', havingValue = 'true')
+class MyFeatureGrailsPlugin extends Plugin {
+}
+----
+
+Conditions are evaluated during plugin discovery from bytecode metadata before the plugin class is loaded, so
+`@ConditionalOnClass` safely guards a plugin class whose signatures reference an optional library. When a condition
+does not match, both the plugin and the auto-configuration compiled from its `beans` block are left out.
+
+* Bean-level conditions (`@ConditionalOnBean`, `@ConditionalOnMissingBean`, `@ConditionalOnSingleCandidate`, or any
+  `ConfigurationCondition` in the `REGISTER_BEAN` phase) are rejected on `Plugin` classes because plugin discovery runs
+  before the bean factory is populated; place those on the plugin's `beans` block or `@AutoConfiguration` class instead.
+* `@ConditionalOnProperty` on a `Plugin` class evaluates against application configuration (`application.yml`,
+  `application.groovy`, environment variables, and system properties), because plugin `plugin.yml` files are loaded
+  after discovery determines which plugins are active.
+* If another plugin declares `dependsOn` on a plugin disabled by `@Conditional`, startup stops with an error naming the
+  unmet dependency and why its condition did not match.
+
 ==== Reading a published plugin definition
 
 Tools can read the UTF-8 `META-INF/grails/plugins/<name>/plugin.properties` file with

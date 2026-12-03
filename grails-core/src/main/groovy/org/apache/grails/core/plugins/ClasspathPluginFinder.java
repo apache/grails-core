@@ -28,10 +28,16 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 
+import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import org.springframework.core.env.Environment;
+import org.springframework.core.io.DefaultResourceLoader;
 import org.springframework.core.io.Resource;
+import org.springframework.core.io.ResourceLoader;
+import org.springframework.core.type.classreading.CachingMetadataReaderFactory;
+import org.springframework.core.type.classreading.MetadataReaderFactory;
 
 import grails.plugins.exceptions.PluginException;
 import grails.plugins.metadata.PluginDefinition;
@@ -56,17 +62,46 @@ public class ClasspathPluginFinder {
     /** Where a plugin built for Grails 8 or earlier is described. */
     static final String EARLIER_GRAILS_DESCRIPTOR_PATH = "META-INF/grails-plugin.xml";
 
+    /** A classpath plugin excluded before class loading because its {@code @Conditional} annotations did not match. */
+    record ConditionExclusion(PluginDefinition definition, String reason) {
+    }
+
     /**
      * @param classLoader the class loader whose class path is searched
      * @param targetGrailsVersion the Grails version the plugins are checked against
      * @return the plugins found, one per name
      */
     public List<PluginInfo> findClasspathPlugins(ClassLoader classLoader, String targetGrailsVersion) {
+        return findClasspathPlugins(classLoader, targetGrailsVersion, null, null);
+    }
+
+    List<PluginInfo> findClasspathPlugins(
+            ClassLoader classLoader,
+            String targetGrailsVersion,
+            @Nullable Environment environment,
+            @Nullable Map<String, ConditionExclusion> conditionExcluded) {
         rejectPluginsBuiltForEarlierGrails(classLoader);
+        ResourceLoader resourceLoader = environment != null ? new DefaultResourceLoader(classLoader) : null;
+        MetadataReaderFactory metadataReaderFactory = resourceLoader != null ?
+                new CachingMetadataReaderFactory(resourceLoader) : null;
         Map<String, PluginInfo> byName = new LinkedHashMap<>();
         for (Map.Entry<Resource, PluginDefinition> descriptor : PluginUtils.scanPluginDescriptorResources(classLoader).entrySet()) {
             Resource resource = descriptor.getKey();
             PluginDefinition definition = descriptor.getValue();
+            if (environment != null && metadataReaderFactory != null && resourceLoader != null) {
+                PluginConditionEvaluator.Evaluation evaluation = PluginConditionEvaluator.evaluate(
+                        definition.getPluginName(), definition.getPluginClass(),
+                        metadataReaderFactory, environment, resourceLoader, classLoader);
+                if (evaluation != null && !evaluation.matched()) {
+                    String reason = evaluation.reason() != null ? evaluation.reason() : "condition did not match";
+                    LOG.info("Grails plugin [{}] was not loaded because its @Conditional annotations did not match: {}",
+                            definition.getPluginName(), reason);
+                    if (conditionExcluded != null) {
+                        conditionExcluded.putIfAbsent(definition.getPluginName(), new ConditionExclusion(definition, reason));
+                    }
+                    continue;
+                }
+            }
             Class<?> pluginClass = loadPluginClass(definition, resource, classLoader);
             PluginInfo candidate = PluginUtils.createPluginInfo(pluginClass, definition, resource);
             candidate.isGrailsVersionCompatible(targetGrailsVersion);

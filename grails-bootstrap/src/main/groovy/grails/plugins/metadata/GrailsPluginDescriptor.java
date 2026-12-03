@@ -44,6 +44,15 @@ import java.lang.annotation.Target;
  * {@code ${grails.version}} (for example {@code dependsOn = "core:${grails.version} > *"} or
  * {@code grailsVersion = "${grails.version} > 10.0"}).</p>
  *
+ * <p>Spring {@code @Conditional} annotations that depend on the environment, classpath, or resources
+ * (such as {@code @ConditionalOnProperty}, {@code @ConditionalOnClass}, {@code @Profile},
+ * {@code @ConditionalOnResource}, {@code @ConditionalOnExpression}, or a custom {@code Condition})
+ * may be placed directly on the {@code Plugin} class to activate or deactivate the plugin — along with
+ * its generated {@code beans} auto-configuration — at startup. Bean-level conditions
+ * ({@code @ConditionalOnBean}, {@code @ConditionalOnMissingBean}, {@code @ConditionalOnSingleCandidate})
+ * are rejected on {@code Plugin} classes because discovery runs before the bean factory is populated;
+ * place those on the plugin's {@code beans} block or {@code @AutoConfiguration} class instead.</p>
+ *
  * @since 9.0
  */
 @Documented

@@ -25,14 +25,20 @@ import java.util.Collections;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Set;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import org.springframework.core.env.Environment;
+import org.springframework.core.io.DefaultResourceLoader;
+import org.springframework.core.io.ResourceLoader;
+import org.springframework.core.type.classreading.CachingMetadataReaderFactory;
+import org.springframework.core.type.classreading.MetadataReaderFactory;
 
 import grails.plugins.GrailsPluginSorter;
 import grails.plugins.GrailsVersionUtils;
@@ -78,6 +84,8 @@ public class DefaultPluginDiscovery implements PluginDiscovery {
     protected Map<String, List<String>> unmetDependencies;
     protected Map<String, PluginInfo> filteredOutPlugins;
     protected Map<String, PluginInfo> environmentExcludedPlugins;
+    protected Map<String, String> conditionExcludedReasons;
+    protected Set<String> excludedAutoConfigurations;
     protected PluginFilter pluginFilter;
     protected boolean loadClasspathPlugins = true;
     protected boolean requireClasspathPlugin = true;
@@ -174,6 +182,12 @@ public class DefaultPluginDiscovery implements PluginDiscovery {
         }
     }
 
+    @Override
+    public Set<String> getExcludedAutoConfigurations() {
+        return excludedAutoConfigurations != null ?
+                Collections.unmodifiableSet(excludedAutoConfigurations) : Set.of();
+    }
+
     /**
      * Resets all derived discovery state so plugin discovery can be performed again.
      *
@@ -188,6 +202,8 @@ public class DefaultPluginDiscovery implements PluginDiscovery {
         unmetDependencies = new LinkedHashMap<>();
         filteredOutPlugins = new HashMap<>();
         environmentExcludedPlugins = new HashMap<>();
+        conditionExcludedReasons = new LinkedHashMap<>();
+        excludedAutoConfigurations = new LinkedHashSet<>();
     }
 
     /**
@@ -223,15 +239,16 @@ public class DefaultPluginDiscovery implements PluginDiscovery {
      */
     void populatePlugins(Environment environment) {
         var classLoader = resolveClassLoader();
+        Map<String, ClasspathPluginFinder.ConditionExclusion> conditionExcluded = new LinkedHashMap<>();
         List<PluginInfo> classpathPlugins;
         if (loadClasspathPlugins) {
             classpathPlugins = new ClasspathPluginFinder()
-                    .findClasspathPlugins(classLoader, applicationMeta.getGrailsVersion());
+                    .findClasspathPlugins(classLoader, applicationMeta.getGrailsVersion(), environment, conditionExcluded);
         } else {
             classpathPlugins = Collections.emptyList();
         }
 
-        if (loadClasspathPlugins && requireClasspathPlugin && classpathPlugins.isEmpty()) {
+        if (loadClasspathPlugins && requireClasspathPlugin && classpathPlugins.isEmpty() && conditionExcluded.isEmpty()) {
             LOG.debug("No Grails plugins found via META-INF/grails/plugins.imports descriptors");
             throw new IllegalStateException(
                     "Grails was unable to load plugins dynamically. This is normally a " +
@@ -240,12 +257,20 @@ public class DefaultPluginDiscovery implements PluginDiscovery {
         }
 
         var allPlugins = new ArrayList<>(classpathPlugins);
-        allPlugins.addAll(registeredPlugins());
+        allPlugins.addAll(registeredPlugins(environment, classLoader, conditionExcluded));
 
         var filteredPlugins = filterPlugins(allPlugins, environment);
 
         reset();
         initialized = true;
+
+        conditionExcluded.forEach((name, exclusion) -> {
+            conditionExcludedReasons.putIfAbsent(name, exclusion.reason());
+            String sibling = exclusion.definition().getAutoConfiguration();
+            if (sibling != null && !sibling.isEmpty()) {
+                excludedAutoConfigurations.add(sibling);
+            }
+        });
 
         for (var plugin : allPlugins) {
             if (!filteredPlugins.contains(plugin)) {
@@ -402,6 +427,11 @@ public class DefaultPluginDiscovery implements PluginDiscovery {
                         "dependency [" + name + "] is left out by the plugin filter (grails.plugin.excludes or " +
                                 "grails.plugin.includes); leave out [" + plugin.getName() + "] too"
                 );
+            } else if (conditionExcludedReasons.containsKey(normalizedName)) {
+                unresolvedDependencies.add(
+                        "dependency [" + name + "] was disabled by its @Conditional annotations (" +
+                                conditionExcludedReasons.get(normalizedName) + ")"
+                );
             } else {
                 unresolvedDependencies.add(
                         "dependency [" + name + "] with required version [" + requiredVersion + "] is missing: " +
@@ -443,12 +473,37 @@ public class DefaultPluginDiscovery implements PluginDiscovery {
     }
 
     /**
-     * The plugins whose classes were registered directly, each described by its {@code @GrailsPluginDescriptor}.
+     * The plugins whose classes were registered directly, each described by its {@code @GrailsPluginDescriptor},
+     * filtered by any Spring {@code @Conditional} annotations declared on the plugin class.
      */
-    private List<PluginInfo> registeredPlugins() {
+    private List<PluginInfo> registeredPlugins(
+            Environment environment,
+            ClassLoader classLoader,
+            Map<String, ClasspathPluginFinder.ConditionExclusion> conditionExcluded) {
+        if (pluginClasses.length == 0) {
+            return Collections.emptyList();
+        }
+        ResourceLoader resourceLoader = new DefaultResourceLoader(classLoader);
+        MetadataReaderFactory metadataReaderFactory = new CachingMetadataReaderFactory(resourceLoader);
         var registered = new ArrayList<PluginInfo>();
         for (var pluginClass : pluginClasses) {
             var pluginInfo = PluginUtils.createPluginInfo(pluginClass);
+            ClassLoader pluginLoader = pluginClass.getClassLoader() != null ? pluginClass.getClassLoader() : classLoader;
+            ResourceLoader pluginResourceLoader = pluginLoader == classLoader ?
+                    resourceLoader : new DefaultResourceLoader(pluginLoader);
+            MetadataReaderFactory pluginMetadataReaderFactory = pluginLoader == classLoader ?
+                    metadataReaderFactory : new CachingMetadataReaderFactory(pluginResourceLoader);
+            PluginConditionEvaluator.Evaluation evaluation = PluginConditionEvaluator.evaluate(
+                    pluginInfo.getName(), pluginClass, pluginMetadataReaderFactory, environment,
+                    pluginResourceLoader, pluginLoader);
+            if (!evaluation.matched()) {
+                String reason = evaluation.reason() != null ? evaluation.reason() : "condition did not match";
+                LOG.info("Grails plugin [{}] was not loaded because its @Conditional annotations did not match: {}",
+                        pluginInfo.getName(), reason);
+                conditionExcluded.putIfAbsent(pluginInfo.getName(),
+                        new ClasspathPluginFinder.ConditionExclusion(pluginInfo.getDefinition(), reason));
+                continue;
+            }
             pluginInfo.isGrailsVersionCompatible(applicationMeta.getGrailsVersion());
             registered.add(pluginInfo);
         }

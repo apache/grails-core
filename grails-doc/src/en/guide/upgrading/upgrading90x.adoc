@@ -1703,7 +1703,9 @@ and nothing else is:
   properties of those names are no longer read. `loadAfter` and `loadBefore` are now `after` and `before` (see
   <<pluginOrder,below>>).
 * A plugin can no longer be declared disabled. The `enabled` property is not read and the annotation has no `enabled`
-  attribute: an application leaves a plugin out by not depending on it or with `grails.plugin.excludes`.
+  attribute: an application leaves a plugin out by not depending on it or with `grails.plugin.excludes`, or a plugin
+  author can gate activation dynamically with Spring `@Conditional` annotations (such as `@ConditionalOnProperty`,
+  `@ConditionalOnClass`, or `@Profile`) directly on the `Plugin` class.
 * The version is the project version. A plugin no longer declares one, and a version range in `dependsOn` or
   `grailsVersion` may name it as `${plugin.version}` or the Grails version compiled against as `${grails.version}`.
 * `grailsVersion` defaults to the version of Grails the plugin is compiled against and any later version.
