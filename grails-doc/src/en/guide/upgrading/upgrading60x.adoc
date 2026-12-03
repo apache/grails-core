@@ -1478,6 +1478,12 @@ a value that cannot be converted. Previously such a number was bound, or convert
 class action argument whose request body has such a number as its `id` is not looked up either, and is `null`, as when the
 lookup fails. Numbers with a scale of up to 1,000 either way are bound and looked up as before.
 
+==== Query arguments reach where queries and dynamic finders with Hibernate 5
+
+`findAll(Map queryParams, Closure whereCriteria)`, the dynamic finders and the `where` queries document the `readOnly`, `fetchSize`, `timeout` and `flushMode` arguments, but Hibernate 5 ignored them for these queries: `Person.where { age > 18 }.list(readOnly: true)`, `Person.findAll(readOnly: true) { age > 18 }` and `Person.findAllByAgeGreaterThan(18, [readOnly: true])` loaded modifiable entities (issue https://github.com/apache/grails-core/issues/16808[#16808]). They now apply, as they already did for `list(args)` and `createCriteria().list(args)`. For these queries and for `createCriteria().list(args)`, a `fetchSize` or `timeout` that is not a whole number, or a `flushMode` that is not the name of a Hibernate `FlushMode`, throws an `IllegalArgumentException` that names the argument, and the total of a paged list is read with the `flushMode` and `timeout` of the call, so a page read with `flushMode: 'MANUAL'` does not flush for its `totalCount` either. `list(args)` is unchanged: it still accepts a `timeout` such as `0.5`, and the total of `list(max: 10, flushMode: 'MANUAL')` is read with the default flush mode.
+
+To keep the earlier result, remove `readOnly`, `fetchSize`, `timeout` or `flushMode` from the call.
+
 ==== A finder with `lock: false` no longer locks
 
 Before, with Hibernate 5, `findBy*`, `findAllBy*` and the other finders that take a `lock` argument ended in `for update` when the argument was `false`, as they did when it was `true`. A finder called with `[lock: params.boolean('lock')]`, for example, took a write lock for every request, whatever the parameter said.
