@@ -23,10 +23,12 @@ import java.util.Collection;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.Iterator;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.ListIterator;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Set;
 import java.util.stream.Collectors;
 
 import groovy.lang.Closure;
@@ -149,7 +151,7 @@ public class MongoQuery extends BsonQuery implements QueryArgumentsAware {
             }
         });
 
-        queryHandlers.put(AssociationQuery.class, new QueryHandler<AssociationQuery>() {
+        QueryHandler<AssociationQuery> associationHandler = new QueryHandler<AssociationQuery>() {
             public void handle(EmbeddedQueryEncoder queryEncoder, AssociationQuery criterion, Document query, PersistentEntity entity) {
                 Association<?> association = criterion.getAssociation();
                 PersistentEntity associatedEntity = association.getAssociatedEntity();
@@ -162,15 +164,15 @@ public class MongoQuery extends BsonQuery implements QueryArgumentsAware {
                 } else if (associatedEntity instanceof EmbeddedPersistentEntity || association instanceof Embedded) {
                     Document associatedEntityQuery = new Document();
                     populateMongoQuery(queryEncoder, associatedEntityQuery, criterion.getCriteria(), associatedEntity);
-                    for (String property : associatedEntityQuery.keySet()) {
-                        String propertyKey = getPropertyName(entity, association.getName());
-                        query.put(propertyKey + '.' + property, associatedEntityQuery.get(property));
-                    }
+                    String propertyKey = getPropertyName(entity, association.getName());
+                    prefixEmbeddedQuery(propertyKey, associatedEntityQuery, query);
                 } else {
                     throw new UnsupportedOperationException("Join queries are not supported by MongoDB");
                 }
             }
-        });
+        };
+        queryHandlers.put(AssociationQuery.class, associationHandler);
+        queryHandlers.put(ResolvedAssociationQuery.class, associationHandler);
 
         queryHandlers.put(WithinBox.class, new QueryHandler<WithinBox>() {
             public void handle(EmbeddedQueryEncoder queryEncoder, WithinBox withinBox, Document query, PersistentEntity entity) {
@@ -444,7 +446,7 @@ public class MongoQuery extends BsonQuery implements QueryArgumentsAware {
      * {@code age > avg(age)}, takes the one value the subquery returns, and {@code in} and {@code notIn} take all of
      * them. A comparison against a subquery that returns no row matches no row, as in SQL, where the comparison is
      * unknown, and so is its negation: {@code not { age > (empty) }} matches no row either. A subquery that returns
-     * more than one row for a comparison is rejected.
+     * more than one row for a comparison is rejected. Subqueries inside an association block are resolved too.
      * {@code exists}, {@code notExists} and the {@code all} and {@code some} forms are rejected with an
      * {@link InvalidDataAccessResourceUsageException}, as they are not supported.</p>
      */
@@ -488,6 +490,14 @@ public class MongoQuery extends BsonQuery implements QueryArgumentsAware {
         }
         if (criterion instanceof SubqueryCriterion) {
             throw unsupportedSubquery(criterion.getClass().getSimpleName());
+        }
+        if (criterion instanceof AssociationQuery associationQuery) {
+            Junction nested = associationQuery.getCriteria();
+            Junction resolved = (Junction) resolveSubqueries((Criterion) nested, negated);
+            if (resolved == nested) {
+                return criterion;
+            }
+            return new ResolvedAssociationQuery(associationQuery, resolved);
         }
         if (criterion instanceof PropertyCriterion property && property.getValue() instanceof QueryableCriteria subquery) {
             if (!(criterion instanceof Equals || criterion instanceof NotEquals || criterion instanceof GreaterThan ||
@@ -580,6 +590,19 @@ public class MongoQuery extends BsonQuery implements QueryArgumentsAware {
         return new InvalidDataAccessResourceUsageException("The " + form + " subquery form is not supported by " +
                 getClass().getSimpleName() + ". Select the values first and query with them, " +
                 "or use a comparison or in against a subquery.");
+    }
+
+    /**
+     * A copy of an association block that holds the criteria with their subqueries resolved. The constructor of
+     * {@link AssociationQuery} is protected, so the copy is a subclass, and it is registered with the handler of the
+     * association block.
+     */
+    private static final class ResolvedAssociationQuery extends AssociationQuery {
+
+        ResolvedAssociationQuery(AssociationQuery source, Junction resolved) {
+            super(source.getSession(), source.getEntity(), source.getAssociation());
+            this.criteria = resolved;
+        }
     }
 
     private Document getMongoQuery(Junction queryCriteria) {
@@ -821,6 +844,7 @@ public class MongoQuery extends BsonQuery implements QueryArgumentsAware {
         }
 
         populateMongoQuery(queryEncoder, query, criteria, entity);
+        requireEmbeddedValuesOfNegations(entity, query);
     }
 
     @SuppressWarnings("unchecked")
@@ -862,6 +886,206 @@ public class MongoQuery extends BsonQuery implements QueryArgumentsAware {
                 queryHandler.handle(queryEncoder, criterion, dbo, entity);
             } else {
                 throw new InvalidDataAccessResourceUsageException("Queries of type " + criterion.getClass().getSimpleName() + " are not supported by this implementation");
+            }
+        }
+    }
+
+    private static final Set<String> NEGATING_OPERATORS = Set.of("$ne", "$nin", NOT_OPERATOR);
+
+    /**
+     * MongoDB matches a missing field with {@code $ne}, {@code $nin}, {@code $not} and {@code $nor}, so a negated
+     * condition on a property of an embedded value also matches an owner that has no such value. An embedded value is the
+     * columns of its owner for a join-based store, where a negated condition on a missing value is unknown and does not
+     * match, as the condition itself does not. A negation on a path through an embedded property therefore also requires
+     * that embedded value, at the level of the query document that holds the negation: the branch of an {@code $and} or
+     * {@code $or} that holds it, and not the whole query, which would drop the owners that match another branch.
+     */
+    private static void requireEmbeddedValuesOfNegations(PersistentEntity entity, Document level) {
+        distributeNegations(level);
+        Set<String> required = new LinkedHashSet<>();
+        for (Map.Entry<String, Object> entry : level.entrySet()) {
+            String key = entry.getKey();
+            Object value = entry.getValue();
+            if (NOR_OPERATOR.equals(key)) {
+                collectEmbeddedPaths(entity, value, required);
+            }
+            else if (key.startsWith("$")) {
+                if (value instanceof List) {
+                    for (Object element : (List<?>) value) {
+                        if (element instanceof Document) {
+                            requireEmbeddedValuesOfNegations(entity, (Document) element);
+                        }
+                    }
+                }
+            }
+            else if (value instanceof Document && negates((Document) value)) {
+                addEmbeddedPrefix(entity, key, required);
+            }
+        }
+        for (String path : required) {
+            Object existing = level.get(path);
+            if (existing instanceof Document) {
+                ((Document) existing).put("$ne", null);
+            }
+            else if (existing == null) {
+                level.put(path, new Document("$ne", null));
+            }
+        }
+    }
+
+    /**
+     * Pushes a {@code $nor} over an {@code $and}, an {@code $or} or several fields down to the conditions it holds, as
+     * De Morgan does: the negation of a conjunction is a disjunction of the negations, and of a disjunction a conjunction
+     * of them. A negated condition on an embedded property requires the embedded value, and that requirement belongs to
+     * the one condition, not to the whole negated group: {@code not { and { eq('name', 'Bob'); eq('address.city', 'Paris') } }}
+     * holds for an owner named Nina with no address, because her name is not Bob, as it does where the address is a join.
+     */
+    private static void distributeNegations(Document level) {
+        Object nor = level.get(NOR_OPERATOR);
+        if (!(nor instanceof List)) {
+            return;
+        }
+        List<Object> kept = new ArrayList<>();
+        List<Document> conjuncts = new ArrayList<>();
+        for (Object element : (List<?>) nor) {
+            List<Document> negated = negationOf(element);
+            if (negated == null) {
+                kept.add(element);
+            }
+            else {
+                conjuncts.addAll(negated);
+            }
+        }
+        if (conjuncts.isEmpty()) {
+            return;
+        }
+        if (kept.isEmpty()) {
+            level.remove(NOR_OPERATOR);
+        }
+        else {
+            level.put(NOR_OPERATOR, kept);
+        }
+        Object and = level.get("$and");
+        List<Object> all = new ArrayList<>();
+        if (and instanceof List) {
+            all.addAll((List<?>) and);
+        }
+        all.addAll(conjuncts);
+        level.put("$and", all);
+    }
+
+    /** The conditions, all of which must hold, that say the same as the negation of a group; null for a single condition. */
+    private static List<Document> negationOf(Object element) {
+        if (!(element instanceof Document)) {
+            return null;
+        }
+        Document group = (Document) element;
+        if (group.size() == 1 && group.get("$and") instanceof List) {
+            return List.of(new Document("$or", negationsOf((List<?>) group.get("$and"))));
+        }
+        if (group.size() == 1 && group.get("$or") instanceof List) {
+            List<Document> conjuncts = new ArrayList<>();
+            for (Object negation : negationsOf((List<?>) group.get("$or"))) {
+                conjuncts.add((Document) negation);
+            }
+            return conjuncts;
+        }
+        if (group.size() > 1 && group.keySet().stream().noneMatch(key -> key.startsWith("$"))) {
+            List<Object> fields = new ArrayList<>();
+            for (Map.Entry<String, Object> field : group.entrySet()) {
+                fields.add(new Document(field.getKey(), field.getValue()));
+            }
+            return List.of(new Document("$or", negationsOf(fields)));
+        }
+        return null;
+    }
+
+    private static List<Object> negationsOf(List<?> conditions) {
+        List<Object> negations = new ArrayList<>();
+        for (Object condition : conditions) {
+            negations.add(new Document(NOR_OPERATOR, new ArrayList<>(List.of(condition))));
+        }
+        return negations;
+    }
+
+    private static boolean negates(Document condition) {
+        for (String operator : NEGATING_OPERATORS) {
+            if (condition.containsKey(operator)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /** The paths through embedded properties of every field a {@code $nor} negates, however deep its branches nest. */
+    private static void collectEmbeddedPaths(PersistentEntity entity, Object negated, Set<String> required) {
+        if (negated instanceof List) {
+            for (Object element : (List<?>) negated) {
+                collectEmbeddedPaths(entity, element, required);
+            }
+        }
+        else if (negated instanceof Document) {
+            for (Map.Entry<String, Object> entry : ((Document) negated).entrySet()) {
+                if (entry.getKey().startsWith("$")) {
+                    collectEmbeddedPaths(entity, entry.getValue(), required);
+                }
+                else {
+                    addEmbeddedPrefix(entity, entry.getKey(), required);
+                }
+            }
+        }
+    }
+
+    /** The innermost embedded property that a dotted field goes through, such as {@code address} for {@code address.city}. */
+    private static void addEmbeddedPrefix(PersistentEntity entity, String field, Set<String> required) {
+        String[] parts = field.split("\\.");
+        PersistentEntity current = entity;
+        StringBuilder path = new StringBuilder();
+        String innermost = null;
+        for (int i = 0; i < parts.length - 1 && current != null; i++) {
+            PersistentProperty property = current.getPropertyByName(parts[i]);
+            if (!(property instanceof Embedded)) {
+                break;
+            }
+            path.append(path.length() == 0 ? "" : ".").append(parts[i]);
+            innermost = path.toString();
+            current = ((Embedded) property).getAssociatedEntity();
+        }
+        if (innermost != null) {
+            required.add(innermost);
+        }
+    }
+
+    /**
+     * Rewrites a query built against an embedded entity so it applies to the owning document,
+     * qualifying each property name with the embedded property's path. Logical operators such as
+     * {@code $and} and {@code $or} must stay at the current level (a key like {@code extRef1.$and}
+     * matches nothing), so their nested documents are rewritten recursively instead.
+     */
+    private static void prefixEmbeddedQuery(String prefix, Document source, Document target) {
+        for (String key : source.keySet()) {
+            Object value = source.get(key);
+            if (key.charAt(0) == '$') {
+                if (!(value instanceof List)) {
+                    // A top-level operator whose value is not a rewritable list of clauses
+                    // (e.g. $where from a property-to-property comparison, or $text) cannot be
+                    // qualified with the embedded path - prefixing it would silently match nothing.
+                    throw new UnsupportedOperationException("Criterion [" + key +
+                            "] is not supported inside an embedded association query");
+                }
+                List<Object> rewritten = new ArrayList<>();
+                for (Object element : (List<?>) value) {
+                    if (element instanceof Document) {
+                        Document rewrittenElement = new Document();
+                        prefixEmbeddedQuery(prefix, (Document) element, rewrittenElement);
+                        rewritten.add(rewrittenElement);
+                    } else {
+                        rewritten.add(element);
+                    }
+                }
+                target.put(key, rewritten);
+            } else {
+                target.put(prefix + '.' + key, value);
             }
         }
     }
