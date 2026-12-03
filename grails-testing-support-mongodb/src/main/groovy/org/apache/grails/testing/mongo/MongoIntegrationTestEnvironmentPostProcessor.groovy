@@ -28,11 +28,12 @@ import org.springframework.boot.SpringApplication
 import org.springframework.core.Ordered
 import org.springframework.core.env.ConfigurableEnvironment
 import org.springframework.core.env.MapPropertySource
+import org.springframework.core.env.PropertySourcesPropertyResolver
 
 /**
  * Points the {@code grails.mongodb.url} of the application's configuration at the MongoDB server that
  * {@link StartMongoGrailsIntegrationExtension} provides for the integration tests, and keeps the database of that URL.
- * The hosts, credentials and options of the configured URL are not used.
+ * The hosts, credentials and options of the configured URL are not used, and a placeholder in them need not be set.
  *
  * <p>An application configured without {@code grails.mongodb.url} is given the server through the
  * {@code grails.mongodb.host} and {@code grails.mongodb.port} system properties that the extension sets, and keeps
@@ -53,7 +54,13 @@ class MongoIntegrationTestEnvironmentPostProcessor implements EnvironmentPostPro
     @Override
     void postProcessEnvironment(ConfigurableEnvironment environment, SpringApplication application) {
         val server = StartMongoGrailsIntegrationExtension.connectionString
-        val configured = environment.getProperty(URL_PROPERTY)
+        // Read with the placeholders that are not set left in it: only the database of the URL is kept, so a
+        // placeholder in its hosts, credentials or options, such as one set only where the application is deployed,
+        // must not stop the tests. One in the database is still resolved when the application reads the URL.
+        val resolver = new PropertySourcesPropertyResolver(environment.propertySources).tap {
+            ignoreUnresolvableNestedPlaceholders = true
+        }
+        val configured = resolver.getProperty(URL_PROPERTY)
         if (!server || !configured) {
             return
         }

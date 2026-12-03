@@ -23,6 +23,7 @@ import org.springframework.boot.Banner
 import org.springframework.boot.SpringApplication
 import org.springframework.boot.WebApplicationType
 import org.springframework.core.env.ConfigurableEnvironment
+import org.springframework.util.PlaceholderResolutionException
 import spock.lang.Specification
 import spock.util.environment.RestoreSystemProperties
 
@@ -50,8 +51,25 @@ class MongoIntegrationTestEnvironmentPostProcessorSpec extends Specification {
         'mongodb://user:secret@db1.example.com:27018,db2.example.com:27019/app3?replicaSet=rs0&w=1'      || 'mongodb://localhost:27017/app3'
         'mongodb+srv://cluster0.example.com/app3?retryWrites=true'                                       || 'mongodb://localhost:27017/app3'
         'mongodb://${grails.mongodb.host:db.example.com}:${grails.mongodb.port:27018}/app3'              || 'mongodb://localhost:27017/app3'
+        'mongodb://${PRODUCTION_MONGO_HOST}:27018/app3'                                                  || 'mongodb://localhost:27017/app3'
+        'mongodb://${PRODUCTION_MONGO_USER}:${PRODUCTION_MONGO_PASSWORD}@db.example.com/app3'            || 'mongodb://localhost:27017/app3'
+        'mongodb://db.example.com/app3?authSource=${PRODUCTION_MONGO_AUTH_SOURCE}'                       || 'mongodb://localhost:27017/app3'
+        'mongodb://${PRODUCTION_MONGO_HOST}/${MONGO_DATABASE:app3}'                                      || 'mongodb://localhost:27017/app3'
         'mongodb://db.example.com:27018'                                                                 || 'mongodb://localhost:27017'
         'mongodb://db.example.com:27018/?tls=true'                                                       || 'mongodb://localhost:27017/'
+    }
+
+    void 'a placeholder that is not set in the database of the configured URL still stops the application'() {
+        given: 'an integration test run that uses the MongoDB on localhost:27017'
+        startIntegrationTestRun()
+
+        when: 'GORM reads the URL'
+        runApplication(['grails.mongodb.url': 'mongodb://${PRODUCTION_MONGO_HOST}/${PRODUCTION_MONGO_DATABASE}']).getProperty('grails.mongodb.url')
+
+        then: 'the tests use that database, so it has to be set, unlike the host'
+        val e = thrown(PlaceholderResolutionException)
+        e.message.contains("'PRODUCTION_MONGO_DATABASE'")
+        !e.message.contains('PRODUCTION_MONGO_HOST')
     }
 
     void 'without a configured URL the application is left to GORM, which reads the host and port of the server'() {
