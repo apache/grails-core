@@ -42,8 +42,22 @@ dependencies {
 
     implementation 'org.apache.groovy:groovy'
     implementation 'org.spockframework:spock-core'
+    implementation 'com.github.docker-java:docker-java-api', {
+        // impl: Ulimit, version follows org.testcontainers:testcontainers
+    }
 
     api 'org.testcontainers:mongodb'
+
+    testImplementation 'org.junit.platform:junit-platform-engine', {
+        // test: TestExecutionResult
+    }
+    testImplementation 'org.junit.platform:junit-platform-testkit', {
+        // test: EngineTestKit, which EmbeddedSpecRunner runs the specifications with, and the
+        // TestExecutionSummary of junit-platform-launcher, which the results of EmbeddedSpecRunner implement
+    }
+    testRuntimeOnly project(':grails-testing-support-core'), {
+        // test: Integration, on the specifications that EmbeddedSpecRunner compiles
+    }
 }
 
 apply {

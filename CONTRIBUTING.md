@@ -43,6 +43,7 @@ All types of contributions are encouraged and valued. See the [Table of Contents
 - [Improving The Documentation](#improving-the-documentation)
 - [Code Style](#code-style)
 - [Commit Messages](#commit-messages)
+- [Choosing the Branch](#choosing-the-branch)
 - [Change Review Process](#change-review-process)
 - [Join The Project Team](#join-the-project-team)
 
@@ -211,7 +212,7 @@ Pull requests prepared with AI tooling must also meet the following expectations
 - **Tests included.** Behavior introduced or modified must be covered by new or updated tests that exercise the change through public APIs. See [Testing Your Change](#testing-your-change).
 - **Documentation included.** User-facing changes must include matching updates to the Grails Guide, including the *What's New* and *Upgrade Notes* sections where applicable. See [Improving The Documentation](#improving-the-documentation).
 - **Code style compliance.** Run `./gradlew codeStyle` locally and resolve violations before opening the PR.
-- **Targets the correct branch.** Respect the branch policy (patch branches accept bug fixes only; minor branches accept features without breaking APIs; major branches accept breaking changes). See the [Pull Request Template](.github/PULL_REQUEST_TEMPLATE.md) for details.
+- **Targets the correct branch.** Respect the branch policy in [Choosing the Branch](#choosing-the-branch) (maintenance branches accept bug fixes only; the next minor branch accepts features without breaking APIs; the next major branch accepts breaking changes), including the rules for [fixes that change a result](#fixes-that-change-a-result).
 
 Pull requests that appear to be auto-generated, incomplete, unrelated to an approved issue, or otherwise inconsistent with the project's standards may be closed without review so maintainers can focus on reviewed and planned work. See the [Pull Request Template](.github/PULL_REQUEST_TEMPLATE.md) for the full contributor checklist.
 
@@ -295,6 +296,86 @@ project, so two controls limit what runs:
   workflow in `apache/grails-core` follows the same rule unless its `run-tests` input is ticked; in your own fork
   it runs the tests unless the commit message starts with `[skip tests]`.
 
+### Choosing the Branch
+
+Each release branch is named after the minor version it releases, such as `7.0.x`, `8.0.x` or `8.1.x`.
+
+* A **maintenance branch** is a release branch whose minor version has been released, such as `7.0.x`, `7.2.x` and
+  `8.0.x` once 7.0.0, 7.2.0 and 8.0.0 are out, as long as patch releases are made from it. It takes bug fixes only,
+  with no new features and no API changes, and each release from it is the next patch version, such as 7.0.18 or
+  8.0.1.
+* The **next minor branch**, such as `8.1.x` until 8.1.0 is released, also takes features, as long as existing APIs
+  keep working.
+* The **next major branch**, such as `9.0.x` until 9.0.0 is released, can take breaking changes.
+
+A release branch takes changes only while releases are still made from it. A change goes to the oldest release branch
+it belongs on, and is merged up from there into every newer branch: a bug fix to the oldest release branch that has
+the bug, a feature to the next minor branch, and a breaking change to the next major branch.
+
+#### Fixes That Change a Result
+
+The result of a call is what an application gets from it: the data a GORM call returns, counts, stores or deletes,
+with any datastore, the output a view or a renderer produces, the values data binding sets, the action a URL maps to,
+and the like.
+
+A fix that makes a failing call work, or makes a call do what it asks for without changing its result, is a bug fix
+like any other. So is a requested sort order that was ignored, unless the call returns only some of the rows it
+matches, as with `max` or `offset`, `first` or `last`, `find` and the `findBy*` finders, or `maxResults` and
+`firstResult` in a criteria query: then the sort decides which rows come back, and the fix changes a result.
+
+Other fixes change the result of a call that works today, such as the rows a query returns, the rows an `updateAll`
+changes or the JSON a domain class renders to, or make such a call throw. Applications may have been built on the
+old result, and a patch release is often taken without reading its notes, so these fixes follow their own rules:
+
+* **A regression.** A fix that restores the result of an earlier release goes to the oldest release branch that has
+  the regression, and is merged up. That includes a Hibernate 7 result that differs from what Hibernate 5 returns for
+  the same call.
+* **A wrong result.** A fix that changes a long-standing result goes to the oldest release branch that has the bug
+  when the old result contradicts what the call asks for, or what the same request returns through another API of the
+  framework, and the documentation does not ask for it.
+* **A wrong result that many applications get.** If such a fix changes the result of a kind of call that many
+  applications run, and no other API of the framework returns the new result yet, it goes to the oldest release
+  branch that has the bug behind a setting. The setting keeps the old result by default on the maintenance branches,
+  is on by default from the next minor release, and is removed in the next major release. For example, a setting added
+  while `8.1.x` is the next minor branch is off by default on `7.0.x`, `7.1.x`, `7.2.x` and `8.0.x`, and on by default
+  from 8.1.0. When no minor release comes before the next major release, the next major release turns the setting on
+  and the major release after it removes it. Each fix has a setting of its own, not a switch it shares with other
+  fixes, so that an application that turns it on for one fix gets no other result changed in a later patch release. A
+  fix that exists in more than one module, such as the same query in Hibernate 5 and Hibernate 7, reads the same key
+  in each. When an application sets the setting to keep the old result, it logs a warning at startup that names the
+  major release that removes the setting. An application that leaves the setting at its default gets no warning.
+* **A result that can be defended.** When the old result can be defended, or it is unclear whether it can, the fix
+  goes to the next major release. It can also go behind a setting as above, except that the setting keeps the old
+  result by default until the next major release, which turns it on, and the major release after it removes it.
+* **A security fix** follows the [ASF security process](https://www.apache.org/security/) and goes to the earliest
+  supported version, whether or not it changes a result, and is reviewed under that process. The rest of these rules
+  do not apply to it, except that a security fix that changes a result still adds the notes and the skill entry that
+  the list below asks for.
+
+A fix that changes a result on a maintenance branch or the next minor branch:
+
+* has two reviewers (see [Change Review Process](#change-review-process)),
+* says in its pull request description which results change, how an application gets the old ones, and whether the
+  fix needs a setting, and why,
+* adds a note to the release notes and to the upgrade guide section of the release that carries it, patch releases
+  included, and the same entry to the upgrade skill, `grails-skills/upgrade/skills/grails-upgrade/SKILL.md`, as
+  [its README](grails-skills/upgrade/README.md#keeping-it-current) describes,
+* and, when it adds a setting, adds the setting to the one page of the guide that lists them all, Compatibility
+  Settings (`grails-doc/src/en/guide/upgrading/compatibilitySettings.adoc`): what it changes, the release that added
+  it, its default on each release line, the release that turns it on and the release that removes it. The upgrade
+  notes link to that page. Merging the fix up neither turns the setting on nor removes it, so its author also opens
+  an issue for each of those two steps, on the milestone of the release that makes the step. Each step adds its own
+  note and updates the row.
+
+A fix that goes only to the next major branch is a breaking change like any other there. It has one reviewer, and
+its description, its note in the upgrade guide and its entry in the upgrade skill say which results change.
+
+When the reviewers disagree about where a fix belongs, it goes to the dev@grails.apache.org mailing list, and to a
+vote if that does not settle it.
+
+When it is unclear whether a behaviour is a result, raise it on the dev@grails.apache.org mailing list before the
+fix goes to a maintenance branch.
+
 ### Change Review Process
 
 The Apache Grails project uses different review processes based on the change being made. We use both a
@@ -311,12 +392,53 @@ Concerning when a review is required for a `protected` branch:
    * Reasoning: due to the impact of past Spring & Groovy upgrades, it often breaks the entire development chain.  These changes should not be merged without significant review.
    * Minimum # of Reviewers:  2 reviewers, preferred 3
    * Mandated Waiting Period: 3 days if over a weekend, 1 day if during the week.
+* Fixes That Change a Result on a maintenance branch or the next minor branch - `Review then Commit` with 2 reviewers. See [Fixes That Change a Result](#fixes-that-change-a-result).
 * Otherwise - `Review then Commit` with only 1 reviewer required. 
 
 An approval covers the changes that were reviewed. When a later push changes a pull request, the approvals given
 before it are dismissed automatically and the pull request has to be approved again; a rebase, or a merge of the base
-branch, that leaves the changes of the pull request as they were keeps them. A dismissed approval does not block the
-merge button, so check the review state of a pull request before merging it.
+branch, that leaves the changes of the pull request as they were keeps them. A merge of the base branch that had
+conflicts keeps them too, as long as each conflict is resolved by keeping one side, the other, or both one after the
+other, and nothing outside the conflicts changes. Any other resolution, such as a renumbered heading, lines picked
+from both sides or a line written by hand, dismisses them like any other change; made in a commit of its own after the
+merge, it is at least easy to review again.
+The pull request then gets a comment naming the files whose conflicts were resolved, for the reviewers to look at. A
+dismissed approval does not block the merge button, so check the review state of a pull request before merging it.
+
+#### Keeping a Bug Fix to Its Scope
+
+This section applies to a pull request that fixes, or sets out to fix, a bug or an issue. It does not apply to a pull
+request that adds a feature or other new functionality.
+
+A fix for an issue that needs fixing soon, such as a regression in a release, should not wait on bugs that were
+already there. Contributors to an Apache project are volunteers: "All participants in ASF projects are volunteers"
+([How the ASF works](https://www.apache.org/foundation/how-it-works.html)), and each has "the right to set your own
+priorities and do the work that scratches your own itch" ([Committers'
+FAQ](https://infra.apache.org/committers.html)). A review can suggest more work, but it cannot require it. A veto of a
+change needs "a technical justification showing why the change is bad" ([Apache Voting
+Process](https://www.apache.org/foundation/voting.html)), and a bug that was already there does not show that. The
+Incubator advises the same: "encourage developers by suggesting new related work they may like to volunteer to work
+on" ([Guide to Successful Community Building](https://incubator.apache.org/guides/community.html)). A bug fix is
+approved on the behaviour it claims to fix. A fix that takes on every related case a review finds collects new
+findings against the code added for those cases, and does not merge.
+
+* **In scope** are the behaviour the pull request claims to fix, in its description and its linked issue; any
+  behaviour that differs from the base branch because of the pull request, which is a regression; defects in the code
+  the pull request adds; and the tests, documentation and upgrade notes for those.
+* **Pre-existing** is anything that behaves the same on the base branch without the pull request: the same bug
+  through another argument, setting, query form, datastore or Hibernate version, a difference the base branch already
+  has, a refactoring, or a fix made "while we are there".
+* Before calling a finding a regression, run its case on the base branch, not on an earlier commit of the pull
+  request, and put the result in the reply.
+* Only an in-scope finding or a regression is a condition of approval.
+* Expanding the scope is optional. A reviewer can suggest that the pull request also takes on a pre-existing finding,
+  but the suggestion never blocks an approval and is never a reason to request changes. A review labels such a
+  suggestion as optional, also when a tool or an agent helped write it. The author decides; by default
+  the finding gets an issue or a separate pull request. Once it has been answered with the result on the base branch,
+  it is not raised again as a blocker; a variant of it goes to its issue.
+* A fix for an in-scope finding narrows or removes what the pull request added, rather than adding a new mechanism on
+  top of it. When it would need new machinery, the author says so in the pull request and waits for the reviewers.
+* A security fix covers the whole vulnerability it fixes, including other paths to the same flaw.
 
 ## Join The Project Team
 For people willing to contribute more than an occasional pull request, consider joining our core team.  Inquire in the `questions` channel in slack to learn more.
