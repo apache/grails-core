@@ -271,6 +271,8 @@ class GrailsGradlePlugin implements Plugin<Project> {
                         [FactoriesCompileInput.GRAILS_FACTORIES_PATH])
                 PruneGeneratedFactories.register(project, c, PruneGeneratedFactories.CLI_FACTORIES_LOCATION,
                         FactoriesCompileInput.CLI_FACTORIES_PATHS)
+            } else {
+                ReconcilePluginDescriptors.register(c, null, null)
             }
             // Publish the project base directory to the Groovy compiler's worker daemon JVM so the
             // GlobalGrailsClassInjectorTransformation AST transform can locate

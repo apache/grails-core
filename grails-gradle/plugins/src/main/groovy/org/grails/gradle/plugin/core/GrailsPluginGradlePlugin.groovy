@@ -145,6 +145,7 @@ class GrailsPluginGradlePlugin extends GrailsGradlePlugin {
             provider.configDirectory.set(configDir.asFile)
             provider.configFiles.from(configDir.file('plugin.yml'), configDir.file('plugin.groovy'))
             compile.groovyOptions.forkOptions.jvmArgumentProviders.add(provider)
+            ReconcilePluginDescriptors.register(compile, version, configDir.asFile)
         }
         FileCollection configFiles = project.files(configDir.file('plugin.yml'), configDir.file('plugin.groovy'))
         project.tasks.named(mainSourceSet.compileJavaTaskName, JavaCompile).configure { JavaCompile compile ->

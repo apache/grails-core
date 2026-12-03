@@ -21,6 +21,9 @@ package org.grails.gradle.plugin.core
 import groovy.transform.CompileStatic
 
 import org.gradle.api.Project
+import org.gradle.api.Task
+import org.gradle.api.file.Directory
+import org.gradle.api.provider.Provider
 import org.gradle.api.tasks.PathSensitivity
 import org.gradle.api.tasks.compile.GroovyCompile
 
@@ -36,8 +39,9 @@ class AutoConfigurationImportsCompileInput {
             return
         }
         task.extensions.extraProperties.set(INPUT_REGISTERED, true)
-        task.doLast { GroovyCompile compile ->
-            File classes = compile.destinationDirectory.get().asFile
+        Provider<Directory> destinationDirectory = task.destinationDirectory
+        task.doLast { Task ignored ->
+            File classes = destinationDirectory.get().asFile
             File imports = new File(classes, PATH.substring('src/main/resources/'.length()))
             if (imports.isFile()) {
                 List<String> lines = imports.readLines('UTF-8')
