@@ -647,6 +647,15 @@ public abstract class AbstractHibernateQuery extends Query {
             joinType = JoinType.INNER;
         }
         org.hibernate.sql.JoinType hibernateJoinType = resolveJoinType(joinType);
+        String joinPath = associationPath;
+        int dot = associationPath.lastIndexOf('.');
+        if (dot > 0) {
+            CriteriaAndAlias parent = createdAssociationPaths.get(associationPath.substring(0, dot));
+            if (parent != null) {
+                // Qualify through the parent join: the first association may also name the root alias.
+                joinPath = parent.alias + associationPath.substring(dot);
+            }
+        }
         if (hibernateJoinType == org.hibernate.sql.JoinType.RIGHT_OUTER_JOIN && join.criteria != null) {
             rightJoinMade = true;
         }
@@ -656,7 +665,7 @@ public abstract class AbstractHibernateQuery extends Query {
                     (root.getMaxResults() != null || root.getFirstResult() != null && root.getFirstResult() > 0);
             // Hibernate fetches an unrestricted left collection join even with FetchMode.SELECT.
             // Keep this a sort join so limited rows cannot initialize an incomplete collection.
-            join.criteria.createAlias(associationPath, join.alias, hibernateJoinType,
+            join.criteria.createAlias(joinPath, join.alias, hibernateJoinType,
                     pagedIntermediateCollection ? Restrictions.sqlRestriction("1=1") : null);
             if (hibernateJoinType == org.hibernate.sql.JoinType.LEFT_OUTER_JOIN && collection &&
                     (join.usedByCriteria || GrailsHibernateUtil.keepsSortedCollectionUnfetched(join.criteria, associationPath))) {
@@ -664,7 +673,7 @@ public abstract class AbstractHibernateQuery extends Query {
             }
         }
         else if (join.detachedCriteria != null) {
-            join.detachedCriteria.createAlias(associationPath, join.alias, hibernateJoinType);
+            join.detachedCriteria.createAlias(joinPath, join.alias, hibernateJoinType);
         }
     }
 
@@ -801,6 +810,12 @@ public abstract class AbstractHibernateQuery extends Query {
     private void applyOrder(Order order) {
         String property = order.getProperty();
         int i = property.indexOf('.');
+        String rootAlias = criteria != null ? criteria.getAlias() : detachedCriteria.getAlias();
+        if (i > 0 && property.substring(0, i).equals(rootAlias) && !isAssociationSortPath(property)) {
+            // Strip the root alias once: the remaining path can start with a property of the same name.
+            property = property.substring(i + 1);
+            i = property.indexOf('.');
+        }
         if (i < 0) {
             addSimpleOrder(order, property);
             return;
@@ -809,8 +824,12 @@ public abstract class AbstractHibernateQuery extends Query {
         String sortHead = property.substring(0, i);
         if (!createdAssociationPaths.containsKey(sortHead)) {
             PersistentProperty persistentProperty = entity.getPropertyByName(sortHead);
+            if (persistentProperty == null) {
+                // neither an alias of this query nor a property of the entity, so there is nothing to sort by: the sort is ignored
+                return;
+            }
             if (!(persistentProperty instanceof Association)) {
-                // neither an alias of this query nor an association, so there is nothing to sort by: the sort is ignored
+                // a property that is not an association has no properties to sort by: the sort is ignored
                 return;
             }
             if (persistentProperty instanceof Embedded) {
@@ -821,6 +840,10 @@ public abstract class AbstractHibernateQuery extends Query {
         }
 
         addAliasedOrder(order, calculateSortPropertyName(property));
+    }
+
+    private boolean isAssociationSortPath(String path) {
+        return GrailsHibernateUtil.isPropertyPath(entity, path);
     }
 
     /**
@@ -1019,7 +1042,7 @@ public abstract class AbstractHibernateQuery extends Query {
 
     private Association getAssociation(String associationPath) {
         String path = associationPath;
-        if (alias != null && path.startsWith(alias + '.')) {
+        if (alias != null && path.startsWith(alias + '.') && !isAssociationSortPath(path)) {
             path = path.substring(alias.length() + 1);
         }
         PersistentEntity currentEntity = entity;
@@ -1152,6 +1175,7 @@ public abstract class AbstractHibernateQuery extends Query {
 
     @Override
     public Query join(String property) {
+        property = normalizeFetchPath(property);
         this.hasJoins = true;
         supersedeJoinType(property);
         if (criteria != null)
@@ -1163,6 +1187,7 @@ public abstract class AbstractHibernateQuery extends Query {
 
     @Override
     public Query join(String property, JoinType joinType) {
+        property = normalizeFetchPath(property);
         this.hasJoins = true;
         this.joinTypes.put(property, joinType);
         this.supersededJoinTypes.remove(property);
@@ -1186,6 +1211,7 @@ public abstract class AbstractHibernateQuery extends Query {
 
     @Override
     public Query select(String property) {
+        property = normalizeFetchPath(property);
         this.hasJoins = true;
         supersedeJoinType(property);
         if (criteria != null)
@@ -1193,6 +1219,16 @@ public abstract class AbstractHibernateQuery extends Query {
         else if (detachedCriteria != null)
             detachedCriteria.setFetchMode(property, FetchMode.SELECT);
         return this;
+    }
+
+    /**
+     * Uses the same root-relative path for a fetch request and for a sort through that association.
+     * Preserve a valid association path when its first segment also names the root alias, and strip
+     * a qualifying root alias only once.
+     */
+    private String normalizeFetchPath(String property) {
+        String rootAlias = criteria != null ? criteria.getAlias() : detachedCriteria != null ? detachedCriteria.getAlias() : null;
+        return GrailsHibernateUtil.stripRootAlias(entity, rootAlias, property);
     }
 
     @Override
