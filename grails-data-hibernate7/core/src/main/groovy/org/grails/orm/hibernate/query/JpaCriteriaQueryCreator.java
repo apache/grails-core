@@ -262,12 +262,15 @@ public class JpaCriteriaQueryCreator<T> {
                 .forEach(toOneFetches::add);
         replaced.keySet().removeIf(path -> !goesThrough(criteriaPaths, path) &&
                 (goesThrough(toOneFetches, path) || !goesThrough(sortedPaths, path)));
-        boolean deferForRightJoin = bags < 2 && Stream.concat(requested.entrySet().stream(),
-                replaced.entrySet().stream()).anyMatch(entry ->
-                entry.getValue() == JoinType.RIGHT && firstCollection(entry.getKey().split("\\.", -1)) == -1);
-
         Map<String, Set<JoinType>> aliasJoinTypes = new HashMap<>();
         collectAliasedPaths(detachedCriteria, "", aliasJoinTypes);
+        // an alias that a later alias or join of the same association declares with another join type still makes
+        // its right join, which the requested join types no longer name, so the plan of the joins is asked
+        boolean deferForRightJoin = bags < 2 && (Stream.concat(requested.entrySet().stream(),
+                replaced.entrySet().stream()).anyMatch(entry ->
+                entry.getValue() == JoinType.RIGHT && firstCollection(entry.getKey().split("\\.", -1)) == -1) ||
+                aliasJoinTypes.keySet().stream().anyMatch(path -> firstCollection(path.split("\\.", -1)) == -1 &&
+                        context.getJoinTracker().plannedType(path) == JoinType.RIGHT));
         // the paths that join or the fetch argument fetch, which an alias of the path does not replace, as on 8.0.x
         Set<String> joinedPaths = hibernateQuery != null ? hibernateQuery.getFetchJoinPaths() : Collections.emptySet();
         // the join of an alias that the query declares fetches nothing, see below, so the bag of such an alias is not
