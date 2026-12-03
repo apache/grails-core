@@ -252,7 +252,8 @@ public final class PluginUtils {
         attributes.put("watchedResources", List.of(annotation.watchedResources()));
         attributes.put("pluginExcludes", List.of(annotation.pluginExcludes()));
         attributes.put("providedArtefacts", Arrays.stream(annotation.providedArtefacts()).map(Class::getName).toList());
-        return PluginDefinition.fromDeclaration(pluginClass.getName(), attributes, publishedVersion(pluginClass), null, Map.of());
+        return PluginDefinition.fromDeclaration(
+                pluginClass.getName(), attributes, publishedVersion(pluginClass), Environment.getGrailsVersion(), null, Map.of());
     }
 
     private static @Nullable String publishedVersion(Class<?> pluginClass) {

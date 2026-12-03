@@ -91,6 +91,18 @@ final class PluginDescriptorWriter {
          * @param defaultGrailsVersion the range for a plugin that declares none, or {@code null}
          */
         List<PluginDefinition> definitions(String pluginVersion, String defaultGrailsVersion) {
+            definitions(pluginVersion, null, defaultGrailsVersion)
+        }
+
+        /**
+         * The definitions of the plugins found, resolving {@code ${plugin.version}} and
+         * {@code ${grails.version}}.
+         *
+         * @param pluginVersion the version of the build, or {@code null}
+         * @param grailsVersion the Grails version compiled against, or {@code null}
+         * @param defaultGrailsVersion the range for a plugin that declares none, or {@code null}
+         */
+        List<PluginDefinition> definitions(String pluginVersion, String grailsVersion, String defaultGrailsVersion) {
             List<PluginDefinition> definitions = plugins.collect { DeclaredPlugin plugin ->
                 List<String> excludes = (List<String>) plugin.attributes.get('pluginExcludes') ?: List.<String>of()
                 Map<String, List<String>> artefacts = new TreeMap<>()
@@ -100,7 +112,7 @@ final class PluginDescriptorWriter {
                         artefacts.put(type, included)
                     }
                 }
-                PluginDefinition.fromDeclaration(plugin.className, plugin.attributes, pluginVersion, defaultGrailsVersion, artefacts)
+                PluginDefinition.fromDeclaration(plugin.className, plugin.attributes, pluginVersion, grailsVersion, defaultGrailsVersion, artefacts)
             }
             Map<String, PluginDefinition> byName = new TreeMap<>()
             for (PluginDefinition definition : definitions) {

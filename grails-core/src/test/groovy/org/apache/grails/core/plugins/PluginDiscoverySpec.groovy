@@ -587,6 +587,43 @@ class PluginDiscoverySpec extends Specification {
         PluginUtils.definitionOf(pluginClass).dependsOn == [other: '*']
     }
 
+    def 'resolves ${grails.version} in dependsOn and grailsVersion, falling back when unknown'() {
+        when: 'a definition is built with a known Grails version'
+        def resolved = PluginDefinition.fromDeclaration(
+                'com.example.ThirdPartyGrailsPlugin',
+                [
+                        grailsVersion: '${grails.version} > 10.0',
+                        dependsOn    : ['core:${grails.version} > *', 'self:${plugin.version}']
+                ],
+                '5.3.0',
+                '9.0.0',
+                '9.0.0 > *',
+                [:]
+        )
+
+        then: '${grails.version} and ${plugin.version} both expand independently'
+        resolved.pluginVersion == '5.3.0'
+        resolved.grailsVersionRange == '9.0.0 > 10.0'
+        resolved.dependsOn == [core: '9.0.0 > *', self: '5.3.0']
+
+        when: 'a definition is built without a known Grails version'
+        def unknown = PluginDefinition.fromDeclaration(
+                'com.example.ThirdPartyGrailsPlugin',
+                [
+                        grailsVersion: '${grails.version} > 10.0',
+                        dependsOn    : ['core:${grails.version} > *']
+                ],
+                '5.3.0',
+                null,
+                null,
+                [:]
+        )
+
+        then: 'unknown ${grails.version} falls back to unrestricted grailsVersion and wildcard dependency'
+        unknown.grailsVersionRange == null
+        unknown.dependsOn == [core: '*']
+    }
+
     def 'a class that is not a plugin is rejected: #description'() {
         when:
         PluginUtils.definitionOf(new GroovyClassLoader().parseClass(source))

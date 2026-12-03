@@ -35,8 +35,11 @@ final class PluginDefinition {
 
     static final String FORMAT_VERSION = '1'
 
-    /** The {@code ${plugin.version}} placeholder a dependency range may use for the plugin's own version. */
+    /** The {@code ${plugin.version}} placeholder a version range may use for the plugin's own version. */
     static final String PLUGIN_VERSION_PLACEHOLDER = '${plugin.version}'
+
+    /** The {@code ${grails.version}} placeholder a version range may use for the Grails version compiled against. */
+    static final String GRAILS_VERSION_PLACEHOLDER = '${grails.version}'
 
     /**
      * The key of the generated auto-configuration in {@code plugin.properties}, and the attribute the compiler
@@ -74,6 +77,7 @@ final class PluginDefinition {
     static final class Builder {
         String pluginName
         String pluginVersion
+        String grailsVersion
         String grailsVersionRange
         String pluginClass
         String autoConfiguration
@@ -104,7 +108,8 @@ final class PluginDefinition {
             throw new IllegalArgumentException("Grails plugin '${pluginName}' names no plugin class")
         }
         pluginVersion = source.pluginVersion?.trim() ?: null
-        grailsVersionRange = resolveVersion(source.grailsVersionRange?.trim())
+        String buildGrailsVersion = source.grailsVersion?.trim() ?: null
+        grailsVersionRange = resolveVersion(source.grailsVersionRange?.trim(), buildGrailsVersion, null)
         autoConfiguration = source.autoConfiguration?.trim() ?: null
         after = names(source.after)
         before = names(source.before)
@@ -127,7 +132,7 @@ final class PluginDefinition {
         source.dependsOn?.each { String name, String constraint ->
             String normalized = normalizePluginName(name)
             if (normalized) {
-                dependencies.put(normalized, resolveVersion(constraint?.trim()) ?: '*')
+                dependencies.put(normalized, resolveVersion(constraint?.trim(), buildGrailsVersion, '*') ?: '*')
             }
         }
         dependsOn = Collections.unmodifiableMap(dependencies)
@@ -163,16 +168,26 @@ final class PluginDefinition {
         List.copyOf(names)
     }
 
-    private String resolveVersion(String value) {
-        if (!value?.contains(PLUGIN_VERSION_PLACEHOLDER)) {
-            return value ?: null
+    private String resolveVersion(String value, String buildGrailsVersion, String unknownFallback) {
+        if (!value) {
+            return null
         }
-        if (!pluginVersion) {
-            // Without a version (a class compiled outside a build) the plugin's own version is unknown,
-            // and a range written against it cannot be checked.
-            return '*'
+        String resolved = value
+        if (resolved.contains(PLUGIN_VERSION_PLACEHOLDER)) {
+            if (!pluginVersion) {
+                // Without a version (a class compiled outside a build) the plugin's own version is unknown,
+                // and a range written against it cannot be checked.
+                return unknownFallback
+            }
+            resolved = resolved.replace(PLUGIN_VERSION_PLACEHOLDER, pluginVersion)
         }
-        value.replace(PLUGIN_VERSION_PLACEHOLDER, pluginVersion)
+        if (resolved.contains(GRAILS_VERSION_PLACEHOLDER)) {
+            if (!buildGrailsVersion) {
+                return unknownFallback
+            }
+            resolved = resolved.replace(GRAILS_VERSION_PLACEHOLDER, buildGrailsVersion)
+        }
+        resolved
     }
 
     /**
@@ -194,10 +209,32 @@ final class PluginDefinition {
             String pluginVersion,
             String defaultGrailsVersion,
             Map<String, List<String>> artefactsByType) {
+        fromDeclaration(pluginClass, attributes, pluginVersion, null, defaultGrailsVersion, artefactsByType)
+    }
+
+    /**
+     * Builds the definition a {@link GrailsPluginDescriptor} declares, resolving both
+     * {@value #PLUGIN_VERSION_PLACEHOLDER} and {@value #GRAILS_VERSION_PLACEHOLDER}.
+     *
+     * @param pluginClass the annotated class
+     * @param attributes the annotation attributes that are set
+     * @param pluginVersion the plugin's version (the build's project version), or {@code null}
+     * @param grailsVersion the Grails version compiled against (for {@code ${grails.version}}), or {@code null}
+     * @param defaultGrailsVersion the Grails range used when the descriptor declares none, or {@code null}
+     * @param artefactsByType the artefact classes compiled with the plugin, by artefact type
+     */
+    static PluginDefinition fromDeclaration(
+            String pluginClass,
+            Map<String, Object> attributes,
+            String pluginVersion,
+            String grailsVersion,
+            String defaultGrailsVersion,
+            Map<String, List<String>> artefactsByType) {
         Builder builder = new Builder()
         builder.pluginClass = pluginClass
         builder.pluginName = deriveName(pluginClass, (String) attributes.get('name'))
         builder.pluginVersion = pluginVersion
+        builder.grailsVersion = grailsVersion
         builder.grailsVersionRange = ((String) attributes.get('grailsVersion'))?.trim() ?: defaultGrailsVersion
         builder.autoConfiguration = (String) attributes.get(AUTO_CONFIGURATION_ATTRIBUTE)
         builder.after = list(attributes, 'after')

@@ -173,7 +173,7 @@ class JavaPluginDescriptorProcessor extends AbstractProcessor {
             }
             PluginDefinition definition
             try {
-                definition = PluginDefinition.fromDeclaration(className, attrs, version, defaultGrailsVersion, includedArtefacts)
+                definition = PluginDefinition.fromDeclaration(className, attrs, version, grailsVersion, defaultGrailsVersion, includedArtefacts)
             }
             catch (IllegalArgumentException e) {
                 hasErrors = true

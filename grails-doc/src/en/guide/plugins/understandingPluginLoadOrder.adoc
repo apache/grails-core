@@ -64,7 +64,10 @@ as -BETA, -ALPHA etc. so for example the expression "1.0 > 1.1" would match any 
 
 `${plugin.version}` stands for the plugin's own version, which is the version of the project that builds it. Plugins
 released together, as the Grails framework's are, require one another at that version:
-`dependsOn = ['core:${plugin.version}']`. A plugin compiled outside a build that sets the version, such as one in a
+`dependsOn = ['core:${plugin.version}']`. `${grails.version}` stands for the version of Grails the plugin is compiled
+against, so a plugin with its own release version can require Grails core plugins with
+`dependsOn = ['core:${grails.version} > *']` or declare an upper-bounded `grailsVersion = '${grails.version} > 10.0'`.
+A plugin compiled outside a build that sets the version, such as one in a
 test source set, has no version. A range on a plugin without a version cannot be checked, so the application does not
 start; a plugin depends on such a plugin by name alone. A plugin that has no version itself writes
 `${plugin.version}` against an unknown version, so its range accepts any version.

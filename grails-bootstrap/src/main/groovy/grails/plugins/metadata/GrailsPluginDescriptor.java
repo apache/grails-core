@@ -38,9 +38,11 @@ import java.lang.annotation.Target;
  * ordered without being loaded or created.</p>
  *
  * <p>The plugin's version is not declared: it is the version of the build that compiles it. A
- * dependency range may refer to it as {@code ${plugin.version}}, for example
- * {@code dependsOn = "core:${plugin.version}"} for a plugin released with the Grails version it
- * requires.</p>
+ * version range in {@link #dependsOn()} or {@link #grailsVersion()} may refer to it as
+ * {@code ${plugin.version}} (for example {@code dependsOn = "core:${plugin.version}"} for a plugin
+ * released with the Grails version it requires) or to the Grails version compiled against as
+ * {@code ${grails.version}} (for example {@code dependsOn = "core:${grails.version} > *"} or
+ * {@code grailsVersion = "${grails.version} > 10.0"}).</p>
  *
  * @since 9.0
  */

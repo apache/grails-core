@@ -108,15 +108,16 @@ The annotation declares everything known before the plugin runs, as constants:
 `ExampleGrailsPlugin` is `example`, `SpringSecurityCoreGrailsPlugin` is `springSecurityCore`.
 
 |`grailsVersion`
-|The range of Grails versions the plugin supports, such as `'9.0.0 > *'`. By default it is the version of Grails the
-plugin is compiled against and any later version.
+|The range of Grails versions the plugin supports, such as `'9.0.0 > *'` or `'${grails.version} > 10.0'`. By default it
+is the version of Grails the plugin is compiled against and any later version.
 
 |`dependsOn`
 |Plugins that must be present, as `'name'` or `'name:range'`. `${plugin.version}` stands for the plugin's own version,
-so `'core:${plugin.version}'` requires the version of `core` the plugin is released with. A dependency that is not met
-stops the application from starting: see <<unmetPluginDependencies,Unmet Dependencies>>. The plugin also comes after the
-plugins it depends on, and a dependency of its project must provide each of them, which the Grails Gradle plugin checks
-when the plugin is built.
+so `'core:${plugin.version}'` requires the version of `core` the plugin is released with, and `${grails.version}` stands
+for the Grails version compiled against, so `'core:${grails.version} > *'` requires that Grails version or later. A
+dependency that is not met stops the application from starting: see <<unmetPluginDependencies,Unmet Dependencies>>. The
+plugin also comes after the plugins it depends on, and a dependency of its project must provide each of them, which the
+Grails Gradle plugin checks when the plugin is built.
 
 |`after`, `before`
 |Plugins this one comes after or before, when they are present. Grails puts all the plugins in one order, and where two

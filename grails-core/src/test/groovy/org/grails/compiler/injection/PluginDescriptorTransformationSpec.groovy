@@ -173,14 +173,18 @@ class PluginDescriptorTransformationSpec extends Specification {
     }
 
     @RestoreSystemProperties
-    void 'the descriptor records the build version and resolves ${plugin.version} in dependencies'() {
+    void 'the descriptor records the build version and resolves ${plugin.version} and ${grails.version}'() {
         given:
         System.setProperty(BuildSettings.PLUGIN_VERSION, '7.8.9')
+        String expectedGrailsVersion = grails.util.Environment.grailsVersion
         File output = new File(project, 'classes')
         File source = new File(project, 'src/main/groovy/VersionedGrailsPlugin.groovy')
         source.parentFile.mkdirs()
         source.text = '''
-            @grails.plugins.metadata.GrailsPluginDescriptor(dependsOn = ['sibling:${plugin.version}', 'other'])
+            @grails.plugins.metadata.GrailsPluginDescriptor(
+                    grailsVersion = '${grails.version} > 10.0',
+                    dependsOn = ['sibling:${plugin.version}', 'core:${grails.version} > *', 'other']
+            )
             class VersionedGrailsPlugin extends grails.plugins.Plugin { }
         '''
 
@@ -191,7 +195,12 @@ class PluginDescriptorTransformationSpec extends Specification {
         then:
         definition.pluginVersion == '7.8.9'
         definition.pluginClass == 'VersionedGrailsPlugin'
-        definition.dependsOn == [sibling: '7.8.9', other: '*']
+        definition.grailsVersionRange == (expectedGrailsVersion ? "${expectedGrailsVersion} > 10.0" : null)
+        definition.dependsOn == [
+                sibling: '7.8.9',
+                core   : expectedGrailsVersion ? "${expectedGrailsVersion} > *" : '*',
+                other  : '*'
+        ]
     }
 
     void 'a plugin compiled without a build version records none'() {
@@ -211,8 +220,11 @@ class PluginDescriptorTransformationSpec extends Specification {
 
     void 'javac discovers an annotated Java plugin and its artefacts via standard Filer without Gradle'() {
         given:
+        String expectedGrailsVersion = grails.util.Environment.grailsVersion
         File pluginSource = new File(project, 'JavaPlugin.java')
-        pluginSource.text = '@grails.plugins.metadata.GrailsPluginDescriptor(name="java-probe", dependsOn={"core:${plugin.version}"}) ' +
+        pluginSource.text = '@grails.plugins.metadata.GrailsPluginDescriptor(name="java-probe", ' +
+                'grailsVersion="${grails.version} > 10.0", ' +
+                'dependsOn={"sibling:${plugin.version}", "core:${grails.version} > *"}) ' +
                 'public class JavaPlugin extends grails.plugins.Plugin {}'
         File serviceSource = new File(project, 'JavaProbeService.java')
         serviceSource.text = '@grails.artefact.Artefact("Service") public class JavaProbeService {}'
@@ -229,7 +241,11 @@ class PluginDescriptorTransformationSpec extends Specification {
         descriptors(output) == [javaProbe: ['JavaProbeService']]
         def definition = definitionsOf(output).javaProbe
         definition.pluginVersion == '3.0'
-        definition.dependsOn == [core: '3.0']
+        definition.grailsVersionRange == (expectedGrailsVersion ? "${expectedGrailsVersion} > 10.0" : null)
+        definition.dependsOn == [
+                sibling: '3.0',
+                core   : expectedGrailsVersion ? "${expectedGrailsVersion} > *" : '*'
+        ]
         new File(output, 'META-INF/grails/plugins/javaProbe/plugin.yml').text.contains('enabled: true')
     }
 

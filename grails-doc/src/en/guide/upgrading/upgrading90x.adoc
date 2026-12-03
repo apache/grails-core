@@ -1695,8 +1695,8 @@ and nothing else is:
   <<pluginOrder,below>>).
 * A plugin can no longer be declared disabled. The `enabled` property is not read and the annotation has no `enabled`
   attribute: an application leaves a plugin out by not depending on it or with `grails.plugin.excludes`.
-* The version is the project version. A plugin no longer declares one, and a dependency range may name it as
-  `${plugin.version}`.
+* The version is the project version. A plugin no longer declares one, and a version range in `dependsOn` or
+  `grailsVersion` may name it as `${plugin.version}` or the Grails version compiled against as `${grails.version}`.
 * `grailsVersion` defaults to the version of Grails the plugin is compiled against and any later version.
 * `pluginExcludes` are Ant patterns of artefact class names, such as `'com/example/demo/**'`, matched against the
   artefacts the descriptor would list. A pattern of source files, such as `'grails-app/views/**'` or
