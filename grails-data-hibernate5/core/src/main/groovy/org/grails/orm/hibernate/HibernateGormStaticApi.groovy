@@ -38,6 +38,7 @@ import org.hibernate.engine.spi.EntityKey
 import org.hibernate.engine.spi.PersistenceContext
 import org.hibernate.engine.spi.SessionImplementor
 import org.hibernate.engine.spi.Status
+import org.hibernate.jpa.QueryHints
 import org.hibernate.persister.entity.EntityPersister
 import org.hibernate.query.Query
 
@@ -128,6 +129,11 @@ class HibernateGormStaticApi<D> extends AbstractHibernateGormStaticApi<D> {
                     true
             )
             Query query = session.createQuery(criteriaQuery)
+            if (criteriaQuery.isDistinct()) {
+                // a query that fetches a collection returns each instance once, without a distinct in the SQL,
+                // which would compare every fetched column and reject an order by a column that it does not select
+                query.setHint(QueryHints.HINT_PASS_DISTINCT_THROUGH, false)
+            }
 
             GrailsHibernateQueryUtils.populateArgumentsForCriteria(
                     persistentEntity,
@@ -351,7 +357,10 @@ class HibernateGormStaticApi<D> extends AbstractHibernateGormStaticApi<D> {
 
     @Override
     protected void firePreQueryEvent(Session session, Criteria criteria) {
-        datastore.applicationEventPublisher.publishEvent(new PreQueryEvent(datastore, new HibernateQuery(criteria, persistentEntity)))
+        HibernateQuery query = new HibernateQuery(criteria, persistentEntity)
+        datastore.applicationEventPublisher.publishEvent(new PreQueryEvent(datastore, query))
+        // makes the joins that criteria a listener added need, since the query itself is not executed
+        query.getHibernateCriteria()
     }
 
     @Override
