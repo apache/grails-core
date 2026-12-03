@@ -24,7 +24,7 @@ Grails Test Selection Plugin
 > properties and the file formats may still change before a release.
 >
 > **This README is the documentation.** It is written to become the user guide chapter for test selection, and covers
-> both unpublished projects. Until they are published it is intentionally the only place the feature is described: it
+> both unpublished projects. Until they are published it is intentionally the only place test selection is described: it
 > is left out of the user guide (`grails-doc`), the what's new and upgrade notes, and the agent skills under
 > `grails-skills` (the upgrade and developer skills), because those describe what a released Grails version ships. See
 > [When this is published](#when-this-is-published).
@@ -795,7 +795,7 @@ Gradle TestKit and the configuration cache. Grails' own CI does not use test sel
 When this is published
 ----------------------
 
-Nothing below is done yet, on purpose. Publishing the feature in a later Grails version means:
+Nothing below is done yet, on purpose. Publishing it in a later Grails version, which is when it becomes a feature of Grails, means:
 
 - adding `grails-gradle-test-selection` and `grails-testing-support-test-index` to the `publishedProjects` lists
   (`grails-gradle/gradle/publish-root-config.gradle`, `gradle/publish-root-config.gradle`) and to the BOMs, and

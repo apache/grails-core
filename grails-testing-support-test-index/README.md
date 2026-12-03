@@ -17,8 +17,8 @@ limitations under the License.
 # grails-testing-support-test-index
 
 > **Status:** not published. This module is built and tested with the 8.0.x line but is deliberately left out of
-> the published artifacts, the BOM, the user guide and the agent skills until the test selection feature is released.
-> The documentation of the feature, which will become its user guide chapter, is
+> the published artifacts, the BOM, the user guide and the agent skills until test selection is released.
+> The documentation of test selection, which will become its user guide chapter, is
 > [`grails-gradle/test-selection/README.md`](../grails-gradle/test-selection/README.md); this file only describes the
 > recorder's internals.
 
