@@ -354,7 +354,9 @@ public class JpaCriteriaQueryCreator<T> {
             boolean fetchedOnly = (countsBlockRows || deferredNextToCriteria) && !goesThrough(sortedPaths, path) &&
                     !goesThrough(criteriaPaths, path);
             if (countsList && collection >= 0 && (blockPaths.contains(path) || fetchedOnly)) {
-                listsInstancesOnce |= blockSortedByOther;
+                // a right join loads the collection of the block after the query, so the pages go through the rows of
+                // the joins, and the total counts them
+                listsInstancesOnce |= blockSortedByOther && !deferred;
                 return;
             }
             deferredNextToBlock |= deferredNextToCriteria;

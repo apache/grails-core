@@ -35,7 +35,8 @@ import jakarta.persistence.criteria.JoinType
  *
  * <p>The teams have a set of players: t1 has the players p1 and p2, and t2 has none. The squads have a bag of coaches
  * and a bag of members: s1 has the coaches c1 and c2 and the members m1 and m2, s2 has the member m3 and no coach, s3
- * has the coach c3 and no member, and s4 has the coach c4 and the member m4.
+ * has the coach c3 and no member, and s4 has the coach c4 and the member m4. The squads s1 and s2 are in the league L1,
+ * s4 is in the league L2, s3 is in no league, and the league L3 has no squad.
  *
  * <p>A result lists the instances that the query returns in the order of their names, each with the collections that
  * are loaded when the query returns: the players of a team, and the members and then the coaches of a squad, where
@@ -45,17 +46,20 @@ class CriteriaCollectionBlockChartSpec extends GrailsDataTckSpec<GrailsDataHiber
 
     void setupSpec() {
         manager.registerDomainClasses(RequestedJoinChartTeam, RequestedJoinChartPlayer, RequestedJoinChartSquad,
-                                      RequestedJoinChartCoach, RequestedJoinChartMember)
+                                      RequestedJoinChartCoach, RequestedJoinChartMember, RequestedJoinChartLeague)
     }
 
     void setup() {
         new RequestedJoinChartTeam(name: 't1').addToPlayers(name: 'p1').addToPlayers(name: 'p2').save(failOnError: true)
         new RequestedJoinChartTeam(name: 't2').save(failOnError: true)
-        new RequestedJoinChartSquad(name: 's1').addToCoaches(name: 'c1').addToCoaches(name: 'c2')
+        final RequestedJoinChartLeague l1 = new RequestedJoinChartLeague(name: 'L1').save(failOnError: true)
+        final RequestedJoinChartLeague l2 = new RequestedJoinChartLeague(name: 'L2').save(failOnError: true)
+        new RequestedJoinChartLeague(name: 'L3').save(failOnError: true)
+        new RequestedJoinChartSquad(name: 's1', league: l1).addToCoaches(name: 'c1').addToCoaches(name: 'c2')
                 .addToMembers(name: 'm1').addToMembers(name: 'm2').save(failOnError: true)
-        new RequestedJoinChartSquad(name: 's2').addToMembers(name: 'm3').save(failOnError: true)
+        new RequestedJoinChartSquad(name: 's2', league: l1).addToMembers(name: 'm3').save(failOnError: true)
         new RequestedJoinChartSquad(name: 's3').addToCoaches(name: 'c3').save(failOnError: true)
-        new RequestedJoinChartSquad(name: 's4').addToCoaches(name: 'c4').addToMembers(name: 'm4').save(failOnError: true, flush: true)
+        new RequestedJoinChartSquad(name: 's4', league: l2).addToCoaches(name: 'c4').addToMembers(name: 'm4').save(failOnError: true, flush: true)
         manager.session.clear()
     }
 
@@ -121,6 +125,12 @@ class CriteriaCollectionBlockChartSpec extends GrailsDataTckSpec<GrailsDataHiber
         'page 0 of one row of a block of a bag sorted by members.name'                        | { RequestedJoinChartSquad.createCriteria().list(sort: 'members.name', max: 1, offset: 0) { coaches { like('name', '%') } } }                           || 's1 members lazy coaches [c1, c1, c1, c1, c2, c2, c2, c2]; total 2'
         'page 1 of one row of a block of a bag sorted by members.name'                        | { RequestedJoinChartSquad.createCriteria().list(sort: 'members.name', max: 1, offset: 1) { coaches { like('name', '%') } } }                           || 's4 members lazy coaches [c4]; total 2'
         'page 2 of one row of a block of a bag sorted by members.name'                        | { RequestedJoinChartSquad.createCriteria().list(sort: 'members.name', max: 1, offset: 2) { coaches { like('name', '%') } } }                           || '; total 2'
+        'count of a block of a bag after a right join, sorted by another bag'                 | { RequestedJoinChartSquad.createCriteria().count { coaches { like('name', '%') }; join('league', JoinType.RIGHT); order('members.name') } }            || '5'
+        'page 0 of one row of a block of a bag sorted by members.name, after a right join'    | { RequestedJoinChartSquad.createCriteria().list(sort: 'members.name', max: 1, offset: 0) { coaches { like('name', '%') }; join('league', JoinType.RIGHT) } } || 's1 members lazy coaches [c1, c2]; total 5'
+        'page 1 of one row of a block of a bag sorted by members.name, after a right join'    | { RequestedJoinChartSquad.createCriteria().list(sort: 'members.name', max: 1, offset: 1) { coaches { like('name', '%') }; join('league', JoinType.RIGHT) } } || 's1 members lazy coaches [c1, c2]; total 5'
+        'page 2 of one row of a block of a bag sorted by members.name, after a right join'    | { RequestedJoinChartSquad.createCriteria().list(sort: 'members.name', max: 1, offset: 2) { coaches { like('name', '%') }; join('league', JoinType.RIGHT) } } || 's1 members lazy coaches [c1, c2]; total 5'
+        'page 3 of one row of a block of a bag sorted by members.name, after a right join'    | { RequestedJoinChartSquad.createCriteria().list(sort: 'members.name', max: 1, offset: 3) { coaches { like('name', '%') }; join('league', JoinType.RIGHT) } } || 's1 members lazy coaches [c1, c2]; total 5'
+        'page 4 of one row of a block of a bag sorted by members.name, after a right join'    | { RequestedJoinChartSquad.createCriteria().list(sort: 'members.name', max: 1, offset: 4) { coaches { like('name', '%') }; join('league', JoinType.RIGHT) } } || 's4 members lazy coaches [c4]; total 5'
         'page 0 of one row of a block of a bag sorted by name, next to a fetched bag'         | { RequestedJoinChartSquad.createCriteria().list(fetch: [members: 'join'], sort: 'name', max: 1, offset: 0) { coaches { like('name', '%') } } }         || 's1 members [m1, m2] coaches [c1, c2]; total 4'
         'page 1 of one row of a block of a bag sorted by name, next to a fetched bag'         | { RequestedJoinChartSquad.createCriteria().list(fetch: [members: 'join'], sort: 'name', max: 1, offset: 1) { coaches { like('name', '%') } } }         || 's1 members [m1, m2] coaches [c1, c2]; total 4'
         'page 2 of one row of a block of a bag sorted by name, next to a fetched bag'         | { RequestedJoinChartSquad.createCriteria().list(fetch: [members: 'join'], sort: 'name', max: 1, offset: 2) { coaches { like('name', '%') } } }         || 's3 members [] coaches [c3]; total 4'
@@ -165,11 +175,20 @@ class RequestedJoinChartPlayer {
 }
 
 @Entity
+class RequestedJoinChartLeague {
+    String name
+}
+
+@Entity
 class RequestedJoinChartSquad {
     String name
+    RequestedJoinChartLeague league
     Collection<RequestedJoinChartMember> members
     Collection<RequestedJoinChartCoach> coaches
     static hasMany = [members: RequestedJoinChartMember, coaches: RequestedJoinChartCoach]
+    static constraints = {
+        league nullable: true
+    }
 }
 
 @Entity
