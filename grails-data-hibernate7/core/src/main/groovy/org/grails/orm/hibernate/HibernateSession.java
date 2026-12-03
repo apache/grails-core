@@ -636,12 +636,13 @@ public class HibernateSession extends AbstractAttributeStoringSession implements
                 return null;
             }
             String attributePath = tokens[i];
-            String joinAlias = "join" + index + '_' + i;
+            // from the alias of the instance, as with Hibernate 5, so that no alias of the subquery is that alias
+            String joinAlias = rootAlias + "_join" + index + '_' + i;
             if (alias != null) {
                 from.append(" INNER JOIN ").append(alias).append('.').append(attributePath).append(' ').append(joinAlias);
             }
             else if (association instanceof Basic) {
-                String ownerAlias = "join" + index + "_owner";
+                String ownerAlias = rootAlias + "_join" + index + "_owner";
                 from.append(entity.getName()).append(' ').append(ownerAlias)
                         .append(" INNER JOIN ").append(ownerAlias).append('.').append(attributePath).append(' ').append(joinAlias);
                 correlation = ownerAlias + " = " + rootAlias;

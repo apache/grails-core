@@ -498,6 +498,9 @@ class HibernateGormStaticApi<D> extends GormStaticApi<D> {
             DynamicFinder.populateArgumentsForCriteria(persistentClass, query, withoutLazyFetches(args))
             if (query instanceof HibernateQuery) {
                 applyQuerySettings((HibernateQuery) query, args)
+                if (requestsJoinType(args)) {
+                    applyRemainingHints((HibernateQuery) query, args)
+                }
             }
             // in the template, as the HQL query of an unsorted call runs, so that a session that the template makes
             // read-only loads read-only instances, and a Hibernate exception is translated
@@ -524,10 +527,11 @@ class HibernateGormStaticApi<D> extends GormStaticApi<D> {
 
     /**
      * Whether the HQL of {@code list} fetches a path for a value of the {@code fetch} argument: only for {@code join}
-     * and {@code eager} as they are written here, and not in another case.
+     * and {@code eager} as they are written here, and not in another case or as a GString.
      */
     private static boolean isListFetchMode(Object mode) {
-        HibernateQueryArgument.JOIN.value() == mode?.toString() || HibernateQueryArgument.EAGER.value() == mode?.toString()
+        // a String only: the HQL of list does not take a GString for one
+        mode instanceof String && (HibernateQueryArgument.JOIN.value() == mode || HibernateQueryArgument.EAGER.value() == mode)
     }
 
     /**
@@ -587,6 +591,25 @@ class HibernateGormStaticApi<D> extends GormStaticApi<D> {
         if (args.containsKey(AvailableHints.HINT_SPEC_QUERY_TIMEOUT)) {
             // in milliseconds, which Hibernate rounds to the seconds of the query timeout
             query.setTimeout((int) Math.round(HqlQueryMethods.toInteger(args.get(AvailableHints.HINT_SPEC_QUERY_TIMEOUT)) / 1000.0d))
+        }
+    }
+
+    private static final Set<String> HINTS_WITH_A_SETTING = [
+            AvailableHints.HINT_READ_ONLY, AvailableHints.HINT_FLUSH_MODE, AvailableHints.HINT_FETCH_SIZE,
+            AvailableHints.HINT_TIMEOUT, AvailableHints.HINT_SPEC_QUERY_TIMEOUT
+    ] as Set<String>
+
+    /**
+     * Hands the query the hints that it has no setting for, such as an entity graph, as the HQL query of
+     * {@code findWhere} and {@code findAllWhere} without a join type does: a join type in the {@code fetch} argument
+     * runs the call as a criteria query, which would otherwise drop them.
+     */
+    private static void applyRemainingHints(HibernateQuery query, Map<String, Object> args) {
+        Set<String> definedHints = AvailableHints.definedHints
+        args.each { Object name, Object value ->
+            if (name instanceof String && definedHints.contains(name) && !HINTS_WITH_A_SETTING.contains(name)) {
+                query.setHint((String) name, value)
+            }
         }
     }
 

@@ -105,6 +105,7 @@ public class HibernateQuery extends Query {
     protected ProxyHandler proxyHandler = new HibernateProxyHandler();
     private Integer fetchSize;
     private Integer timeout;
+    private final Map<String, Object> hints = new LinkedHashMap<>();
     private QueryFlushMode flushMode;
     private Boolean readOnly;
 
@@ -625,7 +626,7 @@ public class HibernateQuery extends Query {
 
     private HibernateQueryExecutor getHibernateQueryExecutor() {
         return new HibernateQueryExecutor(
-                offset, max, lockResult, queryCache, fetchSize, timeout, flushMode, readOnly, proxyHandler);
+                offset, max, lockResult, queryCache, fetchSize, timeout, flushMode, readOnly, proxyHandler, hints);
     }
 
     /** An executor that never pages, because max and offset do not apply to a count. */
@@ -638,6 +639,14 @@ public class HibernateQuery extends Query {
         ConversionService conversionService = getSession().getMappingContext().getConversionService();
         return new JpaCriteriaQueryCreator<>(
                 projections, getCriteriaBuilder(), (GrailsHibernatePersistentEntity) entity, detachedCriteria, conversionService, this);
+    }
+
+    /**
+     * Hands a hint to the Hibernate query that lists the instances, such as an entity graph, as the HQL query of a
+     * static method does. A count does not take it.
+     */
+    public void setHint(String name, Object value) {
+        hints.put(name, value);
     }
 
     public void setFetchSize(Integer fetchSize) {
