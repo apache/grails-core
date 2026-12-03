@@ -197,10 +197,15 @@ public class GroovyPageLayoutFinder implements ApplicationListener<ContextRefres
             }
         }
 
+        String path = GrailsResourceUtils.cleanPath(GrailsResourceUtils.appendPiecesForUri(LAYOUTS_PATH, name));
+        if (!isWithinViews(path)) {
+            LOG.debug("Layout name [{}] reaches above the views directory; no layout", name);
+            return null;
+        }
+
         View view;
         try {
-            view = viewResolver.resolveViewName(GrailsResourceUtils.cleanPath(GrailsResourceUtils.appendPiecesForUri(LAYOUTS_PATH, name)),
-                    request.getLocale());
+            view = viewResolver.resolveViewName(path, request.getLocale());
             // it's only possible to check that GroovyPageView exists
             if (viewMustExist && !(view instanceof AbstractGrailsView)) {
                 view = null;
@@ -218,6 +223,22 @@ public class GroovyPageLayoutFinder implements ApplicationListener<ContextRefres
             decoratorCache.put(name, new DecoratorCacheValue(d));
         }
         return d;
+    }
+
+    /**
+     * Whether a cleaned layout path names a view in the views directory. A layout name may use {@code ..} to name
+     * a view outside {@code /layouts}, but not one above the views directory, and may not contain {@code %}.
+     */
+    private static boolean isWithinViews(String path) {
+        if (path.indexOf('%') >= 0) {
+            return false;
+        }
+        for (String segment : path.split("/")) {
+            if ("..".equals(segment)) {
+                return false;
+            }
+        }
+        return true;
     }
 
     private Decorator resolveDecorator(HttpServletRequest request, GroovyObject controller, String controllerName,

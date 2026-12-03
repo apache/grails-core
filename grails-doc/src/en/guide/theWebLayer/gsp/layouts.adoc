@@ -108,6 +108,8 @@ class BookController {
 
 Views rendered from that controller would be decorated with the `grails-app/views/layouts/custom/customer.gsp` template.
 
+A layout name, wherever it is given, may use `..` to name a view elsewhere in `grails-app/views`: `../shared/main` names `grails-app/views/shared/main.gsp`. A name that would reach above `grails-app/views`, such as `../../main`, or that contains `%`, names no layout, and the page is rendered without one.
+
 
 ==== Layout by Convention
 

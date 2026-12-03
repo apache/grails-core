@@ -1513,3 +1513,11 @@ As of Grails 7.0.18, an enum, an interface, a trait or a nested class is no long
 A nested class that implements `GormEntity` or carries an entity annotation, such as `jakarta.persistence.Entity`, and an interface or a trait that extends `GormEntity`, are still domain classes, wherever they are declared.
 
 * Code that calls such a getter no longer compiles when it is statically compiled, and fails at runtime otherwise. The getter returned nothing useful for a type that is not an entity: read the property itself.
+
+==== A layout name cannot reach above grails-app/views
+
+A layout name that reaches above `grails-app/views` with `..` segments, such as `../../main`, or that contains `%`, now
+names no layout, as a layout that does not exist does, and the page is rendered without one. This applies to a name
+from `<meta name="layout">`, the `layout` argument of `render`, `<g:applyLayout>` and a controller's `layout` property.
+Previously such a name was resolved as a view path. A name that uses `..` and stays in `grails-app/views`, such as
+`../shared/main` for `grails-app/views/shared/main.gsp`, works as before.
