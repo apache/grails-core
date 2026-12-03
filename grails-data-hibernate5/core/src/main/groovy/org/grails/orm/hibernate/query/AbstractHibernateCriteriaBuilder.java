@@ -2018,6 +2018,8 @@ public abstract class AbstractHibernateCriteriaBuilder extends GroovyObjectSuppo
             Object result;
             if (!uniqueResult) {
                 if (scroll) {
+                    // the same query as a list: a deferred collection loads when it is first read, since a scroll reads its rows later
+                    GrailsHibernateUtil.deferSortedCollectionFetches(criteria);
                     result = criteria.scroll();
                 }
                 else if (count) {

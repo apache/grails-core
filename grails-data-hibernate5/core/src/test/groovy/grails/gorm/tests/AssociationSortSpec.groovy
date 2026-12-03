@@ -644,6 +644,43 @@ class AssociationSortSpec extends GrailsDataTckSpec<GrailsDataHibernate5TckManag
         fetchValue << [JoinType.LEFT, 'join', 'eager']
     }
 
+    void 'a scroll that joins the bag #joined and sorts by the bag #sorted returns the rows of the same list'() {
+        given:
+        final full = new AssociationSortMixedSquad(name: 'Full squad').save(failOnError: true)
+        ['Regular A', 'Regular B'].each { new AssociationSortMixedMember(name: it, squad: full).save(failOnError: true) }
+        ['Substitute A', 'Substitute B'].each { new AssociationSortMixedMember(name: it, substituteSquad: full).save(failOnError: true) }
+        new AssociationSortMixedSquad(name: 'Empty squad').save(failOnError: true, flush: true)
+        manager.session.clear()
+        final query = {
+            join(joined)
+            order("${sorted}.name")
+        }
+
+        when:
+        final listed = AssociationSortMixedSquad.createCriteria().list(query)*.name
+        manager.session.clear()
+        final results = AssociationSortMixedSquad.createCriteria().scroll(query)
+        final scrolled = []
+        while (results.next()) {
+            scrolled << results.get(0)
+        }
+        results.close()
+
+        then: 'the scroll opens, and the setting keeps the squad that has no element of the sorted bag'
+        scrolled*.name.sort() == (leftJoinSort ? ['Empty squad', 'Full squad', 'Full squad'] : ['Full squad', 'Full squad'])
+        scrolled*.name == listed
+
+        and: 'both bags hold their own elements, once each'
+        final squad = scrolled.find { it.name == 'Full squad' }
+        squad.regulars*.name.sort() == ['Regular A', 'Regular B']
+        squad.substitutes*.name.sort() == ['Substitute A', 'Substitute B']
+
+        where:
+        joined        | sorted
+        'substitutes' | 'regulars'
+        'regulars'    | 'substitutes'
+    }
+
     void 'an inner join requested for a nested path is not made through an alias that has the name of the first association'() {
         given:
         saveEmployees()
