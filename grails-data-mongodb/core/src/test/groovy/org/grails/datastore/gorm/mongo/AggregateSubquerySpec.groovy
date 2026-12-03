@@ -27,7 +27,7 @@ import org.springframework.dao.InvalidDataAccessResourceUsageException
 class AggregateSubquerySpec extends GrailsDataTckSpec<GrailsDataMongoTckManager> {
 
     void setupSpec() {
-        manager.domainClasses.addAll([AggSubPerson, AggSubCity, AggSubOwner, AggSubPet])
+        manager.domainClasses.addAll([AggSubPerson, AggSubCity, AggSubOwner, AggSubPet, AggSubHolder, AggSubPlace])
     }
 
     private void seed() {
@@ -290,6 +290,48 @@ class AggregateSubquerySpec extends GrailsDataTckSpec<GrailsDataMongoTckManager>
         e.message.contains('Exists subquery form is not supported by MongoQuery')
     }
 
+    void "not in a null aggregate matches no row, as in SQL, in a read, an updateAll and a deleteAll"() {
+        given: 'two people with an age and one without, and an aggregate of no age at all'
+        new AggSubPerson(firstName: 'Homer', age: 10).save(flush: true, failOnError: true)
+        new AggSubPerson(firstName: 'Bart', age: 20).save(flush: true, failOnError: true)
+        new AggSubPerson(firstName: 'Unknown').save(flush: true, failOnError: true)
+        manager.session.clear()
+        def nullAverage = { -> AggSubPerson.where { firstName == 'Unknown' }.avg('age') }
+
+        when:
+        List<AggSubPerson> found = new DetachedCriteria(AggSubPerson).build { gt('age', 0); notIn('age', nullAverage()) }.list()
+        int updated = new DetachedCriteria(AggSubPerson).build { gt('age', 0); notIn('age', nullAverage()) }.updateAll(firstName: 'Changed')
+        int deleted = new DetachedCriteria(AggSubPerson).build { gt('age', 0); notIn('age', nullAverage()) }.deleteAll()
+        manager.session.clear()
+
+        then: 'NOT IN (NULL) is unknown for every row'
+        found.isEmpty()
+        updated == 0
+        deleted == 0
+        AggSubPerson.count() == 3
+    }
+
+    void "an embedded value selected by a subquery is compared as that embedded value"() {
+        given:
+        new AggSubHolder(name: 'Source', place: new AggSubPlace(postCode: '10000')).save(flush: true, failOnError: true)
+        new AggSubHolder(name: 'Missing').save(flush: true, failOnError: true)
+        manager.session.clear()
+        def selected = { -> new DetachedCriteria(AggSubHolder).build { eq('name', 'Source') }.property('place') }
+
+        when:
+        List<AggSubHolder> found = new DetachedCriteria(AggSubHolder).build { eq('place', selected()) }.list()
+        int updated = new DetachedCriteria(AggSubHolder).build { eq('place', selected()) }.updateAll(name: 'Changed')
+        int deleted = new DetachedCriteria(AggSubHolder).build { eq('place', new DetachedCriteria(AggSubHolder).build { eq('name', 'Changed') }.property('place')) }.deleteAll()
+        manager.session.clear()
+
+        then: 'the holder with the place, not the one without'
+        found*.name == ['Source']
+        updated == 1
+        deleted == 1
+        AggSubHolder.findByName('Missing') != null
+        AggSubHolder.findByName('Changed') == null
+    }
+
     void "an association compared with a subquery that returns an association is compared as that association"() {
         given: 'two pets share one owner, and a third has another'
         AggSubOwner homer = new AggSubOwner(name: 'Homer').save(flush: true, failOnError: true)
@@ -415,4 +457,21 @@ class AggSubOwner {
 class AggSubPet {
     String name
     AggSubOwner owner
+}
+
+@Entity
+class AggSubPlace {
+    String postCode
+}
+
+@Entity
+class AggSubHolder {
+    String name
+    AggSubPlace place
+
+    static embedded = ['place']
+
+    static constraints = {
+        place nullable: true
+    }
 }

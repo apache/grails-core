@@ -515,8 +515,10 @@ public class MongoQuery extends BsonQuery implements QueryArgumentsAware {
                         property.getProperty() + "' returned " + rows.size() +
                         " rows, but a comparison needs exactly one value");
             }
-            // an entity is compared by its identifier, as it is when it is given as the value of the comparison
-            Object value = resolveIdIfEntity(rows.get(0));
+            // an entity is compared by its identifier, as it is when it is given as the value of the comparison, but an
+            // embedded value is the value itself: it has no identifier of its own to stand for it
+            Object selected = rows.get(0);
+            Object value = entity.getPropertyByName(property.getProperty()) instanceof Embedded ? selected : resolveIdIfEntity(selected);
             if (criterion instanceof Equals) {
                 return new Equals(property.getProperty(), value);
             }
@@ -558,8 +560,20 @@ public class MongoQuery extends BsonQuery implements QueryArgumentsAware {
 
     private Collection<?> subqueryValues(QueryableCriteria<?> subquery) {
         List<?> rows = subquery.list();
+        if ((rows == null || rows.isEmpty()) && selectsOneAggregateRow(subquery)) {
+            // the average, maximum, minimum or sum of no value is one null in SQL, which the reader of an aggregate
+            // projection leaves out: a null among the values makes a negated membership unknown, an empty list does not
+            return Collections.singletonList(null);
+        }
         // a store may return a list that loads its elements when it is first read: a copy has all of them
         return rows == null ? Collections.emptyList() : new ArrayList<>(rows);
+    }
+
+    private static boolean selectsOneAggregateRow(QueryableCriteria<?> subquery) {
+        List<Projection> projections = subquery.getProjections();
+        return projections != null && !projections.isEmpty() && projections.stream().allMatch(projection ->
+                projection instanceof AvgProjection || projection instanceof MaxProjection ||
+                        projection instanceof MinProjection || projection instanceof SumProjection);
     }
 
     private InvalidDataAccessResourceUsageException unsupportedSubquery(String form) {
