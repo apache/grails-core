@@ -1752,8 +1752,8 @@ A sort by a property of an association, such as `Book.list(sort: 'author.name')`
 A sort that starts with the alias that a detached criteria gives the queried class, as in `new DetachedCriteria(Book, 'b').list(sort: 'b.title')`, was ignored, and the query returned its results unsorted. So was a sort that starts with `this`, the alias that Hibernate gives the queried class of a query that declares none, in a where query, `list`, a dynamic finder, `find` and `findAll` with an example, and the `sort` argument of a criteria query. As of 8.0.1, and 7.0.18 on the 7.0.x line, such a sort sorts by the rest of its path.
 
 - Search for `new DetachedCriteria(` with an alias argument, and for the sorts of those queries, and for sorts that start with `this.`. To get the results without a sort, as before, remove the sort.
-- A remaining association path, such as `b.author.name`, can now exclude roots without that association from the results, count and totalCount. Enable `grails.gorm.leftJoinAssociationSort` or request LEFT to retain them while sorting. An invalid remaining property now fails instead of being ignored.
-- If an alias is also an association name, a valid association path keeps its existing meaning. The root alias is stripped once only when the full path does not resolve through the association.
+- A remaining association path, such as `b.author.name`, can now exclude roots without that association from the results, count and totalCount. Enable `grails.gorm.leftJoinAssociationSort` or request LEFT to retain them while sorting. An invalid remaining property, such as `b.unknown`, now fails instead of being ignored: in the `sort` argument or a sort map it throws `IllegalArgumentException: Invalid sort property`, as `unknown` does.
+- If an alias is also an association name, a valid association path keeps its existing meaning. The root alias is stripped once only when the full path does not resolve through the association, so `author.author.name` sorts by the name of the author for `new DetachedCriteria(Book, 'author')`, also in the `sort` argument and a sort map, whose check no longer rejects it.
 - A join type requested through the root alias, with `join`, `select` or the `fetch` argument, as in `new DetachedCriteria(Book, 'b').join('b.author', JoinType.INNER)` or `Book.where { ... }.join('this.author', JoinType.INNER)`, was ignored. It is now applied as the same request without the alias: INNER leaves out the books without an author, also from count, totalCount, `updateAll` and `deleteAll`. Search for `join('<alias>.`, `select('<alias>.` and `fetch: ['<alias>.`, and remove the request to keep the former results. Request each association once, either with or without the alias.
 
 ## GORM for Hibernate 5: a join type requested for an association is always applied
@@ -1787,13 +1787,6 @@ With GORM for Hibernate 5, a where query, a detached criteria, a dynamic finder 
 - An unpaged criteria query whose `fetch` argument now fetches a collection can return an instance once per element, where the join type previously fetched nothing and did not repeat rows. Check assertions that compare those rows with a root-instance `totalCount`.
 - To keep the previous result of a query, remove the join type that it requests, or request `JoinType.LEFT`.
 - Check queries that store a sort with `sort()` before passing a `fetch` argument to `list` or `find`. `Book.where { ... }.sort('author.name').list(fetch: [author: JoinType.LEFT])` now also returns books without an author. Request `JoinType.INNER` to keep leaving them out; nested paths follow the same rule.
-
-## GORM for Hibernate 5: a sort that starts with the alias of a detached criteria
-
-A key of the `sort` argument that starts with the alias of a detached criteria, as in `new DetachedCriteria(Book, 'b').list(sort: 'b.title')`, is checked against the rest of its path as of 8.0.1: the key is read as a path from the queried class first, and through the alias only when it is not one. A key whose rest is not a path from the queried class, such as `b.unknown`, throws `IllegalArgumentException: Invalid sort property`, where the query ignored it and returned its results unsorted. GORM for Hibernate 7 already rejected such a key.
-
-- Search for `new DetachedCriteria(` with an alias argument, and for the `sort` arguments and sort maps of its `list`, `count` and `get`. To get the former unsorted results, remove a sort whose rest after the alias is not a path from the queried class.
-- A key that resolves only through an alias that has the name of a property, such as `author.author.name` for `new DetachedCriteria(Book, 'author')`, is no longer rejected by this check. A key that is a path from the queried class keeps its meaning.
 
 ## GSP: An Escaped Expression in Long Text
 

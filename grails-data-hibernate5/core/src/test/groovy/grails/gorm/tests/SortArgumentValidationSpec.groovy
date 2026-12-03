@@ -194,16 +194,19 @@ class SortArgumentValidationSpec extends HibernateGormDatastoreSpec {
         e.message == 'Invalid sort property'
     }
 
-    void "a detached criteria accepts a sort key that resolves only through its alias"() {
-        when: 'the alias has the name of a property, and the key is not a path from the team'
-        def listed = new DetachedCriteria(Sav5Team, 'name').list(sort: 'name.name', order: 'desc')
-        def mapped = new DetachedCriteria(Sav5Team, 'name').list(sort: ['name.name': 'desc'])
-        def stored = new DetachedCriteria(Sav5Team, 'name').sort('name.name', 'desc').list()
+    void "a detached criteria with the alias #alias sorts by #sort, which resolves only through the alias"() {
+        expect: 'the alias has the name of a property, and the key is not a path from the team'
+        new DetachedCriteria(Sav5Team, alias).list(sort: sort)*.name == ['Arsenal First', 'United First']
+        new DetachedCriteria(Sav5Team, alias).list(sort: sort, order: 'desc')*.name == ['United First', 'Arsenal First']
+        new DetachedCriteria(Sav5Team, alias).list(sort: [(sort): 'asc'])*.name == ['Arsenal First', 'United First']
 
-        then: 'the key is not rejected, and the sort argument does what a sort of the criteria does'
-        listed*.name.sort() == ['Arsenal First', 'United First']
-        mapped*.name == listed*.name
-        stored*.name == listed*.name
+        and: 'the sort argument does what a sort of the criteria does'
+        new DetachedCriteria(Sav5Team, alias).sort(sort).list()*.name == ['Arsenal First', 'United First']
+
+        where:
+        alias  | sort
+        'name' | 'name.name'
+        'club' | 'club.club.name'
     }
 
     void "a sort key that is a path from the queried class keeps that meaning when the alias has the name of its first property"() {
