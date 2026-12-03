@@ -1477,3 +1477,7 @@ one at any depth, such as the list `[{"id": 1e-1001}]`. The property gets a type
 a value that cannot be converted. Previously such a number was bound, or converted to the type of the property. A domain
 class action argument whose request body has such a number as its `id` is not looked up either, and is `null`, as when the
 lookup fails. Numbers with a scale of up to 1,000 either way are bound and looked up as before.
+
+==== A where query with a subquery that uses the enclosing alias inside `||` or `&&` compiles
+
+As of Grails 7.0.18, a `where` query such as `name == 'x' || exists(Club.where { id == t.club }.property('name'))`, where `t` is an alias of the enclosing query declared with `def t = Team`, compiles (issue https://github.com/apache/grails-core/issues/17177[#17177]). It failed to compile with a `NullPointerException` from the Groovy class generator, with `||` and `&&` alike and in a method or a static property. An explicit `or { }` or `and { }` block was not affected.

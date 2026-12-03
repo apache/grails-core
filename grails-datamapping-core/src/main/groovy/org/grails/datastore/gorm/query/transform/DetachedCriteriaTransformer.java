@@ -166,6 +166,9 @@ public class DetachedCriteriaTransformer extends ClassCodeVisitorSupport {
     protected Set<Expression> aliasExpressions = new HashSet<>();
     protected ClassNode currentClassNode;
 
+    /** The where closures of the class being visited that were rewritten. */
+    private final List<ClosureExpression> rewrittenClosures = new ArrayList<>();
+
     public DetachedCriteriaTransformer(SourceUnit sourceUnit) {
         this.sourceUnit = sourceUnit;
     }
@@ -175,11 +178,14 @@ public class DetachedCriteriaTransformer extends ClassCodeVisitorSupport {
         try {
             this.currentClassNode = node;
             super.visitClass(node);
+            // once the whole class is rewritten, so that a closure is completed with the closures it holds as they end up
+            rewrittenClosures.forEach(ClosureCaptures::complete);
         } catch (Exception e) {
             logTransformationError(node, e);
         } finally {
             currentClassNode = null;
             detachedCriteriaVariables.clear();
+            rewrittenClosures.clear();
         }
     }
 
@@ -627,6 +633,7 @@ public class DetachedCriteriaTransformer extends ClassCodeVisitorSupport {
             if (!newCode.getStatements().isEmpty()) {
                 closureExpression.putNodeMetaData(TRANSFORMED_MARKER, Boolean.TRUE);
                 closureExpression.setCode(newCode);
+                rewrittenClosures.add(closureExpression);
             }
         } finally {
             this.currentClassNode = previousClassNode;
