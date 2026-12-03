@@ -892,7 +892,6 @@ class HibernateGormStaticApi<D> extends GormStaticApi<D> {
         boolean criteriaFetch = requestsJoinType(params)
         for (Object item : ((Map) fetch).entrySet()) {
             Map.Entry entry = (Map.Entry) item
-            String mode = entry.value?.toString()
             if (!isListFetchMode(entry.value)) {
                 continue
             }
