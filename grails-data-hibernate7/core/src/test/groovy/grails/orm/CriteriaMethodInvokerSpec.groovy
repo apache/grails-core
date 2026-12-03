@@ -45,6 +45,27 @@ class CriteriaMethodInvokerSpec extends Specification {
         query.getSession() >> session
         session.getMappingContext() >> mappingContext
         _ * builder.isPaginationEnabledList() >> false
+        query.getDetachedCriteria() >> Stub(DetachedCriteria) { getCriteria() >> [] }
+    }
+
+    void "a list with an empty not block is refused, as it is on Hibernate 5"() {
+        given:
+        def detached = Stub(DetachedCriteria) {
+            getCriteria() >> [new org.grails.datastore.mapping.query.Query.Disjunction([new org.grails.datastore.mapping.query.Query.Negation()])]
+        }
+        def refusing = Mock(HibernateQuery) {
+            getDetachedCriteria() >> detached
+        }
+        def refusingBuilder = Mock(HibernateCriteriaBuilder) {
+            getHibernateQuery() >> refusing
+        }
+
+        when:
+        new CriteriaMethodInvoker(refusingBuilder).invokeMethod("list", [{ } ] as Object[])
+
+        then:
+        def e = thrown(IllegalArgumentException)
+        e.message == 'Logical expression [not] must contain at least 1 expression'
     }
 
     void "test invokeMethod handles list call"() {

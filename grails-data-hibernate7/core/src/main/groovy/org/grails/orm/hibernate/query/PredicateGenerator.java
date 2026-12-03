@@ -305,13 +305,11 @@ public class PredicateGenerator {
             }
         }
         if (predicates.length == 0) {
-            if (junction instanceof Query.Negation) {
-                throw new IllegalArgumentException("Logical expression [not] must contain at least 1 expression");
-            }
             // an empty junction is true wherever it stands, as it is on Hibernate 5: beside a property it adds no restriction, in an
             // or it makes the or true, in an and it is neutral, and under a not the negation is false. Dropping it, or letting JPA
-            // make an empty disjunction false, answers differently in an or and under a not.
-            return criteriaBuilder.conjunction();
+            // make an empty disjunction false, answers differently in an or and under a not. An empty not {} itself is false, as a
+            // detached criteria is on Hibernate 5; the criteria builder refuses it before it gets here (HibernateQuery.not).
+            return junction instanceof Query.Negation ? criteriaBuilder.disjunction() : criteriaBuilder.conjunction();
         }
         if (junction instanceof Query.Conjunction) {
             return criteriaBuilder.and(predicates);

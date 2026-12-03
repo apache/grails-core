@@ -20,6 +20,7 @@ package grails.orm;
 
 import java.beans.PropertyDescriptor;
 import java.util.Collection;
+import java.util.List;
 import java.util.Map;
 
 import groovy.lang.Closure;
@@ -39,6 +40,7 @@ import org.grails.datastore.mapping.model.PersistentProperty;
 import org.grails.datastore.mapping.model.types.Association;
 import org.grails.datastore.mapping.query.Query;
 import org.grails.orm.hibernate.cfg.domainbinding.hibernate.GrailsHibernatePersistentEntity;
+import org.grails.orm.hibernate.query.HibernateAssociationQuery;
 import org.grails.orm.hibernate.query.HibernatePagedResultList;
 import org.grails.orm.hibernate.query.HibernateQuery;
 import org.grails.orm.hibernate.query.HibernateQueryArgument;
@@ -115,6 +117,7 @@ public class CriteriaMethodInvoker {
         } else {
             invokeClosureNode(args[0]);
         }
+        rejectEmptyNegation(hibernateQuery.getDetachedCriteria().getCriteria());
 
         Object result;
         if (!builder.isUniqueResult()) {
@@ -405,6 +408,25 @@ public class CriteriaMethodInvoker {
                         method == CriteriaMethods.GET_CALL ||
                         method == CriteriaMethods.COUNT_CALL ||
                         (method == CriteriaMethods.SCROLL_CALL && args.length == 1 && args[0] instanceof Closure));
+    }
+
+    /**
+     * The criteria builder refuses an empty {@code not {}} wherever it stands, as it does on Hibernate 5. A detached criteria
+     * does not come this way and runs one as a negation that is false.
+     */
+    private static void rejectEmptyNegation(List<Query.Criterion> criteria) {
+        for (Query.Criterion criterion : criteria) {
+            if (criterion instanceof Query.Negation negation && negation.getCriteria().isEmpty()) {
+                throw new IllegalArgumentException("Logical expression [not] must contain at least 1 expression");
+            }
+            if (criterion instanceof Query.Junction junction) {
+                rejectEmptyNegation(junction.getCriteria());
+            } else if (criterion instanceof DetachedAssociationCriteria<?> block) {
+                rejectEmptyNegation(block.getCriteria());
+            } else if (criterion instanceof HibernateAssociationQuery query) {
+                rejectEmptyNegation(query.getAssociationCriteria());
+            }
+        }
     }
 
     protected void invokeClosureNode(Object args) {

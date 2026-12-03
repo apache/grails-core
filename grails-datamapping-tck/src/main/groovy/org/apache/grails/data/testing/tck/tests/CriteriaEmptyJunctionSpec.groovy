@@ -138,6 +138,9 @@ class CriteriaEmptyJunctionSpec extends GrailsDataTckSpec {
         ['and { or {}; or {} }', { -> and { or { }; or { } } }, ['orphan', 'other', 'with'], ['simple', 'neo4j']],
         ['or { or {} }', { -> or { or { } } }, ['orphan', 'other', 'with'], ['simple', 'neo4j']],
         ['not {}', { -> not { } }, 'THROWS', ['simple', 'neo4j']],
+        ['child { not {} }', { -> child { not { } } }, 'THROWS', ['simple', 'neo4j', 'mongodb']],
+        ['or { not {} }', { -> or { not { } } }, 'THROWS', ['simple', 'neo4j']],
+        ['and { not {}; eq name=orphan }', { -> and { not { }; eq('name', 'orphan') } }, 'THROWS', ['simple', 'neo4j']],
         ['not { or {}; eq name=orphan }', { -> not { or { }; eq('name', 'orphan') } }, [], ['simple', 'neo4j']],
         ['not { and {}; eq name=orphan }', { -> not { and { }; eq('name', 'orphan') } }, [], ['simple', 'neo4j']],
         ['not { child { or {} } }', { -> not { child { or { } } } }, [], ['simple', 'neo4j', 'mongodb']],
@@ -161,6 +164,9 @@ class CriteriaEmptyJunctionSpec extends GrailsDataTckSpec {
         ['DetachedCriteria { not { and {} } } list', { -> new grails.gorm.DetachedCriteria(TestEntity).build { not { and { } } }.list()*.name.sort() }, [], ['simple', 'neo4j']],
         ['DetachedCriteria { or {} } count', { -> new grails.gorm.DetachedCriteria(TestEntity).build { or { } }.count() }, 3, ['simple', 'neo4j']],
         ['inList id of a detached { or {} }', { -> TestEntity.createCriteria().list { inList('id', new grails.gorm.DetachedCriteria(TestEntity).build { or { } }.id()) }*.name.sort() }, ['orphan', 'other', 'with'], ['simple', 'neo4j', 'mongodb']],
-        ['inList id of a detached { not { and {} } }', { -> TestEntity.createCriteria().list { inList('id', new grails.gorm.DetachedCriteria(TestEntity).build { not { and { } } }.id()) }*.name.sort() }, [], ['simple', 'neo4j']]
+        ['inList id of a detached { not { and {} } }', { -> TestEntity.createCriteria().list { inList('id', new grails.gorm.DetachedCriteria(TestEntity).build { not { and { } } }.id()) }*.name.sort() }, [], ['simple', 'neo4j']],
+        ['DetachedCriteria { not {} } list', { -> new grails.gorm.DetachedCriteria(TestEntity).build { not { } }.list()*.name.sort() }, [], ['simple', 'neo4j', 'mongodb']],
+        ['DetachedCriteria { not {} } count', { -> new grails.gorm.DetachedCriteria(TestEntity).build { not { } }.count() }, 0, ['simple', 'neo4j', 'mongodb']],
+        ['inList id of a detached { not {} }', { -> TestEntity.createCriteria().list { inList('id', new grails.gorm.DetachedCriteria(TestEntity).build { not { } }.id()) }*.name.sort() }, [], ['simple', 'neo4j', 'mongodb']]
     ]
 }
