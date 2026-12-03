@@ -5162,6 +5162,14 @@ With GORM for Hibernate 5, a where query, a detached criteria or a dynamic finde
 * An unpaged criteria query whose `fetch` argument now fetches a collection can return an instance once per collection element. Previously a join type in that argument fetched nothing and did not multiply those rows. Its `totalCount` counts root instances when the requested collection join is applied through a subquery, so it can differ from the number of unpaged fetched rows.
 * A sort stored on the query with `sort()`, as in `Book.where { ... }.sort('author.name').list(fetch: [author: JoinType.LEFT])`, now uses the join type requested by the `fetch` argument. It also returns books without an author. The same holds for a nested association path. Request `JoinType.INNER` to keep leaving those books out.
 
+==== A sort that starts with the alias of a detached criteria is checked against the rest of its path with Hibernate 5
+
+`list`, `count` and `get` of a detached criteria check the `sort` argument, and each key of a map of sort properties, against the properties of the queried class, and reject a key that does not resolve with `IllegalArgumentException: Invalid sort property`. A key that starts with the alias of a detached criteria that declares one, as in `new DetachedCriteria(Book, 'b').list(sort: 'b.title')`, was not checked beyond the alias, and a key that resolves from the queried class only through that alias was rejected when the alias has the name of a property, as `author.author.name` was for `new DetachedCriteria(Book, 'author')`. As of Grails 8.0.1, a key that starts with the alias is read as a path from the queried class first, and through the alias only when it is not one.
+
+* With GORM for Hibernate 5, a key whose rest after the alias is not a path from the queried class, such as `b.unknown`, throws `IllegalArgumentException: Invalid sort property`, as `unknown` does. The query ignored it and returned its results unsorted. To get those results, remove the sort. GORM for Hibernate 7 already rejected such a key.
+* A key that resolves through the alias, such as `author.author.name` for the alias `author`, is no longer rejected by this check. A key that is a path from the queried class keeps its meaning: `new DetachedCriteria(Book, 'author').list(sort: 'author.name')` sorts by the name of the book's author, as before.
+* A key without the alias, and the `sort` argument of a detached criteria without an alias, are checked as before.
+
 ==== An enum stored as a string takes the length of its maxSize constraint with Hibernate 5
 
 With Hibernate 5, an enum property stored as a string ignored a `maxSize` constraint, so its column was always

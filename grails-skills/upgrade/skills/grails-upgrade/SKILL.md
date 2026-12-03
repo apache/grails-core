@@ -1774,6 +1774,13 @@ With GORM for Hibernate 5, a where query, a detached criteria, a dynamic finder 
 - To keep the previous result of a query, remove the join type that it requests, or request `JoinType.LEFT`.
 - Check queries that store a sort with `sort()` before passing a `fetch` argument to `list` or `find`. `Book.where { ... }.sort('author.name').list(fetch: [author: JoinType.LEFT])` now also returns books without an author. Request `JoinType.INNER` to keep leaving them out; nested paths follow the same rule.
 
+## GORM for Hibernate 5: a sort that starts with the alias of a detached criteria
+
+A key of the `sort` argument that starts with the alias of a detached criteria, as in `new DetachedCriteria(Book, 'b').list(sort: 'b.title')`, is checked against the rest of its path as of 8.0.1: the key is read as a path from the queried class first, and through the alias only when it is not one. A key whose rest is not a path from the queried class, such as `b.unknown`, throws `IllegalArgumentException: Invalid sort property`, where the query ignored it and returned its results unsorted. GORM for Hibernate 7 already rejected such a key.
+
+- Search for `new DetachedCriteria(` with an alias argument, and for the `sort` arguments and sort maps of its `list`, `count` and `get`. To get the former unsorted results, remove a sort whose rest after the alias is not a path from the queried class.
+- A key that resolves only through an alias that has the name of a property, such as `author.author.name` for `new DetachedCriteria(Book, 'author')`, is no longer rejected by this check. A key that is a path from the queried class keeps its meaning.
+
 ## GSP: An Escaped Expression in Long Text
 
 - **`\${` in the text of a page is written as `${` wherever it falls.** In Grails 8.0.0 an escaped expression was written with its backslash, as `\${`, when it came 63,998 or 63,999 characters, or that many and a multiple of 64,000 more, after the start of the page or after the last expression, scriptlet or GSP tag in front of it. It is now written as `${`, as anywhere else in a page.
