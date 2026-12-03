@@ -332,6 +332,85 @@ class AggregateSubquerySpec extends GrailsDataTckSpec<GrailsDataMongoTckManager>
         AggSubHolder.findByName('Changed') == null
     }
 
+    void "membership of an embedded value in a subquery is refused, in a read, an updateAll and a deleteAll, and changes no row"() {
+        given:
+        new AggSubHolder(name: 'Source', place: new AggSubPlace(postCode: '10000')).save(flush: true, failOnError: true)
+        new AggSubHolder(name: 'Missing').save(flush: true, failOnError: true)
+        manager.session.clear()
+        def selected = { -> new DetachedCriteria(AggSubHolder).build { eq('name', 'Source') }.property('place') }
+        Closure inPlace = { -> new DetachedCriteria(AggSubHolder).build { inList('place', selected()) } }
+        Closure notInPlace = { -> new DetachedCriteria(AggSubHolder).build { notIn('place', selected()) } }
+
+        when:
+        operation.call(operator == 'in' ? inPlace() : notInPlace())
+
+        then: 'the form is refused with a message that names the property'
+        InvalidDataAccessResourceUsageException e = thrown()
+        e.message.contains("'place'")
+
+        and: 'no holder was changed or removed'
+        AggSubHolder.count() == 2
+        AggSubHolder.findByName('Source') != null
+        AggSubHolder.findByName('Missing') != null
+
+        where:
+        operator | operation
+        'in'     | { it.list() }
+        'in'     | { it.updateAll(name: 'Changed') }
+        'in'     | { it.deleteAll() }
+        'notIn'  | { it.list() }
+        'notIn'  | { it.updateAll(name: 'Changed') }
+        'notIn'  | { it.deleteAll() }
+    }
+
+    void "a membership in a subquery leaves out the row without a value, as SQL does, also inside a negation"() {
+        given: 'two people with an age and one without, and a subquery that selects the age of the younger one'
+        new AggSubPerson(firstName: 'Homer', age: 10).save(flush: true, failOnError: true)
+        new AggSubPerson(firstName: 'Bart', age: 20).save(flush: true, failOnError: true)
+        new AggSubPerson(firstName: 'Unknown').save(flush: true, failOnError: true)
+        manager.session.clear()
+        def young = { -> new DetachedCriteria(AggSubPerson).build { lt('age', 15) }.property('age') }
+
+        expect: 'in selects the person with that age'
+        new DetachedCriteria(AggSubPerson).build { inList('age', young()) }.list()*.firstName == ['Homer']
+
+        and: 'not in selects only the people with another age, not the one without an age'
+        new DetachedCriteria(AggSubPerson).build { notIn('age', young()) }.list()*.firstName == ['Bart']
+
+        and: 'a negation of in is the same as not in, and a negation of not in the same as in'
+        new DetachedCriteria(AggSubPerson).build { not { inList('age', young()) } }.list()*.firstName == ['Bart']
+        new DetachedCriteria(AggSubPerson).build { not { notIn('age', young()) } }.list()*.firstName == ['Homer']
+
+        and: 'an or keeps the people that the other side selects, whatever the membership says of the others'
+        new DetachedCriteria(AggSubPerson).build { or { notIn('age', young()); eq('firstName', 'Unknown') } }.list()*.firstName.sort() == ['Bart', 'Unknown']
+    }
+
+    void "not in a subquery changes and removes only the rows with another value, not the one without a value"() {
+        given:
+        new AggSubPerson(firstName: 'Homer', age: 10).save(flush: true, failOnError: true)
+        new AggSubPerson(firstName: 'Bart', age: 20).save(flush: true, failOnError: true)
+        new AggSubPerson(firstName: 'Unknown').save(flush: true, failOnError: true)
+        manager.session.clear()
+        def young = { -> new DetachedCriteria(AggSubPerson).build { lt('age', 15) }.property('age') }
+
+        when:
+        int updated = new DetachedCriteria(AggSubPerson).build { notIn('age', young()) }.updateAll(firstName: 'Changed')
+        manager.session.clear()
+        Integer changedAge = AggSubPerson.findByFirstName('Changed')?.age
+        boolean unknownUntouched = AggSubPerson.findByFirstName('Unknown') != null
+        int deleted = new DetachedCriteria(AggSubPerson).build { notIn('age', young()) }.deleteAll()
+        manager.session.clear()
+
+        then: 'only Bart, whose age is another one, was changed, and then removed, and the person without an age is still there'
+        updated == 1
+        changedAge == 20
+        unknownUntouched
+        deleted == 1
+        AggSubPerson.count() == 2
+        AggSubPerson.findByFirstName('Homer') != null
+        AggSubPerson.findByFirstName('Unknown') != null
+    }
+
     void "an association compared with a subquery that returns an association is compared as that association"() {
         given: 'two pets share one owner, and a third has another'
         AggSubOwner homer = new AggSubOwner(name: 'Homer').save(flush: true, failOnError: true)

@@ -479,9 +479,11 @@ public class MongoQuery extends BsonQuery implements QueryArgumentsAware {
             throw unsupportedSubquery(criterion.getClass().getSimpleName());
         }
         if (criterion instanceof In in && in.getSubquery() != null) {
+            rejectEmbeddedMembership(in.getProperty());
             return membership(in.getProperty(), subqueryValues(in.getSubquery()), negated);
         }
         if (criterion instanceof NotIn notIn) {
+            rejectEmbeddedMembership(notIn.getProperty());
             Negation negation = new Negation();
             negation.add(membership(notIn.getProperty(), subqueryValues(notIn.getSubquery()), !negated));
             return negation;
@@ -548,14 +550,38 @@ public class MongoQuery extends BsonQuery implements QueryArgumentsAware {
      */
     private Criterion membership(String property, Collection<?> values, boolean negated) {
         if (values.stream().noneMatch(Objects::isNull)) {
-            return new In(property, values);
+            return known(property, new In(property, values), negated);
         }
         if (!negated) {
-            return new In(property, values.stream().filter(Objects::nonNull).collect(Collectors.toList()));
+            return known(property, new In(property, values.stream().filter(Objects::nonNull).collect(Collectors.toList())), negated);
         }
         Negation every = new Negation();
         every.add(new In(property, Collections.emptyList()));
         return every;
+    }
+
+    /**
+     * A row without a value of the property is neither in the values nor outside them: the test is unknown in SQL, and
+     * so is its negation. MongoDB matches such a row with a negation, so the row is told apart: it fails the test when
+     * an even number of negations encloses it, and passes it when an odd number does, so that the negation fails it.
+     */
+    private Criterion known(String property, Criterion test, boolean negated) {
+        if (negated) {
+            return new Disjunction(List.of(new IsNull(property), test));
+        }
+        return new Conjunction(List.of(new IsNotNull(property), test));
+    }
+
+    /**
+     * An embedded value has no identifier of its own to stand for it in a list of values, and the query turns it into
+     * one, so a membership of it in a subquery selects the wrong rows. The comparison of an embedded value with
+     * {@code ==} and {@code !=} is supported.
+     */
+    private void rejectEmbeddedMembership(String property) {
+        if (entity.getPropertyByName(property) instanceof Embedded) {
+            throw new InvalidDataAccessResourceUsageException("The embedded property '" + property + "' cannot be tested for " +
+                    "membership in a subquery: an embedded value has no identifier to compare. Compare it with == or !=");
+        }
     }
 
     private Collection<?> subqueryValues(QueryableCriteria<?> subquery) {
