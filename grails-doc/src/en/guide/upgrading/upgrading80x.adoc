@@ -4796,6 +4796,20 @@ Removing one element of a unidirectional `hasMany` set or bag, with `removeFrom*
 
 Under Hibernate 7, calling a collection criterion such as `isNotEmpty('pets')`, `isEmpty('pets')`, or `sizeEq('pets', n)` next to an association block for the same collection (`pets { ... }`) threw a `ClassCastException` because the path resolved to the join rather than the collection attribute (issue https://github.com/apache/grails-core/issues/16633[#16633]). Collection criteria now resolve to the collection property on the parent whether they appear before or after an association block of the same name.
 
+==== Bulk deleteAll and updateAll Reject max and offset
+
+With Hibernate 7, `deleteAll()` and `updateAll(Map)` on a `where` query or a `DetachedCriteria` run one `delete` or `update` statement. The statement has no row limit, so a query that carries `max` or an `offset` other than 0 used to write to every matching row: `Person.where { age > 18 }.max(2).deleteAll()` deleted all of them (issue https://github.com/apache/grails-core/issues/16805[#16805]). `deleteAll()` and `updateAll(Map)` now throw an `InvalidDataAccessResourceUsageException` that names the `max` or `offset` value, and write nothing. An `offset(0)` skips no rows, so a query that has only that still writes its matching rows, as before.
+
+A unit test on the in-memory datastore, such as one that implements `DataTest` or `DomainUnitTest`, does not show this: there the same call applies `max` and `offset`, writes those rows and passes. Only a test that runs against Hibernate 7 gets the exception.
+
+To keep writing every matching row, as before, call `deleteAll()` or `updateAll(Map)` on the query before `max` or `offset` are applied to it; a criteria cannot drop them once they are set. To limit the rows written, select the ids first, with the limit on that query, and delete or update by id:
+
+[source,groovy]
+----
+def ids = Person.where { age > 18 }.max(2).property('id').list()
+Person.where { id in ids }.deleteAll()
+----
+
 ==== Map entries named `properties` or `metaClass`
 
 The accessor-first resolution described above applies to every `Map`, not only to a class that declares an accessor of its own, because every Groovy object has the `properties` and `metaClass` properties.
