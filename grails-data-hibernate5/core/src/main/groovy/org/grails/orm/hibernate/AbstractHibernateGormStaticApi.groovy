@@ -55,6 +55,7 @@ import org.grails.datastore.mapping.reflect.ClassUtils
 import org.grails.orm.hibernate.cfg.AbstractGrailsDomainBinder
 import org.grails.orm.hibernate.cfg.CompositeIdentity
 import org.grails.orm.hibernate.exceptions.GrailsQueryException
+import org.grails.orm.hibernate.cfg.GrailsHibernateUtil
 import org.grails.orm.hibernate.query.GrailsHibernateQueryUtils
 import org.grails.orm.hibernate.query.HibernateHqlQuery
 import org.grails.orm.hibernate.support.HibernateRuntimeUtils
@@ -594,7 +595,9 @@ abstract class AbstractHibernateGormStaticApi<D> extends GormStaticApi<D> {
             GrailsHibernateQueryUtils.populateArgumentsForCriteria(persistentEntity, crit, args, datastore.mappingContext.conversionService, true)
             crit.maxResults = 1
             firePreQueryEvent(session, crit)
+            List<String> deferred = GrailsHibernateUtil.deferSortedCollectionFetches(crit)
             List results = crit.list()
+            GrailsHibernateUtil.initializeCollections(persistentEntity, results, deferred)
             firePostQueryEvent(session, crit, results)
             if (results) {
                 return proxyHandler.unwrap(results.get(0))
@@ -616,7 +619,9 @@ abstract class AbstractHibernateGormStaticApi<D> extends GormStaticApi<D> {
                 crit.setResultTransformer(DistinctRootEntityResultTransformer.INSTANCE)
             }
             firePreQueryEvent(session, crit)
+            List<String> deferred = GrailsHibernateUtil.deferSortedCollectionFetches(crit)
             List results = crit.list()
+            GrailsHibernateUtil.initializeCollections(persistentEntity, results, deferred)
             firePostQueryEvent(session, crit, results)
             return results
         }
@@ -664,7 +669,9 @@ abstract class AbstractHibernateGormStaticApi<D> extends GormStaticApi<D> {
 
             GrailsHibernateQueryUtils.populateArgumentsForCriteria(persistentEntity, criteria, args, datastore.mappingContext.conversionService, true)
             firePreQueryEvent(session, criteria)
+            List<String> deferred = GrailsHibernateUtil.deferSortedCollectionFetches(criteria)
             List results = criteria.list()
+            GrailsHibernateUtil.initializeCollections(persistentEntity, results, deferred)
             firePostQueryEvent(session, criteria, results)
             return results
         }
@@ -735,7 +742,9 @@ abstract class AbstractHibernateGormStaticApi<D> extends GormStaticApi<D> {
             criteria.setMaxResults(1)
             GrailsHibernateQueryUtils.populateArgumentsForCriteria(persistentEntity, criteria, args, datastore.mappingContext.conversionService, true)
             firePreQueryEvent(session, criteria)
+            List<String> deferred = GrailsHibernateUtil.deferSortedCollectionFetches(criteria)
             Object result = criteria.uniqueResult()
+            GrailsHibernateUtil.initializeCollections(persistentEntity, Collections.singletonList(result), deferred)
             firePostQueryEvent(session, criteria, result)
             return proxyHandler.unwrap(result)
         }

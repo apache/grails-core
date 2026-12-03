@@ -1674,8 +1674,17 @@ The provider of the decision model is selected with `spring.ai.model.decision`, 
 * To have the pages compiled again when an AST transformation they apply changes what it does, keep it in the `ast` source set, as a plugin's build does, or in a library. One compiled with the application's main sources is compared by its ABI only, so the pages keep what its previous version did until a change they can see, or a `clean`, compiles them again.
 * A `GroovyPageForkCompileTask` the build registers itself compares its whole `classpath` by content, as before, unless it sets `projectClasses`.
 
+==== 37. URL Validation Accepts Single-Word Hosts
+
+The `url: true` constraint now accepts URLs with valid single-word (single-label) hostnames, such as `http://foo`, `http://localhost`, and `http://intranet`.
+It also accepts local hostnames with multiple labels, such as `http://foo.localhost` and `http://foo.localdomain`.
+This is a behavior change from Grails 8.0.0, which rejected these URLs, and also applies to constraints copied with `importFrom`.
+Applications that relied on `url: true` to reject single-word or other local hosts must add their own host check, for example with a custom `validator` constraint.
+Hostname syntax and port validation still apply; accepting a URL does not mean its hostname resolves or the destination is reachable.
+The string and list forms of the constraint, such as `url: /pattern/`, also accept these hosts, because a URL that does not match the pattern is still validated as a hostname.
+
 [[upgradingPluginDescriptors]]
-==== 37. One Plugin Contract: `@GrailsPluginDescriptor`
+==== 38. One Plugin Contract: `@GrailsPluginDescriptor`
 
 Grails 9 replaces the way a plugin describes itself. Every plugin, Grails' own included, has to be changed and rebuilt;
 a plugin built for Grails 8 is not discovered.

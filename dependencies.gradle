@@ -103,7 +103,7 @@ ext {
             // fixes CVE-2026-59171 (GHSA-ghc9-756g-vrcv), unbounded numeric strings in JSONTokener that take
             // super-linear time to convert. grails-bom manages the newer 20260814, as on Grails 7 and 8.
             'json.version'                  : '20260814',
-            'nimbus-jose-jwt.version'       : '10.10',
+            'nimbus-jose-jwt.version'       : '10.11',
             // Includes the follow-up logout redirect and direct-client CSRF fixes on the 6.5.x line.
             'pac4j.version'                 : '6.5.9',
             // Security: overrides the transitive 3.5.1. 4.0.3 fixes CVE-2025-67030 flagged against plexus-utils.
