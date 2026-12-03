@@ -600,7 +600,7 @@ public class GrailsHibernateQueryUtils {
             final PersistentProperty<? extends Property> property = entity.getPropertyByName(sortHead);
             if (property == null && queryRoot instanceof Root && CriteriaSpecification.ROOT_ALIAS.equals(sortHead)) {
                 // the alias that Hibernate gives the queried class in the other queries: the rest of the path starts from the queried class
-                addOrderPossiblyNested(query, queryRoot, criteriaBuilder, entity, sortTail, order, ignoreCase);
+                addOrderPossiblyNested(query, queryRoot, criteriaBuilder, entity, associationPath, sortTail, order, ignoreCase, deferredFetchJoinTypes);
                 return;
             }
             if (property instanceof Embedded) {
