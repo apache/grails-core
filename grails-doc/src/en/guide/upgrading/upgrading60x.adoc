@@ -1491,3 +1491,11 @@ Before, with Hibernate 5, `findBy*`, `findAllBy*` and the other finders that tak
 Now `lock: false` takes no lock, also after `lock(true)` on a query, and `lock: true` still takes a write lock. A query that was cached before it was asked to lock is cached again when it is asked not to.
 
 To keep the lock, pass `lock: true`. An application that relied on `lock: false` to lock has to say so.
+
+==== Enums, interfaces, traits and nested classes are not domain classes because they are under `grails-app/domain`
+
+As of Grails 7.0.18, an enum, an interface, a trait or a nested class is no longer treated as a domain class at compile time because its source file is under `grails-app/domain`. Such a class never became an entity there, but while it was compiled together with a domain class that has a property of its type, the property was taken for an association, and the domain class got an association id getter, such as `getStatusId()` for a `status` property. Compiled against the already compiled type, as in an incremental build or when the type comes from another module, the same domain class did not get the getter. The getter is no longer generated in either case, so the domain class is the same however it is compiled.
+
+A nested class that implements `GormEntity` or carries an entity annotation, such as `jakarta.persistence.Entity`, and an interface or a trait that extends `GormEntity`, are still domain classes, wherever they are declared.
+
+* Code that calls such a getter no longer compiles when it is statically compiled, and fails at runtime otherwise. The getter returned nothing useful for a type that is not an entity: read the property itself.
