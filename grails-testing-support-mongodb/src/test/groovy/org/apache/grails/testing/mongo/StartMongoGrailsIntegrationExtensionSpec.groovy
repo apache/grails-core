@@ -20,6 +20,7 @@
 package org.apache.grails.testing.mongo
 
 import org.junit.platform.engine.TestExecutionResult
+import org.testcontainers.DockerClientFactory
 import org.testcontainers.containers.GenericContainer
 import spock.config.RunnerConfiguration
 import spock.lang.IgnoreIf
@@ -36,7 +37,8 @@ class StartMongoGrailsIntegrationExtensionSpec extends Specification {
 
             void 'is given the MongoDB of the extension'() {
                 expect:
-                System.getProperty('grails.mongodb.url').startsWith('mongodb://')
+                System.getProperty('grails.mongodb.host') == StartMongoGrailsIntegrationExtension.dbContainer.host
+                System.getProperty('grails.mongodb.port') == StartMongoGrailsIntegrationExtension.dbContainer.getMappedPort(27017) as String
             }
         }
 
@@ -106,6 +108,7 @@ class StartMongoGrailsIntegrationExtensionSpec extends Specification {
 
     @RestoreSystemProperties
     @Requires({ os.linux || !System.getenv().containsKey('CI') })
+    @Requires({ DockerClientFactory.instance().dockerAvailable })
     @IgnoreIf({ new StartMongoGrailsIntegrationExtension().mongoAlreadyRunning })
     void 'the integration specifications are given the container when it starts'() {
         given: 'an integration test run'
@@ -129,6 +132,7 @@ class StartMongoGrailsIntegrationExtensionSpec extends Specification {
                 inheritParentExtensions: false
         )
         runner.addClassImport('grails.testing.mixin.integration.Integration')
+        runner.addClassImport(StartMongoGrailsIntegrationExtension)
         runner.runWithImports(SPECIFICATIONS)
     }
 }
