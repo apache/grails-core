@@ -1,0 +1,256 @@
+/*
+ *  Licensed to the Apache Software Foundation (ASF) under one
+ *  or more contributor license agreements.  See the NOTICE file
+ *  distributed with this work for additional information
+ *  regarding copyright ownership.  The ASF licenses this file
+ *  to you under the Apache License, Version 2.0 (the
+ *  "License"); you may not use this file except in compliance
+ *  with the License.  You may obtain a copy of the License at
+ *
+ *    https://www.apache.org/licenses/LICENSE-2.0
+ *
+ *  Unless required by applicable law or agreed to in writing,
+ *  software distributed under the License is distributed on an
+ *  "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY
+ *  KIND, either express or implied.  See the License for the
+ *  specific language governing permissions and limitations
+ *  under the License.
+ */
+package grails.gorm.tests
+
+import grails.gorm.DetachedCriteria
+import grails.gorm.PagedResultList
+import grails.gorm.annotation.Entity
+import org.apache.grails.data.hibernate7.core.GrailsDataHibernate7TckManager
+import org.apache.grails.data.testing.tck.base.GrailsDataTckSpec
+import org.hibernate.Hibernate
+import org.hibernate.graph.RootGraph
+
+import jakarta.persistence.criteria.JoinType
+
+/**
+ * What {@code findWhere} and {@code findAllWhere} return, with what they fetched, when an entity graph hint names the
+ * league of a squad with a subgraph of a collection of the league, next to a fetch mode or a join type in the
+ * {@code fetch} argument. The clubs of a league, and the members and the coaches of a squad, are bags; the divisions
+ * of a league are a set. Each row was measured on 8.0.x as well, where a join type in the {@code fetch} argument
+ * fetched nothing.
+ */
+class RequestedJoinSubgraphFetchSpec extends GrailsDataTckSpec<GrailsDataHibernate7TckManager> {
+
+    private final Map<String, String> measured = [:]
+
+    private static final Map<String, String> EXPECTED = [
+            'loadgraph league>clubs findAllWhere fetch=[members:LEFT]': 's1[m:m1,m2|c:lazy|l:k:k1,k2/d:lazy]',
+            'loadgraph league>clubs findWhere fetch=[members:LEFT]': 's1[m:m1,m2|c:lazy|l:k:k1,k2/d:lazy]',
+            'loadgraph league>clubs findAllWhere max fetch=[members:LEFT]': 's1[m:m1,m2|c:lazy|l:k:k1,k2/d:lazy]',
+            'loadgraph league>divisions(set) findAllWhere fetch=[members:LEFT]': 's1[m:m1,m2|c:lazy|l:k:lazy/d:x1]',
+            'loadgraph league (no subgraph) findAllWhere fetch=[members:LEFT]': 's1[m:m1,m2|c:lazy|l:k:lazy/d:lazy]',
+            'loadgraph league>clubs + members findAllWhere fetch=[members:LEFT]': 'ERR:IllegalArgumentException/MultipleBagFetchException',
+            'loadgraph league>clubs findAllWhere fetch=[members:INNER]': 's1[m:m1,m2|c:lazy|l:k:k1,k2/d:lazy]',
+            'loadgraph league>clubs findWhere fetch=[members:INNER]': 's1[m:m1,m2|c:lazy|l:k:k1,k2/d:lazy]',
+            'loadgraph league>clubs findAllWhere max fetch=[members:INNER]': 's1[m:m1,m2|c:lazy|l:k:k1,k2/d:lazy]',
+            'loadgraph league>divisions(set) findAllWhere fetch=[members:INNER]': 's1[m:m1,m2|c:lazy|l:k:lazy/d:x1]',
+            'loadgraph league (no subgraph) findAllWhere fetch=[members:INNER]': 's1[m:m1,m2|c:lazy|l:k:lazy/d:lazy]',
+            'loadgraph league>clubs + members findAllWhere fetch=[members:INNER]': 'ERR:IllegalArgumentException/MultipleBagFetchException',
+            'loadgraph league>clubs findAllWhere fetch=[coaches:LEFT]': 's1[m:lazy|c:c1,c2|l:k:k1,k2/d:lazy]',
+            'loadgraph league>clubs findWhere fetch=[coaches:LEFT]': 's1[m:lazy|c:c1,c2|l:k:k1,k2/d:lazy]',
+            'loadgraph league>clubs findAllWhere max fetch=[coaches:LEFT]': 's1[m:lazy|c:c1,c2|l:k:k1,k2/d:lazy]',
+            'loadgraph league>divisions(set) findAllWhere fetch=[coaches:LEFT]': 's1[m:lazy|c:c1,c2|l:k:lazy/d:x1]',
+            'loadgraph league (no subgraph) findAllWhere fetch=[coaches:LEFT]': 's1[m:lazy|c:c1,c2|l:k:lazy/d:lazy]',
+            'loadgraph league>clubs + members findAllWhere fetch=[coaches:LEFT]': 'ERR:IllegalArgumentException/MultipleBagFetchException',
+            'loadgraph league>clubs findAllWhere fetch=[coaches:INNER]': 's1[m:lazy|c:c1,c2|l:k:k1,k2/d:lazy]',
+            'loadgraph league>clubs findWhere fetch=[coaches:INNER]': 's1[m:lazy|c:c1,c2|l:k:k1,k2/d:lazy]',
+            'loadgraph league>clubs findAllWhere max fetch=[coaches:INNER]': 's1[m:lazy|c:c1,c2|l:k:k1,k2/d:lazy]',
+            'loadgraph league>divisions(set) findAllWhere fetch=[coaches:INNER]': 's1[m:lazy|c:c1,c2|l:k:lazy/d:x1]',
+            'loadgraph league (no subgraph) findAllWhere fetch=[coaches:INNER]': 's1[m:lazy|c:c1,c2|l:k:lazy/d:lazy]',
+            'loadgraph league>clubs + members findAllWhere fetch=[coaches:INNER]': 'ERR:IllegalArgumentException/MultipleBagFetchException',
+            'loadgraph league>clubs findAllWhere fetch=[members:join]': 's1[m:lazy|c:lazy|l:k:k1,k2/d:lazy]',
+            'loadgraph league>clubs findWhere fetch=[members:join]': 's1[m:lazy|c:lazy|l:k:k1,k2/d:lazy]',
+            'loadgraph league>clubs findAllWhere max fetch=[members:join]': 's1[m:lazy|c:lazy|l:k:k1,k2/d:lazy]',
+            'loadgraph league>divisions(set) findAllWhere fetch=[members:join]': 's1[m:lazy|c:lazy|l:k:lazy/d:x1]',
+            'loadgraph league (no subgraph) findAllWhere fetch=[members:join]': 's1[m:lazy|c:lazy|l:k:lazy/d:lazy]',
+            'loadgraph league>clubs + members findAllWhere fetch=[members:join]': 'ERR:IllegalArgumentException/MultipleBagFetchException',
+            'loadgraph league>clubs findAllWhere fetch=[league:LEFT]': 's1[m:lazy|c:lazy|l:k:k1,k2/d:lazy]',
+            'loadgraph league>clubs findWhere fetch=[league:LEFT]': 's1[m:lazy|c:lazy|l:k:k1,k2/d:lazy]',
+            'loadgraph league>clubs findAllWhere max fetch=[league:LEFT]': 's1[m:lazy|c:lazy|l:k:k1,k2/d:lazy]',
+            'loadgraph league>divisions(set) findAllWhere fetch=[league:LEFT]': 's1[m:lazy|c:lazy|l:k:lazy/d:x1]',
+            'loadgraph league (no subgraph) findAllWhere fetch=[league:LEFT]': 's1[m:lazy|c:lazy|l:k:lazy/d:lazy]',
+            'loadgraph league>clubs + members findAllWhere fetch=[league:LEFT]': 'ERR:IllegalArgumentException/MultipleBagFetchException',
+            'loadgraph league>clubs findAllWhere fetch=[:]': 's1[m:lazy|c:lazy|l:k:k1,k2/d:lazy]',
+            'loadgraph league>clubs findWhere fetch=[:]': 's1[m:lazy|c:lazy|l:k:k1,k2/d:lazy]',
+            'loadgraph league>clubs findAllWhere max fetch=[:]': 's1[m:lazy|c:lazy|l:k:k1,k2/d:lazy]',
+            'loadgraph league>divisions(set) findAllWhere fetch=[:]': 's1[m:lazy|c:lazy|l:k:lazy/d:x1]',
+            'loadgraph league (no subgraph) findAllWhere fetch=[:]': 's1[m:lazy|c:lazy|l:k:lazy/d:lazy]',
+            'loadgraph league>clubs + members findAllWhere fetch=[:]': 'ERR:IllegalArgumentException/MultipleBagFetchException',
+            'loadgraph league>clubs findAllWhere fetch=[league.clubs:LEFT]': 's1[m:lazy|c:lazy|l:k:k1,k2/d:lazy]',
+            'loadgraph league>clubs findAllWhere no name fetch=[members:LEFT] sort name': 's2[m:m3|c:lazy|l:k:k1,k2/d:lazy]',
+            'fetchgraph league>clubs findAllWhere fetch=[members:LEFT]': 's1[m:m1,m2|c:lazy|l:k:k1,k2/d:lazy]',
+            'fetchgraph league>clubs findWhere fetch=[members:LEFT]': 's1[m:m1,m2|c:lazy|l:k:k1,k2/d:lazy]',
+            'fetchgraph league>clubs findAllWhere max fetch=[members:LEFT]': 's1[m:m1,m2|c:lazy|l:k:k1,k2/d:lazy]',
+            'fetchgraph league>divisions(set) findAllWhere fetch=[members:LEFT]': 's1[m:m1,m2|c:lazy|l:k:lazy/d:x1]',
+            'fetchgraph league (no subgraph) findAllWhere fetch=[members:LEFT]': 's1[m:m1,m2|c:lazy|l:k:lazy/d:lazy]',
+            'fetchgraph league>clubs + members findAllWhere fetch=[members:LEFT]': 'ERR:IllegalArgumentException/MultipleBagFetchException',
+            'fetchgraph league>clubs findAllWhere fetch=[members:INNER]': 's1[m:m1,m2|c:lazy|l:k:k1,k2/d:lazy]',
+            'fetchgraph league>clubs findWhere fetch=[members:INNER]': 's1[m:m1,m2|c:lazy|l:k:k1,k2/d:lazy]',
+            'fetchgraph league>clubs findAllWhere max fetch=[members:INNER]': 's1[m:m1,m2|c:lazy|l:k:k1,k2/d:lazy]',
+            'fetchgraph league>divisions(set) findAllWhere fetch=[members:INNER]': 's1[m:m1,m2|c:lazy|l:k:lazy/d:x1]',
+            'fetchgraph league (no subgraph) findAllWhere fetch=[members:INNER]': 's1[m:m1,m2|c:lazy|l:k:lazy/d:lazy]',
+            'fetchgraph league>clubs + members findAllWhere fetch=[members:INNER]': 'ERR:IllegalArgumentException/MultipleBagFetchException',
+            'fetchgraph league>clubs findAllWhere fetch=[coaches:LEFT]': 's1[m:lazy|c:c1,c2|l:k:k1,k2/d:lazy]',
+            'fetchgraph league>clubs findWhere fetch=[coaches:LEFT]': 's1[m:lazy|c:c1,c2|l:k:k1,k2/d:lazy]',
+            'fetchgraph league>clubs findAllWhere max fetch=[coaches:LEFT]': 's1[m:lazy|c:c1,c2|l:k:k1,k2/d:lazy]',
+            'fetchgraph league>divisions(set) findAllWhere fetch=[coaches:LEFT]': 's1[m:lazy|c:c1,c2|l:k:lazy/d:x1]',
+            'fetchgraph league (no subgraph) findAllWhere fetch=[coaches:LEFT]': 's1[m:lazy|c:c1,c2|l:k:lazy/d:lazy]',
+            'fetchgraph league>clubs + members findAllWhere fetch=[coaches:LEFT]': 'ERR:IllegalArgumentException/MultipleBagFetchException',
+            'fetchgraph league>clubs findAllWhere fetch=[coaches:INNER]': 's1[m:lazy|c:c1,c2|l:k:k1,k2/d:lazy]',
+            'fetchgraph league>clubs findWhere fetch=[coaches:INNER]': 's1[m:lazy|c:c1,c2|l:k:k1,k2/d:lazy]',
+            'fetchgraph league>clubs findAllWhere max fetch=[coaches:INNER]': 's1[m:lazy|c:c1,c2|l:k:k1,k2/d:lazy]',
+            'fetchgraph league>divisions(set) findAllWhere fetch=[coaches:INNER]': 's1[m:lazy|c:c1,c2|l:k:lazy/d:x1]',
+            'fetchgraph league (no subgraph) findAllWhere fetch=[coaches:INNER]': 's1[m:lazy|c:c1,c2|l:k:lazy/d:lazy]',
+            'fetchgraph league>clubs + members findAllWhere fetch=[coaches:INNER]': 'ERR:IllegalArgumentException/MultipleBagFetchException',
+            'fetchgraph league>clubs findAllWhere fetch=[members:join]': 's1[m:lazy|c:lazy|l:k:k1,k2/d:lazy]',
+            'fetchgraph league>clubs findWhere fetch=[members:join]': 's1[m:lazy|c:lazy|l:k:k1,k2/d:lazy]',
+            'fetchgraph league>clubs findAllWhere max fetch=[members:join]': 's1[m:lazy|c:lazy|l:k:k1,k2/d:lazy]',
+            'fetchgraph league>divisions(set) findAllWhere fetch=[members:join]': 's1[m:lazy|c:lazy|l:k:lazy/d:x1]',
+            'fetchgraph league (no subgraph) findAllWhere fetch=[members:join]': 's1[m:lazy|c:lazy|l:k:lazy/d:lazy]',
+            'fetchgraph league>clubs + members findAllWhere fetch=[members:join]': 'ERR:IllegalArgumentException/MultipleBagFetchException',
+            'fetchgraph league>clubs findAllWhere fetch=[league:LEFT]': 's1[m:lazy|c:lazy|l:k:k1,k2/d:lazy]',
+            'fetchgraph league>clubs findWhere fetch=[league:LEFT]': 's1[m:lazy|c:lazy|l:k:k1,k2/d:lazy]',
+            'fetchgraph league>clubs findAllWhere max fetch=[league:LEFT]': 's1[m:lazy|c:lazy|l:k:k1,k2/d:lazy]',
+            'fetchgraph league>divisions(set) findAllWhere fetch=[league:LEFT]': 's1[m:lazy|c:lazy|l:k:lazy/d:x1]',
+            'fetchgraph league (no subgraph) findAllWhere fetch=[league:LEFT]': 's1[m:lazy|c:lazy|l:k:lazy/d:lazy]',
+            'fetchgraph league>clubs + members findAllWhere fetch=[league:LEFT]': 'ERR:IllegalArgumentException/MultipleBagFetchException',
+            'fetchgraph league>clubs findAllWhere fetch=[:]': 's1[m:lazy|c:lazy|l:k:k1,k2/d:lazy]',
+            'fetchgraph league>clubs findWhere fetch=[:]': 's1[m:lazy|c:lazy|l:k:k1,k2/d:lazy]',
+            'fetchgraph league>clubs findAllWhere max fetch=[:]': 's1[m:lazy|c:lazy|l:k:k1,k2/d:lazy]',
+            'fetchgraph league>divisions(set) findAllWhere fetch=[:]': 's1[m:lazy|c:lazy|l:k:lazy/d:x1]',
+            'fetchgraph league (no subgraph) findAllWhere fetch=[:]': 's1[m:lazy|c:lazy|l:k:lazy/d:lazy]',
+            'fetchgraph league>clubs + members findAllWhere fetch=[:]': 'ERR:IllegalArgumentException/MultipleBagFetchException',
+            'fetchgraph league>clubs findAllWhere fetch=[league.clubs:LEFT]': 's1[m:lazy|c:lazy|l:k:k1,k2/d:lazy]',
+            'fetchgraph league>clubs findAllWhere no name fetch=[members:LEFT] sort name': 's2[m:m3|c:lazy|l:k:k1,k2/d:lazy]',
+    ]
+
+    void setupSpec() {
+        manager.registerDomainClasses(RequestedJoinSubgraphFetchSquad, RequestedJoinSubgraphFetchMember, RequestedJoinSubgraphFetchCoach, RequestedJoinSubgraphFetchLeague, RequestedJoinSubgraphFetchClub, RequestedJoinSubgraphFetchDivision)
+    }
+
+    void setup() {
+        RequestedJoinSubgraphFetchLeague l1 = new RequestedJoinSubgraphFetchLeague(name: 'l1').addToClubs(name: 'k1').addToClubs(name: 'k2').addToDivisions(name: 'x1').save(failOnError: true)
+        new RequestedJoinSubgraphFetchSquad(name: 's1', league: l1).addToMembers(name: 'm1').addToMembers(name: 'm2').addToCoaches(name: 'c1').addToCoaches(name: 'c2').save(failOnError: true)
+        new RequestedJoinSubgraphFetchSquad(name: 's2', league: l1).addToMembers(name: 'm3').save(failOnError: true)
+        new RequestedJoinSubgraphFetchSquad(name: 's3').save(failOnError: true, flush: true)
+        manager.session.clear()
+    }
+
+    private static String coll(Object c) {
+        Hibernate.isInitialized(c) ? c.collect { it?.name }.sort().join(',') : 'lazy'
+    }
+
+    private static String show(Object result) {
+        (result instanceof Collection ? result : [result]).collect {
+            it == null ? 'null' : "${it.name}[m:${coll(it.members)}|c:${coll(it.coaches)}|l:${it.league == null ? 'none' : !Hibernate.isInitialized(it.league) ? 'lazy' : "k:${coll(it.league.clubs)}/d:${coll(it.league.divisions)}"}]"
+        }.join('+')
+    }
+
+    private String attempt(Closure body) {
+        String result
+        try {
+            result = String.valueOf(body.call())
+        }
+        catch (Throwable e) {
+            Throwable root = e
+            while (root.cause != null && root.cause != root) {
+                root = root.cause
+            }
+            result = "ERR:${e.class.simpleName}/${root.class.simpleName}"
+        }
+        manager.session.clear()
+        result
+    }
+
+    private void record(String key, Closure body) {
+        measured[key] = attempt(body)
+    }
+
+    private boolean matchesExpected(int rows) {
+        assert measured.size() == rows
+        assert measured.findAll { String key, String value -> value != EXPECTED[key] } == [:]
+        true
+    }
+
+    private Map graphOf(String hint, String top, List<String> sub, List<String> more = []) {
+        RootGraph graph = manager.hibernateSession.createEntityGraph(RequestedJoinSubgraphFetchSquad)
+        if (sub) {
+            graph.addSubgraph(top).addAttributeNodes(*sub)
+        }
+        else {
+            graph.addAttributeNodes(top)
+        }
+        more.each { graph.addAttributeNodes(it) }
+        [(hint): graph]
+    }
+
+    void 'a bag that the fetch argument fetches with a join type is loaded after the query next to a bag that a subgraph names'() {
+        when:
+        ['jakarta.persistence.loadgraph', 'jakarta.persistence.fetchgraph'].each { String hint ->
+            String h = hint.substring(hint.lastIndexOf('.') + 1)
+            [[members: JoinType.LEFT], [members: JoinType.INNER], [coaches: JoinType.LEFT], [coaches: JoinType.INNER], [members: 'join'], [league: JoinType.LEFT], [:]].each { Map f ->
+                Map fa = f ? [fetch: f] : [:]
+                record("$h league>clubs findAllWhere fetch=${f}") { show(RequestedJoinSubgraphFetchSquad.findAllWhere([name: 's1'], fa + graphOf(hint, 'league', ['clubs']))) }
+                record("$h league>clubs findWhere fetch=${f}") { show(RequestedJoinSubgraphFetchSquad.findWhere([name: 's1'], fa + graphOf(hint, 'league', ['clubs']))) }
+                record("$h league>clubs findAllWhere max fetch=${f}") { show(RequestedJoinSubgraphFetchSquad.findAllWhere([name: 's1'], [max: 5] + fa + graphOf(hint, 'league', ['clubs']))) }
+                record("$h league>divisions(set) findAllWhere fetch=${f}") { show(RequestedJoinSubgraphFetchSquad.findAllWhere([name: 's1'], fa + graphOf(hint, 'league', ['divisions']))) }
+                record("$h league (no subgraph) findAllWhere fetch=${f}") { show(RequestedJoinSubgraphFetchSquad.findAllWhere([name: 's1'], fa + graphOf(hint, 'league', []))) }
+                record("$h league>clubs + members findAllWhere fetch=${f}") { show(RequestedJoinSubgraphFetchSquad.findAllWhere([name: 's1'], fa + graphOf(hint, 'league', ['clubs'], ['members']))) }
+            }
+            record("$h league>clubs findAllWhere fetch=[league.clubs:LEFT]") { show(RequestedJoinSubgraphFetchSquad.findAllWhere([name: 's1'], [fetch: ['league.clubs': JoinType.LEFT]] + graphOf(hint, 'league', ['clubs']))) }
+            record("$h league>clubs findAllWhere no name fetch=[members:LEFT] sort name") { show(RequestedJoinSubgraphFetchSquad.findAllWhere([name: 's2'], [fetch: [members: JoinType.LEFT], sort: 'name'] + graphOf(hint, 'league', ['clubs']))) }
+        }
+
+        then: 'only a graph that itself names two bags fails, as on 8.0.x'
+        matchesExpected(88)
+    }
+}
+
+@Entity
+class RequestedJoinSubgraphFetchLeague {
+    String name
+    Collection<RequestedJoinSubgraphFetchClub> clubs
+    static hasMany = [clubs: RequestedJoinSubgraphFetchClub, divisions: RequestedJoinSubgraphFetchDivision]
+}
+
+@Entity
+class RequestedJoinSubgraphFetchClub {
+    String name
+    static belongsTo = [league: RequestedJoinSubgraphFetchLeague]
+}
+
+@Entity
+class RequestedJoinSubgraphFetchDivision {
+    String name
+    static belongsTo = [league: RequestedJoinSubgraphFetchLeague]
+}
+
+@Entity
+class RequestedJoinSubgraphFetchSquad {
+    String name
+    RequestedJoinSubgraphFetchLeague league
+    Collection<RequestedJoinSubgraphFetchMember> members
+    Collection<RequestedJoinSubgraphFetchCoach> coaches
+    static hasMany = [members: RequestedJoinSubgraphFetchMember, coaches: RequestedJoinSubgraphFetchCoach]
+    static constraints = {
+        league nullable: true
+    }
+}
+
+@Entity
+class RequestedJoinSubgraphFetchMember {
+    String name
+    static belongsTo = [squad: RequestedJoinSubgraphFetchSquad]
+}
+
+@Entity
+class RequestedJoinSubgraphFetchCoach {
+    String name
+    static belongsTo = [squad: RequestedJoinSubgraphFetchSquad]
+}

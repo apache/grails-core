@@ -248,7 +248,7 @@ class RequestedJoinBagFetchSpec extends GrailsDataTckSpec<GrailsDataHibernate7Tc
 
     private boolean matchesExpected(int rows) {
         assert measured.size() == rows
-        measured.each { String key, String value -> assert value == EXPECTED[key] : key }
+        assert measured.findAll { String key, String value -> value != EXPECTED[key] } == [:]
         true
     }
 

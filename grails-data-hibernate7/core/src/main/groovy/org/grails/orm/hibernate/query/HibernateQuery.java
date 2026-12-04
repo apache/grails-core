@@ -38,6 +38,7 @@ import groovy.lang.Closure;
 
 import jakarta.persistence.AttributeNode;
 import jakarta.persistence.EntityGraph;
+import jakarta.persistence.Subgraph;
 import jakarta.persistence.Tuple;
 import jakarta.persistence.criteria.CriteriaQuery;
 import jakarta.persistence.criteria.JoinType;
@@ -681,18 +682,27 @@ public class HibernateQuery extends Query {
     }
 
     /**
-     * The attributes that the entity graph hints of the query name, which Hibernate fetches with the query.
+     * The paths of the attributes that the entity graph hints of the query name, also in their subgraphs, which
+     * Hibernate fetches with the query.
      */
     Set<String> getEntityGraphAttributes() {
         Set<String> attributes = new LinkedHashSet<>();
         for (Object hint : hints.values()) {
             if (hint instanceof EntityGraph<?> graph) {
-                for (AttributeNode<?> node : graph.getAttributeNodes()) {
-                    attributes.add(node.getAttributeName());
-                }
+                addAttributePaths("", graph.getAttributeNodes(), attributes);
             }
         }
         return attributes;
+    }
+
+    private static void addAttributePaths(String prefix, List<? extends AttributeNode<?>> nodes, Set<String> attributes) {
+        for (AttributeNode<?> node : nodes) {
+            String path = prefix + node.getAttributeName();
+            attributes.add(path);
+            for (Object subgraph : node.getSubgraphs().values()) {
+                addAttributePaths(path + '.', ((Subgraph<?>) subgraph).getAttributeNodes(), attributes);
+            }
+        }
     }
 
     public void setFetchSize(Integer fetchSize) {
