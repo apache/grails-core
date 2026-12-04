@@ -152,6 +152,24 @@ class GrailsNativeImageDefaultsSpec extends GradleSpecification {
             result.output.contains(':compileGroovy is configured to compile classic call sites')
     }
 
+    void 'the invokedynamic verification action executes against a non-GroovyCompile task without casting'() {
+        given:
+            GradleRunner runner = setupTestResourceProject('native-defaults-on')
+
+        when: 'the verifyNativeImageIndy action is forwarded to a plain DefaultTask with indy enabled'
+            BuildResult passResult = runner.withArguments(['runForwardedVerifyAction', '--stacktrace']).forwardOutput().build()
+
+        then:
+            passResult.output.contains('FORWARDED_VERIFY_PASSED=true')
+
+        when: 'the verifyNativeImageIndy action is forwarded to a plain DefaultTask with indy turned off'
+            BuildResult failResult = runner.withArguments(['runForwardedVerifyAction', '-PfixtureLateTaskIndy=false', '--stacktrace']).forwardOutput().buildAndFail()
+
+        then:
+            failResult.output.contains('A native image needs every Groovy class compiled with invokedynamic')
+            failResult.output.contains(':runForwardedVerifyAction is configured to compile classic call sites')
+    }
+
     void 'the pages are recorded after they are compiled, not before'() {
         given: 'an application with pages, which are half of what an image has to be told about'
             setupTestResourceProject('native-metadata-ordering')

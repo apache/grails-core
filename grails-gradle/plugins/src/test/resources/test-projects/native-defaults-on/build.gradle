@@ -70,3 +70,11 @@ tasks.register('inspectBytecode') {
         println "CALL_SITES=${bytes.contains('IndyInterface') ? 'indy' : bytes.contains('getCallSiteArray') ? 'classic' : 'none'}"
     }
 }
+
+tasks.register('runForwardedVerifyAction') { Task forwarded ->
+    def verifyAction = tasks.named('compileGroovy', GroovyCompile).get().actions.first()
+    doLast {
+        verifyAction.execute(forwarded)
+        println 'FORWARDED_VERIFY_PASSED=true'
+    }
+}
