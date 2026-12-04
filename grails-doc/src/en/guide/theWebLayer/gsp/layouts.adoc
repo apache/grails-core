@@ -108,7 +108,7 @@ class BookController {
 
 Views rendered from that controller would be decorated with the `grails-app/views/layouts/custom/customer.gsp` template.
 
-A layout name, wherever it is given, may use `..` to name a view elsewhere in `grails-app/views`: `../shared/main` names `grails-app/views/shared/main.gsp`. A name that would reach above `grails-app/views`, such as `../../main`, or that contains `%`, names no layout, and the page is rendered without one. Nor does a name whose path the view locator would read as a resource location, such as `file:` or `classpath:` followed by a path, or as a path above the directory it looks the layout up in. Like a view, a layout is looked up in `grails-app/views` and, where it is not found there, at the root of the application.
+A layout name, wherever it is given, may use `..` to name a view elsewhere in `grails-app/views`: `../shared/main` names `grails-app/views/shared/main.gsp`. A name that would reach above `grails-app/views`, such as `../../main`, or whose path still contains `%` once its `..` segments are applied, names no layout, and the page is rendered without one. Nor does a name whose path the view locator would read as a resource location, such as `file:` or `classpath:` followed by a path, or as a path above the directory it looks the layout up in. Like a view, a layout is looked up in `grails-app/views` and, where it is not found there, at the root of the application.
 
 
 ==== Layout by Convention

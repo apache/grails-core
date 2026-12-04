@@ -229,17 +229,15 @@ public class GroovyPageLayoutFinder implements ApplicationListener<ContextRefres
 
     /**
      * The layout path with its {@code .} and {@code ..} segments resolved, or {@code null} when it reaches above the
-     * views directory or contains {@code %}. A layout name may use {@code ..} to name a view outside
+     * views directory or, once resolved, contains {@code %}. A layout name may use {@code ..} to name a view outside
      * {@code /layouts}, but not reach above the views directory. The segments are resolved one by one, as the file
      * system resolves them, a colon included: {@code GrailsResourceUtils.cleanPath} takes whatever precedes a colon
      * as a prefix it leaves as it is, so a name that steps up and then names a layout within the views directory
      * would be refused, and one that steps up past a colon would not be resolved at all. A trailing slash is kept, as
-     * {@code cleanPath} keeps it, so {@code main/} does not name {@code main}.
+     * {@code cleanPath} keeps it, so {@code main/} does not name {@code main}. The resolved path, not the name, is
+     * what the view resolver looks up, so {@code theme%/../main} names {@code /layouts/main}, as it did before.
      */
     private static String pathWithinViews(String path) {
-        if (path.indexOf('%') >= 0) {
-            return null;
-        }
         path = path.replace('\\', '/');
         List<String> segments = new ArrayList<>();
         for (String segment : path.split("/")) {
@@ -258,6 +256,9 @@ public class GroovyPageLayoutFinder implements ApplicationListener<ContextRefres
         String resolved = "/" + String.join("/", segments);
         if (path.endsWith("/") && !segments.isEmpty()) {
             resolved += "/";
+        }
+        if (resolved.indexOf('%') >= 0) {
+            return null;
         }
         return resolved;
     }

@@ -62,6 +62,8 @@ class GroovyPageLayoutFinderSpec extends Specification {
         // A trailing slash is kept, so the name does not name the layout without it
         'mail/'                  | '/layouts/mail/'
         '../shared/'             | '/shared/'
+        // A % that a .. removes is not in the path that is looked up
+        'theme%/../main'         | '/layouts/main'
     }
 
     @Unroll('A layout name that reaches above the views directory names no layout: #layoutName')
