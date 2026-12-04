@@ -213,14 +213,16 @@ public class Sitemesh3LayoutFinder implements DecoratorSelector<SiteMeshContext>
      * {@code /layouts}, but not reach above the views directory. The segments are resolved one by one, as the file
      * system resolves them, a colon included: {@code GrailsResourceUtils.cleanPath} takes whatever precedes a colon
      * as a prefix it leaves as it is, so a name that steps up and then names a layout within the views directory
-     * would be refused, and one that steps up past a colon would not be resolved at all.
+     * would be refused, and one that steps up past a colon would not be resolved at all. A trailing slash is kept, as
+     * {@code cleanPath} keeps it, so {@code main/} does not name {@code main}.
      */
     private static String pathWithinViews(String path) {
         if (path.indexOf('%') >= 0) {
             return null;
         }
+        path = path.replace('\\', '/');
         List<String> segments = new ArrayList<>();
-        for (String segment : path.replace('\\', '/').split("/")) {
+        for (String segment : path.split("/")) {
             if (segment.isEmpty() || ".".equals(segment)) {
                 continue;
             }
@@ -233,7 +235,11 @@ public class Sitemesh3LayoutFinder implements DecoratorSelector<SiteMeshContext>
                 segments.add(segment);
             }
         }
-        return "/" + String.join("/", segments);
+        String resolved = "/" + String.join("/", segments);
+        if (path.endsWith("/") && !segments.isEmpty()) {
+            resolved += "/";
+        }
+        return resolved;
     }
 
     /**

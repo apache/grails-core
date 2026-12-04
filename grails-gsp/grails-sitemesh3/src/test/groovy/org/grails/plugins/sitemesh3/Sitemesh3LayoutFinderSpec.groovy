@@ -118,6 +118,25 @@ class Sitemesh3LayoutFinderSpec extends Specification {
         'a:b'                       | '/layouts/a:b'
     }
 
+    @Unroll('a layout name keeps its trailing slash: #layoutName')
+    void 'a layout name keeps its trailing slash'() {
+        given:
+        Content content = contentWithMetaLayout(layoutName)
+
+        when:
+        String[] paths = finder.selectDecoratorPaths(content, context)
+
+        then: 'the path looked up is the one with the slash, not the layout without it'
+        1 * locator.findViewByPath(path) >> null
+        0 * locator.findViewByPath(_)
+        paths.length == 0
+
+        where:
+        layoutName   | path
+        'main/'      | '/layouts/main/'
+        '../shared/' | '/shared/'
+    }
+
     @Unroll('a layout name that reaches above the views directory names no layout: #layoutName')
     void 'a layout name that reaches above the views directory names no layout'() {
         given:
