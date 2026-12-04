@@ -35,7 +35,7 @@ The table describes available configuration options.
 
 |x509.continueFilterChainOnUnsuccessfulAuthentication
 |`true`
-|Whether to proceed when an authentication attempt fails to allow other authentication mechanisms to process the request. When `true`, a request without a usable certificate that needs authentication is sent to the login form like any other; when `false`, certificates are the only way in and such a request gets a 403 response
+|Whether to proceed when an authentication attempt fails to allow other authentication mechanisms to process the request. When `true`, a request without a usable certificate that needs authentication is sent to the login form like any other; when `false`, a request without a certificate that needs authentication gets a 403 response instead of the login form, and a certificate that fails authentication makes the request fail with an error. Form login remains available in both cases
 
 |x509.subjectDnRegex
 |"`CN=(.*?)(?:,\|$)`"

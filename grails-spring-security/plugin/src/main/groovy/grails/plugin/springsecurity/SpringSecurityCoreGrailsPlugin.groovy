@@ -1077,10 +1077,11 @@ to default to 'Annotation'; setting value to 'Annotation'
         x509AuthenticationSuccessHandler(NullAuthenticationSuccessHandler)
 
         // a value from application.properties or the command line is a string, and the filter has always been given it for
-        // Spring to convert (true, on, yes and 1, with any letter case and surrounding space, are true; false, off, no and 0 are
-        // false), so the entry point is decided by the same conversion, not by Groovy truth or Boolean.parseBoolean
+        // Spring to convert to its primitive boolean property (true, on, yes and 1, with any letter case and surrounding space,
+        // are true; false, off, no and 0 are false, and anything else, a blank value included, is "Invalid boolean value"), so the
+        // entry point is decided by the same conversion to the primitive, not by Groovy truth or Boolean.parseBoolean
         Object configuredContinue = conf.x509.continueFilterChainOnUnsuccessfulAuthentication
-        boolean continueFilterChain = configuredContinue == null ? true : (Boolean) new SimpleTypeConverter().convertIfNecessary(configuredContinue, Boolean)
+        boolean continueFilterChain = configuredContinue == null ? true : (boolean) new SimpleTypeConverter().convertIfNecessary(configuredContinue, Boolean.TYPE)
 
         x509ProcessingFilter(classFor('x509ProcessingFilter', X509AuthenticationFilter)) {
             authenticationDetailsSource = ref('authenticationDetailsSource')
@@ -1108,8 +1109,10 @@ to default to 'Annotation'; setting value to 'Annotation'
         }
 
         if (!continueFilterChain) {
-            // certificates are the only way in, so a request without a usable one is simply forbidden; otherwise the
-            // default entry point stays, which sends the request to the login form (or the Ajax equivalent)
+            // the flag only decides which entry point answers an unauthenticated request: with false it is a bare 403, otherwise the
+            // default entry point stays, which sends the request to the login form (or the Ajax equivalent). The form login,
+            // remember-me and basic filters stay in the chain, and a request without a certificate passes the X.509 filter whatever
+            // the flag says, as Spring consults it only when a certificate was presented and rejected
             authenticationEntryPoint(classFor('authenticationEntryPoint', Http403ForbiddenEntryPoint))
         }
     }

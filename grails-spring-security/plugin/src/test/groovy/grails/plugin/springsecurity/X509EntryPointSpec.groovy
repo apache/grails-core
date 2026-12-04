@@ -19,10 +19,11 @@
 
 package grails.plugin.springsecurity
 
-import org.springframework.beans.BeansException
 import spock.lang.Issue
 import spock.lang.Specification
+import spock.lang.Unroll
 
+import org.springframework.beans.BeansException
 import org.springframework.security.web.authentication.Http403ForbiddenEntryPoint
 
 import grails.plugin.springsecurity.web.authentication.AjaxAwareAuthenticationEntryPoint
@@ -74,18 +75,38 @@ class X509EntryPointSpec extends Specification implements GrailsWebUnitTest {
         '0'       || Http403ForbiddenEntryPoint
     }
 
-    void 'the setting not set at all keeps the default, which continues the chain'() {
+    void 'the setting never set takes the default of DefaultSecurityConfig, which continues the chain'() {
+        given: 'a configuration that does not mention the setting, with the defaults of the plugin merged in as they are at startup'
+        ConfigObject conf = new ConfigObject()
+        conf.active = true
+        conf.useX509 = true
+        ReflectionUtils.securityConfig = conf
+        SpringSecurityUtils.reloadSecurityConfig()
+        assert ReflectionUtils.securityConfig.x509.continueFilterChainOnUnsuccessfulAuthentication == true
+
+        when:
+        defineBeans(new SpringSecurityCoreGrailsPlugin(grailsApplication: grailsApplication).doWithSpring())
+
+        then: 'the request without a certificate goes to the form, as the issues ask'
+        applicationContext.getBean('authenticationEntryPoint').class == AjaxAwareAuthenticationEntryPoint
+    }
+
+    void 'the setting set to null means true'() {
         expect:
         entryPoint(null).class == AjaxAwareAuthenticationEntryPoint
     }
 
-    void 'a value that is no boolean fails at startup, as it did when the filter converted it'() {
+    @Unroll
+    void "a value that is no boolean, '#value', fails at startup, as it did when the filter converted it"() {
         when:
-        entryPoint('maybe')
+        entryPoint(value)
 
-        then: 'the conversion error names the value, so the setting that is wrong can be found'
+        then: 'the conversion error says the value is not a boolean, so the setting that is wrong can be found'
         BeansException e = thrown()
-        e.message.contains('maybe')
+        e.message.contains('Invalid boolean value')
+
+        where:
+        value << ['maybe', '', '   ']
     }
 
     void 'the filter is told the setting as one boolean, also when it is the string #value'() {
