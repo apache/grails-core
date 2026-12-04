@@ -792,8 +792,11 @@ class SimpleDataBinderSpec extends Specification {
         when:
         binder.bind holder, new SimpleMapDataBindingSource([(property + '[' + index + ']'): supplied, (property + '[' + index + '][name]'): 'new'])
 
-        then:
-        supplied.name == (accepted ? 'new' : 'Uno')
+        then: 'a supplied object that the list attached is changed, and the element that the list already held is changed when it did not take the supplied one'
+        boolean occupied = property == 'factories' && index.toInteger() < heldList.size()
+        supplied.name == (accepted && !occupied ? 'new' : 'Uno')
+        !(accepted && occupied) || holder.factories[index.toInteger()].name == 'new'
+        !occupied || !holder.factories.contains(supplied)
 
         where:
         property    | index   | heldList    | heldMap                    || accepted
@@ -810,6 +813,69 @@ class SimpleDataBinderSpec extends Specification {
         'byName'    | 'x'     | []          | [a: '1', b: '2']           || true
         'byName'    | 'x'     | []          | [a: '1', b: '2', c: '3']   || false
         'byName'    | 'a'     | []          | [a: '1', b: '2', c: '3']   || true
+    }
+
+    @Issue('https://github.com/apache/grails-core/issues/15064')
+    void 'A name with two indexers does not write a BigDecimal beyond the permitted scale into a map or list the object holds'() {
+        given:
+        def binder = new SimpleDataBinder()
+        def table = new IndexedTable(columns: [[data: 'old']], rows: [['a']])
+        def bindingErrors = []
+        def listener = new DataBindingListenerAdapter() {
+            void bindingError(BindingError error, errors) {
+                bindingErrors << error
+            }
+        }
+
+        when:
+        binder.bind table, new SimpleMapDataBindingSource([(name): value]), listener
+
+        then: 'the held value stays and the value gets a binding error, as a name with one indexer does'
+        table.columns == [[data: 'old']]
+        table.rows == [['a']]
+        bindingErrors*.propertyName == [name]
+        bindingErrors[0].cause instanceof NumberFormatException
+
+        where:
+        name               | value
+        'columns[0][data]' | new BigDecimal('1e1001')
+        'columns[0][data]' | new BigDecimal('1e-1001')
+        'rows[0][0]'       | new BigDecimal('1e1001')
+        'columns[0][data]' | [nested: new BigDecimal('1e1001')]
+        'columns[0][data]' | [new BigDecimal('1e-1001')]
+    }
+
+    @Issue('https://github.com/apache/grails-core/issues/15064')
+    void 'A name with two indexers whose value is rejected for its scale does not stop the other entries of the element'() {
+        given:
+        def binder = new SimpleDataBinder()
+        def table = new IndexedTable(columns: [[data: 'old', keep: 'me']])
+        def bindingErrors = []
+        def listener = new DataBindingListenerAdapter() {
+            void bindingError(BindingError error, errors) {
+                bindingErrors << error
+            }
+        }
+
+        when:
+        binder.bind table, new SimpleMapDataBindingSource(['columns[0][data]': 'new', 'columns[0][other]': new BigDecimal('1e1001')]), listener
+
+        then:
+        table.columns == [[data: 'new', keep: 'me']]
+        bindingErrors*.propertyName == ['columns[0][other]']
+    }
+
+    @Issue('https://github.com/apache/grails-core/issues/15064')
+    void 'A name with two indexers writes a BigDecimal inside the permitted scale into a held map'() {
+        given:
+        def binder = new SimpleDataBinder()
+        def table = new IndexedTable(columns: [[data: 'old']])
+
+        when:
+        binder.bind table, new SimpleMapDataBindingSource(['columns[0][data]': new BigDecimal('1e1000')])
+
+        then:
+        table.columns == [[data: new BigDecimal('1e1000')]]
     }
 
     @Issue('https://github.com/apache/grails-core/issues/15064')

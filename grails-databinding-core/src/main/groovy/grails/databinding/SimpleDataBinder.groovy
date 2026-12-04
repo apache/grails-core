@@ -256,8 +256,8 @@ class SimpleDataBinder implements DataBinder {
 
     private void bindProperties(obj, DataBindingSource source, String filter, List whiteList, List blackList, DataBindingListener listener, errors) {
 
-        Map<Object, Map<String, Object>> deferred = new IdentityHashMap<Object, Map<String, Object>>()
-        source = groupMultipleIndexers(obj, source, filter, whiteList, blackList, deferred)
+        List<DeferredElement> deferred = new ArrayList<DeferredElement>()
+        source = groupMultipleIndexers(obj, source, filter, whiteList, blackList, deferred, listener, errors)
         def keys = source.getPropertyNames()
         for (String key in keys) {
             if (!filter || key.startsWith(filter + '.')) {
@@ -314,12 +314,17 @@ class SimpleDataBinder implements DataBinder {
             }
         }
 
-        deferred.each { Object target, Map<String, Object> entries ->
-            SimpleMapDataBindingSource deferredSource = new SimpleMapDataBindingSource(entries)
-            deferredSource.dataSourceAware = source.dataSourceAware
-            // the entry point a nested object is bound through, so the include list and the constraints of the
-            // supplied object apply to its properties as they do when it is bound directly
-            bind(target, deferredSource, listener)
+        deferred.each { DeferredElement element ->
+            // the element that the list or map holds at the index once the supplied object was bound: the supplied object
+            // when it was attached, the element that was already there when it was not
+            Object target = elementAt(obj, element.owner, element.element, filter)
+            if (target != null) {
+                SimpleMapDataBindingSource deferredSource = new SimpleMapDataBindingSource(element.entries)
+                deferredSource.dataSourceAware = source.dataSourceAware
+                // the entry point a nested object is bound through, so the include list and the constraints of the
+                // element apply to its properties as they do when it is bound directly
+                bind(target, deferredSource, listener)
+            }
         }
     }
 
@@ -332,7 +337,7 @@ class SimpleDataBinder implements DataBinder {
      *
      * @return the source itself when no name has more than one indexer, else a copy where those names are grouped
      */
-    protected DataBindingSource groupMultipleIndexers(obj, DataBindingSource source, String filter, List whiteList, List blackList, Map<Object, Map<String, Object>> deferred) {
+    protected DataBindingSource groupMultipleIndexers(obj, DataBindingSource source, String filter, List whiteList, List blackList, List<DeferredElement> deferred, DataBindingListener listener, errors) {
         Set<String> names = source.getPropertyNames()
         String prefix = filter ? filter + '.' : ''
         // the indexers are counted in the name that is left once the filter is taken off, a filter such as
@@ -362,7 +367,7 @@ class SimpleDataBinder implements DataBinder {
             if (supplied != null && !(supplied instanceof Map)) {
                 // only an element that the bind accepts, of a property the object has, in a list or map that takes the index, is bound at all
                 if (okToBind && indexAccepted(obj, owner, element, filter)) {
-                    deferred.computeIfAbsent(supplied) { new LinkedHashMap<String, Object>() }.putAll(entries)
+                    deferred.add(new DeferredElement(owner, element, entries))
                 }
                 return
             }
@@ -370,10 +375,11 @@ class SimpleDataBinder implements DataBinder {
                 entries.putAll((Map) supplied)
             }
             def held = okToBind ? findHeld(obj, owner, element, filter) : null
+            String elementName = elementPath(element, filter)
             if (held instanceof Map) {
-                writeIntoHeldMap((Map) held, entries)
+                writeIntoHeldMap(obj, elementName, (Map) held, entries, listener, errors)
                 grouped.remove(element)
-            } else if (held instanceof List && writeIntoHeldList((List) held, entries)) {
+            } else if (held instanceof List && writeIntoHeldList(obj, elementName, (List) held, entries, listener, errors)) {
                 grouped.remove(element)
             } else {
                 grouped.put(element, entries)
@@ -451,11 +457,14 @@ class SimpleDataBinder implements DataBinder {
      * Writes the entries whose keys are all positions into a list that the object holds, {@code rows[0][1]} for
      * {@code rows} holding a list of lists, and leaves the list as it is, returning false, when a key is anything else.
      */
-    private boolean writeIntoHeldList(List held, Map<String, Object> entries) {
+    private boolean writeIntoHeldList(obj, String elementName, List held, Map<String, Object> entries, DataBindingListener listener, errors) {
         if (!entries.keySet().every { String key -> key ==~ /\d+/ }) {
             return false
         }
         entries.each { String key, Object value ->
+            if (rejectedScale(obj, elementName + '[' + key + ']', value, listener, errors)) {
+                return
+            }
             int position = key.toInteger()
             // the list grows only as far as it does for an index of its own: below the growth limit, or inside the list
             if (position < autoGrowCollectionLimit || position < held.size()) {
@@ -472,11 +481,64 @@ class SimpleDataBinder implements DataBinder {
      * Writes the entries into a map that the object already holds. A key the map does not have is added while the map is
      * below the growth limit, as for a map entry of its own.
      */
-    private void writeIntoHeldMap(Map held, Map<String, Object> entries) {
+    private void writeIntoHeldMap(obj, String elementName, Map held, Map<String, Object> entries, DataBindingListener listener, errors) {
         entries.each { String key, Object value ->
+            if (rejectedScale(obj, elementName + '[' + key + ']', value, listener, errors)) {
+                return
+            }
             if (held.containsKey(key) || held.size() < autoGrowCollectionLimit) {
                 held.put(key, value)
             }
+        }
+    }
+
+    /**
+     * Whether the value holds a BigDecimal beyond the permitted scale, which is then reported as a binding error, as the
+     * bind of a name with one indexer does, and is not written.
+     */
+    private boolean rejectedScale(obj, String name, Object value, DataBindingListener listener, errors) {
+        NumberFormatException scaleError = BigDecimalScaleCheck.check(value, SCALE_CHECKED_CONTAINERS.get())
+        if (scaleError != null) {
+            addBindingError(obj, name, value, scaleError, listener, errors)
+            return true
+        }
+        false
+    }
+
+    /**
+     * The element that the list or map the property holds has at the index of the element name, or null.
+     */
+    private Object elementAt(obj, MetaProperty owner, String element, String filter) {
+        def descriptor = getIndexedPropertyReferenceDescriptor(elementPath(element, filter))
+        def held
+        try {
+            held = owner.getProperty(obj)
+        } catch (Exception ignored) {
+            return null
+        }
+        String index = descriptor.index
+        if (held instanceof Map) {
+            return ((Map) held).get(index)
+        }
+        if (held instanceof List && index ==~ /\d+/ && index.toInteger() < ((List) held).size()) {
+            return ((List) held).get(index.toInteger())
+        }
+        null
+    }
+
+    /**
+     * The entries of a name with several indexers whose element was supplied as an object, bound to the element the
+     * list or map holds once the supplied object has been bound.
+     */
+    private static class DeferredElement {
+        final MetaProperty owner
+        final String element
+        final Map<String, Object> entries
+
+        DeferredElement(MetaProperty owner, String element, Map<String, Object> entries) {
+            this.owner = owner
+            this.element = element
+            this.entries = entries
         }
     }
 
