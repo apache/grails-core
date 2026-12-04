@@ -255,10 +255,14 @@ final class ProjectTransaction {
                 Write write = writes[index]
                 String failure = null
                 Exception cause = null
+                boolean otherMode = false
                 try {
                     Path target = target(project, write.path)
                     if (digest(target) != write.before) {
                         failure = "${write.path} was changed while the project was being changed"
+                    } else if (modeChangedSince(directory, index, write, target)) {
+                        failure = "The mode of ${write.path} was changed while the project was being changed"
+                        otherMode = true
                     } else if (write.content == null) {
                         remove(target)
                     } else {
@@ -277,7 +281,8 @@ final class ProjectTransaction {
                         throw new ProjectChangeException("${failure}, and the files that were written could not be put back: ${e.getMessage()}", cause)
                     }
                     throw new ProjectChangeException("${failure}; nothing was added, and the project is as it was before" +
-                            (undone.keptAsTheyAre.isEmpty() ? '' : ", with what was changed in ${named(undone.keptAsTheyAre)} meanwhile"), cause)
+                            (undone.keptAsTheyAre.isEmpty() ? '' : ", with what was changed in ${named(undone.keptAsTheyAre)} meanwhile") +
+                            (otherMode ? ", with the mode ${write.path} was given meanwhile" : ''), cause)
                 }
                 // what the listener throws is not caught: the change then stays where it is, as it
                 // does when the program ends here, and is undone by recover
@@ -661,6 +666,15 @@ final class ProjectTransaction {
                 "${one ? 'it' : 'them'} back would undo what was changed since, so nothing was put back. Give ${one ? 'it' : 'each'} the mode the change gave it, or " +
                 "make ${one ? 'it' : 'each'} what it was before the change (the files that were replaced are kept in ${DIRECTORY}/${change.name}/backup, with their " +
                 'modes, and a file that was new is to be removed), and run the command again; or restore the project from version control and ' + removal(journal))
+    }
+
+    // whether a file the change replaces or removes has another mode than it had when its copy was kept, where the
+    // file system has modes: the new file was given the mode of then, and would undo what was done to the mode since
+    private static boolean modeChangedSince(Path directory, int index, Write write, Path target) throws IOException {
+        if (write.before == null || !target.getFileSystem().supportedFileAttributeViews().contains('posix')) {
+            return false
+        }
+        return mode(target) != mode(directory.resolve('backup').resolve(String.valueOf(index)))
     }
 
     // the mode of a file, as PosixFilePermissions writes it
