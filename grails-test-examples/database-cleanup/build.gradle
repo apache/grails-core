@@ -53,3 +53,9 @@ apply {
     from rootProject.layout.projectDirectory.file('gradle/functional-test-config.gradle')
     from rootProject.layout.projectDirectory.file('gradle/grails-extension-gradle-config.gradle')
 }
+
+tasks.named('integrationTest') {
+    // Checks where @DatabaseCleanup is placed against the methods Spock generates for the features, such as
+    // $spock_feature_0_0, which only a real Spock run gives
+    systemProperty('grails.testing.cleanup.validate', 'true')
+}
