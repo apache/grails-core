@@ -1805,6 +1805,13 @@ With GORM for Hibernate 5, a where query, a detached criteria, a dynamic finder 
 - **A closure passed to `tmpl.render` or `tmpl.inline` in a statically compiled JSON view is checked against the JSON delegate**, as one passed to `g.render` or `g.inline` already was. `tmpl.render(book) { delegate.call('extra', true) }` failed to compile and the same call inside `tmpl.inline` failed with a cast error; both now write `"extra":true`.
   - `tmpl.render(book) { call('extra', true) }`, without `delegate.`, wrote `"call":["extra",true]` in 8.0.0 and now writes `"extra":true`. Search the JSON views for `call(` in a closure passed to `tmpl.render`. To keep a field named `call`, write `call('call', ['extra', true])`. No setting keeps the old output.
 
+## GSP in a Spring Boot Application: Expression Encoding and SiteMesh Defaults
+
+- **A Spring Boot application rendering GSP with `grails-gsp-spring-boot` has the codecs a Grails application has.** In 8.0.0 it had none, so `grails.views.gsp.codecs.expression=html` silently left every `${...}` unencoded. It is now encoded as configured; without the setting, expressions are written unencoded as before. A codec name nothing is registered for is logged as a warning once.
+  - Check tests of such an application that compare rendered output containing `<`, `>`, `&` or quotes under that setting.
+- **`sitemesh.integration=filter` no longer fails at startup** in such an application; only `<g:applyLayout>` fails, naming the setting it needs.
+- **Excluding `org.grails.plugins.sitemesh3.Sitemesh3AutoConfiguration` keeps SiteMesh's own `sitemesh.decorator.*` defaults** instead of the GSP ones (`prefix: /layouts/`, `metaTag: layout`). An application that relied on those after excluding it sets them itself.
+
 # After the Upgrade
 
 ## Verification Checklist

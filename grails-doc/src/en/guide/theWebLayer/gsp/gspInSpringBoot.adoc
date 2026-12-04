@@ -131,6 +131,40 @@ action is generated from URL mappings, and an application routing with Spring MV
 to a path is unaffected, which is what the asset pipeline's tags use. Declare a `grailsUrlMappingsHolder` bean of
 your own if you want a link to a controller to resolve.
 
+==== Encoding Expressions
+
+A Grails application encodes the value of every `${...}` expression as HTML, because the `application.yml` it is
+generated with sets `grails.views.gsp.codecs.expression` to `html`. A Spring Boot application writes the value as it
+is, unless it sets the same property:
+
+[source,properties]
+.application.properties
+----
+grails.views.gsp.codecs.expression=html
+----
+
+The codecs a Grails application has are all available, so any of them can be named; see
+<<xssPrevention,Cross Site Scripting (XSS) prevention>>. A codec name nothing is registered for is logged as a
+warning, once, and the expressions it was meant for are written unencoded.
+
+==== Decorating with SiteMesh
+
+Pages are decorated with GSP layouts through SiteMesh's view-resolver integration, the default of the SiteMesh
+Spring Boot starter. Its filter integration (`sitemesh.integration=filter`) dispatches to a decorator by its URL, and a
+GSP layout has none, so an application using it configures decorators the filter can reach, and `<g:applyLayout>`
+fails, naming the setting it needs.
+
+An application that decorates with SiteMesh's own decorators rather than GSP layouts excludes the GSP layout support:
+
+[source,properties]
+.application.properties
+----
+spring.autoconfigure.exclude=org.grails.plugins.sitemesh3.Sitemesh3AutoConfiguration
+----
+
+The `sitemesh.decorator.*` properties then keep SiteMesh's own defaults rather than the GSP ones (decorators under
+`/layouts/`, selected with a `layout` meta tag).
+
 ==== Configuration
 
 |===
@@ -157,6 +191,10 @@ resolvers after this one.
 |`sitemesh.decorator.default`
 |`application`
 |The layout a page is decorated with when it names none.
+
+|`grails.views.gsp.codecs.expression`
+|`none`
+|The codec the value of a `${...}` expression is encoded with. Set it to `html` to encode it as HTML.
 |===
 
 TIP: An application rendering precompiled views with SiteMesh layouts, linking the stylesheets and scripts the asset
