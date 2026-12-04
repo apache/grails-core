@@ -566,6 +566,11 @@ public class HibernateSession extends AbstractAttributeStoringSession implements
             if (!(property instanceof Association<?> association) || property instanceof Embedded || (property instanceof Basic && i != tokens.length - 1)) {
                 return false;
             }
+            if (property instanceof ToMany && property instanceof HibernatePersistentProperty mapped &&
+                    !HibernateToManyProperty.isBoundAsCollection(mapped)) {
+                // a collection that is mapped to a column of its owner, as a serializable one is, has nothing to join
+                return false;
+            }
             currentEntity = association.getAssociatedEntity();
         }
         return true;

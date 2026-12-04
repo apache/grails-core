@@ -495,7 +495,14 @@ class HibernateGormStaticApi<D> extends GormStaticApi<D> {
         withDatastoreSession { DatastoreSession session ->
             GormQuery query = session.createQuery(persistentClass)
             DynamicFinder.applyDetachedCriteria(query, criteria)
-            DynamicFinder.populateArgumentsForCriteria(persistentClass, query, withoutLazyFetches(args))
+            Map<String, Object> criteriaArguments = withoutLazyFetches(args)
+            if (args.get(HibernateQueryArgument.SORT.value()) == null && args.containsKey(HibernateQueryArgument.ORDER.value())) {
+                // the HQL query of a call without a sort does not order by anything, where a criteria query would
+                // order by the identifier in the direction that it is given
+                criteriaArguments = new LinkedHashMap<String, Object>(criteriaArguments)
+                criteriaArguments.remove(HibernateQueryArgument.ORDER.value())
+            }
+            DynamicFinder.populateArgumentsForCriteria(persistentClass, query, criteriaArguments)
             if (query instanceof HibernateQuery) {
                 applyQuerySettings((HibernateQuery) query, args)
                 if (requestsJoinType(args)) {
@@ -877,6 +884,11 @@ class HibernateGormStaticApi<D> extends GormStaticApi<D> {
             if (namesAndDirections) {
                 arguments.put(HibernateQueryArgument.SORT.value(), new LinkedHashMap(namesAndDirections))
             }
+        }
+        if (arguments.get(HibernateQueryArgument.SORT.value()) == null) {
+            // the HQL of list checks a direction that comes without a sort and does not order by anything, where a
+            // criteria query would order by the identifier
+            arguments.remove(HibernateQueryArgument.ORDER.value())
         }
         // the HQL of list sorts without regard to case unless ignoreCase is false, also when it is null, and with
         // regard to case for a value that is not a Boolean, where a criteria query converts the value

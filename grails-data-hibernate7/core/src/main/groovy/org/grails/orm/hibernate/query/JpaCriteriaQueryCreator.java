@@ -398,7 +398,12 @@ public class JpaCriteriaQueryCreator<T> {
             boolean loadedAfter = deferred || deferredNextToAlias || deferredNextToBlock || deferredNextToCriteria;
             boolean fetchedOnly = !criteriaJoinedCollections.isEmpty() &&
                     (!goesThrough(sortedPaths, path) || !loadedAfter && goesThrough(criteriaPaths, path));
-            if (countsList && collection >= 0 && (blockPaths.contains(path) || fetchedOnly)) {
+            // The pages of a list that loads the collection after the query because it sorts by an association of
+            // its elements go through its instances, as when the query fetched the collection, unless its criteria
+            // join that collection or a block fetches it: those pages go through the rows of that join
+            boolean byInstance = sortedThroughElements && !criteriaJoinedCollections.contains(fetchedCollection) &&
+                    !blockPaths.contains(path);
+            if (countsList && collection >= 0 && !byInstance && (blockPaths.contains(path) || fetchedOnly)) {
                 // the pages of a block sorted by another collection go through the instances, unless a right join loads
                 // the collection of the block after the query, or the criteria join another collection
                 listsInstancesOnce |= blockSortedByOther && !deferred && blockPaths.containsAll(criteriaJoinedCollections);
@@ -418,9 +423,6 @@ public class JpaCriteriaQueryCreator<T> {
                 return;
             }
             // the list of such a sort still lists each instance once, as when the query fetched the collection
-            // the pages of a query whose criteria join a collection, or whose block fetches this one, go through the
-            // rows of those joins, which its total counts, see above
-            boolean byInstance = sortedThroughElements && criteriaJoinedCollections.isEmpty() && !blockPaths.contains(path);
             listsInstancesOnce |= countsList && byInstance;
             pagedByInstance |= entitySelect && byInstance;
             if (deferred && (entitySelect || countsList) || (deferredNextToAlias || deferredNextToBlock) && entitySelect) {
