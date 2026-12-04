@@ -59,6 +59,7 @@ import org.grails.datastore.mapping.model.types.Association;
 import org.grails.datastore.mapping.model.types.Basic;
 import org.grails.datastore.mapping.model.types.Embedded;
 import org.grails.datastore.mapping.model.types.ToMany;
+import org.grails.datastore.mapping.model.types.ToOne;
 import org.grails.datastore.mapping.query.Query;
 import org.grails.orm.hibernate.cfg.HibernateMappingContext;
 import org.grails.orm.hibernate.cfg.domainbinding.hibernate.GrailsHibernatePersistentEntity;
@@ -402,6 +403,18 @@ public class JpaCriteriaQueryCreator<T> {
                 listsInstancesOnce |= countsList && collection >= 0;
             }
         });
+        // an inner join that join requests for a to-one association inside and, or and not fetches nothing, and
+        // still decides which instances the query has, as on 8.0.x, unless a later fetch mode or join type of the
+        // association took its place
+        if (hibernateQuery != null) {
+            Map<String, JoinType> superseded = detachedCriteria.getSupersededJoinTypes();
+            for (String path : hibernateQuery.getJunctionInnerJoins()) {
+                if (superseded.get(path) == JoinType.INNER && !requested.containsKey(path) && path.indexOf('.') < 0 &&
+                        entity.getPropertyByName(path) instanceof ToOne<?> toOne && !(toOne instanceof Embedded)) {
+                    context.resolveAssociation(path);
+                }
+            }
+        }
     }
 
     private static final int NOT_AN_ASSOCIATION_PATH = -2;

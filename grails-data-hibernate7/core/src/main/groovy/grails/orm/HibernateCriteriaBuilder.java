@@ -31,6 +31,7 @@ import groovy.lang.DelegatesTo;
 import groovy.lang.GroovyObjectSupport;
 import groovy.util.logging.Slf4j;
 
+import jakarta.persistence.FetchType;
 import jakarta.persistence.criteria.CriteriaQuery;
 import jakarta.persistence.criteria.JoinType;
 import jakarta.persistence.metamodel.Attribute;
@@ -400,10 +401,14 @@ public class HibernateCriteriaBuilder extends GroovyObjectSupport implements Bui
     @Override
     public BuildableCriteria join(String associationPath) {
         if (criteriaMethodInvoker.isInJunction()) {
-            // inside and, or and not, join neither fetches nor joins the association, as when the criteria evaluated
-            // the closure of the junction themselves: a fetch mode of the criteria is fetched here, so nothing is
-            // recorded
-            return this;
+            // inside and, or and not, join neither fetches nor joins an association that the criteria leave lazy, as
+            // when the criteria evaluated the closure of the junction themselves. It is still a fetch mode, which
+            // takes the place of a join type that was requested for the association before it: a fetch stays one,
+            // with a left join, and an inner join that join requested inside a junction is no longer made
+            hibernateQuery.fetchModeRequested(associationPath);
+            if (hibernateQuery.getDetachedCriteria().getFetchStrategies().get(associationPath) == FetchType.EAGER) {
+                hibernateQuery.join(associationPath);
+            }
         } else {
             // a fetch mode: the association is fetched with a left join, which never leaves out an instance
             hibernateQuery.join(associationPath);
@@ -416,8 +421,10 @@ public class HibernateCriteriaBuilder extends GroovyObjectSupport implements Bui
         if (criteriaMethodInvoker.isInJunction()) {
             // inside and, or and not, join gives the criteria the join type of the association and fetches nothing,
             // as it did when the criteria evaluated the closure of the junction themselves, so the bags of two joins
-            // are not fetched together
+            // are not fetched together. The query still makes an inner join of a to-one association, which leaves
+            // out the instances without one
             CriteriaMethodInvoker.joinWithoutFetch(hibernateQuery.getDetachedCriteria(), property, joinType);
+            hibernateQuery.joinedInJunction(property, joinType);
         } else {
             hibernateQuery.join(property, joinType);
         }
@@ -440,6 +447,7 @@ public class HibernateCriteriaBuilder extends GroovyObjectSupport implements Bui
      */
     @Override
     public BuildableCriteria select(String associationPath) {
+        hibernateQuery.fetchModeRequested(associationPath);
         if (criteriaMethodInvoker.isInJunction()) {
             // inside and, or and not, select is only the fetch mode of the criteria, as it was when the criteria
             // evaluated the closure of the junction themselves, so the query still returns the queried class
@@ -639,6 +647,7 @@ public class HibernateCriteriaBuilder extends GroovyObjectSupport implements Bui
      * @param fetchMode The fetch mode to set
      */
     public void fetchMode(String associationPath, FetchMode fetchMode) {
+        hibernateQuery.fetchModeRequested(associationPath);
         // only the join mode fetches the association with the query, as the fetch argument of a dynamic finder reads it
         if (fetchMode.equals(FetchMode.JOIN)) {
             hibernateQuery.getDetachedCriteria().join(associationPath);

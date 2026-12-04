@@ -90,6 +90,7 @@ public class HibernateQuery extends Query {
     private final Set<String> fetchJoinPaths = new LinkedHashSet<>();
     private final Set<String> joinTypesReplacedByAlias = new HashSet<>();
     private final Set<String> fetchArgumentPaths = new HashSet<>();
+    private final Set<String> junctionInnerJoins = new HashSet<>();
     private boolean rowForEachElement;
     // whether the list that this copy counts the page of selects properties, and so fetches nothing
     private boolean listSelectsProperties;
@@ -524,6 +525,34 @@ public class HibernateQuery extends Query {
      */
     public void aliasReplacesJoinType(String path) {
         joinTypesReplacedByAlias.add(path);
+    }
+
+    /**
+     * Records the join type that {@code join} requests for a path inside {@code and}, {@code or} or {@code not}: an
+     * inner join of a to-one association is made by the query without a fetch, and any other join type takes the
+     * place of such an inner join.
+     */
+    public void joinedInJunction(String path, JoinType joinType) {
+        if (joinType == JoinType.INNER) {
+            junctionInnerJoins.add(path);
+        } else {
+            junctionInnerJoins.remove(path);
+        }
+    }
+
+    /**
+     * Records that a fetch mode was requested for a path, which takes the place of an inner join that {@code join}
+     * requested for it inside {@code and}, {@code or} or {@code not}.
+     */
+    public void fetchModeRequested(String path) {
+        junctionInnerJoins.remove(path);
+    }
+
+    /**
+     * The paths that {@code join} requests an inner join for inside {@code and}, {@code or} or {@code not}.
+     */
+    Set<String> getJunctionInnerJoins() {
+        return Collections.unmodifiableSet(junctionInnerJoins);
     }
 
     /**
@@ -1088,6 +1117,7 @@ public class HibernateQuery extends Query {
                     hibernateQuery.aliases.addAll(this.aliases);
                     hibernateQuery.criteriaQueryBlocks.addAll(this.criteriaQueryBlocks);
                     hibernateQuery.joinTypesReplacedByAlias.addAll(this.joinTypesReplacedByAlias);
+                    hibernateQuery.junctionInnerJoins.addAll(this.junctionInnerJoins);
                     hibernateQuery.rowForEachElement = this.rowForEachElement;
                     hibernateQuery.clearedOrders.addAll(this.clearedOrders);
                     hibernateQuery.listSelectsProperties =

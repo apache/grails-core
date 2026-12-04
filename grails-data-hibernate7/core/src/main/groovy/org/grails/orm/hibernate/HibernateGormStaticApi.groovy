@@ -869,6 +869,13 @@ class HibernateGormStaticApi<D> extends GormStaticApi<D> {
                 arguments.put(HibernateQueryArgument.SORT.value(), new LinkedHashMap(namesAndDirections))
             }
         }
+        // the HQL of list sorts without regard to case unless ignoreCase is false, also when it is null, and with
+        // regard to case for a value that is not a Boolean, where a criteria query converts the value
+        String ignoreCase = HibernateQueryArgument.IGNORE_CASE.value()
+        if (arguments.containsKey(ignoreCase)) {
+            Object value = arguments.get(ignoreCase)
+            arguments.put(ignoreCase, value == null || (value instanceof Boolean && (Boolean) value))
+        }
         Object max = arguments.get(HibernateQueryArgument.MAX.value())
         boolean listsNoInstance = max != null && conversionService.convert(max, Integer) == 0
         (List<D>) withDatastoreSession { DatastoreSession session ->
