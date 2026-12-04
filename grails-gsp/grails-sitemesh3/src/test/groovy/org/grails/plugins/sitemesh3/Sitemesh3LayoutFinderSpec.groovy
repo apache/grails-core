@@ -118,6 +118,18 @@ class Sitemesh3LayoutFinderSpec extends Specification {
         'a:b'                       | '/layouts/a:b'
     }
 
+    void 'a % that a .. removes is not in the layout path that is looked up'() {
+        given:
+        Content content = contentWithMetaLayout('theme%/../main')
+
+        when:
+        String[] paths = finder.selectDecoratorPaths(content, context)
+
+        then:
+        1 * locator.findViewByPath('/layouts/main') >> Mock(GroovyPageScriptSource)
+        paths == ['/layouts/main'] as String[]
+    }
+
     @Unroll('a layout name keeps its trailing slash: #layoutName')
     void 'a layout name keeps its trailing slash'() {
         given:
