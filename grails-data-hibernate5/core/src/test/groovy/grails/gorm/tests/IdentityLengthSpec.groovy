@@ -32,7 +32,7 @@ class IdentityLengthSpec extends GrailsDataTckSpec<GrailsDataHibernate5TckManage
     void setupSpec() {
         manager.domainClasses.addAll([BuilderIdLength, ClosureIdLength, BuilderIdLengthWildcard, ClosureIdLengthWildcard,
                                       IdLengthThenColumn, ColumnThenIdLength, WildcardIdLengthThenColumn, IdLengthThenSqlType,
-                                      IdLengthThenName, NameThenIdLength])
+                                      IdLengthThenName, NameThenIdLength, ColumnNameThenIdLengthThenName, IdLengthThenColumnNameThenName])
     }
 
     private int idColumnLength(String table) {
@@ -96,6 +96,14 @@ class IdentityLengthSpec extends GrailsDataTckSpec<GrailsDataHibernate5TckManage
         columnType('ID_LENGTH_THEN_NAME', 'CODE').length == 20
         columnNames('NAME_THEN_ID_LENGTH') == ['CODE', 'VERSION']
         columnType('NAME_THEN_ID_LENGTH', 'CODE').length == 20
+    }
+
+    void 'a length given to the id reaches a destination property that is configured already, whichever call came first'() {
+        expect: 'one identifier column, named custom_code and sized 20'
+        columnNames('COLUMN_NAME_THEN_ID_LENGTH_THEN_NAME') == ['CUSTOM_CODE', 'VERSION']
+        columnType('COLUMN_NAME_THEN_ID_LENGTH_THEN_NAME', 'CUSTOM_CODE').length == 20
+        columnNames('ID_LENGTH_THEN_COLUMN_NAME_THEN_NAME') == ['CUSTOM_CODE', 'VERSION']
+        columnType('ID_LENGTH_THEN_COLUMN_NAME_THEN_NAME', 'CUSTOM_CODE').length == 20
     }
 
     void 'a wildcard SQL type still reaches the id when the mapping closure gives the id a length'() {
@@ -230,5 +238,35 @@ class NameThenIdLength {
     static mapping = MappingBuilder.orm {
         id generator: 'assigned', name: 'code'
         id length: 20
+    }
+}
+
+@Entity
+class ColumnNameThenIdLengthThenName {
+    String code
+
+    static mapping = MappingBuilder.orm {
+        property('code') {
+            column {
+                name 'custom_code'
+            }
+        }
+        id generator: 'assigned', length: 20
+        id name: 'code'
+    }
+}
+
+@Entity
+class IdLengthThenColumnNameThenName {
+    String code
+
+    static mapping = MappingBuilder.orm {
+        id generator: 'assigned', length: 20
+        property('code') {
+            column {
+                name 'custom_code'
+            }
+        }
+        id name: 'code'
     }
 }

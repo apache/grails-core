@@ -215,10 +215,29 @@ class Mapping extends Entity<PropertyConfig> {
      * the new name, so the column of the named identifier has the length, whichever call came first.
      */
     private void moveIdentityLengthWithName(String nameBefore, String nameAfter) {
-        if (nameBefore != nameAfter && nameBefore == identityLengthColumn && columns[nameAfter] == null) {
-            columns[nameAfter] = columns.remove(nameBefore)
-            identityLengthColumn = nameAfter
+        if (nameBefore == nameAfter || nameBefore != identityLengthColumn) {
+            return
         }
+        PropertyConfig destination = columns[nameAfter]
+        if (destination == null) {
+            columns[nameAfter] = columns.remove(nameBefore)
+        }
+        else {
+            // the property of that name is configured already, as with a column name: the length joins its settings, and a
+            // length that it sets itself stays
+            PropertyConfig source = columns.remove(nameBefore)
+            ColumnConfig sourceColumn = source?.columns ? source.columns[0] : null
+            // a column length that is not set is -1
+            if (sourceColumn != null && sourceColumn.length > 0) {
+                if (destination.columns.isEmpty()) {
+                    destination.columns << new ColumnConfig()
+                }
+                if (destination.columns[0].length <= 0) {
+                    destination.columns[0].length = sourceColumn.length
+                }
+            }
+        }
+        identityLengthColumn = nameAfter
     }
 
     private void bindIdentityColumnLength(Identity id, int length) {
