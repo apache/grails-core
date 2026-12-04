@@ -1108,13 +1108,24 @@ to default to 'Annotation'; setting value to 'Annotation'
             throwExceptionWhenTokenRejected = conf.x509.throwExceptionWhenTokenRejected // false
         }
 
-        if (!continueFilterChain) {
+        if (!continueFilterChain || !takesLoginFormUrl(classFor('authenticationEntryPoint', AjaxAwareAuthenticationEntryPoint), conf.auth.loginFormUrl)) {
             // the flag only decides which entry point answers an unauthenticated request: with false it is a bare 403, otherwise the
             // default entry point stays, which sends the request to the login form (or the Ajax equivalent). The form login,
             // remember-me and basic filters stay in the chain, and a request without a certificate passes the X.509 filter whatever
-            // the flag says, as Spring consults it only when a certificate was presented and rejected
+            // the flag says, as Spring consults it only when a certificate was presented and rejected. The default entry point also
+            // goes when there is no login form to send the request to, a blank auth.loginFormUrl, or the class that the application
+            // configures for the bean takes no login URL, as Http403ForbiddenEntryPoint does not: the bean is then built as it
+            // always was with X.509, without a constructor argument
             authenticationEntryPoint(classFor('authenticationEntryPoint', Http403ForbiddenEntryPoint))
         }
+    }
+
+    /**
+     * Whether the entry point can be built for the login form: it has a constructor of a login URL, and there is one to give it.
+     */
+    private static boolean takesLoginFormUrl(Class entryPointType, Object loginFormUrl) {
+        loginFormUrl instanceof CharSequence && loginFormUrl.toString().trim() &&
+                entryPointType.constructors.any { it.parameterTypes == [String] as Class[] }
     }
 
     private Class classFor(String beanName, Class defaultType) {

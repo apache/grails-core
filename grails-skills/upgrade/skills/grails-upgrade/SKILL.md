@@ -974,7 +974,7 @@ With GORM for Hibernate, a where query, a detached criteria, a dynamic finder or
 - **With `useX509` and the default `x509.continueFilterChainOnUnsuccessfulAuthentication` of `true`, a request that needs authentication and has no usable certificate is answered with a 302 to `/login/auth` (`/login/authAjax` for Ajax), not a 403.** The same holds for a certificate that maps to no user. A certificate that maps to a user, a certificate on a URL that needs a role the user lacks, and `continueFilterChainOnUnsuccessfulAuthentication: false` are unchanged.
   - Search for tests and clients that expect a 403 for a request without a certificate, and for `useX509` in the configuration.
   - To keep the 403, define `authenticationEntryPoint(Http403ForbiddenEntryPoint)` in `grails-app/conf/spring/resources.groovy`. Do not set `x509.continueFilterChainOnUnsuccessfulAuthentication` to `false` for it: a certificate that fails authentication then ends in a server error on every URL, public ones included.
-  - `authenticationEntryPointBeanClass` now applies to the default definition when X.509 continues the chain, so a class without the login-form constructor, such as `Http403ForbiddenEntryPoint`, no longer starts ("Could not resolve matching constructor").
+  - `authenticationEntryPointBeanClass` applies to the entry point that X.509 keeps: a class with a login-URL constructor gets `auth.loginFormUrl`; a class without one, such as `Http403ForbiddenEntryPoint`, and a blank `auth.loginFormUrl` give the bare 403 built with no arguments, as before.
   - With `interceptUrlMap` or `Requestmap`, add a rule that permits `/login/**`.
 
 ## Enums, interfaces, traits and nested classes under `grails-app/domain`

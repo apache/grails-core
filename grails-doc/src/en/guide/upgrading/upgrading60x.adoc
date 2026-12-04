@@ -1489,9 +1489,10 @@ server error on every URL, public ones included, while the earlier default answe
 
 Two more consequences:
 
-* `authenticationEntryPointBeanClass` now applies to the default definition when X.509 continues the filter chain, so a class
-without the constructor of the login-form entry point, such as `Http403ForbiddenEntryPoint` itself, no longer starts, with "Could not
-resolve matching constructor". Before, the X.509 configuration built that class with no arguments. Define the bean as above instead.
+* `authenticationEntryPointBeanClass` applies to the entry point that X.509 keeps when it continues the filter chain. A class with a
+constructor of the login URL receives `auth.loginFormUrl`. A class without one, such as `Http403ForbiddenEntryPoint` itself, is built with
+no arguments, as the X.509 configuration always built it, so such an application starts and answers 403 as before. A blank `auth.loginFormUrl`
+does the same: there is no login form to send the request to, so the entry point is the bare 403.
 * An application that restricts URLs with `interceptUrlMap` or `Requestmap` needs a rule that permits `/login/**`, or the redirect to
 the login form is itself rejected.
 
