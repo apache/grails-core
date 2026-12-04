@@ -62,6 +62,36 @@ class GroupedCriteriaTotalCountSpec extends GrailsDataTckSpec<GrailsDataHibernat
         results.totalCount == 3
     }
 
+    void "totalCount of a grouped criteria counts a change of a managed instance that is not flushed yet"() {
+        given: 'a session that flushes by itself, and the only instance of the group c, loaded and managed by it'
+        manager.hibernateSession.setHibernateFlushMode(org.hibernate.FlushMode.AUTO)
+        GroupedCountItem item = GroupedCountItem.findByCity('c')
+
+        when: 'a page of the groups is read, the instance moves to the group a, and the total is read with no other query and no explicit flush'
+        def page = pageOfCities()
+        item.city = 'a'
+        int total = page.totalCount
+
+        then: 'the automatic flush ran before the count, so the groups are a and b'
+        total == 2
+    }
+
+    void "totalCount of a grouped native criteria with a named root alias is the number of groups"() {
+        given:
+        def template = new org.grails.orm.hibernate.GrailsHibernateTemplate(manager.sessionFactory, manager.hibernateDatastore, 0)
+        org.hibernate.Criteria criteria = manager.hibernateSession.createCriteria(GroupedCountItem, 'i')
+        criteria.setProjection(org.hibernate.criterion.Projections.groupProperty('i.city'))
+        criteria.addOrder(org.hibernate.criterion.Order.asc('i.city'))
+        criteria.setMaxResults(2)
+
+        when:
+        def paged = new grails.orm.PagedResultList(template, criteria)
+
+        then: 'the page works with the alias, and so does the total'
+        paged.size() == 2
+        paged.totalCount == 3
+    }
+
     void "totalCount of a grouped criteria honours the restrictions"() {
         when:
         def results = GroupedCountItem.createCriteria().list(max: 1) {
