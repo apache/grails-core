@@ -96,6 +96,27 @@ class SchemaTenantAssociationCompatSpec extends Specification {
         'with no tenant at startup'     | StaNoTenantsResolver.name
     }
 
+    @Unroll
+    void "an owner pointing at a target that a namespace-qualified XML mapping resource maps starts #tenants"() {
+        when:
+        HibernateDatastore datastore = start(resolver, ['hibernate.mappingLocations': [new ClassPathResource('schematenant/CompatPrefixedXmlTarget.hbm.xml')] as Resource[]],
+                CompatPrefixedXmlOwner, CompatPrefixedXmlTarget)
+        if (resolver == StaNoTenantsResolver.name) {
+            datastore.addTenantForSchema('tenant1')
+        }
+
+        then:
+        noExceptionThrown()
+
+        cleanup:
+        datastore?.close()
+
+        where:
+        tenants                         | resolver
+        'with the tenant schemas known' | KnownTenantsResolver.name
+        'with no tenant at startup'     | StaNoTenantsResolver.name
+    }
+
     void "the same owner and target are still refused without the XML mapping resource"() {
         when:
         start(KnownTenantsResolver.name, [:], CompatXmlOwner, CompatXmlTarget)
@@ -159,6 +180,17 @@ class CompatXmlTarget {
 class CompatXmlOwner implements MultiTenant<CompatXmlOwner> {
     String name
     CompatXmlTarget target
+}
+
+@Entity
+class CompatPrefixedXmlTarget {
+    String name
+}
+
+@Entity
+class CompatPrefixedXmlOwner implements MultiTenant<CompatPrefixedXmlOwner> {
+    String name
+    CompatPrefixedXmlTarget target
 }
 
 @Entity

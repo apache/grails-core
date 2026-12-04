@@ -48,6 +48,9 @@ final class HibernateXmlMappings {
 
     private static final String[] CLASS_ELEMENTS = {"class", "subclass", "joined-subclass", "union-subclass"};
 
+    /** The namespaces of a Hibernate mapping that Hibernate 5 reads, besides a mapping that names the DTD and has none. */
+    private static final Set<String> HBM_NAMESPACES = Set.of("http://www.hibernate.org/xsd/orm/hbm", "http://www.hibernate.org/xsd/hibernate-mapping");
+
     private HibernateXmlMappings() {
     }
 
@@ -89,6 +92,8 @@ final class HibernateXmlMappings {
 
     private static void readClassNames(InputSource source, Set<String> names) throws IOException, ParserConfigurationException, SAXException {
         DocumentBuilderFactory factory = DocumentBuilderFactory.newInstance();
+        // Hibernate reads the local names of the elements of its namespaces, so a prefixed element is a mapping element too
+        factory.setNamespaceAware(true);
         factory.setFeature("http://apache.org/xml/features/nonvalidating/load-external-dtd", false);
         factory.setFeature(XMLConstants.FEATURE_SECURE_PROCESSING, true);
         factory.setXIncludeAware(false);
@@ -100,9 +105,14 @@ final class HibernateXmlMappings {
         Element root = document.getDocumentElement();
         String packageName = root.getAttribute("package");
         for (String element : CLASS_ELEMENTS) {
-            NodeList found = root.getElementsByTagName(element);
+            NodeList found = root.getElementsByTagNameNS("*", element);
             for (int i = 0; i < found.getLength(); i++) {
-                String name = ((Element) found.item(i)).getAttribute("name");
+                Element mapped = (Element) found.item(i);
+                String namespace = mapped.getNamespaceURI();
+                if (namespace != null && !HBM_NAMESPACES.contains(namespace)) {
+                    continue;
+                }
+                String name = mapped.getAttribute("name");
                 if (!name.isEmpty()) {
                     names.add(name.indexOf('.') < 0 && !packageName.isEmpty() ? packageName + '.' + name : name);
                 }
