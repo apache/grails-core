@@ -158,7 +158,7 @@ class Sitemesh3EnvironmentPostProcessor implements EnvironmentPostProcessor, Ord
         Binder.get(environment)
                 .bind('spring.autoconfigure.exclude', Bindable.listOf(String))
                 .orElse(Collections.<String> emptyList())
-                .any { String name -> name?.trim() == AUTO_CONFIGURATION_CLASS }
+                .contains(AUTO_CONFIGURATION_CLASS)
     }
 
     @Override
