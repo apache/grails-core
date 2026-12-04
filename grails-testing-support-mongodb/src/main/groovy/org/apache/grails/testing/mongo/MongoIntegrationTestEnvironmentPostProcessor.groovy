@@ -42,9 +42,10 @@ import org.springframework.core.env.PropertySourcesPropertyResolver
  * extension sets, and keeps its database and credentials.</p>
  *
  * <p>A container that the extension starts has no users, so no credentials of the configuration reach it. An
- * application configured without {@code grails.mongodb.url} is given the container as a URL without a database,
- * which GORM reads in place of the host, the port, the username and the password of the configuration, choosing the
- * database as it does without a URL.</p>
+ * application configured without {@code grails.mongodb.url}, or with one that is not a MongoDB connection string and
+ * that GORM therefore does not read either, such as a placeholder that is not set, is given the container as a URL
+ * without a database, which GORM reads in place of the host, the port, the username and the password of the
+ * configuration, choosing the database as it does without a URL.</p>
  *
  * <p>Outside an integration test run, when the extension provides no server, the configuration is left as it is.</p>
  *
@@ -59,8 +60,9 @@ class MongoIntegrationTestEnvironmentPostProcessor implements EnvironmentPostPro
     // the scheme and the credentials, then the hosts, then the path that names the database, up to the options
     private static final Pattern CONNECTION_STRING = ~'^mongodb(?:\\+srv)?://(?:[^@/]*@)?([^/?]*)(/[^?]*)?'
 
-    // a host, a bracketed IPv6 address among them, and its port
-    private static final Pattern HOST = ~'^(\\[[^\\]]*\\]|[^:]*)(?::(\\d+))?$'
+    // a host, a bracketed IPv6 address among them, and its port without the zeros it starts with, as the driver reads
+    // the port as a number
+    private static final Pattern HOST = ~'^(\\[[^\\]]*\\]|[^:]*)(?::0*(\\d+))?$'
 
     private static final Set<String> LOOPBACK = ['localhost', '127.0.0.1', '[::1]'] as Set<String>
 
@@ -79,16 +81,13 @@ class MongoIntegrationTestEnvironmentPostProcessor implements EnvironmentPostPro
         val resolver = new PropertySourcesPropertyResolver(environment.propertySources).tap {
             ignoreUnresolvableNestedPlaceholders = true
         }
-        val configured = resolver.getProperty(URL_PROPERTY)
-        if (!configured) {
+        val matcher = CONNECTION_STRING.matcher(resolver.getProperty(URL_PROPERTY) ?: '')
+        if (!matcher.find()) {
+            // GORM ignores a URL that is not a connection string, such as a placeholder that is not set, and without a
+            // URL it sends the username and password of the configuration with the host and port
             if (containerStarted) {
-                // GORM sends the username and password of the configuration with the host and port, but not with a URL
                 useUrl(environment, server)
             }
-            return
-        }
-        val matcher = CONNECTION_STRING.matcher(configured)
-        if (!matcher.find()) {
             return
         }
         if (!containerStarted && namesServer(matcher.group(1), server)) {

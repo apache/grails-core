@@ -75,6 +75,7 @@ class MongoIntegrationTestEnvironmentPostProcessorSpec extends Specification {
                 'mongodb://root:secret@LOCALHOST/app3?authSource=admin',
                 'mongodb://root:secret@127.0.0.1:27017/app3?authSource=admin',
                 'mongodb://root:secret@[::1]/app3?authSource=admin',
+                'mongodb://root:secret@localhost:027017/app3?authSource=admin',
                 'mongodb://localhost:27017,localhost:27018/app3?replicaSet=rs0',
         ]
     }
@@ -101,6 +102,13 @@ class MongoIntegrationTestEnvironmentPostProcessorSpec extends Specification {
 
         and: 'the URL names no database, so GORM still uses the configured one'
         environment.getProperty('grails.mongodb.databaseName') == 'app3'
+
+        when: 'the URL is a placeholder that is not set, which GORM ignores, and the configuration has a username and a password'
+        val unset = runApplication(['grails.mongodb.url': '${PRODUCTION_MONGO_URL}', 'grails.mongodb.username': 'someone',
+                                    'grails.mongodb.password': 'secret'])
+
+        then: 'the container is given as a URL, as without one'
+        unset.getProperty('grails.mongodb.url') == server
     }
 
     void 'a placeholder that is not set in the database of the configured URL still stops the application'() {
@@ -130,7 +138,7 @@ class MongoIntegrationTestEnvironmentPostProcessorSpec extends Specification {
         environment.getProperty('grails.mongodb.databaseName') == 'app3'
     }
 
-    void 'a URL that is not a MongoDB connection string is left as it is'() {
+    void 'a URL that is not a MongoDB connection string is left as it is for the MongoDB already running'() {
         given: 'an integration test run that uses the MongoDB on localhost:27017'
         startIntegrationTestRun()
 
