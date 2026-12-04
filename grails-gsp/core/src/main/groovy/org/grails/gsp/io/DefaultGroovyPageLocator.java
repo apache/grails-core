@@ -337,8 +337,7 @@ public class DefaultGroovyPageLocator implements GroovyPageLocator, ResourceLoad
     }
 
     /**
-     * Whether a page URI, cleaned of {@code .} and {@code ..} segments, still reaches above the directory it is
-     * looked up in. A URI may use {@code ..} to name a page elsewhere in the application, such as
+     * Whether a page URI reaches above the directory it is looked up in. A URI may use {@code ..} to name a page elsewhere in the application, such as
      * {@code /book/../shared/main}, but a URI such as {@code /../main} names no page.
      *
      * <p>The URI is checked as given and with its view location prefixes removed, as
@@ -355,10 +354,22 @@ public class DefaultGroovyPageLocator implements GroovyPageLocator, ResourceLoad
         return hasParentSegment(uri) || hasParentSegment(removeViewLocationPrefixes(uri));
     }
 
+    /**
+     * Whether a {@code ..} segment of the URI climbs above its start. Segments are separated by {@code /} or
+     * {@code \}; an empty or {@code .} segment is not a directory, so a {@code ..} after one climbs out of the
+     * directory before it. This reads the URI as the loader does at most, so it errs towards refusing.
+     */
     private static boolean hasParentSegment(String uri) {
-        for (String segment : GrailsResourceUtils.cleanPath(uri).split("/")) {
+        int depth = 0;
+        for (String segment : uri.split("[/\\\\]")) {
             if ("..".equals(segment)) {
-                return true;
+                if (depth == 0) {
+                    return true;
+                }
+                depth--;
+            }
+            else if (!segment.isEmpty() && !".".equals(segment)) {
+                depth++;
             }
         }
         return false;
