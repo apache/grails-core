@@ -29,6 +29,8 @@ import spock.lang.Specification
 import spock.lang.TempDir
 import spock.lang.Unroll
 
+import org.grails.gsp.GroovyPageBinding
+
 class DefaultGroovyPageLocatorSpec extends Specification {
 
     @TempDir
@@ -60,6 +62,17 @@ class DefaultGroovyPageLocatorSpec extends Specification {
         expect:
         locator.findPage('/book/../shared/main.gsp') != null
         locator.findReloadablePage('/book/../shared/main.gsp') != null
+    }
+
+    void 'a template looked up in a binding may step up into the binding\'s context path'() {
+        given: 'a binding whose context path the template URI steps up into, staying inside the views directory'
+        GroovyPageBinding binding = new GroovyPageBinding('/book')
+
+        expect:
+        locator.findPageInBinding(null, '/../shared/main.gsp', binding) != null
+
+        and: 'stepping above the views directory from the context path still names no page'
+        locator.findPageInBinding(null, '/../../../../outside.gsp', binding) == null
     }
 
     @Unroll('a page URI that reaches above the directory it is looked up in names no page: #uri')

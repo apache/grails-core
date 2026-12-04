@@ -118,14 +118,14 @@ public class DefaultGroovyPageLocator implements GroovyPageLocator, ResourceLoad
     }
 
     public GroovyPageScriptSource findPageInBinding(String pluginName, String uri, TemplateVariableBinding binding) {
-        if (reachesAboveRoot(uri)) {
-            return null;
-        }
+        // The URI is checked where it is looked up as it is; where it is looked up under the plugin's context path,
+        // findPageInBinding(String, TemplateVariableBinding) checks it with that path, which it may step up into.
+        boolean uriReachesAboveRoot = reachesAboveRoot(uri);
         GroovyPageScriptSource scriptSource = null;
         String contextPath = resolveContextPath(pluginName, uri, binding);
         String fullURI = GrailsResourceUtils.appendPiecesForUri(contextPath, uri);
 
-        if (pluginManager != null) {
+        if (pluginManager != null && !uriReachesAboveRoot) {
             GrailsPlugin grailsPlugin = pluginManager.getGrailsPlugin(pluginName);
             if (grailsPlugin instanceof BinaryGrailsPlugin) {
                 BinaryGrailsPlugin binaryGrailsPlugin = (BinaryGrailsPlugin) grailsPlugin;
@@ -146,7 +146,7 @@ public class DefaultGroovyPageLocator implements GroovyPageLocator, ResourceLoad
             scriptSource = findPageInBinding(fullURI, binding);
         }
 
-        if (scriptSource == null) {
+        if (scriptSource == null && !uriReachesAboveRoot) {
             scriptSource = findResourceScriptSource(uri);
         }
 
@@ -188,22 +188,27 @@ public class DefaultGroovyPageLocator implements GroovyPageLocator, ResourceLoad
     }
 
     public GroovyPageScriptSource findPageInBinding(String uri, TemplateVariableBinding binding) {
-        if (reachesAboveRoot(uri)) {
-            return null;
-        }
-        GroovyPageScriptSource scriptSource = findResourceScriptSource(uri);
+        // Each path is checked as it is looked up: the URI where it is looked up as it is, and the page plugin's view
+        // path once the URI is added to it.
+        boolean uriReachesAboveRoot = reachesAboveRoot(uri);
+        GroovyPageScriptSource scriptSource = uriReachesAboveRoot ? null : findResourceScriptSource(uri);
 
         if (scriptSource == null) {
             GrailsPlugin pagePlugin = binding instanceof GroovyPageBinding ? ((GroovyPageBinding) binding).getPagePlugin() : null;
             if (pagePlugin instanceof BinaryGrailsPlugin) {
-                BinaryGrailsPlugin binaryPlugin = (BinaryGrailsPlugin) pagePlugin;
-                scriptSource = resolveViewInBinaryPlugin(binaryPlugin, uri);
+                if (!uriReachesAboveRoot) {
+                    BinaryGrailsPlugin binaryPlugin = (BinaryGrailsPlugin) pagePlugin;
+                    scriptSource = resolveViewInBinaryPlugin(binaryPlugin, uri);
+                }
             } else if (pagePlugin != null) {
-                scriptSource = findResourceScriptSource(resolvePluginViewPath(uri, pagePlugin));
+                String pluginViewPath = resolvePluginViewPath(uri, pagePlugin);
+                if (!reachesAboveRoot(pluginViewPath)) {
+                    scriptSource = findResourceScriptSource(pluginViewPath);
+                }
             }
         }
 
-        if (scriptSource == null) {
+        if (scriptSource == null && !uriReachesAboveRoot) {
             scriptSource = findBinaryScriptSource(uri);
         }
 
