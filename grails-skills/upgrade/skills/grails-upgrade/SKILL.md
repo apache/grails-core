@@ -1583,6 +1583,11 @@ Apply this part when the application is on Grails 7 or on Grails 8.0.0.
 
 - Collection criteria such as `isNotEmpty`, `isEmpty`, or `sizeEq` resolve properly to the parent collection property even when placed adjacent to an association block of the same name. Applications that reordered criteria or replaced `isEmpty('pets')` with a size projection to work around earlier 8.0 `ClassCastException` issues can retain standard criteria syntax.
 
+## GORM for Hibernate 7: Query Arguments and Criteria get
+
+- `readOnly`, `fetchSize`, `timeout` and `flushMode` now apply to criteria queries (`where`, `findAll(args) { }`, dynamic finders with a map, `withCriteria(args)`, `createCriteria().list(args)`), as they do with Hibernate 5; before, Hibernate 7 ignored them there. A `fetchSize` or `timeout` that is not a whole number throws `NumberFormatException` (an `IllegalArgumentException`).
+- `createCriteria().get { }` throws `NonUniqueResultException` when several rows match; on 8.0.0 it returned the first. To keep the first row, add an `order` and `maxResults(1)` to the closure.
+
 ## GORM for Hibernate 7: Bulk deleteAll and updateAll Reject max and offset
 
 - `deleteAll()` and `updateAll(Map)` on a `where` query or `DetachedCriteria` run one statement with no row limit, so a query with `max` or an `offset` wrote to every matching row. It now throws `InvalidDataAccessResourceUsageException` and writes nothing; an `offset` of 0 skips no rows and is accepted. To keep writing every matching row, call `deleteAll()` or `updateAll(Map)` before `max` or `offset` are applied. To write a limited number of rows, select the ids with the limit (`.max(n).property('id').list()`) and delete or update by id. A unit test on the in-memory datastore (`DataTest`, `DomainUnitTest`) applies `max` and `offset` and passes, so find these calls by searching the code or with a test that runs against Hibernate 7.
