@@ -996,6 +996,75 @@ class GlobalGrailsClassInjectorTransformationSpec extends Specification {
             xml.resources.resource*.text() == ['KeptThing']
     }
 
+    void "incremental plugin xml updates preserve list values, map attributes, and multi-line formatting"() {
+        given: 'a plugin descriptor with list and map properties'
+            def pluginXml = new File(tempDir, 'incremental-plugin.xml')
+            def classNode = compilePlugin('''
+                class CommonGrailsPlugin {
+                    def grailsVersion = '8.0.0 > *'
+                    def loadAfter = ['services', 'dataSource', 'hibernate']
+                    def watchedResources = ['file:./grails-app/services/**/*Service.groovy', 'file:./grails-app/domain/**/*.groovy']
+                    def dependsOn = [core: '8.0 > *']
+                }
+            ''')
+
+        when: 'the descriptor is generated on a clean compile'
+            transformation.generatePluginXml(classNode, '1.0', ['com.example.FirstService'] as Set, pluginXml)
+            String initialXml = pluginXml.text
+
+        then: 'initial output is multi-line and preserves list syntax'
+            initialXml.readLines().size() > 1
+            def initialParsed = new XmlSlurper().parse(pluginXml)
+            initialParsed.loadAfter.text() == '[services, dataSource, hibernate]'
+            initialParsed.watchedResources.text() == '[file:./grails-app/services/**/*Service.groovy, file:./grails-app/domain/**/*.groovy]'
+            initialParsed.dependsOn.@core.text() == '8.0 > *'
+
+        when: 'the plugin descriptor is updated incrementally with the same class node'
+            transformation.generatePluginXml(classNode, '1.0', ['com.example.FirstService'] as Set, pluginXml)
+
+        then: 'output matches the clean compile byte-for-byte with list values intact'
+            pluginXml.text == initialXml
+
+        when: 'an incremental compile updates only an existing artefact resource without recompiling the plugin class'
+            transformation.generatePluginXml(null, null, ['com.example.FirstService'] as Set, pluginXml)
+
+        then: 'output still matches the clean compile byte-for-byte'
+            pluginXml.text == initialXml
+
+        when: 'an incremental compile adds a new artefact resource without recompiling the plugin class'
+            transformation.generatePluginXml(null, null, ['com.example.SecondService'] as Set, pluginXml)
+            def cleanWithTwo = new File(tempDir, 'clean-two-plugin.xml')
+            transformation.generatePluginXml(classNode, '1.0', ['com.example.FirstService', 'com.example.SecondService'] as LinkedHashSet, cleanWithTwo)
+
+        then: 'multi-line formatting, attribute order, and list values match a clean compile byte-for-byte'
+            pluginXml.text == cleanWithTwo.text
+            def updatedParsed = new XmlSlurper().parse(pluginXml)
+            updatedParsed.loadAfter.text() == '[services, dataSource, hibernate]'
+            updatedParsed.watchedResources.text() == '[file:./grails-app/services/**/*Service.groovy, file:./grails-app/domain/**/*.groovy]'
+            updatedParsed.dependsOn.@core.text() == '8.0 > *'
+            updatedParsed.resources.resource*.text() == ['com.example.FirstService', 'com.example.SecondService']
+    }
+
+    void "incremental artefact update creates resources element when existing descriptor has none"() {
+        given: 'a generated descriptor that initially had no artefacts'
+            def pluginXml = new File(tempDir, 'no-resources-plugin.xml')
+            def classNode = compilePlugin('''
+                class EmptyResourcesGrailsPlugin {
+                    def loadAfter = ['services', 'controllers']
+                }
+            ''')
+            transformation.generatePluginXml(classNode, '1.0', [] as Set, pluginXml)
+
+        when: 'a later source unit adds an artefact resource'
+            transformation.generatePluginXml(null, null, ['com.example.LateService'] as Set, pluginXml)
+
+        then: 'the resources block is added and existing list metadata is preserved'
+            pluginXml.text.readLines().size() > 1
+            def parsed = new XmlSlurper().parse(pluginXml)
+            parsed.loadAfter.text() == '[services, controllers]'
+            parsed.resources.resource*.text() == ['com.example.LateService']
+    }
+
     void "plugin xml update recreates a descriptor that declares a doctype"() {
         given:
             def logCapture = new LogCapture(GlobalGrailsClassInjectorTransformation, Level.WARN)
