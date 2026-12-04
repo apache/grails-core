@@ -22,7 +22,7 @@ import java.nio.file.Files
 import java.nio.file.Path
 
 import org.springframework.core.io.DefaultResourceLoader
-import org.springframework.core.io.FileSystemResource
+import org.springframework.core.io.FileUrlResource
 import org.springframework.mock.web.MockServletContext
 import org.springframework.web.context.support.GenericWebApplicationContext
 import spock.lang.Specification
@@ -68,7 +68,8 @@ class GrailsConventionGroovyPageLocatorPathSpec extends Specification {
         applicationContext.refresh()
 
         locator = new GrailsConventionGroovyPageLocator()
-        locator.addResourceLoader(new GroovyPageResourceLoader(baseResource: new FileSystemResource(projectDir.toFile().absolutePath + '/')))
+        // As GroovyPagesGrailsPlugin sets it up in development: its base resource "file:<project>/" is a FileUrlResource.
+        locator.addResourceLoader(new GroovyPageResourceLoader(baseResource: new FileUrlResource(projectDir.toUri().toURL())))
         locator.addResourceLoader(applicationContext)
     }
 
@@ -95,7 +96,7 @@ class GrailsConventionGroovyPageLocatorPathSpec extends Specification {
         locator.findViewByPath(name.replace('OUTSIDE', outside)) == null
 
         where:
-        name << ['../../../../outside', 'x/../../../../../outside', '/../../../outside',
+        name << ['../../../../outside', 'x/../../../../../outside', '/../../../outside', '/a\\..\\..\\..\\..\\outside',
                  '/WEB-INFfile:OUTSIDE/outside',
                  '/grails-app/views/file:OUTSIDE/outside',
                  '/WEB-INFclasspath:/org/grails/web/gsp/io/outsideViews',
@@ -157,5 +158,16 @@ class GrailsConventionGroovyPageLocatorPathSpec extends Specification {
             Thread.currentThread().contextClassLoader = pageClassLoader
         }
         page
+    }
+
+    void '/WEB-INF is removed from the start of a view name only where a segment ends with it'() {
+        given: 'a page at the root of the project, in a directory whose name starts with WEB-INF'
+        Files.createDirectories(projectDir.resolve('WEB-INFx'))
+        Files.writeString(projectDir.resolve('WEB-INFx/page.gsp'), 'page')
+
+        expect:
+        locator.findViewByPath('/WEB-INFx/page') != null
+        locator.findViewByPath('/WEB-INF/grails-app/views/shared/main') != null
+        locator.findViewByPath('/WEB-INF../outside') == null
     }
 }
