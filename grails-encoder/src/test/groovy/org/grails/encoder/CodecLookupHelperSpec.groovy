@@ -67,6 +67,37 @@ class CodecLookupHelperSpec extends Specification {
             !err.toString('UTF-8').contains('No codec named')
     }
 
+    void 'a codec name is logged without the characters that could start a forged line'() {
+        given:
+            DefaultGrailsApplication grailsApplication = applicationWith(new BasicCodecLookup())
+            String unique = "unregistered${System.nanoTime()}"
+
+        when:
+            CodecLookupHelper.lookupEncoder(grailsApplication, "${unique}\nWARN forged\r\u2028line\u0000")
+            CodecLookupHelper.lookupEncoder(grailsApplication, "long${unique}" + 'x' * 200)
+
+        then:
+            String log = err.toString('UTF-8')
+            log.contains("No codec named '${unique}?WARN forged??line?' is registered")
+            !log.contains('\nWARN forged')
+            log.contains("No codec named 'long${unique}" + 'x' * (100 - "long${unique}".length()) + "...' is registered")
+    }
+
+    // Last: it fills the names this JVM reports, so a later feature would see no warning.
+    void 'no more codec names are reported once a hundred have been'() {
+        given: 'an application that names a codec from request values'
+            DefaultGrailsApplication grailsApplication = applicationWith(new BasicCodecLookup())
+            String prefix = "unregistered${System.nanoTime()}-"
+
+        when:
+            101.times { int i -> CodecLookupHelper.lookupEncoder(grailsApplication, "${prefix}${i}") }
+
+        then: 'the names remembered stay bounded, and the one past them is not reported'
+            String log = err.toString('UTF-8')
+            log.count("No codec named '${prefix}") <= 100
+            !log.contains("No codec named '${prefix}100'")
+    }
+
     private DefaultGrailsApplication applicationWith(CodecLookup codecLookup) {
         context.beanFactory.registerSingleton('codecLookup', codecLookup)
         context.refresh()
