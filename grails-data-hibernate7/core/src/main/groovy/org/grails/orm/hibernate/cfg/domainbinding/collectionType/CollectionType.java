@@ -71,14 +71,28 @@ public abstract class CollectionType {
      * unless it names a {@link UserCollectionType}: that one is the collection type of the property.
      */
     public String getTypeName(HibernateToManyProperty property) {
-        if (property instanceof HibernateToManyCollectionProperty && !namesUserCollectionType(property)) {
+        String typeName = property.getTypeName();
+        if (property instanceof HibernateToManyCollectionProperty && !namesUserCollectionType(property, typeName)) {
             return null;
         }
-        return property.getTypeName();
+        return typeName;
     }
 
-    private static boolean namesUserCollectionType(HibernateToManyProperty property) {
+    /**
+     * Whether the type of the property is a user collection type: the {@code type} of its own mapping, or the {@code user-type} that
+     * the mapping of its owner, or {@code grails.gorm.default.mapping}, registers for its class, which is the name the property
+     * resolves for its type.
+     */
+    private static boolean namesUserCollectionType(HibernateToManyProperty property, String typeName) {
         Class<?> userType = property.getUserType();
+        if (userType == null && typeName != null) {
+            try {
+                userType = Class.forName(typeName, true, Thread.currentThread().getContextClassLoader());
+            }
+            catch (ClassNotFoundException | LinkageError ignored) {
+                // not a class name, as the text type of the elements is not
+            }
+        }
         return userType != null && UserCollectionType.class.isAssignableFrom(userType);
     }
 }

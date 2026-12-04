@@ -22,8 +22,15 @@ import grails.gorm.annotation.Entity
 import grails.gorm.hibernate.HibernateEntity
 import grails.gorm.tests.HibernateGormDatastoreSpec
 import org.hibernate.Length
+import org.hibernate.collection.spi.PersistentCollection
+import org.hibernate.collection.spi.PersistentMap
+import org.hibernate.collection.spi.PersistentSet
+import org.hibernate.engine.spi.SharedSessionContractImplementor
 import org.hibernate.mapping.Collection
 import org.hibernate.mapping.Column
+import org.hibernate.metamodel.CollectionClassification
+import org.hibernate.persister.collection.CollectionPersister
+import org.hibernate.usertype.UserCollectionType
 import spock.lang.Issue
 import spock.lang.Unroll
 
@@ -37,7 +44,7 @@ import spock.lang.Unroll
 class MapElementColumnSpec extends HibernateGormDatastoreSpec {
 
     void setupSpec() {
-        manager.registerDomainClasses(MapEltPlain, MapEltText, MapEltMaxSize, MapEltJoinColumn,
+        manager.registerDomainClasses(MapEltPlain, MapEltText, MapEltMaxSize, MapEltJoinColumn, MapEltUserTypeMapping, SetEltUserTypeMapping,
                 ListEltText, ListEltMaxSize, ListEltInList)
     }
 
@@ -79,6 +86,13 @@ class MapElementColumnSpec extends HibernateGormDatastoreSpec {
     void "an inList whose allowed values are lists leaves the length of the element column"() {
         expect:
         elementColumn(ListEltInList, 'body').length == null
+    }
+
+    void "a user collection type registered with a user-type mapping is the collection type of a map and a set, and text still applies to the elements only"() {
+        expect: 'the type registered for the class of the property is the collection type, not the text type of the elements'
+        datastore.getMetadata().getCollectionBinding(MapEltUserTypeMapping.name + '.body').typeName == MapEltUserType.name
+        datastore.getMetadata().getCollectionBinding(SetEltUserTypeMapping.name + '.tags').typeName == SetEltUserType.name
+        datastore.getMetadata().getCollectionBinding(MapEltText.name + '.body').typeName == null
     }
 
     void "a join table column configuration names the element column of a map"() {
@@ -150,5 +164,108 @@ class ListEltInList implements HibernateEntity<ListEltInList> {
 
     static constraints = {
         body inList: [['a'], ['b']]
+    }
+}
+
+@Entity
+class MapEltUserTypeMapping implements HibernateEntity<MapEltUserTypeMapping> {
+    Map<String, String> body
+
+    static mapping = {
+        'user-type'(type: MapEltUserType, class: Map)
+    }
+}
+
+@Entity
+class SetEltUserTypeMapping implements HibernateEntity<SetEltUserTypeMapping> {
+    Set<String> tags
+    static hasMany = [tags: String]
+
+    static mapping = {
+        'user-type'(type: SetEltUserType, class: Set)
+    }
+}
+
+class MapEltUserType implements UserCollectionType {
+
+    CollectionClassification getClassification() {
+        CollectionClassification.MAP
+    }
+
+    Class<?> getCollectionClass() {
+        Map
+    }
+
+    PersistentCollection<?> instantiate(SharedSessionContractImplementor session, CollectionPersister persister) {
+        new PersistentMap(session)
+    }
+
+    PersistentCollection<?> wrap(SharedSessionContractImplementor session, Object collection) {
+        new PersistentMap(session, (Map) collection)
+    }
+
+    Iterator<?> getElementsIterator(Object collection) {
+        ((Map) collection).values().iterator()
+    }
+
+    boolean contains(Object collection, Object entity) {
+        ((Map) collection).containsValue(entity)
+    }
+
+    Object indexOf(Object collection, Object entity) {
+        ((Map) collection).find { it.value == entity }?.key
+    }
+
+    Object replaceElements(Object original, Object target, CollectionPersister persister, Object owner, Map copyCache,
+                           SharedSessionContractImplementor session) {
+        ((Map) target).clear()
+        ((Map) target).putAll((Map) original)
+        target
+    }
+
+    Object instantiate(int anticipatedSize) {
+        anticipatedSize < 0 ? new HashMap() : new HashMap(anticipatedSize)
+    }
+}
+
+class SetEltUserType implements UserCollectionType {
+
+    CollectionClassification getClassification() {
+        CollectionClassification.SET
+    }
+
+    Class<?> getCollectionClass() {
+        Set
+    }
+
+    PersistentCollection<?> instantiate(SharedSessionContractImplementor session, CollectionPersister persister) {
+        new PersistentSet(session)
+    }
+
+    PersistentCollection<?> wrap(SharedSessionContractImplementor session, Object collection) {
+        new PersistentSet(session, (Set) collection)
+    }
+
+    Iterator<?> getElementsIterator(Object collection) {
+        ((Set) collection).iterator()
+    }
+
+    boolean contains(Object collection, Object entity) {
+        ((Set) collection).contains(entity)
+    }
+
+    Object indexOf(Object collection, Object entity) {
+        null
+    }
+
+    Object replaceElements(Object original, Object target, CollectionPersister persister, Object owner, Map copyCache,
+                           SharedSessionContractImplementor session) {
+        ((Set) target).clear()
+        ((Set) target).addAll((Set) original)
+        target
+    }
+
+    Object instantiate(int anticipatedSize) {
+        anticipatedSize < 0 ? new HashSet() : new HashSet(anticipatedSize)
     }
 }
