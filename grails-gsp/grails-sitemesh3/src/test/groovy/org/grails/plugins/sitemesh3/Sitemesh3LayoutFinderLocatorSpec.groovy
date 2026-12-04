@@ -109,6 +109,9 @@ class Sitemesh3LayoutFinderLocatorSpec extends Specification {
 
         where:
         layoutName << ['../../../../outside', '../WEB-INF../outside', '%2e%2e/%2e%2e/%2e%2e/%2e%2e/outside',
+                       // Before the finder resolved a name's segments past a colon, cleanPath kept these as they
+                       // were, so they named no file; they check that a resolved path that names a location once the
+                       // locator removes its prefix is refused.
                        '../WEB-INFfile:OUTSIDE/outside', '../WEB-INFgrails-app/views/file:OUTSIDE/outside',
                        '../grails-app/views/grails-app/views/file:OUTSIDE/outside',
                        '../WEB-INFclasspath:/org/grails/plugins/sitemesh3/outsideViews',
