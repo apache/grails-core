@@ -523,6 +523,25 @@ class NavigableMapSpec extends Specification {
     }
 
     @Issue('#16766')
+    void 'a new leaf merged into a block that holds both the key with dots and the nested path is added to both, through merge(Map)'() {
+        given: 'both shapes are present, as a path merged first and a key with dots merged after leave them'
+        NavigableMap config = new NavigableMap()
+        config.merge([block: [a: [b: [x: 'old']]]], true)
+        config.merge([block: ['a.b': [x: 'old', sibling: 'keep']]], true)
+
+        when: 'a leaf that neither shape holds yet is merged as a nested map'
+        config.merge([block: [a: [b: [y: 'new']]]], true)
+
+        then: 'a read of the dotted flat key, of the nested path and of the nested map all find it, and nothing is lost'
+        config.navigate('block', 'a', 'b', 'y') == 'new'
+        config.get('block.a.b.y') == 'new'
+        config.navigate('block').get('a.b').y == 'new'
+        config.navigate('block').get('a.b').x == 'old'
+        config.navigate('block').get('a.b').sibling == 'keep'
+        config.navigate('block', 'a', 'b', 'x') == 'old'
+    }
+
+    @Issue('#16766')
     void 'a nested map merged over a key with dots that holds a scalar replaces the scalar when the name ends there'() {
         given:
         NavigableMap config = new NavigableMap()

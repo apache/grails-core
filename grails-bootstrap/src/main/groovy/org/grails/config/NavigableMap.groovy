@@ -531,9 +531,10 @@ class NavigableMap implements Map<String, Object>, Cloneable {
         Object nestedForm = targetMap.get(sourceKey)
         Set<String> written = new HashSet<>()
         leaves.each { String name, Object leaf ->
-            if (nestedForm instanceof Map && nestedHolds((Map) nestedForm, name)) {
-                // the block holds the nested form of this name too: it stays nested, so that the key with dots and the
-                // nested path are written in step and a read of either gives the value merged last
+            if (nestedForm instanceof Map && nestedHoldsHeldKey((Map) nestedForm, targetMap, prefix, name)) {
+                // the block holds the nested form of this name too, or of the map it is in, so that a new leaf is added to it:
+                // it stays nested, so that the key with dots and the nested path are written in step and a read of either
+                // gives the value merged last
                 if (writeIntoHeldPrefix(rootMap, path, targetMap, prefix, name, leaf, parseFlatKeys)) {
                     return
                 }
@@ -571,6 +572,25 @@ class NavigableMap implements Map<String, Object>, Cloneable {
                 }
                 mergeMapEntry(rootMap, path, targetMap, heldKey, rest, parseFlatKeys)
                 return true
+            }
+            dot = name.lastIndexOf('.', dot - 1)
+        }
+        false
+    }
+
+    /**
+     * Whether the nested form holds what the held key that takes the leaf holds: the leaf itself, or the map under the key with
+     * dots that the leaf is written into, so a leaf the nested form does not hold yet is added to it in step with that key.
+     */
+    private static boolean nestedHoldsHeldKey(Map nestedForm, NavigableMap targetMap, String prefix, String name) {
+        if (nestedHolds(nestedForm, name)) {
+            return true
+        }
+        int dot = name.lastIndexOf('.')
+        while (dot > 0) {
+            String held = name.substring(0, dot)
+            if (targetMap.get(prefix + held) instanceof Map) {
+                return nestedHolds(nestedForm, held)
             }
             dot = name.lastIndexOf('.', dot - 1)
         }
