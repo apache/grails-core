@@ -317,6 +317,9 @@ public class JpaCriteriaQueryCreator<T> {
         aliasJoinTypes.forEach((path, types) -> fetchTypes.computeIfPresent(path, (fetched, type) ->
                 !replacedByAlias.contains(path) &&
                         (types.contains(type) || type == context.getJoinTracker().plannedType(path)) ? JoinType.LEFT : type));
+        Set<String> graphBags = hibernateQuery == null ? Collections.emptySet() :
+                hibernateQuery.getEntityGraphAttributes().stream()
+                        .flatMap(attribute -> bagsOnPath(attribute).stream()).collect(Collectors.toSet());
         Map<String, Fetch<?, ?>> fetches = new HashMap<>();
         Map<String, From<?, ?>> projectionJoins = new HashMap<>();
         requested.forEach((path, joinType) -> {
@@ -381,7 +384,10 @@ public class JpaCriteriaQueryCreator<T> {
                 listsInstancesOnce |= blockSortedByOther && !deferred && blockPaths.containsAll(criteriaJoinedCollections);
                 return;
             }
-            deferredNextToBlock |= deferredNextToCriteria;
+            // and so is a bag that the query fetches next to another bag that an entity graph hint names, which
+            // Hibernate fetches with the query
+            boolean deferredNextToGraph = bag != null && graphBags.stream().anyMatch(graphBag -> !graphBag.equals(bag));
+            deferredNextToBlock |= deferredNextToCriteria || deferredNextToGraph;
             if (countsList && (deferredNextToBlock || deferredNextToAlias) && goesThrough(sortedPaths, path)) {
                 // the pages of a list sorted by the bag go through the rows of its join, so the total counts those
                 // rows, as for any sort by a collection; the sort joins the bag as the fetch would have

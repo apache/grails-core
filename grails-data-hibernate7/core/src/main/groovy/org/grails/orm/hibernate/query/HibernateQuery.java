@@ -36,6 +36,8 @@ import java.util.Set;
 
 import groovy.lang.Closure;
 
+import jakarta.persistence.AttributeNode;
+import jakarta.persistence.EntityGraph;
 import jakarta.persistence.Tuple;
 import jakarta.persistence.criteria.CriteriaQuery;
 import jakarta.persistence.criteria.JoinType;
@@ -676,6 +678,21 @@ public class HibernateQuery extends Query {
      */
     public void setHint(String name, Object value) {
         hints.put(name, value);
+    }
+
+    /**
+     * The attributes that the entity graph hints of the query name, which Hibernate fetches with the query.
+     */
+    Set<String> getEntityGraphAttributes() {
+        Set<String> attributes = new LinkedHashSet<>();
+        for (Object hint : hints.values()) {
+            if (hint instanceof EntityGraph<?> graph) {
+                for (AttributeNode<?> node : graph.getAttributeNodes()) {
+                    attributes.add(node.getAttributeName());
+                }
+            }
+        }
+        return attributes;
     }
 
     public void setFetchSize(Integer fetchSize) {
