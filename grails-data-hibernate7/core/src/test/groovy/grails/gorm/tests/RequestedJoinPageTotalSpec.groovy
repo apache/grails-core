@@ -1,0 +1,221 @@
+/*
+ * Licensed to the Apache Software Foundation (ASF) under one
+ * or more contributor license agreements. See the NOTICE file
+ * distributed with this work for additional information
+ * regarding copyright ownership. The ASF licenses this file
+ * to you under the Apache License, Version 2.0 (the
+ * "License"); you may not use this file except in compliance
+ * with the License. You may obtain a copy of the License at
+ *
+ *   https://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing,
+ * software distributed under the License is distributed on an
+ * "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY
+ * KIND, either express or implied. See the License for the
+ * specific language governing permissions and limitations
+ * under the License.
+ */
+package grails.gorm.tests
+
+import grails.gorm.annotation.Entity
+import org.apache.grails.data.hibernate7.core.GrailsDataHibernate7TckManager
+import org.apache.grails.data.testing.tck.base.GrailsDataTckSpec
+import spock.lang.Issue
+import spock.lang.PendingFeature
+
+import jakarta.persistence.criteria.JoinType
+
+/**
+ * The pages of a list that fetches a collection name what its total counts: next to criteria on another collection,
+ * next to a right join whose rows without an instance the list keeps as one {@code null}, for a cursor, and for a
+ * finder that returns one instance.
+ */
+class RequestedJoinPageTotalSpec extends GrailsDataTckSpec<GrailsDataHibernate7TckManager> {
+
+    void setupSpec() {
+        manager.registerDomainClasses(RequestedJoinPageTotalTeam, RequestedJoinPageTotalMember, RequestedJoinPageTotalBadge,
+                RequestedJoinPageTotalClub, RequestedJoinPageTotalTrophy)
+    }
+
+    void setup() {
+        def firstClub = new RequestedJoinPageTotalClub(name: 'First').save(failOnError: true)
+        def secondClub = new RequestedJoinPageTotalClub(name: 'Second').save(failOnError: true)
+        def badges = ['a', 'b', 'c'].collect { new RequestedJoinPageTotalBadge(name: it).save(failOnError: true) }
+        new RequestedJoinPageTotalTeam(name: 'A', active: true, club: firstClub)
+                .addToMembers(name: 'a1', badge: badges[0])
+                .addToMembers(name: 'a2', badge: badges[1])
+                .addToTrophies(name: 't1')
+                .addToTrophies(name: 't2')
+                .save(failOnError: true)
+        new RequestedJoinPageTotalTeam(name: 'B', active: true, club: secondClub)
+                .addToMembers(name: 'b1', badge: badges[2])
+                .addToTrophies(name: 't3')
+                .save(failOnError: true, flush: true)
+        manager.session.clear()
+    }
+
+    @Issue('https://github.com/apache/grails-core/issues/17329')
+    @PendingFeature(reason = 'the pages go through the rows of the alias and count counts the teams, as on 8.0.x')
+    void 'aliased collection pages agree with their total and direct count'() {
+        when:
+        def pages = (0..3).collect { int index ->
+            manager.session.clear()
+            def page = RequestedJoinPageTotalTeam.createCriteria().list(max: 1, offset: index) {
+                join('members', JoinType.LEFT)
+                createAlias('members', 'm', 1)
+                order('m.badge.name', 'asc')
+            }
+            [names: page*.name, total: page.totalCount]
+        }
+        manager.session.clear()
+        def count = RequestedJoinPageTotalTeam.createCriteria().count {
+            join('members', JoinType.LEFT)
+            createAlias('members', 'm', 1)
+            order('m.badge.name', 'asc')
+        }
+
+        then:
+        [pages: pages, count: count] == [pages: [
+                [names: ['A'], total: 2], [names: ['B'], total: 2],
+                [names: [], total: 2], [names: [], total: 2]], count: 2]
+    }
+
+    void 'collection block page totals match the rows traversed'() {
+        when:
+        def pages = (0..3).collect { int index ->
+            manager.session.clear()
+            def page = RequestedJoinPageTotalTeam.createCriteria().list(max: 1, offset: index) {
+                members { like('name', '%') }
+                order('members.badge.name', 'asc')
+            }
+            [names: page*.name, total: page.totalCount]
+        }
+
+        then:
+        pages.collectMany { it.names }.size() == pages[0].total
+    }
+
+    void 'nested deferred fetch page totals match separate collection criteria'() {
+        when:
+        def pages = (0..5).collect { int index ->
+            manager.session.clear()
+            def page = RequestedJoinPageTotalTeam.createCriteria().list(max: 1, offset: index,
+                    sort: 'members.team.name', fetch: ['members.badge': JoinType.LEFT]) {
+                like('trophies.name', '%')
+            }
+            [names: page*.name, total: page.totalCount]
+        }
+
+        then:
+        pages.collectMany { it.names }.size() == pages[0].total
+    }
+
+    void 'single result pages follow distinct roots for #api'() {
+        when:
+        def names = (0..2).collect { int index ->
+            manager.session.clear()
+            def result
+            if (api == 'get') {
+                result = RequestedJoinPageTotalTeam.createCriteria().get {
+                    join('members', JoinType.LEFT)
+                    order('members.badge.name', 'asc')
+                    firstResult(index)
+                    maxResults(1)
+                }
+            }
+            else if (api == 'findWhere') {
+                result = RequestedJoinPageTotalTeam.findWhere([active: true],
+                        [fetch: [members: 'join'], sort: 'members.badge.name', offset: index])
+            }
+            else {
+                result = RequestedJoinPageTotalTeam.find(new RequestedJoinPageTotalTeam(active: true),
+                        [fetch: [members: 'join'], sort: 'members.badge.name', offset: index])
+            }
+            result?.name
+        }
+
+        then:
+        names == ['A', 'B', null]
+
+        where:
+        api << ['get', 'findWhere', 'find']
+    }
+
+    void 'scroll keeps each fetched root once'() {
+        when:
+        def names = []
+        def cursor = RequestedJoinPageTotalTeam.createCriteria().scroll {
+            join('members', JoinType.LEFT)
+            order('members.badge.name', 'asc')
+        }
+        try {
+            while (cursor.next()) {
+                names << cursor.get().name
+            }
+        }
+        finally {
+            cursor.close()
+        }
+
+        then:
+        names == ['A', 'B']
+    }
+
+    void 'large maximum does not overflow an in-memory page boundary'() {
+        when:
+        def page = RequestedJoinPageTotalTeam.list(max: Integer.MAX_VALUE, offset: 1,
+                sort: 'members.badge.name', fetch: [members: JoinType.LEFT])
+
+        then:
+        page*.name == ['B']
+    }
+
+    void 'distinct root count includes surviving unmatched right row'() {
+        given:
+        new RequestedJoinPageTotalClub(name: 'Unmatched one').save(failOnError: true)
+        new RequestedJoinPageTotalClub(name: 'Unmatched two').save(failOnError: true, flush: true)
+        manager.session.clear()
+
+        when:
+        def page = RequestedJoinPageTotalTeam.list(max: 10, sort: 'members.team.id',
+                fetch: [club: JoinType.RIGHT, members: JoinType.LEFT])
+        def actual = [names: page.collect { it?.name }.sort(), total: page.totalCount]
+
+        then:
+        actual == [names: [null, 'A', 'B'], total: 3]
+    }
+}
+
+@Entity
+class RequestedJoinPageTotalTeam {
+    String name
+    boolean active
+    RequestedJoinPageTotalClub club
+    Set<RequestedJoinPageTotalMember> members
+    Set<RequestedJoinPageTotalTrophy> trophies
+    static hasMany = [members: RequestedJoinPageTotalMember, trophies: RequestedJoinPageTotalTrophy]
+}
+
+@Entity
+class RequestedJoinPageTotalMember {
+    String name
+    RequestedJoinPageTotalBadge badge
+    static belongsTo = [team: RequestedJoinPageTotalTeam]
+}
+
+@Entity
+class RequestedJoinPageTotalBadge {
+    String name
+}
+
+@Entity
+class RequestedJoinPageTotalClub {
+    String name
+}
+
+@Entity
+class RequestedJoinPageTotalTrophy {
+    String name
+    static belongsTo = [team: RequestedJoinPageTotalTeam]
+}

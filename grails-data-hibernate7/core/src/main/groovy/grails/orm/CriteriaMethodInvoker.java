@@ -110,10 +110,17 @@ public class CriteriaMethodInvoker {
         try {
             return runCriteriaConstruction(method, args);
         } finally {
-            typedJoins.clear();
-            blockJoinsInJunctions.clear();
             builder.resetQueryState();
         }
+    }
+
+    /**
+     * Forgets the joins of the query that has run, also when the builder ran it without a closure, so that they
+     * do not reach the next query of the builder.
+     */
+    void resetQueryState() {
+        typedJoins.clear();
+        blockJoinsInJunctions.clear();
     }
 
     private Object runCriteriaConstruction(CriteriaMethods method, Object... args) {

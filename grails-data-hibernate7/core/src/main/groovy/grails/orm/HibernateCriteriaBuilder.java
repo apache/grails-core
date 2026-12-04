@@ -1543,6 +1543,7 @@ public class HibernateCriteriaBuilder extends GroovyObjectSupport implements Bui
         hibernateQuery = new HibernateQuery(
                 (HibernateSession) hibernateQuery.getSession(), hibernateQuery.getEntity());
         hibernateQuery.setRowForEachElement(true);
+        criteriaMethodInvoker.resetQueryState();
         uniqueResult = false;
         scroll = false;
         count = false;

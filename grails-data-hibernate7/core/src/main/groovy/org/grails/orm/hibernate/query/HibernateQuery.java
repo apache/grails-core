@@ -49,6 +49,7 @@ import org.hibernate.Hibernate;
 import org.hibernate.ScrollableResults;
 import org.hibernate.Session;
 import org.hibernate.SessionFactory;
+import org.hibernate.graph.GraphParser;
 import org.hibernate.query.QueryFlushMode;
 import org.hibernate.query.criteria.HibernateCriteriaBuilder;
 import org.hibernate.query.criteria.JpaCriteriaQuery;
@@ -727,6 +728,20 @@ public class HibernateQuery extends Query {
         for (Object hint : hints.values()) {
             if (hint instanceof EntityGraph<?> graph) {
                 addAttributePaths("", graph.getAttributeNodes(), attributes);
+            } else if (hint instanceof String text) {
+                // a graph that the hint gives as text, which Hibernate parses when it applies the hint
+                // in the form EntityName(attributes)
+                int start = text.indexOf('(');
+                int end = text.lastIndexOf(')');
+                if (start < 0 || end < start) {
+                    continue;
+                }
+                try {
+                    addAttributePaths("", GraphParser.parse(entity.getJavaClass(), text.substring(start + 1, end),
+                            getCurrentSession().getSessionFactory()).getAttributeNodes(), attributes);
+                } catch (RuntimeException ignored) {
+                    // no graph of this query: Hibernate reports what it cannot read when it applies the hint
+                }
             }
         }
         return attributes;

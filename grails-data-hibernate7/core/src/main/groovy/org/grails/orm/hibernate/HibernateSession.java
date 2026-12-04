@@ -28,6 +28,7 @@ import java.util.HashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 
 import jakarta.persistence.FlushModeType;
@@ -80,6 +81,8 @@ import org.grails.datastore.mapping.reflect.ClassPropertyFetcher;
 import org.grails.datastore.mapping.transactions.Transaction;
 import org.grails.orm.hibernate.cfg.domainbinding.hibernate.GrailsHibernatePersistentEntity;
 import org.grails.orm.hibernate.cfg.domainbinding.hibernate.HibernatePersistentEntity;
+import org.grails.orm.hibernate.cfg.domainbinding.hibernate.HibernatePersistentProperty;
+import org.grails.orm.hibernate.cfg.domainbinding.hibernate.HibernateToManyProperty;
 import org.grails.orm.hibernate.proxy.HibernateProxyHandler;
 import org.grails.orm.hibernate.query.HibernateHqlQueryCreator;
 import org.grails.orm.hibernate.query.HibernateQuery;
@@ -493,7 +496,8 @@ public class HibernateSession extends AbstractAttributeStoringSession implements
             detached.getJoinTypes().forEach(selection::join);
         }
         selection.projections().id();
-        List<?> identifiers = selection.list();
+        // a right join lists a null for a row without an instance, which has nothing to update or delete
+        List<?> identifiers = ((List<?>) selection.list()).stream().filter(Objects::nonNull).toList();
         ApplicationEventPublisher applicationEventPublisher = datastore.getApplicationEventPublisher();
         int changed = 0;
         for (int from = 0; from < identifiers.size(); from += IDENTIFIER_BATCH_SIZE) {
@@ -629,6 +633,11 @@ public class HibernateSession extends AbstractAttributeStoringSession implements
         for (int i = 0; i < tokens.length; i++) {
             PersistentProperty<?> property = currentEntity != null ? currentEntity.getPropertyByName(tokens[i]) : null;
             if (!(property instanceof Association<?> association) || property instanceof Embedded || (property instanceof Basic && i != last)) {
+                return null;
+            }
+            if (property instanceof ToMany && property instanceof HibernatePersistentProperty mapped &&
+                    !HibernateToManyProperty.isBoundAsCollection(mapped)) {
+                // a collection that is mapped to a column of its owner, as a serializable one is, has nothing to join
                 return null;
             }
             PersistentEntity associatedEntity = association.getAssociatedEntity();
