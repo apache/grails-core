@@ -346,9 +346,9 @@ public class DefaultGroovyPageLocator implements GroovyPageLocator, ResourceLoad
      * {@code /book/../shared/main}, but a URI such as {@code /../main} names no page. Nor does a URI that contains
      * {@code %}.
      *
-     * <p>The URI is checked as given and with its view location prefixes removed, as
-     * {@link #resolveSearchPaths(String)} removes them before looking the URI up: every search path is that URI, or
-     * that URI under a directory.</p>
+     * <p>The URI is checked as given and, where {@link #removesViewLocationPrefixes()}, with its view location
+     * prefixes removed, as {@link #resolveSearchPaths(String)} removes them before looking the URI up: every search
+     * path is that URI, or that URI under a directory.</p>
      *
      * @param uri the URI of a view, template or layout
      * @return true if the URI names no page because it reaches above the directory it is looked up in
@@ -360,7 +360,20 @@ public class DefaultGroovyPageLocator implements GroovyPageLocator, ResourceLoad
         if (uri.indexOf('%') >= 0) {
             return true;
         }
-        return hasParentSegment(uri) || hasParentSegment(removeViewLocationPrefixes(uri));
+        return hasParentSegment(uri)
+                || (removesViewLocationPrefixes() && hasParentSegment(removeViewLocationPrefixes(uri)));
+    }
+
+    /**
+     * Whether {@link #resolveSearchPaths(String)} removes the view location prefixes ({@code /WEB-INF} and
+     * {@code grails-app/views}) from a URI before looking it up. A subclass whose search paths keep them, such as one
+     * that looks every URI up under a fixed template root, returns {@code false}, so that
+     * {@link #reachesAboveRoot(String)} checks the URI only as it is looked up.
+     *
+     * @return true, unless a subclass looks a URI up with its view location prefixes
+     */
+    protected boolean removesViewLocationPrefixes() {
+        return true;
     }
 
     /**
