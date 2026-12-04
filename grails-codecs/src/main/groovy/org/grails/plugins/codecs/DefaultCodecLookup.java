@@ -27,6 +27,7 @@ import java.util.Objects;
 import org.springframework.context.ApplicationContext;
 import org.springframework.core.OrderComparator;
 
+import grails.config.Config;
 import grails.core.GrailsApplication;
 import grails.core.GrailsClass;
 import grails.core.support.GrailsApplicationAware;
@@ -46,9 +47,12 @@ import org.grails.encoder.impl.RawCodec;
 public class DefaultCodecLookup extends BasicCodecLookup implements GrailsApplicationAware {
 
     /**
-     * The codecs every application has: the codec artefacts the codecs plugin provides, and the
-     * ones this lookup registers itself when the application has no codec artefacts at all, as a
-     * Spring Boot application that renders GSP views without the Grails plugin system has none.
+     * The codecs every application has: the codec artefacts the codecs plugin provides. A Spring
+     * Boot application that renders GSP views without the Grails plugin system has no codec
+     * artefacts, and this lookup registers these for it once it sets a codec with one of the
+     * grails.views.gsp.codecs.* settings, grails.views.default.codec or grails.views.gsp.htmlcodec.
+     * Until then it registers none, and GSP writes every expression as it is, although its own
+     * default names the HTML codec.
      */
     public static final List<Class<?>> DEFAULT_CODECS = List.of(
             HTMLCodec.class,
@@ -57,6 +61,19 @@ public class DefaultCodecLookup extends BasicCodecLookup implements GrailsApplic
             HTMLJSCodec.class,
             URLCodec.class,
             RawCodec.class);
+
+    /**
+     * The settings that choose a codec. An application without codec artefacts that sets any of
+     * them gets the {@link #DEFAULT_CODECS}.
+     */
+    private static final List<String> CODEC_SETTINGS = List.of(
+            "grails.views.gsp.codecs.expression",
+            "grails.views.gsp.codecs.scriptlet",
+            "grails.views.gsp.codecs.staticparts",
+            "grails.views.gsp.codecs.taglib",
+            "grails.views.gsp.codecs.taglibdefault",
+            "grails.views.default.codec",
+            HTMLCodec.CONFIG_PROPERTY_GSP_HTMLCODEC);
 
     protected ApplicationContext applicationContext;
     protected GrailsApplication grailsApplication;
@@ -72,7 +89,7 @@ public class DefaultCodecLookup extends BasicCodecLookup implements GrailsApplic
 
     protected void registerCodecs() {
         List<GrailsClass> codecs = Arrays.asList(grailsApplication.getArtefacts(CodecArtefactHandler.TYPE));
-        if (codecs.isEmpty()) {
+        if (codecs.isEmpty() && setsCodec()) {
             codecs = defaultCodecs();
         }
         Collections.sort(codecs, OrderComparator.INSTANCE);
@@ -80,6 +97,19 @@ public class DefaultCodecLookup extends BasicCodecLookup implements GrailsApplic
         for (GrailsClass grailsClass : codecs) {
             registerCodec((GrailsCodecClass) grailsClass);
         }
+    }
+
+    private boolean setsCodec() {
+        Config config = grailsApplication.getConfig();
+        if (config == null) {
+            return false;
+        }
+        for (String setting : CODEC_SETTINGS) {
+            if (config.getProperty(setting, String.class) != null) {
+                return true;
+            }
+        }
+        return false;
     }
 
     private List<GrailsClass> defaultCodecs() {

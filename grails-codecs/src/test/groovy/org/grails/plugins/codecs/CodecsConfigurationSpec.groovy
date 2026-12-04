@@ -77,13 +77,11 @@ class CodecsConfigurationSpec extends Specification {
             'html4'          | "&lt;a href=&#39;x&#39;&gt;Vid&eacute;o @ ` \\ \u2028&lt;/a&gt;"
     }
 
-    void 'an application without codec artefacts gets the codecs the codecs plugin provides'() {
+    void 'an application without codec artefacts that sets #setting gets the codecs the codecs plugin provides'() {
         given: 'an application whose codecs plugin never ran, as in a Spring Boot application rendering GSP views'
             DefaultGrailsApplication grailsApplication = new DefaultGrailsApplication()
-            if (htmlCodecSetting != null) {
-                grailsApplication.config[HTMLCodec.CONFIG_PROPERTY_GSP_HTMLCODEC] = htmlCodecSetting
-                grailsApplication.configChanged()
-            }
+            grailsApplication.config[setting] = value
+            grailsApplication.configChanged()
             grailsApplication.initialise()
             AnnotationConfigApplicationContext context = new AnnotationConfigApplicationContext()
             grailsApplication.mainContext = context
@@ -106,9 +104,37 @@ class CodecsConfigurationSpec extends Specification {
             context?.close()
 
         where:
-            htmlCodecSetting | expectedHtml
-            null             | '&lt;a href=&quot;x&quot;&gt;\u00E9&lt;/a&gt;'
-            'html4'          | '&lt;a href=&quot;x&quot;&gt;&eacute;&lt;/a&gt;'
+            setting                                | value  | expectedHtml
+            'grails.views.gsp.codecs.expression'   | 'html' | '&lt;a href=&quot;x&quot;&gt;\u00E9&lt;/a&gt;'
+            'grails.views.gsp.codecs.expression'   | 'none' | '&lt;a href=&quot;x&quot;&gt;\u00E9&lt;/a&gt;'
+            'grails.views.gsp.codecs.scriptlet'    | 'html' | '&lt;a href=&quot;x&quot;&gt;\u00E9&lt;/a&gt;'
+            'grails.views.gsp.codecs.staticparts'  | 'none' | '&lt;a href=&quot;x&quot;&gt;\u00E9&lt;/a&gt;'
+            'grails.views.gsp.codecs.taglib'       | 'html' | '&lt;a href=&quot;x&quot;&gt;\u00E9&lt;/a&gt;'
+            'grails.views.gsp.codecs.taglibdefault' | 'html' | '&lt;a href=&quot;x&quot;&gt;\u00E9&lt;/a&gt;'
+            'grails.views.default.codec'           | 'html' | '&lt;a href=&quot;x&quot;&gt;\u00E9&lt;/a&gt;'
+            HTMLCodec.CONFIG_PROPERTY_GSP_HTMLCODEC | 'html4' | '&lt;a href=&quot;x&quot;&gt;&eacute;&lt;/a&gt;'
+    }
+
+    void 'an application without codec artefacts that sets no codec gets no codecs'() {
+        given: 'a Spring Boot application rendering GSP views that sets no codec, which GSP leaves unencoded'
+            DefaultGrailsApplication grailsApplication = new DefaultGrailsApplication()
+            grailsApplication.initialise()
+            AnnotationConfigApplicationContext context = new AnnotationConfigApplicationContext()
+            grailsApplication.mainContext = context
+            context.beanFactory.registerSingleton(GrailsApplication.APPLICATION_ID, grailsApplication)
+            context.register(CodecsConfiguration)
+
+        when:
+            context.refresh()
+            CodecLookup codecLookup = context.getBean(CodecLookup)
+
+        then: 'the HTML codec GSP names by default is not found, so expressions are written as they are'
+            codecLookup.lookupEncoder('HTML') == null
+            codecLookup.lookupEncoder('JavaScript') == null
+            codecLookup.lookupEncoder('none') != null
+
+        cleanup:
+            context?.close()
     }
 
     void 'an application with codec artefacts gets only those'() {
