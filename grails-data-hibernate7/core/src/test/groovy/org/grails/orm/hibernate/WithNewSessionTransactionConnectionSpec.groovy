@@ -147,4 +147,21 @@ class WithNewSessionTransactionConnectionSpec extends Specification {
         then: 'the row of the request session is committed'
         committedAuthors('of the request') == 1
     }
+
+    void "a request session that begins a transaction in withNewSession and commits it after the scope keeps its write"() {
+        given: 'a request session that holds no connection when the scope begins'
+        bookOfADisconnectedRequestSession()
+        Transaction transaction
+
+        when: 'it begins a transaction of its own inside the scope, persists a row and flushes it, and the scope ends before the commit'
+        LazyPoolBook.withNewSession {
+            transaction = requestSession.beginTransaction()
+            requestSession.persist(new LazyPoolAuthor(name: 'after the scope'))
+            requestSession.flush()
+        }
+        transaction.commit()
+
+        then: 'the connection of the transaction was not handed back to the pool, so the commit reaches the row'
+        committedAuthors('after the scope') == 1
+    }
 }
