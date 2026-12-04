@@ -1,0 +1,97 @@
+/*
+ *  Licensed to the Apache Software Foundation (ASF) under one
+ *  or more contributor license agreements.  See the NOTICE file
+ *  distributed with this work for additional information
+ *  regarding copyright ownership.  The ASF licenses this file
+ *  to you under the Apache License, Version 2.0 (the
+ *  "License"); you may not use this file except in compliance
+ *  with the License.  You may obtain a copy of the License at
+ *
+ *    https://www.apache.org/licenses/LICENSE-2.0
+ *
+ *  Unless required by applicable law or agreed to in writing,
+ *  software distributed under the License is distributed on an
+ *  "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY
+ *  KIND, either express or implied.  See the License for the
+ *  specific language governing permissions and limitations
+ *  under the License.
+ */
+package grails.views.resolve
+
+import java.nio.file.Files
+import java.nio.file.Path
+
+import spock.lang.Specification
+import spock.lang.TempDir
+import spock.lang.Unroll
+
+import grails.plugins.GrailsPluginManager
+import grails.views.ViewConfiguration
+import org.grails.plugins.BinaryGrailsPlugin
+
+class GenericGroovyTemplateResolverSpec extends Specification {
+
+    @TempDir
+    Path tempDir
+
+    Path viewsDir
+
+    def setup() {
+        viewsDir = tempDir.resolve('a/b/app/grails-app/views')
+        Files.createDirectories(viewsDir.resolve('book'))
+        Files.createDirectories(viewsDir.resolve('shared'))
+        Files.writeString(viewsDir.resolve('book/show.gson'), 'json {}')
+        Files.writeString(viewsDir.resolve('shared/_item.gson'), 'json {}')
+        // Above the views directory, which grails-app/views/../../../.. reaches.
+        Files.writeString(tempDir.resolve('a/b/outside.gson'), 'json {}')
+        // Above a binary plugin's project directory, which grails-app/views/../../.. reaches, and where the
+        // application's views directory does not reach with as many segments.
+        Files.createDirectories(tempDir.resolve('plugin/grails-app/views/book'))
+        Files.writeString(tempDir.resolve('plugin-outside.gson'), 'json {}')
+    }
+
+    void 'a template path that uses .. and stays in the views directory resolves'() {
+        given:
+        GenericGroovyTemplateResolver resolver = new GenericGroovyTemplateResolver(baseDir: viewsDir.toFile())
+
+        expect:
+        resolver.resolveTemplate('/book/show.gson') != null
+        resolver.resolveTemplate('/book/../shared/_item.gson') != null
+    }
+
+    @Unroll('a template path that reaches above the views directory resolves no template: #path')
+    void 'a template path that reaches above the views directory resolves no template'() {
+        given:
+        GenericGroovyTemplateResolver resolver = new GenericGroovyTemplateResolver(baseDir: viewsDir.toFile())
+
+        expect:
+        resolver.resolveTemplate(path) == null
+
+        where:
+        path << ['/book/../../../../outside.gson', '/../../../outside.gson', '../../../outside.gson',
+                 '/book/./../../../../outside.gson', '//../../../outside.gson']
+    }
+
+    @Unroll('a template path that reaches above a binary plugin\'s views directory resolves no template: #path')
+    void 'a template path that reaches above a binary plugin\'s views directory resolves no template'() {
+        given: 'a binary plugin with a project directory, and an application where the path names no file'
+        BinaryGrailsPlugin plugin = Stub {
+            getProjectDirectory() >> tempDir.resolve('plugin').toFile()
+        }
+        GrailsPluginManager pluginManager = Stub {
+            getAllPlugins() >> [plugin]
+        }
+        ViewConfiguration configuration = Stub {
+            getTemplatePath() >> viewsDir.toString()
+            getPackageName() >> ''
+        }
+        PluginAwareTemplateResolver resolver = new PluginAwareTemplateResolver(configuration)
+        resolver.pluginManager = pluginManager
+
+        expect:
+        resolver.resolveTemplate(path) == null
+
+        where:
+        path << ['/../../../plugin-outside.gson', '/book/../../../../plugin-outside.gson']
+    }
+}
