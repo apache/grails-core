@@ -496,9 +496,14 @@ public class HibernateSession extends AbstractAttributeStoringSession implements
             detached.getJoinTypes().forEach(selection::join);
         }
         selection.projections().id();
-        // a right join lists a null for a row without an instance, which has nothing to update or delete
-        List<?> identifiers = ((List<?>) selection.list()).stream().filter(Objects::nonNull).toList();
         ApplicationEventPublisher applicationEventPublisher = datastore.getApplicationEventPublisher();
+        // announced as any query is, which enables the filter of a multi-tenant entity for the selection. The
+        // instances to write are those that the database selected: a listener is handed a copy of the identifiers,
+        // and what it makes of the result does not change them
+        applicationEventPublisher.publishEvent(new PreQueryEvent(datastore, selection));
+        // a right join lists a null for a row without an instance, which has nothing to update or delete
+        List<?> identifiers = ((List<?>) selection.list(session)).stream().filter(Objects::nonNull).toList();
+        applicationEventPublisher.publishEvent(new PostQueryEvent(datastore, selection, new ArrayList<>(identifiers)));
         int changed = 0;
         for (int from = 0; from < identifiers.size(); from += IDENTIFIER_BATCH_SIZE) {
             List<?> batch = identifiers.subList(from, Math.min(from + IDENTIFIER_BATCH_SIZE, identifiers.size()));

@@ -50,6 +50,8 @@ import org.hibernate.ScrollableResults;
 import org.hibernate.Session;
 import org.hibernate.SessionFactory;
 import org.hibernate.graph.GraphParser;
+import org.hibernate.jpa.LegacySpecHints;
+import org.hibernate.jpa.SpecHints;
 import org.hibernate.query.QueryFlushMode;
 import org.hibernate.query.criteria.HibernateCriteriaBuilder;
 import org.hibernate.query.criteria.JpaCriteriaQuery;
@@ -732,13 +734,22 @@ public class HibernateQuery extends Query {
         hints.put(name, value);
     }
 
+    private static final Set<String> ENTITY_GRAPH_HINTS = Set.of(
+            SpecHints.HINT_SPEC_LOAD_GRAPH, SpecHints.HINT_SPEC_FETCH_GRAPH,
+            LegacySpecHints.HINT_JAVAEE_LOAD_GRAPH, LegacySpecHints.HINT_JAVAEE_FETCH_GRAPH);
+
     /**
      * The paths of the attributes that the entity graph hints of the query name, also in their subgraphs, which
      * Hibernate fetches with the query.
      */
     Set<String> getEntityGraphAttributes() {
         Set<String> attributes = new LinkedHashSet<>();
-        for (Object hint : hints.values()) {
+        for (Map.Entry<String, Object> named : hints.entrySet()) {
+            if (!ENTITY_GRAPH_HINTS.contains(named.getKey())) {
+                // the text of any other hint, such as a comment, names nothing that the query fetches
+                continue;
+            }
+            Object hint = named.getValue();
             if (hint instanceof EntityGraph<?> graph) {
                 addAttributePaths("", graph.getAttributeNodes(), attributes);
             } else if (hint instanceof String text) {

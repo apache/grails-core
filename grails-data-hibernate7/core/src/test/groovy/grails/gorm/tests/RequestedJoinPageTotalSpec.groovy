@@ -81,34 +81,42 @@ class RequestedJoinPageTotalSpec extends GrailsDataTckSpec<GrailsDataHibernate7T
                 [names: [], total: 2], [names: [], total: 2]], count: 2]
     }
 
-    void 'collection block page totals match the rows traversed'() {
-        when:
-        def pages = (0..3).collect { int index ->
-            manager.session.clear()
-            def page = RequestedJoinPageTotalTeam.createCriteria().list(max: 1, offset: index) {
-                members { like('name', '%') }
-                order('members.badge.name', 'asc')
-            }
-            [names: page*.name, total: page.totalCount]
+    void 'offset #offset of a list with criteria in a block of the collection that it sorts through lists #expected'() {
+        when: 'the block joins the members, so the pages and the total go through the three members in the order of their badges'
+        def page = RequestedJoinPageTotalTeam.createCriteria().list(max: 1, offset: offset) {
+            members { like('name', '%') }
+            order('members.badge.name', 'asc')
         }
 
         then:
-        pages.collectMany { it.names }.size() == pages[0].total
+        [names: page*.name, total: page.totalCount] == expected
+
+        where:
+        offset || expected
+        0      || [names: ['A'], total: 3]
+        1      || [names: ['A'], total: 3]
+        2      || [names: ['B'], total: 3]
+        3      || [names: [], total: 3]
     }
 
-    void 'nested deferred fetch page totals match separate collection criteria'() {
+    void 'offset #offset of a list that fetches through the collection it sorts by, with criteria on another collection, lists #expected'() {
         when:
-        def pages = (0..5).collect { int index ->
-            manager.session.clear()
-            def page = RequestedJoinPageTotalTeam.createCriteria().list(max: 1, offset: index,
-                    sort: 'members.team.name', fetch: ['members.badge': JoinType.LEFT]) {
-                like('trophies.name', '%')
-            }
-            [names: page*.name, total: page.totalCount]
+        def page = RequestedJoinPageTotalTeam.createCriteria().list(max: 1, offset: offset,
+                sort: 'members.team.name', fetch: ['members.badge': JoinType.LEFT]) {
+            like('trophies.name', '%')
         }
 
-        then:
-        pages.collectMany { it.names }.size() == pages[0].total
+        then: 'the pages and the total go through the two teams'
+        [names: page*.name, total: page.totalCount] == expected
+
+        where:
+        offset || expected
+        0      || [names: ['A'], total: 2]
+        1      || [names: ['B'], total: 2]
+        2      || [names: [], total: 2]
+        3      || [names: [], total: 2]
+        4      || [names: [], total: 2]
+        5      || [names: [], total: 2]
     }
 
     void 'single result pages follow distinct roots for #api'() {
