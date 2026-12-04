@@ -724,8 +724,7 @@ class GlobalGrailsClassInjectorTransformation implements ASTTransformation, Comp
                 updatePluginXmlProperties(pluginClassNode, pluginVersion, pluginXml)
                 modified = true
             }
-            Collection<String> excludePatterns = resolvePluginExcludePatterns(pluginXml)
-            if (updatePluginXmlResources(pluginXml, artefactClassNames, excludePatterns)) {
+            if (updatePluginXmlResources(pluginXml, artefactClassNames)) {
                 modified = true
             }
             if (isHandleExcludesOverridden()) {
@@ -776,15 +775,11 @@ class GlobalGrailsClassInjectorTransformation implements ASTTransformation, Comp
      * @return {@code true} when the resource should be excluded
      */
     private boolean isResourceExcludedByPlugin(String resourceName) {
-        isResourceExcludedByPlugin(resourceName, pluginExcludePatterns)
-    }
-
-    private static boolean isResourceExcludedByPlugin(String resourceName, Collection<String> excludePatterns) {
-        if (!excludePatterns) {
+        if (!pluginExcludePatterns) {
             return false
         }
         String resourcePath = resourceName.replace('.', '/')
-        excludePatterns.any { String pattern ->
+        pluginExcludePatterns.any { String pattern ->
             ANT_PATH_MATCHER.match(pattern, resourcePath)
         }
     }
@@ -799,27 +794,6 @@ class GlobalGrailsClassInjectorTransformation implements ASTTransformation, Comp
                 }
             }
         }
-    }
-
-    private Collection<String> resolvePluginExcludePatterns(Node pluginXml) {
-        if (pluginExcludePatterns) {
-            return pluginExcludePatterns
-        }
-        Node excludesNode = findChildElement(pluginXml, 'pluginExcludes')
-        if (excludesNode == null) {
-            return Collections.emptyList()
-        }
-        String raw = excludesNode.text()?.trim()
-        if (!raw || raw == '[]') {
-            return Collections.emptyList()
-        }
-        if (raw.startsWith('[') && raw.endsWith(']')) {
-            return raw.substring(1, raw.length() - 1)
-                    .split(',')
-                    .collect { String entry -> entry.trim() }
-                    .findAll { String entry -> !entry.isEmpty() }
-        }
-        [raw]
     }
 
     private void updatePluginXmlProperties(
@@ -1033,22 +1007,6 @@ class GlobalGrailsClassInjectorTransformation implements ASTTransformation, Comp
     }
 
     /**
-     * Finds the first direct child element with the given qualified name.
-     *
-     * @param parent the parent XML node
-     * @param name the child element name to match
-     * @return the matching child node, or {@code null} if absent
-     */
-    private static @Nullable Node findChildElement(Node parent, String name) {
-        for (Object child : parent.children()) {
-            if (child instanceof Node && formatXmlName(((Node) child).name()) == name) {
-                return (Node) child
-            }
-        }
-        null
-    }
-
-    /**
      * Finds all direct child elements with the given qualified name in declaration order.
      *
      * @param parent the parent XML node
@@ -1090,13 +1048,11 @@ class GlobalGrailsClassInjectorTransformation implements ASTTransformation, Comp
      *
      * @param pluginXml the parsed plugin descriptor root node
      * @param artefactClassNames artefact class names to add
-     * @param excludePatterns active plugin exclusion patterns
      * @return {@code true} if any resource was added or removed
      */
-    private static boolean updatePluginXmlResources(
+    private boolean updatePluginXmlResources(
             Node pluginXml,
-            Collection<String> artefactClassNames,
-            Collection<String> excludePatterns
+            Collection<String> artefactClassNames
     ) {
         boolean modified = false
         List<Node> resourcesNodes = findChildElements(pluginXml, 'resources')
@@ -1107,22 +1063,27 @@ class GlobalGrailsClassInjectorTransformation implements ASTTransformation, Comp
             for (Object child : resourcesNode.children()) {
                 if (child instanceof Node && formatXmlName(((Node) child).name()) == 'resource') {
                     String resourceName = ((Node) child).text()
-                    if (isResourceExcludedByPlugin(resourceName, excludePatterns)) {
+                    if (isResourceExcludedByPlugin(resourceName)) {
                         toRemove.add((Node) child)
                     } else if (resourceName) {
                         existingNames.add(resourceName)
                     }
                 }
             }
-            for (Node excluded : toRemove) {
-                resourcesNode.remove(excluded)
+            if (toRemove) {
+                for (Node excluded : toRemove) {
+                    resourcesNode.remove(excluded)
+                }
+                if (resourcesNode.children().every { Object child -> !(child instanceof Node) && (child == null || child.toString().trim().isEmpty()) }) {
+                    resourcesNode.children().clear()
+                }
                 modified = true
             }
         }
 
         List<String> missingNames = []
         for (String className : artefactClassNames) {
-            if (!isResourceExcludedByPlugin(className, excludePatterns) && existingNames.add(className)) {
+            if (!isResourceExcludedByPlugin(className) && existingNames.add(className)) {
                 missingNames.add(className)
             }
         }

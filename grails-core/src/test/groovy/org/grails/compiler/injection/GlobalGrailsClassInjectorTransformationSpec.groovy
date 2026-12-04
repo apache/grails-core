@@ -1082,39 +1082,49 @@ class GlobalGrailsClassInjectorTransformationSpec extends Specification {
             parsed.resources.resource*.text() == ['com.example.KeptService']
     }
 
-    void "fresh incremental compilation applies pluginExcludes stored in descriptor when resources block is absent"() {
-        given: 'an existing descriptor with pluginExcludes and no resources block'
-            def pluginXml = new File(tempDir, 'fresh-excludes-plugin.xml')
-            pluginXml.text = '''
-                <plugin name="freshExcludes" version="1.0">
-                    <type>FreshExcludesGrailsPlugin</type>
-                    <pluginExcludes>[**/Excluded*]</pluginExcludes>
-                </plugin>
-            '''
+    void "dropping pluginExcludes and compiling an artefact before the descriptor keeps the artefact"() {
+        given: 'an existing descriptor generated when the plugin excluded ExcludedService'
+            def pluginXml = new File(tempDir, 'dropped-excludes-plugin.xml')
+            def originalClass = compilePlugin('''
+                class DroppingExcludesGrailsPlugin {
+                    def pluginExcludes = ['**/Excluded*']
+                }
+            ''')
+            transformation.generatePluginXml(originalClass, '1.0', ['com.example.Book'] as Set, pluginXml)
 
-        when: 'a brand-new transformation instance adds only an excluded artefact'
-            new GlobalGrailsClassInjectorTransformation().generatePluginXml(
-                    null,
-                    null,
-                    ['com.example.ExcludedService'] as Set,
-                    pluginXml
-            )
+        when: 'a fresh incremental compilation compiles ExcludedService before recompiling the descriptor without pluginExcludes'
+            def incrementalTransform = new GlobalGrailsClassInjectorTransformation()
+            incrementalTransform.generatePluginXml(null, null, ['com.example.ExcludedService'] as Set, pluginXml)
+            def updatedClass = compilePlugin('''
+                class DroppingExcludesGrailsPlugin {
+                }
+            ''')
+            incrementalTransform.generatePluginXml(updatedClass, '1.0', [] as Set, pluginXml)
 
-        then: 'no resources block is created for the excluded class'
-            def afterExcluded = new XmlSlurper().parse(pluginXml)
-            afterExcluded.resources.isEmpty()
+        then: 'both Book and ExcludedService are listed, matching a clean build'
+            def parsed = new XmlSlurper().parse(pluginXml)
+            parsed.pluginExcludes.isEmpty()
+            parsed.resources.resource*.text() == ['com.example.Book', 'com.example.ExcludedService']
+    }
 
-        when: 'a brand-new transformation instance adds both an excluded and a kept artefact'
-            new GlobalGrailsClassInjectorTransformation().generatePluginXml(
-                    null,
-                    null,
-                    ['com.example.ExcludedService', 'com.example.KeptService'] as LinkedHashSet,
-                    pluginXml
-            )
+    void "excluding every resource collapses the resources block to an empty element"() {
+        given: 'an existing descriptor listing a single resource'
+            def pluginXml = new File(tempDir, 'all-excluded-plugin.xml')
+            def originalClass = compilePlugin('class AllExcludedGrailsPlugin {}')
+            transformation.generatePluginXml(originalClass, '1.0', ['com.example.Book'] as Set, pluginXml)
 
-        then: 'only the non-excluded artefact is written'
-            def afterKept = new XmlSlurper().parse(pluginXml)
-            afterKept.resources.resource*.text() == ['com.example.KeptService']
+        when: 'the plugin class is recompiled with pluginExcludes matching every existing resource'
+            def updatedClass = compilePlugin('''
+                class AllExcludedGrailsPlugin {
+                    def pluginExcludes = ['**/Book*']
+                }
+            ''')
+            transformation.generatePluginXml(updatedClass, '1.0', [] as Set, pluginXml)
+
+        then: 'leftover indentation is cleared so <resources /> matches a clean build'
+            pluginXml.text.contains('<resources />')
+            !pluginXml.text.contains('</resources>')
+            new XmlSlurper().parse(pluginXml).resources.resource.isEmpty()
     }
 
     void "incremental artefact update preserves mixed content, namespaced attributes, and builder-colliding tags"() {
