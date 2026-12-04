@@ -747,7 +747,8 @@ public class HibernateDatastore extends AbstractHibernateDatastore implements Me
         }
         List<String> found = new ArrayList<>();
         for (PersistentEntity entity : entities) {
-            if (!entity.isMultiTenant()) {
+            // an owner that an XML mapping resource maps has the associations that the resource names, not the ones of its GORM mapping
+            if (!entity.isMultiTenant() || xmlMappedClasses.contains(entity.getJavaClass().getName())) {
                 continue;
             }
             for (PersistentProperty<?> property : entity.getPersistentProperties()) {
@@ -769,13 +770,14 @@ public class HibernateDatastore extends AbstractHibernateDatastore implements Me
      * leaves the default session factory with an association to an entity it does not map. A multi tenant target is mapped on
      * each connection source except the ones it excludes, whatever else its mapping says, so the schemas are checked one by one.
      * Without the names of the tenant schemas, as when an {@code AllTenantsResolver} returns no tenant at startup, a multi tenant
-     * target, which a schema added later maps too, an entity that uses every connection, and an entity of the hierarchy of the owner,
-     * which the binder maps through its root on each connection that maps the owner, are known to be mapped.
+     * target, which a schema added later maps too, an entity that uses every connection, an entity that uses the default connection and a
+     * named one, which can be the schema added later, and an entity of the hierarchy of the owner, which the binder maps through its root on
+     * each connection that maps the owner, are known to be mapped.
      */
     private static boolean isMappedWhereOwnerIs(PersistentEntity owner, PersistentEntity target, Collection<String> tenantSchemaNames) {
         if (tenantSchemaNames == null || tenantSchemaNames.isEmpty()) {
             return target.isMultiTenant() || ConnectionSourcesSupport.getConnectionSourceNames(target).contains(ConnectionSource.ALL) || isMappedByJpaAnnotation(target) ||
-                    isInHierarchyOf(owner, target);
+                    isInHierarchyOf(owner, target) || isMappedOnDefaultAndOnANamedConnection(target);
         }
         Set<String> names = new LinkedHashSet<>(tenantSchemaNames);
         names.add(ConnectionSource.DEFAULT);
@@ -785,6 +787,22 @@ public class HibernateDatastore extends AbstractHibernateDatastore implements Me
             }
         }
         return true;
+    }
+
+    /**
+     * Whether the target is mapped on the default connection and lists a named connection too. With no tenant at startup, the
+     * named connection can be the schema of a tenant that is added later, and the owner is mapped on the default connection.
+     */
+    private static boolean isMappedOnDefaultAndOnANamedConnection(PersistentEntity target) {
+        if (!isMappedByMappingOn(target, ConnectionSource.DEFAULT)) {
+            return false;
+        }
+        for (String name : ConnectionSourcesSupport.getConnectionSourceNames(target)) {
+            if (!ConnectionSource.DEFAULT.equals(name) && !ConnectionSource.ALL.equals(name)) {
+                return true;
+            }
+        }
+        return false;
     }
 
     /**

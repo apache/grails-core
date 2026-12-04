@@ -51,6 +51,10 @@ final class HibernateXmlMappings {
     /** The namespaces of a Hibernate mapping that Hibernate 5 reads, besides a mapping that names the DTD and has none. */
     private static final Set<String> HBM_NAMESPACES = Set.of("http://www.hibernate.org/xsd/orm/hbm", "http://www.hibernate.org/xsd/hibernate-mapping");
 
+    /** The namespaces of a JPA {@code orm.xml}, whose {@code entity} elements name a class in their {@code class} attribute. */
+    private static final Set<String> JPA_ORM_NAMESPACES = Set.of("http://xmlns.jcp.org/xml/ns/persistence/orm", "http://java.sun.com/xml/ns/persistence/orm",
+            "https://jakarta.ee/xml/ns/persistence/orm");
+
     private HibernateXmlMappings() {
     }
 
@@ -116,6 +120,33 @@ final class HibernateXmlMappings {
                 if (!name.isEmpty()) {
                     names.add(name.indexOf('.') < 0 && !packageName.isEmpty() ? packageName + '.' + name : name);
                 }
+            }
+        }
+        readJpaEntities(root, names);
+    }
+
+    /**
+     * The entities of a JPA {@code orm.xml}: an {@code entity} element names its class in the {@code class} attribute, in full
+     * or relative to the {@code package} element of the {@code entity-mappings} root.
+     */
+    private static void readJpaEntities(Element root, Set<String> names) {
+        String packageName = "";
+        NodeList packages = root.getElementsByTagNameNS("*", "package");
+        for (int i = 0; i < packages.getLength(); i++) {
+            Element element = (Element) packages.item(i);
+            if (element.getParentNode() == root && JPA_ORM_NAMESPACES.contains(element.getNamespaceURI())) {
+                packageName = element.getTextContent().trim();
+            }
+        }
+        NodeList found = root.getElementsByTagNameNS("*", "entity");
+        for (int i = 0; i < found.getLength(); i++) {
+            Element mapped = (Element) found.item(i);
+            if (!JPA_ORM_NAMESPACES.contains(mapped.getNamespaceURI())) {
+                continue;
+            }
+            String name = mapped.getAttribute("class").trim();
+            if (!name.isEmpty()) {
+                names.add(name.indexOf('.') < 0 && !packageName.isEmpty() ? packageName + '.' + name : name);
             }
         }
     }
