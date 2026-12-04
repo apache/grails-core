@@ -19,7 +19,9 @@
 
 package demo
 
-@Grab('org.apache.grails:grails-gsp-spring-boot:8.0.0')
+@GrabResolver(name = 'apache-snapshots', root = 'https://repository.apache.org/content/groups/snapshots/')
+// the release workflow sets this to the next snapshot after each release (.github/scripts/setSnapshotGrailsVersion.sh)
+@Grab('org.apache.grails:grails-gsp-spring-boot:8.0.1-SNAPSHOT')
 // the groovy command supplies Groovy itself: grabbing it again loads a second copy, and Groovy refuses to start
 @GrabExclude('org.apache.groovy:*')
 
