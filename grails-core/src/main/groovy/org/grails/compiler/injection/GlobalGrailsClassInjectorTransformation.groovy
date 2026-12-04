@@ -719,15 +719,16 @@ class GlobalGrailsClassInjectorTransformation implements ASTTransformation, Comp
         if (!pluginClassNode && !artefactClassNames) return
         try {
             Node pluginXml = createPluginXmlParser().parse(pluginXmlFile)
+            boolean customHandleExcludes = isHandleExcludesOverridden()
             boolean modified = false
             if (pluginClassNode) {
                 updatePluginXmlProperties(pluginClassNode, pluginVersion, pluginXml)
                 modified = true
             }
-            if (updatePluginXmlResources(pluginXml, artefactClassNames)) {
+            if (updatePluginXmlResources(pluginXml, artefactClassNames, !customHandleExcludes)) {
                 modified = true
             }
-            if (isHandleExcludesOverridden()) {
+            if (customHandleExcludes) {
                 Node updatedByOverride = applyOverriddenHandleExcludes(pluginXml)
                 if (updatedByOverride != null) {
                     pluginXml = updatedByOverride
@@ -826,10 +827,9 @@ class GlobalGrailsClassInjectorTransformation implements ASTTransformation, Comp
         pluginXml.attributes().clear()
         pluginXml.attributes().putAll(updatedAttributes)
 
-        upsertChildElement(pluginXml, 'type', new Node(null, 'type', pluginClassNode.name), true)
+        upsertChildElement(pluginXml, 'type', pluginClassNode.name, true)
         for (Map.Entry<?, ?> entry : pluginProperties.entrySet()) {
-            String key = entry.key.toString()
-            upsertChildElement(pluginXml, key, createPropertyNode(key, entry.value), false)
+            upsertChildElement(pluginXml, entry.key.toString(), entry.value, false)
         }
     }
 
@@ -843,15 +843,15 @@ class GlobalGrailsClassInjectorTransformation implements ASTTransformation, Comp
         new Node(null, name, value.toString())
     }
 
-    private static void upsertChildElement(Node parent, String name, Node replacement, boolean insertFirst) {
+    private static void upsertChildElement(Node parent, String localName, @Nullable Object value, boolean insertFirst) {
         List<Object> children = parent.children()
         int firstMatch = -1
         for (int i = 0; i < children.size(); i++) {
             Object child = children.get(i)
-            if (child instanceof Node && formatXmlName(((Node) child).name()) == name) {
+            if (child instanceof Node && localXmlName(((Node) child).name()) == localName) {
                 if (firstMatch < 0) {
                     firstMatch = i
-                    children.set(i, replacement)
+                    children.set(i, createPropertyNode(formatXmlName(((Node) child).name()), value))
                 } else {
                     children.remove(i--)
                 }
@@ -860,22 +860,23 @@ class GlobalGrailsClassInjectorTransformation implements ASTTransformation, Comp
         if (firstMatch >= 0) {
             return
         }
+        Node created = createPropertyNode(localName, value)
         if (insertFirst) {
-            children.add(0, replacement)
+            children.add(0, created)
             return
         }
         int firstResourcesIndex = -1
         for (int i = 0; i < children.size(); i++) {
             Object child = children.get(i)
-            if (child instanceof Node && formatXmlName(((Node) child).name()) == 'resources') {
+            if (child instanceof Node && localXmlName(((Node) child).name()) == 'resources') {
                 firstResourcesIndex = i
                 break
             }
         }
         if (firstResourcesIndex >= 0) {
-            children.add(firstResourcesIndex, replacement)
+            children.add(firstResourcesIndex, created)
         } else {
-            children.add(replacement)
+            children.add(created)
         }
     }
 
@@ -900,6 +901,9 @@ class GlobalGrailsClassInjectorTransformation implements ASTTransformation, Comp
         StringWriter buffer = new StringWriter()
         createMarkup(slurped).writeTo(buffer)
         Node afterNode = createPluginXmlParser().parseText(buffer.toString())
+        for (Node resourcesNode : findChildElements(afterNode, 'resources')) {
+            collapseWhitespaceOnlyChildren(resourcesNode)
+        }
         String afterXml = renderPluginXml(afterNode)
         beforeXml != afterXml ? afterNode : null
     }
@@ -950,6 +954,31 @@ class GlobalGrailsClassInjectorTransformation implements ASTTransformation, Comp
 
     private static String formatXmlName(Object name) {
         name instanceof QName ? ((QName) name).qualifiedName : name.toString()
+    }
+
+    private static String localXmlName(Object name) {
+        if (name instanceof QName) {
+            return ((QName) name).localPart
+        }
+        String qualified = name.toString()
+        int colon = qualified.indexOf(':')
+        colon >= 0 ? qualified.substring(colon + 1) : qualified
+    }
+
+    private static @Nullable String xmlPrefix(Object name) {
+        if (name instanceof QName) {
+            String prefix = ((QName) name).prefix
+            return prefix ?: null
+        }
+        String qualified = name.toString()
+        int colon = qualified.indexOf(':')
+        colon > 0 ? qualified.substring(0, colon) : null
+    }
+
+    private static void collapseWhitespaceOnlyChildren(Node node) {
+        if (node.children().every { Object child -> !(child instanceof Node) && (child == null || child.toString().trim().isEmpty()) }) {
+            node.children().clear()
+        }
     }
 
     private static Map<String, Object> formatXmlAttributes(Map<?, ?> attributes) {
@@ -1044,16 +1073,16 @@ class GlobalGrailsClassInjectorTransformation implements ASTTransformation, Comp
     }
 
     /**
-     * Finds all direct child elements with the given qualified name in declaration order.
+     * Finds all direct child elements with the given local name in declaration order.
      *
      * @param parent the parent XML node
-     * @param name the child element name to match
+     * @param localName the child element local name to match
      * @return the matching child nodes in declaration order
      */
-    private static List<Node> findChildElements(Node parent, String name) {
+    private static List<Node> findChildElements(Node parent, String localName) {
         List<Node> matches = []
         for (Object child : parent.children()) {
-            if (child instanceof Node && formatXmlName(((Node) child).name()) == name) {
+            if (child instanceof Node && localXmlName(((Node) child).name()) == localName) {
                 matches.add((Node) child)
             }
         }
@@ -1080,16 +1109,19 @@ class GlobalGrailsClassInjectorTransformation implements ASTTransformation, Comp
 
     /**
      * Updates every {@code <resources>} section of a parsed plugin descriptor by removing any
-     * excluded entries and appending non-excluded artefact classes not already present in any
-     * {@code <resources>} block.
+     * excluded entries (when default excludes apply) and appending artefact classes not already
+     * present in any {@code <resources>} block.
      *
      * @param pluginXml the parsed plugin descriptor root node
      * @param artefactClassNames artefact class names to add
+     * @param applyDefaultExcludes whether to apply {@link #pluginExcludePatterns} here rather than
+     *                             deferring filtering to an overridden {@link #handleExcludes(GPathResult)}
      * @return {@code true} if any resource was added or removed
      */
     private boolean updatePluginXmlResources(
             Node pluginXml,
-            Collection<String> artefactClassNames
+            Collection<String> artefactClassNames,
+            boolean applyDefaultExcludes
     ) {
         boolean modified = false
         List<Node> resourcesNodes = findChildElements(pluginXml, 'resources')
@@ -1098,9 +1130,9 @@ class GlobalGrailsClassInjectorTransformation implements ASTTransformation, Comp
         for (Node resourcesNode : resourcesNodes) {
             List<Node> toRemove = []
             for (Object child : resourcesNode.children()) {
-                if (child instanceof Node && formatXmlName(((Node) child).name()) == 'resource') {
+                if (child instanceof Node && localXmlName(((Node) child).name()) == 'resource') {
                     String resourceName = ((Node) child).text()
-                    if (isResourceExcludedByPlugin(resourceName)) {
+                    if (applyDefaultExcludes && isResourceExcludedByPlugin(resourceName)) {
                         toRemove.add((Node) child)
                     } else if (resourceName) {
                         existingNames.add(resourceName)
@@ -1111,24 +1143,24 @@ class GlobalGrailsClassInjectorTransformation implements ASTTransformation, Comp
                 for (Node excluded : toRemove) {
                     resourcesNode.remove(excluded)
                 }
-                if (resourcesNode.children().every { Object child -> !(child instanceof Node) && (child == null || child.toString().trim().isEmpty()) }) {
-                    resourcesNode.children().clear()
-                }
+                collapseWhitespaceOnlyChildren(resourcesNode)
                 modified = true
             }
         }
 
         List<String> missingNames = []
         for (String className : artefactClassNames) {
-            if (!isResourceExcludedByPlugin(className) && existingNames.add(className)) {
+            if ((!applyDefaultExcludes || !isResourceExcludedByPlugin(className)) && existingNames.add(className)) {
                 missingNames.add(className)
             }
         }
 
         if (missingNames) {
             Node targetResources = resourcesNodes ? resourcesNodes.first() : pluginXml.appendNode('resources')
+            String prefix = xmlPrefix(targetResources.name())
+            String resourceName = prefix ? prefix + ':resource' : 'resource'
             for (String className : missingNames) {
-                targetResources.appendNode('resource', className)
+                targetResources.appendNode(resourceName, className)
             }
             modified = true
         }

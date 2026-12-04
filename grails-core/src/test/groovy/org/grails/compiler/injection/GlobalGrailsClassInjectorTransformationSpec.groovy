@@ -1277,6 +1277,85 @@ class GlobalGrailsClassInjectorTransformationSpec extends Specification {
             childNames.indexOf('resources') < childNames.indexOf('trailingNote')
     }
 
+    void "prefixed descriptor elements are matched by local name while preserving prefixes"() {
+        given: 'an existing descriptor using a namespace prefix on type and resources elements'
+            def pluginXml = new File(tempDir, 'prefixed-plugin.xml')
+            pluginXml.text = '''
+                <plugin xmlns:p="urn:example" name="prefixed" version="1.0">
+                    <p:type>OldPrefixedGrailsPlugin</p:type>
+                    <p:resources>
+                        <p:resource>com.example.ExcludedService</p:resource>
+                        <p:resource>com.example.Book</p:resource>
+                    </p:resources>
+                </plugin>
+            '''
+            def classNode = compilePlugin('''
+                class PrefixedGrailsPlugin {
+                    def pluginExcludes = ['**/Excluded*']
+                }
+            ''')
+
+        when: 'the descriptor class is recompiled with pluginExcludes and Book'
+            transformation.generatePluginXml(classNode, '1.1', ['com.example.Book'] as Set, pluginXml)
+
+        then: 'prefixed type and resources are updated in place without duplicates and ExcludedService is removed'
+            pluginXml.text.contains('<p:type>PrefixedGrailsPlugin</p:type>')
+            pluginXml.text.contains('<p:resources>')
+            pluginXml.text.contains('<p:resource>com.example.Book</p:resource>')
+            !pluginXml.text.contains('<type>')
+            !pluginXml.text.contains('<resources>')
+            def parsed = new XmlSlurper().parse(pluginXml)
+            parsed.type.size() == 1
+            parsed.type.text() == 'PrefixedGrailsPlugin'
+            parsed.resources.size() == 1
+            parsed.resources.resource*.text() == ['com.example.Book']
+
+        when: 'an artefact-only update adds Author'
+            transformation.generatePluginXml(null, null, ['com.example.Author'] as Set, pluginXml)
+
+        then: 'Author is appended to the existing prefixed resources block'
+            pluginXml.text.contains('<p:resource>com.example.Author</p:resource>')
+            def afterAppend = new XmlSlurper().parse(pluginXml)
+            afterAppend.resources.size() == 1
+            afterAppend.resources.resource*.text() == ['com.example.Book', 'com.example.Author']
+    }
+
+    void "a handleExcludes override can replace the default exclusion policy and retain excluded resources"() {
+        given: 'an existing descriptor with a resource matching pluginExcludes'
+            def pluginXml = new File(tempDir, 'override-retain-plugin.xml')
+            pluginXml.text = '''
+                <plugin name="overrideRetain" version="1.0">
+                    <type>OverrideRetainGrailsPlugin</type>
+                    <resources>
+                        <resource>com.example.ExcludedService</resource>
+                        <resource>com.example.Book</resource>
+                    </resources>
+                </plugin>
+            '''
+            def classNode = compilePlugin('''
+                class OverrideRetainGrailsPlugin {
+                    def pluginExcludes = ['**/Excluded*']
+                }
+            ''')
+            def retainingTransformation = new GlobalGrailsClassInjectorTransformation() {
+                @Override
+                protected void handleExcludes(GPathResult xml) {
+                    // Deliberately replace the default policy and keep all resources
+                }
+            }
+
+        when: 'the plugin class is recompiled through the subclass that replaces handleExcludes'
+            retainingTransformation.generatePluginXml(classNode, '1.1', ['com.example.ExcludedNewService'] as Set, pluginXml)
+
+        then: 'both the existing and newly added excluded resources are retained'
+            def parsed = new XmlSlurper().parse(pluginXml)
+            parsed.resources.resource*.text() == [
+                    'com.example.ExcludedService',
+                    'com.example.Book',
+                    'com.example.ExcludedNewService',
+            ]
+    }
+
     void "plugin xml update recreates a descriptor that declares a doctype"() {
         given:
             def logCapture = new LogCapture(GlobalGrailsClassInjectorTransformation, Level.WARN)
