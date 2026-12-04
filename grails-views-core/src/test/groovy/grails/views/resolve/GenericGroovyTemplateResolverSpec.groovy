@@ -40,6 +40,8 @@ class GenericGroovyTemplateResolverSpec extends Specification {
         viewsDir = tempDir.resolve('a/b/app/grails-app/views')
         Files.createDirectories(viewsDir.resolve('book'))
         Files.createDirectories(viewsDir.resolve('shared'))
+        // A view's path with a format suffix, as JSON views look it up: /book/show_json_<version>.gson.
+        Files.createDirectories(viewsDir.resolve('book/show_json_'))
         Files.writeString(viewsDir.resolve('book/show.gson'), 'json {}')
         Files.writeString(viewsDir.resolve('shared/_item.gson'), 'json {}')
         // Above the views directory, which grails-app/views/../../../.. reaches.
@@ -69,7 +71,8 @@ class GenericGroovyTemplateResolverSpec extends Specification {
 
         where:
         path << ['/book/../../../../outside.gson', '/../../../outside.gson', '../../../outside.gson',
-                 '/book/./../../../../outside.gson', '//../../../outside.gson']
+                 '/book/./../../../../outside.gson', '//../../../outside.gson',
+                 '/book/show_json_/../../../../../outside.gson']
     }
 
     @Unroll('a template path that reaches above a binary plugin\'s views directory resolves no template: #path')
