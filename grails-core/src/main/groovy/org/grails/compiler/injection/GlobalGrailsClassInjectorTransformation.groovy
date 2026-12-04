@@ -811,6 +811,11 @@ class GlobalGrailsClassInjectorTransformation implements ASTTransformation, Comp
         updatedAttributes.put('version', pluginVersion)
         if (grailsVersion) {
             updatedAttributes.put('grailsVersion', grailsVersion)
+        } else {
+            Object existingGrailsVersion = pluginXml.attributes().get('grailsVersion')
+            if (existingGrailsVersion != null) {
+                updatedAttributes.put('grailsVersion', existingGrailsVersion)
+            }
         }
         for (Map.Entry<?, ?> entry : pluginXml.attributes().entrySet()) {
             String attrName = formatXmlName(entry.key)
@@ -821,24 +826,56 @@ class GlobalGrailsClassInjectorTransformation implements ASTTransformation, Comp
         pluginXml.attributes().clear()
         pluginXml.attributes().putAll(updatedAttributes)
 
-        List<Node> existingResourcesNodes = findChildElements(pluginXml, 'resources')
-        List<Object> children = pluginXml.children()
-        children.clear()
-
-        pluginXml.appendNode('type', pluginClassNode.name)
+        upsertChildElement(pluginXml, 'type', new Node(null, 'type', pluginClassNode.name), true)
         for (Map.Entry<?, ?> entry : pluginProperties.entrySet()) {
             String key = entry.key.toString()
-            Object value = entry.value
-            if (value instanceof Map) {
-                pluginXml.appendNode(key, new LinkedHashMap<Object, Object>((Map<?, ?>) value))
-            } else if (value == null || value == '') {
-                pluginXml.appendNode(key)
-            } else {
-                pluginXml.appendNode(key, value.toString())
+            upsertChildElement(pluginXml, key, createPropertyNode(key, entry.value), false)
+        }
+    }
+
+    private static Node createPropertyNode(String name, @Nullable Object value) {
+        if (value instanceof Map) {
+            return new Node(null, name, new LinkedHashMap<Object, Object>((Map<?, ?>) value))
+        }
+        if (value == null || value == '') {
+            return new Node(null, name)
+        }
+        new Node(null, name, value.toString())
+    }
+
+    private static void upsertChildElement(Node parent, String name, Node replacement, boolean insertFirst) {
+        List<Object> children = parent.children()
+        int firstMatch = -1
+        for (int i = 0; i < children.size(); i++) {
+            Object child = children.get(i)
+            if (child instanceof Node && formatXmlName(((Node) child).name()) == name) {
+                if (firstMatch < 0) {
+                    firstMatch = i
+                    children.set(i, replacement)
+                } else {
+                    children.remove(i--)
+                }
             }
         }
-        for (Node resourcesNode : existingResourcesNodes) {
-            children.add(resourcesNode)
+        if (firstMatch >= 0) {
+            return
+        }
+        if (insertFirst) {
+            children.add(0, replacement)
+            return
+        }
+        int firstResourcesIndex = -1
+        for (int i = 0; i < children.size(); i++) {
+            Object child = children.get(i)
+            if (child instanceof Node && formatXmlName(((Node) child).name()) == 'resources') {
+                firstResourcesIndex = i
+                break
+            }
+        }
+        if (firstResourcesIndex >= 0) {
+            children.add(firstResourcesIndex, replacement)
+        } else {
+            children.add(replacement)
         }
     }
 

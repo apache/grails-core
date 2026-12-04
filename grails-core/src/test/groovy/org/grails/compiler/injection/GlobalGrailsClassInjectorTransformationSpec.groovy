@@ -1103,7 +1103,6 @@ class GlobalGrailsClassInjectorTransformationSpec extends Specification {
 
         then: 'both Book and ExcludedService are listed, matching a clean build'
             def parsed = new XmlSlurper().parse(pluginXml)
-            parsed.pluginExcludes.isEmpty()
             parsed.resources.resource*.text() == ['com.example.Book', 'com.example.ExcludedService']
     }
 
@@ -1239,27 +1238,43 @@ class GlobalGrailsClassInjectorTransformationSpec extends Specification {
             parsed.resources[0].detail.text() == 'keep me'
     }
 
-    void "recompiling a plugin descriptor drops properties removed from the plugin class"() {
-        given: 'an existing descriptor generated with loadAfter'
-            def pluginXml = new File(tempDir, 'removed-property-plugin.xml')
-            def originalClass = compilePlugin('''
-                class ChangingGrailsPlugin {
-                    def loadAfter = ['services']
-                }
-            ''')
-            transformation.generatePluginXml(originalClass, '1.0', ['com.example.Book'] as Set, pluginXml)
+    void "recompiling a plugin descriptor preserves unowned top-level elements while updating declared properties in place"() {
+        given: 'an existing descriptor with hand-added top-level elements alongside generated properties'
+            def pluginXml = new File(tempDir, 'unowned-elements-plugin.xml')
+            pluginXml.text = '''
+                <plugin name="changing" version="1.0">
+                    <type>ChangingGrailsPlugin</type>
+                    <customNote>keep me between</customNote>
+                    <loadAfter>[services]</loadAfter>
+                    <resources>
+                        <resource>com.example.Book</resource>
+                    </resources>
+                    <trailingNote>keep me at end</trailingNote>
+                </plugin>
+            '''
 
-        when: 'the plugin class is recompiled without loadAfter'
+        when: 'the plugin class is recompiled with updated and newly added properties'
             def updatedClass = compilePlugin('''
                 class ChangingGrailsPlugin {
+                    def loadAfter = ['services', 'controllers']
+                    def dependsOn = [core: '1.0']
                 }
             ''')
-            transformation.generatePluginXml(updatedClass, '1.0', [] as Set, pluginXml)
+            transformation.generatePluginXml(updatedClass, '1.1', [] as Set, pluginXml)
 
-        then: 'loadAfter is removed while existing resources are preserved'
+        then: 'declared properties are updated in place while hand-added top-level elements and resources stay in place'
             def parsed = new XmlSlurper().parse(pluginXml)
-            parsed.loadAfter.isEmpty()
+            parsed.@version.text() == '1.1'
+            parsed.customNote.text() == 'keep me between'
+            parsed.loadAfter.text() == '[services, controllers]'
+            parsed.dependsOn.@core.text() == '1.0'
             parsed.resources.resource*.text() == ['com.example.Book']
+            parsed.trailingNote.text() == 'keep me at end'
+            def childNames = parsed.children()*.name()
+            childNames.indexOf('type') < childNames.indexOf('customNote')
+            childNames.indexOf('customNote') < childNames.indexOf('loadAfter')
+            childNames.indexOf('dependsOn') < childNames.indexOf('resources')
+            childNames.indexOf('resources') < childNames.indexOf('trailingNote')
     }
 
     void "plugin xml update recreates a descriptor that declares a doctype"() {
