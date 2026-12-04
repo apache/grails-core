@@ -551,8 +551,17 @@ public class GrailsDomainBinder implements MetadataContributor {
     private String getMultiTenantFilterCondition(String sessionFactoryBeanName, PersistentEntity referenced) {
         TenantId tenantId = referenced.getTenantId();
         if (tenantId != null) {
+            // A property a subclass inherits is bound once, by the topmost class that has it, so the column is the
+            // one that class maps, whatever column the subclass's own mapping names for it
+            PersistentProperty bound = tenantId;
+            for (PersistentEntity parent = referenced.getParentEntity(); parent != null; parent = parent.getParentEntity()) {
+                PersistentProperty declared = parent.getPropertyByName(tenantId.getName());
+                if (declared != null) {
+                    bound = declared;
+                }
+            }
             // The column the mapping gives the tenant id, as it is bound, or else the default one
-            String columnName = getColumnNameForPropertyAndPath(tenantId, EMPTY_PATH, null, sessionFactoryBeanName);
+            String columnName = getColumnNameForPropertyAndPath(bound, EMPTY_PATH, null, sessionFactoryBeanName);
             return ":tenantId = " + columnName;
         }
         else {
