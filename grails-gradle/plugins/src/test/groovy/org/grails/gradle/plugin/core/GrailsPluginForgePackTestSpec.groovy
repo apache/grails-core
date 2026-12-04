@@ -202,39 +202,27 @@ class GrailsPluginForgePackTestSpec extends GradleSpecification {
         !new File(runner.projectDir, 'build/forge-pack-fixtures').exists()
     }
 
-    def "a pack that was tested and is as it was is not tested again, and one that has changed is"() {
+    def "a pack that was tested and is as it was is tested again each time the task is asked for"() {
         given:
         GradleRunner runner = setupTestResourceProject('plugin-forge-pack')
         executeTask('forgePackTest')
+        File log = new File(runner.projectDir, 'build/forge-pack-test/web/build.log')
+        log.delete()
 
-        when:
+        when: 'nothing of the pack or of the build has changed'
         BuildResult result = executeTask('forgePackTest')
 
-        then: 'with the configuration of the first build'
-        result.output.contains('Reusing configuration cache')
-        result.tasks.find { it.path == ':forgePackTest' }.outcome == TaskOutcome.UP_TO_DATE
-
-        when: 'a file of the pack that Gradle does not look at is changed'
-        new File(runner.projectDir, 'src/main/forge/templates/.gitignore').text = 'build\n'
-        result = executeTask('forgePackTest')
-
-        then:
+        then: 'with the configuration of the first build, the applications are generated and built again: what they resolve can have changed'
         result.output.contains('Reusing configuration cache')
         result.tasks.find { it.path == ':forgePackTest' }.outcome == TaskOutcome.SUCCESS
+        log.isFile()
 
         when: 'the tasks to run in the applications are others'
         result = executeTask('forgePackTest', ['-PfixtureBuild'])
 
         then:
         result.tasks.find { it.path == ':forgePackTest' }.outcome == TaskOutcome.SUCCESS
-        new File(runner.projectDir, 'build/forge-pack-test/web/build.log').getText('UTF-8').contains('stand-in wrapper arguments: build check ')
-
-        when: 'a log is taken away'
-        new File(runner.projectDir, 'build/forge-pack-test/web/build.log').delete()
-        result = executeTask('forgePackTest', ['-PfixtureBuild'])
-
-        then:
-        result.tasks.find { it.path == ':forgePackTest' }.outcome == TaskOutcome.SUCCESS
+        log.getText('UTF-8').contains('stand-in wrapper arguments: build check ')
     }
 
     def "no file of the pack is read while the build is configured for the test: #change is seen with the configuration of the build before"() {
