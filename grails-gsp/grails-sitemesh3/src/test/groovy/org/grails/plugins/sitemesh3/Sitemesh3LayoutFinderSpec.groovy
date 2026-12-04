@@ -128,6 +128,19 @@ class Sitemesh3LayoutFinderSpec extends Specification {
         paths.length == 0
     }
 
+    void 'in a list of layouts, a name that reaches above the views directory is skipped'() {
+        given:
+        Content content = contentWithMetaLayout('main, ../../secret')
+
+        when:
+        String[] paths = finder.selectDecoratorPaths(content, context)
+
+        then:
+        1 * locator.findViewByPath('/layouts/main') >> Mock(GroovyPageScriptSource)
+        0 * locator.findViewByPath(_)
+        paths == ['/layouts/main'] as String[]
+    }
+
     void 'falls back to configured default when no controller is bound'() {
         given:
         finder.defaultDecoratorName = 'application'

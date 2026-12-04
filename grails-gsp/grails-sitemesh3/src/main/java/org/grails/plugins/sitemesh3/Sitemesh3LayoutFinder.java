@@ -32,6 +32,8 @@ import org.sitemesh.SiteMeshContext;
 import org.sitemesh.content.Content;
 import org.sitemesh.content.ContentProperty;
 import org.sitemesh.webapp.WebAppContext;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 import grails.util.Environment;
 import grails.util.GrailsClassUtils;
@@ -64,6 +66,8 @@ import org.grails.web.util.WebUtils;
  * actionUri) pairs in the application — typically a small, fixed set.</p>
  */
 public class Sitemesh3LayoutFinder implements DecoratorSelector<SiteMeshContext> {
+
+    private static final Logger LOG = LoggerFactory.getLogger(Sitemesh3LayoutFinder.class);
 
     private static final String LAYOUTS_PATH = "/layouts";
 
@@ -191,6 +195,7 @@ public class Sitemesh3LayoutFinder implements DecoratorSelector<SiteMeshContext>
 
         String path = GrailsResourceUtils.cleanPath(GrailsResourceUtils.appendPiecesForUri(LAYOUTS_PATH, name));
         if (!isWithinViews(path)) {
+            LOG.debug("Layout name [{}] reaches above the views directory; no layout", name);
             return null;
         }
         GroovyPageScriptSource view = groovyPageLocator != null ? groovyPageLocator.findViewByPath(path) : null;
@@ -203,8 +208,8 @@ public class Sitemesh3LayoutFinder implements DecoratorSelector<SiteMeshContext>
     }
 
     /**
-     * Whether a cleaned layout path names a view in the views directory. A layout name may use {@code ..} to name
-     * a view outside {@code /layouts}, but not one above the views directory, and may not contain {@code %}.
+     * Whether a cleaned layout path stays within the views directory. A layout name may use {@code ..} to name a
+     * view outside {@code /layouts}, but not reach above the views directory, and may not contain {@code %}.
      */
     private static boolean isWithinViews(String path) {
         if (path.indexOf('%') >= 0) {
