@@ -132,6 +132,32 @@ class SchemaTenantAssociationLayoutSpec extends Specification {
         thrown(Exception)
     }
 
+    @Unroll
+    void "with the tenant schemas known, an owner whose collection of a default-only target is bound as #binding starts"() {
+        when:
+        HibernateDatastore datastore = startWithTenants(*classes)
+
+        then:
+        noExceptionThrown()
+
+        cleanup:
+        datastore?.close()
+
+        where:
+        binding                                         | classes
+        'a serialized basic value by its own mapping'   | [KnownSerialOwner, KnownSerialTarget]
+        'a serialized basic value by the class mapping' | [KnownSerialClassOwner, KnownSerialTarget]
+    }
+
+    void "with the tenant schemas known, an owner whose collection of a default-only target is a relationship is still refused"() {
+        when:
+        startWithTenants(KnownRelationOwner, KnownSerialTarget)
+
+        then:
+        ConfigurationException e = thrown()
+        e.message.contains('KnownRelationOwner.items -> KnownSerialTarget')
+    }
+
     void "an owner of a multi tenant entity pointing at a target that uses every connection through the default mapping starts"() {
         when:
         HibernateDatastore datastore = startWith(['grails.gorm.default.mapping': { datasource 'ALL' }],
@@ -244,6 +270,41 @@ class KnownJpaTarget {
 class KnownOwnerJpa implements MultiTenant<KnownOwnerJpa> {
     String name
     KnownJpaTarget target
+}
+
+@Entity
+class KnownSerialTarget implements Serializable {
+    String name
+    static mapping = {
+        datasources(['default'])
+    }
+}
+
+@Entity
+class KnownSerialOwner implements MultiTenant<KnownSerialOwner> {
+    String name
+    Set<KnownSerialTarget> items
+    static hasMany = [items: KnownSerialTarget]
+    static mapping = {
+        items type: 'serializable'
+    }
+}
+
+@Entity
+class KnownSerialClassOwner implements MultiTenant<KnownSerialClassOwner> {
+    String name
+    Set<KnownSerialTarget> items
+    static hasMany = [items: KnownSerialTarget]
+    static mapping = {
+        'user-type'(class: Set, type: 'serializable')
+    }
+}
+
+@Entity
+class KnownRelationOwner implements MultiTenant<KnownRelationOwner> {
+    String name
+    Set<KnownSerialTarget> items
+    static hasMany = [items: KnownSerialTarget]
 }
 
 class KnownTenantsResolver implements AllTenantsResolver {

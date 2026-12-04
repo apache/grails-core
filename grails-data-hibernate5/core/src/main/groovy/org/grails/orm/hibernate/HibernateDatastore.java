@@ -95,11 +95,14 @@ import org.grails.datastore.mapping.model.PersistentProperty;
 import org.grails.datastore.mapping.model.types.Association;
 import org.grails.datastore.mapping.model.types.Embedded;
 import org.grails.datastore.mapping.model.types.EmbeddedCollection;
+import org.grails.datastore.mapping.model.types.ToMany;
 import org.grails.datastore.mapping.multitenancy.AllTenantsResolver;
 import org.grails.datastore.mapping.multitenancy.MultiTenancySettings;
 import org.grails.datastore.mapping.validation.ValidatorRegistry;
 import org.grails.orm.hibernate.cfg.GrailsDomainBinder;
 import org.grails.orm.hibernate.cfg.HibernateMappingContext;
+import org.grails.orm.hibernate.cfg.Mapping;
+import org.grails.orm.hibernate.cfg.PropertyConfig;
 import org.grails.orm.hibernate.cfg.Settings;
 import org.grails.orm.hibernate.connections.HibernateConnectionSource;
 import org.grails.orm.hibernate.connections.HibernateConnectionSourceFactory;
@@ -785,7 +788,7 @@ public class HibernateDatastore extends AbstractHibernateDatastore implements Me
                 continue;
             }
             for (PersistentProperty<?> property : entity.getPersistentProperties()) {
-                if (!(property instanceof Association) || property instanceof Embedded || property instanceof EmbeddedCollection) {
+                if (!(property instanceof Association) || property instanceof Embedded || property instanceof EmbeddedCollection || isBoundAsBasicValue(property)) {
                     continue;
                 }
                 PersistentEntity target = ((Association<?>) property).getAssociatedEntity();
@@ -817,6 +820,50 @@ public class HibernateDatastore extends AbstractHibernateDatastore implements Me
             }
         }
         return true;
+    }
+
+    /**
+     * Whether the binder maps the property as a basic value, through a custom type or a serialized collection, so the target
+     * entity need not be mapped in the session factory.
+     */
+    private static boolean isBoundAsBasicValue(PersistentProperty<?> property) {
+        Object type = effectiveTypeOf(property);
+        if (type == null) {
+            return false;
+        }
+        Class<?> userType = null;
+        if (type instanceof Class<?>) {
+            userType = (Class<?>) type;
+        }
+        else {
+            try {
+                userType = Class.forName(type.toString(), true, Thread.currentThread().getContextClassLoader());
+            }
+            catch (ClassNotFoundException ignored) {
+                // not a class name: only "serializable" on a collection is a basic value
+            }
+        }
+        if (userType != null) {
+            return !org.hibernate.usertype.UserCollectionType.class.isAssignableFrom(userType);
+        }
+        return property instanceof ToMany && "serializable".equals(type.toString());
+    }
+
+    /**
+     * The type that the binder gives the property: the one of its own mapping, or else the one that the mapping of its class
+     * registers for the class of the property, as {@code 'user-type'(class: Set, type: 'serializable')} does for each collection
+     * of that class, also when it comes from {@code grails.gorm.default.mapping}.
+     */
+    private static Object effectiveTypeOf(PersistentProperty<?> property) {
+        Object mappedForm = property.getMapping().getMappedForm();
+        Object type = mappedForm instanceof PropertyConfig ? ((PropertyConfig) mappedForm).getType() : null;
+        if (type == null) {
+            Object ownerMapping = property.getOwner().getMapping().getMappedForm();
+            if (ownerMapping instanceof Mapping) {
+                type = ((Mapping) ownerMapping).getTypeName(property.getType());
+            }
+        }
+        return type;
     }
 
     /**
