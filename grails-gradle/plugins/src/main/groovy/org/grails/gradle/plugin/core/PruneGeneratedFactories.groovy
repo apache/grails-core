@@ -87,9 +87,13 @@ class PruneGeneratedFactories implements Action<Task> {
 
     @Override
     void execute(Task task) {
-        File classesDirectory = destinationDirectory != null
-                ? destinationDirectory.get().asFile
-                : ((AbstractCompile) task).destinationDirectory.get().asFile
+        Provider<Directory> targetDirectory = task instanceof AbstractCompile
+                ? ((AbstractCompile) task).destinationDirectory
+                : destinationDirectory
+        File classesDirectory = targetDirectory?.getOrNull()?.asFile
+        if (classesDirectory == null) {
+            return
+        }
         File factoriesFile = new File(classesDirectory, factoriesLocation)
         if (!factoriesFile.isFile()) {
             return
