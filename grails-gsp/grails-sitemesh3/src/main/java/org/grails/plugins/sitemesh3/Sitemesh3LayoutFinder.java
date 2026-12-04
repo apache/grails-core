@@ -194,7 +194,7 @@ public class Sitemesh3LayoutFinder implements DecoratorSelector<SiteMeshContext>
         }
 
         String path = GrailsResourceUtils.cleanPath(GrailsResourceUtils.appendPiecesForUri(LAYOUTS_PATH, name));
-        if (!isWithinViews(path)) {
+        if (!isWithinViews(path) || leavesViewsOnceLookedUp(path)) {
             LOG.debug("Layout name [{}] reaches above the views directory; no layout", name);
             return null;
         }
@@ -221,6 +221,33 @@ public class Sitemesh3LayoutFinder implements DecoratorSelector<SiteMeshContext>
             }
         }
         return true;
+    }
+
+    /**
+     * Whether the locator would look a layout path up outside the views directory. The locator removes
+     * {@code /WEB-INF} and {@code grails-app/views/} from the start of a path before looking it up, so what is left
+     * of a path such as {@code /WEB-INF../x} or {@code /WEB-INFfile:/x} is no longer a path in the application: it
+     * starts with {@code ..}, or has a colon in its first segment, which a resource loader reads as a location of its
+     * own, such as {@code file:/x} or {@code classpath:x}. A path that still starts with {@code /}, such as
+     * {@code /layouts/a:b}, is looked up as it is.
+     */
+    private static boolean leavesViewsOnceLookedUp(String path) {
+        String lookedUp = path;
+        if (lookedUp.startsWith(GrailsResourceUtils.WEB_INF)) {
+            lookedUp = lookedUp.substring(GrailsResourceUtils.WEB_INF.length());
+        }
+        if (lookedUp.startsWith("/" + GrailsResourceUtils.VIEWS_DIR_PATH)) {
+            lookedUp = lookedUp.substring(GrailsResourceUtils.VIEWS_DIR_PATH.length() + 1);
+        }
+        if (lookedUp.startsWith(GrailsResourceUtils.VIEWS_DIR_PATH)) {
+            lookedUp = lookedUp.substring(GrailsResourceUtils.VIEWS_DIR_PATH.length());
+        }
+        if (lookedUp.startsWith("/") || lookedUp.startsWith("\\")) {
+            return false;
+        }
+        int separator = lookedUp.indexOf('/');
+        String first = separator < 0 ? lookedUp : lookedUp.substring(0, separator);
+        return "..".equals(first) || first.indexOf(':') >= 0;
     }
 
     private static String[] toArray(String value) {
