@@ -41,6 +41,7 @@ subprojects {
 tasks.register('publishAllPublicationsToTestCaseMavenRepoRepository').configure {
     dependsOn(
             subprojects
+                    .findAll { p -> p.name in publishedProjects }
                     .collect { p -> p.tasks.named('publishAllPublicationsToTestCaseMavenRepoRepository') }
     )
 }

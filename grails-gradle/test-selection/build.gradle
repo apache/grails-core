@@ -1,0 +1,161 @@
+/*
+ *  Licensed to the Apache Software Foundation (ASF) under one
+ *  or more contributor license agreements.  See the NOTICE file
+ *  distributed with this work for additional information
+ *  regarding copyright ownership.  The ASF licenses this file
+ *  to you under the Apache License, Version 2.0 (the
+ *  "License"); you may not use this file except in compliance
+ *  with the License.  You may obtain a copy of the License at
+ *
+ *    https://www.apache.org/licenses/LICENSE-2.0
+ *
+ *  Unless required by applicable law or agreed to in writing,
+ *  software distributed under the License is distributed on an
+ *  "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY
+ *  KIND, either express or implied.  See the License for the
+ *  specific language governing permissions and limitations
+ *  under the License.
+ */
+
+// NOTE: This project is intentionally NOT added to the publishedProjects list in
+// gradle/publish-root-config.gradle - as a new feature, publishing is deferred until a later release.
+
+plugins {
+    id 'groovy'
+    id 'java-gradle-plugin'
+    id 'org.apache.grails.buildsrc.properties'
+    id 'org.apache.grails.buildsrc.dependency-validator'
+    id 'org.apache.grails.buildsrc.compile'
+    id 'org.apache.grails.gradle.grails-code-style'
+    id 'org.apache.grails.gradle.grails-jacoco'
+}
+
+version = projectVersion
+group = 'org.apache.grails'
+
+dependencies {
+    implementation platform(project(':grails-gradle-bom'))
+
+    // compile with the Groovy version provided by Gradle
+    // see: https://docs.gradle.org/current/userguide/compatibility.html#groovy
+    compileOnly 'org.apache.groovy:groovy'
+    compileOnly 'org.apache.groovy:groovy-json'
+
+    // reads the per-test execution data files; the same JaCoCo version the build's own coverage uses
+    implementation "org.jacoco:org.jacoco.core:${jacocoVersion}"
+
+    // Testing - Gradle TestKit is auto-added by java-gradle-plugin
+    testImplementation('org.spockframework:spock-core') { transitive = false }
+    testImplementation 'org.apache.groovy:groovy-test-junit5'
+    testRuntimeOnly 'org.junit.jupiter:junit-jupiter-engine'
+}
+
+configurations {
+    testCompileClasspath.exclude group: 'org.apache.groovy', module: 'groovy'
+    testRuntimeClasspath.exclude group: 'org.apache.groovy', module: 'groovy'
+
+    // What the TestKit fixture builds need, which have no repositories: they get these files directly
+    testKitRecorderCompileClasspath {
+        canBeConsumed = false
+        canBeResolved = true
+    }
+    testKitFixtureClasspath {
+        canBeConsumed = false
+        canBeResolved = true
+    }
+    testKitJacocoAgent {
+        canBeConsumed = false
+        canBeResolved = true
+    }
+}
+
+dependencies {
+    testKitRecorderCompileClasspath platform(project(':grails-gradle-bom'))
+    testKitRecorderCompileClasspath 'org.junit.platform:junit-platform-launcher'
+
+    // the fixtures compile and run JUnit Jupiter tests and Spock specifications with Gradle's own Groovy
+    testKitFixtureClasspath platform(project(':grails-gradle-bom'))
+    testKitFixtureClasspath 'org.junit.jupiter:junit-jupiter'
+    testKitFixtureClasspath 'org.junit.platform:junit-platform-launcher'
+    testKitFixtureClasspath('org.spockframework:spock-core') {
+        exclude group: 'org.apache.groovy'
+    }
+
+    testKitJacocoAgent "org.jacoco:org.jacoco.agent:${jacocoVersion}"
+}
+
+gradlePlugin {
+    plugins {
+        grailsTestSelection {
+            displayName = 'Grails Test Selection Plugin'
+            description = 'Records which classes each test class executes, and runs only the tests a change can affect'
+            id = 'org.apache.grails.gradle.grails-test-selection'
+            implementationClass = 'org.apache.grails.gradle.testselection.plugin.TestSelectionPlugin'
+        }
+        grailsTestSelectionAggregate {
+            displayName = 'Grails Test Selection Aggregate Plugin'
+            description = 'Builds the test index and selects the tests of a group of projects that apply the Grails Test Selection Plugin'
+            id = 'org.apache.grails.gradle.grails-test-selection-aggregate'
+            implementationClass = 'org.apache.grails.gradle.testselection.plugin.TestSelectionAggregatePlugin'
+        }
+    }
+}
+
+tasks.named('processResources', ProcessResources) {
+    String pluginVersion = projectVersion
+    inputs.property('pluginVersion', pluginVersion)
+    filesMatching('META-INF/grails-test-selection.properties') {
+        expand(version: pluginVersion)
+    }
+}
+
+// The test-index recorder (grails-testing-support-test-index) belongs to the main build, which this build cannot depend
+// on, and it is not published. The TestKit fixtures get a jar compiled from its sources instead.
+def recorderSources = rootProject.layout.projectDirectory.dir('../grails-testing-support-test-index/src/main')
+def compileTestKitRecorder = tasks.register('compileTestKitRecorder', JavaCompile) {
+    description = 'Compiles the test-index recorder for the TestKit fixtures.'
+    source = recorderSources.dir('java')
+    classpath = configurations.testKitRecorderCompileClasspath
+    destinationDirectory = layout.buildDirectory.dir('testkit-recorder/classes')
+}
+def testKitRecorderJar = tasks.register('testKitRecorderJar', Jar) {
+    description = 'Packages the test-index recorder for the TestKit fixtures.'
+    from(compileTestKitRecorder)
+    from(recorderSources.dir('resources'))
+    archiveFileName = 'grails-testing-support-test-index-testkit.jar'
+    destinationDirectory = layout.buildDirectory.dir('testkit-recorder')
+}
+
+/** Hands the files the TestKit fixtures need to the tests, as inputs of the test task rather than absolute system properties. */
+final class TestKitFixtureFiles implements CommandLineArgumentProvider {
+
+    @Classpath
+    final FileCollection recorder
+
+    @Classpath
+    final FileCollection fixtureClasspath
+
+    @Classpath
+    final FileCollection jacocoAgent
+
+    TestKitFixtureFiles(FileCollection recorder, FileCollection fixtureClasspath, FileCollection jacocoAgent) {
+        this.recorder = recorder
+        this.fixtureClasspath = fixtureClasspath
+        this.jacocoAgent = jacocoAgent
+    }
+
+    @Override
+    Iterable<String> asArguments() {
+        ["-Dtestselection.recorder=${recorder.singleFile.absolutePath}".toString(),
+         "-Dtestselection.fixtureClasspath=${fixtureClasspath.files*.absolutePath.join(File.pathSeparator)}".toString(),
+         "-Dtestselection.jacocoAgent=${jacocoAgent.singleFile.absolutePath}".toString()]
+    }
+}
+
+apply {
+    from rootProject.layout.projectDirectory.file('gradle/test-config.gradle')
+}
+
+tasks.named('test', Test) {
+    jvmArgumentProviders.add(new TestKitFixtureFiles(files(testKitRecorderJar), configurations.testKitFixtureClasspath, configurations.testKitJacocoAgent))
+}
