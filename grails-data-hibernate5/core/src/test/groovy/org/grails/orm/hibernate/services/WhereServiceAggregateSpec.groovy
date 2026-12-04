@@ -126,6 +126,12 @@ class WhereServiceAggregateSpec extends Specification {
         found(service.aboveAverageAndParameter(10)) == []
     }
 
+    void "an aggregate in a data service @Where runs when the query declares a variable named like the generated parameter"() {
+        expect: 'the average is 4 and the variable of the query, also 4, is the other bound'
+        found(service.aboveAverageAndLocal()) == [10]
+        found(service.aboveAverageAndTwoLocals()) == [10]
+    }
+
     void "an aggregate in a statically compiled where query is run as a subquery"() {
         expect:
         found(listOf(staticallyCompiledQuery())) == [10]
@@ -238,6 +244,19 @@ interface WsaReadingService {
 
     @Where({ qty <= count(qty) })
     List<WsaReading> atMostTheCount()
+
+    @Where({
+        def $subquery = 4
+        qty > avg(qty) && qty > $subquery
+    })
+    List<WsaReading> aboveAverageAndLocal()
+
+    @Where({
+        def $subquery = 4
+        def $subquery$ = 3
+        qty > avg(qty) && qty > $subquery && qty > $subquery$
+    })
+    List<WsaReading> aboveAverageAndTwoLocals()
 
     @Where({ qty > avg(qty) && qty > $subquery })
     List<WsaReading> aboveAverageAndParameter(Integer $subquery)

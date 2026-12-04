@@ -35,6 +35,7 @@ import org.codehaus.groovy.ast.ASTNode;
 import org.codehaus.groovy.ast.ClassCodeVisitorSupport;
 import org.codehaus.groovy.ast.ClassHelper;
 import org.codehaus.groovy.ast.ClassNode;
+import org.codehaus.groovy.ast.CodeVisitorSupport;
 import org.codehaus.groovy.ast.FieldNode;
 import org.codehaus.groovy.ast.GenericsType;
 import org.codehaus.groovy.ast.MethodNode;
@@ -171,6 +172,8 @@ public class DetachedCriteriaTransformer extends ClassCodeVisitorSupport {
     /** the embedded properties a block is inside of, outermost first: an aggregate cannot be built there */
     private final java.util.ArrayDeque<String> embeddedPath = new java.util.ArrayDeque<>();
     private Set<String> reservedParameterNames = Collections.emptySet();
+    /** every name the query being transformed declares or reads: a variable of the generated closure takes none of them */
+    private Set<String> namesOfTheQuery = Collections.emptySet();
 
     public DetachedCriteriaTransformer(SourceUnit sourceUnit) {
         this.sourceUnit = sourceUnit;
@@ -646,8 +649,10 @@ public class DetachedCriteriaTransformer extends ClassCodeVisitorSupport {
     public void transformClosureExpression(ClassNode classNode, ClosureExpression closureExpression) {
         if (closureExpression.getNodeMetaData(TRANSFORMED_MARKER) != null) return;
         ClassNode previousClassNode = this.currentClassNode;
+        Set<String> previousNames = this.namesOfTheQuery;
         try {
             this.currentClassNode = classNode;
+            this.namesOfTheQuery = namesIn(closureExpression, previousNames);
             List<String> propertyNames = AstPropertyResolveUtils.getPropertyNames(classNode);
             Statement code = closureExpression.getCode();
             BlockStatement newCode = new BlockStatement();
@@ -667,7 +672,52 @@ public class DetachedCriteriaTransformer extends ClassCodeVisitorSupport {
             }
         } finally {
             this.currentClassNode = previousClassNode;
+            this.namesOfTheQuery = previousNames;
         }
+    }
+
+    /**
+     * The names that a closure declares or reads, wherever it does: a local variable of the body, a parameter of a closure
+     * inside it, the variable of a loop or of a catch clause, and every variable it reads. The transformation runs before the
+     * compiler has resolved the scopes of the closure, so the scope cannot say which names the application declared.
+     */
+    private static Set<String> namesIn(ClosureExpression closure, Set<String> outer) {
+        Set<String> names = new HashSet<>(outer);
+        CodeVisitorSupport collector = new CodeVisitorSupport() {
+            @Override
+            public void visitVariableExpression(VariableExpression expression) {
+                names.add(expression.getName());
+                super.visitVariableExpression(expression);
+            }
+
+            @Override
+            public void visitClosureExpression(ClosureExpression expression) {
+                addParameters(expression.getParameters());
+                super.visitClosureExpression(expression);
+            }
+
+            @Override
+            public void visitForLoop(ForStatement forLoop) {
+                names.add(forLoop.getVariable().getName());
+                super.visitForLoop(forLoop);
+            }
+
+            @Override
+            public void visitCatchStatement(CatchStatement statement) {
+                names.add(statement.getVariable().getName());
+                super.visitCatchStatement(statement);
+            }
+
+            private void addParameters(Parameter[] parameters) {
+                if (parameters != null) {
+                    for (Parameter parameter : parameters) {
+                        names.add(parameter.getName());
+                    }
+                }
+            }
+        };
+        collector.visitClosureExpression(closure);
+        return names;
     }
 
     private void addBlockStatementToNewQuery(BlockStatement blockStatement, BlockStatement newCode, boolean addAll, List<String> propertyNames, VariableScope variableScope) {
@@ -1283,8 +1333,11 @@ public class DetachedCriteriaTransformer extends ClassCodeVisitorSupport {
                     }
                 }
             } else if (aggregateFunctionName != null && !embeddedPath.isEmpty() &&
-                    (methodTarget instanceof VariableExpression) && ((VariableExpression) methodTarget).isThisExpression()) {
-                // a call of the query DSL, with no receiver of its own, as a call such as list.max() is a value, not an aggregate.
+                    (methodTarget instanceof VariableExpression) && ((VariableExpression) methodTarget).isThisExpression() &&
+                    isCallOfOneArgument(aggregateMethodCall)) {
+                // a call of the query DSL, with no receiver of its own, as a call such as list.max() is a value, not an aggregate,
+                // and neither is a call of the same name that takes no argument or several, which outside an embedded block is left
+                // as the value it is: the aggregate of the query DSL takes the one property it is computed over.
                 // The subquery of an aggregate is built over an entity, and the class of the block of an embedded value is not
                 // one: the aggregate would be built over the embedded class and fail when the query runs
                 sourceUnit.getErrorCollector().addError(new LocatedMessage("Cannot use aggregate function " + aggregateFunctionName + " inside the block of the embedded property \"" + String.join(".", embeddedPath) + "\": an aggregate of the properties of an embedded value is not supported.", Token.newString(propertyName, aggregateMethodCall.getLineNumber(), aggregateMethodCall.getColumnNumber()), sourceUnit));
@@ -1461,10 +1514,15 @@ public class DetachedCriteriaTransformer extends ClassCodeVisitorSupport {
      */
     private String subqueryParameterName(VariableScope variableScope) {
         String name = SUBQUERY_PARAMETER_NAME;
-        while (reservedParameterNames.contains(name) || isDeclaredInScope(variableScope, name)) {
+        while (reservedParameterNames.contains(name) || namesOfTheQuery.contains(name) || isDeclaredInScope(variableScope, name)) {
             name = name + '$';
         }
         return name;
+    }
+
+    private static boolean isCallOfOneArgument(MethodCallExpression call) {
+        Expression arguments = call.getArguments();
+        return arguments instanceof ArgumentListExpression && ((ArgumentListExpression) arguments).getExpressions().size() == 1;
     }
 
     private static boolean isDeclaredInScope(VariableScope variableScope, String name) {

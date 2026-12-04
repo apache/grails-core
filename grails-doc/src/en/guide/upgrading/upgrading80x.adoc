@@ -5097,7 +5097,7 @@ A value encoded beforehand is no longer encoded twice in the `value` of `<g:text
 
 ==== An aggregate function inside the block of an embedded property is refused
 
-An aggregate on the right of a comparison, such as `stats { qty > avg(qty) }` in a `where` query or in the `@Where` of a data service, where `stats` is an embedded property, is refused when the query is compiled, with a message that names the function and the embedded property. The subquery of an aggregate is built over an entity, and the class of an embedded value is not one, so the query failed when it ran, with an error that did not say why. Compare with a value that is computed before the query, or write the aggregate on a property of the entity itself. No working query changes.
+An aggregate on the right of a comparison, such as `stats { qty > avg(qty) }` in a `where` query or in the `@Where` of a data service, where `stats` is an embedded property, is refused when the query is compiled, with a message that names the function and the embedded property. The subquery of an aggregate is built over an entity, and the class of an embedded value is not one, so the query failed when it ran, with an error that did not say why. Compare with a value that is computed before the query, or write the aggregate on a property of the entity itself. Only the aggregates of the query DSL are refused, which take the one property they are computed over; a call of the same name with no argument or with several, or on another receiver, is a value, and compiles as it did before. No working query changes.
 
 ==== A Second Cache Manager No Longer Stops a Cached Application From Starting
 
