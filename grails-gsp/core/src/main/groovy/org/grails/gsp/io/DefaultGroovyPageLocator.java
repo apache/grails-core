@@ -334,24 +334,38 @@ public class DefaultGroovyPageLocator implements GroovyPageLocator, ResourceLoad
         return uri;
     }
 
+    /**
+     * Removes a prefix from the start of a URI where a segment ends with it: where the prefix ends with {@code /},
+     * ends the URI, or is followed by {@code /} or {@code \}. So {@code /WEB-INF} is removed from
+     * {@code /WEB-INF/x}, but not from {@code /WEB-INFx}.
+     */
     protected String removePrefix(String uri, String prefix) {
-        if (uri.startsWith(prefix)) {
+        if (uri.startsWith(prefix) && endsSegment(uri, prefix)) {
             uri = uri.substring(prefix.length());
         }
         return uri;
     }
 
+    private static boolean endsSegment(String uri, String prefix) {
+        if (uri.length() == prefix.length() || prefix.endsWith("/")) {
+            return true;
+        }
+        char next = uri.charAt(prefix.length());
+        return next == '/' || next == '\\';
+    }
+
     /**
      * Whether a page URI reaches above the directory it is looked up in. A URI may use {@code ..} to name a page elsewhere in the application, such as
      * {@code /book/../shared/main}, but a URI such as {@code /../main} names no page. Nor does a URI that contains
-     * {@code %}.
+     * {@code %}, or one that a resource loader would read as a location of its own, such as {@code file:/x} or
+     * {@code classpath:x}, rather than as a path in the application.
      *
      * <p>The URI is checked as given and, where {@link #removesViewLocationPrefixes()}, with its view location
      * prefixes removed, as {@link #resolveSearchPaths(String)} removes them before looking the URI up: every search
      * path is that URI, or that URI under a directory.</p>
      *
      * @param uri the URI of a view, template or layout
-     * @return true if the URI names no page because it reaches above the directory it is looked up in
+     * @return true if the URI names no page because it reaches outside the directory it is looked up in
      */
     protected boolean reachesAboveRoot(String uri) {
         if (uri == null) {
@@ -360,8 +374,30 @@ public class DefaultGroovyPageLocator implements GroovyPageLocator, ResourceLoad
         if (uri.indexOf('%') >= 0) {
             return true;
         }
-        return hasParentSegment(uri)
-                || (removesViewLocationPrefixes() && hasParentSegment(removeViewLocationPrefixes(uri)));
+        return leavesRoot(uri) || (removesViewLocationPrefixes() && leavesRoot(removeViewLocationPrefixes(uri)));
+    }
+
+    private static boolean leavesRoot(String uri) {
+        return namesLocation(uri) || hasParentSegment(uri);
+    }
+
+    /**
+     * Whether a resource loader reads the URI as a location of its own, such as {@code file:/x} or
+     * {@code classpath:x}, rather than as a path: a URI that does not start with {@code /} or {@code \}, and has a
+     * colon in its first segment.
+     */
+    private static boolean namesLocation(String uri) {
+        if (uri.startsWith("/") || uri.startsWith("\\")) {
+            return false;
+        }
+        int colon = uri.indexOf(':');
+        if (colon < 0) {
+            return false;
+        }
+        int slash = uri.indexOf('/');
+        int backslash = uri.indexOf('\\');
+        int separator = slash < 0 ? backslash : (backslash < 0 ? slash : Math.min(slash, backslash));
+        return separator < 0 || colon < separator;
     }
 
     /**
