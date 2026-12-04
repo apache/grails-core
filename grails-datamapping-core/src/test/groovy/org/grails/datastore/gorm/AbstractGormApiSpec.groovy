@@ -141,11 +141,11 @@ class AbstractGormApiSpec extends Specification {
         AbstractGormApi.EXCLUDES.is(AbstractGormApi.getEXCLUDES())
 
         and: "the exact set jdaugherty's review restored, plus getTransactionManager for the new abstract getter"
-        (AbstractGormApi.EXCLUDES as Set) == ([
+        AbstractGormApi.EXCLUDES as Set == [
             'setProperty', 'getProperty', 'getMetaClass', 'setMetaClass', 'invokeMethod',
             'getMethods', 'getExtendedMethods', 'wait', 'equals', 'toString', 'hashCode',
             'getClass', 'notify', 'notifyAll', 'setTransactionManager', 'getTransactionManager'
-        ] as Set)
+        ] as Set
     }
 
     void "ConstantDatastoreResolver always resolves to the datastore it was constructed with"() {
@@ -203,6 +203,34 @@ class AbstractGormApiSpec extends Specification {
 
         where:
         tenantId << ['tenant', 'named', 'unregistered']
+    }
+
+    void 'a named-only plain class cannot be flushed in another tenant transaction with synchronization=#synchronization'() {
+        given:
+        datastore.close()
+        datastore = new SimpleMapDatastore(
+                DatastoreUtils.createPropertyResolver(['grails.gorm.multiTenancy.mode': 'DATABASE']),
+                [ConnectionSource.DEFAULT, 'tenant', 'named'], AbstractGormApiNamedThing)
+        def tenant = (SimpleMapDatastore) datastore.getDatastoreForConnection('tenant')
+        tenant.transactionManager.transactionSynchronization = synchronization
+
+        when:
+        Tenants.withTenant(AbstractGormApiNamedThing, 'tenant') {
+            new TransactionTemplate(tenant.transactionManager).execute { status ->
+                status.setRollbackOnly()
+                GormRegistry.withConnectionScope(AbstractGormApiNamedThing, 'named') {
+                    new AbstractGormApiNamedThing(name: 'unsafe').save(flush: true)
+                }
+            }
+        }
+
+        then:
+        thrown(IllegalTransactionStateException)
+        AbstractGormApiNamedThing.named.count() == 0
+
+        where:
+        synchronization << [AbstractPlatformTransactionManager.SYNCHRONIZATION_ALWAYS,
+                            AbstractPlatformTransactionManager.SYNCHRONIZATION_NEVER]
     }
 
     void 'a plain class #operation is refused in a tenant transaction without synchronization'() {

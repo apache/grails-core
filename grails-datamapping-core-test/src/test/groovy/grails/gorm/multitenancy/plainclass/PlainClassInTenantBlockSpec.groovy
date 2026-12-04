@@ -303,6 +303,58 @@ class PlainClassInTenantBlockSpec extends Specification {
     }
 
     @Unroll
+    void 'with #mode multi-tenancy and synchronization=#synchronization, a named-only plain class save with flush=#flush is refused in another tenant transaction and boundSession=#boundSession'() {
+        given:
+        startDatastore(mode)
+        ((SimpleMapDatastore) datastore.getDatastoreForConnection('bar')).transactionManager.transactionSynchronization = synchronization
+        Closure write = {
+            Tenants.withId('bar') {
+                new TransactionalPlainNoteWriter().run {
+                    new NamedPlainNote(text: 'unsafe').save(flush: flush)
+                    throw new IllegalStateException('tenant failed')
+                }
+            }
+        }
+
+        when:
+        GormRegistry.withConnectionScope(NamedPlainNote, 'foo') {
+            boundSession ? NamedPlainNote.withSession { write.call() } : write.call()
+        }
+
+        then:
+        IllegalTransactionStateException e = thrown()
+        e.message.contains(NamedPlainNote.name)
+        NamedPlainNote.foo.count() == 0
+
+        where:
+        [mode, flush, boundSession, synchronization] << [MODES, [false, true], [false, true], SYNCHRONIZATION_MODES].combinations()
+    }
+
+    @Unroll
+    void 'with #mode multi-tenancy, a named-only plain class can use its own transaction inside another tenant transaction'() {
+        given:
+        startDatastore(mode)
+
+        when:
+        Tenants.withId('bar') {
+            new TransactionalPlainNoteWriter().run {
+                NamedPlainNote.foo.withTransaction {
+                    new NamedPlainNote(text: 'independent').save(flush: true)
+                }
+                throw new IllegalStateException('tenant failed')
+            }
+        }
+
+        then:
+        IllegalStateException e = thrown()
+        e.message == 'tenant failed'
+        NamedPlainNote.foo.list()*.text == ['independent']
+
+        where:
+        mode << MODES
+    }
+
+    @Unroll
     void 'with #mode multi-tenancy, a named-only plain class can be flushed with tenant #tenantId and boundSession=#boundSession'() {
         given:
         startDatastore(mode)

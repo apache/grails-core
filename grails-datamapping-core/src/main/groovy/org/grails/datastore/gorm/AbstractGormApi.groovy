@@ -176,8 +176,9 @@ abstract class AbstractGormApi<D> extends AbstractDatastoreApi {
      * tenant's transaction belongs to the tenant's datastore: a change left pending there would be lost, or written
      * although the tenant's transaction rolled back. Such a write runs in a transaction of the class's own datastore.
      * Flushing does not enlist the write in the tenant's transaction and does not replace that transaction.
-     * An unregistered tenant does not require a tenant datastore lookup. A named connection's sole connection
-     * is not necessarily the bound tenant, and a transaction of this datastore already covers its own writes.
+     * An unregistered tenant does not require a tenant datastore lookup. Tenant connections are resolved on the root
+     * datastore, since a named connection's child datastore knows only its own connection. A transaction of the
+     * class's datastore already covers its own writes.
      * Session holders identify active transactions even when transaction synchronization is disabled.
      */
     protected void requireTransactionForWrite() {
@@ -185,16 +186,19 @@ abstract class AbstractGormApi<D> extends AbstractDatastoreApi {
             return
         }
         Datastore ds = getDatastore()
-        if (!(ds instanceof MultiTenantCapableDatastore)) {
+        if (!(ds instanceof MultiTenantCapableDatastore) || isTransactionActive(ds)) {
             return
         }
-        MultiTenantCapableDatastore multiTenantDatastore = (MultiTenantCapableDatastore) ds
+        Datastore rootDatastore = registry.datastoresByType.values().find { Datastore candidate ->
+            candidate instanceof MultiTenantCapableDatastore && candidate.mappingContext.is(ds.mappingContext)
+        } ?: ds
+        MultiTenantCapableDatastore multiTenantDatastore = (MultiTenantCapableDatastore) rootDatastore
         MultiTenancySettings.MultiTenancyMode mode = multiTenantDatastore.multiTenancyMode
         if (mode != MultiTenancySettings.MultiTenancyMode.DATABASE && mode != MultiTenancySettings.MultiTenancyMode.SCHEMA) {
             return
         }
         Serializable tenantId = CurrentTenantHolder.get(multiTenantDatastore)
-        if (tenantId == null || isTransactionActive(ds)) {
+        if (tenantId == null) {
             return
         }
         ConnectionSource tenantConnection = multiTenantDatastore.connectionSources.getConnectionSource(tenantId.toString())

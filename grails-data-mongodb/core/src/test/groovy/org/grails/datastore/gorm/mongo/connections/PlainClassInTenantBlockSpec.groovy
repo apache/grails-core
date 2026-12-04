@@ -255,6 +255,56 @@ class PlainClassInTenantBlockSpec extends AutoStartedMongoSpec {
     ]
 
     @Unroll
+    void 'a named-only plain class save with flush=#flush is refused in another tenant transaction and boundSession=#boundSession'() {
+        given:
+        Closure write = {
+            Tenants.withId('bar') {
+                new TransactionalNoteWriter().run {
+                    new NamedPlainMongoNote(text: 'unsafe').save(flush: flush)
+                    throw new IllegalStateException('tenant failed')
+                }
+            }
+        }
+
+        when:
+        if (boundSession) {
+            NamedPlainMongoNote.withSession { write.call() }
+        }
+        else {
+            write.call()
+        }
+
+        then: 'no document escaped the failed tenant transaction'
+        IllegalTransactionStateException e = thrown()
+        e.message.contains(NamedPlainMongoNote.name)
+        documentsIn('plainClassFooDb', NamedPlainMongoNote) == 0
+        documentsIn('plainClassBarDb', NamedPlainMongoNote) == 0
+        documentsIn('plainClassDefaultDb', NamedPlainMongoNote) == 0
+
+        where:
+        [flush, boundSession] << [[false, true], [false, true]].combinations()
+    }
+
+    void 'a named-only plain class can use its own transaction inside another tenant transaction'() {
+        when:
+        Tenants.withId('bar') {
+            new TransactionalNoteWriter().run {
+                NamedPlainMongoNote.withTransaction {
+                    new NamedPlainMongoNote(text: 'independent').save(flush: true)
+                }
+                throw new IllegalStateException('tenant failed')
+            }
+        }
+
+        then:
+        IllegalStateException e = thrown()
+        e.message == 'tenant failed'
+        textsIn('plainClassFooDb', NamedPlainMongoNote) == ['independent']
+        documentsIn('plainClassBarDb', NamedPlainMongoNote) == 0
+        documentsIn('plainClassDefaultDb', NamedPlainMongoNote) == 0
+    }
+
+    @Unroll
     void 'a named-only plain class can be flushed with tenant #tenantId and boundSession=#boundSession'() {
         given:
         Closure write = {
