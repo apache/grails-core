@@ -274,7 +274,7 @@ public abstract class AbstractHibernateQuery extends Query {
 
                 CriteriaAndAlias criteriaAndAlias = getCriteriaAndAlias(associationCriteria);
 
-                if (associationCriteria.getAlias() == null && isLeftBlockAlias(criteriaAndAlias.alias)) {
+                if (isLeftBlockAlias(criteriaAndAlias.alias)) {
                     // the join is the left join of a block in an or: a block outside it asks for an associated entity, as
                     // it always did
                     addToRootCriteria(requirementOf(criteriaAndAlias.alias));

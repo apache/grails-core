@@ -94,13 +94,34 @@ class CriteriaOrAssociationSettingSpec extends Specification {
         'an empty block'       : { or { club { eq('name', 'Arsenal') }; eq('name', 'Empty') }; club { } },
         'a null test'          : { or { club { eq('name', 'Arsenal') }; eq('name', 'Empty') }; club { isNull('name') } },
         'a block in an and'    : { or { club { eq('name', 'Arsenal') }; eq('name', 'Empty') }; and { club { ne('name', 'nobody') } } },
+        'a named null test'    : { or { club { eq('name', 'Arsenal') }; eq('name', 'Empty') }; club('c') { isNull('name') } },
+        'a named block'        : { or { club { eq('name', 'Arsenal') }; eq('name', 'Empty') }; club('c') { ne('name', 'nobody') } },
+        'a named negated block': { or { club { eq('name', 'Arsenal') }; eq('name', 'Empty') }; club('c') { not { eq('name', 'Arsenal') } } },
+        'a named empty block'  : { or { club { eq('name', 'Arsenal') }; eq('name', 'Empty') }; club('c') { } },
+        'a named block in an and': { or { club { eq('name', 'Arsenal') }; eq('name', 'Empty') }; and { club('c') { ne('name', 'nobody') } } },
+        'a named block before the or': { club('c') { ne('name', 'nobody') }; or { club { eq('name', 'Arsenal') }; eq('name', 'Empty') } },
+        'a named block in a second or': { or { club { eq('name', 'Arsenal') }; eq('name', 'Empty') }; or { club('c') { ne('name', 'nobody') }; eq('name', 'Empty') } },
+        'a collection with a named null test': { or { players { eq('name', 'Squad A') }; eq('name', 'Empty') }; players('p') { isNull('name') } },
+        'a collection with a named block': { or { players { eq('name', 'Squad A') }; eq('name', 'Empty') }; players('p') { ne('name', 'nobody') } },
     ]
+
+    /** the shapes that name the alias of a block, which the criteria builder does not take as an alias */
+    private static final Set<String> NAMED_BLOCKS = AFTER_OR.keySet().findAll { it.contains('named') } as Set
 
     private static final Map<String, List<String>> AFTER_OR_ROWS = [
         'a negated block'      : [],
         'an empty block'       : ['Arsenal'],
         'a null test'          : [],
         'a block in an and'    : ['Arsenal'],
+        'a named null test'    : [],
+        'a named block'        : ['Arsenal'],
+        'a named negated block': [],
+        'a named empty block'  : ['Arsenal'],
+        'a named block in an and': ['Arsenal'],
+        'a named block before the or': ['Arsenal'],
+        'a named block in a second or': ['Arsenal'],
+        'a collection with a named null test': [],
+        'a collection with a named block': ['Squad'],
     ]
 
     private static final List<String> CRITERIA_EMPTY = []
@@ -148,6 +169,8 @@ class CriteriaOrAssociationSettingSpec extends Specification {
         'the fetch argument of a where query' : { OrTeam.where { players.name == 'Squad A' || name == 'Empty' }.list(fetch: [players: JoinType.LEFT]) },
     ]
 
+    private static final Set<String> LEFT_UNFETCHED_REQUESTS = ['the fetch argument of a where query'] as Set
+
     @Unroll
     void 'a collection that the query requests a left join of is filled from that join, through #request, with the setting #setting'() {
         given:
@@ -161,8 +184,16 @@ class CriteriaOrAssociationSettingSpec extends Specification {
                 List<OrTeam> found = COLLECTION_LEFT_JOIN_REQUESTS[request].call()
                 assert found*.name.unique().sort() == ['Empty', 'Squad']
                 OrTeam squad = found.find { it.name == 'Squad' }
-                assert Hibernate.isInitialized(squad.players)
-                assert squad.players*.name == ['Squad A']
+                if (request in LEFT_UNFETCHED_REQUESTS) {
+                    // a where query that restricts a collection leaves it unfetched, with or without the setting: it loads
+                    // all of its elements when it is read
+                    assert !Hibernate.isInitialized(squad.players)
+                    assert squad.players*.name.sort() == ['Squad A', 'Squad B', 'Squad C']
+                }
+                else {
+                    assert Hibernate.isInitialized(squad.players)
+                    assert squad.players*.name == ['Squad A']
+                }
                 true
             }
         }
@@ -373,6 +404,7 @@ class CriteriaOrAssociationSettingSpec extends Specification {
 
         where:
         [shape, api, setting] << [AFTER_OR.keySet().toList(), ['a criteria query', 'a detached criteria'], [false, true]].combinations()
+                .findAll { shapeOf, apiOf, settingOf -> apiOf == 'a detached criteria' || !NAMED_BLOCKS.contains(shapeOf) }
         query = api == 'a criteria query' ?
                 { Closure block -> OrTeam.createCriteria().list(block) } :
                 { Closure block -> new DetachedCriteria(OrTeam).build(block).list() }

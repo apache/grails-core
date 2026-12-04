@@ -202,8 +202,9 @@ public abstract class AbstractHibernateCriterionAdapter {
                     alias = hibernateQuery.handleAssociationQuery(existing.getAssociation(), existing.getCriteria());
                 }
                 // a block that is a branch of an or asks for an associated entity, and so does a block that reuses the left
-                // join of one: a missing associated entity is a null that a null test in the block would match
-                final boolean requiresAssociated = existing.getAlias() == null && hibernateQuery.isLeftBlockAlias(alias);
+                // join of one, whether or not it names an alias: a missing associated entity is a null that a null test in the
+                // block would match, and the inner join that a named block was left it out
+                final boolean requiresAssociated = hibernateQuery.isLeftBlockAlias(alias);
                 Association association = existing.getAssociation();
                 hibernateQuery.associationStack.add(association);
                 Junction conjunction = Restrictions.conjunction();
