@@ -341,13 +341,21 @@ public class DefaultGroovyPageLocator implements GroovyPageLocator, ResourceLoad
      * looked up in. A URI may use {@code ..} to name a page elsewhere in the application, such as
      * {@code /book/../shared/main}, but a URI such as {@code /../main} names no page.
      *
+     * <p>The URI is checked as given and with its view location prefixes removed, as
+     * {@link #resolveSearchPaths(String)} removes them before looking the URI up: every search path is that URI, or
+     * that URI under a directory.</p>
+     *
      * @param uri the URI of a view, template or layout
      * @return true if the URI names no page because it reaches above the directory it is looked up in
      */
-    protected static boolean reachesAboveRoot(String uri) {
+    protected boolean reachesAboveRoot(String uri) {
         if (uri == null) {
             return false;
         }
+        return hasParentSegment(uri) || hasParentSegment(removeViewLocationPrefixes(uri));
+    }
+
+    private static boolean hasParentSegment(String uri) {
         for (String segment : GrailsResourceUtils.cleanPath(uri).split("/")) {
             if ("..".equals(segment)) {
                 return true;

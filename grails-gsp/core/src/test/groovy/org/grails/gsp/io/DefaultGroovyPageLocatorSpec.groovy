@@ -23,8 +23,8 @@ import java.nio.file.Files
 import java.nio.file.Path
 
 import org.springframework.core.io.DefaultResourceLoader
-import org.springframework.core.io.FileSystemResource
 import org.springframework.core.io.Resource
+import org.springframework.core.io.UrlResource
 import spock.lang.Specification
 import spock.lang.TempDir
 import spock.lang.Unroll
@@ -46,11 +46,12 @@ class DefaultGroovyPageLocatorSpec extends Specification {
         Files.writeString(tempDir.resolve('outside.gsp'), 'outside')
 
         locator = new DefaultGroovyPageLocator()
-        // Resolves a path against the project directory, as the GSP resource loader does in development.
+        // Resolves a path against the project directory, as the GSP resource loader does in development: its base
+        // resource is the file: URL of the project directory.
         locator.addResourceLoader(new DefaultResourceLoader() {
             @Override
             Resource getResource(String location) {
-                new FileSystemResource(new File(projectDir.toFile(), location))
+                new UrlResource(projectDir.toUri()).createRelative(location)
             }
         })
     }
@@ -71,6 +72,8 @@ class DefaultGroovyPageLocatorSpec extends Specification {
 
         where:
         uri << ['/../../../outside.gsp', '/book/../../../../outside.gsp', '/../../../project/../outside.gsp',
-                '\\..\\..\\..\\outside.gsp', 'x:/../../../outside.gsp']
+                '\\..\\..\\..\\outside.gsp', 'x:/../../../outside.gsp',
+                // The views prefix is removed before the URI is looked up, so it cannot make up for the '..'.
+                '/grails-app/views/book/../../outside.gsp', '/WEB-INF/grails-app/views/book/../../outside.gsp']
     }
 }
