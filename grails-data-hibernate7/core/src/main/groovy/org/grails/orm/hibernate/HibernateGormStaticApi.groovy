@@ -588,6 +588,9 @@ class HibernateGormStaticApi<D> extends GormStaticApi<D> {
         // setting for win over the arguments here too, read as Hibernate reads them
         if (args.containsKey(AvailableHints.HINT_FLUSH_MODE)) {
             query.setHibernateFlushMode(hintFlushMode(args.get(AvailableHints.HINT_FLUSH_MODE)))
+            // and handed to Hibernate as the hint as well, which flushes for AUTO in a session that does not flush
+            // by itself, where the flush mode of a query would follow the session
+            query.setHint(AvailableHints.HINT_FLUSH_MODE, args.get(AvailableHints.HINT_FLUSH_MODE))
         }
         if (args.containsKey(AvailableHints.HINT_FETCH_SIZE)) {
             query.setFetchSize(HqlQueryMethods.toInteger(args.get(AvailableHints.HINT_FETCH_SIZE)))
@@ -899,20 +902,19 @@ class HibernateGormStaticApi<D> extends GormStaticApi<D> {
         }
         Object max = arguments.get(HibernateQueryArgument.MAX.value())
         boolean listsNoInstance = max != null && conversionService.convert(max, Integer) == 0
-        (List<D>) withDatastoreSession { DatastoreSession session ->
-            GormQuery query = listsNoInstance ? queryListingNoInstance((HibernateSession) session) : session.createQuery(persistentClass)
-            DynamicFinder.populateArgumentsForCriteria(persistentClass, query, withListFetches(arguments))
-            if (query instanceof HibernateQuery) {
-                applyQuerySettings((HibernateQuery) query, arguments)
-                ((HibernateQuery) query).setRowForEachElement(true)
-                ((HibernateQuery) query).setSortedByUpperCase(true)
-            }
-            // in the template, as the HQL query of a list without a join type runs, so that a session that the
-            // template makes read-only loads read-only instances, and a Hibernate exception is translated
-            hibernateTemplate.execute { Session templateSession ->
-                // a page whenever the arguments name max, as with Hibernate 5, also for a null max, which limits nothing
-                arguments.containsKey(HibernateQueryArgument.MAX.value()) ? new HibernatePagedResultList(query) : query.list()
-            }
+        // on the connection of this API, as the HQL query of a list without a join type runs: the session of the
+        // datastore is that of the current tenant, also for a class that is not multi-tenant
+        HibernateQuery query = listsNoInstance ? queryListingNoInstance(hibernateSession) :
+                new HibernateQuery(hibernateSession, (GrailsHibernatePersistentEntity) persistentEntity)
+        DynamicFinder.populateArgumentsForCriteria(persistentClass, query, withListFetches(arguments))
+        applyQuerySettings(query, arguments)
+        query.setRowForEachElement(true)
+        query.setSortedByUpperCase(true)
+        // in the template, as the HQL query of a list without a join type runs, so that a session that the
+        // template makes read-only loads read-only instances, and a Hibernate exception is translated
+        (List<D>) hibernateTemplate.execute { Session templateSession ->
+            // a page whenever the arguments name max, as with Hibernate 5, also for a null max, which limits nothing
+            arguments.containsKey(HibernateQueryArgument.MAX.value()) ? new HibernatePagedResultList(query) : query.list()
         }
     }
 

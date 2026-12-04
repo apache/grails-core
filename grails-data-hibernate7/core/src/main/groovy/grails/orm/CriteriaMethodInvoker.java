@@ -314,6 +314,10 @@ public class CriteriaMethodInvoker {
                                 if (!(oldDetachedCriteria instanceof DetachedAssociationCriteria<?>)) {
                                     typedJoins.add(name);
                                 }
+                            } else if (!(oldDetachedCriteria instanceof DetachedAssociationCriteria<?>)) {
+                                // the block keeps the join type that the query requests, and its own join type
+                                // still keeps the fetch argument from replacing that one
+                                typedJoins.add(name);
                             }
                         } else if (!requestedJoinType) {
                             if (associationClass.equals(oldTargetClass) && joinedLater) {

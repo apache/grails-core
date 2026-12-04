@@ -277,14 +277,17 @@ public class JpaCriteriaQueryCreator<T> {
                 (goesThrough(toOneFetches, path) || !goesThrough(sortedPaths, path)));
         Map<String, Set<JoinType>> aliasJoinTypes = new HashMap<>();
         collectAliasedPaths(detachedCriteria, "", aliasJoinTypes);
-        // an alias that a later alias or join of the same association declares with another join type still makes
-        // its right join, which the requested join types no longer name, so the plan of the joins is asked
+        // an alias after the first of an association, and an alias of a path that starts at such an alias, makes a
+        // join of its own with its own join type, whatever is requested for the association later. The first alias
+        // shares the join of the association, whose type a later join or alias replaces, so the plan is asked for it
+        Set<String> independentRightJoins = new HashSet<>();
+        collectIndependentRightJoins(detachedCriteria, "", new HashMap<>(), new HashSet<>(), independentRightJoins);
         boolean deferForRightJoin = bags < 2 && (Stream.concat(requested.entrySet().stream(),
                 replaced.entrySet().stream()).anyMatch(entry ->
                 entry.getValue() == JoinType.RIGHT && firstCollection(entry.getKey().split("\\.", -1)) == -1) ||
-                aliasJoinTypes.entrySet().stream().anyMatch(alias -> firstCollection(alias.getKey().split("\\.", -1)) == -1 &&
-                        (context.getJoinTracker().plannedType(alias.getKey()) == JoinType.RIGHT ||
-                                alias.getValue().contains(JoinType.RIGHT))));
+                aliasJoinTypes.keySet().stream().anyMatch(alias -> firstCollection(alias.split("\\.", -1)) == -1 &&
+                        context.getJoinTracker().plannedType(alias) == JoinType.RIGHT) ||
+                independentRightJoins.stream().anyMatch(alias -> firstCollection(alias.split("\\.", -1)) == -1));
         // the paths that join or the fetch argument fetch, which an alias of the path does not replace, as on 8.0.x
         Set<String> joinedPaths = hibernateQuery != null ? hibernateQuery.getFetchJoinPaths() : Collections.emptySet();
         Set<String> fetchArgumentPaths = hibernateQuery != null ? hibernateQuery.getFetchArgumentPaths() : Collections.emptySet();
@@ -330,11 +333,11 @@ public class JpaCriteriaQueryCreator<T> {
         aliasJoinTypes.forEach((path, types) -> fetchTypes.computeIfPresent(path, (fetched, type) ->
                 !replacedByAlias.contains(path) &&
                         (types.contains(type) || type == context.getJoinTracker().plannedType(path)) ? JoinType.LEFT : type));
-        Set<String> graphAttributes = hibernateQuery == null ? Collections.emptySet() : hibernateQuery.getEntityGraphAttributes();
-        Set<String> graphBags = graphAttributes.stream()
-                .flatMap(attribute -> bagsOnPath(attribute).stream()).collect(Collectors.toSet());
+        Set<String> graphBags = new HashSet<>();
         Set<String> graphCollections = new HashSet<>();
-        graphAttributes.forEach(attribute -> collectCollectionPaths(attribute, graphCollections));
+        if (hibernateQuery != null) {
+            hibernateQuery.collectEntityGraphCollections(graphCollections, graphBags);
+        }
         Map<String, Fetch<?, ?>> fetches = new HashMap<>();
         Map<String, From<?, ?>> projectionJoins = new HashMap<>();
         requested.forEach((path, joinType) -> {
@@ -351,7 +354,13 @@ public class JpaCriteriaQueryCreator<T> {
                 return;
             }
             boolean restricts = joinType != JoinType.LEFT;
-            if (restricts && collection >= 0) {
+            // a right join of the association that has the collection has rows without an instance of the query,
+            // which a restriction to the instances with an element would leave out, so the join type of the
+            // collection is left alone there, as on 8.0.x
+            String collectionOwner = collection > 0 ? String.join(".", Arrays.copyOf(tokens, collection)) : null;
+            boolean ownerRightJoined = collectionOwner != null && (requested.get(collectionOwner) == JoinType.RIGHT ||
+                    context.getJoinTracker().plannedType(collectionOwner) == JoinType.RIGHT);
+            if (restricts && collection >= 0 && !ownerRightJoined) {
                 requestedJoinRestrictions.add(joinedInSubquery(query, root, tokens));
             }
             List<String> bagsOfPath = bagsOnPath(path);
@@ -407,6 +416,11 @@ public class JpaCriteriaQueryCreator<T> {
                 // the pages of a block sorted by another collection go through the instances, unless a right join loads
                 // the collection of the block after the query, or the criteria join another collection
                 listsInstancesOnce |= blockSortedByOther && !deferred && blockPaths.containsAll(criteriaJoinedCollections);
+                if (sortedPaths.stream().anyMatch(sortedPath -> path.startsWith(sortedPath + '.'))) {
+                    // the sort joins an association that the path goes through, which the list fetches with the
+                    // join types of the path, so the count joins it as the list does and counts the same instances
+                    planFetchJoins(tokens, collection, fetchTypes);
+                }
                 return;
             }
             // and so is a bag that the query fetches next to another collection that an entity graph hint names, which
@@ -503,6 +517,41 @@ public class JpaCriteriaQueryCreator<T> {
             @Override
             public void block(DetachedAssociationCriteria<?> block) {
                 collectAliasedPaths(block, prefix + block.getAssociationPath() + '.', paths);
+            }
+        });
+    }
+
+    /**
+     * Collects the paths, from the entity of the query, of the aliases that make a right join of their own: an
+     * alias of an association that an earlier alias already names, and an alias whose path starts at another alias.
+     */
+    private static void collectIndependentRightJoins(DetachedCriteria<?> owner, String prefix, Map<String, String> aliasPaths,
+            Set<String> aliased, Set<String> rightJoins) {
+        CriteriaVisitor.walk(owner.getCriteria(), new CriteriaVisitor() {
+            @Override
+            public void alias(HibernateAlias alias) {
+                if (!alias.explicit()) {
+                    return;
+                }
+                String path = alias.path();
+                // the builder names the path of an alias that starts at another alias with a separator
+                int separator = path.indexOf(grails.orm.HibernateCriteriaBuilder.ALIAS_SEPARATOR);
+                int dot = separator >= 0 ? separator : path.indexOf('.');
+                String parent = aliasPaths.get(dot < 0 ? path : path.substring(0, dot));
+                boolean fromAlias = parent != null && dot >= 0;
+                String rest = !fromAlias ? "" : separator >= 0 ?
+                        path.substring(separator + grails.orm.HibernateCriteriaBuilder.ALIAS_SEPARATOR.length()) : path.substring(dot + 1);
+                String resolved = fromAlias ? parent + '.' + rest : prefix + path;
+                aliasPaths.put(alias.alias(), resolved);
+                boolean first = aliased.add(resolved);
+                if (alias.joinType() == JoinType.RIGHT && (fromAlias || !first)) {
+                    rightJoins.add(resolved);
+                }
+            }
+
+            @Override
+            public void block(DetachedAssociationCriteria<?> block) {
+                collectIndependentRightJoins(block, prefix + block.getAssociationPath() + '.', aliasPaths, aliased, rightJoins);
             }
         });
     }
@@ -1071,6 +1120,7 @@ public class JpaCriteriaQueryCreator<T> {
         if (!criteriaList.isEmpty()) {
             aliasRegistrar.discover(criteriaList, context);
             var predicateGenerator = new PredicateGenerator(criteriaBuilder, conversionService);
+            predicateGenerator.setNotEqualMatchesNull(hibernateQuery == null || hibernateQuery.isNotEqualMatchingNull());
             var predicate = predicateGenerator.generate(cq, root, criteriaList, context, entity);
             if (predicate != null) {
                 requestedJoinRestrictions.add(0, predicate);

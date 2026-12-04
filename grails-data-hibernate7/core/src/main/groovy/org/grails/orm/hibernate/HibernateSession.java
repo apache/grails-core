@@ -45,6 +45,7 @@ import org.hibernate.dialect.MariaDBDialect;
 import org.hibernate.dialect.MySQLDialect;
 import org.hibernate.engine.spi.SessionFactoryImplementor;
 import org.hibernate.persister.entity.EntityPersister;
+import org.hibernate.persister.entity.UnionSubclassEntityPersister;
 import org.hibernate.proxy.HibernateProxy;
 import org.hibernate.query.MutationQuery;
 import org.hibernate.type.CollectionType;
@@ -496,6 +497,8 @@ public class HibernateSession extends AbstractAttributeStoringSession implements
             detached.getJoinTypes().forEach(selection::join);
         }
         selection.projections().id();
+        // as the statement of the update or the delete compares, which does not match a null
+        selection.setNotEqualMatchingNull(false);
         ApplicationEventPublisher applicationEventPublisher = datastore.getApplicationEventPublisher();
         // announced as any query is, which enables the filter of a multi-tenant entity for the selection. The
         // instances to write are those that the database selected: a listener is handed a copy of the identifiers,
@@ -682,7 +685,13 @@ public class HibernateSession extends AbstractAttributeStoringSession implements
                 }
             }
             if (associatedEntity != null) {
-                selectsFromModifiedTable |= associatedEntity.getRootEntity().equals(entity.getRootEntity());
+                // the classes of a hierarchy share a table, unless each concrete class has a table of its own: then
+                // only a class and its subclasses read the tables that a write to the class modifies
+                boolean sameHierarchy = associatedEntity.getRootEntity().equals(entity.getRootEntity());
+                boolean ownTables = persister instanceof UnionSubclassEntityPersister;
+                selectsFromModifiedTable |= sameHierarchy && (!ownTables ||
+                        associatedEntity.getJavaClass().isAssignableFrom(entity.getJavaClass()) ||
+                        entity.getJavaClass().isAssignableFrom(associatedEntity.getJavaClass()));
             }
             alias = joinAlias;
             currentEntity = associatedEntity;

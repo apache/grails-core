@@ -158,6 +158,16 @@ public class PredicateGenerator {
         this.conversionService = conversionService;
     }
 
+    private boolean notEqualMatchesNull = true;
+
+    /**
+     * Sets whether a property that is not equal to a value also matches when it is null, as it does in a query that
+     * lists instances, or not, as in the statement of an update or a delete.
+     */
+    void setNotEqualMatchesNull(boolean notEqualMatchesNull) {
+        this.notEqualMatchesNull = notEqualMatchesNull;
+    }
+
     public Predicate[] getPredicates(
         AbstractQuery<?> criteriaQuery,
         From<?, ?> root,
@@ -626,9 +636,8 @@ public class PredicateGenerator {
             creator.populateSubquery((JpaSubQuery) subquery);
             return criteriaBuilder.or(criteriaBuilder.notEqual(propertyPath, subquery), criteriaBuilder.isNull(propertyPath));
         }
-        return criteriaBuilder.or(
-            criteriaBuilder.notEqual(propertyPath, convertComparisonValue(entity, pc.getProperty(), value, fromsByProvider, propertyPath)),
-            criteriaBuilder.isNull(propertyPath));
+        Predicate notEqual = criteriaBuilder.notEqual(propertyPath, convertComparisonValue(entity, pc.getProperty(), value, fromsByProvider, propertyPath));
+        return notEqualMatchesNull ? criteriaBuilder.or(notEqual, criteriaBuilder.isNull(propertyPath)) : notEqual;
     }
 
     @SuppressWarnings("unchecked")

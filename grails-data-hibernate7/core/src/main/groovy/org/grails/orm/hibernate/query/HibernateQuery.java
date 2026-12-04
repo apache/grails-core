@@ -49,6 +49,7 @@ import org.hibernate.Hibernate;
 import org.hibernate.ScrollableResults;
 import org.hibernate.Session;
 import org.hibernate.SessionFactory;
+import org.hibernate.engine.spi.SessionFactoryImplementor;
 import org.hibernate.graph.GraphParser;
 import org.hibernate.jpa.LegacySpecHints;
 import org.hibernate.jpa.SpecHints;
@@ -68,6 +69,7 @@ import org.grails.datastore.mapping.model.PersistentEntity;
 import org.grails.datastore.mapping.model.PersistentProperty;
 import org.grails.datastore.mapping.model.types.Association;
 import org.grails.datastore.mapping.model.types.Embedded;
+import org.grails.datastore.mapping.model.types.ToMany;
 import org.grails.datastore.mapping.proxy.ProxyHandler;
 import org.grails.datastore.mapping.query.AssociationQuery;
 import org.grails.datastore.mapping.query.Projections;
@@ -79,6 +81,8 @@ import org.grails.orm.hibernate.GrailsHibernateTemplate;
 import org.grails.orm.hibernate.HibernateSession;
 import org.grails.orm.hibernate.IHibernateTemplate;
 import org.grails.orm.hibernate.cfg.domainbinding.hibernate.GrailsHibernatePersistentEntity;
+import org.grails.orm.hibernate.cfg.domainbinding.hibernate.HibernatePersistentProperty;
+import org.grails.orm.hibernate.cfg.domainbinding.hibernate.HibernateToManyProperty;
 import org.grails.orm.hibernate.proxy.HibernateProxyHandler;
 
 /**
@@ -111,6 +115,7 @@ public class HibernateQuery extends Query {
     protected DetachedCriteria<?> detachedCriteria;
     protected ProxyHandler proxyHandler = new HibernateProxyHandler();
     private boolean sortedByUpperCase;
+    private boolean notEqualMatchingNull = true;
     private Integer fetchSize;
     private Integer timeout;
     private final Map<String, Object> hints = new LinkedHashMap<>();
@@ -651,6 +656,19 @@ public class HibernateQuery extends Query {
     }
 
     /**
+     * Sets whether a property that is not equal to a value also matches when it is null, as it does in a query that
+     * lists instances. The query that selects the instances of an update or a delete does not match it, as the
+     * statement of the update or the delete does not.
+     */
+    public void setNotEqualMatchingNull(boolean notEqualMatchingNull) {
+        this.notEqualMatchingNull = notEqualMatchingNull;
+    }
+
+    boolean isNotEqualMatchingNull() {
+        return notEqualMatchingNull;
+    }
+
+    /**
      * Whether the query is a criteria query, which lists an instance once for each element of a collection that it
      * sorts by, see {@link #setRowForEachElement(boolean)}.
      */
@@ -739,44 +757,72 @@ public class HibernateQuery extends Query {
             LegacySpecHints.HINT_JAVAEE_LOAD_GRAPH, LegacySpecHints.HINT_JAVAEE_FETCH_GRAPH);
 
     /**
-     * The paths of the attributes that the entity graph hints of the query name, also in their subgraphs, which
-     * Hibernate fetches with the query.
+     * Collects the paths of the collections, and of those of them that are bags, which the entity graph of the
+     * query names, also in its subgraphs, and which Hibernate fetches with the query. The graph is the one that
+     * Hibernate applies, which is the last of the entity graph hints; each attribute is read from the entity of
+     * its graph or subgraph, so that a subgraph of a subclass finds the collections of the subclass, and a
+     * collection that is mapped to a column of its owner is none.
      */
-    Set<String> getEntityGraphAttributes() {
-        Set<String> attributes = new LinkedHashSet<>();
+    void collectEntityGraphCollections(Set<String> collections, Set<String> bags) {
+        Object applied = null;
         for (Map.Entry<String, Object> named : hints.entrySet()) {
-            if (!ENTITY_GRAPH_HINTS.contains(named.getKey())) {
-                // the text of any other hint, such as a comment, names nothing that the query fetches
-                continue;
-            }
-            Object hint = named.getValue();
-            if (hint instanceof EntityGraph<?> graph) {
-                addAttributePaths("", graph.getAttributeNodes(), attributes);
-            } else if (hint instanceof String text) {
-                // a graph that the hint gives as text, which Hibernate parses when it applies the hint
-                // in the form EntityName(attributes)
-                int start = text.indexOf('(');
-                int end = text.lastIndexOf(')');
-                if (start < 0 || end < start) {
-                    continue;
-                }
-                try {
-                    addAttributePaths("", GraphParser.parse(entity.getJavaClass(), text.substring(start + 1, end),
-                            getCurrentSession().getSessionFactory()).getAttributeNodes(), attributes);
-                } catch (RuntimeException ignored) {
-                    // no graph of this query: Hibernate reports what it cannot read when it applies the hint
-                }
+            // the text of any other hint, such as a comment, names nothing that the query fetches
+            if (ENTITY_GRAPH_HINTS.contains(named.getKey())) {
+                applied = named.getValue();
             }
         }
-        return attributes;
+        EntityGraph<?> graph = null;
+        if (applied instanceof EntityGraph<?> given) {
+            graph = given;
+        } else if (applied instanceof String text) {
+            graph = readEntityGraph(text);
+        }
+        if (graph != null) {
+            collectGraphCollections("", entity, graph.getAttributeNodes(), collections, bags);
+        }
     }
 
-    private static void addAttributePaths(String prefix, List<? extends AttributeNode<?>> nodes, Set<String> attributes) {
+    /**
+     * The graph that a hint gives as text, which Hibernate reads when it applies the hint: the name of a graph
+     * that is registered, or a graph in the form EntityName(attributes).
+     */
+    private EntityGraph<?> readEntityGraph(String text) {
+        try {
+            SessionFactoryImplementor factory = (SessionFactoryImplementor) getCurrentSession().getSessionFactory();
+            EntityGraph<?> registered = factory.findEntityGraphByName(text);
+            if (registered != null) {
+                return registered;
+            }
+            int start = text.indexOf('(');
+            int end = text.lastIndexOf(')');
+            return start < 0 || end < start ? null :
+                    GraphParser.parse(entity.getJavaClass(), text.substring(start + 1, end), factory);
+        } catch (RuntimeException ignored) {
+            // no graph of this query: Hibernate reports what it cannot read when it applies the hint
+            return null;
+        }
+    }
+
+    private void collectGraphCollections(String prefix, PersistentEntity owner, List<? extends AttributeNode<?>> nodes,
+            Set<String> collections, Set<String> bags) {
         for (AttributeNode<?> node : nodes) {
+            if (owner == null || !(owner.getPropertyByName(node.getAttributeName()) instanceof Association<?> association)) {
+                continue;
+            }
             String path = prefix + node.getAttributeName();
-            attributes.add(path);
+            if (association instanceof ToMany &&
+                    (!(association instanceof HibernatePersistentProperty mapped) || HibernateToManyProperty.isBoundAsCollection(mapped))) {
+                collections.add(path);
+                if (association.getType() == Collection.class) {
+                    bags.add(path);
+                }
+            }
             for (Object subgraph : node.getSubgraphs().values()) {
-                addAttributePaths(path + '.', ((Subgraph<?>) subgraph).getAttributeNodes(), attributes);
+                Subgraph<?> typed = (Subgraph<?>) subgraph;
+                PersistentEntity subgraphEntity = typed.getClassType() == null ? null :
+                        getSession().getMappingContext().getPersistentEntity(typed.getClassType().getName());
+                collectGraphCollections(path + '.', subgraphEntity != null ? subgraphEntity : association.getAssociatedEntity(),
+                        typed.getAttributeNodes(), collections, bags);
             }
         }
     }
@@ -840,7 +886,12 @@ public class HibernateQuery extends Query {
     }
 
     private static void initializeCollectionPath(PersistentEntity entity, Object owner, String[] path, int index) {
-        if (owner == null || index == path.length) {
+        if (owner == null) {
+            return;
+        }
+        if (index == path.length) {
+            // an element that a cached collection holds as a proxy, which a fetch of the query would have loaded
+            Hibernate.initialize(owner);
             return;
         }
         Object value = entity.getReflector().getProperty(Hibernate.unproxy(owner), path[index]);
@@ -1231,6 +1282,7 @@ public class HibernateQuery extends Query {
                     hibernateQuery.junctionInnerJoins.addAll(this.junctionInnerJoins);
                     hibernateQuery.rowForEachElement = this.rowForEachElement;
                     hibernateQuery.sortedByUpperCase = this.sortedByUpperCase;
+                    hibernateQuery.notEqualMatchingNull = this.notEqualMatchingNull;
                     hibernateQuery.clearedOrders.addAll(this.clearedOrders);
                     hibernateQuery.listSelectsProperties =
                             !this.projections.getProjectionList().stream().allMatch(Query.DistinctProjection.class::isInstance);
