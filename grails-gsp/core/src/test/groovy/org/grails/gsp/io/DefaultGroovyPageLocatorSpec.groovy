@@ -89,6 +89,9 @@ class DefaultGroovyPageLocatorSpec extends Specification {
                 // The views prefix is removed before the URI is looked up, so it cannot make up for the '..'.
                 '/grails-app/views/book/../../outside.gsp', '/WEB-INF/grails-app/views/book/../../outside.gsp',
                 // An empty segment is no directory to climb out of, though cleanPath counts it as one.
-                '//../outside.gsp']
+                '//../outside.gsp',
+                // A URI that contains '%' names no page.
+                '/%2e%2e/%2e%2e/%2e%2e/outside.gsp', '/%2E%2E/%2E%2E/%2E%2E/outside.gsp',
+                '/..%2f..%2f..%2foutside.gsp', '/book/%2e%2e/%2e%2e/%2e%2e/%2e%2e/outside.gsp']
     }
 }

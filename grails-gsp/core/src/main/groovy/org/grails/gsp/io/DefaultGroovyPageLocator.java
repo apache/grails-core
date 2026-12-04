@@ -343,7 +343,8 @@ public class DefaultGroovyPageLocator implements GroovyPageLocator, ResourceLoad
 
     /**
      * Whether a page URI reaches above the directory it is looked up in. A URI may use {@code ..} to name a page elsewhere in the application, such as
-     * {@code /book/../shared/main}, but a URI such as {@code /../main} names no page.
+     * {@code /book/../shared/main}, but a URI such as {@code /../main} names no page. Nor does a URI that contains
+     * {@code %}.
      *
      * <p>The URI is checked as given and with its view location prefixes removed, as
      * {@link #resolveSearchPaths(String)} removes them before looking the URI up: every search path is that URI, or
@@ -355,6 +356,9 @@ public class DefaultGroovyPageLocator implements GroovyPageLocator, ResourceLoad
     protected boolean reachesAboveRoot(String uri) {
         if (uri == null) {
             return false;
+        }
+        if (uri.indexOf('%') >= 0) {
+            return true;
         }
         return hasParentSegment(uri) || hasParentSegment(removeViewLocationPrefixes(uri));
     }

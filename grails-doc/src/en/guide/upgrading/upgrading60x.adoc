@@ -1526,5 +1526,6 @@ Previously such a name was resolved as a view path. A name that uses `..` and st
 
 A view, template or layout is looked up as a path in `grails-app/views` and, where it is not found there, at the root
 of the application (the project directory in development, the web application in a WAR). A name whose path reaches
-above that directory with `..` segments, such as the view `../../../main` given to `render`, now names no view, as a
-view that does not exist does. A name that uses `..` and stays within it, such as `../shared/main`, works as before.
+above that directory with `..` segments, such as the view `../../../main` given to `render`, or that contains `%`, now
+names no view, as a view that does not exist does. A name that uses `..` and stays within it, such as
+`../shared/main`, works as before.
