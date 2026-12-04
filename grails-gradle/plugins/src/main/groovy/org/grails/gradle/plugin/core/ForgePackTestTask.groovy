@@ -73,6 +73,10 @@ import org.gradle.work.DisableCachingByDefault
  * Java of the toolchain of the project. All of what it writes goes to a log of the fixture, and it
  * has {@link #getFixtureTimeout()} to be done in.</p>
  *
+ * <p>The task runs each time it is asked for and is never up to date: the builds of the applications
+ * resolve what they depend on from the repositories, where a snapshot or a local publication can be
+ * another file under the same coordinates, and this build does not see what they resolve.</p>
+ *
  * @since 10.0
  */
 @CompileStatic
@@ -202,6 +206,10 @@ abstract class ForgePackTestTask extends ForgePackToolTask {
     /** Where the log of each fixture is written, in the directory of the fixture, and what became of them all. */
     @OutputDirectory
     abstract DirectoryProperty getReportDirectory()
+
+    ForgePackTestTask() {
+        outputs.upToDateWhen { false }
+    }
 
     @Inject
     protected abstract FileSystemOperations getFileSystemOperations()

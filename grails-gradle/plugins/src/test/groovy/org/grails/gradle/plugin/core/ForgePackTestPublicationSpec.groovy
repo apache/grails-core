@@ -48,11 +48,13 @@ class ForgePackTestPublicationSpec extends GradleSpecification {
         first.task(':forgePackTest').outcome == TaskOutcome.SUCCESS
         first.output.contains("stand-in fixtures repository jar: ${JAR} marker=one")
 
-        when: 'nothing changed'
-        BuildResult same = executeTask('forgePackTest', ['-Ppublished'])
+        when: 'nothing of the plugin changed'
+        BuildResult same = executeTask('forgePackTest', ['-Ppublished', '--info'])
 
-        then:
-        same.task(':forgePackTest').outcome == TaskOutcome.UP_TO_DATE
+        then: 'the applications are built again all the same: what they resolve from the repositories can have changed'
+        same.task(':jar').outcome == TaskOutcome.UP_TO_DATE
+        same.task(':forgePackTest').outcome == TaskOutcome.SUCCESS
+        same.output.contains("stand-in fixtures repository jar: ${JAR} marker=one")
 
         when: 'the plugin changes and keeps its version'
         marker(project, 'two')

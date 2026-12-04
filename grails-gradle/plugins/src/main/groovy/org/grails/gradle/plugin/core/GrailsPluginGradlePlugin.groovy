@@ -568,7 +568,7 @@ class GrailsPluginGradlePlugin extends GrailsGradlePlugin {
             task.publicationPaths.set(task.publicationLayout.map { Map<String, String> files -> new ArrayList<String>(files.keySet()) })
             task.publicationFiles.from(task.publicationLayout.map { Map<String, String> files -> files.values() })
             // what the applications get of the plugin is what this build has just built: the publications are
-            // built before the task and are its inputs, so a plugin that was built again is tested again
+            // built before the task, so a plugin that changed is tested as it is now
             project.pluginManager.withPlugin('maven-publish') {
                 PublishingExtension publishing = project.extensions.getByType(PublishingExtension)
                 TaskContainer tasks = project.tasks
