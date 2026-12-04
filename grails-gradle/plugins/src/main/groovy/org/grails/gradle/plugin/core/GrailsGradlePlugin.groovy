@@ -18,6 +18,7 @@
  */
 package org.grails.gradle.plugin.core
 
+import java.nio.charset.StandardCharsets
 import java.util.zip.ZipFile
 
 import grails.util.BuildSettings
@@ -956,10 +957,20 @@ ${importStatements}
     }
 
     /**
+     * Whether the file contains one of the tokens. The tokens are ASCII, so they are found in the bytes of a file in
+     * UTF-8, ISO-8859-1 or another encoding that extends ASCII.
+     */
+    protected static boolean containsReplaceToken(File file, Map<String, String> replaceTokens) {
+        String content = new String(file.bytes, StandardCharsets.ISO_8859_1)
+        replaceTokens.keySet().any { String token -> content.contains("@${token}@") }
+    }
+
+    /**
      * The test phases, such as the integration tests, have {@code grails-app/conf} as a resource directory of their
      * own, which comes before the main resources on their classpath, so replace the tokens in their resources as
      * {@code processResources} does in the main resources. Otherwise, they read the tokens of {@code application.yml}
-     * instead of the name, version and Grails version of the application.
+     * instead of the name, version and Grails version of the application. Only the files that contain a token are
+     * filtered, so that the others are copied unchanged, whatever their encoding.
      */
     protected void configureTestPhaseResources(Project project, String grailsVersion) {
         NamedDomainObjectContainer<TestPhase> testPhases = project.extensions.findByName(TestPhasesGradlePlugin.EXTENSION_NAME) as NamedDomainObjectContainer<TestPhase>
@@ -970,8 +981,11 @@ ${importStatements}
             SourceSet phaseSourceSet = SourceSets.findSourceSet(project, phase.name)
             project.tasks.named(phaseSourceSet.processResourcesTaskName, ProcessResources).configure { ProcessResources task ->
                 Map<String, String> replaceTokens = resolveReplaceTokens(project, grailsVersion)
+                task.inputs.property('replaceTokens', replaceTokens)
                 task.filesMatching(['**/*.groovy', '**/*.yml', '**/*.xml']) { FileCopyDetails details ->
-                    details.filter([tokens: replaceTokens], ReplaceTokens)
+                    if (containsReplaceToken(details.file, replaceTokens)) {
+                        details.filter([tokens: replaceTokens], ReplaceTokens)
+                    }
                 }
             }
         }
@@ -998,6 +1012,7 @@ ${importStatements}
             }
 
             Map<String, String> replaceTokens = resolveReplaceTokens(project, grailsVersion)
+            task.inputs.property('replaceTokens', replaceTokens)
 
             task.from(project.relativePath('src/main/templates')) { spec ->
                 spec.into('META-INF/templates')

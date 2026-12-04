@@ -18,6 +18,8 @@
  */
 package org.grails.gradle.plugin.core
 
+import java.nio.charset.StandardCharsets
+
 /**
  * Tests that the test phases, such as the integration tests, read the configuration in {@code grails-app/conf} as the
  * application does when it runs.
@@ -27,6 +29,9 @@ package org.grails.gradle.plugin.core
  * as {@code processResources} does in the main resources. Otherwise the application would have the tokens as its
  * name, version and Grails version, and every plugin would log that it may not be compatible with the Grails version
  * of the application.</p>
+ *
+ * <p>The values of the tokens are inputs of the tasks, so that they run again when the version changes, and the files
+ * without tokens are copied unchanged.</p>
  *
  * @see GrailsGradlePlugin#configureTestPhaseResources
  */
@@ -45,6 +50,40 @@ class IntegrationTestGradlePluginSpec extends GradleSpecification {
         applicationYml.contains("version: '1.2.3'")
         applicationYml.contains("grailsVersion: '${PROJECT_VERSION}'")
         !applicationYml.contains('@info.app.')
+
+        where:
+        phase << ['integrationTest', 'functionalTest']
+    }
+
+    def "the #phase phase reads the new version after it changed"() {
+        given:
+        def projectDir = setupTestResourceProject('integration-test-resources').projectDir
+        executeTask("process${phase.capitalize()}Resources", ['processResources'])
+
+        when: 'the version changes'
+        def buildFile = new File(projectDir, 'build.gradle')
+        buildFile.text = buildFile.text.replace("version = '1.2.3'", "version = '1.2.4'")
+        executeTask("process${phase.capitalize()}Resources", ['processResources'])
+
+        then: 'the main resources and the resources of the phase have the new version'
+        new File(projectDir, 'build/resources/main/application.yml').text.contains("version: '1.2.4'")
+        new File(projectDir, "build/resources/${phase}/application.yml").text.contains("version: '1.2.4'")
+
+        where:
+        phase << ['integrationTest', 'functionalTest']
+    }
+
+    def "the #phase phase gets a file without tokens unchanged"() {
+        given: 'a file in ISO-8859-1, which is not valid UTF-8'
+        def projectDir = setupTestResourceProject('integration-test-resources').projectDir
+        byte[] content = '<name>Malm\u00f6</name>'.getBytes(StandardCharsets.ISO_8859_1)
+        new File(projectDir, 'grails-app/conf/latin1.xml').bytes = content
+
+        when:
+        executeTask("process${phase.capitalize()}Resources")
+
+        then:
+        new File(projectDir, "build/resources/${phase}/latin1.xml").bytes == content
 
         where:
         phase << ['integrationTest', 'functionalTest']
