@@ -644,6 +644,33 @@ class AssociationSortSpec extends GrailsDataTckSpec<GrailsDataHibernate5TckManag
         fetchValue << [JoinType.LEFT, 'join', 'eager']
     }
 
+    void 'a sort through the root alias by a bag whose fetch is deferred keeps the left join of the fetch #fetchValue'() {
+        given:
+        final full = new AssociationSortMixedSquad(name: 'Full squad')
+        full.addToRegulars(name: 'Member A').addToRegulars(name: 'Member B')
+        full.addToTrophies(title: 'Trophy A')
+        full.save(failOnError: true)
+        final withoutRegulars = new AssociationSortMixedSquad(name: 'Without regulars')
+        withoutRegulars.addToTrophies(title: 'Trophy B')
+        withoutRegulars.save(failOnError: true, flush: true)
+        manager.session.clear()
+
+        when: 'this, the alias of the queried class, starts both sort paths'
+        final results = AssociationSortMixedSquad.list(sort: ['this.trophies.title': 'asc', 'this.regulars.name': 'asc'], fetch: [regulars: fetchValue])
+
+        then: 'the squad without regulars is kept, as without the alias'
+        results*.name == ['Full squad', 'Without regulars']
+        results.every { Hibernate.isInitialized(it.regulars) }
+        results.first().regulars*.name.sort() == ['Member A', 'Member B']
+        results.last().regulars.empty
+
+        and:
+        AssociationSortMixedSquad.list(sort: 'this.regulars.name', fetch: [regulars: fetchValue])*.name.sort() == ['Full squad', 'Without regulars']
+
+        where:
+        fetchValue << [JoinType.LEFT, 'join', 'eager']
+    }
+
     void 'a scroll that joins the bag #joined and sorts by the bag #sorted returns the rows of the same list'() {
         given:
         final full = new AssociationSortMixedSquad(name: 'Full squad').save(failOnError: true)
