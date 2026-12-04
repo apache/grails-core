@@ -5260,3 +5260,36 @@ lookup fails. Numbers with a scale of up to 1,000 either way are bound and looke
 In a statically compiled JSON view, the default, a closure passed to `tmpl.render` or `tmpl.inline` is now checked against the JSON delegate, as one passed to `g.render` or `g.inline` already was. `json tmpl.render(book) { delegate.call('extra', true) }` failed to compile, and the same call in a closure passed to `tmpl.inline` failed with a cast error when the view was rendered. Both now write `"extra":true`.
 
 One result changes: `tmpl.render(book) { call('extra', true) }`, without `delegate.`, wrote a field named `call` that held the arguments, `"call":["extra",true]`. It now writes `"extra":true`, as `g.render(book) { call('extra', true) }` does. Search the JSON views for `call(` in a closure passed to `tmpl.render`. To keep writing a field named `call`, name it: `call('call', ['extra', true])` writes `"call":["extra",true]`. No setting keeps the old output, which contradicted what `call(name, value)` asks for.
+
+==== GSP in a Spring Boot Application: Expression Encoding and SiteMesh Defaults
+
+A Spring Boot application that renders GSP views with `grails-gsp-spring-boot` and chooses an expression codec, with
+`grails.views.gsp.codecs.expression` or, when that is not set, `grails.views.default.codec`, now has the `HTML`,
+`HTML4`, `JavaScript`, `URL` and `Raw` codecs. In 8.0.0 it had none, so `grails.views.gsp.codecs.expression=html`
+left the value of every `${...}` expression unencoded without any warning. It is now encoded as configured, also in a
+page compiled at build time. An empty value or `none` chooses no codec, and the other codec settings do not make the
+codecs available on their own.
+
+An application that chooses no expression codec still has no codecs, and writes expressions unencoded, as before. What
+changes for it, and for any application, is a warning: the first time a codec name is not found it is logged, so such
+an application logs that no codec named `html` is registered, GSP's default expression codec, and every page looks up
+the `Raw` codec, so the first page also logs that no codec named `Raw` is registered. To encode expressions, set `grails.views.gsp.codecs.expression` to `html`.
+A page compiled at build time keeps the expression codec it was compiled with, which in a Spring Boot application is
+`html`, because `compileGroovyPages` does not read `application.properties`: with the codecs available it encodes as
+HTML whatever codec the property names, so set `html`, or leave the property unset to keep expressions unencoded.
+
+Such an application can also use SiteMesh's filter integration (`sitemesh.integration=filter`), which in 8.0.0 failed
+to start. With it a GSP layout decorates nothing: the GSP defaults of the `sitemesh.decorator.*` properties still
+apply, and a page that selects a layout, with `<meta name="layout">` or through the default layout, is answered with
+an empty body, since the filter cannot reach it by URL. `<g:applyLayout>` fails, saying that it needs the
+view-resolver integration.
+
+An application, Grails or Spring Boot, that excludes `org.grails.plugins.sitemesh3.Sitemesh3AutoConfiguration` with
+the `spring.autoconfigure.exclude` property no longer gets the GSP defaults of the `sitemesh.decorator.*` properties:
+`prefix` (`/layouts/`), `metaTag` (`layout`), `attribute` (`org.grails.layout.name`), and `default`, which is no
+longer taken from `grails.sitemesh.default.layout` or `grails.views.layout.default`. SiteMesh's own defaults apply
+instead. `<g:applyLayout name="...">` then no longer selects its layout, unless the application sets
+`sitemesh.decorator.attribute` and `sitemesh.decorator.prefix` itself, and a page no longer gets its default layout.
+An application that relied on any of these after excluding the auto-configuration sets them itself. An exclusion made
+with `@SpringBootApplication(exclude = ...)` or `@EnableAutoConfiguration(exclude = ...)` is not detected, and keeps
+the GSP defaults.
