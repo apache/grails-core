@@ -195,7 +195,7 @@ public class Sitemesh3LayoutFinder implements DecoratorSelector<SiteMeshContext>
 
         String path = pathWithinViews(GrailsResourceUtils.appendPiecesForUri(LAYOUTS_PATH, name));
         if (path == null || leavesViewsOnceLookedUp(path)) {
-            LOG.debug("Layout name [{}] reaches above the views directory; no layout", name);
+            LOG.debug("Layout name [{}] names no path within the views directory; no layout", name);
             return null;
         }
         GroovyPageScriptSource view = groovyPageLocator != null ? groovyPageLocator.findViewByPath(path) : null;
