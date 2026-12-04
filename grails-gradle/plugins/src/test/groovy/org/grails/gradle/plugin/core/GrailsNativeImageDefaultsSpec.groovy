@@ -165,9 +165,47 @@ class GrailsNativeImageDefaultsSpec extends GradleSpecification {
         when: 'the verifyNativeImageIndy action is forwarded to a plain DefaultTask with indy turned off'
             BuildResult failResult = runner.withArguments(['runForwardedVerifyAction', '-PfixtureLateTaskIndy=false', '--stacktrace']).forwardOutput().buildAndFail()
 
-        then:
+        then: 'the error points at the source compileGroovy task whose option is disabled'
             failResult.output.contains('A native image needs every Groovy class compiled with invokedynamic')
-            failResult.output.contains(':runForwardedVerifyAction is configured to compile classic call sites')
+            failResult.output.contains(':compileGroovy is configured to compile classic call sites')
+    }
+
+    void 'a forwarded verifier checks the receiving GroovyCompile task rather than the source task'() {
+        given:
+            GradleRunner runner = setupTestResourceProject('native-defaults-on')
+
+        when: 'a verifier from an indy-off GroovyCompile runs on an indy-on GroovyCompile'
+            BuildResult passResult = runner.withArguments(['forwardIndyOffVerifierToIndyOn', '--stacktrace']).forwardOutput().build()
+
+        then:
+            passResult.output.contains('CROSS_GROOVY_PASSED=true')
+
+        when: 'a verifier from an indy-on GroovyCompile runs on an indy-off GroovyCompile'
+            BuildResult failResult = runner.withArguments(['forwardIndyOnVerifierToIndyOff', '--stacktrace']).forwardOutput().buildAndFail()
+
+        then: 'the receiving task is rejected and named in the error'
+            failResult.output.contains('A native image needs every Groovy class compiled with invokedynamic')
+            failResult.output.contains(':forwardIndyOnVerifierToIndyOff is configured to compile classic call sites')
+    }
+
+    void 'a doFirst turning invokedynamic off at execution time is still caught under the configuration cache'() {
+        given:
+            GradleRunner runner = setupTestResourceProject('native-defaults-on')
+
+        when: 'compileGroovy runs with --configuration-cache and a doFirst flips indy to false before verifyNativeImageIndy'
+            BuildResult firstRun = runner.withArguments(['compileGroovy', '-PfixtureDoFirstIndy=false', '--configuration-cache', '--stacktrace']).forwardOutput().buildAndFail()
+
+        then:
+            firstRun.output.contains('A native image needs every Groovy class compiled with invokedynamic')
+            firstRun.output.contains(':compileGroovy is configured to compile classic call sites')
+
+        when: 'the same command runs again reusing the stored configuration cache entry'
+            BuildResult cachedRun = runner.withArguments(['compileGroovy', '-PfixtureDoFirstIndy=false', '--configuration-cache', '--stacktrace']).forwardOutput().buildAndFail()
+
+        then: 'the live option is still read at execution time and rejected'
+            cachedRun.output.contains('Reusing configuration cache.')
+            cachedRun.output.contains('A native image needs every Groovy class compiled with invokedynamic')
+            cachedRun.output.contains(':compileGroovy is configured to compile classic call sites')
     }
 
     void 'the pages are recorded after they are compiled, not before'() {

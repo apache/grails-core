@@ -1180,23 +1180,32 @@ ${importStatements}
      * an image in the first place. An application that never builds one is untouched.</p>
      */
     /**
-     * Refuses to compile classic call sites in a project that builds a native image. A class of its own,
-     * holding nothing, so the configuration cache can store it with the task.
+     * Refuses to compile classic call sites in a project that builds a native image. Reads the
+     * live {@code indy} optimization option directly from {@code task} whenever it is a
+     * {@link GroovyCompile} (including under the configuration cache and when forwarded to another
+     * {@link GroovyCompile}), and falls back to the captured {@code Provider<Boolean>} and source
+     * task path when forwarded to a non-{@link GroovyCompile} wrapper task.
      */
     @CompileStatic
     private static class VerifyNativeImageIndy implements Action<Task> {
 
         private final Provider<Boolean> indyDisabled
+        private final String sourceTaskPath
 
-        VerifyNativeImageIndy(Provider<Boolean> indyDisabled) {
+        VerifyNativeImageIndy(Provider<Boolean> indyDisabled, String sourceTaskPath) {
             this.indyDisabled = indyDisabled
+            this.sourceTaskPath = sourceTaskPath
         }
 
         @Override
         void execute(Task task) {
-            if (Boolean.TRUE == indyDisabled.getOrNull()) {
+            boolean classicCallSites = task instanceof GroovyCompile
+                    ? ((GroovyCompile) task).groovyOptions.optimizationOptions.get('indy') == Boolean.FALSE
+                    : Boolean.TRUE == indyDisabled?.getOrNull()
+            if (classicCallSites) {
+                String offendingTaskPath = task instanceof GroovyCompile ? task.path : (sourceTaskPath ?: task.path)
                 throw new GradleException(GrailsGradlePlugin.NATIVE_IMAGE_NEEDS_INDY +
-                        "${task.path} is configured to compile classic call sites; remove the indy = false " +
+                        "${offendingTaskPath} is configured to compile classic call sites; remove the indy = false " +
                         "compiler option set on it in a project that applies ${GrailsGradlePlugin.NATIVE_IMAGE_PLUGIN}.")
             }
         }
@@ -1217,7 +1226,7 @@ ${importStatements}
                 Provider<Boolean> indyDisabled = project.provider {
                     compile.groovyOptions.optimizationOptions.get('indy') == Boolean.FALSE
                 }
-                compile.doFirst('verifyNativeImageIndy', new VerifyNativeImageIndy(indyDisabled))
+                compile.doFirst('verifyNativeImageIndy', new VerifyNativeImageIndy(indyDisabled, compile.path))
             }
         }
         configureNativeMetadataTrace(project)
