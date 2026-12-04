@@ -107,7 +107,7 @@ ext {
             // MCP support and the grails command line share one SDK. validateMcpSdkVersion (grails-base-bom)
             // fails when it is not the version spring-ai-mcp at spring-ai-bom.version depends on.
             'mcp-bom.version'               : '2.2.0',
-            'nimbus-jose-jwt.version'       : '10.10',
+            'nimbus-jose-jwt.version'       : '10.11',
             // Includes the follow-up logout redirect and direct-client CSRF fixes on the 6.5.x line.
             'pac4j.version'                 : '6.5.9',
             // Security: overrides the transitive 3.5.1. 4.0.3 fixes CVE-2025-67030 flagged against plexus-utils.
