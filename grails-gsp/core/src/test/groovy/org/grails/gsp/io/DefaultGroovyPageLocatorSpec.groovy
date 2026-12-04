@@ -25,11 +25,14 @@ import java.nio.file.Path
 import org.springframework.core.io.DefaultResourceLoader
 import org.springframework.core.io.Resource
 import org.springframework.core.io.UrlResource
+import spock.lang.Requires
 import spock.lang.Specification
 import spock.lang.TempDir
 import spock.lang.Unroll
 
+import grails.plugins.GrailsPluginManager
 import org.grails.gsp.GroovyPageBinding
+import org.grails.plugins.BinaryGrailsPlugin
 
 class DefaultGroovyPageLocatorSpec extends Specification {
 
@@ -93,5 +96,26 @@ class DefaultGroovyPageLocatorSpec extends Specification {
                 // A URI that contains '%' names no page.
                 '/%2e%2e/%2e%2e/%2e%2e/outside.gsp', '/%2E%2E/%2E%2E/%2E%2E/outside.gsp',
                 '/..%2f..%2f..%2foutside.gsp', '/book/%2e%2e/%2e%2e/%2e%2e/%2e%2e/outside.gsp']
+    }
+
+    @Requires({ !os.windows })
+    void 'a directory whose name contains a backslash is one directory to climb out of, as on Unix'() {
+        given: 'a binary plugin whose views directory has a directory named w\\x\\y\\z, which Unix reads as one name'
+        Path pluginDir = tempDir.resolve('plugin')
+        Files.createDirectories(pluginDir.resolve('grails-app/views/w\\x\\y\\z'))
+        locator.pluginManager = pluginManagerWith(pluginDir)
+
+        expect: 'four parent segments climb from it to the directory above the plugin, so the URI names no page'
+        locator.findPage('/w\\x\\y\\z/../../../../outside.gsp') == null
+    }
+
+    private GrailsPluginManager pluginManagerWith(Path projectDirectory) {
+        BinaryGrailsPlugin plugin = Stub {
+            getProjectDirectory() >> projectDirectory.toFile()
+            resolveView(_) >> null
+        }
+        Stub(GrailsPluginManager) {
+            getAllPlugins() >> ([plugin] as grails.plugins.GrailsPlugin[])
+        }
     }
 }

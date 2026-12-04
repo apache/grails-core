@@ -21,6 +21,7 @@ package grails.views.resolve
 import java.nio.file.Files
 import java.nio.file.Path
 
+import spock.lang.Requires
 import spock.lang.Specification
 import spock.lang.TempDir
 import spock.lang.Unroll
@@ -96,5 +97,28 @@ class GenericGroovyTemplateResolverSpec extends Specification {
 
         where:
         path << ['/../../../plugin-outside.gson', '/book/../../../../plugin-outside.gson']
+    }
+
+    @Requires({ !os.windows })
+    void 'a directory whose name contains a backslash is one directory to climb out of, as on Unix'() {
+        given: 'views directories that each have a directory named w\\x\\y\\z, which Unix reads as one name'
+        Files.createDirectories(viewsDir.resolve('w\\x\\y\\z'))
+        Files.createDirectories(tempDir.resolve('plugin/grails-app/views/w\\x\\y\\z'))
+        GenericGroovyTemplateResolver resolver = new GenericGroovyTemplateResolver(baseDir: viewsDir.toFile())
+        BinaryGrailsPlugin plugin = Stub {
+            getProjectDirectory() >> tempDir.resolve('plugin').toFile()
+        }
+        ViewConfiguration configuration = Stub {
+            getTemplatePath() >> viewsDir.toString()
+            getPackageName() >> ''
+        }
+        PluginAwareTemplateResolver pluginResolver = new PluginAwareTemplateResolver(configuration)
+        pluginResolver.pluginManager = Stub(GrailsPluginManager) {
+            getAllPlugins() >> [plugin]
+        }
+
+        expect: 'four parent segments climb from it to the directory above the views directory, so neither resolves'
+        resolver.resolveTemplate('/w\\x\\y\\z/../../../../outside.gson') == null
+        pluginResolver.resolveTemplate('/w\\x\\y\\z/../../../../plugin-outside.gson') == null
     }
 }

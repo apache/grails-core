@@ -78,8 +78,10 @@ class GenericGroovyTemplateResolver implements TemplateResolver {
 
     /**
      * Whether a template path reaches above the directory it is resolved in: whether a {@code ..} segment climbs
-     * above its start. Segments are separated by {@code /} or {@code \}; an empty or {@code .} segment is not a
-     * directory, so a {@code ..} after one climbs out of the directory before it.
+     * above its start, with its segments separated by {@code /}, as a file is looked up on Unix, or by {@code /} and
+     * {@code \}, as on Windows. A {@code \} is part of a file name on Unix, so a directory named {@code a\b} is one
+     * directory there, not two. An empty or {@code .} segment is not a directory, so a {@code ..} after one climbs
+     * out of the directory before it.
      *
      * @param path the path of a template
      * @return true if the path names no template because it reaches above the directory it is resolved in
@@ -88,8 +90,12 @@ class GenericGroovyTemplateResolver implements TemplateResolver {
         if (path == null) {
             return false
         }
+        return climbsAboveStart(path, '/') || climbsAboveStart(path, '[/\\\\]')
+    }
+
+    private static boolean climbsAboveStart(String path, String separators) {
         int depth = 0
-        for (String segment : path.split('[/\\\\]')) {
+        for (String segment : path.split(separators)) {
             if (segment == '..') {
                 if (depth == 0) {
                     return true

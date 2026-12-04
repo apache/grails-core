@@ -413,13 +413,18 @@ public class DefaultGroovyPageLocator implements GroovyPageLocator, ResourceLoad
     }
 
     /**
-     * Whether a {@code ..} segment of the URI climbs above its start. Segments are separated by {@code /} or
-     * {@code \}; an empty or {@code .} segment is not a directory, so a {@code ..} after one climbs out of the
-     * directory before it. This reads the URI as the loader does at most, so it errs towards refusing.
+     * Whether a {@code ..} segment of the URI climbs above its start, with its segments separated by {@code /}, as a
+     * file is looked up on Unix, or by {@code /} and {@code \}, as a resource loader and Windows separate them. A
+     * {@code \} is part of a file name on Unix, so a directory named {@code a\b} is one directory there, not two. An
+     * empty or {@code .} segment is not a directory, so a {@code ..} after one climbs out of the directory before it.
      */
     private static boolean hasParentSegment(String uri) {
+        return climbsAboveStart(uri, "/") || climbsAboveStart(uri, "[/\\\\]");
+    }
+
+    private static boolean climbsAboveStart(String uri, String separators) {
         int depth = 0;
-        for (String segment : uri.split("[/\\\\]")) {
+        for (String segment : uri.split(separators)) {
             if ("..".equals(segment)) {
                 if (depth == 0) {
                     return true;
