@@ -229,11 +229,16 @@ class Mapping extends Entity<PropertyConfig> {
             ColumnConfig sourceColumn = source?.columns ? source.columns[0] : null
             // a column length that is not set is -1
             if (sourceColumn != null && sourceColumn.length > 0) {
-                if (destination.columns.isEmpty()) {
+                boolean createdColumn = destination.columns.isEmpty()
+                if (createdColumn) {
                     destination.columns << new ColumnConfig()
                 }
                 if (destination.columns[0].length <= 0) {
                     destination.columns[0].length = sourceColumn.length
+                }
+                // a column that only the length created is not one the application declared, so a later declaration fills it in
+                if (createdColumn) {
+                    keepColumnOpenToTheNextDeclaration(destination)
                 }
             }
         }
@@ -256,7 +261,10 @@ class Mapping extends Entity<PropertyConfig> {
         if (pc.columns.isEmpty()) {
             pc.columns << new ColumnConfig()
         }
-        pc.columns[0].length = length
+        // a length that the declaration of the property sets itself stays, as it does when the name comes after the length
+        if (ours || pc.columns[0].length <= 0) {
+            pc.columns[0].length = length
+        }
         if (ours) {
             keepColumnOpenToTheNextDeclaration(pc)
         }
@@ -280,7 +288,9 @@ class Mapping extends Entity<PropertyConfig> {
     @Override
     Mapping id(@DelegatesTo(Identity) Closure identityConfig) {
         if (identity instanceof Identity) {
+            String nameBefore = ((Identity) identity).name ?: 'id'
             Identity.configureExisting((Identity) identity, identityConfig)
+            moveIdentityLengthWithName(nameBefore, ((Identity) identity).name ?: 'id')
         }
         return this
     }
