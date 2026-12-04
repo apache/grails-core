@@ -18,6 +18,9 @@
  */
 package org.grails.encoder;
 
+import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
+
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -28,6 +31,7 @@ import grails.core.GrailsApplication;
 
 public class CodecLookupHelper {
     private static final Logger log = LoggerFactory.getLogger(CodecLookupHelper.class);
+    private static final Set<String> UNKNOWN_CODECS_REPORTED = ConcurrentHashMap.newKeySet();
 
     private CodecLookupHelper() {
     }
@@ -44,7 +48,13 @@ public class CodecLookupHelper {
         if (ctx != null) {
             try {
                 CodecLookup codecLookup = ctx.getBean("codecLookup", CodecLookup.class);
-                return codecLookup.lookupEncoder(codecName);
+                Encoder encoder = codecLookup.lookupEncoder(codecName);
+                if (encoder == null && codecName != null && !codecName.isEmpty() && UNKNOWN_CODECS_REPORTED.add(codecName)) {
+                    // the output is written unencoded, which for an HTML codec is a script injection risk
+                    log.warn("No codec named '{}' is registered with {}; output that should be encoded with it is written unencoded",
+                            codecName, codecLookup.getClass().getName());
+                }
+                return encoder;
             } catch (NoSuchBeanDefinitionException e) {
                 // ignore missing codecLookup bean in tests
                 log.debug("codecLookup bean is missing from test context.", e);
