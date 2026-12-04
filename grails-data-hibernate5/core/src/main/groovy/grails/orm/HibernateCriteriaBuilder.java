@@ -197,7 +197,12 @@ public class HibernateCriteriaBuilder extends AbstractHibernateCriteriaBuilder {
     protected List createPagedResultList(Map args) {
         GrailsHibernateUtil.populateArgumentsForCriteria(datastore, targetClass, criteria, args, conversionService);
         GrailsHibernateTemplate ght = new GrailsHibernateTemplate(sessionFactory, (HibernateDatastore) datastore, getDefaultFlushMode());
-        return new PagedResultList(ght, criteria);
+        List<String> deferred = GrailsHibernateUtil.deferSortedCollectionFetches(criteria);
+        List results = new PagedResultList(ght, criteria);
+        if (!deferred.isEmpty()) {
+            GrailsHibernateUtil.initializeCollections(datastore.getMappingContext().getPersistentEntity(targetClass.getName()), results, deferred);
+        }
+        return results;
     }
 
     /**
@@ -257,8 +262,9 @@ public class HibernateCriteriaBuilder extends AbstractHibernateCriteriaBuilder {
         else {
             detachedCriteria = org.hibernate.criterion.DetachedCriteria.forClass(targetClass);
         }
-        populateHibernateDetachedCriteria(new HibernateQuery(detachedCriteria, persistentEntity), detachedCriteria, queryableCriteria);
-        return detachedCriteria;
+        HibernateQuery subquery = new HibernateQuery(detachedCriteria, persistentEntity);
+        populateHibernateDetachedCriteria(subquery, detachedCriteria, queryableCriteria);
+        return subquery.getHibernateDetachedCriteria();
     }
 
     private static void populateHibernateDetachedCriteria(AbstractHibernateQuery query, org.hibernate.criterion.DetachedCriteria detachedCriteria, QueryableCriteria<?> queryableCriteria) {
@@ -267,6 +273,11 @@ public class HibernateCriteriaBuilder extends AbstractHibernateCriteriaBuilder {
             Map<String, FetchType> fetchStrategies = abstractDetachedCriteria.getFetchStrategies();
             for (Entry<String, FetchType> entry : fetchStrategies.entrySet()) {
                 String property = entry.getKey();
+                jakarta.persistence.criteria.JoinType supersededJoinType = abstractDetachedCriteria.getSupersededJoinTypes().get(property);
+                if (supersededJoinType != null) {
+                    // requested before the fetch mode below, which replaces it
+                    query.join(property, supersededJoinType);
+                }
                 switch (entry.getValue()) {
                     case EAGER:
                         jakarta.persistence.criteria.JoinType gormJoinType = abstractDetachedCriteria.getJoinTypes().get(property);
