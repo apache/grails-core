@@ -20,6 +20,10 @@ package grails.gorm.tests
 
 import grails.gorm.annotation.Entity
 import org.grails.orm.hibernate.HibernateDatastore
+import org.hibernate.boot.model.TypeContributions
+import org.hibernate.boot.model.TypeContributor
+import org.hibernate.service.ServiceRegistry
+import org.hibernate.collection.internal.PersistentList
 import org.hibernate.collection.internal.PersistentMap
 import org.hibernate.collection.internal.PersistentSet
 import org.hibernate.collection.spi.PersistentCollection
@@ -28,6 +32,7 @@ import org.hibernate.mapping.Collection
 import org.hibernate.mapping.Column
 import org.hibernate.mapping.IndexedCollection
 import org.hibernate.persister.collection.CollectionPersister
+import org.hibernate.type.StringType
 import org.hibernate.usertype.UserCollectionType
 import spock.lang.AutoCleanup
 import spock.lang.Issue
@@ -44,7 +49,10 @@ import spock.lang.Unroll
 class MapElementColumnSpec extends Specification {
 
     @Shared @AutoCleanup HibernateDatastore datastore = new HibernateDatastore(
-            MapEltPlain, MapEltText, MapEltMaxSize, MapEltJoinColumn, ListEltText, ListEltMaxSize, ListEltInList, MapEltCustomType, MapEltCustomTypeName, SetEltText, MapEltUserTypeMapping, SetEltUserTypeMapping
+            MapEltPlain, MapEltText, MapEltMaxSize, MapEltJoinColumn, ListEltText, ListEltMaxSize, ListEltInList, MapEltCustomType, MapEltCustomTypeName, SetEltText, MapEltUserTypeMapping, SetEltUserTypeMapping,
+            SetEltCustomType, SetEltCustomTypeName, ListEltCustomType, ListEltCustomTypeName, ListEltUserTypeMapping,
+            RegMapCustomType, RegMapCustomTypeName, RegMapUserTypeMapping, RegSetCustomType, RegSetCustomTypeName, RegSetUserTypeMapping,
+            RegListCustomType, RegListCustomTypeName, RegListUserTypeMapping
     )
 
     private Column elementColumn(Class<?> type, String property) {
@@ -149,6 +157,33 @@ class MapElementColumnSpec extends Specification {
         cleanup:
         Thread.currentThread().contextClassLoader = original
         other?.close()
+    }
+
+    @Unroll
+    void "a user collection type that a #kind names #how is its collection type, #registration"() {
+        expect:
+        datastore.metadata.getCollectionBinding(owner.name + '.' + property).typeName == collectionType.name
+
+        where:
+        [kind, how, owner, property, collectionType, registeredAsElementType, registration] << userCollectionTypeRows()
+    }
+
+    private static List userCollectionTypeRows() {
+        List rows = []
+        [
+            [kind: 'map', property: 'body', plain: [MapEltCustomType, MapEltCustomTypeName, MapEltUserTypeMapping], plainType: MapEltUserType,
+             registered: [RegMapCustomType, RegMapCustomTypeName, RegMapUserTypeMapping], registeredType: RegMapUserType],
+            [kind: 'set', property: 'tags', plain: [SetEltCustomType, SetEltCustomTypeName, SetEltUserTypeMapping], plainType: SetEltUserType,
+             registered: [RegSetCustomType, RegSetCustomTypeName, RegSetUserTypeMapping], registeredType: RegSetUserType],
+            [kind: 'list', property: 'body', plain: [ListEltCustomType, ListEltCustomTypeName, ListEltUserTypeMapping], plainType: ListEltUserType,
+             registered: [RegListCustomType, RegListCustomTypeName, RegListUserTypeMapping], registeredType: RegListUserType],
+        ].each { Map layout ->
+            ['as a class', 'as the name of a class', 'with a user-type mapping'].eachWithIndex { String how, int i ->
+                rows << [layout.kind, how, layout.plain[i], layout.property, layout.plainType, false, 'when its name is not registered']
+                rows << [layout.kind, how, layout.registered[i], layout.property, layout.registeredType, true, 'also when its name is registered as the type of an element']
+            }
+        }
+        rows
     }
 
     void "the key column of a map is not changed by the mapping of its values"() {
@@ -333,5 +368,192 @@ class ListEltInList {
 
     static constraints = {
         body inList: [['a'], ['b']]
+    }
+}
+
+@Entity
+class SetEltCustomType {
+    Set<String> tags
+    static hasMany = [tags: String]
+
+    static mapping = {
+        tags type: SetEltUserType
+    }
+}
+
+@Entity
+class SetEltCustomTypeName {
+    Set<String> tags
+    static hasMany = [tags: String]
+
+    static mapping = {
+        tags type: 'grails.gorm.tests.SetEltUserType'
+    }
+}
+
+@Entity
+class ListEltCustomType {
+    List<String> body
+    static hasMany = [body: String]
+
+    static mapping = {
+        body type: ListEltUserType
+    }
+}
+
+@Entity
+class ListEltCustomTypeName {
+    List<String> body
+    static hasMany = [body: String]
+
+    static mapping = {
+        body type: 'grails.gorm.tests.ListEltUserType'
+    }
+}
+
+@Entity
+class ListEltUserTypeMapping {
+    List<String> body
+    static hasMany = [body: String]
+
+    static mapping = {
+        'user-type'(type: ListEltUserType, class: List)
+    }
+}
+
+class ListEltUserType implements UserCollectionType, Serializable {
+
+    PersistentCollection instantiate(SharedSessionContractImplementor session, CollectionPersister persister) {
+        new PersistentList(session)
+    }
+
+    PersistentCollection wrap(SharedSessionContractImplementor session, Object collection) {
+        new PersistentList(session, (List) collection)
+    }
+
+    Iterator getElementsIterator(Object collection) {
+        ((List) collection).iterator()
+    }
+
+    boolean contains(Object collection, Object entity) {
+        ((List) collection).contains(entity)
+    }
+
+    Object indexOf(Object collection, Object entity) {
+        ((List) collection).indexOf(entity)
+    }
+
+    Object replaceElements(Object original, Object target, CollectionPersister persister, Object owner, Map copyCache,
+                           SharedSessionContractImplementor session) {
+        ((List) target).clear()
+        ((List) target).addAll((List) original)
+        target
+    }
+
+    Object instantiate(int anticipatedSize) {
+        new ArrayList()
+    }
+}
+
+class RegMapUserType extends MapEltUserType {
+}
+
+class RegSetUserType extends SetEltUserType {
+}
+
+class RegListUserType extends ListEltUserType {
+}
+
+class EltTypeContributor implements TypeContributor {
+    @Override
+    void contribute(TypeContributions typeContributions, ServiceRegistry serviceRegistry) {
+        typeContributions.contributeType(StringType.INSTANCE, RegMapUserType.name, RegSetUserType.name, RegListUserType.name)
+    }
+}
+
+@Entity
+class RegMapCustomType {
+    Map<String, String> body
+
+    static mapping = {
+        body type: RegMapUserType
+    }
+}
+
+@Entity
+class RegMapCustomTypeName {
+    Map<String, String> body
+
+    static mapping = {
+        body type: 'grails.gorm.tests.RegMapUserType'
+    }
+}
+
+@Entity
+class RegMapUserTypeMapping {
+    Map<String, String> body
+
+    static mapping = {
+        'user-type'(type: RegMapUserType, class: Map)
+    }
+}
+
+@Entity
+class RegSetCustomType {
+    Set<String> tags
+    static hasMany = [tags: String]
+
+    static mapping = {
+        tags type: RegSetUserType
+    }
+}
+
+@Entity
+class RegSetCustomTypeName {
+    Set<String> tags
+    static hasMany = [tags: String]
+
+    static mapping = {
+        tags type: 'grails.gorm.tests.RegSetUserType'
+    }
+}
+
+@Entity
+class RegSetUserTypeMapping {
+    Set<String> tags
+    static hasMany = [tags: String]
+
+    static mapping = {
+        'user-type'(type: RegSetUserType, class: Set)
+    }
+}
+
+@Entity
+class RegListCustomType {
+    List<String> body
+    static hasMany = [body: String]
+
+    static mapping = {
+        body type: RegListUserType
+    }
+}
+
+@Entity
+class RegListCustomTypeName {
+    List<String> body
+    static hasMany = [body: String]
+
+    static mapping = {
+        body type: 'grails.gorm.tests.RegListUserType'
+    }
+}
+
+@Entity
+class RegListUserTypeMapping {
+    List<String> body
+    static hasMany = [body: String]
+
+    static mapping = {
+        'user-type'(type: RegListUserType, class: List)
     }
 }

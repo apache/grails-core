@@ -3712,15 +3712,38 @@ public class GrailsDomainBinder implements MetadataContributor {
          * The type name Hibernate treats as a user collection type class. A basic collection (a list, set or map of
          * simple values) maps its mapped {@code type} to the element, so a type that is a basic type, such as
          * {@code 'text'}, names no collection type. A user collection type that a basic collection names, as a class, as
-         * the name of a class, or with a {@code 'user-type'} mapping, is kept, as it always was.
+         * the name of a class, or with a {@code 'user-type'} mapping, is kept, as it always was, also when the same name is
+         * registered as the type of an element.
          */
         public String getTypeName(ToMany property, InFlightMetadataCollector mappings) {
-            String typeName = binder.getTypeName(property, binder.getPropertyConfig(property), getMapping(property.getOwner()));
+            PropertyConfig config = binder.getPropertyConfig(property);
+            Mapping mapping = getMapping(property.getOwner());
+            String typeName = binder.getTypeName(property, config, mapping);
             if (property instanceof Basic && typeName != null &&
-                    mappings.getTypeConfiguration().getBasicTypeRegistry().getRegisteredType(typeName) != null) {
+                    mappings.getTypeConfiguration().getBasicTypeRegistry().getRegisteredType(typeName) != null &&
+                    !namesUserCollectionType(property, config, mapping, typeName)) {
                 return null;
             }
             return typeName;
+        }
+
+        /**
+         * Whether the type of the property is a user collection type, which is the collection type of the property even when
+         * the same name is registered as the type of an element. The class is the one the mapping holds when it names a class, so
+         * the class loader that is current does not matter, and else the class that the name resolves to.
+         */
+        private static boolean namesUserCollectionType(ToMany property, PropertyConfig config, Mapping mapping, String typeName) {
+            Object mapped = config != null && config.getType() != null ? config.getType() : (mapping != null ? mapping.getUserTypes().get(property.getType()) : null);
+            Class<?> userType = mapped instanceof Class<?> ? (Class<?>) mapped : null;
+            if (userType == null) {
+                try {
+                    userType = Class.forName(typeName, true, Thread.currentThread().getContextClassLoader());
+                }
+                catch (ClassNotFoundException | LinkageError ignored) {
+                    // not a class name, as the text type of the elements is not
+                }
+            }
+            return userType != null && UserCollectionType.class.isAssignableFrom(userType);
         }
 
     }
