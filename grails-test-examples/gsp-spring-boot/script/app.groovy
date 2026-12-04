@@ -19,9 +19,9 @@
 
 package demo
 
-@GrabResolver(name='grails-repo', root='https://repo.grails.org/grails/restricted/')
-@Grab("org.grails:grails-gsp-spring-boot:7.0.0-SNAPSHOT")
-// if you need to clear snapshots, they are saved to ~/.groovy/grapes
+@Grab('org.apache.grails:grails-gsp-spring-boot:8.0.0')
+// the groovy command supplies Groovy itself: grabbing it again loads a second copy, and Groovy refuses to start
+@GrabExclude('org.apache.groovy:*')
 
 import org.springframework.boot.autoconfigure.SpringBootApplication
 import org.springframework.boot.SpringApplication
@@ -52,7 +52,8 @@ class FormatTagLib {
 	}
 }
 
-@SpringBootApplication
+// no bean method calls another, and a CGLIB proxy cannot be defined in the class loader of a script
+@SpringBootApplication(proxyBeanMethods = false)
 @ImportAutoConfiguration(GspAutoConfiguration.class)
 class Application {
     @Bean GspController rspController() { new GspController() }
