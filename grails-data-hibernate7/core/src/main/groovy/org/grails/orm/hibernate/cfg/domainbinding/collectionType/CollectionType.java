@@ -22,7 +22,9 @@ import org.hibernate.MappingException;
 import org.hibernate.boot.spi.MetadataBuildingContext;
 import org.hibernate.mapping.Collection;
 import org.hibernate.mapping.PersistentClass;
+import org.hibernate.usertype.UserCollectionType;
 
+import org.grails.orm.hibernate.cfg.domainbinding.hibernate.HibernateToManyCollectionProperty;
 import org.grails.orm.hibernate.cfg.domainbinding.hibernate.HibernateToManyProperty;
 
 /**
@@ -63,8 +65,34 @@ public abstract class CollectionType {
         return clazz.getName();
     }
 
-    /** Gets the type name. */
+    /**
+     * Gets the type name of the collection: the user collection type the mapping names. On a collection of basic
+     * values or components the mapped {@code type} names the type of the elements, so it is not a collection type,
+     * unless it names a {@link UserCollectionType}: that one is the collection type of the property.
+     */
     public String getTypeName(HibernateToManyProperty property) {
-        return property.getTypeName();
+        String typeName = property.getTypeName();
+        if (property instanceof HibernateToManyCollectionProperty && !namesUserCollectionType(property, typeName)) {
+            return null;
+        }
+        return typeName;
+    }
+
+    /**
+     * Whether the type of the property is a user collection type: the {@code type} of its own mapping, or the {@code user-type} that
+     * the mapping of its owner, or {@code grails.gorm.default.mapping}, registers for its class, which is the name the property
+     * resolves for its type.
+     */
+    private static boolean namesUserCollectionType(HibernateToManyProperty property, String typeName) {
+        Class<?> userType = property.getUserType();
+        if (userType == null && typeName != null) {
+            try {
+                userType = Class.forName(typeName, true, Thread.currentThread().getContextClassLoader());
+            }
+            catch (ClassNotFoundException | LinkageError ignored) {
+                // not a class name, as the text type of the elements is not
+            }
+        }
+        return userType != null && UserCollectionType.class.isAssignableFrom(userType);
     }
 }
