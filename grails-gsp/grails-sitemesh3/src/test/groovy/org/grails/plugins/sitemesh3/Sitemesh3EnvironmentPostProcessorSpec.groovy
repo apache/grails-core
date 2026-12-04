@@ -97,4 +97,39 @@ class Sitemesh3EnvironmentPostProcessorSpec extends Specification {
         then:
         environment.propertySources.get(Sitemesh3EnvironmentPostProcessor.PROPERTY_SOURCE_NAME) == null
     }
+
+    void "no default is contributed when the application excludes Sitemesh3AutoConfiguration as #form"() {
+        given: 'an application that decorates with SiteMesh\'s own integration'
+        MockEnvironment environment = new MockEnvironment()
+        excludes.each { String key, String value -> environment.setProperty(key, value) }
+        environment.setProperty('grails.sitemesh.default.layout', 'main')
+
+        when:
+        postProcessor.postProcessEnvironment(environment, null)
+
+        then: 'SiteMesh\'s own defaults apply'
+        environment.propertySources.get(Sitemesh3EnvironmentPostProcessor.PROPERTY_SOURCE_NAME) == null
+        environment.getProperty('sitemesh.decorator.prefix') == null
+        environment.getProperty('sitemesh.decorator.metaTag') == null
+        environment.getProperty('sitemesh.decorator.default') == null
+
+        where:
+        form                  | excludes
+        'the only name'       | ['spring.autoconfigure.exclude': 'org.grails.plugins.sitemesh3.Sitemesh3AutoConfiguration']
+        'one of a list'       | ['spring.autoconfigure.exclude': 'com.example.Other, org.grails.plugins.sitemesh3.Sitemesh3AutoConfiguration']
+        'an indexed entry'    | ['spring.autoconfigure.exclude[0]': 'com.example.Other',
+                                 'spring.autoconfigure.exclude[1]': 'org.grails.plugins.sitemesh3.Sitemesh3AutoConfiguration']
+    }
+
+    void "the defaults are contributed when the application excludes other auto-configurations"() {
+        given:
+        MockEnvironment environment = new MockEnvironment()
+        environment.setProperty('spring.autoconfigure.exclude', 'com.example.Other')
+
+        when:
+        postProcessor.postProcessEnvironment(environment, null)
+
+        then:
+        environment.getProperty('sitemesh.decorator.prefix') == '/layouts/'
+    }
 }
