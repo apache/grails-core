@@ -148,6 +148,16 @@ abstract class AbstractOuterSessionLifecycleStrategy implements OuterSessionLife
         }
     }
 
+    /**
+     * Whether the outer session began a transaction inside the scope and has not completed it: the connection holds the
+     * uncommitted work, and handing it back to the pool would leave that work on a connection that the commit that follows does
+     * not use.
+     */
+    private boolean holdsTransactionOfItsOwn() {
+        org.hibernate.Transaction transaction = previousHolder.getSession().getTransaction();
+        return transaction != null && transaction.isActive();
+    }
+
     protected void disconnectIfConnected() {
         LogicalConnectionImplementor logicalConnection = getLogicalConnection();
         if (logicalConnection != null && logicalConnection.isOpen() && logicalConnection.isPhysicallyConnected()) {
@@ -209,7 +219,7 @@ abstract class AbstractOuterSessionLifecycleStrategy implements OuterSessionLife
 
         if (previousHolder != null) {
             TransactionSynchronizationManager.bindResource(sessionFactory, previousHolder);
-            if (!wasPhysicallyConnectedAtPrepare) {
+            if (!wasPhysicallyConnectedAtPrepare && !holdsTransactionOfItsOwn()) {
                 disconnectIfConnected();
             }
         }

@@ -134,6 +134,23 @@ class WithNewSessionTransactionConnectionSpec extends Specification {
         committedAuthors('Mary') == 1
     }
 
+    void "an outer session that begins a transaction inside withNewSession and commits it after the scope keeps its write"() {
+        given: 'the request session was disconnected by an earlier transaction, as OSIV leaves it'
+        disconnectedBook()
+        org.hibernate.Transaction transaction
+
+        when: 'it begins a transaction of its own inside the scope, and the scope ends before the commit'
+        LazyPoolBook.withNewSession {
+            transaction = requestSession.beginTransaction()
+            requestSession.persist(new LazyPoolAuthor(name: 'Ged'))
+            requestSession.flush()
+        }
+        transaction.commit()
+
+        then: 'the connection of the transaction was not handed back to the pool, so the commit reaches the row'
+        committedAuthors('Ged') == 1
+    }
+
     void "the new session of withNewSession is closed when cleaning up what it left bound throws"() {
         given:
         GrailsHibernateTemplate template = new GrailsHibernateTemplate(datastore.sessionFactory, datastore, 0)
