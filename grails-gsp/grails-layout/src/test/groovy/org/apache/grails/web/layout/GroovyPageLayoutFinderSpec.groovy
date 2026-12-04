@@ -59,6 +59,9 @@ class GroovyPageLayoutFinderSpec extends Specification {
         'x:y/../../shared/main'  | '/shared/main'
         'x:y/../main'            | '/layouts/main'
         'a:b'                    | '/layouts/a:b'
+        // A trailing slash is kept, so the name does not name the layout without it
+        'mail/'                  | '/layouts/mail/'
+        '../shared/'             | '/shared/'
     }
 
     @Unroll('A layout name that reaches above the views directory names no layout: #layoutName')
