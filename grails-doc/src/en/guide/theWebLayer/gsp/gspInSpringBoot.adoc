@@ -152,8 +152,9 @@ application's own are not registered. A value that is empty or `none` chooses no
 (`grails.views.gsp.codecs.scriptlet`, `staticparts`, `taglib` and `taglibdefault`, and `grails.views.gsp.htmlcodec`)
 do not make the codecs available on their own: a page directive or a tag that names a codec then finds none.
 
-Without codecs, a page still names the HTML codec for its expressions, GSP's default, and its tags can name others,
-such as `Raw`. The first time a codec name is not found it is logged as a warning, and the output is not encoded with
+Without codecs, a page still names the HTML codec for its expressions, GSP's default, and every page looks up the
+`Raw` codec when it starts rendering, so the first page also logs that no codec named `Raw` is registered, whether or
+not it has tags. The first time a codec name is not found it is logged as a warning, and the output is not encoded with
 it.
 
 A page compiled at build time keeps the expression codec it was compiled with. `compileGroovyPages` reads

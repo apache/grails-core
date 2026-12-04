@@ -5272,8 +5272,8 @@ codecs available on their own.
 
 An application that chooses no expression codec still has no codecs, and writes expressions unencoded, as before. What
 changes for it, and for any application, is a warning: the first time a codec name is not found it is logged, so such
-an application logs that no codec named `html` is registered, GSP's default expression codec, and the same for any
-other codec its tags name, such as `Raw`. To encode expressions, set `grails.views.gsp.codecs.expression` to `html`.
+an application logs that no codec named `html` is registered, GSP's default expression codec, and every page looks up
+the `Raw` codec, so the first page also logs that no codec named `Raw` is registered. To encode expressions, set `grails.views.gsp.codecs.expression` to `html`.
 A page compiled at build time keeps the expression codec it was compiled with, which in a Spring Boot application is
 `html`, because `compileGroovyPages` does not read `application.properties`: with the codecs available it encodes as
 HTML whatever codec the property names, so set `html`, or leave the property unset to keep expressions unencoded.
