@@ -536,6 +536,10 @@ public class HibernateQuery extends Query {
      * place of such an inner join.
      */
     public void joinedInJunction(String path, JoinType joinType) {
+        if (detachedCriteria instanceof DetachedAssociationCriteria<?>) {
+            // the path of a join inside an association block starts at the block, and is none of the queried class
+            return;
+        }
         if (joinType == JoinType.INNER) {
             junctionInnerJoins.add(path);
         } else {
@@ -548,7 +552,10 @@ public class HibernateQuery extends Query {
      * requested for it inside {@code and}, {@code or} or {@code not}.
      */
     public void fetchModeRequested(String path) {
-        junctionInnerJoins.remove(path);
+        if (!(detachedCriteria instanceof DetachedAssociationCriteria<?>)) {
+            // a fetch mode inside an association block names a path that starts at the block
+            junctionInnerJoins.remove(path);
+        }
     }
 
     /**
@@ -637,7 +644,27 @@ public class HibernateQuery extends Query {
 
     public List list(Session session) {
         var creator = createJpaCriteriaQueryCreator();
-        List results = getHibernateQueryExecutor().list(session, creator.createQuery(), creator.getParameterValues());
+        JpaCriteriaQuery<?> criteriaQuery = creator.createQuery();
+        boolean pagedInMemory = creator.isPagedByInstance() && (isSet(offset) || isSet(max));
+        List results;
+        if (pagedInMemory) {
+            // the query has a row for each element of the collection that the list loads after it, so the pages are
+            // taken from the instances once all the rows are read, as Hibernate takes them when the query fetches
+            // the collection
+            Set<Object> listed = Collections.newSetFromMap(new IdentityHashMap<>());
+            List distinct = new ArrayList<>();
+            for (Object row : new HibernateQueryExecutor(null, null, lockResult, queryCache, fetchSize, timeout, flushMode,
+                    readOnly, proxyHandler, hints).list(session, criteriaQuery, creator.getParameterValues())) {
+                if (listed.add(row)) {
+                    distinct.add(row);
+                }
+            }
+            int from = Math.min(isSet(offset) ? offset : 0, distinct.size());
+            int to = isSet(max) ? Math.min(from + max, distinct.size()) : distinct.size();
+            results = new ArrayList<>(distinct.subList(from, to));
+        } else {
+            results = getHibernateQueryExecutor().list(session, criteriaQuery, creator.getParameterValues());
+        }
         initializeDeferredCollections(session, results, creator.getDeferredCollectionFetches());
         if (!creator.isDistinctInMemory() && (rowForEachElement || !creator.isSortedByCollection())) {
             return results;
@@ -654,6 +681,10 @@ public class HibernateQuery extends Query {
             }
         }
         return distinct;
+    }
+
+    private static boolean isSet(Integer value) {
+        return value != null && value > 0;
     }
 
     private HibernateQueryExecutor getHibernateQueryExecutor() {

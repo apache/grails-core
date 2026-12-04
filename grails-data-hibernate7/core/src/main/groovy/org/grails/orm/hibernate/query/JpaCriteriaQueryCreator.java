@@ -16,6 +16,7 @@
 package org.grails.orm.hibernate.query;
 
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Collection;
 import java.util.Collections;
 import java.util.EnumSet;
@@ -84,6 +85,7 @@ public class JpaCriteriaQueryCreator<T> {
     private final Set<String> deferredCollectionFetches = new HashSet<>();
     // whether the list that a count is made for fetches a collection, so that Hibernate lists each instance once
     private boolean listsInstancesOnce;
+    private boolean pagedByInstance;
     // the restrictions of the join types that the query requests for a path through a collection
     private final List<Predicate> requestedJoinRestrictions = new ArrayList<>();
     private boolean sortedByCollection;
@@ -218,6 +220,7 @@ public class JpaCriteriaQueryCreator<T> {
         requestedJoinRestrictions.clear();
         deferredCollectionFetches.clear();
         listsInstancesOnce = false;
+        pagedByInstance = false;
         // a fetch mode that is requested after a join type replaces it, so the fetch strategies say what is joined
         Map<String, JoinType> requested = new LinkedHashMap<>();
         collectRequestedFetches(detachedCriteria, "", requested);
@@ -351,8 +354,11 @@ public class JpaCriteriaQueryCreator<T> {
             // a sort through an association of the elements of a collection that the query fetches joins that
             // association from the fetch, and an inner join there would leave the elements without one out of the
             // collection, so the list loads the collection after the query
-            boolean sortedThroughElements = collection >= 0 &&
-                    sortedPaths.stream().anyMatch(sortedPath -> sortedPath.startsWith(path + '.'));
+            // the fetch of a longer path through the collection joins the association of the sort on that path with
+            // a left join, which leaves no element out
+            String fetchedCollection = collection >= 0 ? String.join(".", Arrays.copyOf(tokens, collection + 1)) : null;
+            boolean sortedThroughElements = collection >= 0 && sortedPaths.stream().anyMatch(sortedPath ->
+                    sortedPath.startsWith(fetchedCollection + '.') && !path.equals(sortedPath) && !path.startsWith(sortedPath + '.'));
             boolean deferred = deferForRightJoin && collection >= 0 || bags == 1 && multiplied && !blockSortedByOther ||
                     sortedThroughElements;
             // the join of an alias of another collection repeats the elements of the bag as well, so the list loads
@@ -396,6 +402,7 @@ public class JpaCriteriaQueryCreator<T> {
             }
             // the list of such a sort still lists each instance once, as when the query fetched the collection
             listsInstancesOnce |= countsList && sortedThroughElements;
+            pagedByInstance |= entitySelect && sortedThroughElements;
             if (deferred && (entitySelect || countsList) || (deferredNextToAlias || deferredNextToBlock) && entitySelect) {
                 // the list loads the collection after the query, so a sort through it joins it as the fetch would
                 // have, and keeps the instances without elements and the rows of a right join, in the list and its count
@@ -594,6 +601,16 @@ public class JpaCriteriaQueryCreator<T> {
                 requested.remove(wholePath);
             }
         });
+    }
+
+    /**
+     * Whether the pages of the list last built by {@link #createQuery()} go through its instances although the query
+     * has a row for each element of a collection: the list fetches the collection, which it loads after the query
+     * because it sorts by an association of the elements, so its pages are those of a query that fetches the
+     * collection, and its total counts the instances.
+     */
+    boolean isPagedByInstance() {
+        return pagedByInstance;
     }
 
     Set<String> getDeferredCollectionFetches() {

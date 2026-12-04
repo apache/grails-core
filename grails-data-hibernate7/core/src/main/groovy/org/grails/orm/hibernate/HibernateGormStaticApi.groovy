@@ -861,6 +861,10 @@ class HibernateGormStaticApi<D> extends GormStaticApi<D> {
         // directions, which a criteria query reads instead
         Object order = arguments.get(HibernateQueryArgument.ORDER.value())
         DynamicFinder.normalizeDirection(order instanceof String ? (String) order : null)
+        if (order != null && !(order instanceof String)) {
+            // the HQL of list reads a String only as the direction, and sorts in ascending order for a GString
+            arguments.remove(HibernateQueryArgument.ORDER.value())
+        }
         if (arguments.get(HibernateQueryArgument.SORT.value()) == null) {
             Mapping mapping = ((HibernateMappingContext) persistentEntity.mappingContext).mappingCacheHolder.getMapping(persistentClass)
             // a single sort property of the mapping is a map of one entry as well
