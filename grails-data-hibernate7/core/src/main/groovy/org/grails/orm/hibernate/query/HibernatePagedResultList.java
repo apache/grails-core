@@ -106,7 +106,9 @@ public class HibernatePagedResultList extends grails.gorm.PagedResultList {
                         for (Query.Projection projection : ((Query.ProjectionList) query.projections()).getProjectionList()) {
                             newQuery.projections().add(projection);
                         }
-                        totalCount = newQuery.list().size();
+                        // the database counts the groups, as the rows of the grouped query, so the groups are not read into memory
+                        Number groups = newQuery.countResults();
+                        totalCount = groups == null ? 0 : groups.intValue();
                     } else {
                         newQuery.projections().count();
                         Number result = (Number) newQuery.singleResult();
