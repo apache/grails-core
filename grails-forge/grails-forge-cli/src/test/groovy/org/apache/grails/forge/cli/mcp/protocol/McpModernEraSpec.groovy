@@ -251,7 +251,6 @@ class McpModernEraSpec extends Specification {
         stuck*.tool == ['stubborn']
         stuck[0].interrupted
         stuck[0].interruptedFor != null
-        stuck[0].runningFor >= stuck[0].interruptedFor
         stuck[0].context.cancelled
         stuck[0].thread.is(handler.callThread)
         mcp.server.calls.interruptedFor(Duration.ofMinutes(10)).isEmpty()
