@@ -131,6 +131,65 @@ action is generated from URL mappings, and an application routing with Spring MV
 to a path is unaffected, which is what the asset pipeline's tags use. Declare a `grailsUrlMappingsHolder` bean of
 your own if you want a link to a controller to resolve.
 
+==== Encoding Expressions
+
+GSP encodes the value of every `${...}` expression with the codec `grails.views.gsp.codecs.expression` names, and
+its built-in default is `html`, which is why a Grails application encodes expressions as HTML. A Spring Boot
+application has no codecs until it chooses one for expressions, so it writes the value as it is. To encode it as
+HTML, set the property:
+
+[source,properties]
+.application.properties
+----
+grails.views.gsp.codecs.expression=html
+----
+
+Choosing an expression codec, with this property or, when it is not set, with `grails.views.default.codec`, makes the
+`HTML`, `HTML4`, `JavaScript`, `URL` and `Raw` codecs available, as well as `none`, which is always there. A page
+directive, a tag's `encodeAs` attribute and the `encodeAs*` methods can then name any of them; see
+<<xssPrevention,Cross Site Scripting (XSS) prevention>>. The `JSON` and `XML` codecs and codec classes of the
+application's own are not registered. A value that is empty or `none` chooses no codec, and the other codec settings
+(`grails.views.gsp.codecs.scriptlet`, `staticparts`, `taglib` and `taglibdefault`, and `grails.views.gsp.htmlcodec`)
+do not make the codecs available on their own: a page directive or a tag that names a codec then finds none.
+
+Without codecs, a page still names the HTML codec for its expressions, GSP's default, and every page looks up the
+`Raw` codec when it starts rendering, so the first page also logs that no codec named `Raw` is registered, whether or
+not it has tags. The first time a codec name is not found it is logged as a warning, and the output is not encoded with
+it.
+
+A page compiled at build time keeps the expression codec it was compiled with. `compileGroovyPages` reads
+`grails-app/conf/application.yml` and `application.groovy`, not `application.properties`, so in a Spring Boot
+application it compiles every page with `html`, and the property set when the application runs only decides whether
+that codec is available. Not set, empty or `none`: compiled pages write expressions as they are, and log the warning.
+`html`: they encode them as HTML. Any other codec: they still encode them as HTML, while a page rendered from its
+template uses the codec set. A page directive (`<%@ page expressionCodec="..." %>`) is compiled into the page too, so
+it names the same codec whether the page was compiled at build time or is rendered from its template.
+
+==== Decorating with SiteMesh
+
+Pages are decorated with GSP layouts through SiteMesh's view-resolver integration, the default of the SiteMesh
+Spring Boot starter. Its filter integration (`sitemesh.integration=filter`) dispatches to a decorator by its URL, and a
+GSP layout has none, so with it a GSP layout decorates nothing. The GSP defaults of the `sitemesh.decorator.*`
+properties still apply: a page that selects a layout, with `<meta name="layout">` or through the default layout
+(`sitemesh.decorator.default`), is answered with an empty body, since the filter cannot reach that decorator. Set
+`sitemesh.decorator.default` to an empty value, and configure decorators the filter can reach by URL, to serve pages
+with it. `<g:applyLayout>` needs the view-resolver integration, and fails saying so.
+
+An application that decorates with SiteMesh's own decorators rather than GSP layouts excludes the GSP layout support
+with the `spring.autoconfigure.exclude` property:
+
+[source,properties]
+.application.properties
+----
+spring.autoconfigure.exclude=org.grails.plugins.sitemesh3.Sitemesh3AutoConfiguration
+----
+
+The `sitemesh.decorator.*` properties then keep SiteMesh's own defaults, such as decorators under `/decorators/`
+selected with a `decorator` meta tag, rather than the GSP ones: layouts under `/layouts/`, selected with a `layout`
+meta tag, the request attribute `<g:applyLayout>` selects its layout with, and the default layout. Only the property
+is detected: an exclusion with `@SpringBootApplication(exclude = ...)` or `@EnableAutoConfiguration(exclude = ...)`
+keeps the GSP defaults, which the application then overrides with `sitemesh.decorator.*` properties of its own.
+
 ==== Configuration
 
 |===
@@ -157,6 +216,12 @@ resolvers after this one.
 |`sitemesh.decorator.default`
 |`application`
 |The layout a page is decorated with when it names none.
+
+|`grails.views.gsp.codecs.expression`
+|not set
+|The codec the value of a `${...}` expression is encoded with. Set it to `html` to encode it as HTML, which also makes
+the other codecs available. Not set, empty or `none`, expressions are written unencoded, and a page compiled at build
+time keeps the codec it was compiled with.
 |===
 
 TIP: An application rendering precompiled views with SiteMesh layouts, linking the stylesheets and scripts the asset
