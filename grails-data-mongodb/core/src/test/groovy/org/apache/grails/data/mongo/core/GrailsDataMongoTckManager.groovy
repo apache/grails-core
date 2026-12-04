@@ -20,14 +20,12 @@ package org.apache.grails.data.mongo.core
 
 import groovy.util.logging.Slf4j
 
-import com.github.dockerjava.api.model.Ulimit
 import com.mongodb.BasicDBObject
 import com.mongodb.client.MongoClient
+import com.mongodb.client.MongoClients
 import com.mongodb.client.MongoDatabase
 import org.bson.Document
-import org.slf4j.LoggerFactory
 import org.testcontainers.containers.MongoDBContainer
-import org.testcontainers.containers.output.Slf4jLogConsumer
 
 import org.springframework.context.support.GenericApplicationContext
 import org.springframework.context.support.StaticMessageSource
@@ -38,6 +36,7 @@ import grails.core.GrailsApplication
 import grails.gorm.validation.PersistentEntityValidator
 import org.apache.grails.data.testing.tck.base.GrailsDataTckManager
 import org.apache.grails.testing.mongo.AbstractMongoGrailsExtension
+import org.apache.grails.testing.mongo.StartMongoGrailsUnitExtension
 import org.grails.datastore.bson.query.BsonQuery
 import org.grails.datastore.gorm.GormEnhancer
 import org.grails.datastore.gorm.mongo.Birthday
@@ -58,7 +57,7 @@ import org.grails.datastore.mapping.query.Query
 @Slf4j
 class GrailsDataMongoTckManager extends GrailsDataTckManager {
 
-    private static final long MONGOD_OPEN_FILES_LIMIT = 65536L
+    private static final List<String> SYSTEM_DATABASES = ['admin', 'config', 'local']
 
     MongoDBContainer mongoDBContainer
 
@@ -74,14 +73,8 @@ class GrailsDataMongoTckManager extends GrailsDataTckManager {
     @Override
     void setupSpec() {
         super.setupSpec()
-        // Docker's default soft limit of 1024 open files is easily exhausted by WiredTiger, and a crashed
-        // mongod leaves the test worker waiting for server selection indefinitely
-        mongoDBContainer = new MongoDBContainer(AbstractMongoGrailsExtension.desiredMongoDockerName)
-                .withCreateContainerCmdModifier { cmd ->
-                    cmd.hostConfig.withUlimits([new Ulimit('nofile', MONGOD_OPEN_FILES_LIMIT, MONGOD_OPEN_FILES_LIMIT)])
-                }
-        mongoDBContainer.start()
-        mongoDBContainer.followOutput(new Slf4jLogConsumer(LoggerFactory.getLogger("testcontainers")))
+        // shared by the specs of this test worker; the extension stops it when the test run ends
+        mongoDBContainer = StartMongoGrailsUnitExtension.sharedContainer
 
         configuration = [
                 (MongoSettings.SETTING_DATABASE_NAME): 'test',
@@ -94,7 +87,22 @@ class GrailsDataMongoTckManager extends GrailsDataTckManager {
     @Override
     void cleanupSpec() {
         super.cleanupSpec()
-        mongoDBContainer.stop()
+        // the container is shared by the specs of this test worker, so the next one finds the server empty
+        dropUserDatabases()
+    }
+
+    private void dropUserDatabases() {
+        MongoClient client = MongoClients.create(mongoDBContainer.replicaSetUrl)
+        try {
+            for (String name : client.listDatabaseNames()) {
+                if (!(name in SYSTEM_DATABASES)) {
+                    client.getDatabase(name).drop()
+                }
+            }
+        }
+        finally {
+            client.close()
+        }
     }
 
     @Override
