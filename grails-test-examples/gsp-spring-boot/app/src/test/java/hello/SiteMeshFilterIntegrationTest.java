@@ -35,10 +35,12 @@ import static org.assertj.core.api.Assertions.assertThat;
  * views: only {@code <g:applyLayout>} needs the view-resolver integration, and it says so.
  *
  * <p>The filter dispatches to a decorator by its URL, and the GSP layouts of this application have
- * none, so the filter decorates nothing here.</p>
+ * none, so no default decorator is set here: the views are rendered through the filter, which
+ * leaves them undecorated. The error page carries the message, so the failure can be told from any
+ * other.</p>
  */
 @SpringBootTest(classes = Application.class, webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT,
-        properties = { "sitemesh.integration=filter", "sitemesh.decorator.exclusions=/*" })
+        properties = { "sitemesh.integration=filter", "sitemesh.decorator.default=", "spring.web.error.include-message=always" })
 class SiteMeshFilterIntegrationTest {
 
     @Value("${local.server.port}")
@@ -67,11 +69,16 @@ class SiteMeshFilterIntegrationTest {
     @Test
     void applyLayoutNamesTheIntegrationItNeeds() throws Exception {
         // the form view applies layouts/sample with <g:applyLayout>
-        HttpRequest form = HttpRequest.newBuilder(URI.create("http://localhost:" + port + "/")).GET().build();
+        // asked for as a browser does, which Spring Boot answers with its error page and the message
+        HttpRequest form = HttpRequest.newBuilder(URI.create("http://localhost:" + port + "/"))
+                .header("Accept", "text/html")
+                .GET()
+                .build();
 
         HttpResponse<String> response = client.send(form, HttpResponse.BodyHandlers.ofString());
 
         assertThat(response.statusCode()).isEqualTo(500);
+        assertThat(response.body()).contains("sitemesh.integration=filter does not register them");
         assertThat(response.body()).doesNotContain("<form");
     }
 }
