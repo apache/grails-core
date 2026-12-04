@@ -648,20 +648,7 @@ public class HibernateQuery extends Query {
         boolean pagedInMemory = creator.isPagedByInstance() && (isSet(offset) || isSet(max));
         List results;
         if (pagedInMemory) {
-            // the query has a row for each element of the collection that the list loads after it, so the pages are
-            // taken from the instances once all the rows are read, as Hibernate takes them when the query fetches
-            // the collection
-            Set<Object> listed = Collections.newSetFromMap(new IdentityHashMap<>());
-            List distinct = new ArrayList<>();
-            for (Object row : new HibernateQueryExecutor(null, null, lockResult, queryCache, fetchSize, timeout, flushMode,
-                    readOnly, proxyHandler, hints).list(session, criteriaQuery, creator.getParameterValues())) {
-                if (listed.add(row)) {
-                    distinct.add(row);
-                }
-            }
-            int from = Math.min(isSet(offset) ? offset : 0, distinct.size());
-            int to = isSet(max) ? Math.min(from + max, distinct.size()) : distinct.size();
-            results = new ArrayList<>(distinct.subList(from, to));
+            results = pageOfInstances(session, creator, criteriaQuery);
         } else {
             results = getHibernateQueryExecutor().list(session, criteriaQuery, creator.getParameterValues());
         }
@@ -681,6 +668,25 @@ public class HibernateQuery extends Query {
             }
         }
         return distinct;
+    }
+
+    /**
+     * The page of a query that has a row for each element of a collection that the list loads after it: the page is
+     * taken from the instances once all the rows are read, as Hibernate takes it when the query fetches the
+     * collection.
+     */
+    private List pageOfInstances(Session session, JpaCriteriaQueryCreator<?> creator, JpaCriteriaQuery<?> criteriaQuery) {
+        Set<Object> listed = Collections.newSetFromMap(new IdentityHashMap<>());
+        List distinct = new ArrayList<>();
+        for (Object row : new HibernateQueryExecutor(null, null, lockResult, queryCache, fetchSize, timeout, flushMode,
+                readOnly, proxyHandler, hints).list(session, criteriaQuery, creator.getParameterValues())) {
+            if (listed.add(row)) {
+                distinct.add(row);
+            }
+        }
+        int from = Math.min(isSet(offset) ? offset : 0, distinct.size());
+        int to = isSet(max) ? from + Math.min(max, distinct.size() - from) : distinct.size();
+        return new ArrayList<>(distinct.subList(from, to));
     }
 
     private static boolean isSet(Integer value) {
@@ -758,7 +764,15 @@ public class HibernateQuery extends Query {
 
     public Object singleResult(Session session) {
         var creator = createJpaCriteriaQueryCreator();
-        Object result = getHibernateQueryExecutor().singleResult(session, creator.createQuery(), creator.getParameterValues());
+        JpaCriteriaQuery<?> criteriaQuery = creator.createQuery();
+        Object result;
+        if (creator.isPagedByInstance() && isSet(offset)) {
+            // the offset goes through the instances, as that of a list does
+            List page = pageOfInstances(session, creator, criteriaQuery);
+            result = page.isEmpty() ? null : proxyHandler.unwrap(page.get(0));
+        } else {
+            result = getHibernateQueryExecutor().singleResult(session, criteriaQuery, creator.getParameterValues());
+        }
         initializeDeferredCollections(session, Collections.singletonList(result), creator.getDeferredCollectionFetches());
         return result;
     }

@@ -865,6 +865,11 @@ class HibernateGormStaticApi<D> extends GormStaticApi<D> {
             // the HQL of list reads a String only as the direction, and sorts in ascending order for a GString
             arguments.remove(HibernateQueryArgument.ORDER.value())
         }
+        Object sort = arguments.get(HibernateQueryArgument.SORT.value())
+        if (sort != null && !(sort instanceof String) && !(sort instanceof Map)) {
+            // the HQL of list reads a String or a Map only as the sort, and applies the sort of the mapping otherwise
+            arguments.remove(HibernateQueryArgument.SORT.value())
+        }
         if (arguments.get(HibernateQueryArgument.SORT.value()) == null) {
             Mapping mapping = ((HibernateMappingContext) persistentEntity.mappingContext).mappingCacheHolder.getMapping(persistentClass)
             // a single sort property of the mapping is a map of one entry as well
