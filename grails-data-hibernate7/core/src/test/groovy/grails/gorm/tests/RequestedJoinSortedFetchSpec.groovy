@@ -34,7 +34,7 @@ import jakarta.persistence.criteria.JoinType
  */
 class RequestedJoinSortedFetchSpec extends GrailsDataTckSpec<GrailsDataHibernate7TckManager> {
 
-    private final Map<String, String> measured = [:]
+    private final Map<String, Closure> calls = [:]
 
     private static final Map<String, String> EXPECTED = [
             '1 static list max2 sort trophies.name fetch=[members:join]': 't1[m:m1,m2|p:lazy|sp:false]+t2[m:m3|p:lazy|sp:false] T=2',
@@ -174,17 +174,26 @@ class RequestedJoinSortedFetchSpec extends GrailsDataTckSpec<GrailsDataHibernate
     }
 
     private void record(String key, Closure body) {
-        measured[key] = attempt(body)
+        calls[key] = body
     }
 
-    private boolean matchesExpected(int rows) {
-        assert measured.size() == rows
-        assert measured.findAll { String key, String value -> value != EXPECTED[key] } == [:]
-        true
+    private static List<String> keysOf(String... prefixes) {
+        EXPECTED.keySet().findAll { String key -> prefixes.any { String prefix -> key.startsWith(prefix) } }.toList()
     }
 
-    void 'a page of a list that fetches a bag and sorts by another collection holds teams'() {
+    void 'every measured call is a row'() {
         when:
+        calls1()
+        calls2()
+        calls3()
+        calls4()
+
+        then:
+        calls.keySet() == EXPECTED.keySet()
+        calls.size() == 94
+    }
+
+    private void calls1() {
         [[members: 'join'], [members: JoinType.LEFT], [:]].each { Map f ->
             Map fa = f ? [fetch: f] : [:]
             record("1 static list max2 sort trophies.name fetch=${f}") { show(RequestedJoinSortedFetchTeam.list([max: 2, sort: 'trophies.name'] + fa)) }
@@ -200,13 +209,20 @@ class RequestedJoinSortedFetchSpec extends GrailsDataTckSpec<GrailsDataHibernate
         record('1b criteria list max2 sort cups.name join(members)') { show(RequestedJoinSortedFetchTeam.createCriteria().list([max: 2, sort: 'cups.name']) { join('members') }) }
         record('1 criteria list max2 sort trophies.name join(members)') { show(RequestedJoinSortedFetchTeam.createCriteria().list([max: 2, sort: 'trophies.name']) { join('members') }) }
         record('1 detached list max2 sort trophies.name join(members)') { show(new DetachedCriteria(RequestedJoinSortedFetchTeam).join('members').list(max: 2, sort: 'trophies.name')) }
-
-        then: '8.0.x ignored a join type in the fetch argument of a static list and the fetch argument of a criteria list, so it paged through the rows of the sort there'
-        matchesExpected(21)
     }
 
-    void 'the count and the total of a list that joins a collection and sorts by it are the teams that it lists'() {
-        when:
+    void 'a page of a list that fetches a bag and sorts by another collection holds teams: #key'() {
+        given:
+        calls1()
+
+        expect: '8.0.x ignored a join type in the fetch argument of a static list and the fetch argument of a criteria list, so it paged through the rows of the sort there'
+        attempt(calls[key]) == EXPECTED[key]
+
+        where:
+        key << keysOf('1 ', '1b ')
+    }
+
+    private void calls2() {
         record('2 criteria list {join players LEFT; order players.name}') { show(RequestedJoinSortedFetchTeam.createCriteria().list { join('players', JoinType.LEFT); order('players.name') }) }
         record('2 criteria count {join players LEFT; order players.name}') { RequestedJoinSortedFetchTeam.createCriteria().count { join('players', JoinType.LEFT); order('players.name') } }
         record('2 criteria count {join players LEFT}') { RequestedJoinSortedFetchTeam.createCriteria().count { join('players', JoinType.LEFT) } }
@@ -227,13 +243,20 @@ class RequestedJoinSortedFetchSpec extends GrailsDataTckSpec<GrailsDataHibernate
         record('2 criteria list {join members LEFT; order members.name}') { show(RequestedJoinSortedFetchTeam.createCriteria().list { join('members', JoinType.LEFT); order('members.name') }) }
         record('2 criteria count {join members LEFT; order members.name}') { RequestedJoinSortedFetchTeam.createCriteria().count { join('members', JoinType.LEFT); order('members.name') } }
         record('2 criteria page10 {join members LEFT; order members.name}') { show(RequestedJoinSortedFetchTeam.createCriteria().list(max: 10) { join('members', JoinType.LEFT); order('members.name') }) }
-
-        then: '8.0.x ignored a join type in the fetch argument of a static list, and listed a team once for each player there'
-        matchesExpected(20)
     }
 
-    void 'a fetched collection keeps its elements when the list sorts by an association of the elements'() {
-        when:
+    void 'the count and the total of a list that joins a collection and sorts by it are the teams that it lists: #key'() {
+        given:
+        calls2()
+
+        expect: '8.0.x ignored a join type in the fetch argument of a static list, and listed a team once for each player there'
+        attempt(calls[key]) == EXPECTED[key]
+
+        where:
+        key << keysOf('2 ')
+    }
+
+    private void calls3() {
         [[players: 'join'], [players: JoinType.LEFT], [players: JoinType.INNER], [:]].each { Map f ->
             Map fa = f ? [fetch: f] : [:]
             record("3 static list sort players.contract.name fetch=${f}") { show(RequestedJoinSortedFetchTeam.list([sort: 'players.contract.name'] + fa)) }
@@ -247,13 +270,20 @@ class RequestedJoinSortedFetchSpec extends GrailsDataTckSpec<GrailsDataHibernate
         record('3 where list join players sort players.contract.name') { show(RequestedJoinSortedFetchTeam.where { }.join('players').sort('players.contract.name').list()) }
         record('3 findAllByNameLike fetch players sort players.contract.name') { show(RequestedJoinSortedFetchTeam.findAllByNameLike('t%', [fetch: [players: 'join'], sort: 'players.contract.name'])) }
         record('3 static list sort players.contract.name fetch players+players.contract') { show(RequestedJoinSortedFetchTeam.list(sort: 'players.contract.name', fetch: [players: 'join', 'players.contract': 'join'])) }
-
-        then: 'the static list with a fetch mode runs as HQL and holds only the player with a contract, as on 8.0.x, where the other lists that fetch did as well'
-        matchesExpected(19)
     }
 
-    void 'a static list hands no entity graph to Hibernate'() {
-        when:
+    void 'a fetched collection keeps its elements when the list sorts by an association of the elements: #key'() {
+        given:
+        calls3()
+
+        expect: 'the static list with a fetch mode runs as HQL and holds only the player with a contract, as on 8.0.x, where the other lists that fetch did as well'
+        attempt(calls[key]) == EXPECTED[key]
+
+        where:
+        key << keysOf('3 ')
+    }
+
+    private void calls4() {
         ['jakarta.persistence.loadgraph', 'jakarta.persistence.fetchgraph'].each { String hint ->
             [[members: 'join'], [members: JoinType.LEFT], [members: 'eager'], [:]].each { Map f ->
                 [[:], [sort: 'name'], [max: 10], [sort: 'members.name']].each { Map extra ->
@@ -275,9 +305,17 @@ class RequestedJoinSortedFetchSpec extends GrailsDataTckSpec<GrailsDataHibernate
             graph.addAttributeNodes('sponsor')
             show(RequestedJoinSortedFetchTeam.findAllByNameLike('t%', [fetch: [members: 'join'], 'jakarta.persistence.loadgraph': graph]))
         }
+    }
 
-        then: 'as on 8.0.x, which also ignored a join type in the fetch argument'
-        matchesExpected(34)
+    void 'a static list hands no entity graph to Hibernate: #key'() {
+        given:
+        calls4()
+
+        expect: 'as on 8.0.x, which also ignored a join type in the fetch argument'
+        attempt(calls[key]) == EXPECTED[key]
+
+        where:
+        key << keysOf('5 ')
     }
 }
 

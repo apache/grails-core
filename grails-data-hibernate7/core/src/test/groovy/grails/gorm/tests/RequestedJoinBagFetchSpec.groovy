@@ -36,7 +36,7 @@ import jakarta.persistence.criteria.JoinType
  */
 class RequestedJoinBagFetchSpec extends GrailsDataTckSpec<GrailsDataHibernate7TckManager> {
 
-    private final Map<String, String> measured = [:]
+    private final Map<String, Closure> calls = [:]
 
     private static final Map<String, String> EXPECTED = [
             '1 RequestedJoinBagFetchSquad criteria {join members; order members.badge.name}': 's1[m:m1,m2|c:lazy]+s2[m:m3|c:lazy]',
@@ -243,13 +243,21 @@ class RequestedJoinBagFetchSpec extends GrailsDataTckSpec<GrailsDataHibernate7Tc
     }
 
     private void record(String key, Closure body) {
-        measured[key] = attempt(body)
+        calls[key] = body
     }
 
-    private boolean matchesExpected(int rows) {
-        assert measured.size() == rows
-        assert measured.findAll { String key, String value -> value != EXPECTED[key] } == [:]
-        true
+    private static List<String> keysOf(String... prefixes) {
+        EXPECTED.keySet().findAll { String key -> prefixes.any { String prefix -> key.startsWith(prefix) } }.toList()
+    }
+
+    void 'every measured call is a row'() {
+        when:
+        calls1()
+        calls2()
+
+        then:
+        calls.keySet() == EXPECTED.keySet()
+        calls.size() == 160
     }
 
     private Map graphOf(Class type, String hint, List<String> names) {
@@ -258,8 +266,7 @@ class RequestedJoinBagFetchSpec extends GrailsDataTckSpec<GrailsDataHibernate7Tc
         [(hint): graph]
     }
 
-    void 'a fetched collection keeps its elements when the list sorts by an association of the elements'() {
-        when:
+    private void calls1() {
         [RequestedJoinBagFetchSquad, RequestedJoinBagFetchTeam].each { Class d ->
             String n = d.simpleName
             record("1 $n criteria {join members; order members.badge.name}") { show(d.createCriteria().list { join('members'); order('members.badge.name') }) }
@@ -283,13 +290,20 @@ class RequestedJoinBagFetchSpec extends GrailsDataTckSpec<GrailsDataHibernate7Tc
             record("1 $n static list sort members.name fetch join") { show(d.list(sort: 'members.name', fetch: [members: 'join'])) }
             record("1 $n static list sort name fetch join") { show(d.list(sort: 'name', fetch: [members: 'join'])) }
         }
-
-        then: 'on 8.0.x the fetched members lacked the member without a badge, and a join type in the fetch argument of a static list fetched nothing; the static list of the team with a fetch mode runs as HQL and still lacks that member'
-        matchesExpected(74)
     }
 
-    void 'a collection that an entity graph names is loaded next to a join type of another collection'() {
-        when:
+    void 'a fetched collection keeps its elements when the list sorts by an association of the elements: #key'() {
+        given:
+        calls1()
+
+        expect: 'on 8.0.x the fetched members lacked the member without a badge, and a join type in the fetch argument of a static list fetched nothing; the static list of the team with a fetch mode runs as HQL and still lacks that member'
+        attempt(calls[key]) == EXPECTED[key]
+
+        where:
+        key << keysOf('1 ')
+    }
+
+    private void calls2() {
         [RequestedJoinBagFetchSquad, RequestedJoinBagFetchTeam].each { Class d ->
             String n = d.simpleName
             ['jakarta.persistence.loadgraph', 'jakarta.persistence.fetchgraph'].each { String hint ->
@@ -306,9 +320,17 @@ class RequestedJoinBagFetchSpec extends GrailsDataTckSpec<GrailsDataHibernate7Tc
             }
             record("2 $n findAllWhere fetch both LEFT") { show(d.findAllWhere([name: 's1'], [fetch: [members: JoinType.LEFT, coaches: JoinType.LEFT]])) }
         }
+    }
 
-        then: 'on 8.0.x a join type in the fetch argument fetched nothing; the squad loads its coaches after the query, as the graph fetches the other bag'
-        matchesExpected(86)
+    void 'a collection that an entity graph names is loaded next to a join type of another collection: #key'() {
+        given:
+        calls2()
+
+        expect: 'on 8.0.x a join type in the fetch argument fetched nothing; the squad loads its coaches after the query, as the graph fetches the other bag'
+        attempt(calls[key]) == EXPECTED[key]
+
+        where:
+        key << keysOf('2 ')
     }
 }
 

@@ -37,7 +37,7 @@ import jakarta.persistence.criteria.JoinType
  */
 class RequestedJoinSubgraphFetchSpec extends GrailsDataTckSpec<GrailsDataHibernate7TckManager> {
 
-    private final Map<String, String> measured = [:]
+    private final Map<String, Closure> calls = [:]
 
     private static final Map<String, String> EXPECTED = [
             'loadgraph league>clubs findAllWhere fetch=[members:LEFT]': 's1[m:m1,m2|c:lazy|l:k:k1,k2/d:lazy]',
@@ -169,13 +169,20 @@ class RequestedJoinSubgraphFetchSpec extends GrailsDataTckSpec<GrailsDataHiberna
     }
 
     private void record(String key, Closure body) {
-        measured[key] = attempt(body)
+        calls[key] = body
     }
 
-    private boolean matchesExpected(int rows) {
-        assert measured.size() == rows
-        assert measured.findAll { String key, String value -> value != EXPECTED[key] } == [:]
-        true
+    private static List<String> keysOf(String... prefixes) {
+        EXPECTED.keySet().findAll { String key -> prefixes.any { String prefix -> key.startsWith(prefix) } }.toList()
+    }
+
+    void 'every measured call is a row'() {
+        when:
+        calls1()
+
+        then:
+        calls.keySet() == EXPECTED.keySet()
+        calls.size() == 88
     }
 
     private Map graphOf(String hint, String top, List<String> sub, List<String> more = []) {
@@ -190,8 +197,7 @@ class RequestedJoinSubgraphFetchSpec extends GrailsDataTckSpec<GrailsDataHiberna
         [(hint): graph]
     }
 
-    void 'a bag that the fetch argument fetches with a join type is loaded after the query next to a bag that a subgraph names'() {
-        when:
+    private void calls1() {
         ['jakarta.persistence.loadgraph', 'jakarta.persistence.fetchgraph'].each { String hint ->
             String h = hint.substring(hint.lastIndexOf('.') + 1)
             [[members: JoinType.LEFT], [members: JoinType.INNER], [coaches: JoinType.LEFT], [coaches: JoinType.INNER], [members: 'join'], [league: JoinType.LEFT], [:]].each { Map f ->
@@ -206,9 +212,17 @@ class RequestedJoinSubgraphFetchSpec extends GrailsDataTckSpec<GrailsDataHiberna
             record("$h league>clubs findAllWhere fetch=[league.clubs:LEFT]") { show(RequestedJoinSubgraphFetchSquad.findAllWhere([name: 's1'], [fetch: ['league.clubs': JoinType.LEFT]] + graphOf(hint, 'league', ['clubs']))) }
             record("$h league>clubs findAllWhere no name fetch=[members:LEFT] sort name") { show(RequestedJoinSubgraphFetchSquad.findAllWhere([name: 's2'], [fetch: [members: JoinType.LEFT], sort: 'name'] + graphOf(hint, 'league', ['clubs']))) }
         }
+    }
 
-        then: 'only a graph that itself names two bags fails, as on 8.0.x'
-        matchesExpected(88)
+    void 'a bag that the fetch argument fetches with a join type is loaded after the query next to a bag that a subgraph names: #key'() {
+        given:
+        calls1()
+
+        expect: 'only a graph that itself names two bags fails, as on 8.0.x'
+        attempt(calls[key]) == EXPECTED[key]
+
+        where:
+        key << keysOf('')
     }
 }
 
