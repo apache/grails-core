@@ -893,6 +893,7 @@ class HibernateGormStaticApi<D> extends GormStaticApi<D> {
             if (query instanceof HibernateQuery) {
                 applyQuerySettings((HibernateQuery) query, arguments)
                 ((HibernateQuery) query).setRowForEachElement(true)
+                ((HibernateQuery) query).setSortedByUpperCase(true)
             }
             // in the template, as the HQL query of a list without a join type runs, so that a session that the
             // template makes read-only loads read-only instances, and a Hibernate exception is translated

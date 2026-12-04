@@ -108,6 +108,7 @@ public class HibernateQuery extends Query {
     protected Deque<Association> associationStack = new LinkedList<>();
     protected DetachedCriteria<?> detachedCriteria;
     protected ProxyHandler proxyHandler = new HibernateProxyHandler();
+    private boolean sortedByUpperCase;
     private Integer fetchSize;
     private Integer timeout;
     private final Map<String, Object> hints = new LinkedHashMap<>();
@@ -633,6 +634,18 @@ public class HibernateQuery extends Query {
      */
     public void setRowForEachElement(boolean rowForEachElement) {
         this.rowForEachElement = rowForEachElement;
+    }
+
+    /**
+     * Sets whether an order without regard to case sorts by the upper case of the property, as the HQL of a static
+     * {@code list} does, and not by its lower case.
+     */
+    public void setSortedByUpperCase(boolean sortedByUpperCase) {
+        this.sortedByUpperCase = sortedByUpperCase;
+    }
+
+    boolean isSortedByUpperCase() {
+        return sortedByUpperCase;
     }
 
     /**
@@ -1206,6 +1219,7 @@ public class HibernateQuery extends Query {
                     hibernateQuery.joinTypesReplacedByAlias.addAll(this.joinTypesReplacedByAlias);
                     hibernateQuery.junctionInnerJoins.addAll(this.junctionInnerJoins);
                     hibernateQuery.rowForEachElement = this.rowForEachElement;
+                    hibernateQuery.sortedByUpperCase = this.sortedByUpperCase;
                     hibernateQuery.clearedOrders.addAll(this.clearedOrders);
                     hibernateQuery.listSelectsProperties =
                             !this.projections.getProjectionList().stream().allMatch(Query.DistinctProjection.class::isInstance);

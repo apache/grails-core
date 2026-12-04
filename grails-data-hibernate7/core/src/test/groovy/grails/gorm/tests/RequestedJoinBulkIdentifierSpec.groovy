@@ -106,6 +106,9 @@ class RequestedJoinBulkIdentifierSpec extends GrailsDataTckSpec<GrailsDataHibern
         else if (restriction == 'criterion') {
             query = query.build { like('name', 'node-%') }
         }
+        else if (restriction == 'identifiers') {
+            query = query.build { inList('id', RequestedJoinBulkIdentifierRingNode.list()*.id) }
+        }
         String outcome
         try {
             outcome = "deleted ${query.deleteAll()}"
@@ -123,6 +126,8 @@ class RequestedJoinBulkIdentifierSpec extends GrailsDataTckSpec<GrailsDataHibern
         500       | 'join'      || 'foreign key violation'
         501       | 'join'      || 'foreign key violation'
         3         | 'criterion' || 'foreign key violation'
+        3         | 'identifiers' || 'foreign key violation'
+        3         | 'none'      || 'deleted 3'
         501       | 'none'      || 'deleted 501'
     }
 }

@@ -418,11 +418,11 @@ public class JpaCriteriaQueryCreator<T> {
                 return;
             }
             // the list of such a sort still lists each instance once, as when the query fetched the collection
-            listsInstancesOnce |= countsList && sortedThroughElements;
             // the pages of a query whose criteria join a collection, or whose block fetches this one, go through the
             // rows of those joins, which its total counts, see above
-            pagedByInstance |= entitySelect && sortedThroughElements && criteriaJoinedCollections.isEmpty() &&
-                    !blockPaths.contains(path);
+            boolean byInstance = sortedThroughElements && criteriaJoinedCollections.isEmpty() && !blockPaths.contains(path);
+            listsInstancesOnce |= countsList && byInstance;
+            pagedByInstance |= entitySelect && byInstance;
             if (deferred && (entitySelect || countsList) || (deferredNextToAlias || deferredNextToBlock) && entitySelect) {
                 // the list loads the collection after the query, so a sort through it joins it as the fetch would
                 // have, and keeps the instances without elements and the rows of a right join, in the list and its count
@@ -919,8 +919,10 @@ public class JpaCriteriaQueryCreator<T> {
             sortedByCollection |= projections.getProjectionList().isEmpty() && readsCollection(expression);
             boolean ascending = order.getDirection().equals(Query.Order.Direction.ASC);
             if (order.isIgnoreCase() && expression.getJavaType().equals(String.class)) {
-                Expression<String> lower = criteriaBuilder.lower((Expression<String>) expression);
-                jpaOrders.add(ascending ? criteriaBuilder.asc(lower) : criteriaBuilder.desc(lower));
+                // a static list folds the case as its HQL does, with upper, which sorts other characters than lower
+                Expression<String> folded = hibernateQuery != null && hibernateQuery.isSortedByUpperCase() ?
+                        criteriaBuilder.upper((Expression<String>) expression) : criteriaBuilder.lower((Expression<String>) expression);
+                jpaOrders.add(ascending ? criteriaBuilder.asc(folded) : criteriaBuilder.desc(folded));
             } else {
                 jpaOrders.add(ascending ? criteriaBuilder.asc(expression) : criteriaBuilder.desc(expression));
             }
