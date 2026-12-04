@@ -98,6 +98,26 @@ class Sitemesh3LayoutFinderSpec extends Specification {
         paths == ['/shared/main'] as String[]
     }
 
+    @Unroll('a layout name that steps up past a colon and stays within the views directory is used: #layoutName')
+    void 'a layout name that steps up past a colon and stays within the views directory is used'() {
+        given:
+        Content content = contentWithMetaLayout(layoutName)
+
+        when:
+        String[] paths = finder.selectDecoratorPaths(content, context)
+
+        then:
+        1 * locator.findViewByPath(path) >> Mock(GroovyPageScriptSource)
+        paths == [path] as String[]
+
+        where:
+        layoutName                  | path
+        '../x:y/../layouts/main'    | '/layouts/main'
+        'x:y/../../shared/main'     | '/shared/main'
+        'x:y/../main'               | '/layouts/main'
+        'a:b'                       | '/layouts/a:b'
+    }
+
     @Unroll('a layout name that reaches above the views directory names no layout: #layoutName')
     void 'a layout name that reaches above the views directory names no layout'() {
         given:
@@ -113,7 +133,7 @@ class Sitemesh3LayoutFinderSpec extends Specification {
 
         where:
         layoutName << ['../../main', '../shared/../../main', '../../../../main', '/../../main', '..\\..\\main',
-                       'x:/../../../main', '%2e%2e/%2e%2e/main', 'main%2f..',
+                       'x:/../../../main', 'x:y/../../../main', '../x:y/../../main', '%2e%2e/%2e%2e/main', 'main%2f..',
                        '../WEB-INF../main', '../WEB-INFfile:/tmp/main', '../WEB-INF/grails-app/views/file:/tmp/main',
                        '../grails-app/views/classpath:main']
     }
