@@ -226,8 +226,8 @@ public class GroovyPageLayoutFinder implements ApplicationListener<ContextRefres
     }
 
     /**
-     * Whether a cleaned layout path names a view in the views directory. A layout name may use {@code ..} to name
-     * a view outside {@code /layouts}, but not one above the views directory, and may not contain {@code %}.
+     * Whether a cleaned layout path stays within the views directory. A layout name may use {@code ..} to name a
+     * view outside {@code /layouts}, but not reach above the views directory, and may not contain {@code %}.
      */
     private static boolean isWithinViews(String path) {
         if (path.indexOf('%') >= 0) {

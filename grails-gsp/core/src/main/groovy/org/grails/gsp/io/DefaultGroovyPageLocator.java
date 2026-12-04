@@ -93,6 +93,9 @@ public class DefaultGroovyPageLocator implements GroovyPageLocator, ResourceLoad
     }
 
     public GroovyPageScriptSource findPage(final String uri) {
+        if (reachesAboveRoot(uri)) {
+            return null;
+        }
         GroovyPageScriptSource scriptSource = findResourceScriptSource(uri);
         if (scriptSource == null) {
             scriptSource = findBinaryScriptSource(uri);
@@ -104,6 +107,9 @@ public class DefaultGroovyPageLocator implements GroovyPageLocator, ResourceLoad
     }
 
     protected Resource findReloadablePage(final String uri) {
+        if (reachesAboveRoot(uri)) {
+            return null;
+        }
         Resource resource = findResource(uri);
         if (resource == null) {
             resource = findResourceInPlugins(uri);
@@ -112,7 +118,9 @@ public class DefaultGroovyPageLocator implements GroovyPageLocator, ResourceLoad
     }
 
     public GroovyPageScriptSource findPageInBinding(String pluginName, String uri, TemplateVariableBinding binding) {
-
+        if (reachesAboveRoot(uri)) {
+            return null;
+        }
         GroovyPageScriptSource scriptSource = null;
         String contextPath = resolveContextPath(pluginName, uri, binding);
         String fullURI = GrailsResourceUtils.appendPiecesForUri(contextPath, uri);
@@ -180,6 +188,9 @@ public class DefaultGroovyPageLocator implements GroovyPageLocator, ResourceLoad
     }
 
     public GroovyPageScriptSource findPageInBinding(String uri, TemplateVariableBinding binding) {
+        if (reachesAboveRoot(uri)) {
+            return null;
+        }
         GroovyPageScriptSource scriptSource = findResourceScriptSource(uri);
 
         if (scriptSource == null) {
@@ -323,6 +334,26 @@ public class DefaultGroovyPageLocator implements GroovyPageLocator, ResourceLoad
             uri = uri.substring(prefix.length());
         }
         return uri;
+    }
+
+    /**
+     * Whether a page URI, cleaned of {@code .} and {@code ..} segments, still reaches above the directory it is
+     * looked up in. A URI may use {@code ..} to name a page elsewhere in the application, such as
+     * {@code /book/../shared/main}, but a URI such as {@code /../main} names no page.
+     *
+     * @param uri the URI of a view, template or layout
+     * @return true if the URI names no page because it reaches above the directory it is looked up in
+     */
+    protected static boolean reachesAboveRoot(String uri) {
+        if (uri == null) {
+            return false;
+        }
+        for (String segment : GrailsResourceUtils.cleanPath(uri).split("/")) {
+            if ("..".equals(segment)) {
+                return true;
+            }
+        }
+        return false;
     }
 
     protected GroovyPageScriptSource findResourceScriptSource(final String uri) {
