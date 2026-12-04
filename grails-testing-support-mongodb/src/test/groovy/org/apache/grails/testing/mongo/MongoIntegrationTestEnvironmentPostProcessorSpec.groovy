@@ -33,11 +33,9 @@ import spock.util.environment.RestoreSystemProperties
 class MongoIntegrationTestEnvironmentPostProcessorSpec extends Specification {
 
     StartMongoGrailsIntegrationExtension extension = new StartMongoGrailsIntegrationExtension()
-    ServerSocket listener
 
     void cleanup() {
         extension.stop()
-        listener?.close()
     }
 
     void 'the configured URL #configured is pointed at the server of the integration tests, with its database'() {
@@ -83,9 +81,8 @@ class MongoIntegrationTestEnvironmentPostProcessorSpec extends Specification {
     @Requires({ os.linux || !System.getenv().containsKey('CI') })
     @Requires({ DockerClientFactory.instance().dockerAvailable })
     void 'a container started for the integration tests gets no credentials of the configuration'() {
-        given: 'an integration test run that starts a container, although MongoDB may be running on localhost:27017'
+        given: 'an integration test run that starts a container'
         System.setProperty('is.grails.integration.test', 'true')
-        System.setProperty(StartMongoGrailsIntegrationExtension.ALWAYS_START_CONTAINER_PROPERTY, 'true')
         extension.start()
         val server = StartMongoGrailsIntegrationExtension.connectionString
 
@@ -156,17 +153,12 @@ class MongoIntegrationTestEnvironmentPostProcessorSpec extends Specification {
     }
 
     /**
-     * Starts the extension as Spock does for an integration test run, with something listening on localhost:27017 as
-     * a running MongoDB does, so that no container is needed
+     * Starts the extension as Spock does for an integration test run that uses the MongoDB on localhost:27017, so that
+     * no container is needed. The application is only configured and never connects, so nothing needs to listen there.
      */
     private void startIntegrationTestRun() {
         System.setProperty('is.grails.integration.test', 'true')
-        try {
-            listener = new ServerSocket(AbstractMongoGrailsExtension.DEFAULT_MONGO_PORT)
-        }
-        catch (BindException ignored) {
-            // a MongoDB, or something else, listens there already
-        }
+        System.setProperty('mongodbUseRunningServer', 'true')
         extension.start()
     }
 

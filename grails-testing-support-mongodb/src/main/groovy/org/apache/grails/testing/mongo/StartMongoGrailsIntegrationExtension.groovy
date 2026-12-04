@@ -25,9 +25,9 @@ import org.testcontainers.utility.DockerImageName
 
 /**
  * While unit tests can spin up as many Mongo instances as they desire, integration tests require a fully running
- * server.  This extension will start a single MongoDB instance for the life of the entire test run if an existing
- * instance is not detected on {@code localhost:27017}, or if the {@code mongodbAlwaysStartContainer} system
- * property is {@code true}.
+ * server.  This extension will start a single MongoDB instance for the life of the entire test run, or use the
+ * MongoDB listening on {@code localhost:27017} instead when the {@code mongodbUseRunningServer} system property is
+ * {@code true}.
  *
  * <p>The application is given the server through the {@code grails.mongodb.host} and {@code grails.mongodb.port}
  * system properties, and {@link MongoIntegrationTestEnvironmentPostProcessor} points a {@code grails.mongodb.url} of
@@ -40,12 +40,13 @@ import org.testcontainers.utility.DockerImageName
 class StartMongoGrailsIntegrationExtension extends AbstractMongoGrailsExtension implements IGlobalExtension {
 
     /**
-     * The system property that, set to {@code true}, starts a container even when MongoDB is running on
-     * {@code localhost:27017}, so that the integration tests never use a server that is not theirs.
+     * The system property that, set to {@code true}, has the integration tests use the MongoDB listening on
+     * {@code localhost:27017} instead of a container, such as where Docker is not available. A container is started
+     * otherwise, even when MongoDB listens there, as that server can hold data the tests must not change.
      *
      * @since 9.0.0
      */
-    static final String ALWAYS_START_CONTAINER_PROPERTY = 'mongodbAlwaysStartContainer'
+    static final String USE_RUNNING_SERVER_PROPERTY = 'mongodbUseRunningServer'
 
     static GenericContainer dbContainer
 
@@ -63,8 +64,8 @@ class StartMongoGrailsIntegrationExtension extends AbstractMongoGrailsExtension 
 
         String host
         int port
-        if (!Boolean.getBoolean(ALWAYS_START_CONTAINER_PROPERTY) && isMongoAlreadyRunning()) {
-            System.out.println("MongoDB is already running on localhost:${DEFAULT_MONGO_PORT}; set the ${ALWAYS_START_CONTAINER_PROPERTY} system property to true to start a container instead")
+        if (Boolean.getBoolean(USE_RUNNING_SERVER_PROPERTY)) {
+            System.out.println("Using the MongoDB on localhost:${DEFAULT_MONGO_PORT}, as the ${USE_RUNNING_SERVER_PROPERTY} system property is true")
             host = 'localhost'
             port = DEFAULT_MONGO_PORT
         }

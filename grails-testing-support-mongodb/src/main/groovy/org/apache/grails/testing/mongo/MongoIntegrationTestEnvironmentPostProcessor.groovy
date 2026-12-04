@@ -35,8 +35,9 @@ import org.springframework.core.env.PropertySourcesPropertyResolver
  * {@link StartMongoGrailsIntegrationExtension} provides for the integration tests, and keeps the database of that URL.
  * The hosts, credentials and options of the configured URL are not used, and a placeholder in them need not be set.
  *
- * <p>When MongoDB was already running on {@code localhost:27017}, a configured URL that names that server among its
- * hosts, such as one with the credentials the server needs, is left as it is; {@code localhost}, {@code 127.0.0.1}
+ * <p>When the integration tests use the MongoDB listening on {@code localhost:27017}, as the
+ * {@code mongodbUseRunningServer} system property asks, a configured URL that names that server among its hosts, such
+ * as one with the credentials the server needs, is left as it is; {@code localhost}, {@code 127.0.0.1}
  * and {@code [::1]} name the same server. An application configured without {@code grails.mongodb.url} is then given
  * the server through the {@code grails.mongodb.host} and {@code grails.mongodb.port} system properties that the
  * extension sets, and keeps its database and credentials.</p>

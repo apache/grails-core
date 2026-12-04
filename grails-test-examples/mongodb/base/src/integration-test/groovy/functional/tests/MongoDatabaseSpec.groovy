@@ -25,8 +25,9 @@ import org.springframework.beans.factory.annotation.Value
 import spock.lang.Specification
 
 /**
- * The integration tests run against the MongoDB server that grails-testing-support-mongodb provides, a container or
- * a MongoDB already running on localhost:27017, with the database of the grails.mongodb.url in application.yml.
+ * The integration tests run against the MongoDB server that grails-testing-support-mongodb provides, a container or,
+ * with the mongodbUseRunningServer system property, the MongoDB on localhost:27017, with the database of the
+ * grails.mongodb.url in application.yml.
  */
 @Integration(applicationClass = Application)
 class MongoDatabaseSpec extends Specification {

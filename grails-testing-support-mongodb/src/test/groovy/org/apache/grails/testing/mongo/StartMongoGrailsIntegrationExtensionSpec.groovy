@@ -21,7 +21,6 @@ package org.apache.grails.testing.mongo
 
 import org.testcontainers.DockerClientFactory
 import org.testcontainers.containers.GenericContainer
-import spock.lang.IgnoreIf
 import spock.lang.Requires
 import spock.lang.Specification
 import spock.util.environment.RestoreSystemProperties
@@ -60,10 +59,10 @@ class StartMongoGrailsIntegrationExtensionSpec extends Specification {
     }
 
     @RestoreSystemProperties
-    void 'a MongoDB running on localhost:27017 is given to the application, which keeps the database of its configuration'() {
-        given: 'an integration test run, with MongoDB listening on localhost:27017'
+    void 'with mongodbUseRunningServer the MongoDB on localhost:27017 is given to the application, which keeps the database of its configuration'() {
+        given: 'an integration test run that asks for the MongoDB on localhost:27017'
         System.setProperty('is.grails.integration.test', 'true')
-        var listener = listenOnMongoPort()
+        System.setProperty('mongodbUseRunningServer', 'true')
 
         when:
         extension.start()
@@ -82,25 +81,20 @@ class StartMongoGrailsIntegrationExtensionSpec extends Specification {
 
         then: 'the server is no longer given'
         StartMongoGrailsIntegrationExtension.connectionString == null
-
-        cleanup:
-        listener?.close()
     }
 
     @RestoreSystemProperties
     @Requires({ os.linux || !System.getenv().containsKey('CI') })
     @Requires({ DockerClientFactory.instance().dockerAvailable })
-    void 'with mongodbAlwaysStartContainer a container is started although MongoDB is running on localhost:27017'() {
-        given: 'an integration test run that asks for a container, with MongoDB listening on localhost:27017'
+    void 'without mongodbUseRunningServer a container is started and given to the application'() {
+        given: 'an integration test run'
         System.setProperty('is.grails.integration.test', 'true')
-        System.setProperty('mongodbAlwaysStartContainer', 'true')
-        var listener = listenOnMongoPort()
 
         when:
         extension.start()
 
         then: 'the application is given the container, without a database'
-        var container = StartMongoGrailsIntegrationExtension.dbContainer
+        val container = StartMongoGrailsIntegrationExtension.dbContainer
         container.running
         StartMongoGrailsIntegrationExtension.connectionString == "mongodb://${container.host}:${container.getMappedPort(27017)}"
         System.getProperty('grails.mongodb.host') == container.host
@@ -113,27 +107,6 @@ class StartMongoGrailsIntegrationExtensionSpec extends Specification {
         then: 'the container is stopped, and the server is no longer given'
         !container.running
         StartMongoGrailsIntegrationExtension.connectionString == null
-
-        cleanup:
-        listener?.close()
-    }
-
-    @RestoreSystemProperties
-    @Requires({ os.linux || !System.getenv().containsKey('CI') })
-    @Requires({ DockerClientFactory.instance().dockerAvailable })
-    @IgnoreIf({ new StartMongoGrailsIntegrationExtension().mongoAlreadyRunning })
-    void 'without a MongoDB on localhost:27017 a container is started and given to the application'() {
-        given: 'an integration test run'
-        System.setProperty('is.grails.integration.test', 'true')
-
-        when:
-        extension.start()
-
-        then: 'the application is given the container, without a database'
-        val container = StartMongoGrailsIntegrationExtension.dbContainer
-        container.running
-        StartMongoGrailsIntegrationExtension.connectionString == "mongodb://${container.host}:${container.getMappedPort(27017)}"
-        System.getProperty('grails.mongodb.url') == null
     }
 
     @RestoreSystemProperties
@@ -147,17 +120,5 @@ class StartMongoGrailsIntegrationExtensionSpec extends Specification {
         then:
         StartMongoGrailsIntegrationExtension.connectionString == null
         StartMongoGrailsIntegrationExtension.dbContainer == null
-    }
-
-    /**
-     * Listens on localhost:27017, as a running MongoDB does, or returns {@code null} when something listens there already
-     */
-    private static ServerSocket listenOnMongoPort() {
-        try {
-            new ServerSocket(AbstractMongoGrailsExtension.DEFAULT_MONGO_PORT)
-        }
-        catch (BindException ignored) {
-            null
-        }
     }
 }
