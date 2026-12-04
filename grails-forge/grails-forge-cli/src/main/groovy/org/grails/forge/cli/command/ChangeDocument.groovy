@@ -67,6 +67,7 @@ final class ChangeDocument {
     static final String NO_RECORD = 'no-record'
     static final String UNREADABLE_RECORD = 'unreadable-record'
     static final String FEATURE_SELECTION = 'feature-selection'
+    static final String FEATURE_OPTION = 'feature-option'
     static final String CHANGES_OPTION = 'changes-option'
     static final String REMOVES_REQUESTED_FEATURE = 'removes-requested-feature'
     static final String ERROR = 'error'
