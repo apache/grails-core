@@ -90,7 +90,7 @@ class SiblingAssociationPropertyComparisonSpec extends HibernateGormDatastoreSpe
         SpcHolder.withCriteria { eqProperty('left', 'plainLeft') }.isEmpty()
         SpcHolder.withCriteria { neProperty('left', 'plainLeft') }*.name == ['mixed']
         new DetachedCriteria(SpcHolder).build { eqProperty('left', 'plainLeft') }.list().isEmpty()
-        SpcHolder.withCriteria { not { eqProperty('left', 'plainLeft') } }*.name.sort() == ['mixed', 'no plain']
+        SpcHolder.withCriteria { not { eqProperty('left', 'plainLeft') } }*.name.sort() == ['mixed']
     }
 
     private void seedTypes() {
@@ -123,7 +123,7 @@ class SiblingAssociationPropertyComparisonSpec extends HibernateGormDatastoreSpe
             [{ neProperty('leftText', 'textNum') }, ['texts']],
             [{ eqProperty('longPair', 'intPair') }, ['widened']],
             [{ neProperty('longPair', 'intPair') }, ['widened differs']],
-            [{ not { eqProperty('leftText', 'mixed') } }, ['nulls', 'texts', 'widened', 'widened differs']],
+            [{ not { eqProperty('leftText', 'mixed') } }, ['texts']],
             [{ or { eqProperty('longPair', 'intPair'); eqProperty('leftText', 'mixed') } }, ['widened']]
         ]
     }
@@ -192,6 +192,67 @@ class SiblingAssociationPropertyComparisonSpec extends HibernateGormDatastoreSpe
 
         expect:
         new DetachedCriteria(SpcRefHolder).build { eqProperty('leftRef', 'rightRef') }.list()*.name == ['same']
+    }
+
+    private static final List<Map> NULLABLE_PAIRS = [
+        [holder: SpcHolder, left: 'left', right: 'right',
+         makeLeft: { new SpcLeft(area: 'a', code: 'b').save(flush: true) },
+         makeRight: { new SpcRight(area: 'c', code: 'd').save(flush: true) }],
+        [holder: SpcHolder, left: 'left', right: 'plainRight',
+         makeLeft: { new SpcLeft(area: 'a', code: 'b').save(flush: true) },
+         makeRight: { new SpcPlainRight(name: 'r').save(flush: true) }],
+        [holder: SpcTypeHolder, left: 'leftText', right: 'mixed',
+         makeLeft: { new SpcLeft(area: 'a', code: 'b').save(flush: true) },
+         makeRight: { new SpcMixed(amount: 1L, code: 'b').save(flush: true) }],
+        [holder: SpcTypeHolder, left: 'leftText', right: 'textNum',
+         makeLeft: { new SpcLeft(area: 'a', code: 'b').save(flush: true) },
+         makeRight: { new SpcTextNum(code: 't', number: 1L).save(flush: true) }],
+        [holder: SpcTypeHolder, left: 'longPair', right: 'intPair',
+         makeLeft: { new SpcLongPair(amount: 5L, code: 'x').save(flush: true) },
+         makeRight: { new SpcIntPair(amount: 6, code: 'x').save(flush: true) }]
+    ]
+
+    /**
+     * SQL three-valued logic over the two associations. The comparison and its negation are unknown when an association
+     * is null, so no row with a null is matched, except where the form adds a test of the null itself: the row is then
+     * matched when that test is true and the other branch is not false.
+     */
+    private static boolean rowMatches(String state, String form) {
+        if (form == 'orIsNull') {
+            return state in ['present', 'rightNull', 'bothNull']
+        }
+        return state == 'present' && form in ['ne', 'notEq']
+    }
+
+    def 'a row with a null association is matched only as SQL matches it, in every form of the comparison: #left #right #state #form #api'() {
+        given: 'one row, whose two associations are never equal when both are there; the first two pairs and the last have identifiers that can be compared, and are the controls'
+        Object holder = pair.holder.newInstance(name: 'row')
+        if (state in ['present', 'rightNull']) {
+            holder[pair.left] = pair.makeLeft()
+        }
+        if (state in ['present', 'leftNull']) {
+            holder[pair.right] = pair.makeRight()
+        }
+        holder.save(flush: true)
+        manager.session.clear()
+        String l = pair.left
+        String r = pair.right
+        Closure criteria = [
+            eq: { eqProperty(l, r) },
+            ne: { neProperty(l, r) },
+            notEq: { not { eqProperty(l, r) } },
+            notNe: { not { neProperty(l, r) } },
+            orIsNull: { or { not { eqProperty(l, r) }; isNull(r) } }
+        ][form]
+
+        expect: 'a null makes the comparison unknown, and its negation is unknown too'
+        (api == 'criteria' ? pair.holder.withCriteria(criteria) : new DetachedCriteria(pair.holder).build(criteria).list())*.name == expected
+
+        where:
+        [pair, state, form, api] << [NULLABLE_PAIRS, ['present', 'leftNull', 'rightNull', 'bothNull'], ['eq', 'ne', 'notEq', 'notNe', 'orIsNull'], ['criteria', 'detached']].combinations()
+        left = pair.left
+        right = pair.right
+        expected = rowMatches(state, form) ? ['row'] : []
     }
 
     def 'an association compared with the identifier of the holder is still compared by its identifier'() {
