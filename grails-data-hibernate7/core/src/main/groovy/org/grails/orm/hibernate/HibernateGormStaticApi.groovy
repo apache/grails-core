@@ -602,6 +602,13 @@ class HibernateGormStaticApi<D> extends GormStaticApi<D> {
             // in milliseconds, which Hibernate rounds to the seconds of the query timeout
             query.setTimeout((int) Math.round(HqlQueryMethods.toInteger(args.get(AvailableHints.HINT_SPEC_QUERY_TIMEOUT)) / 1000.0d))
         }
+        Object fetchSize = args.containsKey(AvailableHints.HINT_FETCH_SIZE) ? args.get(AvailableHints.HINT_FETCH_SIZE) :
+                args.get(HibernateQueryArgument.FETCH_SIZE.value())
+        if (fetchSize != null && HqlQueryMethods.toInteger(fetchSize) <= 0) {
+            // the criteria query leaves out a fetch size that is not positive, where the HQL query hands it to the
+            // driver, which reads some of them, such as the one that makes MySQL stream, and rejects the others
+            query.setHint(AvailableHints.HINT_FETCH_SIZE, HqlQueryMethods.toInteger(fetchSize))
+        }
     }
 
     private static final Set<String> HINTS_WITH_A_SETTING = [

@@ -976,6 +976,10 @@ public class HibernateQuery extends Query {
         // list loads them before it returns its results
         return Proxy.newProxyInstance(ScrollableResults.class.getClassLoader(), new Class<?>[] {ScrollableResults.class},
                 (proxy, method, args) -> {
+                    if ("equals".equals(method.getName()) && args != null && args.length == 1) {
+                        // the cursor is the one that the caller holds, not the one that it reads from
+                        return proxy == args[0];
+                    }
                     Object value;
                     try {
                         value = method.invoke(results, args);
