@@ -1585,7 +1585,7 @@ Apply this part when the application is on Grails 7 or on Grails 8.0.0.
 
 ## GORM for Hibernate 7: Query Arguments and Criteria get
 
-- `readOnly`, `fetchSize`, `timeout` and `flushMode` now apply to criteria queries (`where`, `findAll(args) { }`, dynamic finders with a map, `withCriteria(args)`, `createCriteria().list(args)`), as they do with Hibernate 5; before, Hibernate 7 ignored them there. A `fetchSize` or `timeout` that is not a whole number throws `IllegalArgumentException`.
+- `readOnly`, `fetchSize`, `timeout` and `flushMode` now apply to criteria queries (`where`, `findAll(args) { }`, dynamic finders with a map, `withCriteria(args)`, `createCriteria().list(args)`), as they do with Hibernate 5; before, Hibernate 7 ignored them there. A `fetchSize` or `timeout` that is not a whole number throws `NumberFormatException` (an `IllegalArgumentException`).
 - `createCriteria().get { }` throws `NonUniqueResultException` when several rows match; on 8.0.0 it returned the first. To keep the first row, add an `order` and `maxResults(1)` to the closure.
 
 ## GORM for Hibernate 7: Bulk deleteAll and updateAll Reject max and offset
