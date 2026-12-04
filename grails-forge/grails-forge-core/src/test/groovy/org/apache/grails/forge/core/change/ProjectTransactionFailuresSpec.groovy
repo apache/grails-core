@@ -179,6 +179,34 @@ class ProjectTransactionFailuresSpec extends AbstractFeatureAdditionSpec {
         ProjectState.read(project).verifyBaseline(project)
     }
 
+    @IgnoreIf({ os.windows })
+    void "a file whose mode is changed while the change is made, where the change has not come to, ends the change, and keeps that mode"() {
+        given:
+        ProjectGenerator generator = generator()
+        Path project = create(generator, 'app', [])
+        Map<String, String> before = tree(project)
+        Path configuration = project.resolve('grails-app/conf/application.yml')
+
+        when: 'after the build file is replaced, the configuration, whose content stays what it was, is made a file of its owner alone'
+        planOf(generator, project).apply { String path ->
+            if (path == 'build.gradle') {
+                Files.setPosixFilePermissions(configuration, PosixFilePermissions.fromString('rw-------'))
+            }
+        }
+
+        then:
+        ProjectChangeException e = thrown()
+        e.message == 'The mode of grails-app/conf/application.yml was changed while the project was being changed; nothing was added, ' +
+                'and the project is as it was before, with the mode grails-app/conf/application.yml was given meanwhile'
+
+        and: 'the file has the mode it was given and the content it had, and everything else is as it was'
+        PosixFilePermissions.toString(Files.getPosixFilePermissions(configuration)) == 'rw-------'
+        sha(configuration) == before.get('grails-app/conf/application.yml').split(' ')[0]
+        differing(tree(project), before) == ['grails-app/conf/application.yml']
+        left(project) == []
+        journals() == []
+    }
+
     void "a link that takes the place of a file while the change is made, where the change has not come to, ends the change, and is not followed"() {
         given:
         ProjectGenerator generator = generator()
