@@ -19,15 +19,19 @@
 
 package org.apache.grails.testing.mongo
 
+import org.testcontainers.DockerClientFactory
 import org.testcontainers.containers.GenericContainer
 import spock.lang.Requires
 import spock.lang.Specification
+import spock.util.environment.RestoreSystemProperties
 
 class StartMongoGrailsIntegrationExtensionSpec extends Specification {
 
     MongoContainerHolder holder = new MongoContainerHolder(AbstractMongoGrailsExtension.desiredMongoDockerName)
+    StartMongoGrailsIntegrationExtension extension = new StartMongoGrailsIntegrationExtension()
 
     void cleanup() {
+        extension.stop()
         StartMongoGrailsIntegrationExtension.dbContainer = null
         holder.stop()
     }
@@ -52,5 +56,69 @@ class StartMongoGrailsIntegrationExtensionSpec extends Specification {
 
         then:
         noExceptionThrown()
+    }
+
+    @RestoreSystemProperties
+    void 'with mongodbUseRunningServer the MongoDB on localhost:27017 is given to the application, which keeps the database of its configuration'() {
+        given: 'an integration test run that asks for the MongoDB on localhost:27017'
+        System.setProperty('is.grails.integration.test', 'true')
+        System.setProperty('mongodbUseRunningServer', 'true')
+
+        when:
+        extension.start()
+
+        then: 'the application is given the server, without a database'
+        StartMongoGrailsIntegrationExtension.connectionString == 'mongodb://localhost:27017'
+        System.getProperty('grails.mongodb.host') == 'localhost'
+        System.getProperty('grails.mongodb.port') == '27017'
+
+        and: 'no URL replaces the one of the configuration, and no container is started'
+        System.getProperty('grails.mongodb.url') == null
+        StartMongoGrailsIntegrationExtension.dbContainer == null
+
+        when: 'the test run ends'
+        extension.stop()
+
+        then: 'the server is no longer given'
+        StartMongoGrailsIntegrationExtension.connectionString == null
+    }
+
+    @RestoreSystemProperties
+    @Requires({ os.linux || !System.getenv().containsKey('CI') })
+    @Requires({ DockerClientFactory.instance().dockerAvailable })
+    void 'without mongodbUseRunningServer a container is started and given to the application'() {
+        given: 'an integration test run'
+        System.setProperty('is.grails.integration.test', 'true')
+
+        when:
+        extension.start()
+
+        then: 'the application is given the container, without a database'
+        val container = StartMongoGrailsIntegrationExtension.dbContainer
+        container.running
+        StartMongoGrailsIntegrationExtension.connectionString == "mongodb://${container.host}:${container.getMappedPort(27017)}"
+        System.getProperty('grails.mongodb.host') == container.host
+        System.getProperty('grails.mongodb.port') == container.getMappedPort(27017) as String
+        System.getProperty('grails.mongodb.url') == null
+
+        when: 'the test run ends'
+        extension.stop()
+
+        then: 'the container is stopped, and the server is no longer given'
+        !container.running
+        StartMongoGrailsIntegrationExtension.connectionString == null
+    }
+
+    @RestoreSystemProperties
+    void 'outside an integration test run no server is given'() {
+        given: 'a unit test run'
+        System.clearProperty('is.grails.integration.test')
+
+        when:
+        extension.start()
+
+        then:
+        StartMongoGrailsIntegrationExtension.connectionString == null
+        StartMongoGrailsIntegrationExtension.dbContainer == null
     }
 }

@@ -49,6 +49,11 @@ dependencies {
 
     api 'org.testcontainers:testcontainers-mongodb'
 
+    compileOnly 'org.springframework.boot:spring-boot', {
+        // comp: EnvironmentPostProcessor, SpringApplication. Only Spring Boot loads the post-processor, from the
+        // application that runs the integration tests, so this module carries no Spring Boot of its own.
+    }
+
     // EmbeddedReplicaSetSpec serves the specifications that need transactions, which a standalone
     // server refuses. The server it starts belongs to whoever extends it, so this module compiles
     // against the embedded module and carries neither it nor the flapdoodle library behind it.
@@ -63,6 +68,9 @@ dependencies {
     }
 
     testImplementation "de.flapdoodle.embed:de.flapdoodle.embed.mongo:$flapdoodleVersion"
+    testImplementation 'org.springframework.boot:spring-boot', {
+        // test: SpringApplication, which runs MongoIntegrationTestEnvironmentPostProcessor
+    }
 }
 
 apply {
