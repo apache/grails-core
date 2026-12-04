@@ -28,7 +28,7 @@ import groovy.transform.CompileDynamic
 import groovy.transform.CompileStatic
 import groovy.util.logging.Slf4j
 import groovy.xml.MarkupBuilder
-import groovy.xml.StreamingMarkupBuilder
+import groovy.xml.XmlParser
 import groovy.xml.slurpersupport.GPathResult
 import org.codehaus.groovy.ast.ASTNode
 import org.codehaus.groovy.ast.AnnotationNode
@@ -667,7 +667,7 @@ class GlobalGrailsClassInjectorTransformation implements ASTTransformation, Comp
                 type(pluginClassNode.name)
 
                 for (def entry : pluginProperties) {
-                    delegate."$entry.key"(entry.value)
+                    delegate."$entry.key"(entry.value == '' ? null : entry.value)
                 }
 
                 // if there are pending class names to add to the plugin.xml - add them as resources
@@ -701,8 +701,10 @@ class GlobalGrailsClassInjectorTransformation implements ASTTransformation, Comp
 
     /**
      * Updates an existing plugin descriptor with plugin metadata and newly discovered artefact
-     * resources. If the descriptor cannot be parsed or written, it is recreated; other failures
-     * propagate to abort compilation.
+     * resources. When {@code pluginClassNode} is present, the descriptor is rewritten from the
+     * plugin class while preserving existing resources; otherwise only the {@code <resources>}
+     * section is updated in place when resources are added or excluded. If the descriptor cannot
+     * be parsed or written, it is recreated; other failures propagate to abort compilation.
      *
      * @param pluginClassNode the plugin descriptor class, or {@code null} when only resources are updated
      * @param pluginVersion the plugin version, or {@code null} when only resources are updated
@@ -717,18 +719,13 @@ class GlobalGrailsClassInjectorTransformation implements ASTTransformation, Comp
     ) {
         if (!pluginClassNode && !artefactClassNames) return
         try {
-            def pluginXml = IOUtils.createXmlSlurper().parse(pluginXmlFile)
+            Node pluginXml = createPluginXmlParser().parse(pluginXmlFile)
             if (pluginClassNode) {
                 Set<String> mergedResources = extractResourceClassNames(pluginXml)
                 mergedResources.addAll(artefactClassNames)
                 writePluginXmlWithDescriptor(pluginClassNode, pluginVersion, pluginXmlFile, mergedResources)
-            } else {
-                boolean resourcesAdded = updatePluginXmlResources(pluginXml, artefactClassNames)
-                boolean resourcesExcluded = hasExcludedResources(pluginXml)
-                handleExcludes(pluginXml)
-                if (resourcesAdded || resourcesExcluded) {
-                    writeFormattedPluginXml(pluginXml, pluginXmlFile)
-                }
+            } else if (updatePluginXmlResources(pluginXml, artefactClassNames)) {
+                writeFormattedPluginXml(pluginXml, pluginXmlFile)
             }
 
             pendingPluginClassNames.clear()
@@ -761,16 +758,6 @@ class GlobalGrailsClassInjectorTransformation implements ASTTransformation, Comp
         }
     }
 
-    @CompileDynamic
-    private boolean hasExcludedResources(GPathResult pluginXml) {
-        if (!pluginExcludePatterns) {
-            return false
-        }
-        pluginXml.resources.resource.any { resourceNode ->
-            isResourceExcludedByPlugin((resourceNode as GPathResult).text())
-        }
-    }
-
     /**
      * Determines whether a resource name matches any configured plugin exclusion pattern.
      *
@@ -785,32 +772,48 @@ class GlobalGrailsClassInjectorTransformation implements ASTTransformation, Comp
     }
 
     /**
-     * Creates a writable representation of a parsed plugin descriptor.
+     * Creates a hardened {@link XmlParser} that rejects {@code DOCTYPE} declarations while
+     * preserving lexical attribute order and whitespace-only leaf text values.
      *
-     * @param node the parsed XML node
-     * @return a writable representation of the node
+     * @return a configured XML parser
      */
-    private static Writable createMarkup(GPathResult node) {
-        (Writable) new StreamingMarkupBuilder().bindNode(node)
+    private static XmlParser createPluginXmlParser() throws ParserConfigurationException, SAXException {
+        XmlParser parser = new XmlParser(IOUtils.newSAXParser())
+        parser.keepIgnorableWhitespace = true
+        parser.trimWhitespace = false
+        parser
     }
 
-    private static void writeFormattedPluginXml(GPathResult pluginXml, File pluginXmlFile)
-            throws IOException, ParserConfigurationException, SAXException {
-        def normalized = IOUtils.createXmlSlurper().parseText(createMarkup(pluginXml).toString())
+    /**
+     * Writes a parsed plugin descriptor node tree to {@code pluginXmlFile} using
+     * {@link MarkupBuilder} formatting matching a freshly generated descriptor.
+     *
+     * @param pluginXml the parsed plugin descriptor root node
+     * @param pluginXmlFile the target descriptor file
+     */
+    private static void writeFormattedPluginXml(Node pluginXml, File pluginXmlFile) throws IOException {
         pluginXmlFile.withWriter(StandardCharsets.UTF_8.name()) { Writer writer ->
-            writeGPathResult(normalized, new MarkupBuilder(writer))
+            writeXmlNode(pluginXml, new MarkupBuilder(writer))
         }
     }
 
+    /**
+     * Recursively emits an XML {@link Node} and its children through the supplied
+     * {@link MarkupBuilder}, ignoring inter-element indentation text nodes while preserving
+     * leaf element text verbatim.
+     *
+     * @param node the XML node to emit
+     * @param builder the target markup builder
+     */
     @CompileDynamic
-    private static void writeGPathResult(GPathResult node, MarkupBuilder builder) {
-        String elementName = node.name()
-        GPathResult children = node.children()
-        Map attributes = orderedAttributes(elementName, node.attributes())
-        if (!children.isEmpty()) {
+    private static void writeXmlNode(Node node, MarkupBuilder builder) {
+        String elementName = node.name().toString()
+        Map attributes = node.attributes()
+        List<Node> elementChildren = node.children().findAll { it instanceof Node } as List<Node>
+        if (elementChildren) {
             builder."$elementName"(attributes) {
-                for (def child : children) {
-                    writeGPathResult(child as GPathResult, builder)
+                for (Node child : elementChildren) {
+                    writeXmlNode(child, builder)
                 }
             }
         } else {
@@ -823,37 +826,43 @@ class GlobalGrailsClassInjectorTransformation implements ASTTransformation, Comp
         }
     }
 
-    @CompileDynamic
-    private static Map orderedAttributes(String elementName, Map attributes) {
-        if (!attributes || attributes.size() <= 1) {
-            return attributes
-        }
-        Map ordered = new LinkedHashMap()
-        if (elementName == 'plugin') {
-            for (String preferred : ['name', 'version', 'grailsVersion']) {
-                if (attributes.containsKey(preferred)) {
-                    ordered.put(preferred, attributes.get(preferred))
+    /**
+     * Collects the existing {@code <resource>} class names from a parsed plugin descriptor
+     * in declaration order.
+     *
+     * @param pluginXml the parsed plugin descriptor root node
+     * @return the existing resource class names in declaration order
+     */
+    private static Set<String> extractResourceClassNames(Node pluginXml) {
+        Set<String> resourceNames = new LinkedHashSet<>()
+        Node resourcesNode = findChildElement(pluginXml, 'resources')
+        if (resourcesNode != null) {
+            for (Object child : resourcesNode.children()) {
+                if (child instanceof Node && ((Node) child).name().toString() == 'resource') {
+                    String text = ((Node) child).text()
+                    if (text) {
+                        resourceNames.add(text)
+                    }
                 }
             }
         }
-        for (Object key : new TreeSet(attributes.keySet())) {
-            if (!ordered.containsKey(key)) {
-                ordered.put(key, attributes.get(key))
-            }
-        }
-        ordered
+        resourceNames
     }
 
-    @CompileDynamic
-    private static Set<String> extractResourceClassNames(GPathResult pluginXml) {
-        Set<String> resourceNames = new LinkedHashSet<>()
-        pluginXml.resources.resource.each { resourceNode ->
-            String text = (resourceNode as GPathResult).text()
-            if (text) {
-                resourceNames.add(text)
+    /**
+     * Finds the first direct child element with the given local name.
+     *
+     * @param parent the parent XML node
+     * @param name the child element name to match
+     * @return the matching child node, or {@code null} if absent
+     */
+    private static @Nullable Node findChildElement(Node parent, String name) {
+        for (Object child : parent.children()) {
+            if (child instanceof Node && ((Node) child).name().toString() == name) {
+                return (Node) child
             }
         }
-        resourceNames
+        null
     }
 
     private static @Nullable String resolveGrailsVersion(Map pluginProperties) {
@@ -875,37 +884,53 @@ class GlobalGrailsClassInjectorTransformation implements ASTTransformation, Comp
     }
 
     /**
-     * Adds artefact classes to the resources section of a parsed plugin descriptor when they are
-     * not already present.
+     * Updates the {@code <resources>} section of a parsed plugin descriptor by removing any
+     * excluded entries and appending non-excluded artefact classes not already present.
      *
-     * @param pluginXml the parsed plugin descriptor
+     * @param pluginXml the parsed plugin descriptor root node
      * @param artefactClassNames artefact class names to add
+     * @return {@code true} if any resource was added or removed
      */
-    @CompileDynamic
-    private static boolean updatePluginXmlResources(GPathResult pluginXml, Collection<String> artefactClassNames) {
-        if (!artefactClassNames) {
-            return false
-        }
-        def existingResources = pluginXml.resources
-        if (existingResources.isEmpty()) {
-            pluginXml.appendNode {
-                resources {
-                    for (def className : artefactClassNames) {
-                        resource(className)
+    private boolean updatePluginXmlResources(Node pluginXml, Collection<String> artefactClassNames) {
+        boolean modified = false
+        Node resourcesNode = findChildElement(pluginXml, 'resources')
+        Set<String> existingNames = new LinkedHashSet<>()
+
+        if (resourcesNode != null) {
+            List<Node> toRemove = []
+            for (Object child : resourcesNode.children()) {
+                if (child instanceof Node && ((Node) child).name().toString() == 'resource') {
+                    String resourceName = ((Node) child).text()
+                    if (isResourceExcludedByPlugin(resourceName)) {
+                        toRemove.add((Node) child)
+                    } else if (resourceName) {
+                        existingNames.add(resourceName)
                     }
                 }
             }
-            return true
-        }
-        boolean modified = false
-        for (def className : artefactClassNames) {
-            if (!existingResources.resource.find { it.text() == className }) {
-                existingResources.appendNode {
-                    resource(className)
-                }
+            for (Node excluded : toRemove) {
+                resourcesNode.remove(excluded)
                 modified = true
             }
         }
+
+        List<String> missingNames = []
+        for (String className : artefactClassNames) {
+            if (!isResourceExcludedByPlugin(className) && existingNames.add(className)) {
+                missingNames.add(className)
+            }
+        }
+
+        if (missingNames) {
+            if (resourcesNode == null) {
+                resourcesNode = pluginXml.appendNode('resources')
+            }
+            for (String className : missingNames) {
+                resourcesNode.appendNode('resource', className)
+            }
+            modified = true
+        }
+
         modified
     }
 }

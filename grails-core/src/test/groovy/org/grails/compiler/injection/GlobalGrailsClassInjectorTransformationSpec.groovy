@@ -997,72 +997,111 @@ class GlobalGrailsClassInjectorTransformationSpec extends Specification {
     }
 
     void "incremental plugin xml updates preserve list values, map attributes, and multi-line formatting"() {
-        given: 'a plugin descriptor with list and map properties'
+        given: 'a plugin descriptor with list, multi-key map, empty, and whitespace-only properties'
             def pluginXml = new File(tempDir, 'incremental-plugin.xml')
             def classNode = compilePlugin('''
                 class CommonGrailsPlugin {
                     def grailsVersion = '8.0.0 > *'
                     def loadAfter = ['services', 'dataSource', 'hibernate']
                     def watchedResources = ['file:./grails-app/services/**/*Service.groovy', 'file:./grails-app/domain/**/*.groovy']
-                    def dependsOn = [core: '8.0 > *']
+                    def dependsOn = [zeta: '1.0', alpha: '2.0']
+                    def authorEmail = ''
+                    def author = '   '
                 }
             ''')
 
         when: 'the descriptor is generated on a clean compile'
-            transformation.generatePluginXml(classNode, '1.0', ['com.example.FirstService'] as Set, pluginXml)
+            transformation.generatePluginXml(classNode, '1.0', ['com.example.Book'] as Set, pluginXml)
             String initialXml = pluginXml.text
 
-        then: 'initial output is multi-line and preserves list syntax'
+        then: 'initial output is multi-line and preserves list syntax and attribute declaration order'
             initialXml.readLines().size() > 1
+            initialXml.contains("<dependsOn zeta='1.0' alpha='2.0' />")
+            initialXml.contains('<authorEmail />')
+            initialXml.contains('<author>   </author>')
             def initialParsed = new XmlSlurper().parse(pluginXml)
             initialParsed.loadAfter.text() == '[services, dataSource, hibernate]'
             initialParsed.watchedResources.text() == '[file:./grails-app/services/**/*Service.groovy, file:./grails-app/domain/**/*.groovy]'
-            initialParsed.dependsOn.@core.text() == '8.0 > *'
+            initialParsed.dependsOn.@zeta.text() == '1.0'
+            initialParsed.dependsOn.@alpha.text() == '2.0'
 
         when: 'the plugin descriptor is updated incrementally with the same class node'
-            transformation.generatePluginXml(classNode, '1.0', ['com.example.FirstService'] as Set, pluginXml)
+            transformation.generatePluginXml(classNode, '1.0', ['com.example.Book'] as Set, pluginXml)
 
         then: 'output matches the clean compile byte-for-byte with list values intact'
             pluginXml.text == initialXml
 
         when: 'an incremental compile updates only an existing artefact resource without recompiling the plugin class'
-            transformation.generatePluginXml(null, null, ['com.example.FirstService'] as Set, pluginXml)
+            transformation.generatePluginXml(null, null, ['com.example.Book'] as Set, pluginXml)
 
         then: 'output still matches the clean compile byte-for-byte'
             pluginXml.text == initialXml
 
-        when: 'an incremental compile adds a new artefact resource without recompiling the plugin class'
-            transformation.generatePluginXml(null, null, ['com.example.SecondService'] as Set, pluginXml)
-            def cleanWithTwo = new File(tempDir, 'clean-two-plugin.xml')
-            transformation.generatePluginXml(classNode, '1.0', ['com.example.FirstService', 'com.example.SecondService'] as LinkedHashSet, cleanWithTwo)
+        when: 'an incremental compile adds two new artefact resources in one call without recompiling the plugin class'
+            transformation.generatePluginXml(null, null, ['com.example.Author', 'com.example.Publisher'] as LinkedHashSet, pluginXml)
+            def cleanWithThree = new File(tempDir, 'clean-three-plugin.xml')
+            transformation.generatePluginXml(
+                    classNode,
+                    '1.0',
+                    ['com.example.Book', 'com.example.Author', 'com.example.Publisher'] as LinkedHashSet,
+                    cleanWithThree
+            )
 
-        then: 'multi-line formatting, attribute order, and list values match a clean compile byte-for-byte'
-            pluginXml.text == cleanWithTwo.text
+        then: 'multi-line formatting, attribute declaration order, whitespace, empty tags, and both new resources match a clean compile byte-for-byte'
+            pluginXml.text == cleanWithThree.text
             def updatedParsed = new XmlSlurper().parse(pluginXml)
             updatedParsed.loadAfter.text() == '[services, dataSource, hibernate]'
             updatedParsed.watchedResources.text() == '[file:./grails-app/services/**/*Service.groovy, file:./grails-app/domain/**/*.groovy]'
-            updatedParsed.dependsOn.@core.text() == '8.0 > *'
-            updatedParsed.resources.resource*.text() == ['com.example.FirstService', 'com.example.SecondService']
+            updatedParsed.resources.resource*.text() == ['com.example.Book', 'com.example.Author', 'com.example.Publisher']
     }
 
-    void "incremental artefact update creates resources element when existing descriptor has none"() {
-        given: 'a generated descriptor that initially had no artefacts'
+    void "incremental artefact update creates resources element and applies excludes when existing descriptor has none"() {
+        given: 'a generated descriptor with excludes that initially had no artefacts'
             def pluginXml = new File(tempDir, 'no-resources-plugin.xml')
             def classNode = compilePlugin('''
                 class EmptyResourcesGrailsPlugin {
                     def loadAfter = ['services', 'controllers']
+                    def pluginExcludes = ['**/Excluded*']
                 }
             ''')
             transformation.generatePluginXml(classNode, '1.0', [] as Set, pluginXml)
 
-        when: 'a later source unit adds an artefact resource'
-            transformation.generatePluginXml(null, null, ['com.example.LateService'] as Set, pluginXml)
+        when: 'a later source unit adds an excluded artefact and a kept artefact'
+            transformation.generatePluginXml(
+                    null,
+                    null,
+                    ['com.example.ExcludedService', 'com.example.KeptService'] as LinkedHashSet,
+                    pluginXml
+            )
 
-        then: 'the resources block is added and existing list metadata is preserved'
+        then: 'the resources block is created with only the non-excluded artefact and existing list metadata is preserved'
             pluginXml.text.readLines().size() > 1
             def parsed = new XmlSlurper().parse(pluginXml)
             parsed.loadAfter.text() == '[services, controllers]'
-            parsed.resources.resource*.text() == ['com.example.LateService']
+            parsed.resources.resource*.text() == ['com.example.KeptService']
+    }
+
+    void "recompiling a plugin descriptor drops properties removed from the plugin class"() {
+        given: 'an existing descriptor generated with loadAfter'
+            def pluginXml = new File(tempDir, 'removed-property-plugin.xml')
+            def originalClass = compilePlugin('''
+                class ChangingGrailsPlugin {
+                    def loadAfter = ['services']
+                }
+            ''')
+            transformation.generatePluginXml(originalClass, '1.0', ['com.example.Book'] as Set, pluginXml)
+
+        when: 'the plugin class is recompiled without loadAfter'
+            def updatedClass = compilePlugin('''
+                class ChangingGrailsPlugin {
+                }
+            ''')
+            transformation.generatePluginXml(updatedClass, '1.0', [] as Set, pluginXml)
+
+        then: 'loadAfter is removed while existing resources are preserved'
+            def parsed = new XmlSlurper().parse(pluginXml)
+            parsed.loadAfter.isEmpty()
+            parsed.resources.resource*.text() == ['com.example.Book']
     }
 
     void "plugin xml update recreates a descriptor that declares a doctype"() {
