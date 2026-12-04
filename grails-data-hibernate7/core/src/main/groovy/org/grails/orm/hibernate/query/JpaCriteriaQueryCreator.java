@@ -345,7 +345,13 @@ public class JpaCriteriaQueryCreator<T> {
             boolean blockSortedByOther = blockPaths.contains(path) && collection >= 0 &&
                     fetchedCollections.stream().allMatch(collectionPath -> blockPaths.contains(collectionPath)) &&
                     sortedCollections.stream().anyMatch(collectionPath -> !blockPaths.contains(collectionPath));
-            boolean deferred = deferForRightJoin && collection >= 0 || bags == 1 && multiplied && !blockSortedByOther;
+            // a sort through an association of the elements of a collection that the query fetches joins that
+            // association from the fetch, and an inner join there would leave the elements without one out of the
+            // collection, so the list loads the collection after the query
+            boolean sortedThroughElements = collection >= 0 &&
+                    sortedPaths.stream().anyMatch(sortedPath -> sortedPath.startsWith(path + '.'));
+            boolean deferred = deferForRightJoin && collection >= 0 || bags == 1 && multiplied && !blockSortedByOther ||
+                    sortedThroughElements;
             // the join of an alias of another collection repeats the elements of the bag as well, so the list loads
             // the bag after the query, and a cursor fetches it, see setScrolled
             boolean deferredNextToAlias = !scrolled && !deferred && fetchedBags == 1 && multiplied && !blockSortedByOther;
@@ -382,6 +388,8 @@ public class JpaCriteriaQueryCreator<T> {
                 planFetchJoins(tokens, collection, fetchTypes);
                 return;
             }
+            // the list of such a sort still lists each instance once, as when the query fetched the collection
+            listsInstancesOnce |= countsList && sortedThroughElements;
             if (deferred && (entitySelect || countsList) || (deferredNextToAlias || deferredNextToBlock) && entitySelect) {
                 // the list loads the collection after the query, so a sort through it joins it as the fetch would
                 // have, and keeps the instances without elements and the rows of a right join, in the list and its count

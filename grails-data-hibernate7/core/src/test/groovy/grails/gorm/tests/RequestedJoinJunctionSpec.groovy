@@ -18,6 +18,7 @@
  */
 package grails.gorm.tests
 
+import grails.gorm.DetachedCriteria
 import grails.gorm.annotation.Entity
 import org.apache.grails.data.hibernate7.core.GrailsDataHibernate7TckManager
 import org.apache.grails.data.testing.tck.base.GrailsDataTckSpec
@@ -32,18 +33,20 @@ import jakarta.persistence.criteria.JoinType
  * to-one association leaves out the instances without one and fetches nothing, and {@code join} without a join type
  * is a fetch mode that takes the place of a join type requested before it, without fetching an association that the
  * query left lazy. A static {@code list} that a join type in its {@code fetch} argument runs as a criteria query
- * reads {@code ignoreCase} as its HQL does.
+ * reads {@code ignoreCase} as its HQL does. A collection that a query fetches keeps all of its elements when the query
+ * sorts by an association of the elements that only some of them have.
  */
 class RequestedJoinJunctionSpec extends GrailsDataTckSpec<GrailsDataHibernate7TckManager> {
 
     void setupSpec() {
-        manager.registerDomainClasses(RequestedJoinJunctionTeam, RequestedJoinJunctionClub, RequestedJoinJunctionMember)
+        manager.registerDomainClasses(RequestedJoinJunctionTeam, RequestedJoinJunctionClub, RequestedJoinJunctionMember, RequestedJoinJunctionContract)
     }
 
     void setup() {
         final RequestedJoinJunctionClub club = new RequestedJoinJunctionClub(name: 'c1').save(failOnError: true)
+        final RequestedJoinJunctionContract contract = new RequestedJoinJunctionContract(name: 'k1').save(failOnError: true)
         new RequestedJoinJunctionClub(name: 'c2').save(failOnError: true)
-        new RequestedJoinJunctionTeam(name: 'alpha First Team', club: club).addToMembers(name: 'm1').addToMembers(name: 'm2').save(failOnError: true)
+        new RequestedJoinJunctionTeam(name: 'alpha First Team', club: club).addToMembers(name: 'm1', contract: contract).addToMembers(name: 'm2').save(failOnError: true)
         new RequestedJoinJunctionTeam(name: 'Beta First Team', club: club).addToMembers(name: 'm3').save(failOnError: true)
         new RequestedJoinJunctionTeam(name: 'Unattached First Team').addToMembers(name: 'm4').save(failOnError: true)
         new RequestedJoinJunctionTeam(name: 'gamma Reserves', club: club).save(failOnError: true, flush: true)
@@ -139,6 +142,30 @@ class RequestedJoinJunctionSpec extends GrailsDataTckSpec<GrailsDataHibernate7Tc
         [ignoreCase: 'true']  || 'Beta Unattached alpha gamma'
         [ignoreCase: 'false'] || 'Beta Unattached alpha gamma'
     }
+
+    @Unroll
+    void 'a #description that sorts by the contract of the members keeps the member without a contract'() {
+        when:
+        final List<RequestedJoinJunctionTeam> teams = query.call()
+
+        then: 'the sort lists the team of the member with a contract, with both of its members'
+        teams*.name == ['alpha First Team']
+        Hibernate.isInitialized(teams[0].members)
+        teams[0].members*.name == ['m1', 'm2']
+
+        where:
+        description                                       | query
+        'static list with a left join in fetch'           | { RequestedJoinJunctionTeam.list(sort: 'members.contract.name', fetch: [members: JoinType.LEFT]) }
+        'static page with a left join in fetch'           | { RequestedJoinJunctionTeam.list(max: 10, sort: 'members.contract.name', fetch: [members: JoinType.LEFT]) }
+        'static list with an inner join in fetch'         | { RequestedJoinJunctionTeam.list(sort: 'members.contract.name', fetch: [members: JoinType.INNER]) }
+        'criteria list with a fetch mode in fetch'        | { RequestedJoinJunctionTeam.createCriteria().list(sort: 'members.contract.name', fetch: [members: 'join']) { } }
+        'criteria list with a left join in fetch'         | { RequestedJoinJunctionTeam.createCriteria().list(sort: 'members.contract.name', fetch: [members: JoinType.LEFT]) { } }
+        'criteria list with join'                         | { RequestedJoinJunctionTeam.createCriteria().list { join('members'); order('members.contract.name') } }
+        'criteria list with a left join'                  | { RequestedJoinJunctionTeam.createCriteria().list(sort: 'members.contract.name') { join('members', JoinType.LEFT) } }
+        'detached criteria with join'                     | { new DetachedCriteria(RequestedJoinJunctionTeam).join('members').sort('members.contract.name').list() }
+        'where query with join'                           | { RequestedJoinJunctionTeam.where { }.join('members').sort('members.contract.name').list() }
+        'dynamic finder with a fetch mode in fetch'       | { RequestedJoinJunctionTeam.findAllByNameLike('%', [fetch: [members: 'join'], sort: 'members.contract.name']) }
+    }
 }
 
 @Entity
@@ -165,6 +192,17 @@ class RequestedJoinJunctionClub {
 class RequestedJoinJunctionMember {
 
     String name
+    RequestedJoinJunctionContract contract
 
     static belongsTo = [team: RequestedJoinJunctionTeam]
+
+    static constraints = {
+        contract nullable: true
+    }
+}
+
+@Entity
+class RequestedJoinJunctionContract {
+
+    String name
 }
