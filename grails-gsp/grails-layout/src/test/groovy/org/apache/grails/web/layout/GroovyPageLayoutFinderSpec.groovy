@@ -47,13 +47,18 @@ class GroovyPageLayoutFinderSpec extends Specification {
         notThrown(Exception)
 
         where:
-        layoutName         | expectedPath
-        'foo'              | '/layouts/foo'
-        'foo/bar'          | '/layouts/foo/bar'
-        '../foo'           | '/foo'
-        '../foo/bar'       | '/foo/bar'
-        'foo/../../bar'    | '/bar'
-        '..\\foo'           | '/foo'
+        layoutName               | expectedPath
+        'foo'                    | '/layouts/foo'
+        'foo/bar'                | '/layouts/foo/bar'
+        '../foo'                 | '/foo'
+        '../foo/bar'             | '/foo/bar'
+        'foo/../../bar'          | '/bar'
+        '..\\foo'                | '/foo'
+        // A colon is an ordinary character of a segment, not the end of a prefix
+        '../x:y/../layouts/main' | '/layouts/main'
+        'x:y/../../shared/main'  | '/shared/main'
+        'x:y/../main'            | '/layouts/main'
+        'a:b'                    | '/layouts/a:b'
     }
 
     @Unroll('A layout name that reaches above the views directory names no layout: #layoutName')
@@ -73,7 +78,7 @@ class GroovyPageLayoutFinderSpec extends Specification {
 
         where:
         layoutName << ['../../foo', '../foo/../../bar', '../../../../foo', '/../../foo', '..\\..\\foo',
-                       'x:/../../../foo', '%2e%2e/%2e%2e/foo', 'foo%2f..']
+                       'x:/../../../foo', 'x:y/../../../foo', '../x:y/../../foo', '%2e%2e/%2e%2e/foo', 'foo%2f..']
     }
 
     void 'a layout name from the request that reaches above the views directory names no layout'() {

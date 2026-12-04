@@ -18,6 +18,8 @@
  */
 package org.apache.grails.web.layout;
 
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 
@@ -197,8 +199,8 @@ public class GroovyPageLayoutFinder implements ApplicationListener<ContextRefres
             }
         }
 
-        String path = GrailsResourceUtils.cleanPath(GrailsResourceUtils.appendPiecesForUri(LAYOUTS_PATH, name));
-        if (!isWithinViews(path)) {
+        String path = pathWithinViews(GrailsResourceUtils.appendPiecesForUri(LAYOUTS_PATH, name));
+        if (path == null) {
             LOG.debug("Layout name [{}] reaches above the views directory; no layout", name);
             return null;
         }
@@ -226,19 +228,32 @@ public class GroovyPageLayoutFinder implements ApplicationListener<ContextRefres
     }
 
     /**
-     * Whether a cleaned layout path stays within the views directory. A layout name may use {@code ..} to name a
-     * view outside {@code /layouts}, but not reach above the views directory, and may not contain {@code %}.
+     * The layout path with its {@code .} and {@code ..} segments resolved, or {@code null} when it reaches above the
+     * views directory or contains {@code %}. A layout name may use {@code ..} to name a view outside
+     * {@code /layouts}, but not reach above the views directory. The segments are resolved one by one, as the file
+     * system resolves them, a colon included: {@code GrailsResourceUtils.cleanPath} takes whatever precedes a colon
+     * as a prefix it leaves as it is, so a name that steps up and then names a layout within the views directory
+     * would be refused, and one that steps up past a colon would not be resolved at all.
      */
-    private static boolean isWithinViews(String path) {
+    private static String pathWithinViews(String path) {
         if (path.indexOf('%') >= 0) {
-            return false;
+            return null;
         }
-        for (String segment : path.split("/")) {
+        List<String> segments = new ArrayList<>();
+        for (String segment : path.replace('\\', '/').split("/")) {
+            if (segment.isEmpty() || ".".equals(segment)) {
+                continue;
+            }
             if ("..".equals(segment)) {
-                return false;
+                if (segments.isEmpty()) {
+                    return null;
+                }
+                segments.remove(segments.size() - 1);
+            } else {
+                segments.add(segment);
             }
         }
-        return true;
+        return "/" + String.join("/", segments);
     }
 
     private Decorator resolveDecorator(HttpServletRequest request, GroovyObject controller, String controllerName,
