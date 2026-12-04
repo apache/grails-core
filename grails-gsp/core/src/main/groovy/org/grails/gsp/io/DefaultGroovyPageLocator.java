@@ -277,7 +277,9 @@ public class DefaultGroovyPageLocator implements GroovyPageLocator, ResourceLoad
 
     private GroovyPageScriptSource resolveViewInPluginProjectDirectory(BinaryGrailsPlugin binaryPlugin, String uri) {
         File projectDirectory = binaryPlugin.getProjectDirectory();
-        File f = new File(projectDirectory, "grails-app/views" + uri);
+        // VIEWS_DIR_PATH ends with a slash, so a URI that does not start with one is still looked up in the views
+        // directory, as findPageInBinding looks it up, rather than in a directory whose name starts with "views".
+        File f = new File(projectDirectory, GrailsResourceUtils.VIEWS_DIR_PATH + uri);
         if (f.exists()) {
             return new GroovyPageResourceScriptSource(uri, new FileSystemResource(f));
         }

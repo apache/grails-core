@@ -109,6 +109,23 @@ class DefaultGroovyPageLocatorSpec extends Specification {
         locator.findPage('/w\\x\\y\\z/../../../../outside.gsp') == null
     }
 
+    void 'a page URI that does not start with a slash is looked up in a binary plugin\'s views directory'() {
+        given: 'a binary plugin with a view, and a directory beside its views directory whose name starts with views'
+        Path pluginDir = tempDir.resolve('plugin')
+        Files.createDirectories(pluginDir.resolve('grails-app/views/shared'))
+        Files.writeString(pluginDir.resolve('grails-app/views/shared/plugin.gsp'), 'plugin')
+        Files.createDirectories(pluginDir.resolve('grails-app/viewsnested'))
+        Files.writeString(pluginDir.resolve('grails-app/outside.gsp'), 'outside')
+        locator.pluginManager = pluginManagerWith(pluginDir)
+
+        expect: 'nested names no directory in the views directory, so the URI names no page'
+        locator.findPage('nested/../outside.gsp') == null
+
+        and:
+        locator.findPage('shared/plugin.gsp') != null
+        locator.findPage('/shared/plugin.gsp') != null
+    }
+
     private GrailsPluginManager pluginManagerWith(Path projectDirectory) {
         BinaryGrailsPlugin plugin = Stub {
             getProjectDirectory() >> projectDirectory.toFile()
