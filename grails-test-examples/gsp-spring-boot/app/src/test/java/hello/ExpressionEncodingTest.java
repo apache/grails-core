@@ -18,14 +18,6 @@
  */
 package hello;
 
-import java.net.CookieManager;
-import java.net.URI;
-import java.net.http.HttpClient;
-import java.net.http.HttpRequest;
-import java.net.http.HttpResponse;
-import java.net.URLEncoder;
-import java.nio.charset.StandardCharsets;
-
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.test.context.SpringBootTest;
@@ -45,25 +37,9 @@ class ExpressionEncodingTest {
 
     @Test
     void anExpressionIsWrittenHtmlEncoded() throws Exception {
-        String body = submit("<i>Ada</i>");
+        String body = FormSubmission.submit(port, "<i>Ada</i>");
 
         assertThat(body).contains("Congratulations &lt;i&gt;Ada&lt;/i&gt;!");
         assertThat(body).doesNotContain("<i>Ada</i>");
-    }
-
-    /** Submits the form as a browser does, and answers the page the browser is redirected to. */
-    private String submit(String name) throws Exception {
-        HttpClient client = HttpClient.newBuilder()
-                .cookieHandler(new CookieManager())
-                .followRedirects(HttpClient.Redirect.ALWAYS)
-                .build();
-        HttpRequest request = HttpRequest.newBuilder(URI.create("http://localhost:" + port + "/"))
-                .header("Content-Type", "application/x-www-form-urlencoded")
-                .POST(HttpRequest.BodyPublishers.ofString("name=" + URLEncoder.encode(name, StandardCharsets.UTF_8) + "&age=36"))
-                .build();
-        HttpResponse<String> response = client.send(request, HttpResponse.BodyHandlers.ofString());
-
-        assertThat(response.statusCode()).isEqualTo(200);
-        return response.body();
     }
 }

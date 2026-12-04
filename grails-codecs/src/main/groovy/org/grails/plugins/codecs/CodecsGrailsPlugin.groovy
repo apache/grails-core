@@ -20,6 +20,10 @@ package org.grails.plugins.codecs
 
 import grails.plugins.Plugin
 import grails.util.GrailsUtil
+import org.grails.encoder.impl.HTML4Codec
+import org.grails.encoder.impl.HTMLJSCodec
+import org.grails.encoder.impl.JavaScriptCodec
+import org.grails.encoder.impl.RawCodec
 
 /**
  * Configures pluggable codecs.
@@ -32,5 +36,12 @@ class CodecsGrailsPlugin extends Plugin {
     def version = GrailsUtil.getGrailsVersion()
     def dependsOn = [core: version]
     def watchedResources = 'file:./grails-app/utils/**/*Codec.groovy'
-    def providedArtefacts = DefaultCodecLookup.DEFAULT_CODECS
+    def providedArtefacts = [
+            HTMLCodec,
+            HTML4Codec,
+            JavaScriptCodec,
+            HTMLJSCodec,
+            URLCodec,
+            RawCodec
+    ]
 }
