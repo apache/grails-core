@@ -53,7 +53,12 @@ class HibernateQuerySettingsSpec extends Specification {
         'fetchSize' | 50         | 'fetchSize' | 50
         'fetchSize' | '50'       | 'fetchSize' | 50
         'fetchSize' | 0          | 'fetchSize' | 0
+        'fetchSize' | 2.0d       | 'fetchSize' | 2
+        'fetchSize' | 2.0f       | 'fetchSize' | 2
+        'fetchSize' | new BigDecimal('2.00') | 'fetchSize' | 2
         'timeout'   | 7L         | 'timeout'   | 7
+        'timeout'   | 2147483647L | 'timeout'  | 2147483647
+        'timeout'   | ' 7 '      | 'timeout'   | 7
         'timeout'   | '7'        | 'timeout'   | 7
         'readOnly'  | true       | 'readOnly'  | true
         'readOnly'  | false      | 'readOnly'  | false
@@ -89,5 +94,17 @@ class HibernateQuerySettingsSpec extends Specification {
         key         | raw
         'fetchSize' | 'lots'
         'timeout'   | '1.5s'
+        'timeout'   | 0.5d
+        'timeout'   | 0.5f
+        'fetchSize' | 2.5d
+        'fetchSize' | -0.5d
+        'timeout'   | 3000000000L
+        'timeout'   | -3000000000L
+        'fetchSize' | new BigInteger('99999999999999999999')
+        'timeout'   | Double.NaN
+        'timeout'   | Double.POSITIVE_INFINITY
+        'fetchSize' | Double.NEGATIVE_INFINITY
+        'timeout'   | '0.5'
+        'timeout'   | '3000000000'
     }
 }

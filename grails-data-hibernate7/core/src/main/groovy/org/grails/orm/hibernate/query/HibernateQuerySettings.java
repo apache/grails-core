@@ -67,7 +67,9 @@ record HibernateQuerySettings(Integer fetchSize, Integer timeout, Boolean readOn
 
     private static Integer toInteger(String argument, Object value) {
         try {
-            return HqlQueryMethods.toInteger(value);
+            // exact: a fraction, a value outside the range of an int and a value that is not finite are not whole numbers,
+            // and Number.intValue() would turn each into another number, such as 0 for 0.5
+            return new java.math.BigDecimal(value.toString().trim()).intValueExact();
         }
         catch (RuntimeException e) {
             // a NumberFormatException, as a value that is not a number was before: a caller that catches it still does

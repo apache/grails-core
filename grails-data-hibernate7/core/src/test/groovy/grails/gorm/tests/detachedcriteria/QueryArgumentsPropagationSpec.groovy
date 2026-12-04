@@ -157,6 +157,29 @@ class QueryArgumentsPropagationSpec extends HibernateGormDatastoreSpec {
         e.message.contains('fetchSize')
         e.message.contains('lots')
     }
+
+    @Unroll
+    void "#argument: #value is rejected by naming the argument before the query runs, through #route"() {
+        given:
+        seed()
+
+        when:
+        fetch(route, [(argument): value])
+
+        then:
+        NumberFormatException e = thrown()
+        e.message.contains("'${argument}'")
+
+        where:
+        route                | argument    | value
+        'where.list'         | 'timeout'   | 0.5d
+        'where.list'         | 'timeout'   | 3000000000L
+        'where.list'         | 'fetchSize' | 2.5d
+        'findAll closure'    | 'timeout'   | 0.5d
+        'findAll closure'    | 'fetchSize' | Double.NaN
+        'withCriteria'       | 'timeout'   | 3000000000L
+        'withCriteria'       | 'fetchSize' | 0.5d
+    }
 }
 
 @Entity
