@@ -223,7 +223,8 @@ class GrailsApplicationContextCommandRunner extends DevelopmentGrailsApplication
      * Whether the application is started around a tool: it is for an {@link ApplicationTool} that does not
      * say otherwise, and is not for a {@link StandaloneTool}, for an {@link ApplicationTool} whose
      * {@code startsApplication} is {@code false}, or for a tool that is neither. Of an adapter, the tool it
-     * adapts says, when that one is a {@link GrailsTool}.
+     * adapts says, when that one is a {@link GrailsTool}. A command in a jar that was compiled with
+     * Grails 8 or 9, which had no {@code startsApplication}, is run with the application.
      *
      * @param command the tool the registry found
      * @return whether the application is started around it
@@ -231,7 +232,17 @@ class GrailsApplicationContextCommandRunner extends DevelopmentGrailsApplication
     static boolean startsApplication(GrailsTool command) {
         Object target = resolveAutowireTarget(command)
         Object tool = target instanceof GrailsTool ? target : command
-        tool instanceof ApplicationTool && !(tool instanceof StandaloneTool) && ((ApplicationTool) tool).startsApplication
+        tool instanceof ApplicationTool && !(tool instanceof StandaloneTool) && saysItStartsApplication((ApplicationTool) tool)
+    }
+
+    // a class that was compiled with Grails 8 or 9 has no startsApplication, which those versions did not have: its
+    // command is run with the application, as it was
+    private static boolean saysItStartsApplication(ApplicationTool tool) {
+        try {
+            return tool.startsApplication
+        } catch (AbstractMethodError ignored) {
+            return true
+        }
     }
 
     static String unknownCommandMessage(String commandName, String missingCommandHint) {
