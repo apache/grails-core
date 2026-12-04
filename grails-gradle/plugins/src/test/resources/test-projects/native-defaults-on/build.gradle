@@ -85,8 +85,8 @@ if (providers.gradleProperty('fixtureDoFirstIndy').present) {
 
 tasks.register('runForwardedVerifyAction') { Task forwarded ->
     def verifyAction = tasks.named('compileGroovy', GroovyCompile).get().actions.first()
-    doLast {
-        verifyAction.execute(forwarded)
+    forwarded.doLast(verifyAction)
+    forwarded.doLast {
         println 'FORWARDED_VERIFY_PASSED=true'
     }
 }

@@ -170,6 +170,39 @@ class GrailsNativeImageDefaultsSpec extends GradleSpecification {
             failResult.output.contains(':compileGroovy is configured to compile classic call sites')
     }
 
+    void 'a wrapper task running the forwarded verifier works across configuration cache store and reuse'() {
+        given:
+            GradleRunner runner = setupTestResourceProject('native-defaults-on')
+
+        when: 'the forwarded wrapper task runs with --configuration-cache and indy enabled'
+            BuildResult firstPass = runner.withArguments(['runForwardedVerifyAction', '--configuration-cache', '--stacktrace']).forwardOutput().build()
+
+        then:
+            firstPass.output.contains('FORWARDED_VERIFY_PASSED=true')
+
+        when: 'the same command runs again reusing the stored configuration cache entry'
+            BuildResult cachedPass = runner.withArguments(['runForwardedVerifyAction', '--configuration-cache', '--stacktrace']).forwardOutput().build()
+
+        then:
+            cachedPass.output.contains('Reusing configuration cache.')
+            cachedPass.output.contains('FORWARDED_VERIFY_PASSED=true')
+
+        when: 'the forwarded wrapper task runs with --configuration-cache and indy turned off late'
+            BuildResult firstFail = runner.withArguments(['runForwardedVerifyAction', '-PfixtureLateTaskIndy=false', '--configuration-cache', '--stacktrace']).forwardOutput().buildAndFail()
+
+        then:
+            firstFail.output.contains('A native image needs every Groovy class compiled with invokedynamic')
+            firstFail.output.contains(':compileGroovy is configured to compile classic call sites')
+
+        when: 'the failing command runs again reusing the stored configuration cache entry'
+            BuildResult cachedFail = runner.withArguments(['runForwardedVerifyAction', '-PfixtureLateTaskIndy=false', '--configuration-cache', '--stacktrace']).forwardOutput().buildAndFail()
+
+        then:
+            cachedFail.output.contains('Reusing configuration cache.')
+            cachedFail.output.contains('A native image needs every Groovy class compiled with invokedynamic')
+            cachedFail.output.contains(':compileGroovy is configured to compile classic call sites')
+    }
+
     void 'a forwarded verifier checks the receiving GroovyCompile task rather than the source task'() {
         given:
             GradleRunner runner = setupTestResourceProject('native-defaults-on')
