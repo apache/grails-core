@@ -223,7 +223,7 @@ class FeatureAddCommand extends BaseCommand implements Callable<Integer>, Projec
     /**
      * What {@code --dry-run} says, as one JSON document and nothing else. The exit code is the one the
      * command ends with without {@code --json}: 2 for features that cannot be added as they were
-     * asked for, 1 for a conflict and any other refusal or failure, and 0 otherwise.
+     * asked for and for an option of a feature that is not written as one, 1 for a conflict and any other refusal or failure, and 0 otherwise.
      */
     private Integer document(Path current) {
         ConsoleProject.Search search = ConsoleProject.search(current)
@@ -235,6 +235,13 @@ class FeatureAddCommand extends BaseCommand implements Callable<Integer>, Projec
         if (!ProjectState.exists(directory)) {
             return written(document.ended(ChangeDocument.INVALID_RECORD, ChangeDocument.NO_RECORD, noRecord(spec)), 1)
         }
+        Map<String, Map<String, String>> options
+        try {
+            options = FeatureOptions.parse(addedOptions.featureOptions)
+        } catch (IllegalArgumentException e) {
+            // an option of a feature that is not written as one is a mistake in the command line, as it is without --json
+            return written(document.ended(ChangeDocument.REFUSED, ChangeDocument.FEATURE_OPTION, e.getMessage()), 2)
+        }
         Notes notes = new Notes()
         ChangePlan plan
         List<Pack> packs
@@ -245,7 +252,7 @@ class FeatureAddCommand extends BaseCommand implements Callable<Integer>, Projec
             Asked asked = asked(directory, given, { String line -> notes.out(plain(line)) } as Consumer<String>, { String line -> notes.warning(line) } as Consumer<String>)
             packs = asked.ofTheApplication + asked.added
             FeatureAddition addition = new FeatureAddition(projectGeneratorSource.get())
-            addition.featureOptions = FeatureOptions.parse(addedOptions.featureOptions)
+            addition.featureOptions = options
             plan = addition.plan(directory, asked.features, getOperatingSystem(), notes, replace, asked.ofTheApplication, asked.added)
             heldToItsBom(directory, plan)
             // which packs the features come from is among the notes: the document is all that is written

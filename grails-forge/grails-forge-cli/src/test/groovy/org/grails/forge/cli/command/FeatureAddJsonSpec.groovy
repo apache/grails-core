@@ -183,6 +183,42 @@ class FeatureAddJsonSpec extends AbstractFeatureAddCommandSpec {
         []                                                         | 'no-such-feature'                  | []            || 'feature-selection'           | 'The requested feature does not exist: no-such-feature'
     }
 
+    @Unroll
+    void "a --feature-option that is not written as one, #option, is refused with exit code 2 and a document, as it is with exit code 2 without --json"() {
+        given:
+        create(dir, CreateAppCommand, [])
+        Map<String, String> before = tree(dir)
+
+        when:
+        int exit = add((['grails-quartz', '--dry-run', '--json'] + option) as String[])
+        Map document = document()
+
+        then:
+        exit == 2
+        err.toString().isEmpty()
+        document.keySet().toList() == MEMBERS
+        document.outcome == 'refused'
+        document.reason == 'feature-option'
+        document.message.contains(message)
+        document.applicable == false
+        document.files == null
+        tree(dir) == before
+
+        when: 'the same without --json'
+        out.reset()
+        exit = add((['grails-quartz', '--dry-run'] + option) as String[])
+
+        then:
+        exit == 2
+        err.toString().contains(message)
+        tree(dir) == before
+
+        where:
+        option                                                                           || message
+        ['--feature-option', 'no-value']                                                 || '--feature-option takes'
+        ['--feature-option', 'grails-quartz.a=1', '--feature-option', 'grails-quartz.a=2'] || 'gives the option a of the feature grails-quartz two values'
+    }
+
     void "an application that another version generated is refused, and the reason names it"() {
         given:
         create(dir, CreateAppCommand, [])

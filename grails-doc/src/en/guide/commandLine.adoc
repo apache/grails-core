@@ -742,7 +742,7 @@ The document is written on one line; it is shown on several here. Both documents
 | `feature add` only: the comparison was made and at least one file cannot be written without losing what the project has. The files with the action `conflict` say why. Exit code 1.
 
 | `refused`
-| What was asked cannot be done to this project: see the reason. Exit code 2 for the reasons that are a mistake in the command line (`contradictory-request`, `replace-required`, `required-by-another-feature`, `plugin-coordinates`, `feature-selection`), 1 for the others.
+| What was asked cannot be done to this project: see the reason. Exit code 2 for the reasons that are a mistake in the command line (`contradictory-request`, `replace-required`, `required-by-another-feature`, `plugin-coordinates`, `feature-selection`, `feature-option`), 1 for the others.
 
 | `invalid-record`
 | The record of the project under `.grails` is missing, cannot be read, or does not give the project it records. Exit code 1.
@@ -788,6 +788,10 @@ The exit code is always the one the command ends with without `--json`, so a scr
 | `feature-selection`
 | `refused`
 | The features cannot be had together, or one of them does not exist for the type of the application: the rules of the `create-` commands.
+
+| `feature-option`
+| `refused`
+| A `--feature-option` is not written as the option of a feature, `FEATURE.OPTION=VALUE`, or gives an option two values.
 
 | `changes-option`
 | `refused`
