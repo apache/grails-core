@@ -1431,7 +1431,24 @@ public abstract class AbstractHibernateQuery extends Query {
     }
 
     protected String generateAlias(String associationName) {
-        return calculatePropertyName(associationName) + calculatePropertyName(ALIAS) + aliasCount++;
+        return subqueryDepthMarker() + calculatePropertyName(associationName) + calculatePropertyName(ALIAS) + aliasCount++;
+    }
+
+    /**
+     * The start of a generated alias that tells the scope of a subquery from the one it is in. The join that a subquery makes in an
+     * enclosing query, see {@link #resolveEnclosingPath(String)}, and a join of the subquery itself for the same association are in
+     * scopes that see each other. Hibernate names a join in the SQL from the first ten characters of its alias and a counter of the
+     * query it is in, and the subquery counts on its own, so two aliases that start alike became the same name, such as
+     * club_alias1_, and the one of the subquery hid the outer join from the comparison that names it. The depth is the number of
+     * queries the subquery is inside of, and comes first so that it is within those ten characters, whichever query objects hold the
+     * joins.
+     */
+    private String subqueryDepthMarker() {
+        int depth = 0;
+        for (AbstractHibernateQuery query = enclosingQuery; query != null; query = query.enclosingQuery) {
+            depth++;
+        }
+        return depth == 0 ? "" : "s" + depth + "_";
     }
 
     protected abstract void setDetachedCriteriaValue(QueryableCriteria value, PropertyCriterion pc);

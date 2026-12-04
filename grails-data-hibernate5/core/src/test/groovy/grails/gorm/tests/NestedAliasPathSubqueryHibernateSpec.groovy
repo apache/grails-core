@@ -109,6 +109,22 @@ class NestedAliasPathSubqueryHibernateSpec extends GrailsDataTckSpec<GrailsDataH
         teams*.name.sort() == ['United First Team', 'United Reserves']
     }
 
+    void "a subquery that joins the same association as the enclosing query compares with the club of the enclosing team, not its own"() {
+        given: 'a team of a third club that is the only one named selected'
+        def spurs = new Club(name: 'Spurs').save(failOnError: true)
+        new Team(club: spurs, name: 'selected').save(flush: true, failOnError: true)
+        manager.session.clear()
+
+        when: 'both queries join club, and the subquery compares its club with the club of the enclosing team'
+        def teams = Team.where {
+            def t = Team
+            exists(Team.where { club.name == t.club.name && name == 'selected' }.property('name'))
+        }.list()
+
+        then: 'only the team of the club that has the selected team is returned, not every team'
+        teams*.name == ['selected']
+    }
+
     void "a subquery with the nested path of the enclosing alias on the left and the id of the subquery on the right keeps the comparison =="() {
         when:
         def teams = Team.where {
