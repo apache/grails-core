@@ -18,6 +18,8 @@
  */
 package org.apache.grails.testing.cleanup.core
 
+import java.lang.reflect.Method
+
 import groovy.transform.CompileStatic
 import groovy.util.logging.Slf4j
 
@@ -46,6 +48,8 @@ import org.springframework.boot.test.context.SpringBootTest
  * methods (e.g., {@code setup()}, {@code cleanup()}) is disabled for performance reasons.
  * Set the system property {@code grails.testing.cleanup.validate=true} to opt into this check:</p>
  * <pre>-Dgrails.testing.cleanup.validate=true</pre>
+ * <p>Given to Gradle that way, the property reaches the tests as {@code testing.cleanup.validate},
+ * which is read too.</p>
  */
 @Slf4j
 @CompileStatic
@@ -58,14 +62,18 @@ class DatabaseCleanupExtension implements IGlobalExtension {
      */
     static final String VALIDATE_PROPERTY = 'grails.testing.cleanup.validate'
 
+    // the name the Grails Gradle plugin passes VALIDATE_PROPERTY to the tests under: it removes the grails. prefix
+    private static final String FORWARDED_VALIDATE_PROPERTY = 'testing.cleanup.validate'
+
     private DatabaseCleanupContext context
 
     /**
-     * Returns {@code true} if the {@code grails.testing.cleanup.validate} system property
+     * Returns {@code true} if the {@code grails.testing.cleanup.validate} system property, or
+     * {@code testing.cleanup.validate}, the name the Grails Gradle plugin passes it to the tests under,
      * is set to {@code "true"}.
      */
     static boolean isValidateEnabled() {
-        Boolean.getBoolean(VALIDATE_PROPERTY)
+        Boolean.getBoolean(VALIDATE_PROPERTY) || Boolean.getBoolean(FORWARDED_VALIDATE_PROPERTY)
     }
 
     @Override
@@ -182,14 +190,15 @@ class DatabaseCleanupExtension implements IGlobalExtension {
      * @throws IllegalStateException if @DatabaseCleanup is found on a non-feature method
      */
     private static void validateNoAnnotationOnNonFeatureMethods(SpecInfo spec) {
-        // Collect all feature method names for comparison
-        def featureMethodNames = spec.features*.name as Set<String>
+        // Collect the methods of the features for comparison: a feature's name is the one its source gives
+        // it, while its method is named by Spock, such as $spock_feature_0_0
+        def featureMethods = spec.features*.featureMethod*.reflection as Set<Method>
 
         // Check all declared methods in the spec class for misplaced annotations
         // This necessarily uses spec.reflection since we need to scan raw Java methods
         // that are not exposed as Spock features
         def invalid = spec.reflection.declaredMethods.find {
-            it.isAnnotationPresent(DatabaseCleanup) && !featureMethodNames.contains(it.name)
+            it.isAnnotationPresent(DatabaseCleanup) && !featureMethods.contains(it)
         }
         if (invalid) {
             throw new IllegalStateException(

@@ -321,6 +321,8 @@ Example usage:
 ./gradlew integrationTest -Dgrails.testing.cleanup.debug=true -Dgrails.testing.cleanup.validate=true
 ----
 
+The Grails Gradle plugin passes a `grails.` system property given to Gradle on to the tests without that prefix, as `testing.cleanup.debug` and `testing.cleanup.validate` here. The cleanup reads these names too since Grails 7.0.18. In earlier versions, set the properties on the test task instead, for example `tasks.named('integrationTest') { systemProperty('grails.testing.cleanup.debug', 'true') }`.
+
 
 ==== Autowiring
 

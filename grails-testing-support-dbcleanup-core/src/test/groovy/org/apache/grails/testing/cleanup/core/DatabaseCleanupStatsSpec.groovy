@@ -19,7 +19,9 @@
 
 package org.apache.grails.testing.cleanup.core
 
+import spock.lang.Issue
 import spock.lang.Specification
+import spock.util.environment.RestoreSystemProperties
 
 class DatabaseCleanupStatsSpec extends Specification {
 
@@ -101,6 +103,22 @@ class DatabaseCleanupStatsSpec extends Specification {
 
         cleanup:
         System.clearProperty(DatabaseCleanupStats.DEBUG_PROPERTY)
+    }
+
+    @RestoreSystemProperties
+    @Issue('https://github.com/apache/grails-core/issues/17301')
+    def "isDebugEnabled reads the name the Grails Gradle plugin passes -Dgrails.testing.cleanup.debug=#value under"() {
+        given: 'the property as the plugin passes it to the tests, without the grails. prefix'
+        System.clearProperty(DatabaseCleanupStats.DEBUG_PROPERTY)
+        System.setProperty('testing.cleanup.debug', value)
+
+        expect:
+        DatabaseCleanupStats.debugEnabled == enabled
+
+        where:
+        value  || enabled
+        'true' || true
+        'yes'  || false
     }
 
     def "toFormattedReport includes datasource name when set"() {
