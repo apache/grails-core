@@ -46,6 +46,7 @@ import org.gradle.api.plugins.quality.PmdPlugin
 import org.gradle.api.tasks.SourceSetContainer
 import org.gradle.api.tasks.Sync
 import org.gradle.api.tasks.TaskProvider
+import org.gradle.api.tasks.testing.Test
 
 /**
  * Convention plugin for Grails byte code analysis (PMD, SpotBugs, and PITest mutation testing).
@@ -72,6 +73,9 @@ class GrailsCodeAnalysisPlugin implements Plugin<Project> {
     static String PITEST_THREADS_PROPERTY = 'grails.code-analysis.pitest.threads'
     static String PITEST_MUTATORS_PROPERTY = 'grails.code-analysis.pitest.mutators'
     static String PITEST_MUTABLE_PROJECTS_PROPERTY = 'grails.code-analysis.pitest.mutableProjects'
+
+    /** The end of the name of the system property with which a datastore module tells the specs of the TCK which suite runs. */
+    static final String SUITE_PROPERTY_SUFFIX = '.gorm.suite'
 
     static final Set<String> GROOVY_EXCLUDED_METHODS = [
             '$getStaticMetaClass',
@@ -332,6 +336,24 @@ class GrailsCodeAnalysisPlugin implements Plugin<Project> {
             // coverage for every mutant. It is extracted again here, apart from the Test tasks' directory, which the
             // cleanup task deletes after them, and put on the mutation classpath.
             project.afterEvaluate {
+                // The datastore modules tell a TCK spec which suite runs through a system property that their Test tasks set
+                // (hibernate5.gorm.suite and the like, see gradle/*-test-config.gradle), and Spock evaluates @Requires and @IgnoreIf from
+                // it. PITest starts its own JVMs, takes their arguments from its extension and does not read the properties of a Test
+                // task, so without them the specs that need a flag are skipped and the ones that exclude a store run on it, and the
+                // unmutated baseline can fail. The suite properties are passed to the JVMs of the mutation run.
+                project.extensions.configure(PitestPluginExtension) { PitestPluginExtension pitest ->
+                    pitest.jvmArgs.addAll(project.provider {
+                        Set<String> flags = new TreeSet<String>()
+                        project.tasks.withType(Test).each { Test testTask ->
+                            testTask.systemProperties.each { String name, Object value ->
+                                if (name.endsWith(SUITE_PROPERTY_SUFFIX)) {
+                                    flags.add("-D${name}=${value}".toString())
+                                }
+                            }
+                        }
+                        flags as List<String>
+                    })
+                }
                 Configuration tck = project.configurations.findByName('tck')
                 if (tck == null) {
                     return

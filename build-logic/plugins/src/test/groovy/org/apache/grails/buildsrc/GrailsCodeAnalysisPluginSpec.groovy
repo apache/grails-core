@@ -364,10 +364,25 @@ class GrailsCodeAnalysisPluginSpec extends Specification {
 
             import spock.lang.Specification
 
+            import spock.lang.IgnoreIf
+            import spock.lang.Requires
+
             class TckCalculatorSpec extends Specification {
                 def "adds"() {
                     expect: 'the class under test belongs to the module that extracts this spec, so it is looked up by name'
                     Class.forName('org.grails.example.Calculator').getMethod('add', int, int).invoke(null, 2, 3) == 5
+                }
+
+                @Requires({ System.getProperty('example.gorm.suite') == 'true' })
+                def "multiplies on the suite that supports it"() {
+                    expect: 'a mutant of multiply is killed only when this feature runs, which the suite flag of the module decides'
+                    Class.forName('org.grails.example.Calculator').getMethod('multiply', int, int).invoke(null, 2, 3) == 6
+                }
+
+                @IgnoreIf({ System.getProperty('example.gorm.suite') == 'true' })
+                def "is left out on the suite that does not support it"() {
+                    expect: 'it fails when it runs, so the unmutated baseline of the mutation run fails when the flag is lost'
+                    false
                 }
             }
         '''
@@ -390,7 +405,10 @@ class GrailsCodeAnalysisPluginSpec extends Specification {
                 testImplementation 'org.spockframework:spock-core'
                 testRuntimeOnly 'org.junit.platform:junit-platform-launcher'
             }
-            tasks.withType(Test).configureEach { useJUnitPlatform() }
+            tasks.withType(Test).configureEach {
+                useJUnitPlatform()
+                systemProperty('example.gorm.suite', 'true')
+            }
         '''
         def javaFile = selectedDir.resolve('src/main/java/org/grails/example/Calculator.java').toFile()
         javaFile.parentFile.mkdirs()
@@ -400,6 +418,10 @@ class GrailsCodeAnalysisPluginSpec extends Specification {
             public class Calculator {
                 public static int add(int a, int b) {
                     return a + b;
+                }
+
+                public static int multiply(int a, int b) {
+                    return a * b;
                 }
             }
         '''
@@ -417,6 +439,22 @@ class GrailsCodeAnalysisPluginSpec extends Specification {
         result.output.contains('BUILD SUCCESSFUL')
         mutationsXml.text.contains("status='KILLED'")
         !mutationsXml.text.contains("status='NO_COVERAGE'")
+
+        and: 'the feature that needs the suite flag ran in the JVM of the mutation run and killed a mutant of multiply, and the feature that the flag excludes did not run, or the baseline would have failed'
+        mutationsXml.text =~ /(?s)<mutation [^>]*status='KILLED'[^>]*>(?:(?!<\/mutation>).)*<mutatedMethod>multiply<\/mutatedMethod>/
+
+        when: 'the same run is repeated with the configuration cache'
+        def second = run(
+                ':selected:pitest',
+                '-Pgrails.code-analysis.pitest.targetClasses=org.grails.example.*',
+                '-Pgrails.code-analysis.pitest.targetTests=org.grails.example.TckCalculatorSpec',
+                '--configuration-cache'
+        )
+
+        then: 'the cached configuration holds the flag as well'
+        second.output.contains('BUILD SUCCESSFUL')
+        second.output.contains('Configuration cache entry reused')
+        mutationsXml.text =~ /(?s)<mutation [^>]*status='KILLED'[^>]*>(?:(?!<\/mutation>).)*<mutatedMethod>multiply<\/mutatedMethod>/
     }
 
     def "a module without a tck configuration gets no extraction task for PITest"() {
