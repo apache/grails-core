@@ -132,10 +132,16 @@ class ConstructionReader {
     // the trait of the command contract whose accessors read and write a field and do nothing else
     private static final String APPLICATION_TOOL = 'org.apache.grails.core.cli.ApplicationTool'
 
+    // the name Grails 8 and 9 had for it, which has the property applicationContext of that trait once more, for the
+    // classes that were compiled with those versions
+    private static final String APPLICATION_COMMAND = ToolRules.APPLICATION_COMMAND
+
     // the trait of every tool, of whose accessors those of readsInput read and write its field and do nothing else
     private static final String GRAILS_TOOL = 'org.apache.grails.core.cli.GrailsTool'
 
     private static final List<String> GRAILS_TOOL_ACCESSORS = ['isReadsInput', 'getReadsInput', 'setReadsInput'].asImmutable()
+
+    private static final List<String> APPLICATION_COMMAND_ACCESSORS = ['getApplicationContext', 'setApplicationContext'].asImmutable()
 
     // how deep calls are followed, and how many calls one property is read through
     private static final int DEEPEST_CALL = 16
@@ -362,7 +368,11 @@ class ConstructionReader {
         if (trait == GRAILS_TOOL) {
             return method.name in GRAILS_TOOL_ACCESSORS && method.parameters.length == (method.name.startsWith('set') ? 1 : 0)
         }
-        if (trait != APPLICATION_TOOL) {
+        if (trait != APPLICATION_TOOL && trait != APPLICATION_COMMAND) {
+            return false
+        }
+        // of the deprecated trait, the accessors of its one property: getName and getDescription are its code
+        if (trait == APPLICATION_COMMAND && !(method.name in APPLICATION_COMMAND_ACCESSORS)) {
             return false
         }
         int count = method.parameters.length

@@ -18,9 +18,18 @@
  */
 package org.apache.grails.core.cli
 
+import org.apache.grails.core.cli.io.FileSystemInteraction
+import org.apache.grails.core.cli.io.FileSystemInteractionImpl
+import org.apache.grails.core.cli.template.TemplateRenderer
+import org.apache.grails.core.cli.template.TemplateRendererImpl
+
 /**
  * The name Grails 8 and 9 had for an {@link ApplicationTool} with {@link ToolSupport}: a class that
  * implements it is both and runs as before.
+ *
+ * <p>The members are those the trait had in Grails 8 and 9, and they stay here although
+ * {@link ToolSupport} has the same: a class that was compiled with Grails 8 or 9, as the commands
+ * in the jar of a plugin are, calls them in this trait.</p>
  *
  * @since 3.0
  * @deprecated implement {@link ApplicationTool} and {@link ToolSupport}; nothing else changes
@@ -28,4 +37,20 @@ package org.apache.grails.core.cli
 @Deprecated
 trait GrailsApplicationCommand implements ApplicationCommand, ToolSupport {
 
+    @Delegate TemplateRenderer templateRenderer
+    @Delegate FileSystemInteraction fileSystemInteraction
+    ExecutionContext executionContext
+
+    boolean handle(ExecutionContext executionContext) {
+        this.executionContext = executionContext
+        this.templateRenderer = new TemplateRendererImpl(executionContext.baseDir)
+        this.fileSystemInteraction = new FileSystemInteractionImpl(executionContext.baseDir)
+        handle()
+    }
+
+    List<String> getArgs() {
+        executionContext.commandLine.remainingArgs
+    }
+
+    abstract boolean handle()
 }

@@ -19,7 +19,11 @@
 package grails.ui.command
 
 import java.util.concurrent.TimeUnit
+import java.util.jar.JarEntry
+import java.util.jar.JarOutputStream
 
+import org.codehaus.groovy.control.CompilationUnit
+import org.codehaus.groovy.control.CompilerConfiguration
 import org.springframework.context.annotation.Bean
 import spock.lang.Specification
 import spock.lang.TempDir
@@ -187,9 +191,99 @@ class ApplicationToolRunnerForkSpec extends Specification {
         'starts the application'           | 'tool-kind-spec-environment-app' || true
     }
 
+    @Unroll
+    def "a command of a jar that was compiled with Grails 9, #what, is found by its name and run with the application, as Grails 9 ran it"() {
+        given: 'the jar of a plugin, with the classes of its commands as the compiler of Grails 9 made them'
+        File jar = jarCompiledWithGrails9()
+
+        when:
+        Map result = run([jar], command, 'one', '--flag=value', ToolKindStartedApplication.name)
+
+        then:
+        result.ended
+        result.exit == 0
+        !result.err.contains('Unable to link application command')
+        !result.err.contains('Command execution error')
+        result.out.contains('APPLICATION STARTED')
+        result.out.readLines().contains(said)
+
+        where:
+        what                                      | command          || said
+        'an ApplicationCommand'                   | 'grails9-plain'  || 'COMMAND=grails9-plain described=grails9-plain [one] value context=true'
+        'a GrailsApplicationCommand'              | 'grails9-report' || 'COMMAND=grails9-report described=of Grails 9 [one] value context=true file=notes.txt'
+    }
+
+    // The classes of two commands, compiled against the traits ApplicationCommand and GrailsApplicationCommand
+    // as Grails 8 and 9 had them, and registered under the key the companions of those versions have. The traits
+    // themselves are not in the jar: the commands run with the traits of this version.
+    private File jarCompiledWithGrails9() {
+        File classes = new File(dir, 'grails9-classes')
+        CompilerConfiguration configuration = new CompilerConfiguration()
+        configuration.targetDirectory = classes
+        configuration.classpathList = System.getProperty('java.class.path').split(File.pathSeparator).toList()
+        // without the transformations a jar of the class path registers, among them those of the tools of this
+        // version, which the compiler of Grails 9 did not have
+        GroovyClassLoader transformations = new GroovyClassLoader(getClass().classLoader) {
+
+            @Override
+            Enumeration<URL> getResources(String name) {
+                name == 'META-INF/services/org.codehaus.groovy.transform.ASTTransformation' ? Collections.<URL>emptyEnumeration() : super.getResources(name)
+            }
+        }
+        CompilationUnit unit = new CompilationUnit(configuration, null, new GroovyClassLoader(getClass().classLoader, configuration), transformations)
+        for (String name : ['ApplicationCommand', 'GrailsApplicationCommand']) {
+            unit.addSource("${name}.groovy", getClass().getResource("/grails9-command-api/${name}.groovy.txt").getText('UTF-8'))
+        }
+        unit.addSource('Grails9Commands.groovy', '''
+            package example
+
+            import org.apache.grails.core.cli.ApplicationCommand
+            import org.apache.grails.core.cli.ExecutionContext
+            import org.apache.grails.core.cli.GrailsApplicationCommand
+
+            class Grails9PlainCommand implements ApplicationCommand {
+
+                boolean handle(ExecutionContext executionContext) {
+                    println "COMMAND=${name} described=${description} ${executionContext.commandLine.remainingArgs} " +
+                            "${executionContext.commandLine.optionValue('flag')} context=${applicationContext != null}"
+                    true
+                }
+            }
+
+            class Grails9ReportCommand implements GrailsApplicationCommand {
+
+                String description = 'of Grails 9'
+
+                boolean handle() {
+                    println "COMMAND=${name} described=${description} ${args} ${executionContext.commandLine.optionValue('flag')} " +
+                            "context=${applicationContext != null} file=${file('notes.txt').name}"
+                    true
+                }
+            }
+        ''')
+        unit.compile()
+        File jar = new File(dir, 'grails9-plugin-cli.jar')
+        new JarOutputStream(new FileOutputStream(jar)).withCloseable { JarOutputStream output ->
+            output.putNextEntry(new JarEntry('META-INF/grails-cli.factories'))
+            output.write('org.apache.grails.core.cli.ApplicationCommand=example.Grails9PlainCommand,example.Grails9ReportCommand\n'.getBytes('UTF-8'))
+            output.closeEntry()
+            new File(classes, 'example').eachFile { File file ->
+                output.putNextEntry(new JarEntry("example/${file.name}"))
+                output.write(file.bytes)
+                output.closeEntry()
+            }
+        }
+        assert !new File(classes, 'example').list().toList().isEmpty()
+        jar
+    }
+
     private Map run(String... arguments) {
+        run([], arguments)
+    }
+
+    private Map run(List<File> jars, String... arguments) {
         List<String> command = [new File(System.getProperty('java.home'), 'bin/java').path,
-                                '-cp', System.getProperty('java.class.path'),
+                                '-cp', ([System.getProperty('java.class.path')] + jars*.path).join(File.pathSeparator),
                                 '-Dgrails.env=development', "-Dbase.dir=${dir.path}".toString(),
                                 GrailsApplicationContextCommandRunner.name]
         command.addAll(1, StartedJvmCoverage.jvmArguments())

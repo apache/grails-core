@@ -394,8 +394,10 @@ class ToolDescriptorWriter {
         null
     }
 
+    // getName and getDescription of GrailsTool, and of ApplicationCommand, the deprecated trait that has the same
+    // two once more for the classes that were compiled with Grails 8 or 9
     private static boolean isCommandContractDefault(MethodNode method) {
-        ConstructionReader.bridgedTrait(method) == CommandFactoriesTransformation.GRAILS_TOOL_CLASS.name
+        ConstructionReader.bridgedTrait(method) in [CommandFactoriesTransformation.GRAILS_TOOL_CLASS.name, ToolRules.APPLICATION_COMMAND]
     }
 
     // the constant of the kind the method does nothing but return, or UNKNOWN

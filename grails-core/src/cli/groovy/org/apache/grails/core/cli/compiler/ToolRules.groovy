@@ -54,9 +54,11 @@ final class ToolRules {
 
     static final String STANDALONE_TOOL = 'org.apache.grails.core.cli.StandaloneTool'
 
+    static final String APPLICATION_COMMAND = 'org.apache.grails.core.cli.ApplicationCommand'
+
     // the deprecated types a class implements by their names, which the warning says
     static final Map<String, String> DEPRECATED_TYPES = [
-            'org.apache.grails.core.cli.ApplicationCommand': 'ApplicationCommand',
+            (APPLICATION_COMMAND): 'ApplicationCommand',
             'org.apache.grails.core.cli.GrailsApplicationCommand': 'GrailsApplicationCommand',
     ].asImmutable()
 
