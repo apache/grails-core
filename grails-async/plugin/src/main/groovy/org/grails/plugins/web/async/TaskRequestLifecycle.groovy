@@ -176,9 +176,11 @@ final class TaskRequestLifecycle implements AsyncListener {
         }
         TaskRequestLifecycle lifecycle = (TaskRequestLifecycle) found
         try {
-            if (request.isAsyncStarted()) {
+            if (request.isAsyncStarted() || lifecycle.listeningToAsync) {
                 // Told at the end of a dispatch, as Jetty does, while the asynchronous processing goes on, or told
-                // once it has already completed, as Tomcat does when it was completed before the dispatch ended
+                // once it has already completed, as Tomcat does when it was completed before the dispatch ended. A
+                // dispatch the processing queued, which the container reports as no longer started, ends the
+                // processing too, which the lifecycle is listening for
                 lifecycle.await(request)
                 return
             }
@@ -211,6 +213,13 @@ final class TaskRequestLifecycle implements AsyncListener {
         }
         if (found instanceof TaskRequestLifecycle && ((TaskRequestLifecycle) found).observed) {
             ((TaskRequestLifecycle) found).listenToAsync(underlying)
+        }
+    }
+
+    // Whether the lifecycle listens for asynchronous processing of the request to complete, which it has not yet
+    private boolean isListeningToAsync() {
+        synchronized (monitor) {
+            return listening && !completed
         }
     }
 

@@ -157,6 +157,10 @@ final class TaskGuard implements InvocationHandler, TaskRequestLifecycle.Detacha
             // A call completing did not wait for reports that the request has completed
             throw lifecycle.abandoned(what, e.targetException)
         }
+        catch (RuntimeException e) {
+            // As does a copy that failed as the container recycled what it copies
+            throw lifecycle.abandoned(what, e)
+        }
         finally {
             lifecycle.exit()
         }
@@ -172,8 +176,16 @@ final class TaskGuard implements InvocationHandler, TaskRequestLifecycle.Detacha
         catch (InvocationTargetException e) {
             throw lifecycle.overtaken(what, e.targetException)
         }
+        // Checked after any copy is made, as the request completing may overtake the copy as well as the call
+        Object copied
+        try {
+            copied = guard(method, result)
+        }
+        catch (RuntimeException e) {
+            throw lifecycle.overtaken(what, e)
+        }
         lifecycle.check(this, what)
-        return guard(method, result)
+        return copied
     }
 
     private Object guard(Method method, Object result) {
@@ -183,6 +195,12 @@ final class TaskGuard implements InvocationHandler, TaskRequestLifecycle.Detacha
         if (!SNAPSHOTS.contains(method.name)) {
             return result
         }
+        // Checked again once copied, since copying reads what the container reuses, which the request completing
+        // may have overtaken while the copy was made
+        return lifecycle.returned(what, snapshot(result))
+    }
+
+    private static Object snapshot(Object result) {
         if (result instanceof Enumeration) {
             return Collections.enumeration(Collections.list((Enumeration<?>) result))
         }

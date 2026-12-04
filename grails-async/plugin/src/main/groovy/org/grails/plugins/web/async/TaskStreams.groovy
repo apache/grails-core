@@ -44,6 +44,9 @@ import jakarta.servlet.WriteListener
 @CompileStatic
 final class TaskStreams {
 
+    // The most a read into the caller's array reads at once, through a buffer of its own
+    private static final int BUFFER = 8192
+
     private TaskStreams() {
     }
 
@@ -165,24 +168,43 @@ final class TaskStreams {
 
         @Override
         int read(byte[] destination, int offset, int length) throws IOException {
+            Objects.checkFromIndexSize(offset, length, destination.length)
+            // Read into a buffer of its own, so a read the request completing overtook gives the caller nothing. Up
+            // to the buffer's size, as a read may return fewer than asked for
+            byte[] taken = new byte[Math.min(length, BUFFER)]
+            int count
             if (unlocked()) {
-                return readBody(lifecycle, true, live, this, what, (ServletInputStream body) -> body.read(destination, offset, length))
+                count = readBody(lifecycle, true, live, this, what, (ServletInputStream body) -> body.read(taken, 0, taken.length))
             }
-            ServletInputStream stream = lifecycle.enter(live, what)
-            try {
-                return lifecycle.returned(what, stream.read(destination, offset, length))
+            else {
+                ServletInputStream stream = lifecycle.enter(live, what)
+                try {
+                    count = lifecycle.returned(what, stream.read(taken, 0, taken.length))
+                }
+                catch (IOException | RuntimeException failure) {
+                    throw lifecycle.abandoned(what, failure)
+                }
+                finally {
+                    lifecycle.exit()
+                }
             }
-            catch (IOException | RuntimeException failure) {
-                throw lifecycle.abandoned(what, failure)
+            if (count > 0) {
+                System.arraycopy(taken, 0, destination, offset, count)
             }
-            finally {
-                lifecycle.exit()
-            }
+            return count
         }
 
         @Override
         int readLine(byte[] destination, int offset, int length) throws IOException {
-            return readBody(lifecycle, unlocked(), live, this, what, (ServletInputStream body) -> body.readLine(destination, offset, length))
+            Objects.checkFromIndexSize(offset, length, destination.length)
+            // Read into a buffer of its own, so a read the request completing overtook gives the caller nothing. Up
+            // to the buffer's size, as a read may return fewer than asked for
+            byte[] taken = new byte[Math.min(length, BUFFER)]
+            int count = readBody(lifecycle, unlocked(), live, this, what, (ServletInputStream body) -> body.readLine(taken, 0, taken.length))
+            if (count > 0) {
+                System.arraycopy(taken, 0, destination, offset, count)
+            }
+            return count
         }
 
         @Override
@@ -311,19 +333,30 @@ final class TaskStreams {
 
         @Override
         int read(char[] destination, int offset, int length) throws IOException {
+            Objects.checkFromIndexSize(offset, length, destination.length)
+            // Read into a buffer of its own, so a read the request completing overtook gives the caller nothing. Up
+            // to the buffer's size, as a read may return fewer than asked for
+            char[] taken = new char[Math.min(length, BUFFER)]
+            int count
             if (unlocked()) {
-                return readBody(lifecycle, true, live, this, what, (BufferedReader body) -> body.read(destination, offset, length))
+                count = readBody(lifecycle, true, live, this, what, (BufferedReader body) -> body.read(taken, 0, taken.length))
             }
-            BufferedReader reader = lifecycle.enter(live, what)
-            try {
-                return lifecycle.returned(what, reader.read(destination, offset, length))
+            else {
+                BufferedReader reader = lifecycle.enter(live, what)
+                try {
+                    count = lifecycle.returned(what, reader.read(taken, 0, taken.length))
+                }
+                catch (IOException | RuntimeException failure) {
+                    throw lifecycle.abandoned(what, failure)
+                }
+                finally {
+                    lifecycle.exit()
+                }
             }
-            catch (IOException | RuntimeException failure) {
-                throw lifecycle.abandoned(what, failure)
+            if (count > 0) {
+                System.arraycopy(taken, 0, destination, offset, count)
             }
-            finally {
-                lifecycle.exit()
-            }
+            return count
         }
 
         @Override
@@ -686,12 +719,57 @@ final class TaskStreams {
             writer.printing { PrintWriter live -> live.println(value) }
         }
 
-        // The value's text is taken before the lock, as PrintWriter takes it, so the request completing does not
-        // wait for an application's toString
+        // The live writer prints the object itself, so one that renders objects in its own way, or prints nothing
+        // for null, still does
         @Override
         void println(Object value) {
-            String text = String.valueOf(value)
-            writer.printing { PrintWriter live -> live.println(text) }
+            writer.printing { PrintWriter live -> LivePrinting.println(live, value) }
+        }
+
+        // Printing a value is one call on the live writer too, so what it does as it prints a value stays as it is
+        @Override
+        void print(boolean value) {
+            writer.printing { PrintWriter live -> live.print(value) }
+        }
+
+        @Override
+        void print(char value) {
+            writer.printing { PrintWriter live -> live.print(value) }
+        }
+
+        @Override
+        void print(int value) {
+            writer.printing { PrintWriter live -> live.print(value) }
+        }
+
+        @Override
+        void print(long value) {
+            writer.printing { PrintWriter live -> live.print(value) }
+        }
+
+        @Override
+        void print(float value) {
+            writer.printing { PrintWriter live -> live.print(value) }
+        }
+
+        @Override
+        void print(double value) {
+            writer.printing { PrintWriter live -> live.print(value) }
+        }
+
+        @Override
+        void print(char[] value) {
+            writer.printing { PrintWriter live -> live.print(value) }
+        }
+
+        @Override
+        void print(String value) {
+            writer.printing { PrintWriter live -> live.print(value) }
+        }
+
+        @Override
+        void print(Object value) {
+            writer.printing { PrintWriter live -> LivePrinting.print(live, value) }
         }
 
         // printf formats through these
