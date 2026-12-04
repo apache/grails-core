@@ -18,6 +18,8 @@
  */
 package org.grails.orm.hibernate.services
 
+import groovy.transform.CompileStatic
+
 import spock.lang.AutoCleanup
 import spock.lang.Shared
 import spock.lang.Specification
@@ -26,6 +28,7 @@ import grails.gorm.DetachedCriteria
 import grails.gorm.annotation.Entity
 import grails.gorm.services.Service
 import grails.gorm.services.Where
+import grails.gorm.transactions.Transactional
 
 import org.grails.orm.hibernate.HibernateDatastore
 
@@ -36,7 +39,7 @@ import org.grails.orm.hibernate.HibernateDatastore
  */
 class WhereServiceAggregateSpec extends Specification {
 
-    @Shared @AutoCleanup HibernateDatastore datastore = new HibernateDatastore(WsaReading)
+    @Shared @AutoCleanup HibernateDatastore datastore = new HibernateDatastore(WsaReading, WsaBase, WsaSub)
 
     @Shared WsaReadingService service
 
@@ -69,10 +72,88 @@ class WhereServiceAggregateSpec extends Specification {
         found(listOf(maximumQuery())) == [10]
     }
 
+    void "a data service @Where compares with the sum of the entity like the same where query"() {
+        expect: 'the sum is 20, above every quantity'
+        found(service.belowTheSum()) == [1, 2, 3, 4, 10]
+        found(listOf(belowTheSumQuery())) == [1, 2, 3, 4, 10]
+    }
+
+    void "a data service @Where compares with the count of the entity like the same where query"() {
+        expect: 'five distinct quantities'
+        found(service.atMostTheCount()) == [1, 2, 3, 4]
+        found(listOf(countQuery())) == [1, 2, 3, 4]
+    }
+
     void "a data service @Where compares with the minimum of the entity like the same where query"() {
         expect:
         found(service.theMinimum()) == [1]
         found(listOf(minimumQuery())) == [1]
+    }
+
+    void "an aggregate in a where query of a method that names the base class is of the criteria passed to it: #function"() {
+        given: 'subclass quantities 1, 2 and 4, and base class quantities -50, 0 and 10'
+        WsaBase.withNewTransaction {
+            WsaBase.executeUpdate('delete from WsaBase')
+            [-50, 0, 10].each { new WsaBase(qty: it).save(failOnError: true, flush: true) }
+            [1, 2, 4].each { new WsaSub(qty: it).save(failOnError: true, flush: true) }
+        }
+
+        expect: 'the aggregate is of the three subclass rows, not of the six rows of the base class'
+        WsaBase.withNewTransaction { query(new DetachedCriteria<WsaBase>(WsaSub)).list() }*.qty.sort() == expected
+
+        where:
+        function | query                                    || expected
+        'avg'    | WhereServiceAggregateSpec.&aboveAverageOf || [4]
+        'max'    | WhereServiceAggregateSpec.&maximumOf      || [4]
+        'min'    | WhereServiceAggregateSpec.&minimumOf      || [1]
+        'sum'    | WhereServiceAggregateSpec.&belowTheSumOf  || [1, 2, 4]
+        'count'  | WhereServiceAggregateSpec.&atMostCountOf  || [1, 2]
+    }
+
+    void "an aggregate in a where query of a transactional method runs when the method has a #variable named delegate"() {
+        expect: 'the variable of the method does not take the place of anything the query is compiled to'
+        found(query(new WsaReadingFinder())) == [10]
+
+        where:
+        variable         | query
+        'parameter'      | { WsaReadingFinder finder -> finder.aboveAverageWithParameter('x') }
+        'local variable' | { WsaReadingFinder finder -> finder.aboveAverageWithLocalVariable() }
+    }
+
+    void "an aggregate in a data service @Where runs when a parameter of the service method is named like the generated one"() {
+        expect: 'the quantities are 1, 2, 3, 4 and 10, so the average is 4 and the parameter is the other bound'
+        found(service.aboveAverageAndParameter(9)) == [10]
+        found(service.aboveAverageAndParameter(10)) == []
+    }
+
+    void "an aggregate in a statically compiled where query is run as a subquery"() {
+        expect:
+        found(listOf(staticallyCompiledQuery())) == [10]
+    }
+
+    @CompileStatic
+    static DetachedCriteria<WsaReading> staticallyCompiledQuery() {
+        WsaReading.where { qty > avg(qty) }
+    }
+
+    static DetachedCriteria<WsaBase> aboveAverageOf(DetachedCriteria<WsaBase> criteria) {
+        criteria.where { qty > avg(qty) }
+    }
+
+    static DetachedCriteria<WsaBase> maximumOf(DetachedCriteria<WsaBase> criteria) {
+        criteria.where { qty == max(qty) }
+    }
+
+    static DetachedCriteria<WsaBase> minimumOf(DetachedCriteria<WsaBase> criteria) {
+        criteria.where { qty == min(qty) }
+    }
+
+    static DetachedCriteria<WsaBase> belowTheSumOf(DetachedCriteria<WsaBase> criteria) {
+        criteria.where { qty < sum(qty) }
+    }
+
+    static DetachedCriteria<WsaBase> atMostCountOf(DetachedCriteria<WsaBase> criteria) {
+        criteria.where { qty <= count(qty) }
     }
 
     static DetachedCriteria<WsaReading> aboveAverageQuery() {
@@ -91,6 +172,14 @@ class WhereServiceAggregateSpec extends Specification {
         WsaReading.where { qty == min(qty) }
     }
 
+    static DetachedCriteria<WsaReading> belowTheSumQuery() {
+        WsaReading.where { qty < sum(qty) }
+    }
+
+    static DetachedCriteria<WsaReading> countQuery() {
+        WsaReading.where { qty <= count(qty) }
+    }
+
     private static List<WsaReading> listOf(DetachedCriteria<WsaReading> query) {
         WsaReading.withNewTransaction { query.list() } as List<WsaReading>
     }
@@ -104,6 +193,29 @@ class WhereServiceAggregateSpec extends Specification {
 class WsaReading {
 
     Integer qty
+}
+
+@Entity
+class WsaBase {
+
+    Integer qty
+}
+
+@Entity
+class WsaSub extends WsaBase {
+}
+
+@Transactional
+class WsaReadingFinder {
+
+    List<WsaReading> aboveAverageWithParameter(Object delegate) {
+        WsaReading.where { qty > avg(qty) }.list()
+    }
+
+    List<WsaReading> aboveAverageWithLocalVariable() {
+        def delegate = 'x'
+        WsaReading.where { qty > avg(qty) }.list()
+    }
 }
 
 @Service(WsaReading)
@@ -120,4 +232,13 @@ interface WsaReadingService {
 
     @Where({ qty == min(qty) })
     List<WsaReading> theMinimum()
+
+    @Where({ qty < sum(qty) })
+    List<WsaReading> belowTheSum()
+
+    @Where({ qty <= count(qty) })
+    List<WsaReading> atMostTheCount()
+
+    @Where({ qty > avg(qty) && qty > $subquery })
+    List<WsaReading> aboveAverageAndParameter(Integer $subquery)
 }

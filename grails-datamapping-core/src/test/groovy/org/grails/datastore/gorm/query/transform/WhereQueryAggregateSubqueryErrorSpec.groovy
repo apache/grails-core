@@ -159,6 +159,36 @@ class AggEmbeddedReading {
         e.message.contains('Cannot use aggregate function avg inside the block of the embedded property "stats"')
     }
 
+    void "a value computed by a call of the same name inside the block of an embedded property is not an aggregate and compiles"() {
+        when:
+        Class<?> compiled = new GroovyClassLoader().parseClass('''
+import grails.gorm.annotation.Entity
+import org.grails.datastore.gorm.query.transform.ApplyDetachedCriteriaTransform
+
+class AggEmbeddedValueStats {
+    Integer qty
+}
+
+@ApplyDetachedCriteriaTransform
+@Entity
+class AggEmbeddedValueReading {
+    AggEmbeddedValueStats stats
+
+    static embedded = ['stats']
+
+    static ok() {
+        def limits = [1, 2]
+        AggEmbeddedValueReading.where {
+            stats { qty > limits.max() }
+        }
+    }
+}
+''')
+
+        then: 'the receiver is a list of the application, not the query DSL, so the call is a value like any other'
+        compiled != null
+    }
+
     void "an aggregate function outside the block of an embedded property is still accepted next to one"() {
         when:
         Class<?> compiled = new GroovyClassLoader().parseClass('''

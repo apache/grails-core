@@ -86,7 +86,7 @@ abstract class AbstractWhereImplementer extends AbstractReadOperationImplementer
             ClosureExpression originalClosureExpression = (ClosureExpression) expr
             ClosureExpression closureExpression = AstUtils.makeClosureAwareOfArguments(newMethodNode, originalClosureExpression)
             DetachedCriteriaTransformer transformer = new DetachedCriteriaTransformer(sourceUnit)
-            transformer.transformClosureExpression(domainClassNode, closureExpression)
+            transformer.transformClosureExpression(domainClassNode, closureExpression, newMethodNode.parameters*.name)
 
             BlockStatement body = (BlockStatement) newMethodNode.getCode()
 
