@@ -23,6 +23,8 @@ import grails.gorm.annotation.Entity
 import org.springframework.dao.DataIntegrityViolationException
 import org.testcontainers.postgresql.PostgreSQLContainer
 import org.testcontainers.spock.Testcontainers
+import spock.lang.Issue
+import spock.lang.PendingFeature
 import spock.lang.Requires
 import spock.lang.Shared
 
@@ -31,7 +33,7 @@ import jakarta.persistence.criteria.JoinType
 /**
  * On PostgreSQL, which checks a foreign key when a statement ends, a delete of instances that refer to each other
  * in a ring: one statement removes the ring, and a delete with a requested join type through a join table, which goes
- * by identifiers in batches, removes a ring that fits one batch and is refused for a larger one.
+ * by identifiers in batches, removes a ring that fits one batch; a larger one is refused, which the pending feature records.
  */
 @Testcontainers
 @Requires({ isDockerAvailable() })
@@ -44,7 +46,30 @@ class RequestedJoinRingDeleteDialectSpec extends HibernateGormDatastoreSpec {
     }
 
     void 'deleteAll of a #nodeCount-node ring restricted by #restriction on PostgreSQL: #expected'() {
-        given:
+        expect:
+        deleteRing(nodeCount, restriction) == expected
+
+        where:
+        nodeCount | restriction || expected
+        3         | 'none'      || 'deleted 3'
+        3         | 'criterion' || 'deleted 3'
+        3         | 'join'      || 'deleted 3'
+        500       | 'join'      || 'deleted 500'
+        501       | 'none'      || 'deleted 501'
+        501       | 'criterion' || 'deleted 501'
+    }
+
+    @Issue('https://github.com/apache/grails-core/issues/17334')
+    @PendingFeature(reason = 'the first batch of identifiers leaves an instance that refers to a deleted one')
+    void 'deleteAll with a requested join deletes a ring of more instances than one batch of identifiers holds'() {
+        expect:
+        deleteRing(501, 'join') == 'deleted 501'
+    }
+
+    /**
+     * Deletes a ring of nodes with a tag each, every one referring to the next and the last one to the first.
+     */
+    private String deleteRing(int nodeCount, String restriction) {
         if (!postgres.isRunning()) {
             postgres.start()
         }
@@ -59,7 +84,6 @@ class RequestedJoinRingDeleteDialectSpec extends HibernateGormDatastoreSpec {
         ]
         manager.setup(this.class)
 
-        and: 'nodes with a tag each, every one referring to the next and the last one to the first'
         List<RequestedJoinRingDeleteDialectNode> nodes = (0..<nodeCount).collect { int index ->
             new RequestedJoinRingDeleteDialectNode(name: "node-${index}").addToTags('tag').save(failOnError: true)
         }
@@ -72,7 +96,6 @@ class RequestedJoinRingDeleteDialectSpec extends HibernateGormDatastoreSpec {
         assert RequestedJoinRingDeleteDialectNode.count() == nodeCount
         assert RequestedJoinRingDeleteDialectNode.countByNextIsNotNull() == nodeCount
 
-        when:
         DetachedCriteria query = new DetachedCriteria(RequestedJoinRingDeleteDialectNode)
         if (restriction == 'join') {
             query = query.join('tags', JoinType.INNER)
@@ -80,26 +103,13 @@ class RequestedJoinRingDeleteDialectSpec extends HibernateGormDatastoreSpec {
         else if (restriction == 'criterion') {
             query = query.build { like('name', 'node-%') }
         }
-        String outcome
         try {
-            outcome = "deleted ${query.deleteAll()}"
+            return "deleted ${query.deleteAll()}"
         }
         catch (DataIntegrityViolationException ignored) {
-            outcome = 'foreign key violation'
+            return 'foreign key violation'
         }
 
-        then:
-        outcome == expected
-
-        where: 'a ring of more instances than one batch of identifiers holds is refused: the first batch leaves an instance that refers to a deleted one'
-        nodeCount | restriction || expected
-        3         | 'none'      || 'deleted 3'
-        3         | 'criterion' || 'deleted 3'
-        3         | 'join'      || 'deleted 3'
-        500       | 'join'      || 'deleted 500'
-        501       | 'none'      || 'deleted 501'
-        501       | 'criterion' || 'deleted 501'
-        501       | 'join'      || 'foreign key violation'
     }
 }
 
