@@ -143,9 +143,14 @@ is, unless it sets the same property:
 grails.views.gsp.codecs.expression=html
 ----
 
-The codecs a Grails application has are all available, so any of them can be named; see
-<<xssPrevention,Cross Site Scripting (XSS) prevention>>. A codec name nothing is registered for is logged as a
-warning, once, and the expressions it was meant for are written unencoded.
+The application gets the codecs a Grails application has once it sets a codec, with any of the
+`grails.views.gsp.codecs.*` properties, `grails.views.default.codec` or `grails.views.gsp.htmlcodec`, so any of them
+can then be named; see <<xssPrevention,Cross Site Scripting (XSS) prevention>>. Until then it has none. GSP names the
+HTML codec for expressions by default, so a page rendered without a codec setting logs a warning, once, that no codec
+named `html` is registered, and the same for any other codec its tags name, such as `Raw`, and writes its expressions
+unencoded. Setting `grails.views.gsp.codecs.expression` to
+`none` keeps them unencoded without the warning, and makes the other codecs available, for `encodeAsHTML()` for
+example. Any codec name nothing is registered for is logged the same way.
 
 ==== Decorating with SiteMesh
 
@@ -193,8 +198,9 @@ resolvers after this one.
 |The layout a page is decorated with when it names none.
 
 |`grails.views.gsp.codecs.expression`
-|`none`
-|The codec the value of a `${...}` expression is encoded with. Set it to `html` to encode it as HTML.
+|not set
+|The codec the value of a `${...}` expression is encoded with. Set it to `html` to encode it as HTML. Without a codec
+setting, expressions are written unencoded.
 |===
 
 TIP: An application rendering precompiled views with SiteMesh layouts, linking the stylesheets and scripts the asset

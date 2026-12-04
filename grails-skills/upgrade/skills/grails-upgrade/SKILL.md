@@ -1807,7 +1807,8 @@ With GORM for Hibernate 5, a where query, a detached criteria, a dynamic finder 
 
 ## GSP in a Spring Boot Application: Expression Encoding and SiteMesh Defaults
 
-- **A Spring Boot application rendering GSP with `grails-gsp-spring-boot` has the codecs a Grails application has.** In 8.0.0 it had none, so `grails.views.gsp.codecs.expression=html` silently left every `${...}` unencoded. It is now encoded as configured; without the setting, expressions are written unencoded as before. A codec name nothing is registered for is logged as a warning once.
+- **A Spring Boot application rendering GSP with `grails-gsp-spring-boot` that sets a codec has the codecs a Grails application has.** A codec is set with any `grails.views.gsp.codecs.*` property, `grails.views.default.codec` or `grails.views.gsp.htmlcodec`. In 8.0.0 it had none, so `grails.views.gsp.codecs.expression=html` silently left every `${...}` unencoded. It is now encoded as configured.
+  - An application that sets no codec still has none and writes expressions unencoded, as before, but now logs once that no codec named `html` is registered (GSP's default expression codec), and the same for other codecs its tags name, such as `Raw`: a codec name nothing is registered for is logged as a warning once. Set `grails.views.gsp.codecs.expression` to `html` to encode, or to `none` to stay unencoded without the warning.
   - Check tests of such an application that compare rendered output containing `<`, `>`, `&` or quotes under that setting.
 - **`sitemesh.integration=filter` no longer fails at startup** in such an application; only `<g:applyLayout>` fails, naming the setting it needs.
 - **Excluding `org.grails.plugins.sitemesh3.Sitemesh3AutoConfiguration` keeps SiteMesh's own `sitemesh.decorator.*` defaults** instead of the GSP ones (`prefix: /layouts/`, `metaTag: layout`). An application that relied on those after excluding it sets them itself.

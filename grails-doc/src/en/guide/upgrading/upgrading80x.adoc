@@ -5263,11 +5263,17 @@ One result changes: `tmpl.render(book) { call('extra', true) }`, without `delega
 
 ==== GSP in a Spring Boot Application: Expression Encoding and SiteMesh Defaults
 
-A Spring Boot application that renders GSP views with `grails-gsp-spring-boot` has the codecs a Grails application has.
-In 8.0.0 it had none, so `grails.views.gsp.codecs.expression=html` left the value of every `${...}` expression unencoded
-without any warning, as every other codec setting did. It is now encoded as configured. An application without the
-setting writes expressions as before, unencoded. A codec name nothing is registered for, in any application, is now
-logged as a warning once.
+A Spring Boot application that renders GSP views with `grails-gsp-spring-boot` and sets a codec, with any of the
+`grails.views.gsp.codecs.*` properties, `grails.views.default.codec` or `grails.views.gsp.htmlcodec`, has the codecs a
+Grails application has. In 8.0.0 it had none, so `grails.views.gsp.codecs.expression=html` left the value of every
+`${...}` expression unencoded without any warning, as every other codec setting did. It is now encoded as configured.
+
+An application that sets no codec still has none, and writes expressions unencoded, as before. What changes for it is
+a warning: GSP names the HTML codec for expressions by default, and a codec name nothing is registered for, in any
+application, is now logged as a warning once, so its first page logs that no codec named `html` is registered, and
+the same for any other codec its tags name, such as `Raw`. Set
+`grails.views.gsp.codecs.expression` to `html` to encode expressions, or to `none` to keep them unencoded without the
+warning.
 
 Such an application can also use SiteMesh's filter integration (`sitemesh.integration=filter`), which in 8.0.0 failed
 to start, and an application that excludes `org.grails.plugins.sitemesh3.Sitemesh3AutoConfiguration` keeps SiteMesh's
