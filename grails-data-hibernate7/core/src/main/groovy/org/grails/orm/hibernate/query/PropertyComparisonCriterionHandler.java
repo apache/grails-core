@@ -136,16 +136,13 @@ class PropertyComparisonCriterionHandler implements InternalCriterionHandler<Que
      * identifier has one part for each of its properties, paired in the order of their names. This is what
      * Hibernate 5 does with the columns of the two foreign keys. Identifiers with a different number of parts, or with parts
      * of types that are never equal, are never equal, so such a comparison matches no row, and its negation matches the rows
-     * that have both associations.
+     * that have both associations; a row with a null association is matched by neither, as it is when the identifiers can be compared.
      */
     private static Predicate compareIdentifiers(HibernateCriteriaBuilder criteriaBuilder, Path<?> left, Path<?> right, boolean negate) {
         List<Expression<?>> leftParts = identifierParts(left, entityTypeOf(left));
         List<Expression<?>> rightParts = identifierParts(right, entityTypeOf(right));
         if (!comparable(leftParts, rightParts)) {
-            // identifiers of different shapes are never equal: nothing matches ==, and every row that has both associations
-            // matches !=, a null being unknown as it is in SQL
-            return negate ? criteriaBuilder.and(criteriaBuilder.isNotNull(left), criteriaBuilder.isNotNull(right)) :
-                    criteriaBuilder.disjunction();
+            return neverEqual(criteriaBuilder, leftParts, rightParts, negate);
         }
         List<Predicate> parts = new ArrayList<>();
         for (int i = 0; i < leftParts.size(); i++) {
@@ -154,6 +151,26 @@ class PropertyComparisonCriterionHandler implements InternalCriterionHandler<Que
         }
         Predicate[] predicates = parts.toArray(new Predicate[0]);
         return negate ? criteriaBuilder.or(predicates) : criteriaBuilder.and(predicates);
+    }
+
+    /**
+     * The comparison of two identifiers that are never equal, which answers as SQL does for two columns that are compared: a
+     * row with a null association is unknown, so it is matched by neither the comparison nor its negation, in any form that
+     * negates it. The two sides are never equal when both associations are there, so {@code ==} is false and {@code !=} true
+     * then. Each part of each side is compared with itself, which is unknown for a null and does not depend on the other side:
+     * {@code p <> p or q <> q ...} is false when every part is there and unknown when one is not, and
+     * {@code p = p and q = q ...} is true then and unknown too.
+     */
+    private static Predicate neverEqual(HibernateCriteriaBuilder criteriaBuilder, List<Expression<?>> leftParts,
+            List<Expression<?>> rightParts, boolean negate) {
+        List<Expression<?>> all = new ArrayList<>(leftParts);
+        all.addAll(rightParts);
+        List<Predicate> predicates = new ArrayList<>();
+        for (Expression<?> part : all) {
+            predicates.add(negate ? criteriaBuilder.equal(part, part) : criteriaBuilder.notEqual(part, part));
+        }
+        Predicate[] each = predicates.toArray(new Predicate[0]);
+        return negate ? criteriaBuilder.and(each) : criteriaBuilder.or(each);
     }
 
     /**
