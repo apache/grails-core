@@ -852,7 +852,6 @@ public class JpaQueryBuilder {
                 .append(name)
                 .append(comparisonExpression);
         buildSubQuery(q, whereClause, position, parameters, conversionService, allowJoins, hibernateCompatible, subquery);
-        position = parameters.size();
         whereClause.append(CLOSE_BRACKET);
         return parameters.size();
     }

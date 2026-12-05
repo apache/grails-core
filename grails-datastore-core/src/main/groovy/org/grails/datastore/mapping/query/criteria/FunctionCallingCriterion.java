@@ -36,7 +36,7 @@ import org.grails.datastore.mapping.query.Query;
  * Example in SQL: year(date) == 2007 where the function is 'year', the property 'date' and the value is '2007'
  *
  * <p>The {@code public static} members ({@code SUPPORTED_FUNCTIONS}, {@code requireSupported}, {@code isWholeInt},
- * {@code isFractional} and {@code convertOperand}) are internal to GORM: the Hibernate modules and the query builder
+ * {@code isFractional}, {@code returnsText} and {@code convertOperand}) are internal to GORM: the Hibernate modules and the query builder
  * call them from other packages. They may change in a minor release.</p>
  */
 public class FunctionCallingCriterion extends Query.PropertyNameCriterion {
@@ -60,6 +60,16 @@ public class FunctionCallingCriterion extends Query.PropertyNameCriterion {
             throw new InvalidDataAccessResourceUsageException("Unsupported function defined in query [" + functionName +
                     "]. The functions supported are " + SUPPORTED_FUNCTIONS);
         }
+    }
+
+    /**
+     * Whether a function returns text, as {@code lower}, {@code upper} and {@code trim} do. The others return a number, which a
+     * pattern of {@code like} cannot be compared with.
+     *
+     * @param functionName the name of a supported function
+     */
+    public static boolean returnsText(String functionName) {
+        return "lower".equals(functionName) || "upper".equals(functionName) || "trim".equals(functionName);
     }
 
     private static final BigDecimal INT_MIN = BigDecimal.valueOf(Integer.MIN_VALUE);
@@ -117,10 +127,7 @@ public class FunctionCallingCriterion extends Query.PropertyNameCriterion {
         if (value == null) {
             return null;
         }
-        Class<?> targetType = switch (functionName) {
-            case "lower", "upper", "trim" -> String.class;
-            default -> Integer.class;
-        };
+        Class<?> targetType = returnsText(functionName) ? String.class : Integer.class;
         if (value instanceof CharSequence) {
             // a GString or any other text is bound as the text it holds, not as the object
             value = value.toString();

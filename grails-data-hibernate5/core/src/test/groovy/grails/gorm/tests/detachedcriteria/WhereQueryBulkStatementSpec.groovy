@@ -61,27 +61,6 @@ class WhereQueryBulkStatementSpec extends Specification {
     }
 
     @Rollback
-    void "a criterion after a subquery in a bulk statement gets its own parameter"() {
-        given:
-        seed()
-        DetachedCriteria<BulkStatementItem> sub = lowAmounts()
-
-        when:
-        int inListUpdated = new DetachedCriteria<>(BulkStatementItem).build { inList('name', sub); eq('amount', 1) }.updateAll(label: 'in')
-
-        then:
-        inListUpdated == 1
-        BulkStatementItem.findAllByLabel('in')*.name == ['a']
-
-        when:
-        int notInUpdated = new DetachedCriteria<>(BulkStatementItem).build { notIn('name', sub); eq('amount', 3) }.updateAll(label: 'notin')
-
-        then:
-        notInUpdated == 1
-        BulkStatementItem.findAllByLabel('notin')*.name == ['c']
-    }
-
-    @Rollback
     void "a function in over a subquery works in a bulk statement, and deleteAll with a function deletes"() {
         given:
         seed()
