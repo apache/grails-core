@@ -618,6 +618,55 @@ class RequestedJoinSortedPageSpec extends GrailsDataTckSpec<GrailsDataHibernate7
         'new DetachedCriteria(Book).join(author, RIGHT).sort(author.name)'            | { new DetachedCriteria(RequestedJoinSortedPageBook).join('author', JoinType.RIGHT).sort('author.name').list() }        || 'Emma[Austen]+It[King]+null'
     }
 
+    /**
+     * A join type for {@code author.name} in the {@code fetch} argument of a list, next to a sort by the name of the
+     * author, with the books and the authors of the feature above. A detached criteria, a where query, a dynamic
+     * finder and {@code findAllWhere} list the books of the list without the join type, for each join type, as GORM
+     * for Hibernate 5 does: the sort joins the author with an inner join, which leaves Anonymous out, and a right join
+     * adds no row for Orphan. The criterion of {@code findAllWhere([author: null])} keeps Anonymous alone, so the list
+     * is empty, and it would show a join type that decided the join of the sort: a left join would list Anonymous, and
+     * a right join {@code null} for the row of Orphan, whose book columns are empty and so match the criterion as
+     * well. The {@code list} of a criteria query lists the same books for an inner and a right join, and keeps
+     * Anonymous for a left join, as Hibernate 5 does, whose criteria query makes the join of a sort through an
+     * association a left join for a left join requested for any path below the association, also for a property, as
+     * with {@code join('author.name', JoinType.LEFT)} above.
+     *
+     * <p>8.0.x (847e06d5f92) failed each call with a join type with a {@code SemanticException}, as the name of the
+     * author is not joinable, except the {@code list} of a criteria query, which ignored its {@code fetch} argument and
+     * listed Emma and It for each join type. At 1bc7c2f1068 the join type decided the join of the sort: a left join
+     * kept Anonymous in each form, and a right join listed {@code null} for Orphan in the detached criteria, the
+     * criteria query and {@code findAllWhere}; the criterion on the title of the where query and of the dynamic finder
+     * leaves that row out. The author is left to be read, as by the list without a join type on 8.0.x; Hibernate 5
+     * loads it through the join of the sort.</p>
+     */
+    void 'the books of the list #call read #expected'() {
+        expect:
+        attempt { books(query.call()) } == expected
+
+        where:
+        call                                                                                  | query                                                                                                                       || expected
+        'new DetachedCriteria(Book).list(fetch: [author.name: LEFT], sort: author.name)'      | { new DetachedCriteria(RequestedJoinSortedPageBook).list(fetch: ['author.name': JoinType.LEFT], sort: 'author.name') }      || 'Emma[lazy]+It[lazy]'
+        'Book.where { }.list(fetch: [author.name: LEFT], sort: author.name)'                  | { RequestedJoinSortedPageBook.where { title ==~ '%' }.list(fetch: ['author.name': JoinType.LEFT], sort: 'author.name') }    || 'Emma[lazy]+It[lazy]'
+        'Book.findAllByTitleLike(%, [fetch: [author.name: LEFT], sort: author.name])'         | { RequestedJoinSortedPageBook.findAllByTitleLike('%', [fetch: ['author.name': JoinType.LEFT], sort: 'author.name']) }       || 'Emma[lazy]+It[lazy]'
+        'Book.findAllWhere([author: null], [fetch: [author.name: LEFT], sort: author.name])'  | { RequestedJoinSortedPageBook.findAllWhere([author: null], [fetch: ['author.name': JoinType.LEFT], sort: 'author.name']) }  || ''
+        'Book.createCriteria().list(fetch: [author.name: LEFT], sort: author.name) { }'       | { RequestedJoinSortedPageBook.createCriteria().list(fetch: ['author.name': JoinType.LEFT], sort: 'author.name') { } }       || 'Anonymous[none]+Emma[lazy]+It[lazy]'
+        'new DetachedCriteria(Book).list(fetch: [author.name: INNER], sort: author.name)'     | { new DetachedCriteria(RequestedJoinSortedPageBook).list(fetch: ['author.name': JoinType.INNER], sort: 'author.name') }     || 'Emma[lazy]+It[lazy]'
+        'Book.where { }.list(fetch: [author.name: INNER], sort: author.name)'                 | { RequestedJoinSortedPageBook.where { title ==~ '%' }.list(fetch: ['author.name': JoinType.INNER], sort: 'author.name') }   || 'Emma[lazy]+It[lazy]'
+        'Book.findAllByTitleLike(%, [fetch: [author.name: INNER], sort: author.name])'        | { RequestedJoinSortedPageBook.findAllByTitleLike('%', [fetch: ['author.name': JoinType.INNER], sort: 'author.name']) }      || 'Emma[lazy]+It[lazy]'
+        'Book.findAllWhere([author: null], [fetch: [author.name: INNER], sort: author.name])' | { RequestedJoinSortedPageBook.findAllWhere([author: null], [fetch: ['author.name': JoinType.INNER], sort: 'author.name']) } || ''
+        'Book.createCriteria().list(fetch: [author.name: INNER], sort: author.name) { }'      | { RequestedJoinSortedPageBook.createCriteria().list(fetch: ['author.name': JoinType.INNER], sort: 'author.name') { } }      || 'Emma[lazy]+It[lazy]'
+        'new DetachedCriteria(Book).list(fetch: [author.name: RIGHT], sort: author.name)'     | { new DetachedCriteria(RequestedJoinSortedPageBook).list(fetch: ['author.name': JoinType.RIGHT], sort: 'author.name') }     || 'Emma[lazy]+It[lazy]'
+        'Book.where { }.list(fetch: [author.name: RIGHT], sort: author.name)'                 | { RequestedJoinSortedPageBook.where { title ==~ '%' }.list(fetch: ['author.name': JoinType.RIGHT], sort: 'author.name') }   || 'Emma[lazy]+It[lazy]'
+        'Book.findAllByTitleLike(%, [fetch: [author.name: RIGHT], sort: author.name])'        | { RequestedJoinSortedPageBook.findAllByTitleLike('%', [fetch: ['author.name': JoinType.RIGHT], sort: 'author.name']) }      || 'Emma[lazy]+It[lazy]'
+        'Book.findAllWhere([author: null], [fetch: [author.name: RIGHT], sort: author.name])' | { RequestedJoinSortedPageBook.findAllWhere([author: null], [fetch: ['author.name': JoinType.RIGHT], sort: 'author.name']) } || ''
+        'Book.createCriteria().list(fetch: [author.name: RIGHT], sort: author.name) { }'      | { RequestedJoinSortedPageBook.createCriteria().list(fetch: ['author.name': JoinType.RIGHT], sort: 'author.name') { } }      || 'Emma[lazy]+It[lazy]'
+        'new DetachedCriteria(Book).list(sort: author.name)'                                  | { new DetachedCriteria(RequestedJoinSortedPageBook).list(sort: 'author.name') }                                             || 'Emma[lazy]+It[lazy]'
+        'Book.where { }.list(sort: author.name)'                                              | { RequestedJoinSortedPageBook.where { title ==~ '%' }.list(sort: 'author.name') }                                           || 'Emma[lazy]+It[lazy]'
+        'Book.findAllByTitleLike(%, [sort: author.name])'                                     | { RequestedJoinSortedPageBook.findAllByTitleLike('%', [sort: 'author.name']) }                                              || 'Emma[lazy]+It[lazy]'
+        'Book.findAllWhere([author: null], [sort: author.name])'                              | { RequestedJoinSortedPageBook.findAllWhere([author: null], [sort: 'author.name']) }                                         || ''
+        'Book.createCriteria().list(sort: author.name) { }'                                   | { RequestedJoinSortedPageBook.createCriteria().list(sort: 'author.name') { } }                                              || 'Emma[lazy]+It[lazy]'
+    }
+
     void 'the pages and the total of a list that fetches the members and sorts by their badge name the same teams: #key'() {
         given:
         calls2()
