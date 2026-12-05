@@ -1,0 +1,177 @@
+/*
+ *  Licensed to the Apache Software Foundation (ASF) under one
+ *  or more contributor license agreements.  See the NOTICE file
+ *  distributed with this work for additional information
+ *  regarding copyright ownership.  The ASF licenses this file
+ *  to you under the Apache License, Version 2.0 (the
+ *  "License"); you may not use this file except in compliance
+ *  with the License.  You may obtain a copy of the License at
+ *
+ *    https://www.apache.org/licenses/LICENSE-2.0
+ *
+ *  Unless required by applicable law or agreed to in writing,
+ *  software distributed under the License is distributed on an
+ *  "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY
+ *  KIND, either express or implied.  See the License for the
+ *  specific language governing permissions and limitations
+ *  under the License.
+ */
+package grails.gorm.tests
+
+import grails.gorm.DetachedCriteria
+import grails.gorm.annotation.Entity
+import org.hibernate.FetchMode
+import org.hibernate.Hibernate
+import spock.lang.Issue
+
+@Issue('https://github.com/apache/grails-core/issues/14343')
+class FetchJoinToOneSpec extends HibernateGormDatastoreSpec {
+
+    void setupSpec() {
+        manager.registerDomainClasses(FjFlight, FjLocation)
+    }
+
+    private long statements() {
+        manager.sessionFactory.statistics.prepareStatementCount
+    }
+
+    void setup() {
+        manager.sessionFactory.statistics.statisticsEnabled = true
+        (1..3).each { new FjFlight(number: "F$it", destination: new FjLocation(city: "c$it").save(), origin: new FjLocation(city: "o$it").save()).save() }
+        session.flush()
+        session.clear()
+    }
+
+    void "findAll loads a to-one association mapped with fetch join in one statement"() {
+        given:
+        long before = statements()
+
+        when:
+        List<FjFlight> flights = FjFlight.findAll()
+        List<String> cities = flights*.destination*.city
+
+        then:
+        cities.sort() == ['c1', 'c2', 'c3']
+        statements() - before <= 2
+    }
+
+    void "list and the criteria builder honour the mapping too"() {
+        when:
+        long before = statements()
+        FjFlight.list()*.destination*.city
+        long listStatements = statements() - before
+        session.clear()
+        before = statements()
+        FjFlight.createCriteria().list { }*.destination*.city
+
+        then: 'the join-mapped association costs no extra statement per row'
+        listStatements <= 2
+        statements() - before <= 2
+    }
+
+    void "the total count of a paged list does not fetch the join-mapped association"() {
+        when:
+        def flights = FjFlight.list(max: 2)
+
+        then:
+        flights.size() == 2
+        flights.totalCount == 3
+    }
+
+    void "the total count of a paged criteria does not fetch the join-mapped association"() {
+        when:
+        def flights = FjFlight.createCriteria().list(max: 2) { }
+
+        then:
+        flights.size() == 2
+        flights.totalCount == 3
+    }
+
+    private static final Map<String, Closure> FETCH_REQUESTS = [
+        'the criteria builder'        : { String assoc, String mode ->
+            FjFlight.createCriteria().list {
+                if (mode != 'none') {
+                    fetchMode(assoc, mode == 'select' ? FetchMode.SELECT : FetchMode.JOIN)
+                }
+            }
+        },
+        'a detached criteria'         : { String assoc, String mode ->
+            DetachedCriteria<FjFlight> criteria = new DetachedCriteria<FjFlight>(FjFlight)
+            if (mode == 'select') {
+                criteria = criteria.select(assoc)
+            } else if (mode == 'join') {
+                criteria = criteria.join(assoc)
+            }
+            criteria.list()
+        },
+        'the fetch argument of list'  : { String assoc, String mode ->
+            mode == 'none' ? FjFlight.list() : FjFlight.list(fetch: [(assoc): mode])
+        },
+        'a where query'               : { String assoc, String mode ->
+            mode == 'none' ? FjFlight.where { number != null }.list() : FjFlight.where { number != null }.list(fetch: [(assoc): mode])
+        },
+        'a dynamic finder'            : { String assoc, String mode ->
+            mode == 'none' ? FjFlight.findAllByNumberLike('F%') : FjFlight.findAllByNumberLike('F%', [fetch: [(assoc): mode]])
+        },
+    ]
+
+    void "the list of flights through #request with #mode for #assoc costs #expectedStatements statements and has #state"() {
+        given:
+        long before = statements()
+
+        when:
+        List<FjFlight> flights = FETCH_REQUESTS[request].call(assoc, mode)
+        long used = statements() - before
+        List<Boolean> initialized = flights.collect { Hibernate.isInitialized(it."$assoc") }
+
+        then: 'the rows are the same whatever the association is loaded with'
+        flights*.number.sort() == ['F1', 'F2', 'F3']
+
+        and: 'a fetch join is one statement; the destination is mapped eager, so a select for it is a statement for each location'
+        used == expectedStatements
+
+        and:
+        initialized.every { it == loaded }
+
+        where:
+        [request, assoc, mode] << [
+                FETCH_REQUESTS.keySet().toList(), ['destination', 'origin'], ['none', 'select', 'join']].combinations()
+                .findAll { String request, String assoc, String mode ->
+                    // a select is a fetch mode of the criteria builder and of the fetch argument of list: through a detached criteria,
+                    // a where query and a finder it is a projection of the association with Hibernate 7
+                    (mode != 'select' || request in ['the criteria builder', 'the fetch argument of list']) &&
+                    // fetchMode(path, JOIN) of the criteria builder does not fetch a lazy association, on 8.0.x as well
+                    !(request == 'the criteria builder' && mode == 'join' && assoc == 'origin')
+                }
+        expectedStatements = (assoc == 'destination' && mode == 'select') ? 4 : 1
+        // the destination is mapped eager, so it is loaded with the flights however the query asks; the origin is loaded by a join only
+        loaded = assoc == 'destination' || mode == 'join'
+        state = loaded ? 'it loaded' : 'it left to load'
+    }
+
+    void "an association without fetch join stays lazy"() {
+        when:
+        long before = statements()
+        FjFlight.findAll()*.origin*.city
+        long used = statements() - before
+
+        then: 'one statement for the flights, one per origin location'
+        used >= 4
+    }
+}
+
+@Entity
+class FjLocation {
+    String city
+}
+
+@Entity
+class FjFlight {
+    String number
+    FjLocation destination
+    FjLocation origin
+
+    static mapping = {
+        destination fetch: 'join'
+    }
+}

@@ -38,6 +38,7 @@ import jakarta.persistence.criteria.Join;
 import jakarta.persistence.criteria.ParameterExpression;
 import jakarta.persistence.criteria.Path;
 import jakarta.persistence.criteria.Predicate;
+import jakarta.persistence.criteria.Root;
 import jakarta.persistence.criteria.Subquery;
 
 import org.hibernate.query.criteria.HibernateCriteriaBuilder;
@@ -169,6 +170,38 @@ public class PredicateGenerator {
             .filter(Objects::nonNull)
             .toList()
             .toArray(new Predicate[0]);
+    }
+
+    /**
+     * The test that one element of a collection of basic values satisfies every restriction of a block: a correlated
+     * subquery over the elements of the collection of the row, whose element is one of the values of each restriction.
+     * The database compares the element, the column, with the values, so it applies the collation of the column, as it does for a
+     * restriction of its own, and numbers are compared as the numbers they store.
+     */
+    @SuppressWarnings({"unchecked", "rawtypes"})
+    private Predicate sameElement(AbstractQuery<?> criteriaQuery, From<?, ?> root, GrailsHibernatePersistentEntity entity,
+            String propertyName, Expression<?> propertyPath, ElementsInAll all) {
+        List<List<Object>> restrictions = new ArrayList<>();
+        for (List<Object> values : all.getRestrictions()) {
+            List<Object> converted = new ArrayList<>();
+            for (Object value : values) {
+                converted.add(convertValue(entity, propertyName, value, propertyPath));
+            }
+            if (converted.isEmpty()) {
+                // no element is one of no values
+                return criteriaBuilder.disjunction();
+            }
+            restrictions.add(converted);
+        }
+        Subquery<Integer> elements = criteriaQuery.subquery(Integer.class);
+        From<?, ?> owner = root instanceof Root<?> rootOwner ? elements.correlate((Root) rootOwner) : elements.correlate((Join) root);
+        Join<?, Object> element = owner.join(propertyName);
+        List<Predicate> conditions = new ArrayList<>();
+        for (List<Object> values : restrictions) {
+            conditions.add(element.in(values));
+        }
+        elements.select(criteriaBuilder.literal(1)).where(conditions.toArray(new Predicate[0]));
+        return criteriaBuilder.exists(elements);
     }
 
     private boolean isCollectionPath(Expression<?> expression) {
@@ -414,6 +447,9 @@ public class PredicateGenerator {
                 // For collection properties, we use "member of" for each value joined with OR
                 if (converted.isEmpty()) {
                     return criteriaBuilder.disjunction(); // Always false for empty IN on collection
+                }
+                if (pc instanceof ElementsInAll all) {
+                    return sameElement(criteriaQuery, root, entity, propertyName, propertyPath, all);
                 }
                 Predicate[] memberOfPredicates = converted.stream()
                     .map(v -> criteriaBuilder.isMember((Object) v, (Expression) resolveCollectionPath(propertyPath)))

@@ -25,6 +25,7 @@ import java.util.HashMap;
 import java.util.Iterator;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 import jakarta.persistence.LockModeType;
 import jakarta.persistence.criteria.CriteriaBuilder;
@@ -59,10 +60,12 @@ import org.grails.datastore.mapping.model.types.Association;
 import org.grails.datastore.mapping.model.types.Basic;
 import org.grails.datastore.mapping.model.types.Embedded;
 import org.grails.datastore.mapping.model.types.ToMany;
+import org.grails.datastore.mapping.model.types.ToOne;
 import org.grails.datastore.mapping.reflect.ClassUtils;
 import org.grails.orm.hibernate.cfg.AbstractGrailsDomainBinder;
 import org.grails.orm.hibernate.cfg.GrailsHibernateUtil;
 import org.grails.orm.hibernate.cfg.Mapping;
+import org.grails.orm.hibernate.cfg.PropertyConfig;
 
 /**
  * Utility methods for configuring Hibernate queries
@@ -174,6 +177,21 @@ public class GrailsHibernateQueryUtils {
     }
 
     /**
+     * Applies the {@code fetch: 'join'} mapping of to-one associations to a query, which Hibernate
+     * only honours on its own for {@code Criteria} and {@code get()}.
+     */
+    @SuppressWarnings("rawtypes")
+    private static void fetchJoinMappedToOneAssociations(PersistentEntity entity, Root queryRoot, Set explicitFetches) {
+        for (PersistentProperty property : entity.getPersistentProperties()) {
+            if (property instanceof ToOne && !(property instanceof Embedded) && !explicitFetches.contains(property.getName()) &&
+                    property.getMapping() != null && property.getMapping().getMappedForm() instanceof PropertyConfig &&
+                    ((PropertyConfig) property.getMapping().getMappedForm()).getFetchMode() == FetchMode.JOIN) {
+                queryRoot.fetch(property.getName(), JoinType.LEFT);
+            }
+        }
+    }
+
+    /**
      * Populates criteria arguments for the given target class and arguments map
      *
      * @param entity The {@link org.grails.datastore.mapping.model.PersistentEntity} instance
@@ -231,6 +249,9 @@ public class GrailsHibernateQueryUtils {
                     fetchWithJoinType(entity, query, queryRoot, criteriaBuilder, associationName, JoinType.LEFT);
                 }
             }
+        }
+        if (useDefaultMapping && entity.getJavaClass().equals(query.getResultType())) {
+            fetchJoinMappedToOneAssociations(entity, queryRoot, fetchObj instanceof Map ? ((Map) fetchObj).keySet() : Collections.emptySet());
         }
 
         addSortArguments(entity, query, queryRoot, criteriaBuilder, argMap, useDefaultMapping, Collections.emptyMap());

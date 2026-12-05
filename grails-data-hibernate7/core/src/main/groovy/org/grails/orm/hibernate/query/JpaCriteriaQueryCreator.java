@@ -23,6 +23,7 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 
+import jakarta.persistence.FetchType;
 import jakarta.persistence.criteria.AbstractQuery;
 import jakarta.persistence.criteria.CriteriaBuilder;
 import jakarta.persistence.criteria.CriteriaQuery;
@@ -35,6 +36,7 @@ import jakarta.persistence.criteria.Path;
 import jakarta.persistence.criteria.Root;
 import jakarta.persistence.metamodel.Attribute;
 
+import org.hibernate.FetchMode;
 import org.hibernate.query.criteria.HibernateCriteriaBuilder;
 import org.hibernate.query.criteria.JpaCriteriaQuery;
 import org.hibernate.query.criteria.JpaSubQuery;
@@ -51,6 +53,7 @@ import org.grails.datastore.mapping.model.types.ToOne;
 import org.grails.datastore.mapping.query.Query;
 import org.grails.orm.hibernate.cfg.HibernateMappingContext;
 import org.grails.orm.hibernate.cfg.domainbinding.hibernate.GrailsHibernatePersistentEntity;
+import org.grails.orm.hibernate.cfg.domainbinding.hibernate.HibernatePersistentProperty;
 
 /**
  * A class that creates a JPA {@link CriteriaQuery} from a GORM {@link Query} and {@link DetachedCriteria}.
@@ -173,6 +176,20 @@ public class JpaCriteriaQueryCreator<T> {
         Set<String> fetched = new HashSet<>();
         boolean entitySelect = projectionList.stream().noneMatch(p -> !(p instanceof Query.DistinctProjection));
         if (entitySelect && hibernateQuery != null) {
+            Set<String> requestedFetches = new HashSet<>(hibernateQuery.getFetchJoinPaths());
+            for (PersistentProperty<?> property : entity.getPersistentProperties()) {
+                // The fetch: 'join' mapping of a to-one association applies to every full-entity query that does not request it
+                // unless the caller names the association with an explicit select, which the mapping does not override
+                if (property instanceof ToOne && !(property instanceof Embedded) && !requestedFetches.contains(property.getName()) &&
+                        detachedCriteria.getFetchStrategies().get(property.getName()) != FetchType.LAZY &&
+                        property instanceof HibernatePersistentProperty hibernateProperty &&
+                        hibernateProperty.getHibernateMappedForm() != null &&
+                        hibernateProperty.getHibernateMappedForm().getFetchMode() == FetchMode.JOIN) {
+                    JoinType mappedJoinType = joinTypes.getOrDefault(property.getName(), JoinType.LEFT);
+                    root.fetch(property.getName(), mappedJoinType);
+                    fetched.add(property.getName());
+                }
+            }
             for (String fetchPath : hibernateQuery.getFetchJoinPaths()) {
                 if (fetchPath == null || fetchPath.indexOf('.') >= 0) {
                     continue;

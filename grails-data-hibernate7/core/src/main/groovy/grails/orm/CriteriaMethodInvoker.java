@@ -41,6 +41,7 @@ import org.grails.datastore.mapping.model.PersistentProperty;
 import org.grails.datastore.mapping.model.types.Association;
 import org.grails.datastore.mapping.query.Query;
 import org.grails.orm.hibernate.cfg.domainbinding.hibernate.GrailsHibernatePersistentEntity;
+import org.grails.orm.hibernate.query.ElementsInAll;
 import org.grails.orm.hibernate.query.HibernatePagedResultList;
 import org.grails.orm.hibernate.query.HibernateQuery;
 import org.grails.orm.hibernate.query.HibernateQueryArgument;
@@ -238,6 +239,15 @@ public class CriteriaMethodInvoker {
             // intentionally ignored.
             final boolean embedded =
                     attribute.getPersistentAttributeType() == Attribute.PersistentAttributeType.EMBEDDED;
+
+            if (attribute.getPersistentAttributeType() == Attribute.PersistentAttributeType.ELEMENT_COLLECTION) {
+                ElementCollectionRestrictions restrictions = new ElementCollectionRestrictions(hibernateQuery, name);
+                callable.setDelegate(restrictions);
+                callable.setResolveStrategy(Closure.DELEGATE_ONLY);
+                callable.call();
+                restrictions.apply();
+                return name;
+            }
 
             if (attribute.isAssociation() || embedded) {
                 Class<?> oldTargetClass = builder.getTargetClass();
@@ -533,5 +543,63 @@ public class CriteriaMethodInvoker {
         callable.setDelegate(builder);
         callable.setResolveStrategy(Closure.DELEGATE_FIRST);
         callable.call();
+    }
+
+    /**
+     * The criteria available inside a block over a collection of basic values (for example enums):
+     * the values are addressed through the {@code elements} pseudo property, as in Hibernate 5.
+     */
+    private static final class ElementCollectionRestrictions {
+
+        private static final String ELEMENTS = "elements";
+
+        private final HibernateQuery query;
+        private final String collection;
+        // The values that each restriction of the block accepts: every restriction is a test of the same element, as in
+        // Hibernate 5, so an element has to satisfy all of them and no element has to be found for each.
+        private final java.util.List<Collection<?>> restrictions = new java.util.ArrayList<>();
+
+        private ElementCollectionRestrictions(HibernateQuery query, String collection) {
+            this.query = query;
+            this.collection = collection;
+        }
+
+        public Object eq(String property, Object value) {
+            return in(property, java.util.List.of(value));
+        }
+
+        public Object in(String property, Collection<?> values) {
+            requireElements(property);
+            restrictions.add(new java.util.ArrayList<>(values));
+            return this;
+        }
+
+        /**
+         * Adds the restriction of the block to the query. A block with one restriction is a test of its values. A block
+         * with several is a test of one element: the database looks for an element that is one of the values of each, so
+         * it compares them as it compares the column, with the collation of the column, and numbers as the numbers they store
+         * (1.0 and 1.00 are not equal as Java values).
+         */
+        private void apply() {
+            if (restrictions.isEmpty()) {
+                return;
+            }
+            if (restrictions.size() == 1) {
+                query.in(collection, new java.util.ArrayList<>(new java.util.LinkedHashSet<>(restrictions.get(0))));
+                return;
+            }
+            query.getDetachedCriteria().add(new ElementsInAll(collection, restrictions));
+        }
+
+        public Object inList(String property, Collection<?> values) {
+            return in(property, values);
+        }
+
+        private void requireElements(String property) {
+            if (!ELEMENTS.equals(property)) {
+                throw new IllegalArgumentException("Only the [" + ELEMENTS + "] property can be queried on the collection of basic values [" +
+                        collection + "], not [" + property + "]");
+            }
+        }
     }
 }
