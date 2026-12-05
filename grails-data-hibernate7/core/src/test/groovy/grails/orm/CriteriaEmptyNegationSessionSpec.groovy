@@ -129,6 +129,37 @@ class CriteriaEmptyNegationSessionSpec extends Specification {
         [position, entry] << [POSITIONS.keySet().toList(), ENTRY_POINTS.keySet().toList()].combinations()
     }
 
+    private static final Map<String, Closure> NEXT_QUERIES = [
+        'a list with a closure'           : { c -> c.list { eq('title', 'kept') }*.title },
+        'steps, then list()'              : { c -> c.eq('title', 'kept'); c.list()*.title },
+        'steps, then singleResult()'      : { c -> c.eq('title', 'kept'); [c.singleResult().title] },
+    ]
+
+    void "a builder that the caller keeps runs #next after #refusing refused an empty negation #position"() {
+        expect:
+        EmptyNegationBook.withNewSession {
+            def c = EmptyNegationBook.createCriteria()
+            Closure steps = POSITIONS[position].clone() as Closure
+            steps.delegate = c
+            steps.resolveStrategy = Closure.DELEGATE_FIRST
+            steps.call()
+            boolean refused = false
+            try {
+                refusing == 'list()' ? c.list() : c.singleResult()
+            }
+            catch (IllegalArgumentException e) {
+                refused = e.message == MESSAGE
+            }
+            assert refused
+            assert sessionBound()
+            assert NEXT_QUERIES[next].call(c) == ['kept']
+            true
+        }
+
+        where:
+        [position, refusing, next] << [POSITIONS.keySet().toList(), ['list()', 'singleResult()'], NEXT_QUERIES.keySet().toList()].combinations()
+    }
+
     void "a criteria with a negation that holds a condition is not refused by #entry"() {
         when:
         def result = ENTRY_POINTS[entry].call({ not { eq('title', 'other') } })

@@ -1400,6 +1400,9 @@ public class HibernateCriteriaBuilder extends GroovyObjectSupport implements Bui
      */
     void rejectEmptyNegation() {
         if (CriteriaMethodInvoker.hasEmptyNegation(hibernateQuery.getDetachedCriteria().getCriteria())) {
+            // the refused query is dropped with the criteria it holds, as the query of a call that ran is, so that a builder that the
+            // caller keeps runs its next query without the negation that was refused
+            resetQueryState();
             throwRuntimeException(new IllegalArgumentException("Logical expression [not] must contain at least 1 expression"));
         }
     }
