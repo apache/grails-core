@@ -515,7 +515,12 @@ class HibernateGormStaticApi<D> extends GormStaticApi<D> {
         }
         DynamicFinder.populateArgumentsForCriteria(persistentClass, query, criteriaArguments)
         if (query instanceof HibernateQuery) {
-            applyQuerySettings((HibernateQuery) query, args, requestsJoinType(args))
+            // a sorted call hands the driver a fetchSize argument that is not positive in place of the fetch size hint,
+            // also with a join type, as GORM for Hibernate 5 does, which reads no fetch size hint there
+            Object fetchSizeArgument = args.get(HibernateQueryArgument.FETCH_SIZE.value())
+            boolean handsFetchSizeArgument = requestsSort(args) && fetchSizeArgument != null &&
+                    HqlQueryMethods.toInteger(fetchSizeArgument) <= 0
+            applyQuerySettings((HibernateQuery) query, args, requestsJoinType(args) && !handsFetchSizeArgument)
             if (requestsJoinType(args)) {
                 applyRemainingHints((HibernateQuery) query, args)
             }
@@ -613,7 +618,8 @@ class HibernateGormStaticApi<D> extends GormStaticApi<D> {
             query.setTimeout((int) Math.round(HqlQueryMethods.toInteger(args.get(AvailableHints.HINT_SPEC_QUERY_TIMEOUT)) / 1000.0d))
         }
         // a sorted findWhere or findAllWhere without a join type hands the driver the fetchSize argument only, as GORM
-        // for Hibernate 5 does, which reads no fetch size hint there
+        // for Hibernate 5 does, which reads no fetch size hint there, and so does one with a join type for a
+        // fetchSize argument that is not positive
         Object fetchSize = handsHintedFetchSize && args.containsKey(AvailableHints.HINT_FETCH_SIZE) ?
                 args.get(AvailableHints.HINT_FETCH_SIZE) : args.get(HibernateQueryArgument.FETCH_SIZE.value())
         if (fetchSize != null && HqlQueryMethods.toInteger(fetchSize) <= 0) {

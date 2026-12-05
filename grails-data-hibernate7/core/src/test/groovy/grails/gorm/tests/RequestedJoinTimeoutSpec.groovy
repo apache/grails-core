@@ -275,11 +275,10 @@ class RequestedJoinTimeoutSpec extends Specification {
 
     /**
      * A sorted {@code findWhere} and {@code findAllWhere} with a {@code fetchSize} argument that is not positive and
-     * the {@code org.hibernate.fetchSize} hint 10. Without a join type, the call hands the driver the argument, as GORM
-     * for Hibernate 5 on 7.0.x does, which reads no fetch size hint there: H2 rejects -1 with a
-     * {@code DataIntegrityViolationException}, and runs the statement with its default fetch size of 100 for 0. With a
-     * join type the hint wins, as on 8.0.x, and the statement runs with the fetch size 10; GORM for Hibernate 5 on
-     * 7.0.x has no fetch size hint and fails for -1 and runs with 100 for 0 there too, so these two rows differ from it.
+     * the {@code org.hibernate.fetchSize} hint 10 hand the driver the argument, with and without a join type, as GORM
+     * for Hibernate 5 on 7.0.x (f3e134d2445) does, which reads no fetch size hint there: H2 rejects -1 with a
+     * {@code DataIntegrityViolationException}, and runs the statement with its default fetch size of 100 for 0. On
+     * 8.0.x the hint won with a join type, and the statement ran with the fetch size 10.
      */
     @Unroll
     void 'sorted #api with a join type #typedFetch, the fetchSize #argument and the hint 10 runs with #expectedFetchSize or fails with #expectedFailure'() {
@@ -301,12 +300,69 @@ class RequestedJoinTimeoutSpec extends Specification {
         api            | typedFetch | argument || expectedFetchSize | expectedFailure
         'findWhere'    | false      | -1       || null              | 'DataIntegrityViolationException'
         'findAllWhere' | false      | -1       || null              | 'DataIntegrityViolationException'
-        'findWhere'    | true       | -1       || 10                | null
-        'findAllWhere' | true       | -1       || 10                | null
+        'findWhere'    | true       | -1       || null              | 'DataIntegrityViolationException'
+        'findAllWhere' | true       | -1       || null              | 'DataIntegrityViolationException'
         'findWhere'    | false      | 0        || 100               | null
         'findAllWhere' | false      | 0        || 100               | null
-        'findWhere'    | true       | 0        || 10                | null
-        'findAllWhere' | true       | 0        || 10                | null
+        'findWhere'    | true       | 0        || 100               | null
+        'findAllWhere' | true       | 0        || 100               | null
+    }
+
+    /**
+     * A sorted {@code findWhere} and {@code findAllWhere} with a positive {@code fetchSize} argument next to the
+     * {@code org.hibernate.fetchSize} hint, with the hint without the argument, or with the argument without the hint,
+     * with and without a join type. The values are those of the head before the call with a join type handed the
+     * driver an argument that is not positive (b7b5abfb987), which this change leaves as they were: the hint 10 takes
+     * the place of a positive argument, a sorted call without a join type leaves out a hint that is not positive, and
+     * one with a join type hands it to the driver, which runs with its default fetch size of 100 for 0 and rejects -1.
+     */
+    @Unroll
+    void 'sorted #api with a join type #typedFetch, the fetchSize #argument and the hint #hint runs with #expectedFetchSize and the assignments #expectedAssignments or fails with #expectedFailure'() {
+        given:
+        Map arguments = [sort: 'title']
+        if (argument != null) {
+            arguments.fetchSize = argument
+        }
+        if (hint != null) {
+            arguments.put('org.hibernate.fetchSize', hint)
+        }
+        if (typedFetch) {
+            arguments.fetch = [author: JoinType.LEFT]
+        }
+
+        when:
+        Map observed = observe(api, arguments, false)
+        Map actual = [titles: observed.titles, failure: observed.failure,
+                      fetchSizes: observed.statements*.fetchSizeAtExecution,
+                      assignments: observed.statements*.fetchSizeAssignments]
+
+        then:
+        actual == (expectedFailure ? [titles: null, failure: expectedFailure, fetchSizes: [], assignments: []] :
+                [titles: ['Timeout book'], failure: null, fetchSizes: [expectedFetchSize],
+                 assignments: [expectedAssignments]])
+
+        where:
+        api            | typedFetch | argument | hint || expectedFetchSize | expectedAssignments | expectedFailure
+        'findWhere'    | false      | 5        | 10   || 10                | [10]                | null
+        'findAllWhere' | false      | 5        | 10   || 10                | [10]                | null
+        'findWhere'    | true       | 5        | 10   || 10                | [10]                | null
+        'findAllWhere' | true       | 5        | 10   || 10                | [10]                | null
+        'findWhere'    | false      | null     | 10   || 10                | [10]                | null
+        'findAllWhere' | false      | null     | 10   || 10                | [10]                | null
+        'findWhere'    | true       | null     | 10   || 10                | [10]                | null
+        'findAllWhere' | true       | null     | 10   || 10                | [10]                | null
+        'findWhere'    | false      | null     | 0    || 100               | []                  | null
+        'findAllWhere' | false      | null     | 0    || 100               | []                  | null
+        'findWhere'    | true       | null     | 0    || 100               | [0]                 | null
+        'findAllWhere' | true       | null     | 0    || 100               | [0]                 | null
+        'findWhere'    | false      | null     | -1   || 100               | []                  | null
+        'findAllWhere' | false      | null     | -1   || 100               | []                  | null
+        'findWhere'    | true       | null     | -1   || null              | null                | 'DataIntegrityViolationException'
+        'findAllWhere' | true       | null     | -1   || null              | null                | 'DataIntegrityViolationException'
+        'findWhere'    | false      | 5        | null || 5                 | [5]                 | null
+        'findAllWhere' | false      | 5        | null || 5                 | [5]                 | null
+        'findWhere'    | true       | 5        | null || 5                 | [5]                 | null
+        'findAllWhere' | true       | 5        | null || 5                 | [5]                 | null
     }
 
     /**
