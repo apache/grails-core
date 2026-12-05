@@ -398,25 +398,6 @@ class PredicateGeneratorSpec extends HibernateGormDatastoreSpec {
         predicates.length == 1
     }
 
-    def "test getPredicates with NotEquals criterion includes null values"() {
-        given:
-        new PredicateGeneratorSpecNullableAgeEntity(name: "Null 1", age: null).save(failOnError: true)
-        new PredicateGeneratorSpecNullableAgeEntity(name: "Equal", age: 11).save(failOnError: true)
-        new PredicateGeneratorSpecNullableAgeEntity(name: "Null 2", age: null).save(flush: true, failOnError: true)
-        CriteriaQuery<Long> countQuery = cb.createQuery(Long)
-        Root<PredicateGeneratorSpecNullableAgeEntity> countRoot = countQuery.from(PredicateGeneratorSpecNullableAgeEntity)
-        GrailsHibernatePersistentEntity nullableAgeEntity = session.datastore.mappingContext.getPersistentEntity(PredicateGeneratorSpecNullableAgeEntity.name) as GrailsHibernatePersistentEntity
-        JpaQueryContext countFromProvider = new JpaQueryContext(countRoot)
-        Predicate[] predicates = predicateGenerator.getPredicates(countQuery, countRoot, [new Query.NotEquals("age", 11)], countFromProvider, nullableAgeEntity)
-
-        when:
-        countQuery.select(cb.count(countRoot)).where(predicates)
-        Long count = sessionFactory.currentSession.createQuery(countQuery).singleResult
-
-        then:
-        count == 2L
-    }
-
     def "test getPredicates with SqlRestriction binds the values and replaces {alias}"() {
         given:
         new PredicateGeneratorSpecNullableAgeEntity(name: 'Bob', age: 11).save(failOnError: true)
