@@ -560,9 +560,10 @@ public class GrailsDomainBinder implements MetadataContributor {
                     bound = declared;
                 }
             }
-            // The column the mapping gives the tenant id, as it is bound, or else the default one
+            // The column the mapping gives the tenant id, or else the default one, named as the binder's Column names
+            // it, so that a quoted name, such as [firm_id], is quoted for the dialect instead of sent as written
             String columnName = getColumnNameForPropertyAndPath(bound, EMPTY_PATH, null, sessionFactoryBeanName);
-            return ":tenantId = " + columnName;
+            return ":tenantId = " + new Column(columnName).getQuotedName();
         }
         else {
             return null;
