@@ -473,6 +473,314 @@ class RequestedJoinBulkPredicateSpec extends HibernateGormDatastoreSpec {
                 labelsByStatus: ['open': 'changed', 'held': 'held-row', (null): 'null-row']
         ]
     }
+
+    /**
+     * The call of sbglasius's review 6202157869 on the open, held and null entries of this spec:
+     * {@code eq('status', null).deleteAll()} deletes nothing, with and without {@code join('tags', JoinType.INNER)},
+     * whose selection of the identifiers binds the {@code null} as the statement does. The reviewer measured 0 for
+     * both on 8.0.x, which ignores the join type, and the {@code ConfigurationException} of the join at b7b5abfb987.
+     */
+    @Unroll
+    void 'deleteAll with eq(status, null) and requestedJoin=#requestedJoin of the open, held and null entries reads #expected'() {
+        given:
+        Map<String, Long> ids = idsByLabel()
+        DetachedCriteria<RequestedJoinBulkPredicateEntry> query = new DetachedCriteria(RequestedJoinBulkPredicateEntry).eq('status', null)
+        if (requestedJoin) {
+            query = query.join('tags', JoinType.INNER)
+        }
+
+        when:
+        Map observed = observeWrite('deleteAll', query, ids)
+
+        then:
+        observed == expected
+
+        where:
+        requestedJoin || expected
+        false         || ['failure':null, 'count':0, 'rows':['open-row':'open-row', 'held-row':'held-row', 'null-row':'null-row']]
+        true          || ['failure':null, 'count':0, 'rows':['open-row':'open-row', 'held-row':'held-row', 'null-row':'null-row']]
+    }
+
+    /**
+     * The queries of codeconsole's comment r4808046481 as matrei's review 6202176135 ran them: {@code ne('status',
+     * 'held')} at the top, outside an {@code inList('id', ...)} subquery or inside it, with and without
+     * {@code join('tags', JoinType.INNER)}, listed, updated and deleted, on the three tagged entries and again with two
+     * more entries without a tag (an open and a {@code null} one). An update or a delete writes the open entries and
+     * not the {@code null} ones, as its statement compares, and the requested inner join leaves out the entries
+     * without a tag; a list matches the {@code null} entries as well. The reviewer measured 8.0.x's results here,
+     * except that the inner join, which 8.0.x ignores, leaves out the entries without a tag. The rows of the three
+     * tagged entries that the features above already run (the writes outside and inside the subquery, the delete at the
+     * top with and without the join, and the update at the top without it) are not repeated here.
+     */
+    @Unroll
+    void '#operation with ne(status, held) #placement, requestedJoin=#requestedJoin and #untagged entries without a tag reads #expected'() {
+        given:
+        addUntaggedEntries(untagged)
+        Map<String, Long> ids = idsByLabel()
+        DetachedCriteria<RequestedJoinBulkPredicateEntry> query = new DetachedCriteria(RequestedJoinBulkPredicateEntry)
+        if (placement == 'at the top') {
+            query = query.ne('status', 'held')
+            if (requestedJoin) {
+                query = query.join('tags', JoinType.INNER)
+            }
+        }
+        else {
+            DetachedCriteria<RequestedJoinBulkPredicateEntry> selected = new DetachedCriteria(RequestedJoinBulkPredicateEntry).property('id')
+            if (placement == 'inside the subquery') {
+                selected = selected.ne('status', 'held')
+            }
+            else {
+                query = query.ne('status', 'held')
+            }
+            if (requestedJoin) {
+                selected = selected.join('tags', JoinType.INNER)
+            }
+            query = query.inList('id', selected)
+        }
+
+        when:
+        Map observed = operation == 'list' ? observeList(query) : observeWrite(operation, query, ids)
+
+        then:
+        observed == expected
+
+        where:
+        operation   | placement              | requestedJoin | untagged || expected
+        'list'      | 'at the top'           | false         | 2        || ['failure':null, 'labels':['null-row', 'null-untagged', 'open-row', 'open-untagged']]
+        'list'      | 'at the top'           | true          | 2        || ['failure':null, 'labels':['null-row', 'open-row']]
+        'list'      | 'outside the subquery' | false         | 2        || ['failure':null, 'labels':['null-row', 'null-untagged', 'open-row', 'open-untagged']]
+        'list'      | 'outside the subquery' | true          | 2        || ['failure':null, 'labels':['null-row', 'open-row']]
+        'list'      | 'inside the subquery'  | false         | 2        || ['failure':null, 'labels':['null-row', 'null-untagged', 'open-row', 'open-untagged']]
+        'list'      | 'inside the subquery'  | true          | 2        || ['failure':null, 'labels':['null-row', 'open-row']]
+        'updateAll' | 'at the top'           | false         | 2        || ['failure':null, 'count':2, 'rows':['open-row':'changed', 'held-row':'held-row', 'null-row':'null-row', 'open-untagged':'changed', 'null-untagged':'null-untagged']]
+        'updateAll' | 'at the top'           | true          | 2        || ['failure':null, 'count':1, 'rows':['open-row':'changed', 'held-row':'held-row', 'null-row':'null-row', 'open-untagged':'open-untagged', 'null-untagged':'null-untagged']]
+        'updateAll' | 'outside the subquery' | false         | 2        || ['failure':null, 'count':2, 'rows':['open-row':'changed', 'held-row':'held-row', 'null-row':'null-row', 'open-untagged':'changed', 'null-untagged':'null-untagged']]
+        'updateAll' | 'outside the subquery' | true          | 2        || ['failure':null, 'count':1, 'rows':['open-row':'changed', 'held-row':'held-row', 'null-row':'null-row', 'open-untagged':'open-untagged', 'null-untagged':'null-untagged']]
+        'updateAll' | 'inside the subquery'  | false         | 2        || ['failure':null, 'count':2, 'rows':['open-row':'changed', 'held-row':'held-row', 'null-row':'null-row', 'open-untagged':'changed', 'null-untagged':'null-untagged']]
+        'updateAll' | 'inside the subquery'  | true          | 2        || ['failure':null, 'count':1, 'rows':['open-row':'changed', 'held-row':'held-row', 'null-row':'null-row', 'open-untagged':'open-untagged', 'null-untagged':'null-untagged']]
+        'deleteAll' | 'at the top'           | false         | 2        || ['failure':null, 'count':2, 'rows':['open-row':'deleted', 'held-row':'held-row', 'null-row':'null-row', 'open-untagged':'deleted', 'null-untagged':'null-untagged']]
+        'deleteAll' | 'at the top'           | true          | 2        || ['failure':null, 'count':1, 'rows':['open-row':'deleted', 'held-row':'held-row', 'null-row':'null-row', 'open-untagged':'open-untagged', 'null-untagged':'null-untagged']]
+        'deleteAll' | 'outside the subquery' | false         | 2        || ['failure':null, 'count':2, 'rows':['open-row':'deleted', 'held-row':'held-row', 'null-row':'null-row', 'open-untagged':'deleted', 'null-untagged':'null-untagged']]
+        'deleteAll' | 'outside the subquery' | true          | 2        || ['failure':null, 'count':1, 'rows':['open-row':'deleted', 'held-row':'held-row', 'null-row':'null-row', 'open-untagged':'open-untagged', 'null-untagged':'null-untagged']]
+        'deleteAll' | 'inside the subquery'  | false         | 2        || ['failure':null, 'count':2, 'rows':['open-row':'deleted', 'held-row':'held-row', 'null-row':'null-row', 'open-untagged':'deleted', 'null-untagged':'null-untagged']]
+        'deleteAll' | 'inside the subquery'  | true          | 2        || ['failure':null, 'count':1, 'rows':['open-row':'deleted', 'held-row':'held-row', 'null-row':'null-row', 'open-untagged':'open-untagged', 'null-untagged':'null-untagged']]
+        'list'      | 'at the top'           | false         | 0        || ['failure':null, 'labels':['null-row', 'open-row']]
+        'list'      | 'at the top'           | true          | 0        || ['failure':null, 'labels':['null-row', 'open-row']]
+        'list'      | 'outside the subquery' | false         | 0        || ['failure':null, 'labels':['null-row', 'open-row']]
+        'list'      | 'outside the subquery' | true          | 0        || ['failure':null, 'labels':['null-row', 'open-row']]
+        'list'      | 'inside the subquery'  | false         | 0        || ['failure':null, 'labels':['null-row', 'open-row']]
+        'list'      | 'inside the subquery'  | true          | 0        || ['failure':null, 'labels':['null-row', 'open-row']]
+        'updateAll' | 'at the top'           | true          | 0        || ['failure':null, 'count':1, 'rows':['open-row':'changed', 'held-row':'held-row', 'null-row':'null-row']]
+    }
+
+    /**
+     * Reads and writes with a {@code null} in {@code eq}, {@code ne}, {@code isNull} and {@code inList}, plain, negated
+     * and in a subquery of the identifiers, with and without {@code join('tags', JoinType.INNER)}, of the three tagged
+     * entries and two more without a tag, as matrei's review 6202176135 describes its 56 reads and writes. An update or a
+     * delete compares as its statement: a comparison with {@code null} matches nothing, also negated, {@code isNull}
+     * matches the {@code null} entries and its negation the others, and the {@code null} of {@code inList} matches
+     * nothing. A list matches the {@code null} entries for {@code not ne(status, null)} and rejects {@code eq} and
+     * {@code inList} with a {@code null} with a {@code ConfigurationException}, as before (for {@code inList}, see the
+     * pending feature of #16815 above). The requested
+     * inner join leaves out the entries without a tag. The reviewer measured 8.0.x's results here, except that the inner
+     * join, which 8.0.x ignores, leaves out the entries without a tag.
+     */
+    @Unroll
+    void '#operation with #comparison #form and #route of the entries, two of them without a tag, reads #expected'() {
+        given:
+        addUntaggedEntries(2)
+        Map<String, Long> ids = idsByLabel()
+        DetachedCriteria<RequestedJoinBulkPredicateEntry> query = new DetachedCriteria(RequestedJoinBulkPredicateEntry)
+        boolean joined = route == 'a requested join'
+        if (form == 'in a subquery') {
+            DetachedCriteria<RequestedJoinBulkPredicateEntry> selected = withNullComparison(
+                    new DetachedCriteria(RequestedJoinBulkPredicateEntry).property('id'), comparison, false)
+            if (joined) {
+                selected = selected.join('tags', JoinType.INNER)
+            }
+            query = query.inList('id', selected)
+        }
+        else {
+            query = withNullComparison(query, comparison, form == 'negated')
+            if (joined) {
+                query = query.join('tags', JoinType.INNER)
+            }
+        }
+
+        when:
+        Map observed = operation == 'list' ? observeList(query) : observeWrite(operation, query, ids)
+
+        then:
+        observed == expected
+
+        where:
+        operation   | comparison                 | form            | route              || expected
+        'list'      | 'eq(status, null)'         | 'plain'         | 'no join'          || ['failure':'ConfigurationException', 'labels':null]
+        'list'      | 'eq(status, null)'         | 'plain'         | 'a requested join' || ['failure':'ConfigurationException', 'labels':null]
+        'list'      | 'eq(status, null)'         | 'negated'       | 'no join'          || ['failure':'ConfigurationException', 'labels':null]
+        'list'      | 'eq(status, null)'         | 'negated'       | 'a requested join' || ['failure':'ConfigurationException', 'labels':null]
+        'list'      | 'eq(status, null)'         | 'in a subquery' | 'no join'          || ['failure':'ConfigurationException', 'labels':null]
+        'list'      | 'eq(status, null)'         | 'in a subquery' | 'a requested join' || ['failure':'ConfigurationException', 'labels':null]
+        'list'      | 'ne(status, null)'         | 'plain'         | 'no join'          || ['failure':null, 'labels':['held-row', 'open-row', 'open-untagged']]
+        'list'      | 'ne(status, null)'         | 'plain'         | 'a requested join' || ['failure':null, 'labels':['held-row', 'open-row']]
+        'list'      | 'ne(status, null)'         | 'negated'       | 'no join'          || ['failure':null, 'labels':['null-row', 'null-untagged']]
+        'list'      | 'ne(status, null)'         | 'negated'       | 'a requested join' || ['failure':null, 'labels':['null-row']]
+        'list'      | 'ne(status, null)'         | 'in a subquery' | 'no join'          || ['failure':null, 'labels':['held-row', 'open-row', 'open-untagged']]
+        'list'      | 'ne(status, null)'         | 'in a subquery' | 'a requested join' || ['failure':null, 'labels':['held-row', 'open-row']]
+        'list'      | 'isNull(status)'           | 'plain'         | 'no join'          || ['failure':null, 'labels':['null-row', 'null-untagged']]
+        'list'      | 'isNull(status)'           | 'plain'         | 'a requested join' || ['failure':null, 'labels':['null-row']]
+        'list'      | 'isNull(status)'           | 'negated'       | 'no join'          || ['failure':null, 'labels':['held-row', 'open-row', 'open-untagged']]
+        'list'      | 'isNull(status)'           | 'negated'       | 'a requested join' || ['failure':null, 'labels':['held-row', 'open-row']]
+        'list'      | 'isNull(status)'           | 'in a subquery' | 'no join'          || ['failure':null, 'labels':['null-row', 'null-untagged']]
+        'list'      | 'isNull(status)'           | 'in a subquery' | 'a requested join' || ['failure':null, 'labels':['null-row']]
+        'list'      | 'inList(status, [open, null])' | 'plain'         | 'no join'          || ['failure':'ConfigurationException', 'labels':null]
+        'list'      | 'inList(status, [open, null])' | 'plain'         | 'a requested join' || ['failure':'ConfigurationException', 'labels':null]
+        'list'      | 'inList(status, [open, null])' | 'negated'       | 'no join'          || ['failure':'ConfigurationException', 'labels':null]
+        'list'      | 'inList(status, [open, null])' | 'negated'       | 'a requested join' || ['failure':'ConfigurationException', 'labels':null]
+        'list'      | 'inList(status, [open, null])' | 'in a subquery' | 'no join'          || ['failure':'ConfigurationException', 'labels':null]
+        'list'      | 'inList(status, [open, null])' | 'in a subquery' | 'a requested join' || ['failure':'ConfigurationException', 'labels':null]
+        'updateAll' | 'eq(status, null)'         | 'plain'         | 'no join'          || ['failure':null, 'count':0, 'rows':['open-row':'open-row', 'held-row':'held-row', 'null-row':'null-row', 'open-untagged':'open-untagged', 'null-untagged':'null-untagged']]
+        'updateAll' | 'eq(status, null)'         | 'plain'         | 'a requested join' || ['failure':null, 'count':0, 'rows':['open-row':'open-row', 'held-row':'held-row', 'null-row':'null-row', 'open-untagged':'open-untagged', 'null-untagged':'null-untagged']]
+        'updateAll' | 'eq(status, null)'         | 'negated'       | 'no join'          || ['failure':null, 'count':0, 'rows':['open-row':'open-row', 'held-row':'held-row', 'null-row':'null-row', 'open-untagged':'open-untagged', 'null-untagged':'null-untagged']]
+        'updateAll' | 'eq(status, null)'         | 'negated'       | 'a requested join' || ['failure':null, 'count':0, 'rows':['open-row':'open-row', 'held-row':'held-row', 'null-row':'null-row', 'open-untagged':'open-untagged', 'null-untagged':'null-untagged']]
+        'updateAll' | 'eq(status, null)'         | 'in a subquery' | 'no join'          || ['failure':null, 'count':0, 'rows':['open-row':'open-row', 'held-row':'held-row', 'null-row':'null-row', 'open-untagged':'open-untagged', 'null-untagged':'null-untagged']]
+        'updateAll' | 'eq(status, null)'         | 'in a subquery' | 'a requested join' || ['failure':null, 'count':0, 'rows':['open-row':'open-row', 'held-row':'held-row', 'null-row':'null-row', 'open-untagged':'open-untagged', 'null-untagged':'null-untagged']]
+        'updateAll' | 'ne(status, null)'         | 'plain'         | 'no join'          || ['failure':null, 'count':0, 'rows':['open-row':'open-row', 'held-row':'held-row', 'null-row':'null-row', 'open-untagged':'open-untagged', 'null-untagged':'null-untagged']]
+        'updateAll' | 'ne(status, null)'         | 'plain'         | 'a requested join' || ['failure':null, 'count':0, 'rows':['open-row':'open-row', 'held-row':'held-row', 'null-row':'null-row', 'open-untagged':'open-untagged', 'null-untagged':'null-untagged']]
+        'updateAll' | 'ne(status, null)'         | 'negated'       | 'no join'          || ['failure':null, 'count':0, 'rows':['open-row':'open-row', 'held-row':'held-row', 'null-row':'null-row', 'open-untagged':'open-untagged', 'null-untagged':'null-untagged']]
+        'updateAll' | 'ne(status, null)'         | 'negated'       | 'a requested join' || ['failure':null, 'count':0, 'rows':['open-row':'open-row', 'held-row':'held-row', 'null-row':'null-row', 'open-untagged':'open-untagged', 'null-untagged':'null-untagged']]
+        'updateAll' | 'ne(status, null)'         | 'in a subquery' | 'no join'          || ['failure':null, 'count':0, 'rows':['open-row':'open-row', 'held-row':'held-row', 'null-row':'null-row', 'open-untagged':'open-untagged', 'null-untagged':'null-untagged']]
+        'updateAll' | 'ne(status, null)'         | 'in a subquery' | 'a requested join' || ['failure':null, 'count':0, 'rows':['open-row':'open-row', 'held-row':'held-row', 'null-row':'null-row', 'open-untagged':'open-untagged', 'null-untagged':'null-untagged']]
+        'updateAll' | 'isNull(status)'           | 'plain'         | 'no join'          || ['failure':null, 'count':2, 'rows':['open-row':'open-row', 'held-row':'held-row', 'null-row':'changed', 'open-untagged':'open-untagged', 'null-untagged':'changed']]
+        'updateAll' | 'isNull(status)'           | 'plain'         | 'a requested join' || ['failure':null, 'count':1, 'rows':['open-row':'open-row', 'held-row':'held-row', 'null-row':'changed', 'open-untagged':'open-untagged', 'null-untagged':'null-untagged']]
+        'updateAll' | 'isNull(status)'           | 'negated'       | 'no join'          || ['failure':null, 'count':3, 'rows':['open-row':'changed', 'held-row':'changed', 'null-row':'null-row', 'open-untagged':'changed', 'null-untagged':'null-untagged']]
+        'updateAll' | 'isNull(status)'           | 'negated'       | 'a requested join' || ['failure':null, 'count':2, 'rows':['open-row':'changed', 'held-row':'changed', 'null-row':'null-row', 'open-untagged':'open-untagged', 'null-untagged':'null-untagged']]
+        'updateAll' | 'isNull(status)'           | 'in a subquery' | 'no join'          || ['failure':null, 'count':2, 'rows':['open-row':'open-row', 'held-row':'held-row', 'null-row':'changed', 'open-untagged':'open-untagged', 'null-untagged':'changed']]
+        'updateAll' | 'isNull(status)'           | 'in a subquery' | 'a requested join' || ['failure':null, 'count':1, 'rows':['open-row':'open-row', 'held-row':'held-row', 'null-row':'changed', 'open-untagged':'open-untagged', 'null-untagged':'null-untagged']]
+        'updateAll' | 'inList(status, [open, null])' | 'plain'         | 'no join'          || ['failure':null, 'count':2, 'rows':['open-row':'changed', 'held-row':'held-row', 'null-row':'null-row', 'open-untagged':'changed', 'null-untagged':'null-untagged']]
+        'updateAll' | 'inList(status, [open, null])' | 'plain'         | 'a requested join' || ['failure':null, 'count':1, 'rows':['open-row':'changed', 'held-row':'held-row', 'null-row':'null-row', 'open-untagged':'open-untagged', 'null-untagged':'null-untagged']]
+        'updateAll' | 'inList(status, [open, null])' | 'negated'       | 'no join'          || ['failure':null, 'count':0, 'rows':['open-row':'open-row', 'held-row':'held-row', 'null-row':'null-row', 'open-untagged':'open-untagged', 'null-untagged':'null-untagged']]
+        'updateAll' | 'inList(status, [open, null])' | 'negated'       | 'a requested join' || ['failure':null, 'count':0, 'rows':['open-row':'open-row', 'held-row':'held-row', 'null-row':'null-row', 'open-untagged':'open-untagged', 'null-untagged':'null-untagged']]
+        'updateAll' | 'inList(status, [open, null])' | 'in a subquery' | 'no join'          || ['failure':null, 'count':2, 'rows':['open-row':'changed', 'held-row':'held-row', 'null-row':'null-row', 'open-untagged':'changed', 'null-untagged':'null-untagged']]
+        'updateAll' | 'inList(status, [open, null])' | 'in a subquery' | 'a requested join' || ['failure':null, 'count':1, 'rows':['open-row':'changed', 'held-row':'held-row', 'null-row':'null-row', 'open-untagged':'open-untagged', 'null-untagged':'null-untagged']]
+        'deleteAll' | 'eq(status, null)'         | 'plain'         | 'no join'          || ['failure':null, 'count':0, 'rows':['open-row':'open-row', 'held-row':'held-row', 'null-row':'null-row', 'open-untagged':'open-untagged', 'null-untagged':'null-untagged']]
+        'deleteAll' | 'eq(status, null)'         | 'plain'         | 'a requested join' || ['failure':null, 'count':0, 'rows':['open-row':'open-row', 'held-row':'held-row', 'null-row':'null-row', 'open-untagged':'open-untagged', 'null-untagged':'null-untagged']]
+        'deleteAll' | 'eq(status, null)'         | 'negated'       | 'no join'          || ['failure':null, 'count':0, 'rows':['open-row':'open-row', 'held-row':'held-row', 'null-row':'null-row', 'open-untagged':'open-untagged', 'null-untagged':'null-untagged']]
+        'deleteAll' | 'eq(status, null)'         | 'negated'       | 'a requested join' || ['failure':null, 'count':0, 'rows':['open-row':'open-row', 'held-row':'held-row', 'null-row':'null-row', 'open-untagged':'open-untagged', 'null-untagged':'null-untagged']]
+        'deleteAll' | 'eq(status, null)'         | 'in a subquery' | 'no join'          || ['failure':null, 'count':0, 'rows':['open-row':'open-row', 'held-row':'held-row', 'null-row':'null-row', 'open-untagged':'open-untagged', 'null-untagged':'null-untagged']]
+        'deleteAll' | 'eq(status, null)'         | 'in a subquery' | 'a requested join' || ['failure':null, 'count':0, 'rows':['open-row':'open-row', 'held-row':'held-row', 'null-row':'null-row', 'open-untagged':'open-untagged', 'null-untagged':'null-untagged']]
+        'deleteAll' | 'ne(status, null)'         | 'plain'         | 'no join'          || ['failure':null, 'count':0, 'rows':['open-row':'open-row', 'held-row':'held-row', 'null-row':'null-row', 'open-untagged':'open-untagged', 'null-untagged':'null-untagged']]
+        'deleteAll' | 'ne(status, null)'         | 'plain'         | 'a requested join' || ['failure':null, 'count':0, 'rows':['open-row':'open-row', 'held-row':'held-row', 'null-row':'null-row', 'open-untagged':'open-untagged', 'null-untagged':'null-untagged']]
+        'deleteAll' | 'ne(status, null)'         | 'negated'       | 'no join'          || ['failure':null, 'count':0, 'rows':['open-row':'open-row', 'held-row':'held-row', 'null-row':'null-row', 'open-untagged':'open-untagged', 'null-untagged':'null-untagged']]
+        'deleteAll' | 'ne(status, null)'         | 'negated'       | 'a requested join' || ['failure':null, 'count':0, 'rows':['open-row':'open-row', 'held-row':'held-row', 'null-row':'null-row', 'open-untagged':'open-untagged', 'null-untagged':'null-untagged']]
+        'deleteAll' | 'ne(status, null)'         | 'in a subquery' | 'no join'          || ['failure':null, 'count':0, 'rows':['open-row':'open-row', 'held-row':'held-row', 'null-row':'null-row', 'open-untagged':'open-untagged', 'null-untagged':'null-untagged']]
+        'deleteAll' | 'ne(status, null)'         | 'in a subquery' | 'a requested join' || ['failure':null, 'count':0, 'rows':['open-row':'open-row', 'held-row':'held-row', 'null-row':'null-row', 'open-untagged':'open-untagged', 'null-untagged':'null-untagged']]
+        'deleteAll' | 'isNull(status)'           | 'plain'         | 'no join'          || ['failure':null, 'count':2, 'rows':['open-row':'open-row', 'held-row':'held-row', 'null-row':'deleted', 'open-untagged':'open-untagged', 'null-untagged':'deleted']]
+        'deleteAll' | 'isNull(status)'           | 'plain'         | 'a requested join' || ['failure':null, 'count':1, 'rows':['open-row':'open-row', 'held-row':'held-row', 'null-row':'deleted', 'open-untagged':'open-untagged', 'null-untagged':'null-untagged']]
+        'deleteAll' | 'isNull(status)'           | 'negated'       | 'no join'          || ['failure':null, 'count':3, 'rows':['open-row':'deleted', 'held-row':'deleted', 'null-row':'null-row', 'open-untagged':'deleted', 'null-untagged':'null-untagged']]
+        'deleteAll' | 'isNull(status)'           | 'negated'       | 'a requested join' || ['failure':null, 'count':2, 'rows':['open-row':'deleted', 'held-row':'deleted', 'null-row':'null-row', 'open-untagged':'open-untagged', 'null-untagged':'null-untagged']]
+        'deleteAll' | 'isNull(status)'           | 'in a subquery' | 'no join'          || ['failure':null, 'count':2, 'rows':['open-row':'open-row', 'held-row':'held-row', 'null-row':'deleted', 'open-untagged':'open-untagged', 'null-untagged':'deleted']]
+        'deleteAll' | 'isNull(status)'           | 'in a subquery' | 'a requested join' || ['failure':null, 'count':1, 'rows':['open-row':'open-row', 'held-row':'held-row', 'null-row':'deleted', 'open-untagged':'open-untagged', 'null-untagged':'null-untagged']]
+        'deleteAll' | 'inList(status, [open, null])' | 'plain'         | 'no join'          || ['failure':null, 'count':2, 'rows':['open-row':'deleted', 'held-row':'held-row', 'null-row':'null-row', 'open-untagged':'deleted', 'null-untagged':'null-untagged']]
+        'deleteAll' | 'inList(status, [open, null])' | 'plain'         | 'a requested join' || ['failure':null, 'count':1, 'rows':['open-row':'deleted', 'held-row':'held-row', 'null-row':'null-row', 'open-untagged':'open-untagged', 'null-untagged':'null-untagged']]
+        'deleteAll' | 'inList(status, [open, null])' | 'negated'       | 'no join'          || ['failure':null, 'count':0, 'rows':['open-row':'open-row', 'held-row':'held-row', 'null-row':'null-row', 'open-untagged':'open-untagged', 'null-untagged':'null-untagged']]
+        'deleteAll' | 'inList(status, [open, null])' | 'negated'       | 'a requested join' || ['failure':null, 'count':0, 'rows':['open-row':'open-row', 'held-row':'held-row', 'null-row':'null-row', 'open-untagged':'open-untagged', 'null-untagged':'null-untagged']]
+        'deleteAll' | 'inList(status, [open, null])' | 'in a subquery' | 'no join'          || ['failure':null, 'count':2, 'rows':['open-row':'deleted', 'held-row':'held-row', 'null-row':'null-row', 'open-untagged':'deleted', 'null-untagged':'null-untagged']]
+        'deleteAll' | 'inList(status, [open, null])' | 'in a subquery' | 'a requested join' || ['failure':null, 'count':1, 'rows':['open-row':'deleted', 'held-row':'held-row', 'null-row':'null-row', 'open-untagged':'open-untagged', 'null-untagged':'null-untagged']]
+    }
+
+    /**
+     * The update of borinquenkid's review 6200827267 through the inner join of a collection of basic values: entries
+     * with one, two and three tags (six rows of tags) are each updated once, so the update returns 3, with and without
+     * the requested join. The reviewer measured 3 at cd22c7447a9, and the three entries changed.
+     */
+    @Unroll
+    void 'updateAll with requestedJoin=#requestedJoin of entries with one, two and three tags reads #expected'() {
+        given:
+        RequestedJoinBulkPredicateEntry.findByLabel('held-row').addToTags('y').save(failOnError: true)
+        RequestedJoinBulkPredicateEntry.findByLabel('null-row').addToTags('y').addToTags('z').save(failOnError: true, flush: true)
+        RequestedJoinBulkPredicateEntry.withSession { it.clear() }
+        Map<String, Long> ids = idsByLabel()
+        DetachedCriteria<RequestedJoinBulkPredicateEntry> query = new DetachedCriteria(RequestedJoinBulkPredicateEntry)
+        if (requestedJoin) {
+            query = query.join('tags', JoinType.INNER)
+        }
+
+        when:
+        Map observed = observeWrite('updateAll', query, ids)
+        observed.tagRows = RequestedJoinBulkPredicateEntry.list().collect { it.tags.size() }.sum()
+
+        then:
+        observed == expected
+
+        where:
+        requestedJoin || expected
+        false         || ['failure':null, 'count':3, 'rows':['open-row':'changed', 'held-row':'changed', 'null-row':'changed'], 'tagRows':6]
+        true          || ['failure':null, 'count':3, 'rows':['open-row':'changed', 'held-row':'changed', 'null-row':'changed'], 'tagRows':6]
+    }
+
+    private static void addUntaggedEntries(int count) {
+        if (count > 0) {
+            new RequestedJoinBulkPredicateEntry(label: 'open-untagged', status: 'open').save(failOnError: true)
+            new RequestedJoinBulkPredicateEntry(label: 'null-untagged', status: null).save(failOnError: true, flush: true)
+            RequestedJoinBulkPredicateEntry.withSession { it.clear() }
+        }
+    }
+
+    private static Map<String, Long> idsByLabel() {
+        RequestedJoinBulkPredicateEntry.list().collectEntries { [(it.label): it.id] } as Map<String, Long>
+    }
+
+    private static DetachedCriteria<RequestedJoinBulkPredicateEntry> withNullComparison(
+            DetachedCriteria<RequestedJoinBulkPredicateEntry> criteria, String comparison, boolean negated) {
+        Closure restriction
+        switch (comparison) {
+            case 'eq(status, null)':
+                restriction = { eq('status', null) }
+                break
+            case 'ne(status, null)':
+                restriction = { ne('status', null) }
+                break
+            case 'isNull(status)':
+                restriction = { isNull('status') }
+                break
+            case 'inList(status, [open, null])':
+                restriction = { inList('status', ['open', null]) }
+                break
+            default:
+                throw new IllegalArgumentException("Unknown comparison: ${comparison}")
+        }
+        negated ? criteria.not(restriction) : criteria.build(restriction)
+    }
+
+    private static Map observeWrite(String operation, DetachedCriteria<RequestedJoinBulkPredicateEntry> query, Map<String, Long> ids) {
+        String failure = null
+        Number count = null
+        try {
+            count = operation == 'updateAll' ? query.updateAll(label: 'changed') : query.deleteAll()
+        }
+        catch (Exception e) {
+            failure = e.class.simpleName
+        }
+        RequestedJoinBulkPredicateEntry.withSession { it.clear() }
+        Map rows = ids.collectEntries { String label, Long id ->
+            RequestedJoinBulkPredicateEntry entry = RequestedJoinBulkPredicateEntry.get(id)
+            [(label): entry == null ? 'deleted' : entry.label]
+        }
+        [failure: failure, count: count == null ? null : count.longValue(), rows: rows]
+    }
+
+    private static Map observeList(DetachedCriteria<RequestedJoinBulkPredicateEntry> query) {
+        String failure = null
+        List<String> labels = null
+        try {
+            labels = query.list()*.label.sort()
+        }
+        catch (Exception e) {
+            failure = e.class.simpleName
+        }
+        [failure: failure, labels: labels]
+    }
 }
 
 @Entity

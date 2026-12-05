@@ -172,6 +172,82 @@ class RequestedJoinPageTotalSpec extends GrailsDataTckSpec<GrailsDataHibernate7T
         names == ['A', 'B']
     }
 
+    /**
+     * The paged criteria lists of borinquenkid's review 6200827267, sorted by the names of the members, over A with two
+     * members, B with one and C without members: with {@code join('members')} and {@code like}, with the fetch argument,
+     * with a block, with a left join and no restriction, and with a fetch next to a criterion on another collection.
+     * The pages go through the rows of the members, and the total counts them: 3, and for the left join the rows of
+     * the three teams, C first; next to the criterion on the trophies they go through the two teams, total 2. The
+     * unpaged list returns the same teams. The reviewer measured these pages and totals at cd22c7447a9.
+     */
+    void 'a list sorted by the names of the members with #form and offset #offset, next to team C without members, reads #expected'() {
+        given:
+        new RequestedJoinPageTotalTeam(name: 'C', active: true, club: RequestedJoinPageTotalClub.findByName('First')).save(failOnError: true, flush: true)
+        manager.session.clear()
+
+        when:
+        Map observed = pageOf(form, offset)
+
+        then:
+        observed == expected
+
+        where:
+        form                                                    | offset || expected
+        "join('members'); like('members.name', '%')"            | 0      || ['names':['A'], 'total':3]
+        "join('members'); like('members.name', '%')"            | 1      || ['names':['A', 'B'], 'total':3]
+        "join('members'); like('members.name', '%')"            | 2      || ['names':['B'], 'total':3]
+        "join('members'); like('members.name', '%')"            | 3      || ['names':[], 'total':3]
+        "join('members'); like('members.name', '%')"            | null   || ['names':['A', 'B']]
+        "fetch: [members: 'join'], like('members.name', '%')"   | 0      || ['names':['A'], 'total':3]
+        "fetch: [members: 'join'], like('members.name', '%')"   | 1      || ['names':['A', 'B'], 'total':3]
+        "fetch: [members: 'join'], like('members.name', '%')"   | 2      || ['names':['B'], 'total':3]
+        "fetch: [members: 'join'], like('members.name', '%')"   | 3      || ['names':[], 'total':3]
+        "fetch: [members: 'join'], like('members.name', '%')"   | null   || ['names':['A', 'B']]
+        "members { like('name', '%') }"                         | 0      || ['names':['A'], 'total':3]
+        "members { like('name', '%') }"                         | 1      || ['names':['A', 'B'], 'total':3]
+        "members { like('name', '%') }"                         | 2      || ['names':['B'], 'total':3]
+        "members { like('name', '%') }"                         | 3      || ['names':[], 'total':3]
+        "members { like('name', '%') }"                         | null   || ['names':['A', 'B']]
+        "join('members', LEFT)"                                 | 0      || ['names':['C', 'A'], 'total':3]
+        "join('members', LEFT)"                                 | 1      || ['names':['A', 'B'], 'total':3]
+        "join('members', LEFT)"                                 | 2      || ['names':['B'], 'total':3]
+        "join('members', LEFT)"                                 | 3      || ['names':[], 'total':3]
+        "join('members', LEFT)"                                 | null   || ['names':['C', 'A', 'B']]
+        "fetch: [members: 'join'], like('trophies.name', '%')"  | 0      || ['names':['A', 'B'], 'total':2]
+        "fetch: [members: 'join'], like('trophies.name', '%')"  | 1      || ['names':['B'], 'total':2]
+        "fetch: [members: 'join'], like('trophies.name', '%')"  | 2      || ['names':[], 'total':2]
+        "fetch: [members: 'join'], like('trophies.name', '%')"  | 3      || ['names':[], 'total':2]
+        "fetch: [members: 'join'], like('trophies.name', '%')"  | null   || ['names':['A', 'B']]
+    }
+
+    private static Map pageOf(String form, Integer offset) {
+        Map arguments = offset == null ? [sort: 'members.name'] : [max: 2, offset: offset, sort: 'members.name']
+        Closure criteria
+        switch (form) {
+            case "join('members'); like('members.name', '%')":
+                criteria = { join('members'); like('members.name', '%') }
+                break
+            case "fetch: [members: 'join'], like('members.name', '%')":
+                arguments.fetch = [members: 'join']
+                criteria = { like('members.name', '%') }
+                break
+            case "members { like('name', '%') }":
+                criteria = { members { like('name', '%') } }
+                break
+            case "join('members', LEFT)":
+                criteria = { join('members', JoinType.LEFT) }
+                break
+            case "fetch: [members: 'join'], like('trophies.name', '%')":
+                arguments.fetch = [members: 'join']
+                criteria = { like('trophies.name', '%') }
+                break
+            default:
+                throw new IllegalArgumentException("Unknown form: ${form}")
+        }
+        def page = RequestedJoinPageTotalTeam.createCriteria().list(arguments, criteria)
+        offset == null ? [names: page*.name] : [names: page*.name, total: page.totalCount]
+    }
+
     void 'large maximum does not overflow an in-memory page boundary'() {
         when:
         def page = RequestedJoinPageTotalTeam.list(max: Integer.MAX_VALUE, offset: 1,
