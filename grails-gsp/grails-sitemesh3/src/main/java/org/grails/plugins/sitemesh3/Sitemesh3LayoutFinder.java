@@ -32,6 +32,8 @@ import org.sitemesh.SiteMeshContext;
 import org.sitemesh.content.Content;
 import org.sitemesh.content.ContentProperty;
 import org.sitemesh.webapp.WebAppContext;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 import grails.util.Environment;
 import grails.util.GrailsClassUtils;
@@ -66,6 +68,8 @@ import org.grails.web.util.WebUtils;
  * actionUri) pairs in the application — typically a small, fixed set.</p>
  */
 public class Sitemesh3LayoutFinder implements DecoratorSelector<SiteMeshContext> {
+
+    private static final Logger LOG = LoggerFactory.getLogger(Sitemesh3LayoutFinder.class);
 
     private static final String LAYOUTS_PATH = "/layouts";
 
@@ -199,7 +203,11 @@ public class Sitemesh3LayoutFinder implements DecoratorSelector<SiteMeshContext>
             return cached.path;
         }
 
-        String path = GrailsResourceUtils.cleanPath(GrailsResourceUtils.appendPiecesForUri(LAYOUTS_PATH, name));
+        String path = pathWithinViews(GrailsResourceUtils.appendPiecesForUri(LAYOUTS_PATH, name));
+        if (path == null || leavesViewsOnceLookedUp(path)) {
+            LOG.debug("Layout name [{}] names no path within the views directory; no layout", name);
+            return null;
+        }
         GroovyPageScriptSource view = groovyPageLocator != null ? groovyPageLocator.findViewByPath(path) : null;
         String resolved = view != null ? path : null;
 
@@ -207,6 +215,69 @@ public class Sitemesh3LayoutFinder implements DecoratorSelector<SiteMeshContext>
             namedDecoratorCache.put(name, new LayoutCacheValue(resolved));
         }
         return resolved;
+    }
+
+    /**
+     * The layout path with its {@code .} and {@code ..} segments resolved, or {@code null} when it reaches above the
+     * views directory or, once resolved, contains {@code %}. A layout name may use {@code ..} to name a view outside
+     * {@code /layouts}, but not reach above the views directory. The segments are resolved one by one, as the file
+     * system resolves them, a colon included: {@code GrailsResourceUtils.cleanPath} takes whatever precedes a colon
+     * as a prefix it leaves as it is, so a name that steps up and then names a layout within the views directory
+     * would be refused, and one that steps up past a colon would not be resolved at all. A trailing slash is kept, as
+     * {@code cleanPath} keeps it, so {@code main/} does not name {@code main}. The resolved path, not the name, is
+     * what the locator looks up, so {@code theme%/../main} names {@code /layouts/main}, as it did before.
+     */
+    private static String pathWithinViews(String path) {
+        path = path.replace('\\', '/');
+        List<String> segments = new ArrayList<>();
+        for (String segment : path.split("/")) {
+            if (segment.isEmpty() || ".".equals(segment)) {
+                continue;
+            }
+            if ("..".equals(segment)) {
+                if (segments.isEmpty()) {
+                    return null;
+                }
+                segments.remove(segments.size() - 1);
+            } else {
+                segments.add(segment);
+            }
+        }
+        String resolved = "/" + String.join("/", segments);
+        if (path.endsWith("/") && !segments.isEmpty()) {
+            resolved += "/";
+        }
+        if (resolved.indexOf('%') >= 0) {
+            return null;
+        }
+        return resolved;
+    }
+
+    /**
+     * Whether the locator would look a layout path up outside the views directory. The locator removes
+     * {@code /WEB-INF} and {@code grails-app/views/} from the start of a path before looking it up, so what is left
+     * of a path such as {@code /WEB-INF../x} or {@code /WEB-INFfile:/x} is no longer a path in the application: it
+     * starts with {@code ..}, or has a colon in its first segment, which a resource loader reads as a location of its
+     * own, such as {@code file:/x} or {@code classpath:x}. A path that still starts with {@code /}, such as
+     * {@code /layouts/a:b}, is looked up as it is.
+     */
+    private static boolean leavesViewsOnceLookedUp(String path) {
+        String lookedUp = path;
+        if (lookedUp.startsWith(GrailsResourceUtils.WEB_INF)) {
+            lookedUp = lookedUp.substring(GrailsResourceUtils.WEB_INF.length());
+        }
+        if (lookedUp.startsWith("/" + GrailsResourceUtils.VIEWS_DIR_PATH)) {
+            lookedUp = lookedUp.substring(GrailsResourceUtils.VIEWS_DIR_PATH.length() + 1);
+        }
+        if (lookedUp.startsWith(GrailsResourceUtils.VIEWS_DIR_PATH)) {
+            lookedUp = lookedUp.substring(GrailsResourceUtils.VIEWS_DIR_PATH.length());
+        }
+        if (lookedUp.startsWith("/") || lookedUp.startsWith("\\")) {
+            return false;
+        }
+        int separator = lookedUp.indexOf('/');
+        String first = separator < 0 ? lookedUp : lookedUp.substring(0, separator);
+        return "..".equals(first) || first.indexOf(':') >= 0;
     }
 
     private static String[] toArray(String value) {

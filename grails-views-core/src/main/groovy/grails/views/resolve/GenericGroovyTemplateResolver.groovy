@@ -55,9 +55,14 @@ class GenericGroovyTemplateResolver implements TemplateResolver {
      */
     ClassLoader classLoader
 
+    /**
+     * Resolves a template in {@link #baseDir}. A path may use {@code ..} to name a template elsewhere in that
+     * directory, such as {@code /book/../shared/_item.gson}, but a path that reaches above it, such as
+     * {@code /book/../../outside.gson}, names no template.
+     */
     @Override
     URL resolveTemplate(String path) {
-        if (baseDir != null) {
+        if (baseDir != null && !reachesAboveBaseDir(path)) {
             def f = new File(baseDir, path)
             if (f.exists()) {
                 return f.toURI().toURL()
@@ -69,6 +74,39 @@ class GenericGroovyTemplateResolver implements TemplateResolver {
     @Override
     Class<? extends Template> resolveTemplateClass(String path) {
         resolveTemplateClass(packageName, path)
+    }
+
+    /**
+     * Whether a template path reaches above the directory it is resolved in: whether a {@code ..} segment climbs
+     * above its start, with its segments separated by {@code /}, as a file is looked up on Unix, or by {@code /} and
+     * {@code \}, as on Windows. A {@code \} is part of a file name on Unix, so a directory named {@code a\b} is one
+     * directory there, not two. An empty or {@code .} segment is not a directory, so a {@code ..} after one climbs
+     * out of the directory before it.
+     *
+     * @param path the path of a template
+     * @return true if the path names no template because it reaches above the directory it is resolved in
+     */
+    protected static boolean reachesAboveBaseDir(String path) {
+        if (path == null) {
+            return false
+        }
+        return climbsAboveStart(path, '/') || climbsAboveStart(path, '[/\\\\]')
+    }
+
+    private static boolean climbsAboveStart(String path, String separators) {
+        int depth = 0
+        for (String segment : path.split(separators)) {
+            if (segment == '..') {
+                if (depth == 0) {
+                    return true
+                }
+                depth--
+            }
+            else if (!segment.isEmpty() && segment != '.') {
+                depth++
+            }
+        }
+        return false
     }
 
     @Override

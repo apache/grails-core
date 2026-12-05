@@ -25,6 +25,8 @@ import org.apache.commons.logging.Log
 import org.apache.commons.logging.LogFactory
 
 import org.springframework.boot.EnvironmentPostProcessor
+import org.springframework.boot.context.properties.bind.Bindable
+import org.springframework.boot.context.properties.bind.Binder
 import org.springframework.boot.logging.DeferredLogFactory
 import org.springframework.core.Ordered
 import org.springframework.core.env.ConfigurableEnvironment
@@ -47,7 +49,9 @@ import org.grails.web.util.WebUtils
  *
  * <p>Each default is contributed only when the application has not set the key
  * itself, and the source is appended with lowest precedence, so application
- * configuration always wins.</p>
+ * configuration always wins. None is contributed when the application excludes
+ * {@code Sitemesh3AutoConfiguration} with {@code spring.autoconfigure.exclude}:
+ * SiteMesh's own integration then decorates, with SiteMesh's own defaults.</p>
  */
 @CompileStatic
 class Sitemesh3EnvironmentPostProcessor implements EnvironmentPostProcessor, Ordered {
@@ -70,6 +74,9 @@ class Sitemesh3EnvironmentPostProcessor implements EnvironmentPostProcessor, Ord
     }
 
     static final String PROPERTY_SOURCE_NAME = 'defaultSitemesh3Properties'
+
+    /** The auto-configuration {@code @GrailsBeans} generates from {@link Sitemesh3GrailsPlugin}. */
+    static final String AUTO_CONFIGURATION_CLASS = 'org.grails.plugins.sitemesh3.Sitemesh3AutoConfiguration'
 
     /**
      * A class unique to the SiteMesh 2 module (grails-layout). grails-sitemesh3
@@ -121,6 +128,11 @@ class Sitemesh3EnvironmentPostProcessor implements EnvironmentPostProcessor, Ord
      */
     static MapPropertySource getDefaultPropertySource(ConfigurableEnvironment environment) {
         Map<String, Object> properties = new LinkedHashMap<>()
+        if (isAutoConfigurationExcluded(environment)) {
+            // The application decorates with SiteMesh's own integration, so SiteMesh's own defaults
+            // apply: its decorators are not GSP layouts under /layouts/.
+            return new MapPropertySource(PROPERTY_SOURCE_NAME, properties)
+        }
         properties.put('sitemesh.decorator.metaTag', 'layout')
         properties.put('sitemesh.decorator.attribute', WebUtils.LAYOUT_ATTRIBUTE)
         properties.put('sitemesh.decorator.prefix', '/layouts/')
@@ -136,6 +148,17 @@ class Sitemesh3EnvironmentPostProcessor implements EnvironmentPostProcessor, Ord
 
         properties.keySet().removeIf { String key -> environment.getProperty(key) != null }
         new MapPropertySource(PROPERTY_SOURCE_NAME, properties)
+    }
+
+    /**
+     * Whether the application excludes the auto-configuration of this module with
+     * {@code spring.autoconfigure.exclude}, to leave decoration to SiteMesh's own integration.
+     */
+    private static boolean isAutoConfigurationExcluded(ConfigurableEnvironment environment) {
+        Binder.get(environment)
+                .bind('spring.autoconfigure.exclude', Bindable.listOf(String))
+                .orElse(Collections.<String> emptyList())
+                .contains(AUTO_CONFIGURATION_CLASS)
     }
 
     @Override

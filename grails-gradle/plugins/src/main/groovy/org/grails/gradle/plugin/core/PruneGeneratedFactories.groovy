@@ -25,6 +25,8 @@ import groovy.transform.CompileStatic
 import org.gradle.api.Action
 import org.gradle.api.Project
 import org.gradle.api.Task
+import org.gradle.api.file.Directory
+import org.gradle.api.provider.Provider
 import org.gradle.api.tasks.compile.AbstractCompile
 
 import org.apache.grails.gradle.common.PropertyFileUtils
@@ -56,10 +58,16 @@ class PruneGeneratedFactories implements Action<Task> {
 
     private final String factoriesLocation
     private final List<File> handAuthoredFiles
+    private final Provider<Directory> destinationDirectory
 
     PruneGeneratedFactories(String factoriesLocation, List<File> handAuthoredFiles) {
+        this(factoriesLocation, handAuthoredFiles, null)
+    }
+
+    PruneGeneratedFactories(String factoriesLocation, List<File> handAuthoredFiles, Provider<Directory> destinationDirectory) {
         this.factoriesLocation = factoriesLocation
         this.handAuthoredFiles = handAuthoredFiles
+        this.destinationDirectory = destinationDirectory
     }
 
     /**
@@ -73,12 +81,15 @@ class PruneGeneratedFactories implements Action<Task> {
         }
         task.extensions.extraProperties.set(marker, true)
         task.doLast(new PruneGeneratedFactories(factoriesLocation,
-                handAuthoredPaths.collect { String path -> project.layout.projectDirectory.file(path).asFile }))
+                handAuthoredPaths.collect { String path -> project.layout.projectDirectory.file(path).asFile },
+                task.destinationDirectory))
     }
 
     @Override
     void execute(Task task) {
-        File classesDirectory = ((AbstractCompile) task).destinationDirectory.get().asFile
+        File classesDirectory = destinationDirectory != null
+                ? destinationDirectory.get().asFile
+                : ((AbstractCompile) task).destinationDirectory.get().asFile
         File factoriesFile = new File(classesDirectory, factoriesLocation)
         if (!factoriesFile.isFile()) {
             return
