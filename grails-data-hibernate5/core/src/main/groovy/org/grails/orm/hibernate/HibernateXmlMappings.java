@@ -37,6 +37,7 @@ import org.xml.sax.SAXException;
 
 import org.springframework.core.io.Resource;
 
+import org.grails.orm.hibernate.cfg.HibernateMappingContextConfiguration;
 import org.grails.orm.hibernate.connections.HibernateConnectionSourceSettings;
 
 /**
@@ -61,37 +62,54 @@ final class HibernateXmlMappings {
     /**
      * @param settings The Hibernate settings of the default connection source
      * @return The names of the classes that the resources of {@code mappingLocations} and {@code cacheableMappingLocations}
-     * map, an empty set when none is configured, and {@code null} when a configuration file, a jar or a directory of mappings
-     * is configured, which this class does not read, so that a caller cannot tell which classes are mapped
+     * map, an empty set when none is configured, and {@code null} when a caller cannot tell which classes are mapped: a
+     * configuration file, a jar or a directory of mappings, or a configuration class of the application, which this class does
+     * not read, and a resource that cannot be read here with certainty, such as a stream that can be read only once. A caller
+     * that cannot tell must not refuse anything on the strength of the answer, as it is not for this class to be stricter than
+     * the load of the resources it describes.
      */
     static Set<String> mappedClassNames(HibernateConnectionSourceSettings.HibernateSettings settings) {
-        if (isConfigured(settings.getConfigLocations()) || isConfigured(settings.getMappingJarLocations()) ||
-                isConfigured(settings.getMappingDirectoryLocations())) {
+        if (hasConfigurationClass(settings) || isConfigured(settings.getConfigLocations()) ||
+                isConfigured(settings.getMappingJarLocations()) || isConfigured(settings.getMappingDirectoryLocations())) {
             return null;
         }
         Set<String> names = new HashSet<>();
-        readAll(settings.getMappingLocations(), names);
-        readAll(settings.getCacheableMappingLocations(), names);
+        if (!readAll(settings.getMappingLocations(), names) || !readAll(settings.getCacheableMappingLocations(), names)) {
+            return null;
+        }
         return names;
+    }
+
+    /** A configuration class of the application may register mappings in its constructor, on every connection. */
+    private static boolean hasConfigurationClass(HibernateConnectionSourceSettings.HibernateSettings settings) {
+        Class<?> type = settings.getConfigClass();
+        return type != null && type != HibernateMappingContextConfiguration.class;
     }
 
     private static boolean isConfigured(Resource[] resources) {
         return resources != null && resources.length > 0;
     }
 
-    private static void readAll(Resource[] resources, Set<String> names) {
+    /**
+     * @return false when a resource cannot be read here with certainty: a resource that is open, which is read once, or one that
+     * cannot be opened or parsed. Hibernate has read it already, or fails at its own load, so that is not an error of this check.
+     */
+    private static boolean readAll(Resource[] resources, Set<String> names) {
         if (resources == null) {
-            return;
+            return true;
         }
         for (Resource resource : resources) {
+            if (resource.isOpen()) {
+                return false;
+            }
             try (InputStream input = resource.getInputStream()) {
                 readClassNames(new InputSource(input), names);
             }
-            catch (IOException | ParserConfigurationException | SAXException e) {
-                throw new org.grails.datastore.mapping.core.exceptions.ConfigurationException(
-                        "Cannot read the Hibernate mapping resource " + resource.getFilename(), e);
+            catch (IOException | IllegalStateException | ParserConfigurationException | SAXException e) {
+                return false;
             }
         }
+        return true;
     }
 
     private static void readClassNames(InputSource source, Set<String> names) throws IOException, ParserConfigurationException, SAXException {

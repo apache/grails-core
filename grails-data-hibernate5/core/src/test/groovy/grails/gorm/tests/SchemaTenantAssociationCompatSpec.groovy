@@ -24,7 +24,9 @@ import org.grails.datastore.mapping.core.exceptions.ConfigurationException
 import org.grails.datastore.mapping.core.DatastoreUtils
 import org.grails.orm.hibernate.HibernateDatastore
 import org.grails.orm.hibernate.cfg.Settings
+import org.grails.orm.hibernate.cfg.HibernateMappingContextConfiguration
 import org.springframework.core.io.ClassPathResource
+import org.springframework.core.io.InputStreamResource
 import org.springframework.core.io.Resource
 import spock.lang.Issue
 import spock.lang.Specification
@@ -236,6 +238,59 @@ class SchemaTenantAssociationCompatSpec extends Specification {
         'only the default connection' | CompatDefaultOnlyOwner | CompatDefaultOnlyTarget
     }
 
+    private static byte[] mappingBytes(String name) {
+        new ClassPathResource("schematenant/${name}".toString()).inputStream.withCloseable { it.bytes }
+    }
+
+    /** Where the mapping of the target comes from, what that source maps, and whether the start is refused by the check of the associations. */
+    private static final Map<String, List> MAPPING_SOURCES = [
+        'a readable file that maps the target'                          : [{ -> ['hibernate.mappingLocations': [new ClassPathResource('schematenant/CompatXmlTarget.hbm.xml')] as Resource[]] }, true],
+        'a readable file that maps another class'                       : [{ -> ['hibernate.mappingLocations': [new ClassPathResource('schematenant/CompatPrefixedXmlTarget.hbm.xml')] as Resource[]] }, false],
+        'a stream that maps the target, which can be read once'         : [{ -> ['hibernate.mappingLocations': [new InputStreamResource(new ByteArrayInputStream(mappingBytes('CompatXmlTarget.hbm.xml')))] as Resource[]] }, true],
+        'a stream that maps another class, which can be read once'      : [{ -> ['hibernate.mappingLocations': [new InputStreamResource(new ByteArrayInputStream(mappingBytes('CompatPrefixedXmlTarget.hbm.xml')))] as Resource[]] }, true],
+        'a configuration class of the application that maps the target' : [{ -> ['hibernate.configClass': CompatRegisteringConfiguration] }, true],
+        'the default configuration class and no mapping'                : [{ -> ['hibernate.configClass': HibernateMappingContextConfiguration] }, false],
+        'no mapping resource'                                           : [{ -> [:] }, false],
+    ].asImmutable()
+
+    @Unroll
+    void "with #source, an owner pointing at the target starts: #starts, #tenants"() {
+        when:
+        HibernateDatastore datastore = null
+        ConfigurationException refused = null
+        try {
+            datastore = start(resolver, MAPPING_SOURCES[source][0].call() as Map, CompatXmlOwner, CompatXmlTarget)
+        } catch (ConfigurationException e) {
+            refused = e
+        }
+
+        then: 'a source that this check cannot read with certainty is not a reason to refuse, and one it reads decides'
+        (refused == null) == starts
+        refused == null || refused.message.contains('CompatXmlOwner.target -> CompatXmlTarget')
+
+        cleanup:
+        datastore?.close()
+
+        where:
+        // a stream is read once, so it maps nothing on a connection that is built after the default one: the connection of each tenant schema
+        // opens it again and fails to load it, with or without this check, so a stream is tried only where no tenant schema is known at startup
+        [source, resolver] << [MAPPING_SOURCES.keySet().toList(), [KnownTenantsResolver.name, StaNoTenantsResolver.name]].combinations()
+                .findAll { String sourceName, String resolverName -> !(sourceName.contains('which can be read once') && resolverName == KnownTenantsResolver.name) }
+        starts = MAPPING_SOURCES[source][1]
+        tenants = resolver == KnownTenantsResolver.name ? 'with the tenant schemas known' : 'with no tenant at startup'
+    }
+
+    void "a mapping resource that does not exist fails at the load of the mapping, not in the check of the associations"() {
+        when:
+        start(KnownTenantsResolver.name, ['hibernate.mappingLocations': [new ClassPathResource('schematenant/DoesNotExist.hbm.xml')] as Resource[]],
+                CompatXmlOwner, CompatXmlTarget)
+
+        then:
+        ConfigurationException e = thrown()
+        e.message.contains('Cannot configure Hibernate config for location')
+        !e.message.contains('Cannot read the Hibernate mapping resource')
+    }
+
     void "the same owner and target are still refused without the XML mapping resource"() {
         when:
         start(KnownTenantsResolver.name, [:], CompatXmlOwner, CompatXmlTarget)
@@ -265,6 +320,12 @@ class SchemaTenantAssociationCompatSpec extends Specification {
         then:
         ConfigurationException e = thrown()
         e.message.contains('CompatOutsideOwner.target -> CompatOutsideTarget')
+    }
+}
+
+class CompatRegisteringConfiguration extends HibernateMappingContextConfiguration {
+    CompatRegisteringConfiguration() {
+        addInputStream(new ByteArrayInputStream(new ClassPathResource('schematenant/CompatXmlTarget.hbm.xml').inputStream.withCloseable { it.bytes }))
     }
 }
 
