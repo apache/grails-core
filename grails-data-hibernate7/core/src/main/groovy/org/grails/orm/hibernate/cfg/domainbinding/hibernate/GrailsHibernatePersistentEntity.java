@@ -291,20 +291,28 @@ public interface GrailsHibernatePersistentEntity extends PersistentEntity {
     }
 
     default String getMultiTenantFilterCondition(DefaultColumnNameFetcher fetcher) {
-        // The column the mapping gives the tenant id, as it is bound, or else the default one. A property a subclass
-        // inherits is bound to the column its root entity maps in every inheritance mode, whatever the subclass maps,
-        // so a tenant id the root declares takes the root's column
         HibernatePersistentProperty tenantId = getHibernateTenantId();
-        HibernatePersistentProperty bound = Optional.ofNullable(tenantId)
-                .flatMap(own -> Optional.ofNullable(getRootEntity())
-                        .filter(GrailsHibernatePersistentEntity.class::isInstance)
-                        .map(root -> ((GrailsHibernatePersistentEntity) root).getHibernatePropertyByName(own.getName())))
-                .orElse(tenantId);
-        return Optional.ofNullable(bound)
-                .map(property -> Optional.ofNullable(property.getColumnName(null))
-                        .orElseGet(() -> fetcher.getDefaultColumnName(property)))
-                .map(columnName -> ":tenantId = " + columnName)
-                .orElse(null);
+        if (tenantId == null) {
+            return null;
+        }
+        // A property a subclass inherits is bound once, by the topmost class that has it, to the column that class
+        // maps in every inheritance mode, whatever column the subclass's own mapping names for it
+        HibernatePersistentProperty bound = tenantId;
+        for (PersistentEntity parent = getParentEntity(); parent != null; parent = parent.getParentEntity()) {
+            if (parent instanceof GrailsHibernatePersistentEntity hibernateParent) {
+                HibernatePersistentProperty declared = hibernateParent.getHibernatePropertyByName(tenantId.getName());
+                if (declared != null) {
+                    bound = declared;
+                }
+            }
+        }
+        // The column the mapping gives the tenant id, or else the default one, named as the binder's Column names it,
+        // so that a quoted name, such as [firm_id], is quoted for the dialect instead of sent as written
+        String columnName = bound.getColumnName(null);
+        if (columnName == null) {
+            columnName = fetcher.getDefaultColumnName(bound);
+        }
+        return columnName == null ? null : ":tenantId = " + new Column(columnName).getQuotedName();
     }
 
     default String getSchema(@Nonnull InFlightMetadataCollector mappings) {

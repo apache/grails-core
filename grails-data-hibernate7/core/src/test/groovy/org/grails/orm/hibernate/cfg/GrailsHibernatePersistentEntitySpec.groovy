@@ -193,12 +193,15 @@ class GrailsHibernatePersistentEntitySpec extends HibernateGormDatastoreSpec {
         condition == expected
 
         where:
-        mapping                  | mappedColumn   || expected
-        "sets no column"         | null           || ":tenantId = tenant_id_col"
-        "gives it a column"      | "firm_column"  || ":tenantId = firm_column"
+        mapping                                  | mappedColumn      || expected
+        "sets no column"                         | null              || ":tenantId = tenant_id_col"
+        "gives it a column"                      | "firm_column"     || ":tenantId = firm_column"
+        "gives it a column quoted with brackets" | "[firm_column]"   || ":tenantId = `firm_column`"
+        "gives it a column in double quotes"     | '"firm_column"'   || ":tenantId = `firm_column`"
+        "gives it a column in backticks"         | "`firm_column`"   || ":tenantId = `firm_column`"
     }
 
-    void "test getMultiTenantFilterCondition of a subclass when its root #root"() {
+    void "test getMultiTenantFilterCondition of a subclass when #declaring"() {
         given:
         GrailsHibernatePersistentEntity entity = Spy(HibernatePersistentEntity, constructorArgs: [Person, getMappingContext()])
         def tenantIdProp = Stub(TenantId, additionalInterfaces: [HibernatePersistentProperty])
@@ -210,7 +213,13 @@ class GrailsHibernatePersistentEntitySpec extends HibernateGormDatastoreSpec {
         rootProp.getColumnName(null) >> "root_firm"
         def rootEntity = Stub(GrailsHibernatePersistentEntity)
         rootEntity.getHibernatePropertyByName("firmId") >> (rootHasIt ? rootProp : null)
-        entity.getRootEntity() >> rootEntity
+        rootEntity.getParentEntity() >> null
+        def middleProp = Stub(HibernatePersistentProperty)
+        middleProp.getColumnName(null) >> "middle_firm"
+        def middleEntity = Stub(GrailsHibernatePersistentEntity)
+        middleEntity.getHibernatePropertyByName("firmId") >> (middleHasIt ? middleProp : null)
+        middleEntity.getParentEntity() >> rootEntity
+        entity.getParentEntity() >> middleEntity
 
         def fetcher = Stub(DefaultColumnNameFetcher, constructorArgs: [Stub(org.grails.orm.hibernate.cfg.PersistentEntityNamingStrategy)])
 
@@ -218,9 +227,10 @@ class GrailsHibernatePersistentEntitySpec extends HibernateGormDatastoreSpec {
         entity.getMultiTenantFilterCondition(fetcher) == expected
 
         where:
-        root                                   | rootHasIt || expected
-        "declares the tenant id property"      | true      || ":tenantId = root_firm"
-        "has no property of that name"         | false     || ":tenantId = sub_firm"
+        declaring                                  | rootHasIt | middleHasIt || expected
+        "its root declares the tenant id property" | true      | true        || ":tenantId = root_firm"
+        "a class between declares it"              | false     | true        || ":tenantId = middle_firm"
+        "no class above declares it"               | false     | false       || ":tenantId = sub_firm"
     }
 
     void "test getSchema and getCatalog"() {

@@ -32,6 +32,8 @@ import spock.lang.Specification
 /**
  * In discriminator mode the tenant filter compares the column the mapping gives the tenant id property, as in
  * {@code tenantId name: 'firmId'} with {@code firmId column: 'ledger_firm'}, not the default column of the property.
+ * A subclass is filtered by the column of the topmost class that declares its tenant id, which is where an inherited
+ * property is stored, and a quoted column name is quoted for the database.
  */
 class MultiTenancyTenantIdColumnSpec extends Specification {
 
@@ -50,7 +52,8 @@ class MultiTenancyTenantIdColumnSpec extends Specification {
                 TenantColumnSubLedger, TenantColumnJournal, TenantColumnShelf, TenantColumnBook, TenantColumnCase,
                 TenantColumnItem, OverrideLedger, OverrideSubLedger, OverrideJoinedLedger, OverrideJoinedSubLedger,
                 OverrideUnionLedger, OverrideUnionSubLedger, OverrideShelf, OverrideUnionShelf,
-                PlainRecord, TenantRecord, TenantRecordShelf)
+                PlainRecord, TenantRecord, TenantRecordShelf, MiddleBase, MiddleLedger, MiddleSubLedger, MiddleShelf,
+                QuotedLedger, QuotedShelf, CaseQuotedLedger, CaseQuotedShelf)
 
         // The data is written without reading a filtered collection, so that a broken filter fails the features
         System.setProperty(SystemPropertyTenantResolver.PROPERTY_NAME, 'acme')
@@ -86,6 +89,23 @@ class MultiTenancyTenantIdColumnSpec extends Specification {
                     .addToRecords(new TenantRecord(name: 'A beta record'))
                     .save(failOnError: true, flush: true)
             session.createNativeQuery("update plain_record set record_firm = 'beta' where name = 'A beta record'").executeUpdate()
+            // A subclass whose tenant id a class between it and its root declares
+            new MiddleShelf(name: 'Shared shelf')
+                    .addToLedgers(new MiddleSubLedger(name: 'An acme sub ledger'))
+                    .addToLedgers(new MiddleSubLedger(name: 'A beta sub ledger'))
+                    .save(failOnError: true, flush: true)
+            session.createNativeQuery("update middle_base set middle_firm = 'beta' where name = 'A beta sub ledger'").executeUpdate()
+            // A tenant id mapped to a quoted column
+            new QuotedShelf(name: 'Shared shelf')
+                    .addToLedgers(new QuotedLedger(name: 'An acme quoted ledger'))
+                    .addToLedgers(new QuotedLedger(name: 'A beta quoted ledger'))
+                    .save(failOnError: true, flush: true)
+            new CaseQuotedShelf(name: 'Shared shelf')
+                    .addToLedgers(new CaseQuotedLedger(name: 'An acme quoted ledger'))
+                    .addToLedgers(new CaseQuotedLedger(name: 'A beta quoted ledger'))
+                    .save(failOnError: true, flush: true)
+            session.createNativeQuery('update quoted_ledger set "FIRM_ID" = \'beta\' where name = \'A beta quoted ledger\'').executeUpdate()
+            session.createNativeQuery('update case_quoted_ledger set "ledgerFirm" = \'beta\' where name = \'A beta quoted ledger\'').executeUpdate()
             // Each subclass's tenant id lives in the column its root maps: the subclass's mapping creates none
             session.createNativeQuery("update override_ledger set ledger_firm = 'beta' where name = 'A beta sub ledger'").executeUpdate()
             session.createNativeQuery("update override_joined_ledger set joined_firm = 'beta' where name = 'A beta sub ledger'").executeUpdate()
@@ -195,6 +215,44 @@ class MultiTenancyTenantIdColumnSpec extends Specification {
 
         then:
         held == ['A beta record']
+    }
+
+    void 'a collection of a subclass whose tenant id a class above it declares is filtered by the column that class maps'() {
+        when:
+        List<String> held = MiddleShelf.withTransaction { MiddleShelf.findByName('Shared shelf').ledgers*.name.sort() }
+
+        then:
+        held == ['An acme sub ledger']
+
+        when:
+        System.setProperty(SystemPropertyTenantResolver.PROPERTY_NAME, 'beta')
+        held = MiddleShelf.withTransaction { MiddleShelf.findByName('Shared shelf').ledgers*.name.sort() }
+
+        then:
+        held == ['A beta sub ledger']
+    }
+
+    void 'a tenant id mapped to the quoted column #column is filtered by that column, quoted for the database'() {
+        when:
+        List<String> names = ledger.withTransaction { ledger.list()*.name.sort() }
+        List<String> held = shelf.withTransaction { shelf.findByName('Shared shelf').ledgers*.name.sort() }
+
+        then:
+        names == ['An acme quoted ledger']
+        held == ['An acme quoted ledger']
+
+        when:
+        System.setProperty(SystemPropertyTenantResolver.PROPERTY_NAME, 'beta')
+        held = shelf.withTransaction { shelf.findByName('Shared shelf').ledgers*.name.sort() }
+
+        then:
+        held == ['A beta quoted ledger']
+
+        // A name the database would fold to another case is found only when it is quoted
+        where:
+        column           | ledger           | shelf
+        '[FIRM_ID]'      | QuotedLedger     | QuotedShelf
+        '[ledgerFirm]'   | CaseQuotedLedger | CaseQuotedShelf
     }
 
     void 'a collection with a join table holds the elements of the current tenant only'() {
@@ -372,4 +430,69 @@ class TenantRecord extends PlainRecord implements MultiTenant<TenantRecord> {
 class TenantRecordShelf {
     String name
     static hasMany = [records: TenantRecord]
+}
+
+@Entity
+class MiddleBase {
+    String name
+}
+
+@Entity
+class MiddleLedger extends MiddleBase implements MultiTenant<MiddleLedger> {
+    String firmId
+
+    static mapping = {
+        tenantId name: 'firmId'
+        firmId column: 'middle_firm'
+    }
+}
+
+@Entity
+class MiddleSubLedger extends MiddleLedger {
+
+    static mapping = {
+        firmId column: 'middle_sub_firm'
+    }
+}
+
+@Entity
+class MiddleShelf {
+    String name
+    static hasMany = [ledgers: MiddleSubLedger]
+}
+
+@Entity
+class QuotedLedger implements MultiTenant<QuotedLedger> {
+    String name
+    String firmId
+    static belongsTo = [shelf: QuotedShelf]
+
+    static mapping = {
+        tenantId name: 'firmId'
+        firmId column: '[FIRM_ID]'
+    }
+}
+
+@Entity
+class QuotedShelf {
+    String name
+    static hasMany = [ledgers: QuotedLedger]
+}
+
+@Entity
+class CaseQuotedLedger implements MultiTenant<CaseQuotedLedger> {
+    String name
+    String firmId
+    static belongsTo = [shelf: CaseQuotedShelf]
+
+    static mapping = {
+        tenantId name: 'firmId'
+        firmId column: '[ledgerFirm]'
+    }
+}
+
+@Entity
+class CaseQuotedShelf {
+    String name
+    static hasMany = [ledgers: CaseQuotedLedger]
 }
