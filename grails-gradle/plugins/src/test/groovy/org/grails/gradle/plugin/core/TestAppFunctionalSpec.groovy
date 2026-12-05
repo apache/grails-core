@@ -116,6 +116,54 @@ class TestAppFunctionalSpec extends GradleSpecification {
         ['functional', 'unit']     || [':test', ':functionalTest']   | ['BothFunctionalTest', 'BothUnitTest', 'FunctionalOnlyTest', 'UnitOnlyTest']
     }
 
+    def "the integration phase runs the tests of the folder its source set has, where the build script gives it another one than src/integration-test"() {
+        given: 'a project whose integration tests are in src/it/groovy alone, the folder the build script gives the source set of the phase'
+        new File(runner.projectDir, 'src/integration-test').deleteDir()
+        new File(runner.projectDir, 'build.gradle') << '''
+            apply plugin: 'groovy'
+            dependencies {
+                integrationTestImplementation localGroovy()
+            }
+            sourceSets {
+                integrationTest {
+                    groovy.srcDirs = ['src/it/groovy']
+                }
+            }
+            '''.stripIndent()
+        File test = new File(runner.projectDir, 'src/it/groovy/demo/CustomFolderIntegrationTest.groovy')
+        test.parentFile.mkdirs()
+        test.text = '''\
+            package demo
+
+            import org.junit.jupiter.api.Test
+
+            class CustomFolderIntegrationTest {
+
+                @Test
+                void runsInTheIntegrationPhase() {
+                    assert System.getProperty('is.grails.integration.test') == 'true'
+                }
+            }
+            '''.stripIndent()
+
+        when:
+        BuildResult result = run(['testApp', '--phase', 'integration'])
+
+        then: 'the test of that folder ran, in the integration phase, and no other phase ran'
+        result.task(':integrationTest').outcome == TaskOutcome.SUCCESS
+        result.task(':testApp').outcome == TaskOutcome.SUCCESS
+        result.tasks*.path.findAll { it in EVERY_TASK } == [':integrationTest']
+        passed(result) == ['CustomFolderIntegrationTest']
+        File results = new File(runner.projectDir, 'build/test-results/integrationTest/TEST-demo.CustomFolderIntegrationTest.xml')
+        results.text.contains('tests="1"')
+        results.text.contains('failures="0"')
+        new File(runner.projectDir, 'build/test-results/integrationTest').list().findAll { it.endsWith('.xml') } == ['TEST-demo.CustomFolderIntegrationTest.xml']
+
+        and: 'no unit test ran'
+        result.task(':test') == null
+        !new File(runner.projectDir, 'build/test-results/test').exists()
+    }
+
     def "a phase the project does not have fails the build before a test is run, and the phases it has are named"() {
         when:
         BuildResult result = runner.withArguments(['testApp', '--phase', 'unit', '--phase', 'acceptance']).forwardOutput().buildAndFail()
