@@ -20,6 +20,7 @@
 package org.apache.grails.testing.mongo
 
 import org.spockframework.runtime.extension.IGlobalExtension
+import org.spockframework.runtime.model.SpecInfo
 import org.testcontainers.containers.GenericContainer
 import org.testcontainers.utility.DockerImageName
 
@@ -33,6 +34,9 @@ import org.testcontainers.utility.DockerImageName
  * system properties, and {@link MongoIntegrationTestEnvironmentPostProcessor} points a {@code grails.mongodb.url} of
  * its configuration at the server, so the integration tests use the database of the application's configuration
  * whether a container was started or not.</p>
+ *
+ * <p>If the container cannot be started, for example because Docker is not available, the specifications annotated
+ * with {@code @Integration} fail with the reason, and the other specifications still run.</p>
  *
  * @since 7.0.0
  * @author James Daugherty
@@ -56,6 +60,9 @@ class StartMongoGrailsIntegrationExtension extends AbstractMongoGrailsExtension 
      */
     static String connectionString
 
+    // why the container could not be started, for the integration specifications
+    private Exception containerFailure
+
     @Override
     void start() {
         if (!isIntegrationTestRun()) {
@@ -72,7 +79,15 @@ class StartMongoGrailsIntegrationExtension extends AbstractMongoGrailsExtension 
         else {
             System.out.println("Starting MongoDB container on port ${DEFAULT_MONGO_PORT}")
             DockerImageName dockerImage = getDesiredMongoDockerName()
-            dbContainer = MongoContainerHolder.startMongoContainer(dockerImage)
+            try {
+                dbContainer = MongoContainerHolder.startMongoContainer(dockerImage)
+            }
+            catch (Exception e) {
+                // thrown here, it would fail the discovery of every specification, also of those that need no MongoDB
+                containerFailure = e
+                System.err.println("The MongoDB container could not be started, so the @Integration specifications fail: ${e.message}")
+                return
+            }
             host = dbContainer.host
             port = dbContainer.getMappedPort(DEFAULT_MONGO_PORT)
         }
@@ -80,6 +95,17 @@ class StartMongoGrailsIntegrationExtension extends AbstractMongoGrailsExtension 
         System.setProperty('grails.mongodb.host', host)
         System.setProperty('grails.mongodb.port', port as String)
         connectionString = "mongodb://${host}:${port}" as String
+    }
+
+    /**
+     * Fails a specification annotated with {@code @Integration} when the MongoDB container could not be started.
+     * Spock reports the exception as the failure of that specification only.
+     */
+    @Override
+    void visitSpec(SpecInfo spec) {
+        if (containerFailure && isIntegrationSpec(spec)) {
+            throw new IllegalStateException("The MongoDB container for the integration tests could not be started. Make Docker available, or set the ${USE_RUNNING_SERVER_PROPERTY} system property to true to use a MongoDB on localhost:${DEFAULT_MONGO_PORT}.", containerFailure)
+        }
     }
 
     // TODO: We could add validations for IsAutoStartedMongoSpec to ensure these are never assigned to an integration test

@@ -96,6 +96,8 @@ tasks.named('integrationTest') {
 }
 ----
 
+Since Grails 7.0.18, if the container cannot be started, for example because Docker is not available, every specification annotated with `@Integration` fails with the reason, and the other specifications still run.
+
 == MongoDB Container Version
 
 The MongoDB image version defaults to `7.0.19`. Override it with the `mongodbContainerVersion` system property:
