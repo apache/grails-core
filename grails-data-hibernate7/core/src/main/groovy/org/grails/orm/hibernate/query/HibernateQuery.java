@@ -37,6 +37,8 @@ import java.util.Set;
 import groovy.lang.Closure;
 
 import jakarta.persistence.AttributeNode;
+import jakarta.persistence.CacheRetrieveMode;
+import jakarta.persistence.CacheStoreMode;
 import jakarta.persistence.EntityGraph;
 import jakarta.persistence.Subgraph;
 import jakarta.persistence.Tuple;
@@ -44,13 +46,17 @@ import jakarta.persistence.criteria.CriteriaQuery;
 import jakarta.persistence.criteria.JoinType;
 import jakarta.persistence.criteria.ParameterExpression;
 
+import org.hibernate.CacheMode;
 import org.hibernate.FlushMode;
 import org.hibernate.Hibernate;
 import org.hibernate.ScrollableResults;
 import org.hibernate.Session;
 import org.hibernate.SessionFactory;
+import org.hibernate.engine.spi.PersistenceContext;
 import org.hibernate.engine.spi.SessionFactoryImplementor;
+import org.hibernate.engine.spi.SharedSessionContractImplementor;
 import org.hibernate.graph.GraphParser;
+import org.hibernate.jpa.HibernateHints;
 import org.hibernate.jpa.LegacySpecHints;
 import org.hibernate.jpa.SpecHints;
 import org.hibernate.query.QueryFlushMode;
@@ -865,44 +871,99 @@ public class HibernateQuery extends Query {
     }
 
     private void initializeDeferredCollections(Session session, Collection<?> results, Set<String> paths) {
-        // the elements are loaded read-only or writable as the query asks for its instances, whatever the session
-        // loads by default, as when the query fetches the collection itself
-        boolean defaultReadOnly = session.isDefaultReadOnly();
-        boolean loadsAsQuery = !paths.isEmpty() && readOnly != null && readOnly != defaultReadOnly;
-        if (loadsAsQuery) {
-            session.setDefaultReadOnly(readOnly);
+        if (paths.isEmpty()) {
+            return;
         }
+        // Hibernate gives the session the cache mode of the query while the query runs, so the collections that the
+        // query leaves to be loaded after it are loaded with that cache mode, as when the query fetches them
+        CacheMode cacheMode = hintedCacheMode();
+        CacheMode sessionCacheMode = session.getCacheMode();
+        if (cacheMode != null) {
+            session.setCacheMode(cacheMode);
+        }
+        // the elements that the paths reach are loaded read-only or writable as the query asks for its instances,
+        // whatever the session loads by default, as when the query fetches the collection itself, and an element that
+        // the session already holds keeps its state. They are made so once they are loaded, as the session loads them:
+        // what Hibernate loads with them, such as the collection of another instance in the same batch, keeps the
+        // state that the session gives it
+        PersistenceContext context = readOnly != null && readOnly != session.isDefaultReadOnly() ?
+                ((SharedSessionContractImplementor) session).getPersistenceContextInternal() : null;
+        Set<Object> held = Collections.newSetFromMap(new IdentityHashMap<>());
+        if (context != null) {
+            held.addAll(context.getEntitiesByKey().values());
+        }
+        Set<Object> reached = Collections.newSetFromMap(new IdentityHashMap<>());
         try {
             for (String path : paths) {
                 String[] tokens = path.split("\\.");
                 for (Object result : results) {
-                    initializeCollectionPath(entity, result, tokens, 0);
+                    initializeCollectionPath(entity, result, tokens, 0, reached);
                 }
             }
         }
         finally {
-            if (loadsAsQuery) {
-                session.setDefaultReadOnly(defaultReadOnly);
+            if (cacheMode != null) {
+                session.setCacheMode(sessionCacheMode);
+            }
+        }
+        if (context != null) {
+            for (Object element : reached) {
+                if (!held.contains(element) && context.getEntry(element) != null) {
+                    session.setReadOnly(element, readOnly);
+                }
             }
         }
     }
 
-    private static void initializeCollectionPath(PersistentEntity entity, Object owner, String[] path, int index) {
+    /**
+     * The cache mode that the hints of the query give it, read as Hibernate reads them, or {@code null} when they give
+     * none.
+     */
+    private CacheMode hintedCacheMode() {
+        CacheRetrieveMode retrieveMode = null;
+        CacheStoreMode storeMode = null;
+        for (Map.Entry<String, Object> hint : hints.entrySet()) {
+            Object value = hint.getValue();
+            switch (hint.getKey()) {
+                case HibernateHints.HINT_CACHE_MODE -> {
+                    CacheMode cacheMode = value instanceof CacheMode mode ? mode : CacheMode.interpretExternalSetting(String.valueOf(value));
+                    retrieveMode = cacheMode == null ? null : cacheMode.getJpaRetrieveMode();
+                    storeMode = cacheMode == null ? null : cacheMode.getJpaStoreMode();
+                }
+                case SpecHints.HINT_SPEC_CACHE_RETRIEVE_MODE, LegacySpecHints.HINT_JAVAEE_CACHE_RETRIEVE_MODE ->
+                        retrieveMode = value instanceof CacheRetrieveMode mode ? mode : CacheRetrieveMode.valueOf(String.valueOf(value));
+                case SpecHints.HINT_SPEC_CACHE_STORE_MODE, LegacySpecHints.HINT_JAVAEE_CACHE_STORE_MODE ->
+                        storeMode = value instanceof CacheStoreMode mode ? mode : CacheStoreMode.valueOf(String.valueOf(value));
+                default -> {
+                    // any other hint says nothing about the cache
+                }
+            }
+        }
+        return CacheMode.fromJpaModes(retrieveMode, storeMode);
+    }
+
+    /**
+     * Loads the path from the instance, and records each instance that it reaches on the way.
+     */
+    private static void initializeCollectionPath(PersistentEntity entity, Object owner, String[] path, int index, Set<Object> reached) {
         if (owner == null) {
             return;
         }
+        // an element that a cached collection holds as a proxy is loaded, as a fetch of the query would load it
+        Object instance = Hibernate.unproxy(owner);
+        if (index > 0) {
+            reached.add(instance);
+        }
         if (index == path.length) {
-            // an element that a cached collection holds as a proxy, which a fetch of the query would have loaded
-            Hibernate.initialize(owner);
             return;
         }
-        Object value = entity.getReflector().getProperty(Hibernate.unproxy(owner), path[index]);
+        Object value = entity.getReflector().getProperty(instance, path[index]);
         Hibernate.initialize(value);
         PersistentEntity associated = ((Association<?>) entity.getPropertyByName(path[index])).getAssociatedEntity();
         Collection<?> values = value instanceof Map<?, ?> map ? map.values() :
                 value instanceof Collection<?> collection ? collection : Collections.singletonList(value);
         for (Object next : values) {
-            initializeCollectionPath(associated, next, path, index + 1);
+            initializeCollectionPath(associated, next, path, index + 1, reached);
         }
     }
 
