@@ -25,12 +25,14 @@ import org.hibernate.Hibernate
 import org.hibernate.graph.RootGraph
 
 import jakarta.persistence.criteria.JoinType
+import jakarta.persistence.metamodel.Attribute
 
 /**
  * What {@code findWhere} and {@code findAllWhere} return, with what they fetched, when an entity graph hint names the
  * league of a squad with a subgraph of a collection of the league, next to a fetch mode or a join type in the
  * {@code fetch} argument. The clubs of a league, and the members and the coaches of a squad, are bags; the divisions
- * of a league are a set.
+ * of a league are a set. A pro league is a subclass of the league that declares the sponsors, a bag, which a subgraph
+ * of the league that targets the pro league names.
  *
  * <p>The Hibernate 5 mirror of the Hibernate 7 specification of the same name: the same entities, data, calls,
  * features and rows. Each value is what Hibernate 5 returns; a row whose value differs from the one the Hibernate 7
@@ -38,6 +40,8 @@ import jakarta.persistence.criteria.JoinType
  * <ul>
  *     <li>the specification runs on the Hibernate 5 TCK manager, given the identity generator that the Hibernate 7
  *     TCK manager configures for every entity</li>
+ *     <li>the feature of the subgraph forms that Jakarta Persistence 3.2 added asserts the failure that building the
+ *     subgraph raises, as Hibernate 5 does not implement these forms, in place of what the call returns</li>
  * </ul>
  */
 class RequestedJoinSubgraphFetchSpec extends GrailsDataTckSpec<GrailsDataHibernate5TckManager> {
@@ -137,7 +141,7 @@ class RequestedJoinSubgraphFetchSpec extends GrailsDataTckSpec<GrailsDataHiberna
 
     void setupSpec() {
         manager.configuration['grails.gorm.default.mapping'] = { id generator: 'identity' }
-        manager.registerDomainClasses(RequestedJoinSubgraphFetchSquad, RequestedJoinSubgraphFetchMember, RequestedJoinSubgraphFetchCoach, RequestedJoinSubgraphFetchLeague, RequestedJoinSubgraphFetchClub, RequestedJoinSubgraphFetchDivision)
+        manager.registerDomainClasses(RequestedJoinSubgraphFetchSquad, RequestedJoinSubgraphFetchMember, RequestedJoinSubgraphFetchCoach, RequestedJoinSubgraphFetchLeague, RequestedJoinSubgraphFetchClub, RequestedJoinSubgraphFetchDivision, RequestedJoinSubgraphFetchProLeague, RequestedJoinSubgraphFetchSponsor)
     }
 
     void setup() {
@@ -326,6 +330,149 @@ class RequestedJoinSubgraphFetchSpec extends GrailsDataTckSpec<GrailsDataHiberna
         'findWhere'    | 'fetchgraph' | [:]                       | 'divisions' | null           || []          | [m1: 1, m2: 1] | [k1: 1, k2: 1] // Hibernate 7: loaded ['league', 'divisions']
     }
 
+    /**
+     * {@code findAllWhere} and {@code findWhere} of squad s4, whose two members each add a row to the join that a sort
+     * by their names makes, and whose league is a pro league, with an entity graph hint whose subgraph of the league
+     * targets the pro league and names its sponsors, a bag that the pro league declares and the league does not, next
+     * to a join type of the members, with and without that sort. The subgraph is built in the forms of the graph API
+     * that Hibernate 5 offers. Each row records which of the members, the league and its sponsors were loaded when the
+     * call returned, and how often each member and each sponsor occurs once they are read.
+     *
+     * <p>Each member and each sponsor occurs once in every row: {@code findAllWhere} and {@code findWhere} apply no
+     * entity graph hint, so the league and its sponsors are left to be read. The members are loaded when
+     * {@code findAllWhere} fetches them with a left join, or with an inner join without the sort.
+     */
+    void '#method with fetch #fetch, sort #sort and a #hint whose subgraph #form names the sponsors of the pro league loads #loaded and holds the sponsors #sponsors'() {
+        given:
+        saveSquadOfProLeague()
+
+        when:
+        Object result = findWithSponsorsSubgraph(form, method, hint, fetch, sort)
+
+        then:
+        observedWithSponsors(result) == [[name: 's4', loaded: loaded, members: [m4: 1, m5: 1], sponsors: sponsors]]
+
+        where:
+        form                                       | method         | hint         | fetch                     | sort           || loaded      | sponsors
+        "addSubgraph('league', ProLeague)"         | 'findAllWhere' | 'loadgraph'  | [members: JoinType.LEFT]  | 'members.name' || ['members'] | [q1: 1, q2: 1]
+        "addSubgraph('league', ProLeague)"         | 'findAllWhere' | 'loadgraph'  | [members: JoinType.INNER] | 'members.name' || []          | [q1: 1, q2: 1] // Hibernate 7: loaded ['members']
+        "addSubgraph('league', ProLeague)"         | 'findAllWhere' | 'fetchgraph' | [members: JoinType.LEFT]  | 'members.name' || ['members'] | [q1: 1, q2: 1]
+        "addSubgraph('league', ProLeague)"         | 'findAllWhere' | 'fetchgraph' | [members: JoinType.INNER] | 'members.name' || []          | [q1: 1, q2: 1] // Hibernate 7: loaded ['members']
+        "addSubgraph('league', ProLeague)"         | 'findWhere'    | 'loadgraph'  | [members: JoinType.LEFT]  | 'members.name' || []          | [q1: 1, q2: 1] // Hibernate 7: loaded ['members']
+        "addSubgraph('league', ProLeague)"         | 'findWhere'    | 'loadgraph'  | [members: JoinType.INNER] | 'members.name' || []          | [q1: 1, q2: 1] // Hibernate 7: loaded ['members']
+        "addSubgraph('league', ProLeague)"         | 'findWhere'    | 'fetchgraph' | [members: JoinType.LEFT]  | 'members.name' || []          | [q1: 1, q2: 1] // Hibernate 7: loaded ['members']
+        "addSubgraph('league', ProLeague)"         | 'findWhere'    | 'fetchgraph' | [members: JoinType.INNER] | 'members.name' || []          | [q1: 1, q2: 1] // Hibernate 7: loaded ['members']
+        "addSubgraph('league', ProLeague)"         | 'findAllWhere' | 'loadgraph'  | [members: JoinType.LEFT]  | null           || ['members'] | [q1: 1, q2: 1] // Hibernate 7: loaded ['members', 'league', 'sponsors']
+        "addSubgraph('league', ProLeague)"         | 'findAllWhere' | 'loadgraph'  | [members: JoinType.INNER] | null           || ['members'] | [q1: 1, q2: 1] // Hibernate 7: loaded ['members', 'league', 'sponsors']
+        "addSubgraph('league', ProLeague)"         | 'findAllWhere' | 'fetchgraph' | [members: JoinType.LEFT]  | null           || ['members'] | [q1: 1, q2: 1] // Hibernate 7: loaded ['members', 'league', 'sponsors']
+        "addSubgraph('league', ProLeague)"         | 'findAllWhere' | 'fetchgraph' | [members: JoinType.INNER] | null           || ['members'] | [q1: 1, q2: 1] // Hibernate 7: loaded ['members', 'league', 'sponsors']
+        "addSubgraph('league', ProLeague)"         | 'findWhere'    | 'loadgraph'  | [members: JoinType.LEFT]  | null           || []          | [q1: 1, q2: 1] // Hibernate 7: loaded ['members', 'league', 'sponsors']
+        "addSubgraph('league', ProLeague)"         | 'findWhere'    | 'loadgraph'  | [members: JoinType.INNER] | null           || []          | [q1: 1, q2: 1] // Hibernate 7: loaded ['members', 'league', 'sponsors']
+        "addSubgraph('league', ProLeague)"         | 'findWhere'    | 'fetchgraph' | [members: JoinType.LEFT]  | null           || []          | [q1: 1, q2: 1] // Hibernate 7: loaded ['members', 'league', 'sponsors']
+        "addSubgraph('league', ProLeague)"         | 'findWhere'    | 'fetchgraph' | [members: JoinType.INNER] | null           || []          | [q1: 1, q2: 1] // Hibernate 7: loaded ['members', 'league', 'sponsors']
+        "addSubgraph(league attribute, ProLeague)" | 'findAllWhere' | 'loadgraph'  | [members: JoinType.LEFT]  | 'members.name' || ['members'] | [q1: 1, q2: 1]
+        "addSubgraph(league attribute, ProLeague)" | 'findAllWhere' | 'loadgraph'  | [members: JoinType.INNER] | 'members.name' || []          | [q1: 1, q2: 1] // Hibernate 7: loaded ['members']
+        "addSubgraph(league attribute, ProLeague)" | 'findAllWhere' | 'fetchgraph' | [members: JoinType.LEFT]  | 'members.name' || ['members'] | [q1: 1, q2: 1]
+        "addSubgraph(league attribute, ProLeague)" | 'findAllWhere' | 'fetchgraph' | [members: JoinType.INNER] | 'members.name' || []          | [q1: 1, q2: 1] // Hibernate 7: loaded ['members']
+        "addSubgraph(league attribute, ProLeague)" | 'findWhere'    | 'loadgraph'  | [members: JoinType.LEFT]  | 'members.name' || []          | [q1: 1, q2: 1] // Hibernate 7: loaded ['members']
+        "addSubgraph(league attribute, ProLeague)" | 'findWhere'    | 'loadgraph'  | [members: JoinType.INNER] | 'members.name' || []          | [q1: 1, q2: 1] // Hibernate 7: loaded ['members']
+        "addSubgraph(league attribute, ProLeague)" | 'findWhere'    | 'fetchgraph' | [members: JoinType.LEFT]  | 'members.name' || []          | [q1: 1, q2: 1] // Hibernate 7: loaded ['members']
+        "addSubgraph(league attribute, ProLeague)" | 'findWhere'    | 'fetchgraph' | [members: JoinType.INNER] | 'members.name' || []          | [q1: 1, q2: 1] // Hibernate 7: loaded ['members']
+        "addSubgraph(league attribute, ProLeague)" | 'findAllWhere' | 'loadgraph'  | [members: JoinType.LEFT]  | null           || ['members'] | [q1: 1, q2: 1] // Hibernate 7: loaded ['members', 'league', 'sponsors']
+        "addSubgraph(league attribute, ProLeague)" | 'findAllWhere' | 'loadgraph'  | [members: JoinType.INNER] | null           || ['members'] | [q1: 1, q2: 1] // Hibernate 7: loaded ['members', 'league', 'sponsors']
+        "addSubgraph(league attribute, ProLeague)" | 'findAllWhere' | 'fetchgraph' | [members: JoinType.LEFT]  | null           || ['members'] | [q1: 1, q2: 1] // Hibernate 7: loaded ['members', 'league', 'sponsors']
+        "addSubgraph(league attribute, ProLeague)" | 'findAllWhere' | 'fetchgraph' | [members: JoinType.INNER] | null           || ['members'] | [q1: 1, q2: 1] // Hibernate 7: loaded ['members', 'league', 'sponsors']
+        "addSubgraph(league attribute, ProLeague)" | 'findWhere'    | 'loadgraph'  | [members: JoinType.LEFT]  | null           || []          | [q1: 1, q2: 1] // Hibernate 7: loaded ['members', 'league', 'sponsors']
+        "addSubgraph(league attribute, ProLeague)" | 'findWhere'    | 'loadgraph'  | [members: JoinType.INNER] | null           || []          | [q1: 1, q2: 1] // Hibernate 7: loaded ['members', 'league', 'sponsors']
+        "addSubgraph(league attribute, ProLeague)" | 'findWhere'    | 'fetchgraph' | [members: JoinType.LEFT]  | null           || []          | [q1: 1, q2: 1] // Hibernate 7: loaded ['members', 'league', 'sponsors']
+        "addSubgraph(league attribute, ProLeague)" | 'findWhere'    | 'fetchgraph' | [members: JoinType.INNER] | null           || []          | [q1: 1, q2: 1] // Hibernate 7: loaded ['members', 'league', 'sponsors']
+    }
+
+    /**
+     * The calls of the feature above, with the subgraph of the league that targets the pro league built in the forms
+     * that Jakarta Persistence 3.2 added to the graph API: {@code addTreatedSubgraph} with the attribute of the league,
+     * and {@code addTreatedSubgraph} on a subgraph of the league. Hibernate 5 does not implement them, so neither finder
+     * can be given the graph: its root graph does not implement the method of the Jakarta Persistence 3.2 interface and
+     * raises an {@link AbstractMethodError}, and its subgraph has no such method.
+     */
+    void '#method with fetch #fetch, sort #sort and a #hint whose subgraph #form, a form that Jakarta Persistence 3.2 added, names the sponsors of the pro league'() {
+        given:
+        saveSquadOfProLeague()
+
+        when:
+        findWithSponsorsSubgraph(form, method, hint, fetch, sort)
+
+        then: 'Hibernate 5 does not implement the form, so building the subgraph fails'
+        Throwable raised = thrown()
+        raised.class == failure
+
+        where:
+        form                                                  | method         | hint         | fetch                     | sort           || failure
+        "addTreatedSubgraph(league attribute, ProLeague)"     | 'findAllWhere' | 'loadgraph'  | [members: JoinType.LEFT]  | 'members.name' || AbstractMethodError    // Hibernate 7: loaded ['members'], sponsors [q1: 1, q2: 1]
+        "addTreatedSubgraph(league attribute, ProLeague)"     | 'findAllWhere' | 'loadgraph'  | [members: JoinType.INNER] | 'members.name' || AbstractMethodError    // Hibernate 7: loaded ['members'], sponsors [q1: 1, q2: 1]
+        "addTreatedSubgraph(league attribute, ProLeague)"     | 'findAllWhere' | 'fetchgraph' | [members: JoinType.LEFT]  | 'members.name' || AbstractMethodError    // Hibernate 7: loaded ['members'], sponsors [q1: 1, q2: 1]
+        "addTreatedSubgraph(league attribute, ProLeague)"     | 'findAllWhere' | 'fetchgraph' | [members: JoinType.INNER] | 'members.name' || AbstractMethodError    // Hibernate 7: loaded ['members'], sponsors [q1: 1, q2: 1]
+        "addTreatedSubgraph(league attribute, ProLeague)"     | 'findWhere'    | 'loadgraph'  | [members: JoinType.LEFT]  | 'members.name' || AbstractMethodError    // Hibernate 7: loaded ['members'], sponsors [q1: 1, q2: 1]
+        "addTreatedSubgraph(league attribute, ProLeague)"     | 'findWhere'    | 'loadgraph'  | [members: JoinType.INNER] | 'members.name' || AbstractMethodError    // Hibernate 7: loaded ['members'], sponsors [q1: 1, q2: 1]
+        "addTreatedSubgraph(league attribute, ProLeague)"     | 'findWhere'    | 'fetchgraph' | [members: JoinType.LEFT]  | 'members.name' || AbstractMethodError    // Hibernate 7: loaded ['members'], sponsors [q1: 1, q2: 1]
+        "addTreatedSubgraph(league attribute, ProLeague)"     | 'findWhere'    | 'fetchgraph' | [members: JoinType.INNER] | 'members.name' || AbstractMethodError    // Hibernate 7: loaded ['members'], sponsors [q1: 1, q2: 1]
+        "addTreatedSubgraph(league attribute, ProLeague)"     | 'findAllWhere' | 'loadgraph'  | [members: JoinType.LEFT]  | null           || AbstractMethodError    // Hibernate 7: loaded ['members', 'league', 'sponsors'], sponsors [q1: 1, q2: 1]
+        "addTreatedSubgraph(league attribute, ProLeague)"     | 'findAllWhere' | 'loadgraph'  | [members: JoinType.INNER] | null           || AbstractMethodError    // Hibernate 7: loaded ['members', 'league', 'sponsors'], sponsors [q1: 1, q2: 1]
+        "addTreatedSubgraph(league attribute, ProLeague)"     | 'findAllWhere' | 'fetchgraph' | [members: JoinType.LEFT]  | null           || AbstractMethodError    // Hibernate 7: loaded ['members', 'league', 'sponsors'], sponsors [q1: 1, q2: 1]
+        "addTreatedSubgraph(league attribute, ProLeague)"     | 'findAllWhere' | 'fetchgraph' | [members: JoinType.INNER] | null           || AbstractMethodError    // Hibernate 7: loaded ['members', 'league', 'sponsors'], sponsors [q1: 1, q2: 1]
+        "addTreatedSubgraph(league attribute, ProLeague)"     | 'findWhere'    | 'loadgraph'  | [members: JoinType.LEFT]  | null           || AbstractMethodError    // Hibernate 7: loaded ['members', 'league', 'sponsors'], sponsors [q1: 1, q2: 1]
+        "addTreatedSubgraph(league attribute, ProLeague)"     | 'findWhere'    | 'loadgraph'  | [members: JoinType.INNER] | null           || AbstractMethodError    // Hibernate 7: loaded ['members', 'league', 'sponsors'], sponsors [q1: 1, q2: 1]
+        "addTreatedSubgraph(league attribute, ProLeague)"     | 'findWhere'    | 'fetchgraph' | [members: JoinType.LEFT]  | null           || AbstractMethodError    // Hibernate 7: loaded ['members', 'league', 'sponsors'], sponsors [q1: 1, q2: 1]
+        "addTreatedSubgraph(league attribute, ProLeague)"     | 'findWhere'    | 'fetchgraph' | [members: JoinType.INNER] | null           || AbstractMethodError    // Hibernate 7: loaded ['members', 'league', 'sponsors'], sponsors [q1: 1, q2: 1]
+        "addSubgraph('league').addTreatedSubgraph(ProLeague)" | 'findAllWhere' | 'loadgraph'  | [members: JoinType.LEFT]  | 'members.name' || MissingMethodException // Hibernate 7: loaded ['members'], sponsors [q1: 1, q2: 1]
+        "addSubgraph('league').addTreatedSubgraph(ProLeague)" | 'findAllWhere' | 'loadgraph'  | [members: JoinType.INNER] | 'members.name' || MissingMethodException // Hibernate 7: loaded ['members'], sponsors [q1: 1, q2: 1]
+        "addSubgraph('league').addTreatedSubgraph(ProLeague)" | 'findAllWhere' | 'fetchgraph' | [members: JoinType.LEFT]  | 'members.name' || MissingMethodException // Hibernate 7: loaded ['members'], sponsors [q1: 1, q2: 1]
+        "addSubgraph('league').addTreatedSubgraph(ProLeague)" | 'findAllWhere' | 'fetchgraph' | [members: JoinType.INNER] | 'members.name' || MissingMethodException // Hibernate 7: loaded ['members'], sponsors [q1: 1, q2: 1]
+        "addSubgraph('league').addTreatedSubgraph(ProLeague)" | 'findWhere'    | 'loadgraph'  | [members: JoinType.LEFT]  | 'members.name' || MissingMethodException // Hibernate 7: loaded ['members'], sponsors [q1: 1, q2: 1]
+        "addSubgraph('league').addTreatedSubgraph(ProLeague)" | 'findWhere'    | 'loadgraph'  | [members: JoinType.INNER] | 'members.name' || MissingMethodException // Hibernate 7: loaded ['members'], sponsors [q1: 1, q2: 1]
+        "addSubgraph('league').addTreatedSubgraph(ProLeague)" | 'findWhere'    | 'fetchgraph' | [members: JoinType.LEFT]  | 'members.name' || MissingMethodException // Hibernate 7: loaded ['members'], sponsors [q1: 1, q2: 1]
+        "addSubgraph('league').addTreatedSubgraph(ProLeague)" | 'findWhere'    | 'fetchgraph' | [members: JoinType.INNER] | 'members.name' || MissingMethodException // Hibernate 7: loaded ['members'], sponsors [q1: 1, q2: 1]
+        "addSubgraph('league').addTreatedSubgraph(ProLeague)" | 'findAllWhere' | 'loadgraph'  | [members: JoinType.LEFT]  | null           || MissingMethodException // Hibernate 7: loaded ['members', 'league', 'sponsors'], sponsors [q1: 1, q2: 1]
+        "addSubgraph('league').addTreatedSubgraph(ProLeague)" | 'findAllWhere' | 'loadgraph'  | [members: JoinType.INNER] | null           || MissingMethodException // Hibernate 7: loaded ['members', 'league', 'sponsors'], sponsors [q1: 1, q2: 1]
+        "addSubgraph('league').addTreatedSubgraph(ProLeague)" | 'findAllWhere' | 'fetchgraph' | [members: JoinType.LEFT]  | null           || MissingMethodException // Hibernate 7: loaded ['members', 'league', 'sponsors'], sponsors [q1: 1, q2: 1]
+        "addSubgraph('league').addTreatedSubgraph(ProLeague)" | 'findAllWhere' | 'fetchgraph' | [members: JoinType.INNER] | null           || MissingMethodException // Hibernate 7: loaded ['members', 'league', 'sponsors'], sponsors [q1: 1, q2: 1]
+        "addSubgraph('league').addTreatedSubgraph(ProLeague)" | 'findWhere'    | 'loadgraph'  | [members: JoinType.LEFT]  | null           || MissingMethodException // Hibernate 7: loaded ['members', 'league', 'sponsors'], sponsors [q1: 1, q2: 1]
+        "addSubgraph('league').addTreatedSubgraph(ProLeague)" | 'findWhere'    | 'loadgraph'  | [members: JoinType.INNER] | null           || MissingMethodException // Hibernate 7: loaded ['members', 'league', 'sponsors'], sponsors [q1: 1, q2: 1]
+        "addSubgraph('league').addTreatedSubgraph(ProLeague)" | 'findWhere'    | 'fetchgraph' | [members: JoinType.LEFT]  | null           || MissingMethodException // Hibernate 7: loaded ['members', 'league', 'sponsors'], sponsors [q1: 1, q2: 1]
+        "addSubgraph('league').addTreatedSubgraph(ProLeague)" | 'findWhere'    | 'fetchgraph' | [members: JoinType.INNER] | null           || MissingMethodException // Hibernate 7: loaded ['members', 'league', 'sponsors'], sponsors [q1: 1, q2: 1]
+    }
+
+    private void saveSquadOfProLeague() {
+        RequestedJoinSubgraphFetchProLeague p1 = new RequestedJoinSubgraphFetchProLeague(name: 'p1').addToSponsors(name: 'q1').addToSponsors(name: 'q2').save(failOnError: true)
+        new RequestedJoinSubgraphFetchSquad(name: 's4', league: p1).addToMembers(name: 'm4').addToMembers(name: 'm5').save(failOnError: true, flush: true)
+        manager.session.clear()
+    }
+
+    private Object findWithSponsorsSubgraph(String form, String method, String hint, Map fetch, String sort) {
+        RootGraph graph = manager.hibernateSession.createEntityGraph(RequestedJoinSubgraphFetchSquad)
+        Attribute league = manager.hibernateSession.sessionFactory.metamodel.entity(RequestedJoinSubgraphFetchSquad).getAttribute('league')
+        switch (form) {
+            case "addSubgraph('league', ProLeague)":
+                graph.addSubgraph('league', RequestedJoinSubgraphFetchProLeague).addAttributeNodes('sponsors')
+                break
+            case 'addSubgraph(league attribute, ProLeague)':
+                graph.addSubgraph(league, RequestedJoinSubgraphFetchProLeague).addAttributeNodes('sponsors')
+                break
+            case 'addTreatedSubgraph(league attribute, ProLeague)':
+                graph.addTreatedSubgraph(league, RequestedJoinSubgraphFetchProLeague).addAttributeNodes('sponsors')
+                break
+            case "addSubgraph('league').addTreatedSubgraph(ProLeague)":
+                graph.addSubgraph('league').addTreatedSubgraph(RequestedJoinSubgraphFetchProLeague).addAttributeNodes('sponsors')
+                break
+            default:
+                throw new IllegalArgumentException(form)
+        }
+        Map arguments = [fetch: fetch] + (sort ? [sort: sort, order: 'asc'] : [:]) + [("jakarta.persistence.$hint".toString()): graph]
+        method == 'findWhere' ?
+                RequestedJoinSubgraphFetchSquad.findWhere([name: 's4'], arguments) :
+                RequestedJoinSubgraphFetchSquad.findAllWhere([name: 's4'], arguments)
+    }
+
     private static List<Map> observed(Object result) {
         List<RequestedJoinSubgraphFetchSquad> squads = result instanceof Collection ? result as List : [result]
         List<List<String>> loaded = squads.collect { RequestedJoinSubgraphFetchSquad squad ->
@@ -341,6 +488,21 @@ class RequestedJoinSubgraphFetchSpec extends GrailsDataTckSpec<GrailsDataHiberna
              divisions: squad.league.divisions.countBy { RequestedJoinSubgraphFetchDivision division -> division.name }]
         }
     }
+
+    private static List<Map> observedWithSponsors(Object result) {
+        List<RequestedJoinSubgraphFetchSquad> squads = result instanceof Collection ? result as List : [result]
+        List<List<String>> loaded = squads.collect { RequestedJoinSubgraphFetchSquad squad ->
+            boolean league = Hibernate.isInitialized(squad.league)
+            [members: Hibernate.isInitialized(squad.members), league: league,
+             sponsors: league && Hibernate.isInitialized(((RequestedJoinSubgraphFetchProLeague) Hibernate.unproxy(squad.league)).sponsors)].findAll { String name, boolean initialized -> initialized }.keySet().toList()
+        }
+        [squads, loaded].transpose().collect { RequestedJoinSubgraphFetchSquad squad, List<String> initialized ->
+            RequestedJoinSubgraphFetchProLeague league = (RequestedJoinSubgraphFetchProLeague) Hibernate.unproxy(squad.league)
+            [name: squad.name, loaded: initialized,
+             members: squad.members.countBy { RequestedJoinSubgraphFetchMember member -> member.name },
+             sponsors: league.sponsors.countBy { RequestedJoinSubgraphFetchSponsor sponsor -> sponsor.name }]
+        }
+    }
 }
 
 @Entity
@@ -348,6 +510,12 @@ class RequestedJoinSubgraphFetchLeague {
     String name
     Collection<RequestedJoinSubgraphFetchClub> clubs
     static hasMany = [clubs: RequestedJoinSubgraphFetchClub, divisions: RequestedJoinSubgraphFetchDivision]
+}
+
+@Entity
+class RequestedJoinSubgraphFetchProLeague extends RequestedJoinSubgraphFetchLeague {
+    Collection<RequestedJoinSubgraphFetchSponsor> sponsors
+    static hasMany = [sponsors: RequestedJoinSubgraphFetchSponsor]
 }
 
 @Entity
@@ -360,6 +528,12 @@ class RequestedJoinSubgraphFetchClub {
 class RequestedJoinSubgraphFetchDivision {
     String name
     static belongsTo = [league: RequestedJoinSubgraphFetchLeague]
+}
+
+@Entity
+class RequestedJoinSubgraphFetchSponsor {
+    String name
+    static belongsTo = [league: RequestedJoinSubgraphFetchProLeague]
 }
 
 @Entity
