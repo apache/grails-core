@@ -55,6 +55,7 @@ import org.hibernate.engine.spi.EntityKey
 import org.hibernate.engine.spi.PersistenceContext
 import org.hibernate.engine.spi.SessionImplementor
 import org.hibernate.jpa.AvailableHints
+import org.hibernate.jpa.LegacySpecHints
 import org.hibernate.persister.entity.EntityPersister
 import org.hibernate.query.QueryFlushMode
 
@@ -655,15 +656,22 @@ class HibernateGormStaticApi<D> extends GormStaticApi<D> {
             AvailableHints.HINT_TIMEOUT, AvailableHints.HINT_SPEC_QUERY_TIMEOUT
     ] as Set<String>
 
+    private static final Set<String> ENTITY_GRAPH_HINTS = [
+            AvailableHints.HINT_SPEC_LOAD_GRAPH, AvailableHints.HINT_SPEC_FETCH_GRAPH,
+            LegacySpecHints.HINT_JAVAEE_LOAD_GRAPH, LegacySpecHints.HINT_JAVAEE_FETCH_GRAPH
+    ] as Set<String>
+
     /**
      * Hands the query the hints that it has no setting for, such as an entity graph, as the HQL query of
      * {@code findWhere} and {@code findAllWhere} without a join type does: a join type in the {@code fetch} argument
-     * runs the call as a criteria query, which would otherwise drop them.
+     * runs the call as a criteria query, which would otherwise drop them. A sorted call applies no entity graph, as
+     * 8.0.x and GORM for Hibernate 5 apply none there.
      */
     private static void applyRemainingHints(HibernateQuery query, Map<String, Object> args) {
         Set<String> definedHints = AvailableHints.definedHints
         args.each { Object name, Object value ->
-            if (name instanceof String && definedHints.contains(name) && !HINTS_WITH_A_SETTING.contains(name)) {
+            if (name instanceof String && definedHints.contains(name) && !HINTS_WITH_A_SETTING.contains(name) &&
+                    !(requestsSort(args) && ENTITY_GRAPH_HINTS.contains(name))) {
                 query.setHint((String) name, value)
             }
         }

@@ -85,8 +85,6 @@ public class JpaCriteriaQueryCreator<T> {
     private JpaQueryContext context;
     private boolean distinctInMemory;
     private final Set<String> deferredCollectionFetches = new HashSet<>();
-    // see isSortedThroughCollectionLoadedAfterQuery
-    private boolean sortedThroughCollectionLoadedAfterQuery;
     // whether the list that a count is made for fetches a collection, so that Hibernate lists each instance once
     private boolean listsInstancesOnce;
     private boolean pagedByInstance;
@@ -250,7 +248,6 @@ public class JpaCriteriaQueryCreator<T> {
     private void applyRequestedJoins(AbstractQuery<?> query, Root<?> root, boolean entitySelect, boolean countsList) {
         requestedJoinRestrictions.clear();
         deferredCollectionFetches.clear();
-        sortedThroughCollectionLoadedAfterQuery = false;
         listsInstancesOnce = false;
         pagedByInstance = false;
         // a fetch mode that is requested after a join type replaces it, so the fetch strategies say what is joined
@@ -512,9 +509,6 @@ public class JpaCriteriaQueryCreator<T> {
             if (entitySelect) {
                 if (deferred || deferredNextToAlias || deferredNextToBlock) {
                     deferredCollectionFetches.add(path);
-                    // the sort keeps the join of the collection, which repeats the elements of a bag that an entity
-                    // graph fetches with the query
-                    sortedThroughCollectionLoadedAfterQuery |= !scrolled && goesThrough(sortedPaths, path);
                     return;
                 }
                 // a path through a collection is fetched with left joins, so that the collection holds all of its
@@ -835,17 +829,6 @@ public class JpaCriteriaQueryCreator<T> {
 
     Set<String> getDeferredCollectionFetches() {
         return Collections.unmodifiableSet(deferredCollectionFetches);
-    }
-
-    /**
-     * Whether the sort of the query last built by {@link #createQuery()} goes through a collection that the query
-     * loads after it, among {@link #getDeferredCollectionFetches()}: the sort keeps the join of that collection, which
-     * would repeat the elements of a bag that an entity graph fetches with the query, so the query is run without the
-     * entity graph, as GORM for Hibernate 5 applies none to {@code findWhere} and {@code findAllWhere}, and 8.0.x none to
-     * such a call with a sort.
-     */
-    boolean isSortedThroughCollectionLoadedAfterQuery() {
-        return sortedThroughCollectionLoadedAfterQuery;
     }
 
     private void collectCollectionPaths(String path, Set<String> paths) {

@@ -700,7 +700,7 @@ public class HibernateQuery extends Query {
         if (pagedInMemory) {
             results = pageOfInstances(session, creator, criteriaQuery);
         } else {
-            results = getHibernateQueryExecutor(creator).list(session, criteriaQuery, creator.getParameterValues());
+            results = getHibernateQueryExecutor().list(session, criteriaQuery, creator.getParameterValues());
         }
         initializeDeferredCollections(session, results, creator.getDeferredCollectionFetches());
         if (!creator.isDistinctInMemory() && (rowForEachElement || !creator.isSortedByCollection())) {
@@ -729,7 +729,7 @@ public class HibernateQuery extends Query {
         Set<Object> listed = Collections.newSetFromMap(new IdentityHashMap<>());
         List distinct = new ArrayList<>();
         for (Object row : new HibernateQueryExecutor(null, null, lockResult, queryCache, fetchSize, timeout, flushMode,
-                readOnly, proxyHandler, hintsOf(creator)).list(session, criteriaQuery, creator.getParameterValues())) {
+                readOnly, proxyHandler, hints).list(session, criteriaQuery, creator.getParameterValues())) {
             if (listed.add(row)) {
                 distinct.add(row);
             }
@@ -746,25 +746,6 @@ public class HibernateQuery extends Query {
     private HibernateQueryExecutor getHibernateQueryExecutor() {
         return new HibernateQueryExecutor(
                 offset, max, lockResult, queryCache, fetchSize, timeout, flushMode, readOnly, proxyHandler, hints);
-    }
-
-    private HibernateQueryExecutor getHibernateQueryExecutor(JpaCriteriaQueryCreator<?> creator) {
-        return new HibernateQueryExecutor(
-                offset, max, lockResult, queryCache, fetchSize, timeout, flushMode, readOnly, proxyHandler, hintsOf(creator));
-    }
-
-    /**
-     * The hints of the query, without an entity graph when the sort of the query last built by the creator goes
-     * through a collection that the query loads after it, see
-     * {@link JpaCriteriaQueryCreator#isSortedThroughCollectionLoadedAfterQuery()}.
-     */
-    private Map<String, Object> hintsOf(JpaCriteriaQueryCreator<?> creator) {
-        if (!creator.isSortedThroughCollectionLoadedAfterQuery()) {
-            return hints;
-        }
-        Map<String, Object> result = new LinkedHashMap<>(hints);
-        result.keySet().removeAll(ENTITY_GRAPH_HINTS);
-        return result;
     }
 
     /** An executor that never pages, because max and offset do not apply to a count. */
@@ -918,7 +899,7 @@ public class HibernateQuery extends Query {
             List page = pageOfInstances(session, creator, criteriaQuery);
             result = page.isEmpty() ? null : proxyHandler.unwrap(page.get(0));
         } else {
-            result = getHibernateQueryExecutor(creator).singleResult(session, criteriaQuery, creator.getParameterValues());
+            result = getHibernateQueryExecutor().singleResult(session, criteriaQuery, creator.getParameterValues());
         }
         initializeDeferredCollections(session, Collections.singletonList(result), creator.getDeferredCollectionFetches());
         return result;

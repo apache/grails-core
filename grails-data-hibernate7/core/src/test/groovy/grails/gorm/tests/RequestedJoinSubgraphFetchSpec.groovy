@@ -86,7 +86,7 @@ class RequestedJoinSubgraphFetchSpec extends GrailsDataTckSpec<GrailsDataHiberna
             'loadgraph league (no subgraph) findAllWhere fetch=[:]': 's1[m:lazy|c:lazy|l:k:lazy/d:lazy]',
             'loadgraph league>clubs + members findAllWhere fetch=[:]': 'ERR:IllegalArgumentException/MultipleBagFetchException',
             'loadgraph league>clubs findAllWhere fetch=[league.clubs:LEFT]': 's1[m:lazy|c:lazy|l:k:k1,k2/d:lazy]',
-            'loadgraph league>clubs findAllWhere no name fetch=[members:LEFT] sort name': 's2[m:m3|c:lazy|l:k:k1,k2/d:lazy]',
+            'loadgraph league>clubs findAllWhere no name fetch=[members:LEFT] sort name': 's2[m:m3|c:lazy|l:lazy]',
             'fetchgraph league>clubs findAllWhere fetch=[members:LEFT]': 's1[m:m1,m2|c:lazy|l:k:k1,k2/d:lazy]',
             'fetchgraph league>clubs findWhere fetch=[members:LEFT]': 's1[m:m1,m2|c:lazy|l:k:k1,k2/d:lazy]',
             'fetchgraph league>clubs findAllWhere max fetch=[members:LEFT]': 's1[m:m1,m2|c:lazy|l:k:k1,k2/d:lazy]',
@@ -130,7 +130,7 @@ class RequestedJoinSubgraphFetchSpec extends GrailsDataTckSpec<GrailsDataHiberna
             'fetchgraph league (no subgraph) findAllWhere fetch=[:]': 's1[m:lazy|c:lazy|l:k:lazy/d:lazy]',
             'fetchgraph league>clubs + members findAllWhere fetch=[:]': 'ERR:IllegalArgumentException/MultipleBagFetchException',
             'fetchgraph league>clubs findAllWhere fetch=[league.clubs:LEFT]': 's1[m:lazy|c:lazy|l:k:k1,k2/d:lazy]',
-            'fetchgraph league>clubs findAllWhere no name fetch=[members:LEFT] sort name': 's2[m:m3|c:lazy|l:k:k1,k2/d:lazy]',
+            'fetchgraph league>clubs findAllWhere no name fetch=[members:LEFT] sort name': 's2[m:m3|c:lazy|l:lazy]',
     ]
 
     void setupSpec() {
@@ -217,6 +217,10 @@ class RequestedJoinSubgraphFetchSpec extends GrailsDataTckSpec<GrailsDataHiberna
         }
     }
 
+    /**
+     * The two rows of squad s2 with {@code sort: 'name'} leave the league to be read: a sorted call applies no entity
+     * graph, as on 8.0.x (847e06d5f92) and with GORM for Hibernate 5, which apply none there.
+     */
     void 'a bag that the fetch argument fetches with a join type is loaded after the query next to a bag that a subgraph names: #key'() {
         given:
         calls1()
@@ -239,7 +243,7 @@ class RequestedJoinSubgraphFetchSpec extends GrailsDataTckSpec<GrailsDataHiberna
      * same name of its module), which applies no entity graph hint to these calls and leaves the league to be read,
      * and as on 8.0.x (847e06d5f92), which applies no graph to a sorted call. With a join type and the sort, the query
      * loads the members after it and keeps the join of the members that the sort makes, which would repeat each club
-     * of the league once for each member if the graph fetched them with the query: such a call hands no entity graph
+     * of the league once for each member if the graph fetched them with the query: a sorted call hands no entity graph
      * to Hibernate, so the members are loaded and the league is left to be read when the call returns, as on 8.0.x;
      * Hibernate 5 leaves the league to be read as well. Without a join type, a sorted call applies no graph, as on 8.0.x. 8.0.x loaded the same
      * contents in every row, and the same associations in every sorted row; with a join type and without the sort it
@@ -339,7 +343,7 @@ class RequestedJoinSubgraphFetchSpec extends GrailsDataTckSpec<GrailsDataHiberna
      * same name of its module), which applies no entity graph hint to these calls and leaves the league to be read, and
      * as on 8.0.x (847e06d5f92). With the sort, the query loads the members after it and keeps the join of the members
      * that the sort makes, which would repeat each sponsor once for each member if the graph fetched the sponsors with
-     * the query, whichever class declares them: such a call hands no entity graph to Hibernate, so the members are
+     * the query, whichever class declares them: a sorted call hands no entity graph to Hibernate, so the members are
      * loaded and the league is left to be read when the call returns, as on 8.0.x, which applied no graph to a sorted
      * call. Without the sort, the graph is applied and the members are loaded after the query, as with the subgraph of
      * the clubs in the feature above; 8.0.x, where a join type in the {@code fetch} argument fetched nothing, left the
@@ -458,7 +462,7 @@ class RequestedJoinSubgraphFetchSpec extends GrailsDataTckSpec<GrailsDataHiberna
      * the value that is right for the query: the squad once, with each member and each scout once. The members and
      * the scouts are two bags, which Hibernate cannot fetch with one query, so the members are loaded after the query,
      * as next to a bag that a subgraph of an association names; the sort keeps the join of the members, which would
-     * repeat each scout once for each member if the graph fetched the scouts with the query, so the call hands no
+     * repeat each scout once for each member if the graph fetched the scouts with the query; a sorted call hands no
      * entity graph to Hibernate and leaves the scouts to be read. 8.0.x (847e06d5f92), where the join type fetched
      * nothing and a sorted call applied no graph, returned the same value, with the same associations loaded.
      */
