@@ -32,7 +32,8 @@ class IdentityLengthSpec extends GrailsDataTckSpec<GrailsDataHibernate5TckManage
     void setupSpec() {
         manager.domainClasses.addAll([BuilderIdLength, ClosureIdLength, BuilderIdLengthWildcard, ClosureIdLengthWildcard,
                                       IdLengthThenColumn, ColumnThenIdLength, IdLengthThenSqlType,
-                                      IdLengthThenName, NameThenIdLength, ColumnNameThenIdLengthThenName, IdLengthThenColumnNameThenName] + RENAME_CLASSES)
+                                      IdLengthThenName, NameThenIdLength, ColumnNameThenIdLengthThenName, IdLengthThenColumnNameThenName,
+                                      InheritedLengthColumn, InheritedBaseLengthColumn] + RENAME_CLASSES)
     }
 
     private int idColumnLength(String table) {
@@ -136,6 +137,14 @@ class IdentityLengthSpec extends GrailsDataTckSpec<GrailsDataHibernate5TckManage
         columnType('COLUMN_NAME_THEN_ID_LENGTH_THEN_NAME', 'CUSTOM_CODE').length == 20
         columnNames('ID_LENGTH_THEN_COLUMN_NAME_THEN_NAME') == ['CUSTOM_CODE', 'VERSION']
         columnType('ID_LENGTH_THEN_COLUMN_NAME_THEN_NAME', 'CUSTOM_CODE').length == 20
+    }
+
+    void 'a length given in a child mapping reaches the one identifier column that a base mapping declares (the mappings of a hierarchy apply from the child to the base)'() {
+        expect: 'one identifier column, named as the base says, sized by the child'
+        columnNames('INHERITED_LENGTH_COLUMN') == ['IDENT', 'VERSION']
+        columnType('INHERITED_LENGTH_COLUMN', 'IDENT').length == 20
+        columnNames('INHERITED_BASE_LENGTH_COLUMN') == ['IDENT', 'VERSION']
+        columnType('INHERITED_BASE_LENGTH_COLUMN', 'IDENT').length == 20
     }
 
     void 'a wildcard SQL type still reaches the id when the mapping closure gives the id a length'() {
@@ -421,5 +430,35 @@ class IdRenameLenFirstNone {
     static mapping = MappingBuilder.orm {
         id length: 20
         id name: 'code', generator: 'assigned'
+    }
+}
+
+abstract class InheritedColumnBase {
+    static mapping = MappingBuilder.orm {
+        property('id') { column { name 'ident' } }
+    }
+}
+
+@Entity
+class InheritedLengthColumn extends InheritedColumnBase {
+    String id
+
+    static mapping = MappingBuilder.orm {
+        id generator: 'assigned', length: 20
+    }
+}
+
+abstract class InheritedLengthBase {
+    static mapping = MappingBuilder.orm {
+        id generator: 'assigned', length: 20
+    }
+}
+
+@Entity
+class InheritedBaseLengthColumn extends InheritedLengthBase {
+    String id
+
+    static mapping = MappingBuilder.orm {
+        property('id') { column { name 'ident' } }
     }
 }

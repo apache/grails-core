@@ -224,19 +224,50 @@ class Mapping extends Entity<PropertyConfig> {
             return
         }
         String name = ((Identity) identity).name ?: 'id'
+        if (sizedIdentity != null && sizedIdentityName != name) {
+            // a mapping built on this one named the identifier since: the column made for the earlier name goes, so the identifier keeps one
+            if (columns[sizedIdentityName].is(sizedIdentity)) {
+                columns.remove(sizedIdentityName)
+            }
+            sizedIdentity = null
+            sizedIdentityName = null
+        }
         PropertyConfig pc = columns[name]
         if (pc == null) {
             pc = getOrInitializePropertyConfig(name)
             columns[name] = pc
             pc.column(length: identityLength)
+            sizedIdentity = pc
+            sizedIdentityName = name
             return
         }
         if (pc.columns.isEmpty()) {
             pc.columns << new ColumnConfig()
         }
-        // a length that the declaration of the column sets itself stays (a column length that is not set is -1)
-        if (pc.columns[0].length <= 0) {
+        if (pc.is(sizedIdentity)) {
+            // the column this method made, sized again: a length given since is the one that stands
             pc.columns[0].length = identityLength
+        }
+        else if (pc.columns[0].length <= 0) {
+            // a length that the declaration of the column sets itself stays (a column length that is not set is -1)
+            pc.columns[0].length = identityLength
+        }
+    }
+
+    /**
+     * The property of the identifier that {@link #sizeIdentityColumn()} made, and the name it made it under, while the application
+     * has not declared that property itself: a later declaration of the identifier's name moves it.
+     */
+    private PropertyConfig sizedIdentity
+    private String sizedIdentityName
+
+    /** A property the application declares is its own, whatever {@link #sizeIdentityColumn()} made under that name. */
+    private void declared(String name) {
+        if (name == sizedIdentityName) {
+            // the column it made held only the length: the declaration brings its own column, and the length reaches it when the closure ends
+            sizedIdentity.columns.clear()
+            sizedIdentity = null
+            sizedIdentityName = null
         }
     }
 
@@ -558,6 +589,7 @@ class Mapping extends Entity<PropertyConfig> {
             property(name, (Closure) val)
         }
         else if (val instanceof PropertyConfig) {
+            declared(name)
             columns[name] = ((PropertyConfig) val)
         }
         else {
@@ -573,6 +605,7 @@ class Mapping extends Entity<PropertyConfig> {
                 property(name, (Closure) args[0])
             }
             else if (args[0] instanceof PropertyConfig) {
+                declared(name)
                 columns[name] = (PropertyConfig) args[0]
             }
             else if (args[0] instanceof Map) {
@@ -599,6 +632,9 @@ class Mapping extends Entity<PropertyConfig> {
     @Override
     protected PropertyConfig getOrInitializePropertyConfig(String name) {
         PropertyConfig pc = columns[name]
+        if (pc != null) {
+            declared(name)
+        }
         if (pc == null && columns.containsKey('*')) {
             // apply global constraints constraints
             PropertyConfig globalConstraints = columns.get('*')

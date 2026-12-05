@@ -99,4 +99,50 @@ class IdentityLengthMappingSpec extends Specification {
         column = row.column
         length = row.length
     }
+
+    private static final Closure LENGTH_30 = { id length: 30 }
+    private static final Closure DECLARES_ID = { property('id') { column { name 'ident'; length 40 } } }
+
+    private static Mapping buildOn(Closure base, Closure child) {
+        Mapping mapping = define(base).build()
+        define(child).configure(mapping)
+    }
+
+    private static List<Map> inheritedRows() {
+        [
+            [text: 'a length in the base, the name in a map in the child', base: LENGTH, child: NAME_IN_MAP, name: 'code', length: 20, column: null],
+            [text: 'a length in the base, the name in a block in the child', base: LENGTH, child: NAME_IN_BLOCK, name: 'code', length: 20, column: null],
+            [text: 'a length in the base, a named column in the child', base: LENGTH, child: { id name: 'code'; property('code') { column { name 'custom_code' } } }, name: 'code', length: 20, column: 'custom_code'],
+            [text: 'a length in the base, a column of the id declared in the child', base: LENGTH, child: DECLARES_ID, name: 'id', length: 40, column: 'ident'],
+            [text: 'a length in the base, another length in the child', base: LENGTH, child: LENGTH_30, name: 'id', length: 30, column: null],
+            [text: 'a length in the base, another length and the name in the child', base: LENGTH, child: { id name: 'code', length: 30 }, name: 'code', length: 30, column: null],
+            [text: 'a name in the base, the length in the child', base: NAME_IN_MAP, child: LENGTH, name: 'code', length: 20, column: null],
+            [text: 'a length and a name in the base, nothing in the child', base: { id name: 'code', length: 20 }, child: { }, name: 'code', length: 20, column: null],
+        ]
+    }
+
+    void 'a mapping built on another keeps one identifier column, for #text'() {
+        when:
+        Mapping mapping = buildOn(base, child)
+        PropertyConfig id = mapping.columns[name]
+
+        then: 'the identifier has one column of its final name, and no column is left under another name'
+        mapping.identity.name == name || (name == 'id' && mapping.identity.name == null)
+        id != null
+        id.columns.size() == 1
+        mapping.columns.keySet().findAll { it != '*' } == [name] as Set
+
+        and: 'the column is sized by the last length given, unless the declaration of the column sets its own'
+        id.columns[0].length == length
+        id.columns[0].name == column
+
+        where:
+        row << inheritedRows()
+        text = row.text
+        base = row.base
+        child = row.child
+        name = row.name
+        length = row.length
+        column = row.column
+    }
 }
