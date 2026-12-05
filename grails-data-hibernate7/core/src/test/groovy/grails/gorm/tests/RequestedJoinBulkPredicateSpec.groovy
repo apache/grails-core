@@ -20,6 +20,8 @@ package grails.gorm.tests
 
 import jakarta.persistence.criteria.JoinType
 
+import spock.lang.Issue
+import spock.lang.PendingFeature
 import spock.lang.Unroll
 
 import grails.gorm.DetachedCriteria
@@ -277,6 +279,46 @@ class RequestedJoinBulkPredicateSpec extends HibernateGormDatastoreSpec {
         'createCriteria list' | 'inList [open]'     | 'no join'                        || ['open-row']
         'detached count'      | 'inList [open]'     | 'no join'                        || 1
         'dynamic finder'      | 'inList [open]'     | 'no join'                        || ['open-row']
+    }
+
+    /**
+     * A list or a count with a {@code null} in the values of {@code inList} reads as the statement of an update or a
+     * delete compares, which binds the {@code null}: the comparison with it is unknown, so it matches no row, and a
+     * negated list that holds a {@code null} matches no row either. These are the results of GORM for Hibernate 5;
+     * Hibernate 7 rejects the {@code null} with a {@code ConfigurationException}.
+     */
+    @PendingFeature
+    @Issue('https://github.com/apache/grails-core/issues/16815')
+    @Unroll
+    void '#api with #shape, which holds a null, and #route reads #expected'() {
+        expect:
+        readEntries(api, shape, route) == expected
+
+        where:
+        api                   | shape                              | route                            || expected
+        'detached list'       | 'inList [open, null]'              | 'no join'                        || ['open-row']
+        'detached list'       | 'inList [open, null]'              | 'a requested join'               || ['open-row']
+        'detached list'       | 'inList [open, null]'              | 'a requested join in a subquery' || ['open-row']
+        'detached list'       | 'inList [null]'                    | 'no join'                        || []
+        'detached list'       | 'not inList [open, null]'          | 'no join'                        || []
+        'detached list'       | 'not inList [open, null]'          | 'a requested join'               || []
+        'detached list'       | 'not inList [open, null]'          | 'a requested join in a subquery' || []
+        'detached list'       | 'not inList [held, null]'          | 'no join'                        || []
+        'detached list'       | 'not inList [held, null]'          | 'a requested join'               || []
+        'detached list'       | 'not inList [held, null]'          | 'a requested join in a subquery' || []
+        'detached list'       | 'not inList [null]'                | 'no join'                        || []
+        'detached list'       | 'not inList [null]'                | 'a requested join'               || []
+        'detached list'       | 'not inList [null]'                | 'a requested join in a subquery' || []
+        'detached list'       | 'or { inList [open, null], held }' | 'no join'                        || ['held-row', 'open-row']
+        'detached list'       | 'or { inList [open, null], held }' | 'a requested join'               || ['held-row', 'open-row']
+        'detached list'       | 'or { inList [open, null], held }' | 'a requested join in a subquery' || ['held-row', 'open-row']
+        'createCriteria list' | 'inList [open, null]'              | 'no join'                        || ['open-row']
+        'createCriteria list' | 'inList [null]'                    | 'no join'                        || []
+        'detached count'      | 'inList [open, null]'              | 'no join'                        || 1
+        'detached count'      | 'inList [null]'                    | 'no join'                        || 0
+        'dynamic finder'      | 'inList [open, null]'              | 'no join'                        || ['open-row']
+        'dynamic finder'      | 'inList [null]'                    | 'no join'                        || []
+        'where query'         | 'inList [open, null]'              | 'no join'                        || ['open-row']
     }
 
     private static DetachedCriteria<RequestedJoinBulkPredicateEntry> listCriteria(String shape) {

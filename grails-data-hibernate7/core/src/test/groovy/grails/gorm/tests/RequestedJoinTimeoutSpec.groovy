@@ -33,6 +33,8 @@ import org.hibernate.Session
 import org.hibernate.dialect.H2Dialect
 import org.springframework.jdbc.datasource.DelegatingDataSource
 import org.springframework.jdbc.datasource.DriverManagerDataSource
+import spock.lang.Issue
+import spock.lang.PendingFeature
 import spock.lang.Shared
 import spock.lang.Specification
 import spock.lang.Unroll
@@ -139,6 +141,63 @@ class RequestedJoinTimeoutSpec extends Specification {
                 ['omitted', 'zero', 'positive']
         ].combinations()
         expectedTimeout = setting == 'omitted' ? 1 : setting == 'zero' ? 0 : 3
+    }
+
+    /**
+     * A sorted {@code findWhere} and {@code findAllWhere} without a join type run as a criteria query, which existed
+     * on 8.0.x: an omitted timeout takes the one second of the session and a positive timeout wins, as without a sort.
+     * A sorted static {@code list} runs its HQL query, and its timeout of zero takes the place of the session's too.
+     */
+    @Unroll
+    void 'sorted #api with timeout #setting executes with JDBC timeout #expectedTimeout'() {
+        given:
+        Map arguments = [sort: 'title']
+        if (setting != 'omitted') {
+            arguments.timeout = setting == 'zero' ? 0 : 3
+        }
+
+        when:
+        Map observed = observe(api, arguments, true)
+
+        then:
+        [titles: observed.titles, failure: observed.failure, statements: observed.statements.size(),
+         lastAssignment: observed.statements.collect { it.timeoutAssignments ? it.timeoutAssignments.last() : null },
+         atExecution: observed.statements*.timeoutAtExecution] ==
+                [titles: ['Timeout book'], failure: null, statements: 1, lastAssignment: [expectedTimeout],
+                 atExecution: [expectedTimeout]]
+
+        where:
+        api            | setting    || expectedTimeout
+        'findWhere'    | 'omitted'  || 1
+        'findWhere'    | 'positive' || 3
+        'findAllWhere' | 'omitted'  || 1
+        'findAllWhere' | 'positive' || 3
+        'list'         | 'omitted'  || 1
+        'list'         | 'zero'     || 0
+        'list'         | 'positive' || 3
+    }
+
+    /**
+     * A sorted {@code findWhere} and {@code findAllWhere} with {@code timeout: 0} execute with a JDBC timeout of zero,
+     * which takes the place of the one second of the session, as the same call without a sort does, and as GORM for
+     * Hibernate 5 does with and without a sort. Hibernate 7 leaves a timeout that is not positive out of the criteria
+     * query of the sorted call, so the statement takes the timeout of the session.
+     */
+    @PendingFeature
+    @Issue('https://github.com/apache/grails-core/issues/17337')
+    @Unroll
+    void 'sorted #api with timeout zero executes with JDBC timeout 0'() {
+        when:
+        Map observed = observe(api, [sort: 'title', timeout: 0], true)
+
+        then:
+        [titles: observed.titles, failure: observed.failure, statements: observed.statements.size(),
+         lastAssignment: observed.statements.collect { it.timeoutAssignments ? it.timeoutAssignments.last() : null },
+         atExecution: observed.statements*.timeoutAtExecution] ==
+                [titles: ['Timeout book'], failure: null, statements: 1, lastAssignment: [0], atExecution: [0]]
+
+        where:
+        api << ['findWhere', 'findAllWhere']
     }
 
     /**

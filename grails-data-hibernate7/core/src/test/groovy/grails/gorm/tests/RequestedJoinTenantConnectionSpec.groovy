@@ -25,6 +25,8 @@ import jakarta.persistence.criteria.JoinType
 import org.hibernate.Session
 import org.hibernate.dialect.H2Dialect
 import spock.lang.AutoCleanup
+import spock.lang.Issue
+import spock.lang.PendingFeature
 import spock.lang.Shared
 import spock.lang.Specification
 import spock.lang.Unroll
@@ -171,6 +173,51 @@ class RequestedJoinTenantConnectionSpec extends Specification {
                 [false, true],
                 [false, true]
         ].combinations()
+    }
+
+    /**
+     * A sorted {@code findWhere} or {@code findAllWhere} on the default connection reads the default connection, with
+     * and without a transaction, as long as no DATABASE tenant is bound; the feature below covers a bound tenant.
+     */
+    @Unroll
+    void 'explicit default sorted #method with transaction=#transactional and no tenant scope reads the default connection'() {
+        when:
+        final authors = withConnections(false) { readSorted(method, transactional) }
+
+        then:
+        authors == ['Default shared author']
+
+        where:
+        [method, transactional] << [['findWhere', 'findAllWhere'], [false, true]].combinations()
+    }
+
+    /**
+     * A sorted {@code findWhere} or {@code findAllWhere} on the default connection reads the default connection while a
+     * DATABASE tenant is bound, as the same call without a sort does, and as GORM for Hibernate 5 does with and without
+     * a sort. Hibernate 7 runs the sorted call on the session of the tenant: it reads the book of the tenant connection,
+     * and inside a transaction of the default connection it fails with a {@code TransactionRequiredException}.
+     */
+    @PendingFeature
+    @Issue('https://github.com/apache/grails-core/issues/17336')
+    @Unroll
+    void 'explicit default sorted #method with transaction=#transactional and tenant scope reads the default connection'() {
+        when:
+        final authors = withConnections(true) { readSorted(method, transactional) }
+
+        then:
+        authors == ['Default shared author']
+
+        where:
+        [method, transactional] << [['findWhere', 'findAllWhere'], [false, true]].combinations()
+    }
+
+    private static List<String> readSorted(String method, boolean transactional) {
+        final Closure read = {
+            final Object result = RequestedJoinConnectionSharedBook.'default'."$method"([title: 'Shared title'], [sort: 'title'])
+            final List books = result instanceof List ? (List) result : result == null ? [] : [result]
+            books.collect { it.author?.name }
+        }
+        (List<String>) (transactional ? RequestedJoinConnectionSharedBook.'default'.withTransaction { read.call() } : read.call())
     }
 
     private Object withConnections(boolean tenantScope, Closure work) {

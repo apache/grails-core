@@ -23,6 +23,8 @@ import grails.gorm.annotation.Entity
 import org.apache.grails.data.hibernate7.core.GrailsDataHibernate7TckManager
 import org.apache.grails.data.testing.tck.base.GrailsDataTckSpec
 import org.springframework.dao.DataIntegrityViolationException
+import spock.lang.Issue
+import spock.lang.PendingFeature
 import spock.lang.Unroll
 
 import jakarta.persistence.criteria.JoinType
@@ -178,6 +180,123 @@ class RequestedJoinBulkIdentifierSpec extends GrailsDataTckSpec<GrailsDataHibern
         3         | 'identifiers' || 'foreign key violation'
         3         | 'none'      || 'deleted 3'
         501       | 'none'      || 'deleted 501'
+    }
+
+    /**
+     * A criteria query that lists or counts with {@code inList('next', subquery)} or {@code notIn('next', subquery)},
+     * where the subquery has no projection, compares {@code next} with the nodes that the subquery selects, the second
+     * node, as the statement of an update does in the feature above: {@code inList} keeps the first node, and
+     * {@code notIn} the second and the third. Hibernate 7 selects {@code next} of the second node from the subquery,
+     * which is the third node, so it keeps the second node, or the first and the third; GORM for Hibernate 5 fails
+     * with an empty select list.
+     */
+    @PendingFeature
+    @Issue('https://github.com/apache/grails-core/issues/17335')
+    @Unroll
+    void '#api with #shape of a subquery without a projection compares with the nodes of the subquery'() {
+        given:
+        seedLinkedRing()
+        final subquery = new DetachedCriteria(RequestedJoinBulkIdentifierLinkedNode).build {
+            eq('name', 'second')
+        }
+
+        expect:
+        readLinkedNodes(api, shape, subquery) == expected
+
+        where:
+        api                   | shape    || expected
+        'detached list'       | 'inList' || ['first']
+        'detached list'       | 'notIn'  || ['second', 'third']
+        'createCriteria list' | 'inList' || ['first']
+        'createCriteria list' | 'notIn'  || ['second', 'third']
+    }
+
+    /**
+     * The count of the same criteria: in a ring every node is the {@code next} of exactly one node, so the count is
+     * the same whether {@code next} is compared with the second node or with the node that the second node refers to.
+     */
+    @Unroll
+    void 'detached count with #shape of a subquery without a projection counts #expected nodes'() {
+        given:
+        seedLinkedRing()
+        final subquery = new DetachedCriteria(RequestedJoinBulkIdentifierLinkedNode).build {
+            eq('name', 'second')
+        }
+
+        expect:
+        readLinkedNodes('detached count', shape, subquery) == expected
+
+        where:
+        shape    || expected
+        'inList' || 1
+        'notIn'  || 2
+    }
+
+    /**
+     * Comparing with a subquery leaves the subquery as it was: it still has no projection and still lists the second
+     * node. Hibernate 7 adds the projection of {@code next} to it, so that it lists the third node afterwards.
+     */
+    @PendingFeature
+    @Issue('https://github.com/apache/grails-core/issues/16815')
+    @Unroll
+    void '#api with #shape of a subquery without a projection leaves the subquery as it was'() {
+        given:
+        seedLinkedRing()
+        final subquery = new DetachedCriteria(RequestedJoinBulkIdentifierLinkedNode).build {
+            eq('name', 'second')
+        }
+        assert subquery.projections.isEmpty()
+
+        when:
+        readLinkedNodes(api, shape, subquery)
+
+        then:
+        [projections: subquery.projections.size(), listed: subquery.list()*.name] == [projections: 0, listed: ['second']]
+
+        where:
+        api                   | shape
+        'detached list'       | 'inList'
+        'detached list'       | 'notIn'
+        'createCriteria list' | 'inList'
+        'createCriteria list' | 'notIn'
+        'detached count'      | 'inList'
+        'detached count'      | 'notIn'
+    }
+
+    private void seedLinkedRing() {
+        final List<RequestedJoinBulkIdentifierLinkedNode> nodes = ['first', 'second', 'third'].collect { String name ->
+            new RequestedJoinBulkIdentifierLinkedNode(name: name, label: 'original')
+                    .addToTags('x')
+                    .save(failOnError: true)
+        }
+        manager.session.flush()
+        nodes.eachWithIndex { RequestedJoinBulkIdentifierLinkedNode node, int index ->
+            node.next = nodes[(index + 1) % nodes.size()]
+        }
+        manager.session.flush()
+        manager.session.clear()
+    }
+
+    private static Object readLinkedNodes(String api, String shape, DetachedCriteria subquery) {
+        if (api == 'createCriteria list') {
+            return RequestedJoinBulkIdentifierLinkedNode.createCriteria().list {
+                if (shape == 'inList') {
+                    inList('next', subquery)
+                }
+                else {
+                    notIn('next', subquery)
+                }
+            }*.name.sort()
+        }
+        final query = new DetachedCriteria(RequestedJoinBulkIdentifierLinkedNode).build {
+            if (shape == 'inList') {
+                inList('next', subquery)
+            }
+            else {
+                notIn('next', subquery)
+            }
+        }
+        api == 'detached count' ? query.count() : query.list()*.name.sort()
     }
 }
 
