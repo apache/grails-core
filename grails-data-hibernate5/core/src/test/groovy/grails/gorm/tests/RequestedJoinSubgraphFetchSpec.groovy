@@ -99,7 +99,7 @@ class RequestedJoinSubgraphFetchSpec extends GrailsDataTckSpec<GrailsDataHiberna
             'loadgraph league (no subgraph) findAllWhere fetch=[:]': 's1[m:lazy|c:lazy|l:lazy]', // Hibernate 7: s1[m:lazy|c:lazy|l:k:lazy/d:lazy]
             'loadgraph league>clubs + members findAllWhere fetch=[:]': 's1[m:lazy|c:lazy|l:lazy]', // Hibernate 7: ERR:IllegalArgumentException/MultipleBagFetchException
             'loadgraph league>clubs findAllWhere fetch=[league.clubs:LEFT]': 's1[m:lazy|c:lazy|l:k:k1,k2/d:lazy]',
-            'loadgraph league>clubs findAllWhere no name fetch=[members:LEFT] sort name': 's2[m:m3|c:lazy|l:lazy]', // Hibernate 7: s2[m:m3|c:lazy|l:k:k1,k2/d:lazy]
+            'loadgraph league>clubs findAllWhere no name fetch=[members:LEFT] sort name': 's2[m:m3|c:lazy|l:lazy]',
             'fetchgraph league>clubs findAllWhere fetch=[members:LEFT]': 's1[m:m1,m2|c:lazy|l:lazy]', // Hibernate 7: s1[m:m1,m2|c:lazy|l:k:k1,k2/d:lazy]
             'fetchgraph league>clubs findWhere fetch=[members:LEFT]': 's1[m:lazy|c:lazy|l:lazy]', // Hibernate 7: s1[m:m1,m2|c:lazy|l:k:k1,k2/d:lazy]
             'fetchgraph league>clubs findAllWhere max fetch=[members:LEFT]': 's1[m:lazy|c:lazy|l:lazy]', // Hibernate 7: s1[m:m1,m2|c:lazy|l:k:k1,k2/d:lazy]
@@ -143,7 +143,7 @@ class RequestedJoinSubgraphFetchSpec extends GrailsDataTckSpec<GrailsDataHiberna
             'fetchgraph league (no subgraph) findAllWhere fetch=[:]': 's1[m:lazy|c:lazy|l:lazy]', // Hibernate 7: s1[m:lazy|c:lazy|l:k:lazy/d:lazy]
             'fetchgraph league>clubs + members findAllWhere fetch=[:]': 's1[m:lazy|c:lazy|l:lazy]', // Hibernate 7: ERR:IllegalArgumentException/MultipleBagFetchException
             'fetchgraph league>clubs findAllWhere fetch=[league.clubs:LEFT]': 's1[m:lazy|c:lazy|l:k:k1,k2/d:lazy]',
-            'fetchgraph league>clubs findAllWhere no name fetch=[members:LEFT] sort name': 's2[m:m3|c:lazy|l:lazy]', // Hibernate 7: s2[m:m3|c:lazy|l:k:k1,k2/d:lazy]
+            'fetchgraph league>clubs findAllWhere no name fetch=[members:LEFT] sort name': 's2[m:m3|c:lazy|l:lazy]',
     ]
 
     void setupSpec() {

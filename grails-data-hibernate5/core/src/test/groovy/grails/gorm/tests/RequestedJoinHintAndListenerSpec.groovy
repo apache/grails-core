@@ -26,6 +26,7 @@ import org.grails.datastore.gorm.events.ConfigurableApplicationEventPublisher
 import org.grails.datastore.mapping.query.event.PostQueryEvent
 import org.grails.datastore.mapping.query.event.PreQueryEvent
 import org.grails.orm.hibernate.query.HibernateQuery
+import org.hibernate.Hibernate
 import org.springframework.context.ApplicationEvent
 import org.springframework.context.ApplicationListener
 import spock.lang.Shared
@@ -152,6 +153,10 @@ class RequestedJoinHintAndListenerSpec extends GrailsDataTckSpec<GrailsDataHiber
         'deleteAll' | 'replaces the identifiers'        || DELETE_FAILED // Hibernate 7: [changed: 2, owners: [untagged: 'original'], events: SELECTED_THEN_WRITTEN]
     }
 
+    /**
+     * The squad first has the coaches coach-1 and coach-2, and the squad second has coach-3. Hibernate 5 applies no
+     * entity graph hint and pages through the rows of the sort with and without a hint: first, first and second.
+     */
     void 'offset #offset of a list that fetches and sorts by its coaches with #description lists #expected'() {
         given: 'a squad that has the first two coaches in the order of the sort, and a squad that has the third'
         squads()
@@ -181,11 +186,11 @@ class RequestedJoinHintAndListenerSpec extends GrailsDataTckSpec<GrailsDataHiber
         'a cache region in the form of a graph'      | ['org.hibernate.cacheRegion': GRAPH]               | 1      || ['first'] // Hibernate 7: ['second']
         'a cache region in the form of a graph'      | ['org.hibernate.cacheRegion': GRAPH]               | 2      || ['second'] // Hibernate 7: []
         'a load graph of the other collection'       | ['jakarta.persistence.loadgraph': GRAPH]           | 0      || ['first']
-        'a load graph of the other collection'       | ['jakarta.persistence.loadgraph': GRAPH]           | 1      || ['first']
-        'a load graph of the other collection'       | ['jakarta.persistence.loadgraph': GRAPH]           | 2      || ['second']
+        'a load graph of the other collection'       | ['jakarta.persistence.loadgraph': GRAPH]           | 1      || ['first'] // Hibernate 7: ['second']
+        'a load graph of the other collection'       | ['jakarta.persistence.loadgraph': GRAPH]           | 2      || ['second'] // Hibernate 7: []
         'a fetch graph of the other collection'      | ['jakarta.persistence.fetchgraph': GRAPH]          | 0      || ['first']
-        'a fetch graph of the other collection'      | ['jakarta.persistence.fetchgraph': GRAPH]          | 1      || ['first']
-        'a fetch graph of the other collection'      | ['jakarta.persistence.fetchgraph': GRAPH]          | 2      || ['second']
+        'a fetch graph of the other collection'      | ['jakarta.persistence.fetchgraph': GRAPH]          | 1      || ['first'] // Hibernate 7: ['second']
+        'a fetch graph of the other collection'      | ['jakarta.persistence.fetchgraph': GRAPH]          | 2      || ['second'] // Hibernate 7: []
         'a load graph under the older name'           | ['javax.persistence.loadgraph': GRAPH]           | 0      || ['first']
         'a load graph under the older name'           | ['javax.persistence.loadgraph': GRAPH]           | 1      || ['first'] // Hibernate 7: ['second']
         'a load graph under the older name'           | ['javax.persistence.loadgraph': GRAPH]           | 2      || ['second'] // Hibernate 7: []
@@ -217,6 +222,42 @@ class RequestedJoinHintAndListenerSpec extends GrailsDataTckSpec<GrailsDataHiber
      */
     private static String failureOf(Exception failure) {
         "${failure.class.simpleName}: ${failure.message?.find(/PUBLIC\.\w+ FOREIGN KEY\(\w+\) REFERENCES PUBLIC\.\w+\(\w+\)/) ?: failure.message}".toString()
+    }
+
+    /**
+     * The calls of the feature above with no hint and with the load and the fetch graph of the members, with what each
+     * page loaded: Hibernate 5 applies no entity graph hint, pages through the rows of the sort, and leaves the coaches
+     * and the members to be read.
+     */
+    void 'offset #offset of a list that fetches and sorts by its coaches with #description reads #expected'() {
+        given:
+        squads()
+
+        when:
+        List<RequestedJoinHintAndListenerSquad> found = RequestedJoinHintAndListenerSquad.findAllWhere([active: true],
+                [fetch: [coaches: JoinType.LEFT], sort: 'coaches.name', max: 1, offset: offset] + hints)
+
+        then:
+        found.collect { RequestedJoinHintAndListenerSquad squad -> "${squad.name}[m:${loaded(squad.members)}|c:${loaded(squad.coaches)}]".toString() } == expected
+
+        where:
+        description                              | hints                                     | offset || expected
+        'no hint'                                | [:]                                       | 0      || ['first[m:lazy|c:lazy]'] // Hibernate 7: ['first[m:lazy|c:coach-1,coach-2]']
+        'no hint'                                | [:]                                       | 1      || ['first[m:lazy|c:lazy]'] // Hibernate 7: ['second[m:lazy|c:coach-3]']
+        'no hint'                                | [:]                                       | 2      || ['second[m:lazy|c:lazy]'] // Hibernate 7: []
+        'a load graph of the other collection'   | ['jakarta.persistence.loadgraph': GRAPH]  | 0      || ['first[m:lazy|c:lazy]'] // Hibernate 7: ['first[m:lazy|c:coach-1,coach-2]']
+        'a load graph of the other collection'   | ['jakarta.persistence.loadgraph': GRAPH]  | 1      || ['first[m:lazy|c:lazy]'] // Hibernate 7: ['second[m:lazy|c:coach-3]']
+        'a load graph of the other collection'   | ['jakarta.persistence.loadgraph': GRAPH]  | 2      || ['second[m:lazy|c:lazy]'] // Hibernate 7: []
+        'a fetch graph of the other collection'  | ['jakarta.persistence.fetchgraph': GRAPH] | 0      || ['first[m:lazy|c:lazy]'] // Hibernate 7: ['first[m:lazy|c:coach-1,coach-2]']
+        'a fetch graph of the other collection'  | ['jakarta.persistence.fetchgraph': GRAPH] | 1      || ['first[m:lazy|c:lazy]'] // Hibernate 7: ['second[m:lazy|c:coach-3]']
+        'a fetch graph of the other collection'  | ['jakarta.persistence.fetchgraph': GRAPH] | 2      || ['second[m:lazy|c:lazy]'] // Hibernate 7: []
+    }
+
+    /**
+     * The names of the elements of a collection that the query loaded, or {@code lazy}.
+     */
+    private static String loaded(Collection elements) {
+        Hibernate.isInitialized(elements) ? elements*.name.sort().join(',') : 'lazy'
     }
 
     private void squads() {

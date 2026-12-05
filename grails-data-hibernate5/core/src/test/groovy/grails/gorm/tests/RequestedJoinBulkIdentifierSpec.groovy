@@ -52,7 +52,8 @@ class RequestedJoinBulkIdentifierSpec extends GrailsDataTckSpec<GrailsDataHibern
 
     void setupSpec() {
         manager.registerDomainClasses(RequestedJoinBulkIdentifierPrimitiveItem, RequestedJoinBulkIdentifierItemGroup, RequestedJoinBulkIdentifierRingNode,
-                RequestedJoinBulkIdentifierLinkedNode)
+                RequestedJoinBulkIdentifierLinkedNode, RequestedJoinBulkIdentifierTreeNode, RequestedJoinBulkIdentifierCategory,
+                RequestedJoinBulkIdentifierCategoryTag)
     }
 
     @Unroll
@@ -296,6 +297,100 @@ class RequestedJoinBulkIdentifierSpec extends GrailsDataTckSpec<GrailsDataHibern
         }
     }
 
+    /**
+     * Node A has the tag x, node B has the parent A and the tag y, and node C has the parent B and no tag; the tags
+     * are a {@code List} of strings, in a table of their own. Category A has the tag t1, category B has the parent A and
+     * the tag t2, category C has the parent B, and category D has neither; the tags are entities, in a join table. The
+     * inner join of {@code parent.tags} selects B and C in the list, the count and the update. Without the referential
+     * checks of H2, the delete of Hibernate 5 deletes B and C of the nodes, and B alone of the categories: it clears the
+     * tags of B before it reads the restriction of the categories, which then no longer finds C. H2 checks a foreign key
+     * for each row, so with them each delete fails on the reference of C to B.
+     */
+    void 'with join(parent.tags, INNER), #operation of the #fixture reads #expected'() {
+        given:
+        Class type = saveTree(fixture)
+        DetachedCriteria query = operation.contains('inList') ?
+                new DetachedCriteria(type).build { inList('name', ['B', 'C']) } :
+                new DetachedCriteria(type).join('parent.tags', JoinType.INNER)
+
+        expect:
+        "${operate(type, query, operation)}; ${rest(type)}" == expected
+
+        where:
+        fixture    | operation                                      || expected
+        'node'     | 'list'                                         || 'B,C; A:o[x]+B:o[y]+C:o[]'
+        'node'     | 'count'                                        || '2; A:o[x]+B:o[y]+C:o[]'
+        'node'     | 'updateAll'                                    || 'changed 2; A:o[x]+B:c[y]+C:c[]'
+        'node'     | 'deleteAll'                                    || 'ERR:DataIntegrityViolationException; A:o[x]+B:o[y]+C:o[]' // Hibernate 7: 'ERR:DataIntegrityViolationException; A:o[x]+B:o[]+C:o[]'
+        'node'     | 'deleteAll without referential checks'         || 'deleted 2; A:o[x]'
+        'node'     | 'deleteAll inList'                             || 'ERR:DataIntegrityViolationException; A:o[x]+B:o[y]+C:o[]' // Hibernate 7: 'ERR:DataIntegrityViolationException; A:o[x]+B:o[]+C:o[]'
+        'node'     | 'deleteAll inList without referential checks'  || 'deleted 2; A:o[x]'
+        'category' | 'list'                                         || 'B,C; A:o[t1]+B:o[t2]+C:o[]+D:o[]'
+        'category' | 'count'                                        || '2; A:o[t1]+B:o[t2]+C:o[]+D:o[]'
+        'category' | 'updateAll'                                    || 'changed 2; A:o[t1]+B:c[t2]+C:c[]+D:o[]'
+        'category' | 'deleteAll'                                    || 'ERR:DataIntegrityViolationException; A:o[t1]+B:o[]+C:o[]+D:o[]'
+        'category' | 'deleteAll without referential checks'         || 'deleted 1; A:o[t1]+C:o[]+D:o[]' // Hibernate 7: 'deleted 2; A:o[t1]+D:o[]'
+        'category' | 'deleteAll inList'                             || 'ERR:DataIntegrityViolationException; A:o[t1]+B:o[]+C:o[]+D:o[]'
+        'category' | 'deleteAll inList without referential checks'  || 'deleted 2; A:o[t1]+D:o[]'
+    }
+
+    private Class saveTree(String fixture) {
+        if (fixture == 'node') {
+            RequestedJoinBulkIdentifierTreeNode a = new RequestedJoinBulkIdentifierTreeNode(name: 'A', label: 'o').addToTags('x').save(failOnError: true)
+            RequestedJoinBulkIdentifierTreeNode b = new RequestedJoinBulkIdentifierTreeNode(name: 'B', label: 'o', parent: a).addToTags('y').save(failOnError: true)
+            new RequestedJoinBulkIdentifierTreeNode(name: 'C', label: 'o', parent: b).save(failOnError: true, flush: true)
+        }
+        else {
+            RequestedJoinBulkIdentifierCategoryTag t1 = new RequestedJoinBulkIdentifierCategoryTag(name: 't1').save(failOnError: true)
+            RequestedJoinBulkIdentifierCategoryTag t2 = new RequestedJoinBulkIdentifierCategoryTag(name: 't2').save(failOnError: true)
+            RequestedJoinBulkIdentifierCategory a = new RequestedJoinBulkIdentifierCategory(name: 'A', label: 'o').addToTags(t1).save(failOnError: true)
+            RequestedJoinBulkIdentifierCategory b = new RequestedJoinBulkIdentifierCategory(name: 'B', label: 'o', parent: a).addToTags(t2).save(failOnError: true)
+            new RequestedJoinBulkIdentifierCategory(name: 'C', label: 'o', parent: b).save(failOnError: true)
+            new RequestedJoinBulkIdentifierCategory(name: 'D', label: 'o').save(failOnError: true, flush: true)
+        }
+        manager.session.clear()
+        fixture == 'node' ? RequestedJoinBulkIdentifierTreeNode : RequestedJoinBulkIdentifierCategory
+    }
+
+    /**
+     * Runs the operation, the delete without referential checks with the checks of H2 turned off around it, and
+     * gives what it returned or the simple name of the exception that it raised.
+     */
+    private String operate(Class type, DetachedCriteria query, String operation) {
+        boolean unchecked = operation.endsWith('without referential checks')
+        try {
+            if (unchecked) {
+                type.withSession { session -> session.createNativeQuery('SET REFERENTIAL_INTEGRITY FALSE').executeUpdate() }
+            }
+            switch (operation.tokenize(' ').first()) {
+                case 'list':
+                    return query.list()*.name.sort().join(',')
+                case 'count':
+                    return String.valueOf(query.count())
+                case 'updateAll':
+                    return "changed ${query.updateAll(label: 'c')}"
+                default:
+                    return "deleted ${query.deleteAll()}"
+            }
+        }
+        catch (Exception e) {
+            return "ERR:${e.class.simpleName}"
+        }
+        finally {
+            if (unchecked) {
+                type.withSession { session -> session.createNativeQuery('SET REFERENTIAL_INTEGRITY TRUE').executeUpdate() }
+            }
+            manager.session.clear()
+        }
+    }
+
+    /**
+     * The instances that are left, each with its label and its tags.
+     */
+    private static String rest(Class type) {
+        type.list(sort: 'name').collect { "${it.name}:${it.label}[${it.tags.collect { tag -> tag instanceof String ? tag : tag.name }.sort().join(',')}]" }.join('+')
+    }
+
     private void seedLinkedRing() {
         final List<RequestedJoinBulkIdentifierLinkedNode> nodes = ['first', 'second', 'third'].collect { String name ->
             new RequestedJoinBulkIdentifierLinkedNode(name: name, label: 'original')
@@ -368,6 +463,46 @@ class RequestedJoinBulkIdentifierLinkedNode {
     static mapping = {
         next cascade: 'none'
     }
+}
+
+@Entity
+class RequestedJoinBulkIdentifierTreeNode {
+    String name
+    String label
+    RequestedJoinBulkIdentifierTreeNode parent
+    List<String> tags
+
+    static hasMany = [tags: String]
+
+    static constraints = {
+        parent nullable: true
+    }
+
+    static mapping = {
+        parent cascade: 'none'
+    }
+}
+
+@Entity
+class RequestedJoinBulkIdentifierCategory {
+    String name
+    String label
+    RequestedJoinBulkIdentifierCategory parent
+
+    static hasMany = [tags: RequestedJoinBulkIdentifierCategoryTag]
+
+    static constraints = {
+        parent nullable: true
+    }
+
+    static mapping = {
+        parent cascade: 'none'
+    }
+}
+
+@Entity
+class RequestedJoinBulkIdentifierCategoryTag {
+    String name
 }
 
 @Entity
