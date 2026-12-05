@@ -164,7 +164,7 @@ public abstract class Query implements Cloneable, Serializable {
      * @return The query
      */
     public Query lock(boolean lock) {
-        lockResult = lock ? LockModeType.PESSIMISTIC_WRITE : null;
+        lockResult = lock ? LockModeType.PESSIMISTIC_WRITE : LockModeType.NONE;
         return this;
     }
 
