@@ -29,6 +29,7 @@ import org.grails.databinding.converters.LocalDateTimeConverter
 import spock.lang.Issue
 import spock.lang.PendingFeature
 import spock.lang.Specification
+import spock.lang.Unroll
 
 import java.text.SimpleDateFormat
 import java.time.LocalDateTime
@@ -646,6 +647,62 @@ class SimpleDataBinderSpec extends Specification {
 
         then: 'the entry is replaced and the others stay'
         table.columns == [[data: 'new', keep: 'me']]
+    }
+
+    private static final Map<String, Map> HELD_CONTAINERS = [
+        'a list of maps' : [prefix: 'columns[0]', keys: ['data', 'other'], values: ['new', 'new2'], isMap: true, read: { IndexedTable t -> t.columns[0] }],
+        'a map of maps'  : [prefix: 'cells[a]', keys: ['data', 'other'], values: ['new', 'new2'], isMap: true, read: { IndexedTable t -> t.cells.a }],
+        'a list of lists': [prefix: 'rows[0]', keys: ['0', '1'], values: [8, 9], isMap: false, read: { IndexedTable t -> t.rows[0] }],
+    ]
+
+    @Unroll
+    void 'A name with two indexers writes into #container through the listener, which #mode, for #count entries'() {
+        given:
+        Map definition = HELD_CONTAINERS[container]
+        List<String> keys = definition.keys.take(count)
+        List values = definition.values.take(count)
+        Set<String> vetoed = mode == 'vetoes every write' ? keys as Set : mode == 'vetoes the second key' ? (keys.drop(1) as Set) : ([] as Set)
+        IndexedTable table = new IndexedTable(columns: [[data: 'old', other: 'old']], cells: [a: [data: 'old', other: 'old']], rows: [[1, 2]])
+        List<String> events = []
+        DataBindingListener listener = mode == 'is absent' ? null : new DataBindingListenerAdapter() {
+            Boolean beforeBinding(Object target, String propertyName, Object value, Object errors) {
+                events << "before ${propertyName}=${value}".toString()
+                !vetoed.contains(propertyName)
+            }
+
+            void afterBinding(Object target, String propertyName, Object errors) {
+                events << "after ${propertyName}".toString()
+            }
+        }
+        Map<String, Object> source = new LinkedHashMap<String, Object>()
+        keys.eachWithIndex { String key, int i -> source.put("${definition.prefix}[${key}]".toString(), values[i]) }
+
+        and: 'what the held map or list holds once every write that the listener accepts is made'
+        def expected = definition.isMap ? [data: 'old', other: 'old'] : [1, 2]
+        keys.eachWithIndex { String key, int i ->
+            if (!vetoed.contains(key)) {
+                if (definition.isMap) {
+                    expected[key] = values[i]
+                } else {
+                    expected[key.toInteger()] = values[i]
+                }
+            }
+        }
+
+        when:
+        if (listener == null) {
+            new SimpleDataBinder().bind(table, new SimpleMapDataBindingSource(source))
+        } else {
+            new SimpleDataBinder().bind(table, new SimpleMapDataBindingSource(source), listener)
+        }
+
+        then: 'a veto leaves that key as it was, and the listener is asked about each key once'
+        definition.read.call(table) == expected
+        events == (mode == 'is absent' ? [] : keys.indexed().collectMany { int i, String key -> ["before ${key}=${values[i]}".toString(), "after ${key}".toString()] })
+
+        where:
+        [container, mode, count] << [HELD_CONTAINERS.keySet().toList(), ['is absent', 'observes', 'vetoes every write', 'vetoes the second key'], [1, 2]].combinations()
+            .findAll { c, m, n -> !(m == 'vetoes the second key' && n == 1) }
     }
 
     @Issue('https://github.com/apache/grails-core/issues/15064')
@@ -1408,6 +1465,7 @@ class IndexedHolder {
 
 class IndexedTable {
     List<Map> columns
+    Map<String, Map> cells
     List<Factory> factories
     List<List> rows
 }

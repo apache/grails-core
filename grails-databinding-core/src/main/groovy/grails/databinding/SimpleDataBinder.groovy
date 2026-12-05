@@ -456,6 +456,8 @@ class SimpleDataBinder implements DataBinder {
     /**
      * Writes the entries whose keys are all positions into a list that the object holds, {@code rows[0][1]} for
      * {@code rows} holding a list of lists, and leaves the list as it is, returning false, when a key is anything else.
+     * Each write asks the listener first, as the bind of a property does: the list is the target and the position is the
+     * property name, and a listener that returns false from {@code beforeBinding} leaves that position as it was.
      */
     private boolean writeIntoHeldList(obj, String elementName, List held, Map<String, Object> entries, DataBindingListener listener, errors) {
         if (!entries.keySet().every { String key -> key ==~ /\d+/ }) {
@@ -468,10 +470,13 @@ class SimpleDataBinder implements DataBinder {
             int position = key.toInteger()
             // the list grows only as far as it does for an index of its own: below the growth limit, or inside the list
             if (position < autoGrowCollectionLimit || position < held.size()) {
-                while (held.size() <= position) {
-                    held.add(null)
+                if (listener == null || listener.beforeBinding(held, key, value, errors) != false) {
+                    while (held.size() <= position) {
+                        held.add(null)
+                    }
+                    held.set(position, value)
                 }
-                held.set(position, value)
+                listener?.afterBinding(held, key, errors)
             }
         }
         true
@@ -479,7 +484,9 @@ class SimpleDataBinder implements DataBinder {
 
     /**
      * Writes the entries into a map that the object already holds. A key the map does not have is added while the map is
-     * below the growth limit, as for a map entry of its own.
+     * below the growth limit, as for a map entry of its own. Each write asks the listener first, as the bind of a property does:
+     * the map is the target and the key is the property name, and a listener that returns false from {@code beforeBinding}
+     * leaves that key as it was; {@code afterBinding} is called for each key that the map takes, written or not.
      */
     private void writeIntoHeldMap(obj, String elementName, Map held, Map<String, Object> entries, DataBindingListener listener, errors) {
         entries.each { String key, Object value ->
@@ -487,7 +494,10 @@ class SimpleDataBinder implements DataBinder {
                 return
             }
             if (held.containsKey(key) || held.size() < autoGrowCollectionLimit) {
-                held.put(key, value)
+                if (listener == null || listener.beforeBinding(held, key, value, errors) != false) {
+                    held.put(key, value)
+                }
+                listener?.afterBinding(held, key, errors)
             }
         }
     }
