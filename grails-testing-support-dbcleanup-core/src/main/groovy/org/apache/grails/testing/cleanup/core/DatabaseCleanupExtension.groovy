@@ -49,7 +49,7 @@ import org.springframework.boot.test.context.SpringBootTest
  * Set the system property {@code grails.testing.cleanup.validate=true} to opt into this check:</p>
  * <pre>-Dgrails.testing.cleanup.validate=true</pre>
  * <p>Given to Gradle that way, the property reaches the tests as {@code testing.cleanup.validate},
- * which is read too.</p>
+ * which is read unless {@code grails.testing.cleanup.validate} itself is set too, on the test task for example.</p>
  */
 @Slf4j
 @CompileStatic
@@ -68,12 +68,12 @@ class DatabaseCleanupExtension implements IGlobalExtension {
     private DatabaseCleanupContext context
 
     /**
-     * Returns {@code true} if the {@code grails.testing.cleanup.validate} system property, or
-     * {@code testing.cleanup.validate}, the name the Grails Gradle plugin passes it to the tests under,
-     * is set to {@code "true"}.
+     * Returns {@code true} if the {@code grails.testing.cleanup.validate} system property is set to
+     * {@code "true"}. When it is not set, {@code testing.cleanup.validate}, the name the Grails Gradle plugin
+     * passes it to the tests under, is read instead, so a value set on the test task wins over one given to Gradle.
      */
     static boolean isValidateEnabled() {
-        Boolean.getBoolean(VALIDATE_PROPERTY) || Boolean.getBoolean(FORWARDED_VALIDATE_PROPERTY)
+        Boolean.parseBoolean(System.getProperty(VALIDATE_PROPERTY, System.getProperty(FORWARDED_VALIDATE_PROPERTY)))
     }
 
     @Override

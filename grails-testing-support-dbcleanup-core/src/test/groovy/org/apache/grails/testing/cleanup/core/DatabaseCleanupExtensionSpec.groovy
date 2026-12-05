@@ -450,6 +450,55 @@ class DatabaseCleanupExtensionSpec extends Specification {
         enabledText = enabled ? 'enabled' : 'not enabled'
     }
 
+    @RestoreSystemProperties
+    @Issue('https://github.com/apache/grails-core/issues/17301')
+    def "grails.testing.cleanup.validate=#taskValue on the test task wins over testing.cleanup.validate=#gradleValue from Gradle"() {
+        given: 'the property set on the test task, and given to Gradle with the other value, which reaches the tests without the grails. prefix'
+        System.setProperty(DatabaseCleanupExtension.VALIDATE_PROPERTY, taskValue)
+        System.setProperty('testing.cleanup.validate', gradleValue)
+
+        expect:
+        DatabaseCleanupExtension.validateEnabled == enabled
+
+        where:
+        taskValue | gradleValue || enabled
+        'false'   | 'true'      || false
+        'true'    | 'false'     || true
+    }
+
+    @RestoreSystemProperties
+    @Issue('https://github.com/apache/grails-core/issues/17301')
+    def "visitSpec does not validate when the test task turns off the validation given to Gradle"() {
+        given: 'validation given to Gradle, which reaches the tests without the grails. prefix, and turned off on the test task'
+        System.setProperty('testing.cleanup.validate', 'true')
+        System.setProperty(DatabaseCleanupExtension.VALIDATE_PROPERTY, 'false')
+        final extension = createExtensionWithCleaner()
+
+        and: 'a spec with @DatabaseCleanup on setup(), which validation rejects'
+        final featureMethod = SpecWithAnnotatedSetup.getDeclaredMethod('featureMethod')
+        final methodInfo = Mock(MethodInfo) {
+            isAnnotationPresent(DatabaseCleanup) >> false
+            getReflection() >> featureMethod
+        }
+        final feature = Mock(FeatureInfo) {
+            getFeatureMethod() >> methodInfo
+        }
+
+        final spec = Mock(SpecInfo) {
+            isAnnotationPresent(SpringBootTest) >> true
+            getAnnotation(SpringBootTest) >> SpecWithAnnotatedSetup.getAnnotation(SpringBootTest)
+            isAnnotationPresent(DatabaseCleanup) >> false
+            getReflection() >> SpecWithAnnotatedSetup
+            getFeatures() >> [feature]
+        }
+
+        when:
+        extension.visitSpec(spec)
+
+        then: 'the spec is not rejected'
+        noExceptionThrown()
+    }
+
     private DatabaseCleanupExtension createExtensionWithCleaner() {
         def extension = new DatabaseCleanupExtension()
         // Use reflection to set the context field directly since ServiceLoader won't find a cleaner in test

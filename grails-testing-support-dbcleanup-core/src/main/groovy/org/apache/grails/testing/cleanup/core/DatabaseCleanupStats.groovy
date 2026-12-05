@@ -36,7 +36,8 @@ import groovy.transform.CompileStatic
  * <p>When debug output is enabled via the {@code grails.testing.cleanup.debug} system property,
  * the {@link #toFormattedReport()} method produces a human-readable summary suitable for
  * printing to the console. Given to Gradle as {@code -Dgrails.testing.cleanup.debug=true}, the
- * property reaches the tests as {@code testing.cleanup.debug}, which is read too.</p>
+ * property reaches the tests as {@code testing.cleanup.debug}, which is read unless
+ * {@code grails.testing.cleanup.debug} itself is set too, on the test task for example.</p>
  */
 @CompileStatic
 class DatabaseCleanupStats {
@@ -106,12 +107,12 @@ class DatabaseCleanupStats {
     }
 
     /**
-     * Returns {@code true} if the {@code grails.testing.cleanup.debug} system property, or
-     * {@code testing.cleanup.debug}, the name the Grails Gradle plugin passes it to the tests under,
-     * is set to {@code "true"}.
+     * Returns {@code true} if the {@code grails.testing.cleanup.debug} system property is set to
+     * {@code "true"}. When it is not set, {@code testing.cleanup.debug}, the name the Grails Gradle plugin
+     * passes it to the tests under, is read instead, so a value set on the test task wins over one given to Gradle.
      */
     static boolean isDebugEnabled() {
-        Boolean.getBoolean(DEBUG_PROPERTY) || Boolean.getBoolean(FORWARDED_DEBUG_PROPERTY)
+        Boolean.parseBoolean(System.getProperty(DEBUG_PROPERTY, System.getProperty(FORWARDED_DEBUG_PROPERTY)))
     }
 
     /**
