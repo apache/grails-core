@@ -131,8 +131,9 @@ class GrailsGradlePluginToolchainSpec extends GradleSpecification {
         executeTask('inspectForwardedSysProps')
         final reused = executeTask('inspectForwardedSysProps')
 
-        when: 'the property is added on the command line'
+        when: 'the property is added on the command line, in two builds'
         final result = executeTask('inspectForwardedSysProps', ['-Dgrails.demo.greeting=hello'])
+        final reusedWithIt = executeTask('inspectForwardedSysProps', ['-Dgrails.demo.greeting=hello'])
 
         then: 'the entry the builds without it reuse'
         reused.output.contains('Configuration cache entry reused')
@@ -143,6 +144,10 @@ class GrailsGradlePluginToolchainSpec extends GradleSpecification {
         result.output.contains('FORWARDED checkSysProps: demo.greeting=hello, grails.demo.greeting=null')
         result.output.contains('FORWARDED runCommand: demo.greeting=hello, grails.demo.greeting=hello')
         result.output.contains('FORWARDED runScript: demo.greeting=hello, grails.demo.greeting=hello')
+
+        and: 'the entry stored with it is reused by the next build with it'
+        reusedWithIt.output.contains('Configuration cache entry reused')
+        reusedWithIt.output.contains('FORWARDED checkSysProps: demo.greeting=hello, grails.demo.greeting=null')
     }
 
     def "a grails. system property the build sets reaches the forked tasks configured after it"() {
@@ -157,17 +162,23 @@ class GrailsGradlePluginToolchainSpec extends GradleSpecification {
         result.output.contains('SET_BY_THE_BUILD checkSysPropsLater: demo.later=set')
     }
 
-    def "a grails. system property that the build sets to a number reaches the forked tasks"() {
+    def "a grails. system property that the build sets to a number reaches the forked tasks, and the configuration cache entry is reused"() {
         given:
         setupTestResourceProject('fork-settings-defaults')
 
-        when: 'the build puts a number into the system properties before the forked tasks are configured'
+        when: 'the build puts a number into the system properties before the forked tasks are configured, in two builds'
         final result = executeTask('inspectNumberSetByTheBuild')
+        final reused = executeTask('inspectNumberSetByTheBuild')
 
         then: 'every forked task gets it without the prefix, the command and script tasks also with it'
+        result.output.contains('Configuration cache entry stored')
         result.output.contains('NUMBER checkSysProps: demo.number=42, grails.demo.number=null')
         result.output.contains('NUMBER runCommand: demo.number=42, grails.demo.number=42')
         result.output.contains('NUMBER runScript: demo.number=42, grails.demo.number=42')
+
+        and: 'the second build reuses the entry the first one stored'
+        reused.output.contains('Configuration cache entry reused')
+        reused.output.contains('NUMBER checkSysProps: demo.number=42, grails.demo.number=null')
     }
 
     def "BootRun tasks enable Spring Boot console colors"() {
