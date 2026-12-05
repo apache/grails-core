@@ -4796,6 +4796,31 @@ Removing one element of a unidirectional `hasMany` set or bag, with `removeFrom*
 
 Under Hibernate 7, calling a collection criterion such as `isNotEmpty('pets')`, `isEmpty('pets')`, or `sizeEq('pets', n)` next to an association block for the same collection (`pets { ... }`) threw a `ClassCastException` because the path resolved to the join rather than the collection attribute (issue https://github.com/apache/grails-core/issues/16633[#16633]). Collection criteria now resolve to the collection property on the parent whether they appear before or after an association block of the same name.
 
+==== Not-Equal Comparisons Leave Out Null Rows
+
+From Grails 8.0.1, a comparison that says a property is not equal to a value does not return the rows whose property is `null`, whichever way the query is run. On Hibernate 7 this restores the result of Hibernate 5 and of Grails 7, which always left them out; Hibernate 5 is not changed by this. `where { qty != 2 }`, `ne('qty', 2)`, `findAllByQtyNotEqual(2)` and the negations `!(qty == 2)`, `not { eq('qty', 2) }`, `!(qty in [2])` and `findAllByQtyNotInList([2])` return the rows whose `qty` is something other than 2, as SQL does, where a `null` is neither equal nor not equal to 2. The same holds inside `||`.
+
+Before, the same where query returned the rows with a `null` when it was read with `list()` or `count()` and left them out when it ran as `updateAll` or `deleteAll`, so a query could select one set of rows to read and another to change. All the forms and all the operations now agree.
+
+An application on 8.0.0 that relied on the rows with a `null` being returned adds them back with an explicit test:
+
+[source,groovy]
+----
+Item.where { qty != 2 || qty == null }.list()
+Item.createCriteria().list { or { ne('qty', 2); isNull('qty') } }
+----
+
+The functions that a where query calls on a property are `lower`, `upper`, `trim`, `length`, `second`, `hour`, `minute`, `day`, `month` and `year`. A criterion that names any other function throws an `InvalidDataAccessResourceUsageException`, in a read and in `updateAll` and `deleteAll`; before, Hibernate 7 passed the name to the database and a bulk statement wrote it into the query as it was given. A function over an `rlike` is rejected in `updateAll` and `deleteAll`, which have no regular expression operator, and is applied in a read.
+
+
+==== A Pattern on the Result of a Numeric Function Is Rejected
+
+A `like`, `ilike` or `rlike` on the result of `length`, `second`, `hour`, `minute`, `day`, `month` or `year`, such as `year(created) ==~ '201%'`, throws with a message that says the function returns a number, whichever way the query is run. A number cannot be matched with a pattern, and the query used to fail with a conversion error instead. Compare the result with a number, as in `year(created) >= 2010`, or call `lower`, `upper` or `trim` on a text property to match a pattern.
+
+==== rlike on SQL Server Matches as a like
+
+SQL Server has no regular expression operator, so with Hibernate 7 an `rlike` on SQL Server is a `like`, written as the condition of a `CASE`, which Transact-SQL needs where a predicate is compared with a value. Before, the query was sent to SQL Server as a bare `like` in that position, which it rejected with a syntax error. It now runs, and a regular expression such as `'^a.*'` matches nothing as a `like` pattern, so a query that used to fail returns no rows for such a pattern. Write the pattern as a `like` pattern, with `%` and `_`, for a query that must run on SQL Server and on another database. The same change is made by the pull request that runs the `rlike` specs on a SQL Server container (#16954).
+
 ==== Bulk deleteAll and updateAll Reject max and offset
 
 With Hibernate 7, `deleteAll()` and `updateAll(Map)` on a `where` query or a `DetachedCriteria` run one `delete` or `update` statement. The statement has no row limit, so a query that carries `max` or an `offset` other than 0 used to write to every matching row: `Person.where { age > 18 }.max(2).deleteAll()` deleted all of them (issue https://github.com/apache/grails-core/issues/16805[#16805]). `deleteAll()` and `updateAll(Map)` now throw an `InvalidDataAccessResourceUsageException` that names the `max` or `offset` value, and write nothing. An `offset(0)` skips no rows, so a query that has only that still writes its matching rows, as before.
