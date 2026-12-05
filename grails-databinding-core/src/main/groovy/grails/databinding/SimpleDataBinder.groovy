@@ -112,6 +112,9 @@ class SimpleDataBinder implements DataBinder {
      */
     private static final ThreadLocal<Set<Object>> SCALE_CHECKED_CONTAINERS = new ThreadLocal<Set<Object>>()
 
+    /** A name with more than one indexer, split after the first one: {@code columns[0]} and {@code [data]}. */
+    static final MULTIPLE_INDEXERS_REGEX = /^([^\[\]]+\[[^\[\]]*\])(\[[^\[\]]*\].*)$/
+
     int autoGrowCollectionLimit = 256
 
     SimpleDataBinder() {
@@ -253,6 +256,8 @@ class SimpleDataBinder implements DataBinder {
 
     private void bindProperties(obj, DataBindingSource source, String filter, List whiteList, List blackList, DataBindingListener listener, errors) {
 
+        List<DeferredElement> deferred = new ArrayList<DeferredElement>()
+        source = groupMultipleIndexers(obj, source, filter, whiteList, blackList, deferred, listener, errors)
         def keys = source.getPropertyNames()
         for (String key in keys) {
             if (!filter || key.startsWith(filter + '.')) {
@@ -307,6 +312,275 @@ class SimpleDataBinder implements DataBinder {
                     }
                 }
             }
+        }
+
+        deferred.each { DeferredElement element ->
+            // the element that the list or map holds at the index once the supplied object was bound: the supplied object
+            // when it was attached, the element that was already there when it was not
+            Object target = elementAt(obj, element.owner, element.element, filter)
+            if (target != null) {
+                SimpleMapDataBindingSource deferredSource = new SimpleMapDataBindingSource(element.entries)
+                deferredSource.dataSourceAware = source.dataSourceAware
+                // the entry point a nested object is bound through, so the include list and the constraints of the
+                // element apply to its properties as they do when it is bound directly
+                bind(target, deferredSource, listener)
+            }
+        }
+    }
+
+    /**
+     * Binds the first indexer of a name that has several, so {@code columns[0][data]} sets the
+     * {@code data} entry of the element at {@code columns[0]}, the same as {@code columns[0].data}
+     * does. The entries of one element are gathered into a map under {@code columns[0]}. When that element
+     * is a map that the object already holds, the entries are written into it, and when the source supplies
+     * the element as an object that is not a map, the entries are put in {@code deferred}, to be bound as its properties.
+     *
+     * @return the source itself when no name has more than one indexer, else a copy where those names are grouped
+     */
+    protected DataBindingSource groupMultipleIndexers(obj, DataBindingSource source, String filter, List whiteList, List blackList, List<DeferredElement> deferred, DataBindingListener listener, errors) {
+        Set<String> names = source.getPropertyNames()
+        String prefix = filter ? filter + '.' : ''
+        // the indexers are counted in the name that is left once the filter is taken off, a filter such as
+        // selected[0] has an indexer of its own
+        if (!names.any { String name -> name.startsWith(prefix) && name.substring(prefix.size()) =~ MULTIPLE_INDEXERS_REGEX }) {
+            return source
+        }
+        Map<String, Object> grouped = new LinkedHashMap<String, Object>()
+        Map<String, Map<String, Object>> elements = new LinkedHashMap<String, Map<String, Object>>()
+        for (String name in names) {
+            def matcher = name.startsWith(prefix) ? (name.substring(prefix.size()) =~ MULTIPLE_INDEXERS_REGEX) : null
+            def rest = matcher ? (matcher.group(2) =~ /^\[\s*([^\s\]]*)\s*\](.*)$/) : null
+            if (rest != null && rest.matches()) {
+                String key = rest.group(1)
+                if (key.size() > 2 && ((key.startsWith("'") && key.endsWith("'")) || (key.startsWith('"') && key.endsWith('"')))) {
+                    key = key[1..-2]
+                }
+                elements.computeIfAbsent(prefix + matcher.group(1)) { new LinkedHashMap<String, Object>() }.put(key + rest.group(2), source.getPropertyValue(name))
+            } else {
+                grouped.put(name, source.getPropertyValue(name))
+            }
+        }
+        elements.each { String element, Map<String, Object> entries ->
+            def supplied = grouped.get(element)
+            MetaProperty owner = indexedOwner(obj, element, filter)
+            boolean okToBind = owner != null && isOkToBind(owner, whiteList, blackList)
+            if (supplied != null && !(supplied instanceof Map)) {
+                // only an element that the bind accepts, of a property the object has, in a list or map that takes the index, is bound at all
+                if (okToBind && indexAccepted(obj, owner, element, filter)) {
+                    deferred.add(new DeferredElement(owner, element, entries))
+                }
+                return
+            }
+            if (supplied instanceof Map) {
+                entries.putAll((Map) supplied)
+            }
+            def held = okToBind ? findHeld(obj, owner, element, filter) : null
+            String elementName = elementPath(element, filter)
+            if (held instanceof Map) {
+                writeIntoHeldMap(obj, elementName, (Map) held, entries, listener, errors)
+                grouped.remove(element)
+            } else if (held instanceof List && writeIntoHeldList(obj, elementName, (List) held, entries, listener, errors)) {
+                grouped.remove(element)
+            } else if (owner != null && okToBind && !takesEntries(elementTypeOf(owner, obj))) {
+                // an element that the binder cannot build from the entries is left out, as the name was before several indexers were
+                // grouped, so that the other fields still bind
+                return
+            } else {
+                grouped.put(element, entries)
+            }
+        }
+        SimpleMapDataBindingSource result = new SimpleMapDataBindingSource(grouped)
+        result.dataSourceAware = source.dataSourceAware
+        result
+    }
+
+    /**
+     * The type of the elements that the list or map property holds, from its generic declaration, or null when it has none.
+     */
+    private Class elementTypeOf(MetaProperty owner, obj) {
+        def field = getField(obj.getClass(), owner.name)
+        def genericType = field?.genericType
+        if (!(genericType instanceof ParameterizedType)) {
+            return null
+        }
+        def arguments = ((ParameterizedType) genericType).actualTypeArguments
+        def argument = Map.isAssignableFrom(owner.type) ? (arguments.length > 1 ? arguments[1] : null) : arguments[0]
+        argument instanceof Class ? (Class) argument : argument instanceof ParameterizedType ? (Class) ((ParameterizedType) argument).rawType : null
+    }
+
+    /**
+     * Whether an element of the type can be built from the entries of one index: an element with no declared type, or of a type
+     * that a map is, such as {@code Map} or {@code Object}, takes the map, and a class of the application with a constructor of no
+     * arguments is bound property by property. Another type, such as {@code String} or {@code List}, cannot be built from them.
+     */
+    private static boolean takesEntries(Class elementType) {
+        if (elementType == null || elementType.isAssignableFrom(LinkedHashMap)) {
+            return true
+        }
+        !elementType.isInterface() && !elementType.isPrimitive() && !elementType.isArray() && !elementType.isEnum() &&
+                !Modifier.isAbstract(elementType.modifiers) && !elementType.name.startsWith('java.') &&
+                elementType.constructors.any { it.parameterCount == 0 }
+    }
+
+    private static String elementPath(String element, String filter) {
+        if (filter) {
+            return element.startsWith(filter + '.') ? element[(1 + filter.size())..-1] : element
+        }
+        element
+    }
+
+    /**
+     * The property that owns the element named by {@code element}, {@code columns} for {@code columns[0]}, or null
+     * when the name is outside the filter, is no indexed name, or the object has no such property.
+     */
+    private MetaProperty indexedOwner(obj, String element, String filter) {
+        if (filter && !element.startsWith(filter + '.')) {
+            return null
+        }
+        def descriptor = getIndexedPropertyReferenceDescriptor(elementPath(element, filter))
+        descriptor ? obj.metaClass.getMetaProperty(descriptor.propertyName) : null
+    }
+
+    /**
+     * Whether the list or map that the object holds in the property takes the element's index: a position inside the list or
+     * below the growth limit, a key the map has or a map below the growth limit. Any other kind of property takes it.
+     */
+    private boolean indexAccepted(obj, MetaProperty owner, String element, String filter) {
+        def descriptor = getIndexedPropertyReferenceDescriptor(elementPath(element, filter))
+        def held
+        try {
+            held = owner.getProperty(obj)
+        } catch (Exception ignored) {
+            held = null
+        }
+        String index = descriptor.index
+        if (held instanceof Map || (held == null && Map.isAssignableFrom(owner.type))) {
+            return held == null || ((Map) held).containsKey(index) || ((Map) held).size() < autoGrowCollectionLimit
+        }
+        if ((held instanceof List || (held == null && List.isAssignableFrom(owner.type))) && index ==~ /\d+/) {
+            int position = index.toInteger()
+            return position < autoGrowCollectionLimit || (held != null && position < ((List) held).size())
+        }
+        true
+    }
+
+    /**
+     * The map or list that the object already holds at the element, or null.
+     */
+    private Object findHeld(obj, MetaProperty metaProperty, String element, String filter) {
+        def descriptor = getIndexedPropertyReferenceDescriptor(elementPath(element, filter))
+        def held
+        try {
+            held = metaProperty.getProperty(obj)
+        } catch (Exception ignored) {
+            return null
+        }
+        def index = descriptor.index
+        def selected = null
+        if (held instanceof Map) {
+            selected = ((Map) held).get(index)
+        } else if (held instanceof List && index ==~ /\d+/ && index.toInteger() < ((List) held).size()) {
+            selected = ((List) held).get(index.toInteger())
+        }
+        (selected instanceof Map || selected instanceof List) ? selected : null
+    }
+
+    /**
+     * Writes the entries whose keys are all positions into a list that the object holds, {@code rows[0][1]} for
+     * {@code rows} holding a list of lists, and leaves the list as it is, returning false, when a key is anything else.
+     * Each write asks the listener first, as the bind of a property does: the list is the target and the position is the
+     * property name, and a listener that returns false from {@code beforeBinding} leaves that position as it was.
+     */
+    private boolean writeIntoHeldList(obj, String elementName, List held, Map<String, Object> entries, DataBindingListener listener, errors) {
+        if (!entries.keySet().every { String key -> key ==~ /\d+/ }) {
+            return false
+        }
+        entries.each { String key, Object value ->
+            if (rejectedScale(obj, elementName + '[' + key + ']', value, listener, errors)) {
+                return
+            }
+            int position = key.toInteger()
+            // the list grows only as far as it does for an index of its own: below the growth limit, or inside the list
+            if (position < autoGrowCollectionLimit || position < held.size()) {
+                if (listener == null || listener.beforeBinding(held, key, value, errors) != false) {
+                    while (held.size() <= position) {
+                        held.add(null)
+                    }
+                    held.set(position, value)
+                }
+                listener?.afterBinding(held, key, errors)
+            }
+        }
+        true
+    }
+
+    /**
+     * Writes the entries into a map that the object already holds. A key the map does not have is added while the map is
+     * below the growth limit, as for a map entry of its own. Each write asks the listener first, as the bind of a property does:
+     * the map is the target and the key is the property name, and a listener that returns false from {@code beforeBinding}
+     * leaves that key as it was; {@code afterBinding} is called for each key that the map takes, written or not.
+     */
+    private void writeIntoHeldMap(obj, String elementName, Map held, Map<String, Object> entries, DataBindingListener listener, errors) {
+        entries.each { String key, Object value ->
+            if (rejectedScale(obj, elementName + '[' + key + ']', value, listener, errors)) {
+                return
+            }
+            if (held.containsKey(key) || held.size() < autoGrowCollectionLimit) {
+                if (listener == null || listener.beforeBinding(held, key, value, errors) != false) {
+                    held.put(key, value)
+                }
+                listener?.afterBinding(held, key, errors)
+            }
+        }
+    }
+
+    /**
+     * Whether the value holds a BigDecimal beyond the permitted scale, which is then reported as a binding error, as the
+     * bind of a name with one indexer does, and is not written.
+     */
+    private boolean rejectedScale(obj, String name, Object value, DataBindingListener listener, errors) {
+        NumberFormatException scaleError = BigDecimalScaleCheck.check(value, SCALE_CHECKED_CONTAINERS.get())
+        if (scaleError != null) {
+            addBindingError(obj, name, value, scaleError, listener, errors)
+            return true
+        }
+        false
+    }
+
+    /**
+     * The element that the list or map the property holds has at the index of the element name, or null.
+     */
+    private Object elementAt(obj, MetaProperty owner, String element, String filter) {
+        def descriptor = getIndexedPropertyReferenceDescriptor(elementPath(element, filter))
+        def held
+        try {
+            held = owner.getProperty(obj)
+        } catch (Exception ignored) {
+            return null
+        }
+        String index = descriptor.index
+        if (held instanceof Map) {
+            return ((Map) held).get(index)
+        }
+        if (held instanceof List && index ==~ /\d+/ && index.toInteger() < ((List) held).size()) {
+            return ((List) held).get(index.toInteger())
+        }
+        null
+    }
+
+    /**
+     * The entries of a name with several indexers whose element was supplied as an object, bound to the element the
+     * list or map holds once the supplied object has been bound.
+     */
+    private static class DeferredElement {
+        final MetaProperty owner
+        final String element
+        final Map<String, Object> entries
+
+        DeferredElement(MetaProperty owner, String element, Map<String, Object> entries) {
+            this.owner = owner
+            this.element = element
+            this.entries = entries
         }
     }
 
@@ -425,7 +699,7 @@ class SimpleDataBinder implements DataBinder {
                 def referencedType = getReferencedTypeForCollection(propName, obj)
                 if (referencedType != null) {
                     if (val instanceof Map) {
-                        mapInstance[indexedPropertyReferenceDescriptor.index] = referencedType.newInstance(val)
+                        mapInstance[indexedPropertyReferenceDescriptor.index] = referencedType.isInstance(val) ? new LinkedHashMap((Map) val) : referencedType.newInstance(val)
                     } else {
                         mapInstance[indexedPropertyReferenceDescriptor.index] = convert(referencedType, val)
                     }

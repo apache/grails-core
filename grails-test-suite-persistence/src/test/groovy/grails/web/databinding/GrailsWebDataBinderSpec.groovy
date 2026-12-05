@@ -523,6 +523,85 @@ class GrailsWebDataBinderSpec extends Specification implements DataTest {
         book.pages.find { it.number == 2112 && it.id == p2.id }
     }
 
+    /**
+     * The elements that a name with two indexers can build, by the type that the container declares, and what binds next to it:
+     * a map or an Object takes the entries as a map, a class of the application is bound property by property, a raw container
+     * takes the map, and a String or a List cannot be built from them, so the name is left out as it was before several indexers
+     * were grouped and the other field still binds.
+     */
+    private static final Map<String, String> ELEMENT_KINDS = [
+            mapOfMaps: 'map', mapOfObjects: 'map', rawMap: 'map', listOfMaps: 'map', rawList: 'map',
+            mapOfBeans: 'bean', listOfBeans: 'bean',
+            mapOfLists: 'left out', mapOfStrings: 'left out', listOfLists: 'left out'].asImmutable()
+
+    private static List elementTypeRows() {
+        List rows = []
+        ELEMENT_KINDS.each { String property, String kind ->
+            [false, true].each { boolean quoted ->
+                [false, true].each { boolean withOther ->
+                    rows << [property, kind, quoted, withOther]
+                }
+            }
+        }
+        rows
+    }
+
+    @Unroll
+    void 'a name with two indexers into #property with the key quoted #quoted and another field #withOther is #kind'() {
+        given:
+        def holder = new IndexedElementTypes()
+        String index = property.startsWith('list') || property == 'rawList' ? '0' : 'a'
+        String shown = quoted && index == 'a' ? "'a'" : index
+        Map source = [("${property}[${shown}][data]".toString()): 'x', ("${property}[${shown}][more]".toString()): 'y']
+        if (withOther) {
+            source.other = 'o'
+        }
+
+        when:
+        binder.bind(holder, new SimpleMapDataBindingSource(source))
+        def value = holder."${property}"
+        def element = value instanceof Map ? value[index] : (value ? value[0] : null)
+
+        then: 'the other field binds whatever the element type is'
+        holder.other == (withOther ? 'o' : null)
+
+        and: 'the element is built when its type takes the entries, and the name is left out otherwise'
+        kind == 'left out' ? !value : kind == 'bean' ? (element instanceof IndexedElementBean && element.data == 'x' && element.more == 'y') :
+                element == [data: 'x', more: 'y']
+
+        where:
+        [property, kind, quoted, withOther] << elementTypeRows()
+    }
+
+    @Issue('https://github.com/apache/grails-core/issues/15064')
+    void 'A name with two indexers does not write into a held map of a property that is not bindable'() {
+        given:
+        def holder = new IndexerColumnsHolder(columns: [[data: 'old']], name: 'n')
+
+        when:
+        binder.bind(holder, new SimpleMapDataBindingSource(['columns[0][data]': 'new', name: 'changed']))
+
+        then:
+        holder.columns == [[data: 'old']]
+        holder.name == 'changed'
+    }
+
+    @Issue('https://github.com/apache/grails-core/issues/15064')
+    void 'A supplied object keeps the binding constraints of its own class when its entries are bound'() {
+        given:
+        def entry = new IndexerEntry(name: 'Uno')
+        def holder = new IndexerEntries()
+
+        when:
+        binder.bind(holder, new SimpleMapDataBindingSource([
+            'entries[0]': entry, 'entries[0][name]': 'Dos', 'entries[0][verified]': true]))
+
+        then: 'the bindable property is bound, and the one the class keeps out of binding is not'
+        holder.entries[0].is(entry)
+        entry.name == 'Dos'
+        !entry.verified
+    }
+
     void 'Test bindable'() {
 
         given:
@@ -1772,6 +1851,25 @@ class GrailsWebDataBinderSpec extends Specification implements DataTest {
     }
 }
 
+class IndexedElementBean {
+    String data
+    String more
+}
+
+class IndexedElementTypes {
+    String other
+    Map<String, Map> mapOfMaps = [:]
+    Map<String, List> mapOfLists = [:]
+    Map<String, IndexedElementBean> mapOfBeans = [:]
+    Map<String, Object> mapOfObjects = [:]
+    Map<String, String> mapOfStrings = [:]
+    Map rawMap = [:]
+    List<Map> listOfMaps = []
+    List<IndexedElementBean> listOfBeans = []
+    List<List> listOfLists = []
+    List rawList = []
+}
+
 @Entity
 class Team {
 
@@ -2120,4 +2218,26 @@ class AlbumHolder {
 @SuppressWarnings('unused')
 class ListCommand implements Validateable {
     List<Long> myLongList
+}
+
+class IndexerColumnsHolder implements Validateable {
+    List<Map> columns
+    String name
+
+    static constraints = {
+        columns(nullable: true, bindable: false)
+    }
+}
+
+class IndexerEntry implements Validateable {
+    String name
+    boolean verified
+
+    static constraints = {
+        verified(bindable: false)
+    }
+}
+
+class IndexerEntries implements Validateable {
+    List<IndexerEntry> entries
 }
