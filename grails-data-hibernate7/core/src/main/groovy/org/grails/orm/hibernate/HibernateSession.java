@@ -496,7 +496,9 @@ public class HibernateSession extends AbstractAttributeStoringSession implements
         if (source instanceof AbstractDetachedCriteria<?> detached) {
             detached.getJoinTypes().forEach(selection::join);
         }
-        selection.projections().id();
+        // the mapped identifier, which the update or the delete restricts to below, also where the entity has another
+        // property named id
+        selection.projections().property(entity.getIdentity().getName());
         // as the statement of the update or the delete compares, also in the subqueries of the criteria
         selection.setComparedAsStatement(true);
         ApplicationEventPublisher applicationEventPublisher = datastore.getApplicationEventPublisher();
