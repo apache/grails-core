@@ -213,6 +213,27 @@ class StandaloneToolRunnerSpec extends Specification {
         none.err.readLines() == ['Missing the name of the command']
     }
 
+    @Unroll
+    def "a name the catalog lists for one tool and another tool gives itself runs the one that gives it itself, and the runner says so: #name"() {
+        when: 'two tools without descriptors, one listed by the name the other gives itself'
+        Map result = runWithTools([RunnerSpecClassGivenTool, RunnerSpecRunsAsClassGivenTool], [], name)
+
+        then:
+        result.ended
+        result.exit == 0
+        result.out.readLines() == ["RAN=${ran.simpleName}".toString()]
+        result.err.readLines() == (warned ? [CLASS_GIVEN_WARNING] : [])
+
+        where:
+        name                              || ran                            | warned
+        'runner-spec-class-given'         || RunnerSpecRunsAsClassGivenTool | true
+        'runner-spec-elsewhere'           || RunnerSpecClassGivenTool       | false
+        'runner-spec-runs-as-class-given' || RunnerSpecRunsAsClassGivenTool | false
+    }
+
+    private static final String CLASS_GIVEN_WARNING = "| Warning runner-spec-class-given is listed for ${RunnerSpecClassGivenTool.name}, " +
+            "and ${RunnerSpecRunsAsClassGivenTool.name} gives itself that name: ${RunnerSpecRunsAsClassGivenTool.name} runs"
+
     def "what the runner says reaches the standard error also when a tool has made the console of Grails, which writes System.err to the output"() {
         when: 'the tools are made, and one makes the console in a field, as the tools of scaffolding and Spring Security do'
         Map ran = runWithTools([RunnerSpecConsoleTool], [], 'runner-spec-console', 'ran')
@@ -419,6 +440,35 @@ class RunnerSpecOldCommand implements ApplicationCommand {
     @Override
     boolean handle(ExecutionContext executionContext) {
         println "COMMAND=${name}"
+        true
+    }
+}
+
+// listed as runner-spec-class-given, which the other tool gives itself
+class RunnerSpecClassGivenTool implements StandaloneTool {
+
+    @Override
+    String getName() {
+        'runner-spec-elsewhere'
+    }
+
+    @Override
+    boolean handle(ExecutionContext executionContext) {
+        println "RAN=${getClass().simpleName}"
+        true
+    }
+}
+
+class RunnerSpecRunsAsClassGivenTool implements StandaloneTool {
+
+    @Override
+    String getName() {
+        'runner-spec-class-given'
+    }
+
+    @Override
+    boolean handle(ExecutionContext executionContext) {
+        println "RAN=${getClass().simpleName}"
         true
     }
 }

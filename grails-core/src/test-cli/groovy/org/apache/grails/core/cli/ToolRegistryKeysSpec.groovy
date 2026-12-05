@@ -68,11 +68,15 @@ class ToolRegistryKeysSpec extends Specification {
         when:
         ApplicationContextCommandRegistry registry = new ApplicationContextCommandRegistry()
 
-        then:
-        registry.findCommand('keys-spec-old-key') instanceof KeysSpecOldKeyTool
+        then: 'a command of Grails 8 keeps the name Grails 8 gave it, which only loses Command, and a tool loses Tool'
+        registry.findCommand('keys-spec-old-key-tool') instanceof KeysSpecOldKeyTool
+        registry.findCommand('keys-spec-old-key') == null
         registry.findCommand('keys-spec-new-key') instanceof KeysSpecNewKeyTool
         registry.findCommand('keys-spec-both-keys') instanceof KeysSpecBothKeysTool
         registry.findCommand('keys-spec-old-key-only') instanceof KeysSpecOldKeyOnlyTool
+
+        and: 'a class under the key of Grails 8 alone is also found by the name the catalog lists it by, which is named as a command of Grails 8 is'
+        registry.findCommand('keys-spec-old-key-only-tool') instanceof KeysSpecOldKeyOnlyTool
 
         and: 'a class registered under both keys is made once, and listed once'
         KeysSpecBothKeysTool.made == 1

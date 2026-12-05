@@ -56,7 +56,9 @@ import org.grails.build.parsing.CommandLineParser
  * written beside it, to {@code tool-result-<n>.json}, once the tool has returned.</p>
  *
  * <p>What the runner says, each one line, goes to the standard error the process was started with, also
- * when making a tool replaced {@code System.err}, as the console of Grails does.</p>
+ * when making a tool replaced {@code System.err}, as the console of Grails does. Where the name is listed
+ * for one class and another command gives itself that name, a line {@code | Warning ...} names both and
+ * the one that runs ({@link ApplicationContextCommandRegistry#conflictOf}).</p>
  *
  * @since 3.0
  */
@@ -85,6 +87,11 @@ class GrailsApplicationContextCommandRunner extends DevelopmentGrailsApplication
         ApplicationContextCommandRegistry commandRegistry = ApplicationContextCommandRegistry.instance
         GrailsTool command = commandRegistry.findCommand(commandName)
         if (command) {
+            // a name that is listed for one class and that another command gives itself runs one of them: which, is said
+            String conflict = commandRegistry.conflictOf(commandName)
+            if (conflict != null) {
+                err.println("| Warning ${conflict}")
+            }
             Object autowireTarget = resolveAutowireTarget(command)
 
             // a tool that declares its arguments is held to them before anything is started for it

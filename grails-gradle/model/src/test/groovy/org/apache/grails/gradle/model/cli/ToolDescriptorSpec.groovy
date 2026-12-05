@@ -124,6 +124,27 @@ class ToolDescriptorSpec extends Specification {
     }
 
     @Unroll
+    def "the name the class #className gives as a command of Grails 8 and 9 is #name, and as a class registered without a descriptor under #keys is #registered"() {
+        expect: 'a command keeps the ending Tool, as ApplicationCommand.getName() of Grails 8 and 9 did'
+        ToolDescriptor.commandConventionName(className) == name
+
+        and: 'a class registered under the key of the command contract alone is such a command, and any other is a tool'
+        ToolDescriptor.registeredName(className, keys.contains(ToolDescriptor.FACTORIES_KEY_TOOL)) == registered
+
+        where:
+        className                     | keys                                                                 || name                  | registered
+        'example.ExportTool'          | [ToolDescriptor.FACTORIES_KEY_COMMAND]                               || 'export-tool'         | 'export-tool'
+        'example.ExportTool'          | [ToolDescriptor.FACTORIES_KEY_TOOL]                                  || 'export-tool'         | 'export'
+        'example.ExportTool'          | [ToolDescriptor.FACTORIES_KEY_TOOL, ToolDescriptor.FACTORIES_KEY_COMMAND] || 'export-tool'    | 'export'
+        'example.UrlMappingsReportCommand' | [ToolDescriptor.FACTORIES_KEY_COMMAND]                          || 'url-mappings-report' | 'url-mappings-report'
+        'example.ReportToolCommand'   | [ToolDescriptor.FACTORIES_KEY_COMMAND]                               || 'report-tool'         | 'report-tool'
+        // as in Grails 8 and 9, a class name with Command in it loses its last seven letters
+        'example.ReportCommandTool'   | [ToolDescriptor.FACTORIES_KEY_COMMAND]                               || 'report-comm'         | 'report-comm'
+        'example.ToolTool'            | [ToolDescriptor.FACTORIES_KEY_COMMAND]                               || 'tool-tool'           | 'tool-tool'
+        'example.Exporter'            | [ToolDescriptor.FACTORIES_KEY_TOOL]                                  || 'exporter'            | 'exporter'
+    }
+
+    @Unroll
     def "a description that is #title is left out, so that the reader takes the rest"() {
         when:
         String json = ToolDescriptor.describe(CLASS, 'greet', description)

@@ -30,10 +30,13 @@ import org.apache.grails.gradle.model.cli.ToolDescriptor
  *
  * <p>The members are those the trait had in Grails 8 and 9, and they stay here although
  * {@link ApplicationTool} and {@link GrailsTool} have the same: a class that was compiled with
- * Grails 8 or 9, as the commands in the jar of a plugin are, calls them in this trait.</p>
+ * Grails 8 or 9, as the commands in the jar of a plugin are, calls them in this trait. They also do
+ * what they did then: the name a class has by {@link #getName()} is the one Grails 8 and 9 gave it.</p>
  *
  * @since 3.0
- * @deprecated implement {@link ApplicationTool}; nothing else changes
+ * @deprecated implement {@link ApplicationTool}; nothing else changes, except the name of a class
+ * that ends with {@code Tool} and does not name itself: {@code ExportTool} is {@code export-tool} as a
+ * command and {@code export} as a tool, so return {@code 'export-tool'} from {@code getName()} to keep it
  */
 @Deprecated
 @CompileStatic
@@ -43,14 +46,16 @@ trait ApplicationCommand implements ApplicationTool {
     ConfigurableApplicationContext applicationContext
 
     /**
-     * The name of the command as it is typed, which its class name gives:
-     * {@code UrlMappingsReportCommand} is {@code url-mappings-report}.
+     * The name of the command as it is typed, which its class name gives as it did in Grails 8 and 9:
+     * the class name without {@code Command} at its end, in words joined by hyphens.
+     * {@code UrlMappingsReportCommand} is {@code url-mappings-report}, and {@code ExportTool} is
+     * {@code export-tool}: unlike the name of a {@link GrailsTool}, the ending {@code Tool} stays.
      *
      * @return the name of the command
      */
     @Override
     String getName() {
-        ToolDescriptor.conventionName(getClass().name)
+        ToolDescriptor.commandConventionName(getClass().name)
     }
 
     /**

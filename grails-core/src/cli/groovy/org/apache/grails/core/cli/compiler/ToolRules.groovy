@@ -56,10 +56,12 @@ final class ToolRules {
 
     static final String APPLICATION_COMMAND = 'org.apache.grails.core.cli.ApplicationCommand'
 
+    static final String GRAILS_APPLICATION_COMMAND = 'org.apache.grails.core.cli.GrailsApplicationCommand'
+
     // the deprecated types a class implements by their names, which the warning says
     static final Map<String, String> DEPRECATED_TYPES = [
             (APPLICATION_COMMAND): 'ApplicationCommand',
-            'org.apache.grails.core.cli.GrailsApplicationCommand': 'GrailsApplicationCommand',
+            (GRAILS_APPLICATION_COMMAND): 'GrailsApplicationCommand',
     ].asImmutable()
 
     private ToolRules() {
@@ -176,9 +178,19 @@ final class ToolRules {
             return
         }
         for (String type : deprecatedTypes(classNode)) {
+            String keptName = nameToKeep(classNode)
             warning(source, classNode, "${classNode.nameWithoutPackage} implements ${type}, which is deprecated: " +
-                    'implement ApplicationTool (GrailsApplicationCommand: ApplicationTool, ToolSupport). Nothing else changes.')
+                    'implement ApplicationTool (GrailsApplicationCommand: ApplicationTool, ToolSupport)' + (keptName == null ? '. Nothing else changes.' :
+                    ", and return '${keptName}' from getName() to keep its name, which is otherwise ${ToolDescriptor.conventionName(classNode.name)}."))
         }
+    }
+
+    // the name a class that implements a deprecated type has by its class name and loses as a tool, as one whose name
+    // ends with Tool does; null for a class that names itself, is abstract, or is named the same either way
+    private static String nameToKeep(ClassNode classNode) {
+        String command = ToolDescriptor.commandConventionName(classNode.name)
+        boolean differs = command != ToolDescriptor.conventionName(classNode.name)
+        differs && !classNode.isAbstract() && !ToolDescriptorWriter.namesItself(classNode) ? command : null
     }
 
     /**

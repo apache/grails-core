@@ -32,9 +32,11 @@ import spock.lang.TempDir
 import spock.lang.Unroll
 
 /**
- * The name a command is listed by is the name it is run by: a descriptor records the name the
- * command has when it is made or is not written, and the registry of commands finds, by a name
- * the build lists, the command the build lists by it.
+ * The name a command is listed by runs it, unless another command without a descriptor gives itself
+ * that name: a descriptor records the name the command has when it is made or is not written; the
+ * registry of commands finds, by a name a descriptor gives, the tool of that descriptor, then the
+ * command that gives itself the name, as Grails 9 did, and then the command the build lists by its
+ * class name; and where the name the build lists for one class runs another, the registry says so.
  */
 class ListedCommandNameSpec extends Specification {
 
@@ -118,7 +120,7 @@ class ListedCommandNameSpec extends Specification {
     }
 
     @Unroll
-    def "each name the build lists runs the command it is listed for: #how"() {
+    def "each name the build lists runs a command: the one its descriptor lists, the one that gives itself the name, or the one listed for it: #how"() {
         given:
         compile(sources, Phases.ALL)
         descriptors.each { String className, String name ->
@@ -133,18 +135,31 @@ class ListedCommandNameSpec extends Specification {
         List<String> listed = ((List<Map>) catalog.build().tools).collect { Map command -> (String) command.name }
 
         and: 'each is looked for by its name, as the runner of runCommand looks for it, and so are the names the commands have'
-        Map<String, String> found = withCompiledCommands {
+        Map<String, String> found = [:]
+        Map<String, String> said = [:]
+        withCompiledCommands {
             ApplicationContextCommandRegistry registry = new ApplicationContextCommandRegistry()
-            (listed + unlisted).collectEntries { String name -> [(name): registry.findCommand(name)?.getClass()?.simpleName] }
+            (listed + unlisted).each { String name ->
+                found[name] = registry.findCommand(name)?.getClass()?.simpleName
+                String conflict = registry.conflictOf(name)
+                if (conflict != null) {
+                    said[name] = conflict
+                }
+            }
         }
 
         then:
         listed == runs.keySet().toList()
         found == runs + other
 
+        and: 'a name listed for one class that runs another, or that another gives itself, is said, naming both and the one that runs'
+        said == conflicts.collectEntries { String name, List<String> classes ->
+            [(name): "${name} is listed for example.${classes[0]}, and example.${classes[1]} gives itself that name: example.${classes[2]} runs".toString()]
+        }
+
         where:
         how << [
-                'two commands without a descriptor, and the first gives itself the name the second is listed by (the review)',
+                'two commands without a descriptor, and the first gives itself the name the second is listed by, which runs the first, as in Grails 9',
                 'a command without a descriptor gives itself the name a command with a descriptor is listed by',
                 'a descriptor gives a name the command does not have when it is made',
                 'a descriptor gives a name the command does not have, which another command is listed by',
@@ -174,12 +189,21 @@ class ListedCommandNameSpec extends Specification {
                 [:],
         ]
         runs << [
-                [alpha: 'AlphaCommand', beta: 'BetaCommand'],
+                [alpha: 'AlphaCommand', beta: 'AlphaCommand'],
                 [alpha: 'AlphaCommand', beta: 'BetaCommand'],
                 ['old-name': 'AlphaCommand'],
                 ['new-name': 'NewNameCommand', 'old-name': 'AlphaCommand'],
                 [alpha: 'AlphaCommand', beta: 'BetaCommand'],
                 [gamma: 'GammaCommand'],
+        ]
+        // the name, then the class it is listed for, the class that gives itself the name, and the class that runs
+        conflicts << [
+                [beta: ['BetaCommand', 'AlphaCommand', 'AlphaCommand']],
+                [beta: ['BetaCommand', 'AlphaCommand', 'BetaCommand']],
+                [:],
+                ['new-name': ['NewNameCommand', 'AlphaCommand', 'NewNameCommand']],
+                [:],
+                [:],
         ]
         unlisted << [
                 [],

@@ -46,7 +46,9 @@ import org.apache.grails.gradle.model.cli.ToolDescriptor
  * description, target and whether it starts the application, without loading the class.
  *
  * <p>Only what the source says as a constant is written. The name of a tool is the one its class
- * name gives ({@code CreateReportTool} and {@code CreateReportCommand} are {@code create-report})
+ * name gives ({@code CreateReportTool} and {@code CreateReportCommand} are {@code create-report}, and
+ * a class whose {@code getName()} is that of the deprecated {@code ApplicationCommand} is named as
+ * Grails 8 and 9 named it: {@code ExportTool} is {@code export-tool})
  * unless the class, or a class it extends, declares {@code name} or {@code getName()}; the
  * description is the name unless one of them declares {@code description} or
  * {@code getDescription()}. The declaration nearest to the tool is read, as it is the one that is
@@ -58,9 +60,9 @@ import org.apache.grails.gradle.model.cli.ToolDescriptor
  * tool, and the property is known when the last statement that sets it sets it to a string constant
  * on every way the code can go, and nothing that is not read and runs after it can set it. A name
  * that is declared or set in another way cannot be known without running the tool, so that tool gets
- * no descriptor and is listed from its registration alone, by the name its class name gives, which the
- * registry of tools finds it by; a description declared or set in another way is left out of the
- * descriptor.</p>
+ * no descriptor and is listed from its registration alone, by the name its class name gives as a tool
+ * ({@link ToolDescriptor#registeredName}), which the registry of tools finds it by when no tool has that
+ * name when it is made; a description declared or set in another way is left out of the descriptor.</p>
  *
  * <p>The execution target of the descriptor is {@code standalone} for a class that implements
  * {@code StandaloneTool}, itself or through a class it extends or an interface, and
@@ -232,7 +234,7 @@ class ToolDescriptorWriter {
         if (declaredName.is(UNKNOWN)) {
             return described
         }
-        described.name = declaredName == null ? ToolDescriptor.conventionName(classNode.name) : (String) declaredName
+        described.name = declaredName == null ? conventionName(classNode) : (String) declaredName
         String description = declaredDescription.is(UNKNOWN) ? null :
                 declaredDescription == null ? described.name : (String) declaredDescription
         ToolDescriptor.Declarations declarations = described.declared.declarations(described.readsInput == Boolean.TRUE, incomplete)
@@ -394,10 +396,38 @@ class ToolDescriptorWriter {
         null
     }
 
+    /**
+     * @param classNode a tool class
+     * @return whether the class, or a class it extends, declares {@code name} or {@code getName()}, so
+     * that its name is not the one its class name gives
+     */
+    @PackageScope
+    static boolean namesItself(ClassNode classNode) {
+        declared(classNode, 'name') != null
+    }
+
+    // the name of a tool whose class does not name it, which is what the getName the class has gives: that of the
+    // deprecated ApplicationCommand and GrailsApplicationCommand names it as Grails 8 and 9 named a command, without
+    // Command only, and that of GrailsTool without Tool, or without Command where the class name does not end with Tool
+    private static String conventionName(ClassNode classNode) {
+        ClassNode current = classNode
+        while (current != null && current != ClassHelper.OBJECT_TYPE) {
+            MethodNode method = current.getDeclaredMethod('getName', Parameter.EMPTY_ARRAY)
+            if (method != null && !method.isStatic()) {
+                return ConstructionReader.bridgedTrait(method) in [ToolRules.APPLICATION_COMMAND, ToolRules.GRAILS_APPLICATION_COMMAND] ?
+                        ToolDescriptor.commandConventionName(classNode.name) : ToolDescriptor.conventionName(classNode.name)
+            }
+            current = current.superClass
+        }
+        ToolDescriptor.conventionName(classNode.name)
+    }
+
     // getName and getDescription of GrailsTool, and of ApplicationCommand, the deprecated trait that has the same
-    // two once more for the classes that were compiled with Grails 8 or 9
+    // two once more for the classes that were compiled with Grails 8 or 9; and getName of GrailsApplicationCommand,
+    // which names a command as ApplicationCommand does
     private static boolean isCommandContractDefault(MethodNode method) {
-        ConstructionReader.bridgedTrait(method) in [CommandFactoriesTransformation.GRAILS_TOOL_CLASS.name, ToolRules.APPLICATION_COMMAND]
+        ConstructionReader.bridgedTrait(method) in [CommandFactoriesTransformation.GRAILS_TOOL_CLASS.name, ToolRules.APPLICATION_COMMAND,
+                                                    ToolRules.GRAILS_APPLICATION_COMMAND]
     }
 
     // the constant of the kind the method does nothing but return, or UNKNOWN

@@ -686,10 +686,44 @@ final class ToolDescriptor {
      *
      * @param className the name of the tool class
      * @return the name, which is not necessarily one {@link #isCommandName} accepts
+     * @see #commandConventionName
      */
     static String conventionName(String className) {
         String suffix = GrailsNameUtils.getShortName(className).endsWith(TOOL_SUFFIX) ? TOOL_SUFFIX : COMMAND_SUFFIX
         GrailsNameUtils.getScriptName(GrailsNameUtils.getLogicalName(className, suffix))
+    }
+
+    /**
+     * The name a command has when its class does not say otherwise and implements
+     * {@code ApplicationCommand}, the type of Grails 8 and 9 that is deprecated, as
+     * {@code ApplicationCommand.getName()} works it out in those versions and in this one: only the
+     * ending {@code Command} is taken off, so that {@code UrlMappingsReportCommand} is
+     * {@code url-mappings-report} and {@code ExportTool} is {@code export-tool}, the names they had.
+     * It is worked out exactly as those versions did, also where that is odd: a class name that has
+     * {@code Command} in it and does not end with it loses its last seven letters all the same.
+     *
+     * @param className the name of the command class
+     * @return the name, which is not necessarily one {@link #isCommandName} accepts
+     */
+    static String commandConventionName(String className) {
+        GrailsNameUtils.getScriptName(GrailsNameUtils.getLogicalName(className, COMMAND_SUFFIX))
+    }
+
+    /**
+     * The name a class that is registered without a descriptor is listed and found by, which only its
+     * name and the keys it is registered under can say: a class that is registered under
+     * {@link #FACTORIES_KEY_COMMAND} alone is a command of a companion that was compiled with Grails 8
+     * or 9, which implements {@code ApplicationCommand} and has the name {@link #commandConventionName}
+     * gives unless it says otherwise; a class registered under {@link #FACTORIES_KEY_TOOL} is named by
+     * {@link #conventionName}.
+     *
+     * @param className the name of the class
+     * @param registeredAsTool whether the class is registered under {@link #FACTORIES_KEY_TOOL}, as the
+     * compiler of this version registers every tool
+     * @return the name, which is not necessarily one {@link #isCommandName} accepts
+     */
+    static String registeredName(String className, boolean registeredAsTool) {
+        registeredAsTool ? conventionName(className) : commandConventionName(className)
     }
 
     /**
