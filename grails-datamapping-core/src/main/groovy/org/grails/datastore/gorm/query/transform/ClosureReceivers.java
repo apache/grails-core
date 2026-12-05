@@ -35,6 +35,9 @@ import org.codehaus.groovy.ast.expr.TupleExpression;
 import org.codehaus.groovy.ast.expr.VariableExpression;
 import org.codehaus.groovy.ast.stmt.CatchStatement;
 import org.codehaus.groovy.ast.stmt.ForStatement;
+import org.codehaus.groovy.control.SourceUnit;
+import org.codehaus.groovy.control.messages.LocatedMessage;
+import org.codehaus.groovy.syntax.Token;
 
 /**
  * Keeps the calls the transform wrote from being read as variables of the application. The transform writes a call on the
@@ -45,7 +48,8 @@ import org.codehaus.groovy.ast.stmt.ForStatement;
  *
  * <p>Where a closure holds a variable with the name of a call it makes, the call goes through the delegate of the closure
  * that is asked by its method, {@code getDelegate()}, the way the call would have been dispatched. A closure that holds
- * a variable named {@code getDelegate} as well is refused, which no query of the documented forms does.</p>
+ * a variable named {@code getDelegate} as well is a compile error on that call, which names the line, and the other
+ * queries of the class are left as they are.</p>
  */
 final class ClosureReceivers {
 
@@ -55,11 +59,11 @@ final class ClosureReceivers {
     private ClosureReceivers() {
     }
 
-    static void apply(ClosureExpression whereClosure) {
-        rewrite(whereClosure);
+    static void apply(ClosureExpression whereClosure, SourceUnit sourceUnit) {
+        rewrite(whereClosure, sourceUnit);
     }
 
-    private static void rewrite(ClosureExpression closure) {
+    private static void rewrite(ClosureExpression closure, SourceUnit sourceUnit) {
         Set<String> held = new HashSet<>();
         for (Iterator<Variable> variables = closure.getVariableScope().getReferencedLocalVariablesIterator(); variables.hasNext(); ) {
             held.add(variables.next().getName());
@@ -71,7 +75,7 @@ final class ClosureReceivers {
             }
         }
         closure.getCode().visit(new Declarations(inScope));
-        closure.getCode().visit(new Calls(held, inScope));
+        closure.getCode().visit(new Calls(held, inScope, sourceUnit));
     }
 
     /** What the code of one closure declares, not what the closures inside it do. */
@@ -122,15 +126,17 @@ final class ClosureReceivers {
 
         private final Set<String> held;
         private final Set<String> inScope;
+        private final SourceUnit sourceUnit;
 
-        private Calls(Set<String> held, Set<String> inScope) {
+        private Calls(Set<String> held, Set<String> inScope, SourceUnit sourceUnit) {
             this.held = held;
             this.inScope = inScope;
+            this.sourceUnit = sourceUnit;
         }
 
         @Override
         public void visitClosureExpression(ClosureExpression expression) {
-            rewrite(expression);
+            rewrite(expression, sourceUnit);
         }
 
         @Override
@@ -145,9 +151,13 @@ final class ClosureReceivers {
             if (!heldCall && !shadowedDelegate) {
                 return;
             }
-            if (inScope.contains(DELEGATE_GETTER)) {
-                throw new IllegalStateException("A where query cannot use a variable named " + DELEGATE_GETTER
-                        + " together with a variable named " + (heldCall ? call.getMethodAsString() : DELEGATE));
+            if (held.contains(DELEGATE_GETTER)) {
+                // the call that replaces it would be read as a call on that variable too
+                String name = heldCall ? call.getMethodAsString() : DELEGATE;
+                sourceUnit.getErrorCollector().addError(new LocatedMessage("A where query cannot use a variable named " + name
+                        + " together with a variable named " + DELEGATE_GETTER + ": rename one of them",
+                        Token.newString(name, call.getLineNumber(), call.getColumnNumber()), sourceUnit));
+                return;
             }
             MethodCallExpression delegate = new MethodCallExpression(VariableExpression.THIS_EXPRESSION, DELEGATE_GETTER, ArgumentListExpression.EMPTY_ARGUMENTS);
             delegate.setImplicitThis(true);

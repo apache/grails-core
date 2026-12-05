@@ -25,6 +25,7 @@ import org.grails.datastore.gorm.query.criteria.AbstractDetachedCriteria
 import org.grails.datastore.mapping.query.Query
 import org.grails.datastore.mapping.simple.SimpleMapDatastore
 import spock.lang.AutoCleanup
+import org.codehaus.groovy.control.MultipleCompilationErrorsException
 import spock.lang.Issue
 import spock.lang.Shared
 import spock.lang.Specification
@@ -76,6 +77,19 @@ import org.grails.datastore.gorm.query.transform.ApplyDetachedCriteriaTransform
 @ApplyDetachedCriteriaTransform
 class HeldNameQueries {
     static find() { ${where} }
+}
+""")
+    }
+
+    private static Class<?> compileMembers(String members) {
+        new GroovyClassLoader(WhereQueryHeldNameSpec.classLoader).parseClass("""
+import grails.gorm.tests.HeldNameBook
+import groovy.transform.CompileStatic
+import org.grails.datastore.gorm.query.transform.ApplyDetachedCriteriaTransform
+
+@ApplyDetachedCriteriaTransform
+class HeldNameMembers {
+    ${members}
 }
 """)
     }
@@ -152,6 +166,44 @@ class HeldNameQueries {
 
         where:
         name << ['delegate', 'eq', 'author', 'getDelegate']
+    }
+
+    @Unroll
+    void "a variable of the method that the query holds is unchanged by its name, #name, beside #restriction"() {
+        given:
+        String body = "(${restriction}) || title in ['x'].collect { NAME }"
+        String expected = describe(compileMembers("static find() { def ${CONTROL} = 'a'; HeldNameBook.where { ${body.replace('NAME', CONTROL)} } }").find())
+
+        expect:
+        expected.contains('[')
+        describe(compileMembers("static find() { def ${name} = 'a'; HeldNameBook.where { ${body.replace('NAME', name)} } }").find()) == expected
+
+        where:
+        [name, restriction] << [['eq', 'ne', 'gt', 'inList', 'or', 'and', 'not', 'delegate', 'author', 'add'],
+                                ["title == 'a'", "author.name == 'a'", "title != 'a'", 'pages > 1']].combinations()
+    }
+
+    void "a variable named getDelegate beside the variable a query holds is a compile error on that query only"() {
+        when:
+        compileMembers("""
+            static fine() { HeldNameBook.where { title == 'a' || title == 'b' } }
+            static clash() { HeldNameBook.where { def getDelegate = 'a'; def eq = 'a'; title == 'a' || title in ['x'].collect { [eq, getDelegate] } } }
+        """)
+
+        then:
+        MultipleCompilationErrorsException e = thrown()
+        e.errorCollector.errorCount == 1
+        e.message.contains('getDelegate')
+        e.message.contains('rename one of them')
+    }
+
+    void "a statically compiled query is unchanged by a variable named eq that it holds"() {
+        given:
+        String body = "(title == 'a') || title in ['x'].collect { NAME }"
+        String expected = describe(compileMembers("@CompileStatic static find() { def ${CONTROL} = 'a'; HeldNameBook.where { ${body.replace('NAME', CONTROL)} } }").find())
+
+        expect:
+        describe(compileMembers("@CompileStatic static find() { def eq = 'a'; HeldNameBook.where { ${body.replace('NAME', 'eq')} } }").find()) == expected
     }
 }
 
