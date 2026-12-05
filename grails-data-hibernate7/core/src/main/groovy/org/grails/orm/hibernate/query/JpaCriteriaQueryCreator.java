@@ -345,6 +345,24 @@ public class JpaCriteriaQueryCreator<T> {
         aliasJoinTypes.forEach((path, types) -> fetchTypes.computeIfPresent(path, (fetched, type) ->
                 !replacedByAlias.contains(path) &&
                         (types.contains(type) || type == context.getJoinTracker().plannedType(path)) ? JoinType.LEFT : type));
+        // The right join of an alias keeps the rows without an instance of the query, which the fetch of a longer path
+        // joins from the root and would leave out with an inner join below the alias. The join type of an association
+        // below such an alias is applied through the join of the alias, as GORM for Hibernate 5 joins it, and the
+        // fetch joins the association with a left join
+        requested.forEach((path, joinType) -> {
+            String[] tokens = path.split("\\.", -1);
+            if (joinType == JoinType.LEFT || aliasJoinTypes.containsKey(path) || firstCollection(tokens) != -1) {
+                return;
+            }
+            for (int i = 1; i < tokens.length; i++) {
+                String prefix = String.join(".", Arrays.copyOf(tokens, i));
+                if (aliasJoinTypes.containsKey(prefix) && context.getJoinTracker().plannedType(prefix) == JoinType.RIGHT) {
+                    context.resolveAssociation(path);
+                    fetchTypes.put(path, JoinType.LEFT);
+                    return;
+                }
+            }
+        });
         Set<String> graphBags = new HashSet<>();
         Set<String> graphCollections = new HashSet<>();
         if (hibernateQuery != null) {
