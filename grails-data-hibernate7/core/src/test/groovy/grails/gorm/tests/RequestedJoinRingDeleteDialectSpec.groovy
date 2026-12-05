@@ -34,6 +34,7 @@ import jakarta.persistence.criteria.JoinType
  * On PostgreSQL, which checks a foreign key when a statement ends, a delete of instances that refer to each other
  * in a ring: one statement removes the ring, and a delete with a requested join type through a join table, which goes
  * by identifiers in batches, removes a ring that fits one batch; a larger one is refused, which the pending feature records.
+ * A delete with a requested join type through the tags of the parent of a node removes the nodes that it selects.
  */
 @Testcontainers
 @Requires({ isDockerAvailable() })
@@ -42,7 +43,7 @@ class RequestedJoinRingDeleteDialectSpec extends HibernateGormDatastoreSpec {
     @Shared PostgreSQLContainer postgres = new PostgreSQLContainer('postgres:16')
 
     void setupSpec() {
-        manager.registerDomainClasses(RequestedJoinRingDeleteDialectNode)
+        manager.registerDomainClasses(RequestedJoinRingDeleteDialectNode, RequestedJoinRingDeleteDialectTreeNode)
     }
 
     void 'deleteAll of a #nodeCount-node ring restricted by #restriction on PostgreSQL: #expected'() {
@@ -67,9 +68,47 @@ class RequestedJoinRingDeleteDialectSpec extends HibernateGormDatastoreSpec {
     }
 
     /**
-     * Deletes a ring of nodes with a tag each, every one referring to the next and the last one to the first.
+     * Node A has the tag x, node B has the parent A and the tag y, and node C has the parent B and no tag. The inner
+     * join of {@code parent.tags} selects B and C, and PostgreSQL checks a foreign key when a statement ends, so the
+     * delete removes both, as the delete restricted to their names does, and A keeps its tag. The path reaches the
+     * tags of the queried class through the parent, which Hibernate clears before it deletes, so the delete selects
+     * the identifiers first. 8.0.x (847e06d5f92) ignored the join type and deleted all three nodes. At 8019e003ff0 the
+     * delete was one statement, and Hibernate cleared the tags of B before it read the restriction, which then no
+     * longer found C: the delete of B alone was refused for the reference of C to B.
      */
-    private String deleteRing(int nodeCount, String restriction) {
+    void 'deleteAll of a tree restricted by #restriction on PostgreSQL: #expected'() {
+        expect:
+        deleteTree(restriction) == expected
+
+        where:
+        restriction                 || expected
+        "join('parent.tags', INNER)" || 'deleted 2; A[x]'
+        "inList('name', [B, C])"     || 'deleted 2; A[x]'
+    }
+
+    private String deleteTree(String restriction) {
+        startOnPostgres()
+        RequestedJoinRingDeleteDialectTreeNode a = new RequestedJoinRingDeleteDialectTreeNode(name: 'A').addToTags('x').save(failOnError: true)
+        RequestedJoinRingDeleteDialectTreeNode b = new RequestedJoinRingDeleteDialectTreeNode(name: 'B', parent: a).addToTags('y').save(failOnError: true)
+        new RequestedJoinRingDeleteDialectTreeNode(name: 'C', parent: b).save(failOnError: true)
+        session.flush()
+        session.clear()
+
+        DetachedCriteria query = restriction.startsWith('join') ?
+                new DetachedCriteria(RequestedJoinRingDeleteDialectTreeNode).join('parent.tags', JoinType.INNER) :
+                new DetachedCriteria(RequestedJoinRingDeleteDialectTreeNode).build { inList('name', ['B', 'C']) }
+        String outcome
+        try {
+            outcome = "deleted ${query.deleteAll()}"
+        }
+        catch (DataIntegrityViolationException ignored) {
+            outcome = 'foreign key violation'
+        }
+        session.clear()
+        "${outcome}; ${RequestedJoinRingDeleteDialectTreeNode.list(sort: 'name').collect { "${it.name}[${it.tags.sort().join(',')}]" }.join('+')}"
+    }
+
+    private void startOnPostgres() {
         if (!postgres.isRunning()) {
             postgres.start()
         }
@@ -83,6 +122,13 @@ class RequestedJoinRingDeleteDialectSpec extends HibernateGormDatastoreSpec {
                 'hibernate.hbm2ddl.auto'    : 'create',
         ]
         manager.setup(this.class)
+    }
+
+    /**
+     * Deletes a ring of nodes with a tag each, every one referring to the next and the last one to the first.
+     */
+    private String deleteRing(int nodeCount, String restriction) {
+        startOnPostgres()
 
         List<RequestedJoinRingDeleteDialectNode> nodes = (0..<nodeCount).collect { int index ->
             new RequestedJoinRingDeleteDialectNode(name: "node-${index}").addToTags('tag').save(failOnError: true)
@@ -126,5 +172,22 @@ class RequestedJoinRingDeleteDialectNode {
 
     static mapping = {
         next cascade: 'none'
+    }
+}
+
+@Entity
+class RequestedJoinRingDeleteDialectTreeNode {
+    String name
+    RequestedJoinRingDeleteDialectTreeNode parent
+    List<String> tags
+
+    static hasMany = [tags: String]
+
+    static constraints = {
+        parent nullable: true
+    }
+
+    static mapping = {
+        parent cascade: 'none'
     }
 }

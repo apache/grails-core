@@ -442,7 +442,8 @@ public class HibernateSession extends AbstractAttributeStoringSession implements
 
     /**
      * Whether a join type that the criteria request is applied through a collection of the queried class that has
-     * a join table. Hibernate deletes the rows of the join tables of the instances before it deletes the instances,
+     * a join table, also further along the path, where it reaches the queried class again, as through the parent of
+     * an instance. Hibernate deletes the rows of the join tables of the instances before it deletes the instances,
      * with the same restriction, which then no longer finds the instances: see
      * {@link #modifyByIdentifiers(Session, QueryableCriteria, Map)}.
      */
@@ -451,7 +452,6 @@ public class HibernateSession extends AbstractAttributeStoringSession implements
             return false;
         }
         SessionFactoryImplementor factory = (SessionFactoryImplementor) hibernateTemplate.getSessionFactory();
-        EntityPersister persister = factory.getMappingMetamodel().getEntityDescriptor(criteria.getPersistentEntity().getName());
         for (Map.Entry<String, JoinType> requestedJoin : detachedCriteria.getJoinTypes().entrySet()) {
             if (requestedJoin.getValue() == null || requestedJoin.getValue() == JoinType.LEFT) {
                 continue;
@@ -461,18 +461,24 @@ public class HibernateSession extends AbstractAttributeStoringSession implements
                 // a path that names something else than associations restricts nothing
                 continue;
             }
-            // the first association of the path
-            String association = path.indexOf('.') < 0 ? path : path.substring(0, path.indexOf('.'));
-            PersistentProperty<?> property = criteria.getPersistentEntity().getPropertyByName(association);
-            if (property instanceof Basic) {
-                return true;
-            }
-            if (!(property instanceof ToMany)) {
-                continue;
-            }
-            if (persister.getPropertyType(association) instanceof CollectionType collectionType &&
-                    factory.getMappingMetamodel().getCollectionDescriptor(collectionType.getRole()).isManyToMany()) {
-                return true;
+            // each association of the path that belongs to the queried class, whose join tables Hibernate clears
+            PersistentEntity owner = criteria.getPersistentEntity();
+            for (String association : path.split("\\.")) {
+                PersistentProperty<?> property = owner == null ? null : owner.getPropertyByName(association);
+                if (property == null) {
+                    break;
+                }
+                if (isClassOrSubclass(owner, criteria.getPersistentEntity())) {
+                    if (property instanceof Basic) {
+                        return true;
+                    }
+                    EntityPersister persister = factory.getMappingMetamodel().getEntityDescriptor(owner.getName());
+                    if (property instanceof ToMany && persister.getPropertyType(association) instanceof CollectionType collectionType &&
+                            factory.getMappingMetamodel().getCollectionDescriptor(collectionType.getRole()).isManyToMany()) {
+                        return true;
+                    }
+                }
+                owner = property instanceof Association<?> next ? next.getAssociatedEntity() : null;
             }
         }
         return false;
