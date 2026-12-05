@@ -252,7 +252,7 @@ class RequestedJoinSiblingTableSpec extends Specification {
      * other: the selected owner without a peer and the other owner are left as they are.
      */
     @PendingFeature
-    @Issue('https://github.com/apache/grails-core/issues/ISSUE_A3')
+    @Issue('https://github.com/apache/grails-core/issues/17338')
     @Unroll
     void 'actual MySQL #operation of a composite-identifier owner with a requested join writes only the owner that the join finds'() {
         when:
