@@ -143,6 +143,7 @@ final class FeatureAddition {
     private static final Pattern APPLIED = Pattern.compile(/apply (plugin|from):\s*["'][^"']+["']\s*/)
     private static final Pattern PLUGIN_ID = Pattern.compile(/\s+id\s*\(?\s*["']([^"']+)["']\s*\)?(\s+version\s+["'][^"']+["'])?\s*/)
     private static final String CONFIGURATION_DIRECTORY = 'grails-app/conf/'
+    private static final String ENVIRONMENTS = 'environments'
     private static final Pattern DEPENDENCY = Pattern.compile(/^\s*([A-Za-z][A-Za-z0-9]*)[ (]+["']([^:"'\s]+:[^:"'\s]+)(?::[^"']*)?["']/)
     private static final Pattern TOP_LEVEL_KEY = Pattern.compile(/([A-Za-z0-9_.-]+):(\s.*)?/)
     private static final int MAX_PLACES = 5
@@ -1425,9 +1426,12 @@ final class FeatureAddition {
      * A YAML configuration file of the project with what a feature sets put into a document of its
      * own at the end, for a file the changes of the feature are not merged into by lines, as one that
      * is indented otherwise or is written as several documents. It is done only where nothing can go
-     * wrong with it: the feature takes nothing out of the file as it is generated and changes no
-     * value of it, the file of the project is one or more documents of keys, and no document of it
-     * sets a key the feature sets, or a key above or below one.
+     * wrong with it: the feature takes nothing out of the file as it is generated, a value it changes
+     * is changed where the file has it (see {@link #valuesReplaced}), the file of the project is one
+     * or more documents of keys, and no document of it sets a key the feature sets, or a key above or
+     * below one, in an environment the feature sets it in (see {@link #meet}). The runtime reads the
+     * document at the end after the others and over them, so that such a key would take the place of
+     * the setting of the file.
      *
      * @return the file, or {@code null} when it is not such a change or not such a file
      */
@@ -1479,7 +1483,7 @@ final class FeatureAddition {
             return null
         }
         for (String key : added) {
-            if (set.any { String has -> has == key || has.startsWith(key + '.') || key.startsWith(has + '.') }) {
+            if (set.any { String has -> meet(has, key) }) {
                 return null
             }
         }
@@ -1501,6 +1505,45 @@ final class FeatureAddition {
         String ending = text.contains('\r\n') ? '\r\n' : '\n'
         String appended = YamlTemplate.dump(document).readLines().collect { String line -> line + ending }.join('')
         return (text + (text.isEmpty() || text.endsWith('\n') ? '' : ending) + '---' + ending + appended).getBytes(StandardCharsets.UTF_8)
+    }
+
+    /**
+     * Whether a key a configuration file sets and a key a feature sets are one setting, or one is
+     * above or below the other, in an environment the application can run in. The runtime of the
+     * application, the {@code YamlPropertySourceLoader} of Grails, reads each document of the file
+     * with the settings under {@code environments.NAME} of the environment it runs in put in the
+     * place of the others of that document, and then merges the document over the ones before it:
+     * a key under {@code environments.NAME.} is the key below it in that environment, whatever
+     * document it is in, and a key that is not under {@code environments} is a key of every
+     * environment. So {@code environments.development.grails.cache.enabled} of the file and
+     * {@code grails.cache.enabled} of the feature meet in development, and so do
+     * {@code grails.plugin.console.enabled} of the file and
+     * {@code environments.production.grails.plugin.console.enabled} of the feature in production;
+     * the keys of two different environments do not meet. The name of an environment can have a
+     * dot in it, so every name a key can be read with is looked at. Two keys that are the same as
+     * they are written, or one above the other, meet as well.
+     */
+    private static boolean meet(String one, String other) {
+        List<String[]> ones = settingsOf(one)
+        List<String[]> others = settingsOf(other)
+        return ones.any { String[] first ->
+            others.any { String[] second ->
+                (first[0] == null || second[0] == null || first[0] == second[0]) &&
+                        (first[1] == second[1] || first[1].startsWith(second[1] + '.') || second[1].startsWith(first[1] + '.'))
+            }
+        }
+    }
+
+    // the settings a key is, as the environment and the key: the key as it is written for every environment (null), and the key below each name it can be read with under environments
+    private static List<String[]> settingsOf(String key) {
+        List<String[]> settings = [[null, key] as String[]]
+        String under = ENVIRONMENTS + '.'
+        if (key.startsWith(under)) {
+            for (int dot = key.indexOf('.', under.length() + 1); dot > 0 && dot < key.length() - 1; dot = key.indexOf('.', dot + 1)) {
+                settings << ([key.substring(under.length(), dot), key.substring(dot + 1)] as String[])
+            }
+        }
+        return settings
     }
 
     /**
