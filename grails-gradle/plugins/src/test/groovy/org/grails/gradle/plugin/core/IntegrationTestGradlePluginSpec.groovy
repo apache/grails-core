@@ -31,7 +31,8 @@ import java.nio.charset.StandardCharsets
  * of the application.</p>
  *
  * <p>The values of the tokens are inputs of the tasks, so that they run again when the version changes, and the files
- * without tokens are copied unchanged.</p>
+ * without tokens are copied unchanged. The tokens are also replaced in the files that a convention of the build has
+ * filtered before.</p>
  *
  * @see GrailsGradlePlugin#configureTestPhaseResources
  */
@@ -84,6 +85,36 @@ class IntegrationTestGradlePluginSpec extends GradleSpecification {
 
         then:
         new File(projectDir, "build/resources/${phase}/latin1.xml").bytes == content
+
+        where:
+        phase << ['integrationTest', 'functionalTest']
+    }
+
+    def "the #phase phase replaces the tokens after the filter of a convention"() {
+        given: 'a convention that filters the resources, configured before the Grails plugin is applied'
+        def projectDir = setupTestResourceProject('integration-test-resources').projectDir
+        new File(projectDir, 'settings.gradle') << '''
+            gradle.beforeProject { project ->
+                project.tasks.withType(ProcessResources).configureEach {
+                    filesMatching('**/*.yml') {
+                        expand(description: 'An application')
+                    }
+                }
+            }
+        '''
+
+        and: 'files that it changes, with and without a token'
+        new File(projectDir, 'grails-app/conf/token.yml').text = 'description: ${description}\nversion: @info.app.version@\n'
+        new File(projectDir, 'grails-app/conf/no-token.yml').text = 'description: ${description}\n'
+
+        when:
+        executeTask("process${phase.capitalize()}Resources")
+
+        then: 'both filters change the file with a token'
+        new File(projectDir, "build/resources/${phase}/token.yml").text == 'description: An application\nversion: 1.2.3\n'
+
+        and: 'the filter of the convention changes the file without a token'
+        new File(projectDir, "build/resources/${phase}/no-token.yml").text == 'description: An application\n'
 
         where:
         phase << ['integrationTest', 'functionalTest']
