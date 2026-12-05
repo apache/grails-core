@@ -129,19 +129,24 @@ final class HibernateXmlMappings {
      * The entities of a JPA {@code orm.xml}: an {@code entity} element names its class in the {@code class} attribute, in full
      * or relative to the {@code package} element of the {@code entity-mappings} root.
      */
+    private static boolean isJpaOrmNamespace(String namespace) {
+        // an entity-mappings element that has no namespace is read by Hibernate as it reads one of the namespaces of an orm.xml
+        return namespace == null || JPA_ORM_NAMESPACES.contains(namespace);
+    }
+
     private static void readJpaEntities(Element root, Set<String> names) {
         String packageName = "";
         NodeList packages = root.getElementsByTagNameNS("*", "package");
         for (int i = 0; i < packages.getLength(); i++) {
             Element element = (Element) packages.item(i);
-            if (element.getParentNode() == root && JPA_ORM_NAMESPACES.contains(element.getNamespaceURI())) {
+            if (element.getParentNode() == root && isJpaOrmNamespace(element.getNamespaceURI())) {
                 packageName = element.getTextContent().trim();
             }
         }
         NodeList found = root.getElementsByTagNameNS("*", "entity");
         for (int i = 0; i < found.getLength(); i++) {
             Element mapped = (Element) found.item(i);
-            if (!JPA_ORM_NAMESPACES.contains(mapped.getNamespaceURI())) {
+            if (!isJpaOrmNamespace(mapped.getNamespaceURI())) {
                 continue;
             }
             String name = mapped.getAttribute("class").trim();

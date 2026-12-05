@@ -137,6 +137,55 @@ class SchemaTenantAssociationCompatSpec extends Specification {
         'with a package element'            | 'with no tenant at startup'     | StaNoTenantsResolver.name   | 'schematenant/CompatOrmXmlTarget.orm.xml'       | CompatOrmXmlOwner       | CompatOrmXmlTarget
         'with the class named in full'      | 'with the tenant schemas known' | KnownTenantsResolver.name   | 'schematenant/CompatOrmQualifiedTarget.orm.xml' | CompatOrmQualifiedOwner | CompatOrmQualifiedTarget
         'with the class named in full'      | 'with no tenant at startup'     | StaNoTenantsResolver.name   | 'schematenant/CompatOrmQualifiedTarget.orm.xml' | CompatOrmQualifiedOwner | CompatOrmQualifiedTarget
+        'with no namespace'                 | 'with the tenant schemas known' | KnownTenantsResolver.name   | 'schematenant/CompatOrmNoNamespaceTarget.orm.xml' | CompatOrmNoNamespaceOwner | CompatOrmNoNamespaceTarget
+        'with no namespace'                 | 'with no tenant at startup'     | StaNoTenantsResolver.name   | 'schematenant/CompatOrmNoNamespaceTarget.orm.xml' | CompatOrmNoNamespaceOwner | CompatOrmNoNamespaceTarget
+        'in the legacy namespace'           | 'with the tenant schemas known' | KnownTenantsResolver.name   | 'schematenant/CompatOrmLegacyTarget.orm.xml'    | CompatOrmLegacyOwner    | CompatOrmLegacyTarget
+        'in the legacy namespace'           | 'with no tenant at startup'     | StaNoTenantsResolver.name   | 'schematenant/CompatOrmLegacyTarget.orm.xml'    | CompatOrmLegacyOwner    | CompatOrmLegacyTarget
+    }
+
+    @Unroll
+    void "an owner in a hierarchy that #hierarchy, pointing at #target, #outcome #tenants"() {
+        given:
+        HibernateDatastore datastore = null
+        ConfigurationException failure = null
+
+        when:
+        try {
+            datastore = start(resolver, [:], owner, root, targetClass)
+            if (resolver == StaNoTenantsResolver.name) {
+                datastore.addTenantForSchema('tenant1')
+            }
+        } catch (ConfigurationException e) {
+            failure = e
+        }
+
+        then:
+        (failure != null) == refused
+        !refused || failure.message.contains(owner.simpleName + '.target -> ' + targetClass.simpleName)
+
+        cleanup:
+        datastore?.close()
+
+        where:
+        [hierarchy, target, tenants, resolver, root, owner, targetClass, refused] << layoutRows()
+        ownerName = owner.simpleName
+        outcome = refused ? 'is refused' : 'starts'
+    }
+
+    private static List layoutRows() {
+        List rows = []
+        [
+            ['maps only the default connection', 'an entity of the default connection', CompatDefRoot, CompatDefSub, CompatDefTarget, false],
+            ['maps only the default connection', 'a multi tenant entity', CompatDefRoot, CompatDefMtSub, CompatDefMtTarget, false],
+            ['maps every connection', 'an entity of the default connection', CompatAllRoot, CompatAllSub, CompatDefTarget, true],
+            ['has a multi tenant root', 'an entity of the default connection', CompatMtRoot, CompatMtSub, CompatDefTarget, true],
+        ].each { List layout ->
+            [['with the tenant schemas known', KnownTenantsResolver.name], ['with no tenant at startup', StaNoTenantsResolver.name]].each { List known ->
+                boolean refused = layout[5]
+                rows << [layout[0], layout[1], known[0], known[1], layout[2], layout[3], layout[4], refused]
+            }
+        }
+        rows
     }
 
     @Unroll
@@ -293,6 +342,76 @@ class CompatOrmXmlTarget {
 class CompatOrmXmlOwner implements MultiTenant<CompatOrmXmlOwner> {
     String name
     CompatOrmXmlTarget target
+}
+
+@Entity
+class CompatOrmNoNamespaceTarget {
+    String name
+}
+
+@Entity
+class CompatOrmNoNamespaceOwner implements MultiTenant<CompatOrmNoNamespaceOwner> {
+    String name
+    CompatOrmNoNamespaceTarget target
+}
+
+@Entity
+class CompatOrmLegacyTarget {
+    String name
+}
+
+@Entity
+class CompatOrmLegacyOwner implements MultiTenant<CompatOrmLegacyOwner> {
+    String name
+    CompatOrmLegacyTarget target
+}
+
+@Entity
+class CompatDefTarget {
+    String name
+}
+
+@Entity
+class CompatDefMtTarget implements MultiTenant<CompatDefMtTarget> {
+    String name
+}
+
+@Entity
+class CompatDefRoot {
+    String name
+}
+
+@Entity
+class CompatDefSub extends CompatDefRoot implements MultiTenant<CompatDefSub> {
+    CompatDefTarget target
+}
+
+@Entity
+class CompatDefMtSub extends CompatDefRoot implements MultiTenant<CompatDefMtSub> {
+    CompatDefMtTarget target
+}
+
+@Entity
+class CompatAllRoot {
+    String name
+    static mapping = {
+        datasource 'ALL'
+    }
+}
+
+@Entity
+class CompatAllSub extends CompatAllRoot implements MultiTenant<CompatAllSub> {
+    CompatDefTarget target
+}
+
+@Entity
+class CompatMtRoot implements MultiTenant<CompatMtRoot> {
+    String name
+}
+
+@Entity
+class CompatMtSub extends CompatMtRoot {
+    CompatDefTarget target
 }
 
 @Entity

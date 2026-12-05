@@ -777,12 +777,31 @@ public class HibernateDatastore extends AbstractHibernateDatastore implements Me
     private static boolean isMappedWhereOwnerIs(PersistentEntity owner, PersistentEntity target, Collection<String> tenantSchemaNames) {
         if (tenantSchemaNames == null || tenantSchemaNames.isEmpty()) {
             return target.isMultiTenant() || ConnectionSourcesSupport.getConnectionSourceNames(target).contains(ConnectionSource.ALL) || isMappedByJpaAnnotation(target) ||
-                    isInHierarchyOf(owner, target) || isMappedOnDefaultAndOnANamedConnection(target);
+                    isInHierarchyOf(owner, target) || isMappedOnDefaultAndOnANamedConnection(target) ||
+                    isMappedOnlyOnDefault(owner) && isMappedOn(target, ConnectionSource.DEFAULT);
         }
         Set<String> names = new LinkedHashSet<>(tenantSchemaNames);
         names.add(ConnectionSource.DEFAULT);
         for (String name : names) {
             if (isMappedByMappingOn(owner, name) && !isMappedOn(target, name)) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    /**
+     * Whether the binder maps the entity only on the default connection: neither its root nor any class above it is multi tenant or lists a
+     * connection other than the default. A schema that is added later does not map it, so its associations need a target on the default
+     * connection only.
+     */
+    private static boolean isMappedOnlyOnDefault(PersistentEntity entity) {
+        PersistentEntity root = rootOf(entity);
+        if (root.isMultiTenant()) {
+            return false;
+        }
+        for (String name : ConnectionSourcesSupport.getConnectionSourceNames(root)) {
+            if (!ConnectionSource.DEFAULT.equals(name)) {
                 return false;
             }
         }
