@@ -19,6 +19,7 @@
 
 package org.apache.grails.testing.mongo
 
+import java.util.regex.Matcher
 import java.util.regex.Pattern
 
 import groovy.transform.CompileStatic
@@ -69,6 +70,12 @@ class MongoIntegrationTestEnvironmentPostProcessor implements EnvironmentPostPro
 
     private static final String DEFAULT_PORT = '27017'
 
+    private static final String PLACEHOLDER_PREFIX = '${'
+
+    private static final char PLACEHOLDER_SUFFIX = '}' as char
+
+    private static final char BLANK = '_' as char
+
     @Override
     void postProcessEnvironment(ConfigurableEnvironment environment, SpringApplication application) {
         val server = StartMongoGrailsIntegrationExtension.connectionString
@@ -82,7 +89,8 @@ class MongoIntegrationTestEnvironmentPostProcessor implements EnvironmentPostPro
         val resolver = new PropertySourcesPropertyResolver(environment.propertySources).tap {
             ignoreUnresolvableNestedPlaceholders = true
         }
-        val matcher = CONNECTION_STRING.matcher(resolver.getProperty(URL_PROPERTY) ?: '')
+        val url = resolver.getProperty(URL_PROPERTY) ?: ''
+        val matcher = CONNECTION_STRING.matcher(withPlaceholdersBlanked(url))
         if (!matcher.find()) {
             // GORM ignores a URL that is not a connection string, such as a placeholder that is not set, and without a
             // URL it sends the username and password of the configuration with the host and port
@@ -91,10 +99,40 @@ class MongoIntegrationTestEnvironmentPostProcessor implements EnvironmentPostPro
             }
             return
         }
-        if (!containerStarted && namesServer(matcher.group(1), server)) {
+        if (!containerStarted && namesServer(part(url, matcher, 1), server)) {
             return
         }
-        useUrl(environment, server + (matcher.group(2) ?: ''))
+        useUrl(environment, server + part(url, matcher, 2))
+    }
+
+    /**
+     * The URL with each placeholder in it, such as {@code ${mongodb/host}}, blanked out, so that a slash, an at sign
+     * or a question mark in a placeholder that is not set ends no part of the URL. The URL keeps its length, so the
+     * parts found in it are taken from the URL itself, with their placeholders.
+     */
+    private static String withPlaceholdersBlanked(String url) {
+        val blanked = new StringBuilder(url)
+        var depth = 0
+        for (var i = 0; i < url.length(); i++) {
+            if (url.startsWith(PLACEHOLDER_PREFIX, i)) {
+                depth++
+            }
+            if (depth > 0) {
+                if (url.charAt(i) == PLACEHOLDER_SUFFIX) {
+                    depth--
+                }
+                blanked.setCharAt(i, BLANK)
+            }
+        }
+        blanked.toString()
+    }
+
+    /**
+     * A part of the URL that a group of the matcher found in it with its placeholders blanked, or an empty string
+     * when the URL has no such part.
+     */
+    private static String part(String url, Matcher matcher, int group) {
+        matcher.start(group) < 0 ? '' : url.substring(matcher.start(group), matcher.end(group))
     }
 
     private static void useUrl(ConfigurableEnvironment environment, String url) {

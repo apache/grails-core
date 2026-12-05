@@ -55,6 +55,8 @@ class MongoIntegrationTestEnvironmentPostProcessorSpec extends Specification {
         'mongodb://${PRODUCTION_MONGO_USER}:${PRODUCTION_MONGO_PASSWORD}@db.example.com/app3'            || 'mongodb://localhost:27017/app3'
         'mongodb://db.example.com/app3?authSource=${PRODUCTION_MONGO_AUTH_SOURCE}'                       || 'mongodb://localhost:27017/app3'
         'mongodb://${PRODUCTION_MONGO_HOST}/${MONGO_DATABASE:app3}'                                      || 'mongodb://localhost:27017/app3'
+        'mongodb://${mongodb/host}/app3'                                                                 || 'mongodb://localhost:27017/app3'
+        'mongodb://${PRODUCTION_MONGO_HOST:${vault/mongodb/host}}/app3'                                  || 'mongodb://localhost:27017/app3'
         'mongodb://db.example.com:27018'                                                                 || 'mongodb://localhost:27017'
         'mongodb://db.example.com:27018/?tls=true'                                                       || 'mongodb://localhost:27017/'
         'mongodb://root:secret@localhost:27018/app3?authSource=admin'                                    || 'mongodb://localhost:27017/app3'
