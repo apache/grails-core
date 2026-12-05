@@ -31,7 +31,8 @@ import java.nio.charset.StandardCharsets
  * Grails version of the application.</p>
  *
  * <p>The values of the tokens are inputs of the task, so that it runs again when the version changes, and the files
- * without tokens are copied unchanged.</p>
+ * without tokens are copied unchanged. The tokens are also replaced in the files that a convention of the build has
+ * filtered before.</p>
  *
  * @see GrailsGradlePlugin#configureIntegrationTestResources
  */
@@ -78,6 +79,33 @@ class IntegrationTestGradlePluginSpec extends GradleSpecification {
 
         then:
         new File(projectDir, 'build/resources/integrationTest/latin1.xml').bytes == content
+    }
+
+    def "integration tests replace the tokens after the filter of a convention"() {
+        given: 'a convention that filters the resources, configured before the Grails plugin is applied'
+        def projectDir = setupTestResourceProject('integration-test-resources').projectDir
+        new File(projectDir, 'settings.gradle') << '''
+            gradle.beforeProject { project ->
+                project.tasks.withType(ProcessResources).configureEach {
+                    filesMatching('**/*.yml') {
+                        expand(description: 'An application')
+                    }
+                }
+            }
+        '''
+
+        and: 'files that it changes, with and without a token'
+        new File(projectDir, 'grails-app/conf/token.yml').text = 'description: ${description}\nversion: @info.app.version@\n'
+        new File(projectDir, 'grails-app/conf/no-token.yml').text = 'description: ${description}\n'
+
+        when:
+        executeTask('processIntegrationTestResources')
+
+        then: 'both filters change the file with a token'
+        new File(projectDir, 'build/resources/integrationTest/token.yml').text == 'description: An application\nversion: 1.2.3\n'
+
+        and: 'the filter of the convention changes the file without a token'
+        new File(projectDir, 'build/resources/integrationTest/no-token.yml').text == 'description: An application\n'
     }
 
     def "the integration tests of a plugin get its spring/resources.groovy"() {

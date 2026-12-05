@@ -881,11 +881,14 @@ class GrailsGradlePlugin extends GroovyPlugin {
     }
 
     /**
-     * Whether the file contains one of the tokens. The tokens are ASCII, so they are found in the bytes of a file in
-     * UTF-8, ISO-8859-1 or another encoding that extends ASCII.
+     * Whether the file contains one of the tokens. It is read with {@link FileCopyDetails#open()}, which applies the
+     * filters added before, since {@link FileCopyDetails#getFile()} fails once a file has a filter. The tokens are
+     * ASCII, so they are found in the bytes of a file in UTF-8, ISO-8859-1 or another encoding that extends ASCII.
      */
-    protected static boolean containsReplaceToken(File file, Map<String, String> replaceTokens) {
-        String content = new String(file.bytes, StandardCharsets.ISO_8859_1)
+    protected static boolean containsReplaceToken(FileCopyDetails details, Map<String, String> replaceTokens) {
+        String content = details.open().withStream { InputStream input ->
+            new String(input.bytes, StandardCharsets.ISO_8859_1)
+        }
         replaceTokens.keySet().any { String token -> content.contains("@${token}@") }
     }
 
@@ -905,7 +908,7 @@ class GrailsGradlePlugin extends GroovyPlugin {
             Map<String, String> replaceTokens = resolveReplaceTokens(project, grailsVersion)
             task.inputs.property('replaceTokens', replaceTokens)
             task.filesMatching(['**/*.groovy', '**/*.yml', '**/*.xml']) { FileCopyDetails details ->
-                if (containsReplaceToken(details.file, replaceTokens)) {
+                if (containsReplaceToken(details, replaceTokens)) {
                     details.filter([tokens: replaceTokens], ReplaceTokens)
                 }
             }
