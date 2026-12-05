@@ -32,8 +32,9 @@ import jakarta.persistence.criteria.JoinType
  * What a list returns, with what it fetched and the total of a page, for the lists of a review of the requested join
  * types: a page that fetches a collection and sorts by another one, the pages and the total of a list that fetches a
  * collection and sorts by an association of its elements, a fetch of a path through a collection next to such a sort,
- * a fetch mode inside an association block next to an inner join inside {@code and}, and a direction of the sort
- * given as a GString. A team has its members as a bag or as a list.
+ * a fetch mode inside an association block next to an inner join inside {@code and}, a direction of the sort given as
+ * a GString, and a join type for a property of an association next to a sort through the association. A team has its
+ * members as a bag or as a list.
  *
  * <p>The Hibernate 5 mirror of the Hibernate 7 specification of the same name: the same entities, data, calls,
  * features and rows. Each value is what Hibernate 5 returns; a row whose value differs from the one the Hibernate 7
@@ -348,7 +349,7 @@ class RequestedJoinSortedPageSpec extends GrailsDataTckSpec<GrailsDataHibernate5
     void setupSpec() {
         manager.configuration['grails.gorm.default.mapping'] = { id generator: 'identity' }
         manager.registerDomainClasses(RequestedJoinSortedPageBagTeam, RequestedJoinSortedPageBagMember, RequestedJoinSortedPageBagTrophy, RequestedJoinSortedPageListTeam, RequestedJoinSortedPageListMember, RequestedJoinSortedPageListTrophy, RequestedJoinSortedPageBadge, RequestedJoinSortedPageContract,
-                RequestedJoinSortedPagePlayer, RequestedJoinSortedPageSide, RequestedJoinSortedPageClub)
+                RequestedJoinSortedPagePlayer, RequestedJoinSortedPageSide, RequestedJoinSortedPageClub, RequestedJoinSortedPageBook, RequestedJoinSortedPageAuthor)
     }
 
     void setup() {
@@ -370,13 +371,23 @@ class RequestedJoinSortedPageSpec extends GrailsDataTckSpec<GrailsDataHibernate5
         new RequestedJoinSortedPagePlayer(name: 'p2', active: true, team: t1).save(failOnError: true)
         new RequestedJoinSortedPagePlayer(name: 'p3', active: true).save(failOnError: true)
         new RequestedJoinSortedPagePlayer(name: 'p4', active: false, club: c1, team: t2).save(failOnError: true)
-        new RequestedJoinSortedPagePlayer(name: 'p5', active: true, club: c1, team: t2).save(failOnError: true, flush: true)
+        new RequestedJoinSortedPagePlayer(name: 'p5', active: true, club: c1, team: t2).save(failOnError: true)
+        RequestedJoinSortedPageAuthor austen = new RequestedJoinSortedPageAuthor(name: 'Austen').save(failOnError: true)
+        RequestedJoinSortedPageAuthor king = new RequestedJoinSortedPageAuthor(name: 'King').save(failOnError: true)
+        new RequestedJoinSortedPageAuthor(name: 'Orphan').save(failOnError: true)
+        new RequestedJoinSortedPageBook(title: 'It', author: king).save(failOnError: true)
+        new RequestedJoinSortedPageBook(title: 'Emma', author: austen).save(failOnError: true)
+        new RequestedJoinSortedPageBook(title: 'Anonymous').save(failOnError: true, flush: true)
         manager.session.clear()
     }
 
     private static String show(Object result) {
         result.collect { it == null ? 'null' : "${it.name}[${Hibernate.isInitialized(it.members) ? it.members.collect { m -> m?.name }.sort().join(',') : 'lazy'}]" }.join('+') +
                 (result instanceof PagedResultList ? " T=${result.totalCount}" : '')
+    }
+
+    private static String books(Object result) {
+        result.collect { it == null ? 'null' : "${it.title}[${it.author == null ? 'none' : Hibernate.isInitialized(it.author) ? it.author.name : 'lazy'}]" }.join('+')
     }
 
     private static String players(Object result) {
@@ -557,6 +568,40 @@ class RequestedJoinSortedPageSpec extends GrailsDataTckSpec<GrailsDataHibernate5
         [sort: 'members.name']                                                              || 'A[lazy]+A[lazy]+B[lazy]'
     }
 
+    /**
+     * A join type for {@code author.name}, a property of the author and no association, next to a sort by the name of
+     * the author. The book It has the author King, Emma the author Austen, and Anonymous none; the author Orphan has no
+     * book. A detached criteria and a where query list the books of the list without the join type, for each join
+     * type: the sort joins the author with an inner join, which leaves Anonymous out, as only a left join requested for
+     * an association below the association that a sort joins makes that join a left join. A criteria query with an
+     * inner or a right join lists the same books, and with a left join it keeps Anonymous: it makes the join of a sort
+     * through an association a left join for a left join requested for any path below the association, also for a
+     * property. The rows of {@code join('author', ...)} join the association itself: a left join keeps Anonymous, and a
+     * right join lists {@code null} for Orphan. The join of the sort loads the author in every row.
+     */
+    void 'the books of #call read #expected'() {
+        expect:
+        attempt { books(query.call()) } == expected
+
+        where:
+        call                                                                          | query                                                                                                                  || expected
+        'new DetachedCriteria(Book).join(author.name, LEFT).sort(author.name)'        | { new DetachedCriteria(RequestedJoinSortedPageBook).join('author.name', JoinType.LEFT).sort('author.name').list() }    || 'Emma[Austen]+It[King]' // Hibernate 7: Emma[lazy]+It[lazy]
+        'Book.where { }.join(author.name, LEFT).sort(author.name)'                    | { RequestedJoinSortedPageBook.where { title ==~ '%' }.join('author.name', JoinType.LEFT).sort('author.name').list() }  || 'Emma[Austen]+It[King]' // Hibernate 7: Emma[lazy]+It[lazy]
+        'Book.createCriteria().list { join(author.name, LEFT); order(author.name) }'  | { RequestedJoinSortedPageBook.createCriteria().list { join('author.name', JoinType.LEFT); order('author.name') } }     || 'Anonymous[none]+Emma[Austen]+It[King]' // Hibernate 7: Anonymous[none]+Emma[lazy]+It[lazy]
+        'new DetachedCriteria(Book).join(author.name, INNER).sort(author.name)'       | { new DetachedCriteria(RequestedJoinSortedPageBook).join('author.name', JoinType.INNER).sort('author.name').list() }   || 'Emma[Austen]+It[King]' // Hibernate 7: Emma[lazy]+It[lazy]
+        'Book.where { }.join(author.name, INNER).sort(author.name)'                   | { RequestedJoinSortedPageBook.where { title ==~ '%' }.join('author.name', JoinType.INNER).sort('author.name').list() } || 'Emma[Austen]+It[King]' // Hibernate 7: Emma[lazy]+It[lazy]
+        'Book.createCriteria().list { join(author.name, INNER); order(author.name) }' | { RequestedJoinSortedPageBook.createCriteria().list { join('author.name', JoinType.INNER); order('author.name') } }    || 'Emma[Austen]+It[King]' // Hibernate 7: Emma[lazy]+It[lazy]
+        'new DetachedCriteria(Book).join(author.name, RIGHT).sort(author.name)'       | { new DetachedCriteria(RequestedJoinSortedPageBook).join('author.name', JoinType.RIGHT).sort('author.name').list() }   || 'Emma[Austen]+It[King]' // Hibernate 7: Emma[lazy]+It[lazy]
+        'Book.where { }.join(author.name, RIGHT).sort(author.name)'                   | { RequestedJoinSortedPageBook.where { title ==~ '%' }.join('author.name', JoinType.RIGHT).sort('author.name').list() } || 'Emma[Austen]+It[King]' // Hibernate 7: Emma[lazy]+It[lazy]
+        'Book.createCriteria().list { join(author.name, RIGHT); order(author.name) }' | { RequestedJoinSortedPageBook.createCriteria().list { join('author.name', JoinType.RIGHT); order('author.name') } }    || 'Emma[Austen]+It[King]' // Hibernate 7: Emma[lazy]+It[lazy]
+        'new DetachedCriteria(Book).sort(author.name)'                                | { new DetachedCriteria(RequestedJoinSortedPageBook).sort('author.name').list() }                                       || 'Emma[Austen]+It[King]' // Hibernate 7: Emma[lazy]+It[lazy]
+        'Book.where { }.sort(author.name)'                                            | { RequestedJoinSortedPageBook.where { title ==~ '%' }.sort('author.name').list() }                                     || 'Emma[Austen]+It[King]' // Hibernate 7: Emma[lazy]+It[lazy]
+        'Book.createCriteria().list { order(author.name) }'                           | { RequestedJoinSortedPageBook.createCriteria().list { order('author.name') } }                                         || 'Emma[Austen]+It[King]' // Hibernate 7: Emma[lazy]+It[lazy]
+        'new DetachedCriteria(Book).join(author, LEFT).sort(author.name)'             | { new DetachedCriteria(RequestedJoinSortedPageBook).join('author', JoinType.LEFT).sort('author.name').list() }         || 'Anonymous[none]+Emma[Austen]+It[King]'
+        'new DetachedCriteria(Book).join(author, INNER).sort(author.name)'            | { new DetachedCriteria(RequestedJoinSortedPageBook).join('author', JoinType.INNER).sort('author.name').list() }        || 'Emma[Austen]+It[King]'
+        'new DetachedCriteria(Book).join(author, RIGHT).sort(author.name)'            | { new DetachedCriteria(RequestedJoinSortedPageBook).join('author', JoinType.RIGHT).sort('author.name').list() }        || 'Emma[Austen]+It[King]+null'
+    }
+
     void 'the pages and the total of a list that fetches the members and sorts by their badge name the same teams: #key'() {
         given:
         calls2()
@@ -686,5 +731,19 @@ class RequestedJoinSortedPagePlayer {
     static constraints = {
         club nullable: true
         team nullable: true
+    }
+}
+
+@Entity
+class RequestedJoinSortedPageAuthor {
+    String name
+}
+
+@Entity
+class RequestedJoinSortedPageBook {
+    String title
+    RequestedJoinSortedPageAuthor author
+    static constraints = {
+        author nullable: true
     }
 }
