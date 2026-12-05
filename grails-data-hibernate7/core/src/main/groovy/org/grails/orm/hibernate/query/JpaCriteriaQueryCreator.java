@@ -626,7 +626,7 @@ public class JpaCriteriaQueryCreator<T> {
      */
     private Set<String> referredNames() {
         Set<String> names = new HashSet<>();
-        collectReferredNames(detachedCriteria.getCriteria(), names);
+        collectReferredNames(detachedCriteria.getCriteria(), null, names);
         for (Query.Order order : sortOrders(true)) {
             names.add(firstName(order.getProperty()));
         }
@@ -638,21 +638,27 @@ public class JpaCriteriaQueryCreator<T> {
         return names;
     }
 
-    private static void collectReferredNames(List<Query.Criterion> criteria, Set<String> names) {
+    /**
+     * Collects the first names of the property paths of the criteria. Inside an association block, a name of a property
+     * of the associated entity is that property, and refers to no alias.
+     *
+     * @param blockEntity the entity of the association block that the criteria are in, or {@code null}
+     */
+    private static void collectReferredNames(List<Query.Criterion> criteria, PersistentEntity blockEntity, Set<String> names) {
         CriteriaVisitor.walk(criteria, new CriteriaVisitor() {
             @Override
             public void block(DetachedAssociationCriteria<?> block) {
-                collectReferredNames(block.getCriteria(), names);
+                collectReferredNames(block.getCriteria(), block.getAssociation() != null ? block.getAssociation().getAssociatedEntity() : null, names);
             }
 
             @Override
             public void associationQuery(HibernateAssociationQuery query) {
-                collectReferredNames(query.getAssociationCriteria(), names);
+                collectReferredNames(query.getAssociationCriteria(), null, names);
             }
 
             @Override
             public void property(String property) {
-                if (property != null) {
+                if (property != null && (blockEntity == null || blockEntity.getPropertyByName(firstName(property)) == null)) {
                     names.add(firstName(property));
                 }
             }
