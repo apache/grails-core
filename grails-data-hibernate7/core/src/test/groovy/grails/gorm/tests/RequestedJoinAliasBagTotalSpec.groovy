@@ -26,10 +26,10 @@ import grails.gorm.annotation.Entity
 
 /**
  * A paged criteria list that fetches the members, a bag, with {@code join} and declares an alias of them, of team A
- * with the members a1 and a2, team B with b1 and team C without members, each member with a badge named after it. Each row records the names
- * of the page, its {@code totalCount}, the {@code count} of the same criteria and how often each team of the page holds
- * each member. Value under review in round 52: each row asserts the value of the head of the pull request, measured at
- * b7b5abfb987 with the uncommitted fixes of the round.
+ * with the members a1 and a2, team B with b1 and team C without members, each member with a badge named after it.
+ * Each row records the names of the page, its {@code totalCount}, the {@code count} of the same criteria and how often
+ * each team of the page holds each member. Measured with GORM for Hibernate 5 on 7.0.x (f3e134d2445) and on 8.0.x
+ * (a592b38921c) in round 52.
  */
 class RequestedJoinAliasBagTotalSpec extends HibernateGormDatastoreSpec {
 
@@ -47,11 +47,23 @@ class RequestedJoinAliasBagTotalSpec extends HibernateGormDatastoreSpec {
         manager.session.clear()
     }
 
+    /**
+     * The pages go through the rows of the alias, A for each of its members, and the {@code totalCount} and the
+     * {@code count} count those rows: 3 for a sort by the badges, which the inner join of the badge of the alias
+     * makes for a1, a2 and b1, and 4 for a sort by the names of the members, which keeps the row of C without members.
+     * The {@code totalCount} is that of GORM for Hibernate 5 in every row; Hibernate 5 cannot run the {@code count} of a
+     * criteria that sorts through the alias (an {@code SQLGrammarException}, the order is kept in the count), and counts
+     * 3 with {@code like} in place of the sort. Next to {@code join} of the members, 8.0.x counted 2 for the sort by the
+     * badges and 3 for the sort by the names, the instances, where its pages went through the rows; without the join and
+     * with {@code like} it counted 3, as here. The pages of Hibernate 5 differ where it does not list an instance once:
+     * the first page of two rows is {@code [A, A]} for the sort by the badges and with {@code like}, and after an untyped
+     * {@code join} and with {@code like} a page of one row holds only the member of that row ({@code [a1]}, then
+     * {@code [a2]}); here, the first page of two rows with {@code like} holds each member of A twice, as on 8.0.x.
+     */
     @Unroll
     void 'max #max and offset #offset of #criteria read #expected'() {
         when:
         Map observed = observe(criteria, max, offset)
-        println "R52C|${criteria}|max ${max}|offset ${offset}|${observed}"
 
         then:
         observed == expected

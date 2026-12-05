@@ -31,8 +31,10 @@ import grails.gorm.annotation.Entity
  * league, and a fixture that fetches its club and the players of the club. Each row records whether the instance of
  * the list, the instance of the to-one association and the elements of the bag are read-only, whether the bag was
  * loaded when the call returned, and the name of the first element after it was edited, the session was flushed and
- * the element was read again. Value under review in round 52: each row asserts the value of the head of the pull
- * request, measured at b7b5abfb987 with the uncommitted fixes of the round.
+ * the element was read again. The elements are writable and the edit is persisted in every row, also behind a held
+ * instance, which stays read-only. GORM for Hibernate 5 on 7.0.x (f3e134d2445) and 8.0.x (a592b38921c) give the same
+ * read-only state and persisted edit in every row; both fetch the bag together with the tags, so they hold each
+ * element once for each tag, where this list loads the bag after the query and holds each element once.
  */
 class RequestedJoinReadOnlyHeldSpec extends HibernateGormDatastoreSpec {
 
@@ -55,7 +57,6 @@ class RequestedJoinReadOnlyHeldSpec extends HibernateGormDatastoreSpec {
     void '#form with held=#held reads #expected'() {
         when:
         Map observed = observe(form, held)
-        println "R52E|${form}|held ${held}|${observed}"
 
         then:
         observed == expected

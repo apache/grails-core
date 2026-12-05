@@ -54,7 +54,10 @@ class RequestedJoinBulkNullComparisonSpec extends HibernateGormDatastoreSpec {
      * that the subquery requests, compares as that statement does and writes the same entries as the call without a
      * join, as on 8.0.x (a592b38921c), which ignores the join type there; b7b5abfb987 rejected the {@code null} in
      * those 30 writes with a {@code ConfigurationException}. The {@code updateAll} with the requested join runs one
-     * statement, and {@code like} and {@code ilike} with {@code null} match nothing on every route, as before.
+     * statement, and {@code like} and {@code ilike} with {@code null} match nothing on every route, as before. GORM for
+     * Hibernate 5 on 7.0.x (f3e134d2445) writes the same entries in the 69 writes that it runs; it cannot run the
+     * {@code deleteAll} of the {@code or} on any route, whose statement deletes the open entry before the rows of its
+     * tags and fails on their foreign key.
      */
     @Unroll
     void '#operation with #comparison and #route writes #written'() {
@@ -75,8 +78,10 @@ class RequestedJoinBulkNullComparisonSpec extends HibernateGormDatastoreSpec {
 
     /**
      * A query that lists the entries still rejects a comparison with {@code null} with a
-     * {@code ConfigurationException}, as at b7b5abfb987: only the statement of an update or a delete binds it. A
-     * {@code like} and an {@code ilike} with {@code null} list nothing, as they did there.
+     * {@code ConfigurationException}, as at b7b5abfb987 and on 8.0.x: only the statement of an update or a delete binds
+     * it. A {@code like} and an {@code ilike} with {@code null} list nothing, as they did there. GORM for Hibernate 5 on
+     * 7.0.x binds the {@code null} in these lists as well and lists nothing, and the open entry for the {@code or}; this
+     * pull request does not change the lists.
      */
     @Unroll
     void 'a list with #comparison and #route reads #expected'() {
