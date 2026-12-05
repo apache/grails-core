@@ -35,6 +35,7 @@ import org.grails.datastore.mapping.core.Session
 import org.grails.datastore.mapping.core.SessionCallback
 import org.grails.datastore.mapping.core.VoidSessionCallback
 import org.grails.datastore.mapping.core.connections.ConnectionSource
+import org.grails.datastore.mapping.core.connections.ConnectionSourcesProvider
 import org.grails.datastore.mapping.model.MappingContext
 import org.grails.datastore.mapping.model.PersistentEntity
 import org.grails.datastore.mapping.multitenancy.MultiTenantCapableDatastore
@@ -80,6 +81,40 @@ abstract class AbstractGormApi<D> extends AbstractDatastoreApi {
 
     private List<Method> methods
     private List<Method> extendedMethods
+
+    /**
+     * Runs the callable on the connection this API names, so that what it asks of the connection, such as the
+     * {@code unique} constraint's query, goes to the connection a save or a validation names and not to the connection
+     * block around it. That holds for every class mapped to the connection, so that a cascaded instance is checked where it
+     * is saved, also on the default connection: a block for another connection that is open for the class of a cascaded
+     * instance does not decide where it is checked, since it is saved by the session of the instance that cascades.
+     *
+     * <p>For as long as the save or the validation runs, every class is routed that way, so a listener or a validator that it calls,
+     * and that reaches another class without naming a connection, reaches the connection of the save too.
+     */
+    protected <T1> T1 inConnection(Closure<T1> callable) {
+        String connection = connectionName()
+        if (connection == null) {
+            return callable.call()
+        }
+        // outside every block the operations are on their default connections already, and this costs nothing
+        return GormRegistry.withConnectionScope(connection, callable)
+    }
+
+    /**
+     * The connection this API names: its qualifier when that is a connection, else the connection the datastore it is
+     * for was built for, which is how the API of a connection is made, or {@code null} when it names none.
+     */
+    private String connectionName() {
+        Datastore current = getDatastore()
+        if (ConnectionSource.DEFAULT != qualifier && ConnectionSourceNameResolver.isConnectionSourceName(current, qualifier)) {
+            return qualifier
+        }
+        if (current instanceof ConnectionSourcesProvider) {
+            return ((ConnectionSourcesProvider) current).getConnectionSources()?.getDefaultConnectionSource()?.getName()
+        }
+        return null
+    }
 
     AbstractGormApi(Class<D> persistentClass, Datastore datastore) {
         this(persistentClass, datastore, (GormRegistry) null)
