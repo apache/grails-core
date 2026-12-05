@@ -514,9 +514,11 @@ public class JpaCriteriaQueryCreator<T> {
                     deferredCollectionFetches.add(path);
                     if (!scrolled && goesThrough(sortedPaths, path)) {
                         // the sort keeps the join of the collection, which repeats the elements of a bag that the
-                        // entity graph names, so the list loads that bag after the query as well
+                        // entity graph names, also in a subgraph of a to-one association, so the list loads that bag
+                        // after the query as well
                         graphBags.stream()
-                                .filter(graphBag -> graphBag.indexOf('.') < 0 && !graphBag.equals(fetchedCollection))
+                                .filter(graphBag -> !graphBag.equals(fetchedCollection) && (graphBag.indexOf('.') < 0 ||
+                                        firstCollection(graphBag.split("\\.", -1)) == graphBag.split("\\.", -1).length - 1))
                                 .forEach(graphBag -> {
                                     graphBagsLoadedAfterQuery.add(graphBag);
                                     deferredCollectionFetches.add(graphBag);
@@ -845,11 +847,11 @@ public class JpaCriteriaQueryCreator<T> {
     }
 
     /**
-     * The bags that the entity graph of the query names and that the query last built by {@link #createQuery()} loads
-     * after it, among {@link #getDeferredCollectionFetches()}: a sort through a collection that the query loads after
-     * it keeps the join of that collection, which would repeat the elements of a bag that the graph fetches with the
-     * query, so the graph is applied without such a bag, which is loaded after the query, as GORM for Hibernate 5 and
-     * 8.0.x, which apply no graph there, hold each element once.
+     * The bags that the entity graph of the query names, also in a subgraph of an association to a single instance, and
+     * that the query last built by {@link #createQuery()} loads after it, among {@link #getDeferredCollectionFetches()}:
+     * a sort through a collection that the query loads after it keeps the join of that collection, which would repeat
+     * the elements of a bag that the graph fetches with the query, so the graph is applied without such a bag, which is
+     * loaded after the query, as GORM for Hibernate 5 and 8.0.x, which apply no graph there, hold each element once.
      *
      * @return the paths of those bags
      */

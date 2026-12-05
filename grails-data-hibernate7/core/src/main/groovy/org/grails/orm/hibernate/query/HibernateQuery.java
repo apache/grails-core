@@ -58,7 +58,10 @@ import org.hibernate.engine.spi.PersistenceContext;
 import org.hibernate.engine.spi.SessionFactoryImplementor;
 import org.hibernate.engine.spi.SharedSessionContractImplementor;
 import org.hibernate.graph.GraphParser;
+import org.hibernate.graph.spi.AttributeNodeImplementor;
+import org.hibernate.graph.spi.GraphImplementor;
 import org.hibernate.graph.spi.RootGraphImplementor;
+import org.hibernate.graph.spi.SubGraphImplementor;
 import org.hibernate.jpa.HibernateHints;
 import org.hibernate.jpa.LegacySpecHints;
 import org.hibernate.jpa.SpecHints;
@@ -773,10 +776,27 @@ public class HibernateQuery extends Query {
             return hints;
         }
         RootGraphImplementor<?> withoutBags = rootGraph.makeCopy(true);
-        loadedAfter.forEach(withoutBags::removeAttributeNode);
+        loadedAfter.forEach(path -> removeAttributeNode(withoutBags, path.split("\\."), 0));
         Map<String, Object> result = new LinkedHashMap<>(hints);
         result.put(applied, withoutBags);
         return result;
+    }
+
+    /**
+     * Removes the attribute node at the end of a path from a copy of a graph, from each subgraph of the attribute
+     * nodes before it.
+     */
+    private static void removeAttributeNode(GraphImplementor<?> graph, String[] path, int index) {
+        if (index == path.length - 1) {
+            graph.removeAttributeNode(path[index]);
+            return;
+        }
+        AttributeNodeImplementor<?, ?, ?> node = graph.findAttributeNode(path[index]);
+        if (node != null) {
+            for (SubGraphImplementor<?> subgraph : node.getSubGraphs().values()) {
+                removeAttributeNode(subgraph, path, index + 1);
+            }
+        }
     }
 
     /** An executor that never pages, because max and offset do not apply to a count. */
