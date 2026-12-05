@@ -532,6 +532,14 @@ class RequestedJoinSortedPageSpec extends GrailsDataTckSpec<GrailsDataHibernate7
      * 8.0.x (847e06d5f92) listed team A once
      * for each row and left its members to be read for the join type, {@code A[lazy]+A[lazy] T=3}, and held each member
      * once for each trophy for the fetch mode, {@code A[a1,a1,a2,a2]+B[b1] T=2}.
+     *
+     * <p>A join type for a path that names something else than associations, as {@code members.bogus} or
+     * {@code members.name}, fetches nothing, and the list is the list without it: the pages go through the rows of the
+     * sort, A and A, then B, with a total of 3, and the list without {@code max} holds A, A and B, with the members left
+     * to be read, also when the list sorts by the names of the members, whose inner join leaves team C out. That is the
+     * list of 8.0.x (847e06d5f92) and of GORM for Hibernate 5. At 8019e003ff0 such a path counted as a fetch of the
+     * members, so that the list held each team once, A, then B, and with the sort by the names of the members its join
+     * type made the join of the sort a left join, which listed team C and counted 4.
      */
     void 'the static list #arguments of the teams with the members as a bag reads #expected'() {
         expect:
@@ -541,6 +549,21 @@ class RequestedJoinSortedPageSpec extends GrailsDataTckSpec<GrailsDataHibernate7
         arguments                                                           || expected
         [max: 2, sort: 'trophies.name', fetch: [members: JoinType.LEFT]]   || 'A[a1,a2] T=3'
         [max: 2, sort: 'trophies.name', fetch: [members: 'join']]          || 'A[a1,a2] T=3'
+        [max: 2, sort: 'trophies.name', fetch: ['members.bogus': JoinType.LEFT]]            || 'A[lazy]+A[lazy] T=3'
+        [max: 2, offset: 2, sort: 'trophies.name', fetch: ['members.bogus': JoinType.LEFT]] || 'B[lazy] T=3'
+        [sort: 'trophies.name', fetch: ['members.bogus': JoinType.LEFT]]                    || 'A[lazy]+A[lazy]+B[lazy]'
+        [max: 2, sort: 'trophies.name', fetch: ['members.name': JoinType.LEFT]]             || 'A[lazy]+A[lazy] T=3'
+        [max: 2, offset: 2, sort: 'trophies.name', fetch: ['members.name': JoinType.LEFT]]  || 'B[lazy] T=3'
+        [sort: 'trophies.name', fetch: ['members.name': JoinType.LEFT]]                     || 'A[lazy]+A[lazy]+B[lazy]'
+        [max: 2, sort: 'trophies.name']                                                     || 'A[lazy]+A[lazy] T=3'
+        [max: 2, offset: 2, sort: 'trophies.name']                                          || 'B[lazy] T=3'
+        [sort: 'trophies.name']                                                             || 'A[lazy]+A[lazy]+B[lazy]'
+        [max: 2, sort: 'members.name', fetch: ['members.bogus': JoinType.LEFT]]             || 'A[lazy]+A[lazy] T=3'
+        [max: 2, offset: 2, sort: 'members.name', fetch: ['members.bogus': JoinType.LEFT]]  || 'B[lazy] T=3'
+        [sort: 'members.name', fetch: ['members.bogus': JoinType.LEFT]]                     || 'A[lazy]+A[lazy]+B[lazy]'
+        [max: 2, sort: 'members.name']                                                      || 'A[lazy]+A[lazy] T=3'
+        [max: 2, offset: 2, sort: 'members.name']                                           || 'B[lazy] T=3'
+        [sort: 'members.name']                                                              || 'A[lazy]+A[lazy]+B[lazy]'
     }
 
     void 'the pages and the total of a list that fetches the members and sorts by their badge name the same teams: #key'() {

@@ -559,18 +559,35 @@ class HibernateGormStaticApi<D> extends GormStaticApi<D> {
 
     /**
      * The arguments of a static {@code list} with the {@code fetch} entries that the HQL of {@code list} fetches, and
-     * those with a join type, so that a list that runs as a criteria query fetches the same paths.
+     * those with a join type, so that a list that runs as a criteria query fetches the same paths. A join type for a
+     * path that names something else than associations, which the HQL of {@code list} ignored, is left out, so that
+     * the list is the list without it.
      */
-    private static Map<String, Object> withListFetches(Map<String, Object> args) {
+    private Map<String, Object> withListFetches(Map<String, Object> args) {
         Object fetch = args.get(DynamicFinder.ARGUMENT_FETCH)
         if (!(fetch instanceof Map)) {
             return args
         }
         Map<String, Object> arguments = new LinkedHashMap<>(args)
         arguments.put(DynamicFinder.ARGUMENT_FETCH, ((Map) fetch).findAll { Object path, Object mode ->
-            mode instanceof JoinType || isListFetchMode(mode)
+            mode instanceof JoinType && namesAssociations(path.toString()) || isListFetchMode(mode)
         })
         arguments
+    }
+
+    /**
+     * Whether each name of a path is an association.
+     */
+    private boolean namesAssociations(String path) {
+        PersistentEntity current = persistentEntity
+        for (String token : path.split('\\.', -1)) {
+            PersistentProperty property = current?.getPropertyByName(token)
+            if (!(property instanceof Association)) {
+                return false
+            }
+            current = ((Association) property).associatedEntity
+        }
+        true
     }
 
     private static void applyQuerySettings(HibernateQuery query, Map<String, Object> args, boolean handsHintedFetchSize) {
