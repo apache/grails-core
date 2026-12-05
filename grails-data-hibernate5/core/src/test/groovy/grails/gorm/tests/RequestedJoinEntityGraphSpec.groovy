@@ -108,6 +108,42 @@ class RequestedJoinEntityGraphSpec extends GrailsDataTckSpec<GrailsDataHibernate
         where:
         [method, fetch] << [['findWhere', 'findAllWhere'], [[league: JoinType.LEFT], [league: JoinType.INNER]]].combinations()
     }
+
+    /**
+     * The entity graph hint of borinquenkid's review 6200827267, with a graph that names the members. Hibernate 5
+     * applies neither the load graph nor the fetch graph in {@code findWhere} and {@code findAllWhere}, with or without
+     * a join type, so the members are not loaded, where Hibernate 7 loads them; a static {@code list} with the
+     * {@code fetch} argument does not apply the graph with either Hibernate, and fetches the league.
+     */
+    void '#method with #fetch and the hint #hint of a graph that names the members reads #expected'() {
+        given:
+        final RootGraph<RequestedJoinGraphSquad> graph = manager.hibernateSession.createEntityGraph(RequestedJoinGraphSquad)
+        graph.addAttributeNodes('members')
+        final Map arguments = [fetch: fetch, (hint): graph]
+
+        when:
+        final RequestedJoinGraphSquad squad = method == 'list' ? RequestedJoinGraphSquad.list(arguments).first() :
+                first(RequestedJoinGraphSquad."$method"([name: 's1'], arguments))
+        final Map observed = [members: Hibernate.isInitialized(squad.members), league: Hibernate.isInitialized(squad.league)]
+
+        then:
+        observed == expected
+
+        where:
+        method         | fetch                     | hint                               || expected
+        'findWhere'    | [:]                       | 'jakarta.persistence.loadgraph'    || ['members':false, 'league':false] // Hibernate 7: ['members':true, 'league':false]
+        'findWhere'    | [:]                       | 'jakarta.persistence.fetchgraph'   || ['members':false, 'league':false] // Hibernate 7: ['members':true, 'league':false]
+        'findWhere'    | [league: JoinType.LEFT]   | 'jakarta.persistence.loadgraph'    || ['members':false, 'league':true] // Hibernate 7: ['members':true, 'league':true]
+        'findWhere'    | [league: JoinType.LEFT]   | 'jakarta.persistence.fetchgraph'   || ['members':false, 'league':true] // Hibernate 7: ['members':true, 'league':true]
+        'findAllWhere' | [:]                       | 'jakarta.persistence.loadgraph'    || ['members':false, 'league':false] // Hibernate 7: ['members':true, 'league':false]
+        'findAllWhere' | [:]                       | 'jakarta.persistence.fetchgraph'   || ['members':false, 'league':false] // Hibernate 7: ['members':true, 'league':false]
+        'findAllWhere' | [league: JoinType.LEFT]   | 'jakarta.persistence.loadgraph'    || ['members':false, 'league':true] // Hibernate 7: ['members':true, 'league':true]
+        'findAllWhere' | [league: JoinType.LEFT]   | 'jakarta.persistence.fetchgraph'   || ['members':false, 'league':true] // Hibernate 7: ['members':true, 'league':true]
+        'list'         | [league: 'join']          | 'jakarta.persistence.loadgraph'    || ['members':false, 'league':true]
+        'list'         | [league: 'join']          | 'jakarta.persistence.fetchgraph'   || ['members':false, 'league':true]
+        'list'         | [league: JoinType.LEFT]   | 'jakarta.persistence.loadgraph'    || ['members':false, 'league':true]
+        'list'         | [league: JoinType.LEFT]   | 'jakarta.persistence.fetchgraph'   || ['members':false, 'league':true]
+    }
 }
 
 @Entity

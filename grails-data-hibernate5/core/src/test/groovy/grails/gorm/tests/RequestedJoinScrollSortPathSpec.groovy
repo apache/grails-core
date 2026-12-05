@@ -45,8 +45,7 @@ import grails.gorm.annotation.Entity
  *     the Hibernate 7 TCK manager configures;</li>
  * <li>the cursor reads its instance with {@code get(0)}, as the {@code get()} of a Hibernate 5
  *     {@code ScrollableResults} returns the row as an array;</li>
- * <li>a call that fails records the class and the message of its {@code QueryException} in place of the rows;</li>
- * <li>the feature does not print its rows, as the Hibernate 7 specification does.</li>
+ * <li>a call that fails records the class and the message of its {@code QueryException} in place of the rows.</li>
  * </ul>
  */
 class RequestedJoinScrollSortPathSpec extends HibernateGormDatastoreSpec {
@@ -86,15 +85,15 @@ class RequestedJoinScrollSortPathSpec extends HibernateGormDatastoreSpec {
         where:
         api      | criteria                                                         || expected
         'scroll' | "join('members.badge', LEFT); order('members.contract.name')"    || [A_ONE, B_ONE]
-        'scroll' | "join('members.badge', INNER); order('members.contract.name')"   || [A_BOTH_LAZY, B_ONE_LAZY] // Hibernate 7: [A_ONE, B_ONE]
-        'scroll' | "join('members.badge'); order('members.contract.name')"          || [A_BOTH_LAZY, B_ONE_LAZY] // Hibernate 7: [A_ONE, B_ONE]
+        'scroll' | "join('members.badge', INNER); order('members.contract.name')"   || [A_TO_READ, B_TO_READ]
+        'scroll' | "join('members.badge'); order('members.contract.name')"          || [A_TO_READ, B_TO_READ]
         'list'   | "join('members.badge', LEFT); order('members.contract.name')"    || [A_ONE, B_ONE] // Hibernate 7: [A_BOTH, B_ONE]
-        'list'   | "join('members.badge', INNER); order('members.contract.name')"   || [A_BOTH_LAZY, B_ONE_LAZY] // Hibernate 7: [A_BOTH, B_ONE]
-        'list'   | "join('members.badge'); order('members.contract.name')"          || [A_BOTH_LAZY, B_ONE_LAZY] // Hibernate 7: [A_BOTH, B_ONE]
+        'list'   | "join('members.badge', INNER); order('members.contract.name')"   || [A_TO_READ, B_TO_READ] // Hibernate 7: [A_BOTH, B_ONE]
+        'list'   | "join('members.badge'); order('members.contract.name')"          || [A_TO_READ, B_TO_READ] // Hibernate 7: [A_BOTH, B_ONE]
         'scroll' | "join('members.badge', LEFT)"                                    || [A_ONE, A_ONE, B_ONE, C_NONE] // Hibernate 7: [A_BOTH, B_ONE, C_NONE]
         'scroll' | "join('members.badge', LEFT); order('name')"                     || [A_ONE, A_ONE, B_ONE, C_NONE] // Hibernate 7: [A_BOTH, B_ONE, C_NONE]
         'scroll' | "join('members.badge', LEFT); like('members.contract.name', '%')" || [CONTRACT_NAME_UNRESOLVED] // Hibernate 7: [A_BOTH, B_ONE]
-        'scroll' | "join('members'); order('members.contract.name')"               || [A_BOTH_LAZY, B_ONE_LAZY] // Hibernate 7: [A_ONE, B_ONE]
+        'scroll' | "join('members'); order('members.contract.name')"               || [A_TO_READ, B_TO_READ]
         'scroll' | "join('members', LEFT); order('members.contract.name')"         || [A_ONE, B_ONE]
     }
 
@@ -102,8 +101,8 @@ class RequestedJoinScrollSortPathSpec extends HibernateGormDatastoreSpec {
     private static final Map A_BOTH = [team: 'A', initialized: true, members: ['a1', 'a2']]
     private static final Map B_ONE = [team: 'B', initialized: true, members: ['b1']]
     private static final Map C_NONE = [team: 'C', initialized: true, members: []]
-    private static final Map A_BOTH_LAZY = [team: 'A', initialized: false, members: ['a1', 'a2']]
-    private static final Map B_ONE_LAZY = [team: 'B', initialized: false, members: ['b1']]
+    private static final Map A_TO_READ = [team: 'A', initialized: false, members: ['a1', 'a2']]
+    private static final Map B_TO_READ = [team: 'B', initialized: false, members: ['b1']]
     private static final Map CONTRACT_NAME_UNRESOLVED = [failure: 'QueryException: could not resolve property: members.contract.name of: ' +
             'grails.gorm.tests.RequestedJoinScrollSortPathTeam']
 

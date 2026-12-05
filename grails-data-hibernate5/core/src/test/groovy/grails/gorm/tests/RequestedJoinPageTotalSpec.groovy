@@ -45,8 +45,8 @@ import jakarta.persistence.criteria.JoinType
  * <li>the feature of the aliased collection is not pending, as on Hibernate 7, and records the
  *     {@code SQLGrammarException} of its count, with the first line of the message of its cause, in place of the count,
  *     next to its pages;</li>
- * <li>the feature with criteria on the trophies runs its list in the {@code observe} helper of the specification,
- *     which records the exception of a call that fails;</li>
+ * <li>the features with criteria on the trophies and with the pages sorted by the names of the members run their
+ *     lists in the {@code observe} helper of the specification, which records the exception of a call that fails;</li>
  * <li>the cursor reads its instance with {@code get(0)}, as the {@code get()} of a Hibernate 5
  *     {@code ScrollableResults} returns the row as an array.</li>
  * </ul>
@@ -55,6 +55,9 @@ class RequestedJoinPageTotalSpec extends GrailsDataTckSpec<GrailsDataHibernate5T
 
     private static final Map TROPHIES_NAME_UNRESOLVED = [error: 'org.hibernate.QueryException',
                                                          message: 'could not resolve property: trophies.name of: grails.gorm.tests.RequestedJoinPageTotalTeam']
+
+    private static final Map MEMBERS_NAME_UNRESOLVED = [error: 'org.hibernate.QueryException',
+                                                        message: 'could not resolve property: members.name of: grails.gorm.tests.RequestedJoinPageTotalTeam']
 
     private static final Map CHILD_NAME_UNRESOLVED_FAILURE = [error: 'org.hibernate.QueryException',
                                                               message: 'could not resolve property: children.name of: grails.gorm.tests.RequestedJoinPageTotalParent']
@@ -210,6 +213,82 @@ class RequestedJoinPageTotalSpec extends GrailsDataTckSpec<GrailsDataHibernate5T
 
         then:
         names == ['A', 'A', 'B'] // Hibernate 7: ['A', 'B']
+    }
+
+    /**
+     * The paged criteria lists of borinquenkid's review 6200827267, sorted by the names of the members, over A with two
+     * members, B with one and C without members. Hibernate 5 cannot resolve {@code like('members.name', '%')} next to
+     * {@code join('members')} or to the fetch argument, nor {@code like('trophies.name', '%')}, without an alias
+     * ({@code QueryException}); the block and the left join page through the rows of the members, so A comes twice,
+     * and the left join counts those rows, C's included: 4. Hibernate 7 holds each team once in a page and counts 3,
+     * or 2 next to the criterion on the trophies.
+     */
+    void 'a list sorted by the names of the members with #form and offset #offset, next to team C without members, reads #expected'() {
+        given:
+        new RequestedJoinPageTotalTeam(name: 'C', active: true, club: RequestedJoinPageTotalClub.findByName('First')).save(failOnError: true, flush: true)
+        manager.session.clear()
+
+        when:
+        Map observed = observe { pageOf(form, offset) }
+
+        then:
+        observed == expected
+
+        where:
+        form                                                    | offset || expected
+        "join('members'); like('members.name', '%')"            | 0      || MEMBERS_NAME_UNRESOLVED // Hibernate 7: ['names':['A'], 'total':3]
+        "join('members'); like('members.name', '%')"            | 1      || MEMBERS_NAME_UNRESOLVED // Hibernate 7: ['names':['A', 'B'], 'total':3]
+        "join('members'); like('members.name', '%')"            | 2      || MEMBERS_NAME_UNRESOLVED // Hibernate 7: ['names':['B'], 'total':3]
+        "join('members'); like('members.name', '%')"            | 3      || MEMBERS_NAME_UNRESOLVED // Hibernate 7: ['names':[], 'total':3]
+        "join('members'); like('members.name', '%')"            | null   || MEMBERS_NAME_UNRESOLVED // Hibernate 7: ['names':['A', 'B']]
+        "fetch: [members: 'join'], like('members.name', '%')"   | 0      || MEMBERS_NAME_UNRESOLVED // Hibernate 7: ['names':['A'], 'total':3]
+        "fetch: [members: 'join'], like('members.name', '%')"   | 1      || MEMBERS_NAME_UNRESOLVED // Hibernate 7: ['names':['A', 'B'], 'total':3]
+        "fetch: [members: 'join'], like('members.name', '%')"   | 2      || MEMBERS_NAME_UNRESOLVED // Hibernate 7: ['names':['B'], 'total':3]
+        "fetch: [members: 'join'], like('members.name', '%')"   | 3      || MEMBERS_NAME_UNRESOLVED // Hibernate 7: ['names':[], 'total':3]
+        "fetch: [members: 'join'], like('members.name', '%')"   | null   || MEMBERS_NAME_UNRESOLVED // Hibernate 7: ['names':['A', 'B']]
+        "members { like('name', '%') }"                         | 0      || ['names':['A', 'A'], 'total':3] // Hibernate 7: ['names':['A'], 'total':3]
+        "members { like('name', '%') }"                         | 1      || ['names':['A', 'B'], 'total':3]
+        "members { like('name', '%') }"                         | 2      || ['names':['B'], 'total':3]
+        "members { like('name', '%') }"                         | 3      || ['names':[], 'total':3]
+        "members { like('name', '%') }"                         | null   || ['names':['A', 'A', 'B']] // Hibernate 7: ['names':['A', 'B']]
+        "join('members', LEFT)"                                 | 0      || ['names':['C', 'A'], 'total':4] // Hibernate 7: ['names':['C', 'A'], 'total':3]
+        "join('members', LEFT)"                                 | 1      || ['names':['A', 'A'], 'total':4] // Hibernate 7: ['names':['A', 'B'], 'total':3]
+        "join('members', LEFT)"                                 | 2      || ['names':['A', 'B'], 'total':4] // Hibernate 7: ['names':['B'], 'total':3]
+        "join('members', LEFT)"                                 | 3      || ['names':['B'], 'total':4] // Hibernate 7: ['names':[], 'total':3]
+        "join('members', LEFT)"                                 | null   || ['names':['C', 'A', 'A', 'B']] // Hibernate 7: ['names':['C', 'A', 'B']]
+        "fetch: [members: 'join'], like('trophies.name', '%')"  | 0      || TROPHIES_NAME_UNRESOLVED // Hibernate 7: ['names':['A', 'B'], 'total':2]
+        "fetch: [members: 'join'], like('trophies.name', '%')"  | 1      || TROPHIES_NAME_UNRESOLVED // Hibernate 7: ['names':['B'], 'total':2]
+        "fetch: [members: 'join'], like('trophies.name', '%')"  | 2      || TROPHIES_NAME_UNRESOLVED // Hibernate 7: ['names':[], 'total':2]
+        "fetch: [members: 'join'], like('trophies.name', '%')"  | 3      || TROPHIES_NAME_UNRESOLVED // Hibernate 7: ['names':[], 'total':2]
+        "fetch: [members: 'join'], like('trophies.name', '%')"  | null   || TROPHIES_NAME_UNRESOLVED // Hibernate 7: ['names':['A', 'B']]
+    }
+
+    private static Map pageOf(String form, Integer offset) {
+        Map arguments = offset == null ? [sort: 'members.name'] : [max: 2, offset: offset, sort: 'members.name']
+        Closure criteria
+        switch (form) {
+            case "join('members'); like('members.name', '%')":
+                criteria = { join('members'); like('members.name', '%') }
+                break
+            case "fetch: [members: 'join'], like('members.name', '%')":
+                arguments.fetch = [members: 'join']
+                criteria = { like('members.name', '%') }
+                break
+            case "members { like('name', '%') }":
+                criteria = { members { like('name', '%') } }
+                break
+            case "join('members', LEFT)":
+                criteria = { join('members', JoinType.LEFT) }
+                break
+            case "fetch: [members: 'join'], like('trophies.name', '%')":
+                arguments.fetch = [members: 'join']
+                criteria = { like('trophies.name', '%') }
+                break
+            default:
+                throw new IllegalArgumentException("Unknown form: ${form}")
+        }
+        def page = RequestedJoinPageTotalTeam.createCriteria().list(arguments, criteria)
+        offset == null ? [names: page*.name] : [names: page*.name, total: page.totalCount]
     }
 
     void 'large maximum does not overflow an in-memory page boundary'() {
