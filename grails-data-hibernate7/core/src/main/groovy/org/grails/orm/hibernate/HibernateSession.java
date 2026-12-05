@@ -349,7 +349,7 @@ public class HibernateSession extends AbstractAttributeStoringSession implements
             builder.setConversionService(getMappingContext().getConversionService());
             builder.setHibernateCompatible(true);
             JpaQueryInfo built = builder.buildDelete();
-            if (hasRequestedSubqueryJoin(criteria.getCriteria())) {
+            if (hasRequestedSubqueryJoin(criteria.getCriteria()) || joinsSiblingTable(criteria)) {
                 return modifyByIdentifiers(session, criteria, null);
             }
             JpaQueryInfo jpaQueryInfo = new JpaQueryInfo(applyRequestedJoins(built.getQuery(), criteria), built.getParameters());
@@ -685,13 +685,11 @@ public class HibernateSession extends AbstractAttributeStoringSession implements
                 }
             }
             if (associatedEntity != null) {
-                // the classes of a hierarchy share a table, unless each concrete class has a table of its own: then
-                // only a class and its subclasses read the tables that a write to the class modifies
-                boolean sameHierarchy = associatedEntity.getRootEntity().equals(entity.getRootEntity());
-                boolean ownTables = persister instanceof UnionSubclassEntityPersister;
-                selectsFromModifiedTable |= sameHierarchy && (!ownTables ||
-                        associatedEntity.getJavaClass().isAssignableFrom(entity.getJavaClass()) ||
-                        entity.getJavaClass().isAssignableFrom(associatedEntity.getJavaClass()));
+                // a class, its superclasses and its subclasses read the tables that a write to the class modifies; a
+                // sibling class reads them only where the classes of the hierarchy share a table, and an update or a
+                // delete then selects the identifiers first, see joinsSiblingTable
+                selectsFromModifiedTable |= associatedEntity.getRootEntity().equals(entity.getRootEntity()) &&
+                        isClassOrSubclass(entity, associatedEntity);
             }
             alias = joinAlias;
             currentEntity = associatedEntity;
@@ -702,6 +700,52 @@ public class HibernateSession extends AbstractAttributeStoringSession implements
                     "Do not request the join type for the update or the delete, and restrict the query with criteria instead.");
         }
         return "EXISTS (SELECT 1 FROM " + from + " WHERE " + correlation + ")";
+    }
+
+    /**
+     * Whether one class is the other, or a superclass or a subclass of it.
+     */
+    private static boolean isClassOrSubclass(PersistentEntity entity, PersistentEntity other) {
+        return other.getJavaClass().isAssignableFrom(entity.getJavaClass()) || entity.getJavaClass().isAssignableFrom(other.getJavaClass());
+    }
+
+    /**
+     * Whether a join type that the criteria request reaches a class of the hierarchy of the queried class that is
+     * neither the class nor one of its superclasses or subclasses, where the classes of the hierarchy share a table,
+     * on a database that does not allow an update or a delete to select from the table that it modifies. The update
+     * or the delete then selects the identifiers of the instances with the join, and writes the instances with those
+     * identifiers, as with Hibernate 5: see {@link #modifyByIdentifiers(Session, QueryableCriteria, Map)}.
+     *
+     * @throws UnsupportedOperationException if another requested join cannot be applied to an update or a delete
+     */
+    private boolean joinsSiblingTable(QueryableCriteria criteria) {
+        if (!(criteria instanceof AbstractDetachedCriteria<?> detachedCriteria)) {
+            return false;
+        }
+        SessionFactoryImplementor factory = (SessionFactoryImplementor) hibernateTemplate.getSessionFactory();
+        PersistentEntity entity = criteria.getPersistentEntity();
+        if (canSelectFromModifiedTable(factory) ||
+                factory.getMappingMetamodel().getEntityDescriptor(entity.getName()) instanceof UnionSubclassEntityPersister) {
+            // the database allows it, or each concrete class has a table of its own
+            return false;
+        }
+        boolean joinsSibling = false;
+        for (Map.Entry<String, JoinType> requestedJoin : detachedCriteria.getJoinTypes().entrySet()) {
+            if (requestedJoin.getValue() == null || requestedJoin.getValue() == JoinType.LEFT ||
+                    // a path that names something else than associations restricts nothing, and one that cannot be
+                    // applied is rejected
+                    buildRequestedJoinRestriction(entity, requestedJoin.getKey(), 0) == null) {
+                continue;
+            }
+            PersistentEntity current = entity;
+            for (String token : requestedJoin.getKey().split("\\.")) {
+                PersistentEntity associated = ((Association<?>) current.getPropertyByName(token)).getAssociatedEntity();
+                joinsSibling |= associated != null && associated.getRootEntity().equals(entity.getRootEntity()) &&
+                        !isClassOrSubclass(entity, associated);
+                current = associated;
+            }
+        }
+        return joinsSibling;
     }
 
     /**
@@ -740,7 +784,7 @@ public class HibernateSession extends AbstractAttributeStoringSession implements
             }
 
             JpaQueryInfo built = builder.buildUpdate(properties);
-            if (hasRequestedSubqueryJoin(criteria.getCriteria())) {
+            if (hasRequestedSubqueryJoin(criteria.getCriteria()) || joinsSiblingTable(criteria)) {
                 return modifyByIdentifiers(session, criteria, properties);
             }
             JpaQueryInfo jpaQueryInfo = new JpaQueryInfo(applyRequestedJoins(built.getQuery(), criteria), built.getParameters());
