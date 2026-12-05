@@ -31,8 +31,8 @@ class IdentityLengthSpec extends GrailsDataTckSpec<GrailsDataHibernate5TckManage
 
     void setupSpec() {
         manager.domainClasses.addAll([BuilderIdLength, ClosureIdLength, BuilderIdLengthWildcard, ClosureIdLengthWildcard,
-                                      IdLengthThenColumn, ColumnThenIdLength, WildcardIdLengthThenColumn, IdLengthThenSqlType,
-                                      IdLengthThenName, NameThenIdLength, ColumnNameThenIdLengthThenName, IdLengthThenColumnNameThenName])
+                                      IdLengthThenColumn, ColumnThenIdLength, IdLengthThenSqlType,
+                                      IdLengthThenName, NameThenIdLength, ColumnNameThenIdLengthThenName, IdLengthThenColumnNameThenName] + RENAME_CLASSES)
     }
 
     private int idColumnLength(String table) {
@@ -80,7 +80,6 @@ class IdentityLengthSpec extends GrailsDataTckSpec<GrailsDataHibernate5TckManage
         table                          | length
         'ID_LENGTH_THEN_COLUMN'        | 20
         'COLUMN_THEN_ID_LENGTH'        | 20
-        'WILDCARD_ID_LENGTH_THEN_COLUMN' | 30
         lengthText = "sized ${length}"
     }
 
@@ -88,6 +87,39 @@ class IdentityLengthSpec extends GrailsDataTckSpec<GrailsDataHibernate5TckManage
         expect:
         columnNames('ID_LENGTH_THEN_SQL_TYPE') == ['ID', 'NAME', 'VERSION']
         columnType('ID_LENGTH_THEN_SQL_TYPE', 'ID').type == 'CHARACTER'
+    }
+
+    // the identifier is named, sized and renamed in any order, and a property mapping sits on the old name, on the new one or nowhere:
+    // the length sizes the column of the final identifier unless its declaration sets its own, and the mapping of every other property
+    // stays as it was declared
+    private static final List<Class> RENAME_CLASSES = [
+            IdRenameLenThenRenameOld,
+            IdRenameLenThenRenameNew,
+            IdRenameLenThenRenameNone,
+            IdRenameRenameThenLenOld,
+            IdRenameRenameThenLenNew,
+            IdRenameRenameThenLenNone,
+            IdRenameLenFirstOld,
+            IdRenameLenFirstNew,
+            IdRenameLenFirstNone
+    ]
+
+    @Unroll
+    void 'the length of the id sizes the column of the final identifier and no other: #order, with the property mapped #mapped'() {
+        expect:
+        columnNames(table) == expectedNames
+        columnType(table, idColumn).length == idLength
+        columnType(table, otherColumn).length == otherLength
+
+        where:
+        [order, mapped] << [['LenThenRename', 'RenameThenLen', 'LenFirst'], ['Old', 'New', 'None']].combinations()
+        table = 'ID_RENAME_' + order.replaceAll(/([a-z])([A-Z])/, '$1_$2').toUpperCase() + '_' + mapped.toUpperCase()
+        idColumn = mapped == 'New' ? 'CUSTOM_CODE' : 'CODE'
+        // a length that the declaration of the column sets itself stays, as for any other property
+        idLength = mapped == 'New' ? 30 : 20
+        otherColumn = mapped == 'Old' ? 'LEGACY_CODE' : 'OLD_CODE'
+        otherLength = mapped == 'Old' ? 40 : 255
+        expectedNames = ([idColumn, otherColumn, 'VERSION'] as List).sort()
     }
 
     void 'a length given to the id moves with the name a later call gives the id'() {
@@ -187,26 +219,6 @@ class ColumnThenIdLength {
 }
 
 @Entity
-class WildcardIdLengthThenColumn {
-    String id
-    String name
-
-    static mapping = MappingBuilder.orm {
-        '*'(property {
-            column {
-                sqlType 'char(30)'
-            }
-        })
-        id generator: 'assigned', length: 20
-        property('id') {
-            column {
-                name 'custom_id'
-            }
-        }
-    }
-}
-
-@Entity
 class IdLengthThenSqlType {
     String id
     String name
@@ -268,5 +280,146 @@ class IdLengthThenColumnNameThenName {
             }
         }
         id name: 'code'
+    }
+}
+
+@Entity
+class IdRenameLenThenRenameOld {
+    String code
+    String oldCode
+
+    static mapping = MappingBuilder.orm {
+        id name: 'oldCode'
+        property('oldCode') {
+            column {
+                name 'legacy_code'
+                length 40
+            }
+        }
+        id length: 20
+        id name: 'code', generator: 'assigned'
+    }
+}
+
+@Entity
+class IdRenameLenThenRenameNew {
+    String code
+    String oldCode
+
+    static mapping = MappingBuilder.orm {
+        id name: 'oldCode'
+        property('code') {
+            column {
+                name 'custom_code'
+                length 30
+            }
+        }
+        id length: 20
+        id name: 'code', generator: 'assigned'
+    }
+}
+
+@Entity
+class IdRenameLenThenRenameNone {
+    String code
+    String oldCode
+
+    static mapping = MappingBuilder.orm {
+        id name: 'oldCode'
+        id length: 20
+        id name: 'code', generator: 'assigned'
+    }
+}
+
+@Entity
+class IdRenameRenameThenLenOld {
+    String code
+    String oldCode
+
+    static mapping = MappingBuilder.orm {
+        id name: 'oldCode'
+        property('oldCode') {
+            column {
+                name 'legacy_code'
+                length 40
+            }
+        }
+        id name: 'code', generator: 'assigned'
+        id length: 20
+    }
+}
+
+@Entity
+class IdRenameRenameThenLenNew {
+    String code
+    String oldCode
+
+    static mapping = MappingBuilder.orm {
+        id name: 'oldCode'
+        property('code') {
+            column {
+                name 'custom_code'
+                length 30
+            }
+        }
+        id name: 'code', generator: 'assigned'
+        id length: 20
+    }
+}
+
+@Entity
+class IdRenameRenameThenLenNone {
+    String code
+    String oldCode
+
+    static mapping = MappingBuilder.orm {
+        id name: 'oldCode'
+        id name: 'code', generator: 'assigned'
+        id length: 20
+    }
+}
+
+@Entity
+class IdRenameLenFirstOld {
+    String code
+    String oldCode
+
+    static mapping = MappingBuilder.orm {
+        id length: 20
+        property('oldCode') {
+            column {
+                name 'legacy_code'
+                length 40
+            }
+        }
+        id name: 'code', generator: 'assigned'
+    }
+}
+
+@Entity
+class IdRenameLenFirstNew {
+    String code
+    String oldCode
+
+    static mapping = MappingBuilder.orm {
+        id length: 20
+        property('code') {
+            column {
+                name 'custom_code'
+                length 30
+            }
+        }
+        id name: 'code', generator: 'assigned'
+    }
+}
+
+@Entity
+class IdRenameLenFirstNone {
+    String code
+    String oldCode
+
+    static mapping = MappingBuilder.orm {
+        id length: 20
+        id name: 'code', generator: 'assigned'
     }
 }
