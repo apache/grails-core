@@ -669,9 +669,10 @@ public class HibernateQuery extends Query {
     /**
      * Sets whether the criteria compare as the statement of an update or a delete does, also in their subqueries, for
      * the query that selects the instances that the update or the delete writes: a property that is not equal to a
-     * value does not match a null, a {@code null} in a list of values matches nothing, and a subquery without a
-     * projection selects its instances. A query that lists instances matches a null for a property that is not equal
-     * to a value, and selects the property that it compares from a subquery without a projection.
+     * value does not match a null, a comparison with {@code null} and a {@code null} in a list of values match nothing,
+     * and a subquery without a projection selects its instances. A query that lists instances matches a null for a
+     * property that is not equal to a value, rejects a property that is equal, greater or less than {@code null}, and
+     * selects the property that it compares from a subquery without a projection.
      */
     public void setComparedAsStatement(boolean comparedAsStatement) {
         this.comparedAsStatement = comparedAsStatement;
