@@ -18,6 +18,7 @@
  */
 package org.grails.orm.hibernate.query;
 
+import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -188,15 +189,40 @@ public abstract class AbstractHibernateCriterionAdapter {
             @Override
             public Criterion toHibernateCriterion(AbstractHibernateQuery hibernateQuery, Query.Criterion criterion, String alias) {
                 DetachedAssociationCriteria<?> existing = (DetachedAssociationCriteria<?>) criterion;
-                if (existing.getAlias() == null) {
-                    alias = hibernateQuery.handleAssociationQuery(existing.getAssociation(), existing.getCriteria());
-                }
-                else {
+                // a block without criteria is not a branch of an or: it keeps its join
+                final boolean emptyBlock = existing.getCriteria().isEmpty();
+                final boolean inOr = !emptyBlock && hibernateQuery.isInDisjunction();
+                final boolean branchOfOr = existing.getAlias() == null && inOr;
+                if (existing.getAlias() != null) {
                     alias = hibernateQuery.handleAssociationQuery(existing.getAssociation(), existing.getCriteria(), existing.getAlias());
                 }
+                else if (branchOfOr) {
+                    alias = hibernateQuery.handleOrBranchAssociationQuery(existing.getAssociation());
+                }
+                else {
+                    alias = hibernateQuery.handleAssociationQuery(existing.getAssociation(), existing.getCriteria());
+                }
+                // a block that is a branch of an or asks for an associated entity, and so does a block that reuses the left
+                // join of one, whether or not it names an alias: a missing associated entity is a null that a null test in the
+                // block would match, and the inner join that a named block was left it out
+                final boolean requiresAssociated = hibernateQuery.isLeftBlockAlias(alias);
                 Association association = existing.getAssociation();
                 hibernateQuery.associationStack.add(association);
                 Junction conjunction = Restrictions.conjunction();
+                if (requiresAssociated) {
+                    Criterion associated = hibernateQuery.requirementOf(alias);
+                    if (!inOr) {
+                        // outside an or, or without criteria, the whole query requires it; a block in an or, named or not,
+                        // requires it of its own branch, so that the other branches still find the instances without it
+                        hibernateQuery.addToRootCriteria(associated);
+                    }
+                    else if (hibernateQuery.negationRequirements != null) {
+                        hibernateQuery.negationRequirements.add(associated);
+                    }
+                    else {
+                        conjunction.add(associated);
+                    }
+                }
                 try {
                     applySubCriteriaToJunction(association.getAssociatedEntity(), hibernateQuery, existing.getCriteria(), conjunction, alias);
                     return conjunction;
@@ -236,15 +262,45 @@ public abstract class AbstractHibernateCriterionAdapter {
             @Override
             public Criterion toHibernateCriterion(AbstractHibernateQuery hibernateQuery, Query.Disjunction criterion, String alias) {
                 Disjunction disjunction = Restrictions.disjunction();
-                applySubCriteriaToJunction(hibernateQuery.getEntity(), hibernateQuery, criterion.getCriteria(), disjunction, alias);
+                List<org.hibernate.criterion.Criterion> negationRequirements = hibernateQuery.negationRequirements;
+                hibernateQuery.negationRequirements = null;
+                hibernateQuery.disjunctionDepth++;
+                try {
+                    applySubCriteriaToJunction(hibernateQuery.getEntity(), hibernateQuery, criterion.getCriteria(), disjunction, alias);
+                }
+                finally {
+                    hibernateQuery.disjunctionDepth--;
+                    hibernateQuery.negationRequirements = negationRequirements;
+                }
                 return disjunction;
             }
         });
         criterionAdaptors.put(Query.Negation.class, new CriterionAdaptor<Query.Negation>() {
             @Override
             public Criterion toHibernateCriterion(AbstractHibernateQuery hibernateQuery, Query.Negation criterion, String alias) {
-                CriterionAdaptor<Query.Disjunction> adapter = (CriterionAdaptor<Query.Disjunction>) criterionAdaptors.get(Query.Disjunction.class);
-                return Restrictions.not(adapter.toHibernateCriterion(hibernateQuery, new Query.Disjunction(criterion.getCriteria()), alias));
+                // the criteria of a negation are joined with or, but they are not branches of an or: a block in one keeps its
+                // join, unless the negation is itself in an or
+                Disjunction disjunction = Restrictions.disjunction();
+                final boolean outermostInOr = hibernateQuery.disjunctionDepth > 0 && hibernateQuery.negationRequirements == null;
+                List<org.hibernate.criterion.Criterion> required = new ArrayList<>();
+                if (outermostInOr) {
+                    hibernateQuery.negationRequirements = required;
+                }
+                try {
+                    applySubCriteriaToJunction(hibernateQuery.getEntity(), hibernateQuery, criterion.getCriteria(), disjunction, alias);
+                }
+                finally {
+                    if (outermostInOr) {
+                        hibernateQuery.negationRequirements = null;
+                    }
+                }
+                Criterion negation = Restrictions.not(disjunction);
+                if (required.isEmpty()) {
+                    return negation;
+                }
+                Conjunction conjunction = Restrictions.conjunction();
+                required.forEach(conjunction::add);
+                return conjunction.add(negation);
             }
         });
     }
