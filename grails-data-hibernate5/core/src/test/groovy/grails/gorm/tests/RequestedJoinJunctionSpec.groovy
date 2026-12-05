@@ -127,7 +127,7 @@ class RequestedJoinJunctionSpec extends GrailsDataTckSpec<GrailsDataHibernate5Tc
     }
 
     @Unroll
-    void 'a static list with #fetch and ignoreCase #ignoreCase sorts #expected'() {
+    void 'a static list with #fetch and ignoreCase #ignoreCase.inspect() sorts #expected'() {
         expect:
         names(RequestedJoinJunctionTeam.list([sort: 'name', fetch: fetch] + ignoreCase)) == expected
         names(RequestedJoinJunctionTeam.list([sort: 'name', max: 1, fetch: fetch] + ignoreCase)) == expected.split(' ')[0]
@@ -151,7 +151,7 @@ class RequestedJoinJunctionSpec extends GrailsDataTckSpec<GrailsDataHibernate5Tc
     }
 
     @Unroll
-    void 'a static list that fetches a bag with a join type and ignoreCase #ignoreCase sorts #expected'() {
+    void 'a static list that fetches a bag with a join type and ignoreCase #ignoreCase.inspect() sorts #expected'() {
         expect:
         names(RequestedJoinJunctionTeam.list([sort: 'name', fetch: [members: JoinType.LEFT]] + ignoreCase)) == expected
 

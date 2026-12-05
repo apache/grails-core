@@ -37,7 +37,6 @@ import grails.gorm.annotation.Entity
  * <ul>
  *     <li>the base specification is the one of the Hibernate 5 module, with the same configuration but the proxy factory
  *     of Hibernate 7, given the identity generator that the Hibernate 7 TCK manager configures for every entity</li>
- *     <li>the Hibernate 7 specification prints each observation with {@code println}; this one does not</li>
  * </ul>
  */
 class RequestedJoinAliasBagTotalSpec extends HibernateGormDatastoreSpec {
