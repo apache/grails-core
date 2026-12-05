@@ -26,7 +26,6 @@ import org.grails.forge.application.ApplicationType
 import org.grails.forge.cli.CommandFixture
 import org.grails.forge.cli.CommandSpec
 import org.grails.forge.cli.ForgeCli
-import org.grails.forge.cli.SpecWaits
 import spock.lang.IgnoreIf
 import spock.lang.Unroll
 
@@ -136,15 +135,11 @@ class LinkedWrapperStopAppSpec extends CommandSpec implements CommandFixture {
         new File(dir, 'grails-app').mkdirs()
         int port = new ServerSocket(0).withCloseable { ServerSocket socket -> socket.localPort }
 
-        when:
+        when: 'run-app, which returns once the application answers: the build opens the port, writes server.pid, and only then takes a connection'
         int exit = ForgeCli.execute(beanContext, 'run-app', '--detach', '--port', port as String, '--ready-timeout', '600')
-        File marker = new File(dir, 'server.pid')
-        SpecWaits.eventually {
-            assert marker.isFile() && marker.text.endsWith('\n')
-        }
-        long building = marker.text.trim() as long
+        // held as soon as the command has returned, with what it printed and what it left where it failed: nothing is waited for
+        long building = DetachedStart.started(exit, dir, port, out.toString(), started)
         Map record = new JsonSlurper().parse(new File(dir, '.grails/run/app.json')) as Map
-        started.addAll([building, record.pid as long])
 
         then:
         exit == 0
@@ -157,8 +152,9 @@ class LinkedWrapperStopAppSpec extends CommandSpec implements CommandFixture {
         int stopped = ForgeCli.execute(beanContext, 'stop-app')
 
         then:
-        stopped == 0
+        // where stop-app fails, the line that says why is shown before its exit code
         errors() == []
+        stopped == 0
         !alive(building) && !alive(record.pid as long)
         !ApplicationPort.isOpen(port)
         !new File(dir, '.grails/run/app.json').exists()

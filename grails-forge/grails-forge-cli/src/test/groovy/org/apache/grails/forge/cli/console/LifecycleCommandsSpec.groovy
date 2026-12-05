@@ -521,7 +521,7 @@ class LifecycleCommandsSpec extends CommandSpec implements CommandFixture {
 
         when:
         int exit = ForgeCli.execute(beanContext, 'run-app', '--detach', '--port', port as String, '-Dpassword=hunter2')
-        long server = pid('server.pid')
+        long server = startedApplication(exit, port)
         long child = pid('child.pid')
         Map record = record()
 
@@ -994,7 +994,7 @@ class LifecycleCommandsSpec extends CommandSpec implements CommandFixture {
 
         when:
         int exit = ForgeCli.execute(beanContext, 'run-app', '--port', port as String)
-        long server = pid('server.pid')
+        long server = startedApplication(exit, port)
 
         then:
         exit == 0
@@ -1036,7 +1036,7 @@ class LifecycleCommandsSpec extends CommandSpec implements CommandFixture {
 
         when:
         int exit = ForgeCli.execute(beanContext, 'run-app', '--port', port as String)
-        long server = pid('server.pid')
+        long server = startedApplication(exit, port)
         Map record = record()
 
         then: 'the application is no process below the one that was recorded'
@@ -1070,7 +1070,7 @@ class LifecycleCommandsSpec extends CommandSpec implements CommandFixture {
 
         when:
         int exit = ForgeCli.execute(beanContext, 'run-app', '--port', port as String, '--ready-timeout', SpecWaits.boundSeconds as String)
-        long server = pid('server.pid')
+        long server = startedApplication(exit, port)
         Map record = record()
         out.reset()
         long asked = System.nanoTime()
@@ -1716,7 +1716,7 @@ class LifecycleCommandsSpec extends CommandSpec implements CommandFixture {
 
         when:
         int exit = ForgeCli.execute(beanContext, 'run', '--detach', '--port', port as String)
-        long server = pid('server.pid')
+        long server = startedApplication(exit, port)
         Map record = record()
 
         then: 'what run-app --detach does, and says by the name of run-app'
@@ -1978,7 +1978,7 @@ class LifecycleCommandsSpec extends CommandSpec implements CommandFixture {
 
         when:
         int exit = ForgeCli.execute(beanContext, 'run-app', '--detach', '--port', port as String)
-        long server = pid('server.pid')
+        long server = startedApplication(exit, port)
         Map record = record()
 
         then: 'the application is no process below the one that was recorded'
@@ -2007,7 +2007,7 @@ class LifecycleCommandsSpec extends CommandSpec implements CommandFixture {
 
         when:
         int exit = ForgeCli.execute(beanContext, 'run-app', '--detach', '--port', port as String)
-        long server = pid('server.pid')
+        long server = startedApplication(exit, port)
         Map record = record()
         out.reset()
         int stopped = ForgeCli.execute(beanContext, 'stop-app')
@@ -2154,7 +2154,7 @@ class LifecycleCommandsSpec extends CommandSpec implements CommandFixture {
 
         when:
         int exit = ForgeCli.execute(beanContext, 'run-app', '--detach', '--port', port as String, '--ready-timeout', SpecWaits.boundSeconds as String)
-        long building = pid('server.pid')
+        long building = startedApplication(exit, port)
         Map record = record()
 
         then:
@@ -2272,6 +2272,13 @@ class LifecycleCommandsSpec extends CommandSpec implements CommandFixture {
         } catch (SocketTimeoutException ignored) {
             return true
         }
+    }
+
+    // The process of the application a run-app that has returned started, from server.pid, which the application of
+    // every fixture here writes before it takes a connection: the file is there when the command has returned, and is
+    // not waited for. A start that failed fails here, with the exit code and what there is to see of it (DetachedStart).
+    private long startedApplication(int exit, int port) {
+        return DetachedStart.started(exit, dir, port, out.toString(), started)
     }
 
     private long pid(String name) {
