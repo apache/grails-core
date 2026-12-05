@@ -45,8 +45,10 @@ import org.grails.orm.hibernate.HibernateDatastore
 /**
  * {@code findWhere} and {@code findAllWhere} with an entity graph hint that names one {@code List} that Hibernate maps
  * as a bag, next to a join type in the {@code fetch} argument for another such {@code List}: both collections hold
- * each of their elements once. The rows without a join type show that the graph alone fetches its collection and
- * leaves the other to be loaded when it is read. The initialization is captured before the collections are read.
+ * each of their elements once. Such a {@code List} is a bag, so it is loaded as a {@code Collection} is next to an
+ * entity graph: the query fetches the collection of the graph and loads the one of the {@code fetch} argument after
+ * it. The rows without a join type show that the graph alone fetches its collection and leaves the other to be loaded
+ * when it is read. The initialization is captured before the collections are read.
  */
 class RequestedJoinListBagGraphSpec extends Specification {
 

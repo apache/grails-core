@@ -29,7 +29,9 @@ import jakarta.persistence.criteria.JoinType
 /**
  * An inner join of a collection below a right join of its owner keeps the rows without an instance of the query,
  * and the count and the total agree with the list. The join type of the collection is not applied there, as on
- * 8.0.x, which the pending feature records. Each operation is observed by itself, next to the equivalent HQL.
+ * 8.0.x, which the pending feature records. A collection of an association of the right-joined instance restricts
+ * the query to the instances for which its inner join has a row, which the rows without an instance have not. Each
+ * operation is observed by itself, next to the equivalent HQL.
  */
 class RequestedJoinRightOwnerCollectionSpec extends HibernateGormDatastoreSpec {
 
@@ -37,7 +39,8 @@ class RequestedJoinRightOwnerCollectionSpec extends HibernateGormDatastoreSpec {
             'from RequestedJoinRightOwnerCollectionBook b right join b.author a inner join a.tags t'
 
     void setupSpec() {
-        manager.registerDomainClasses(RequestedJoinRightOwnerCollectionAuthor, RequestedJoinRightOwnerCollectionBook)
+        manager.registerDomainClasses(RequestedJoinRightOwnerCollectionAuthor, RequestedJoinRightOwnerCollectionBook,
+                RequestedJoinRightOwnerCollectionPublisher, RequestedJoinRightOwnerCollectionWriter, RequestedJoinRightOwnerCollectionNovel)
     }
 
     void setup() {
@@ -82,6 +85,99 @@ class RequestedJoinRightOwnerCollectionSpec extends HibernateGormDatastoreSpec {
 
         where:
         form << ['block-local', 'parent-first', 'collection-first']
+    }
+
+    /**
+     * The inner join of the tags of the publisher of the writer restricts the novels to those whose writer's
+     * publisher has a tag, which the row of the right join without a novel has not, so the list, the count and the
+     * page have the linked novel only, as with Hibernate 5. 8.0.x ignored the join type of the path and kept that
+     * row in the list, and counted the novels:
+     * <table>
+     * <tr><th>form</th><th>8.0.x</th><th>here and with Hibernate 5</th></tr>
+     * <tr><td>parent-first</td><td>list and page: the novel and a null; count and total 1</td><td>list and page: the novel; count and total 1</td></tr>
+     * <tr><td>collection-first</td><td>list and page: the novel and a null; count and total 1</td><td>list and page: the novel; count and total 1</td></tr>
+     * <tr><td>no-collection</td><td>list and page: the novel and a null; count and total 1</td><td>list and page: the novel and a null; count and total 2</td></tr>
+     * </table>
+     */
+    @Unroll
+    void '#form lists, counts and pages #expectedRows when the collection belongs to an association of the right-joined writer'() {
+        given: 'two writers, each with a publisher that has a tag, and a novel of one of them'
+        final linkedPublisher = new RequestedJoinRightOwnerCollectionPublisher(name: 'Linked publisher')
+                .addToTags('linked-tag').save(failOnError: true)
+        final unmatchedPublisher = new RequestedJoinRightOwnerCollectionPublisher(name: 'Unmatched publisher')
+                .addToTags('unmatched-tag').save(failOnError: true)
+        final linkedWriter = new RequestedJoinRightOwnerCollectionWriter(name: 'Linked writer', publisher: linkedPublisher)
+                .save(failOnError: true)
+        new RequestedJoinRightOwnerCollectionWriter(name: 'Unmatched writer', publisher: unmatchedPublisher)
+                .save(failOnError: true)
+        new RequestedJoinRightOwnerCollectionNovel(title: 'Linked novel', writer: linkedWriter)
+                .save(failOnError: true, flush: true)
+        RequestedJoinRightOwnerCollectionNovel.withSession { session -> session.clear() }
+
+        when:
+        final hql = measureNovelHql(form)
+        final requested = measureNovels(form)
+
+        then: 'both writers have a tag, so the HQL keeps the row of the writer without a novel'
+        final Map hqlRows = [size: 2, titles: ['Linked novel'], nulls: 1]
+        hql == [list: hqlRows, count: 2L, page: [rows: hqlRows, total: 2L]]
+
+        and: 'the requested joins restrict the novels to those whose writer has a publisher with a tag'
+        requested == [list: expectedRows, count: expectedRows.size as Long, page: [rows: expectedRows, total: expectedRows.size]]
+
+        where:
+        form               || expectedRows
+        'parent-first'     || [size: 1, titles: ['Linked novel'], nulls: 0]
+        'collection-first' || [size: 1, titles: ['Linked novel'], nulls: 0]
+        'no-collection'    || [size: 2, titles: ['Linked novel'], nulls: 1]
+    }
+
+    private static DetachedCriteria<RequestedJoinRightOwnerCollectionNovel> novelCriteria(String form) {
+        final query = new DetachedCriteria<RequestedJoinRightOwnerCollectionNovel>(RequestedJoinRightOwnerCollectionNovel)
+        if (form == 'collection-first') {
+            query.join('writer.publisher.tags', JoinType.INNER)
+        }
+        query.join('writer', JoinType.RIGHT)
+        if (form == 'parent-first') {
+            query.join('writer.publisher.tags', JoinType.INNER)
+        }
+        query
+    }
+
+    private static Map measureNovels(String form) {
+        final Map actual = [:]
+        actual.list = observe {
+            summarizeRows(novelCriteria(form).list())
+        }
+        actual.count = observe {
+            novelCriteria(form).count()
+        }
+        actual.page = observe {
+            final page = novelCriteria(form).list(max: 10)
+            [rows: summarizeRows(page), total: observe { page.totalCount }]
+        }
+        actual
+    }
+
+    private static Map measureNovelHql(String form) {
+        String from = 'from RequestedJoinRightOwnerCollectionNovel n right join n.writer w'
+        if (form != 'no-collection') {
+            from += ' join w.publisher p join p.tags t'
+        }
+        final Map actual = [:]
+        actual.list = observe {
+            summarizeRows(RequestedJoinRightOwnerCollectionNovel.executeQuery('select n ' + from))
+        }
+        actual.count = observe {
+            RequestedJoinRightOwnerCollectionNovel.executeQuery('select count(*) ' + from).first()
+        }
+        actual.page = observe {
+            final rows = RequestedJoinRightOwnerCollectionNovel.executeQuery('select n ' + from, [:], [max: 10])
+            [rows: summarizeRows(rows), total: observe {
+                RequestedJoinRightOwnerCollectionNovel.executeQuery('select count(*) ' + from).first()
+            }]
+        }
+        actual
     }
 
     private static Map measureRequested(String form) {
@@ -183,4 +279,24 @@ class RequestedJoinRightOwnerCollectionAuthor {
 class RequestedJoinRightOwnerCollectionBook {
     String title
     RequestedJoinRightOwnerCollectionAuthor author
+}
+
+@Entity
+class RequestedJoinRightOwnerCollectionPublisher {
+    String name
+    Set<String> tags
+
+    static hasMany = [tags: String]
+}
+
+@Entity
+class RequestedJoinRightOwnerCollectionWriter {
+    String name
+    RequestedJoinRightOwnerCollectionPublisher publisher
+}
+
+@Entity
+class RequestedJoinRightOwnerCollectionNovel {
+    String title
+    RequestedJoinRightOwnerCollectionWriter writer
 }

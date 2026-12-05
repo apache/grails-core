@@ -76,6 +76,11 @@ class RequestedJoinBulkIdentifierSpec extends GrailsDataTckSpec<GrailsDataHibern
         'deleteAll' || []
     }
 
+    /**
+     * {@code inList('next', subquery)} keeps the nodes whose {@code next} is a node that the subquery selects, which is
+     * the second node, so the first node is the one to update, with or without the inner join of the tags, which every
+     * node has.
+     */
     @Unroll
     void 'updateAll with a subquery that selects the second node itself changes the first node with requestedJoin=#requestedJoin'() {
         given: 'a ring first -> second -> third -> first, with a tag on every node'
