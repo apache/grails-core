@@ -104,6 +104,81 @@ class ${name} {
         outcome = refused ? 'refused' : 'a value'
     }
 
+    private static Class<?> compileEntityInEmbedded(String body) {
+        String name = nextName()
+        new GroovyClassLoader().parseClass("""
+import grails.gorm.annotation.Entity
+import org.grails.datastore.gorm.query.transform.ApplyDetachedCriteriaTransform
+
+class ${name}Inner {
+    Integer qty
+}
+
+@Entity
+class ${name}Category {
+    Integer qty
+    ${name}Inner inner
+    static embedded = ['inner']
+}
+
+class ${name}Middle {
+    Integer qty
+    ${name}Category category
+}
+
+@ApplyDetachedCriteriaTransform
+@Entity
+class ${name} {
+    Integer qty
+    ${name}Middle stats
+    ${name}Category direct
+    static embedded = ['stats']
+
+    static query() {
+        def helpers = [1, 2]
+        ${name}.where {
+            ${body}
+        }
+    }
+}
+""")
+    }
+
+    // the innermost block decides: the block of an embedded value refuses the aggregate, the block of an entity, also when it is
+    // inside the block of an embedded value, takes it as it does anywhere else
+    private static final Map<String, String> BLOCK_PATHS = [
+            'an embedded value'                              : 'stats { QUERY }',
+            'an entity in an embedded value'                 : 'stats { category { QUERY } }',
+            'an embedded value in an entity in one'          : 'stats { category { inner { QUERY } } }',
+            'an entity outside any embedded value'           : 'direct { QUERY }',
+            'an embedded value in an entity'                 : 'direct { inner { QUERY } }',
+    ].asImmutable()
+
+    void "the call #receiver#function(#arguments) inside the block of #path is #outcome"() {
+        given:
+        String body = BLOCK_PATHS[path].replace('QUERY', "qty > ${receiver}${function}(${arguments})")
+
+        when:
+        MultipleCompilationErrorsException error = null
+        try {
+            compileEntityInEmbedded(body)
+        } catch (MultipleCompilationErrorsException e) {
+            error = e
+        }
+
+        then:
+        (error != null) == refused
+        !refused || error.message.contains('inside the block of the embedded property')
+        !refused || error.message.contains("\"${innermostEmbedded}\"")
+
+        where:
+        [path, function, receiver, arguments] << [BLOCK_PATHS.keySet().toList(), ['avg', 'max', 'sum', 'count'], ['', 'helpers.'], ['qty', '']].combinations()
+        refused = path in ['an embedded value', 'an embedded value in an entity in one', 'an embedded value in an entity'] &&
+                receiver == '' && arguments == 'qty'
+        innermostEmbedded = path == 'an embedded value' ? 'stats' : 'inner'
+        outcome = refused ? 'refused' : 'compiled'
+    }
+
     void "a name the query declares or reads is not taken for the parameter of the generated closure: #kind #variable #position #function"() {
         given:
         String name = nextName()
