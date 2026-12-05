@@ -28,6 +28,9 @@ import jakarta.servlet.http.HttpServletResponse
 
 import org.springframework.beans.BeansException
 import org.springframework.security.core.AuthenticationException
+import org.springframework.security.web.PortMapper
+import org.springframework.security.web.PortResolver
+import org.springframework.security.web.RedirectStrategy
 import org.springframework.security.web.AuthenticationEntryPoint
 import org.springframework.security.web.authentication.Http403ForbiddenEntryPoint
 
@@ -167,6 +170,39 @@ class X509EntryPointSpec extends Specification implements GrailsWebUnitTest {
         [flag, configured, url, ajaxUrl, expected, starts] << entryPointRows()
     }
 
+    private static List failurePointRows() {
+        List rows = []
+        // each class fails at one point of building the definition of the login form, or at none; the table says where
+        [[X509AjaxBothConstructorsEntryPoint, 'nowhere', true], [X509ProtectedConstructorEntryPoint, 'nowhere, with a protected constructor', true],
+         [X509ThrowingConstructorEntryPoint, 'the constructor', false], [X509ThrowingAjaxUrlEntryPoint, 'the Ajax login URL setter', false],
+         [X509ThrowingForceHttpsEntryPoint, 'the force HTTPS setter', false], [X509ThrowingUseForwardEntryPoint, 'the use forward setter', false],
+         [X509ThrowingPortMapperEntryPoint, 'the port mapper setter', false], [X509ThrowingPortResolverEntryPoint, 'the port resolver setter', false],
+         [X509ThrowingRedirectStrategyEntryPoint, 'the redirect strategy setter', false], [X509ThrowingInitEntryPoint, 'the initialization', false],
+        ].each { List kind ->
+            [true, 'true', false].each { Object flag ->
+                ['/login/auth', 'https://idp.example.com/login'].each { Object url ->
+                    ['/login/authAjax', null].each { Object ajaxUrl ->
+                        rows << [kind[0], kind[1], flag, url, ajaxUrl, kind[2] && flag in [true, 'true']]
+                    }
+                }
+            }
+        }
+        rows
+    }
+
+    @Unroll
+    void 'a class that fails at #failsAt, with the continue setting #flag, the login URL #url and the Ajax URL #ajaxUrl, keeps the login form entry point: #keeps'() {
+        when:
+        Object bean = entryPoint(flag, url, configured, ajaxUrl)
+
+        then: 'the application starts, and the entry point goes to the login form only when its whole definition was built'
+        bean.class == configured
+        (applicationContext.getBeanDefinition('authenticationEntryPoint').constructorArgumentValues.argumentCount == 1) == keeps
+
+        where:
+        [configured, failsAt, flag, url, ajaxUrl, keeps] << failurePointRows()
+    }
+
     void 'the filter is told the setting as one boolean, also when it is the string #value'() {
         when:
         entryPoint(value)
@@ -223,5 +259,142 @@ class X509AjaxBothConstructorsEntryPoint extends AjaxAwareAuthenticationEntryPoi
 
     X509AjaxBothConstructorsEntryPoint(String loginUrl) {
         super(loginUrl)
+    }
+}
+
+class X509ProtectedConstructorEntryPoint extends AjaxAwareAuthenticationEntryPoint {
+    protected X509ProtectedConstructorEntryPoint(String loginUrl) {
+        super(loginUrl)
+    }
+
+    X509ProtectedConstructorEntryPoint() {
+        super('/login/auth')
+    }
+}
+
+class X509ThrowingConstructorEntryPoint extends AjaxAwareAuthenticationEntryPoint {
+    X509ThrowingConstructorEntryPoint() {
+        super('/login/auth')
+    }
+
+    X509ThrowingConstructorEntryPoint(String loginUrl) {
+        super('/login/auth')
+        throw new IllegalStateException('the constructor of the login form fails')
+    }
+}
+
+class X509ThrowingAjaxUrlEntryPoint extends AjaxAwareAuthenticationEntryPoint {
+    X509ThrowingAjaxUrlEntryPoint() {
+        super('/login/auth')
+    }
+
+    X509ThrowingAjaxUrlEntryPoint(String loginUrl) {
+        super(loginUrl)
+    }
+
+    @Override
+    void setAjaxLoginFormUrl(String url) {
+        throw new IllegalStateException('the Ajax login URL setter fails')
+    }
+}
+
+class X509ThrowingForceHttpsEntryPoint extends AjaxAwareAuthenticationEntryPoint {
+    X509ThrowingForceHttpsEntryPoint() {
+        super('/login/auth')
+    }
+
+    X509ThrowingForceHttpsEntryPoint(String loginUrl) {
+        super(loginUrl)
+    }
+
+    @Override
+    void setForceHttps(boolean forceHttps) {
+        throw new IllegalStateException('the force HTTPS setter fails')
+    }
+}
+
+class X509ThrowingUseForwardEntryPoint extends AjaxAwareAuthenticationEntryPoint {
+    X509ThrowingUseForwardEntryPoint() {
+        super('/login/auth')
+    }
+
+    X509ThrowingUseForwardEntryPoint(String loginUrl) {
+        super(loginUrl)
+    }
+
+    @Override
+    void setUseForward(boolean useForward) {
+        throw new IllegalStateException('the use forward setter fails')
+    }
+}
+
+class X509ThrowingPortMapperEntryPoint extends AjaxAwareAuthenticationEntryPoint {
+    X509ThrowingPortMapperEntryPoint() {
+        super('/login/auth')
+    }
+
+    X509ThrowingPortMapperEntryPoint(String loginUrl) {
+        super(loginUrl)
+    }
+
+    @Override
+    void setPortMapper(PortMapper portMapper) {
+        throw new IllegalStateException('the port mapper setter fails')
+    }
+}
+
+class X509ThrowingPortResolverEntryPoint extends AjaxAwareAuthenticationEntryPoint {
+    X509ThrowingPortResolverEntryPoint() {
+        super('/login/auth')
+    }
+
+    X509ThrowingPortResolverEntryPoint(String loginUrl) {
+        super(loginUrl)
+    }
+
+    @Override
+    void setPortResolver(PortResolver portResolver) {
+        throw new IllegalStateException('the port resolver setter fails')
+    }
+}
+
+class X509ThrowingRedirectStrategyEntryPoint extends AjaxAwareAuthenticationEntryPoint {
+    X509ThrowingRedirectStrategyEntryPoint() {
+        super('/login/auth')
+    }
+
+    X509ThrowingRedirectStrategyEntryPoint(String loginUrl) {
+        super(loginUrl)
+    }
+
+    @Override
+    void setRedirectStrategy(RedirectStrategy redirectStrategy) {
+        throw new IllegalStateException('the redirect strategy setter fails')
+    }
+}
+
+class X509ThrowingInitEntryPoint extends AjaxAwareAuthenticationEntryPoint {
+    X509ThrowingInitEntryPoint() {
+        super('/login/auth')
+    }
+
+    X509ThrowingInitEntryPoint(String loginUrl) {
+        super(loginUrl)
+    }
+
+    private boolean formProperties
+
+    @Override
+    void setUseForward(boolean useForward) {
+        formProperties = true
+        super.setUseForward(useForward)
+    }
+
+    @Override
+    void afterPropertiesSet() {
+        if (formProperties) {
+            throw new IllegalStateException('the initialization of the login form fails')
+        }
+        super.afterPropertiesSet()
     }
 }
