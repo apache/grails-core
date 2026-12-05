@@ -519,6 +519,72 @@ class AggregateSubquerySpec extends GrailsDataTckSpec<GrailsDataMongoTckManager>
         changed == 1
         updated*.firstName == ['Barney']
     }
+
+    private static final Map<String, Closure> SUBQUERIES = [
+        'the maximum'          : { projections { max('age') } },
+        'the minimum'          : { projections { min('age') } },
+        'the average'          : { projections { avg('age') } },
+        'the sum'              : { projections { sum('age') } },
+        'the sum of no value'  : { eq('firstName', 'ageless'); projections { sum('age') } },
+    ]
+
+    private static final Map<String, Number> SUBQUERY_VALUES = [
+        'the maximum': 30, 'the minimum': 0, 'the average': 15, 'the sum': 60, 'the sum of no value': null,
+    ]
+
+    private static final Map<String, Closure> OPERATORS = [
+        eq: { a, v -> a == v }, ne: { a, v -> a != v }, gt: { a, v -> a > v }, ge: { a, v -> a >= v },
+        lt: { a, v -> a < v }, le: { a, v -> a <= v },
+    ]
+
+    /** five people: three with ages, one whose age is zero, and one with no age at all */
+    private void seedTable() {
+        [['a10', 10], ['b20', 20], ['c30', 30], ['zero', 0], ['ageless', null]].each {
+            new AggSubPerson(firstName: it[0], age: it[1]).save(flush: true, failOnError: true)
+        }
+        manager.session.clear()
+    }
+
+    void "a comparison against #subquery with #operator, #negation, is #form as SQL compares: the person with no age is never selected, and a sum of no value selects nobody"() {
+        given:
+        seedTable()
+        Number value = SUBQUERY_VALUES[subquery]
+        Map<String, Integer> ages = ['a10': 10, 'b20': 20, 'c30': 30, 'zero': 0, 'ageless': null]
+        // three-valued: a comparison with no age or with no value is unknown, and so is its negation
+        Set<String> expected = ages.findAll { name, age ->
+            age != null && value != null && (negation == 'plain' ? OPERATORS[operator].call(age, value) : !OPERATORS[operator].call(age, value))
+        }.keySet()
+        DetachedCriteria<AggSubPerson> sub = new DetachedCriteria<AggSubPerson>(AggSubPerson).build(SUBQUERIES[subquery])
+        String op = operator
+        DetachedCriteria<AggSubPerson> query = new DetachedCriteria<AggSubPerson>(AggSubPerson).build(negation == 'plain' ?
+                { "$op"('age', sub) } : { not { "$op"('age', sub) } })
+
+        when:
+        def outcome
+        if (form == 'listed') {
+            outcome = query.list()*.firstName as Set
+        } else if (form == 'updated') {
+            long updated = query.updateAll(firstName: 'changed')
+            manager.session.clear()
+            outcome = [count: updated, names: AggSubPerson.findAllByFirstName('changed').size()]
+        } else {
+            long deleted = query.deleteAll()
+            manager.session.clear()
+            outcome = [count: deleted, left: AggSubPerson.list()*.firstName as Set]
+        }
+
+        then:
+        if (form == 'listed') {
+            assert outcome == expected
+        } else if (form == 'updated') {
+            assert outcome == [count: expected.size() as long, names: expected.size()]
+        } else {
+            assert outcome == [count: expected.size() as long, left: (ages.keySet() - expected) as Set]
+        }
+
+        where:
+        [subquery, operator, negation, form] << [SUBQUERIES.keySet().toList(), OPERATORS.keySet().toList(), ['plain', 'negated'], ['listed', 'updated', 'deleted']].combinations()
+    }
 }
 
 @Entity

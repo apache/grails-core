@@ -46,6 +46,7 @@ import org.bson.codecs.configuration.CodecRegistry;
 import org.springframework.dao.InvalidDataAccessResourceUsageException;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
 
+import grails.gorm.DetachedCriteria;
 import grails.mongodb.geo.Box;
 import grails.mongodb.geo.Circle;
 import grails.mongodb.geo.Distance;
@@ -497,7 +498,7 @@ public class MongoQuery extends BsonQuery implements QueryArgumentsAware {
                     criterion instanceof LessThanEquals)) {
                 throw unsupportedSubquery(criterion.getClass().getSimpleName());
             }
-            List<?> rows = subquery.list();
+            List<?> rows = subqueryRows(subquery);
             if (rows == null || rows.isEmpty() || (rows.size() == 1 && rows.get(0) == null)) {
                 // a comparison with the value of an empty subquery, or of one that returns a single null, such as the
                 // average of no rows, is unknown in SQL, and so is its negation: a row is
@@ -521,24 +522,50 @@ public class MongoQuery extends BsonQuery implements QueryArgumentsAware {
             // embedded value is the value itself: it has no identifier of its own to stand for it
             Object selected = rows.get(0);
             Object value = entity.getPropertyByName(property.getProperty()) instanceof Embedded ? selected : resolveIdIfEntity(selected);
+            // a row without a value of the property is neither equal to the value nor different from it: the comparison is
+            // unknown in SQL, and MongoDB matches such a row with != and with any comparison under a negation
             if (criterion instanceof Equals) {
-                return new Equals(property.getProperty(), value);
+                return known(property.getProperty(), new Equals(property.getProperty(), value), negated);
             }
             if (criterion instanceof NotEquals) {
-                return new NotEquals(property.getProperty(), value);
+                return known(property.getProperty(), new NotEquals(property.getProperty(), value), negated);
             }
             if (criterion instanceof GreaterThan) {
-                return new GreaterThan(property.getProperty(), value);
+                return known(property.getProperty(), new GreaterThan(property.getProperty(), value), negated);
             }
             if (criterion instanceof GreaterThanEquals) {
-                return new GreaterThanEquals(property.getProperty(), value);
+                return known(property.getProperty(), new GreaterThanEquals(property.getProperty(), value), negated);
             }
             if (criterion instanceof LessThan) {
-                return new LessThan(property.getProperty(), value);
+                return known(property.getProperty(), new LessThan(property.getProperty(), value), negated);
             }
-            return new LessThanEquals(property.getProperty(), value);
+            return known(property.getProperty(), new LessThanEquals(property.getProperty(), value), negated);
         }
         return criterion;
+    }
+
+    /**
+     * The rows of a subquery. The sum of a property that no row has a value of is null in SQL, so a comparison with it is
+     * unknown; MongoDB sums the missing values to zero, which would match a row whose value is zero. That sum is
+     * returned as a single null, as the average of no rows is.
+     */
+    private List<?> subqueryRows(QueryableCriteria<?> subquery) {
+        List<?> rows = subquery.list();
+        if (rows != null && rows.size() == 1 && sumOfNoValue(subquery)) {
+            return Collections.singletonList(null);
+        }
+        return rows;
+    }
+
+    private static boolean sumOfNoValue(QueryableCriteria<?> subquery) {
+        List<Projection> projections = subquery.getProjections();
+        if (projections == null || projections.size() != 1 || !(projections.get(0) instanceof SumProjection sum)) {
+            return false;
+        }
+        DetachedCriteria<?> withValue = new DetachedCriteria<>(subquery.getPersistentEntity().getJavaClass());
+        subquery.getCriteria().forEach(withValue::add);
+        withValue.add(new IsNotNull(sum.getPropertyName()));
+        return ((Number) withValue.count()).longValue() == 0L;
     }
 
     /**
@@ -589,7 +616,7 @@ public class MongoQuery extends BsonQuery implements QueryArgumentsAware {
     }
 
     private Collection<?> subqueryValues(QueryableCriteria<?> subquery) {
-        List<?> rows = subquery.list();
+        List<?> rows = subqueryRows(subquery);
         if ((rows == null || rows.isEmpty()) && selectsOneAggregateRow(subquery)) {
             // the average, maximum, minimum or sum of no value is one null in SQL, which the reader of an aggregate
             // projection leaves out: a null among the values makes a negated membership unknown, an empty list does not
