@@ -121,9 +121,15 @@ class ${name}Category {
     static embedded = ['inner']
 }
 
+class ${name}Tag {
+    Integer qty
+}
+
 class ${name}Middle {
     Integer qty
     ${name}Category category
+    List<${name}Tag> tags
+    List<${name}Category> categories
 }
 
 @ApplyDetachedCriteriaTransform
@@ -152,6 +158,8 @@ class ${name} {
             'an embedded value in an entity in one'          : 'stats { category { inner { QUERY } } }',
             'an entity outside any embedded value'           : 'direct { QUERY }',
             'an embedded value in an entity'                 : 'direct { inner { QUERY } }',
+            'a collection of a class that is no entity in an embedded value': 'stats { tags { QUERY } }',
+            'a collection of entities in an embedded value'  : 'stats { categories { QUERY } }',
     ].asImmutable()
 
     void "the call #receiver#function(#arguments) inside the block of #path is #outcome"() {
@@ -173,9 +181,9 @@ class ${name} {
 
         where:
         [path, function, receiver, arguments] << [BLOCK_PATHS.keySet().toList(), ['avg', 'max', 'sum', 'count'], ['', 'helpers.'], ['qty', '']].combinations()
-        refused = path in ['an embedded value', 'an embedded value in an entity in one', 'an embedded value in an entity'] &&
-                receiver == '' && arguments == 'qty'
-        innermostEmbedded = path == 'an embedded value' ? 'stats' : 'inner'
+        refused = path in ['an embedded value', 'an embedded value in an entity in one', 'an embedded value in an entity',
+                           'a collection of a class that is no entity in an embedded value'] && receiver == '' && arguments == 'qty'
+        innermostEmbedded = path in ['an embedded value', 'a collection of a class that is no entity in an embedded value'] ? 'stats' : 'inner'
         outcome = refused ? 'refused' : 'compiled'
     }
 

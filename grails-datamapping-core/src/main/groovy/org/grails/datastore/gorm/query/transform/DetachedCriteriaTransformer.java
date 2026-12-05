@@ -901,9 +901,10 @@ public class DetachedCriteriaTransformer extends ClassCodeVisitorSupport {
 
                 ClassNode existing = currentClassNode;
                 boolean enteredEmbedded = embeddedBlock && type != null;
-                // the block of an entity inside the block of an embedded value is built over the entity, so an aggregate in it is
-                // built over an entity as it is anywhere else: the embedded properties it is inside of are set aside until it ends
-                java.util.ArrayDeque<String> outerEmbedded = !embeddedBlock && type != null && !embeddedPath.isEmpty() ?
+                // the block of an entity inside the block of an embedded value, or of a collection of entities, is built over the entity, so
+                // an aggregate in it is built over an entity as it is anywhere else: the embedded properties it is inside of are set aside
+                // until it ends. The block of a collection of another class, one that is no entity, keeps them
+                java.util.ArrayDeque<String> outerEmbedded = type != null && AstUtils.isDomainClass(type) && !embeddedPath.isEmpty() ?
                         new java.util.ArrayDeque<>(embeddedPath) : null;
                 try {
                     if (type != null) {
