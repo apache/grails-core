@@ -18,6 +18,7 @@
  */
 package org.grails.orm.hibernate.query;
 
+import java.sql.Types;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
@@ -31,6 +32,9 @@ import jakarta.persistence.metamodel.EntityType;
 import jakarta.persistence.metamodel.SingularAttribute;
 
 import org.hibernate.query.criteria.HibernateCriteriaBuilder;
+import org.hibernate.query.sqm.tree.expression.SqmExpression;
+import org.hibernate.type.BasicType;
+import org.hibernate.type.descriptor.jdbc.JdbcType;
 
 import org.springframework.util.ClassUtils;
 
@@ -183,11 +187,62 @@ class PropertyComparisonCriterionHandler implements InternalCriterionHandler<Que
             return false;
         }
         for (int i = 0; i < leftParts.size(); i++) {
-            if (!comparableTypes(leftParts.get(i).getJavaType(), rightParts.get(i).getJavaType())) {
+            if (!comparableParts(leftParts.get(i), rightParts.get(i))) {
                 return false;
             }
         }
         return true;
+    }
+
+    /**
+     * The families of the types that a database compares with each other: it compares text with text, a date with a timestamp, a
+     * number with a number, so a {@code Character} and a {@code String}, or a {@code LocalDate} and a {@code java.sql.Date}, can be
+     * equal, and does not compare text with a number or a time with a date. A floating point number is a family of its own, as
+     * a database converts an exact number to it, which rounds a value that it cannot hold.
+     */
+    private enum Family { TEXT, EXACT_NUMBER, FLOATING_POINT, DATE_TIME, TIME, BOOLEAN, BINARY }
+
+    /**
+     * The family of the type that the mapping gives the part, or {@code null} when it has no basic JDBC type, as an enum or a UUID
+     * may not have.
+     */
+    private static Family familyOf(Expression<?> part) {
+        if (part instanceof SqmExpression<?> sqm && sqm.getNodeType() instanceof BasicType<?> basic) {
+            JdbcType jdbcType = basic.getJdbcType();
+            if (jdbcType.isStringLikeExcludingClob()) {
+                return Family.TEXT;
+            }
+            if (jdbcType.isFloat()) {
+                return Family.FLOATING_POINT;
+            }
+            if (jdbcType.isInteger() || jdbcType.isDecimal()) {
+                return Family.EXACT_NUMBER;
+            }
+            if (jdbcType.isTemporal()) {
+                int code = jdbcType.getJdbcTypeCode();
+                return code == Types.TIME || code == Types.TIME_WITH_TIMEZONE ? Family.TIME : Family.DATE_TIME;
+            }
+            if (jdbcType.isBoolean()) {
+                return Family.BOOLEAN;
+            }
+            if (jdbcType.isBinary()) {
+                return Family.BINARY;
+            }
+        }
+        return null;
+    }
+
+    /**
+     * Whether a database compares the two parts: they are of the same family by their mapped types, or, when one has no basic JDBC
+     * type, of types that Java relates, as before.
+     */
+    private static boolean comparableParts(Expression<?> left, Expression<?> right) {
+        Family leftFamily = familyOf(left);
+        Family rightFamily = familyOf(right);
+        if (leftFamily != null && rightFamily != null) {
+            return leftFamily == rightFamily;
+        }
+        return comparableTypes(left.getJavaType(), right.getJavaType());
     }
 
     private static boolean floatingPoint(Class<?> type) {

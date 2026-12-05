@@ -37,7 +37,8 @@ class SiblingAssociationPropertyComparisonSpec extends HibernateGormDatastoreSpe
 
     def setupSpec() {
         manager.registerDomainClasses(SpcLeft, SpcRight, SpcPlainLeft, SpcPlainRight, SpcHolder, SpcOwnerA, SpcOwnerB, SpcRefLeft, SpcRefRight, SpcRefHolder,
-                SpcMixed, SpcTextNum, SpcLongPair, SpcIntPair, SpcDoublePair, SpcTypeHolder, SpcInexactHolder, SpcEmbLeft, SpcEmbRight, SpcEmbHolder)
+                SpcMixed, SpcTextNum, SpcLongPair, SpcIntPair, SpcDoublePair, SpcTypeHolder, SpcInexactHolder, SpcEmbLeft, SpcEmbRight, SpcEmbHolder,
+                SpcCharPair, SpcStrPair, SpcDatePair, SpcSqlDatePair, SpcFamilyHolder)
     }
 
     private void seedComposite() {
@@ -253,6 +254,53 @@ class SiblingAssociationPropertyComparisonSpec extends HibernateGormDatastoreSpe
         left = pair.left
         right = pair.right
         expected = rowMatches(state, form) ? ['row'] : []
+    }
+
+    /**
+     * Two parts of identifiers are compared when the database compares their mapped types, not when Java relates their classes:
+     * a Character and a String are both text, a LocalDate and a java.sql.Date are both a date, and a Long and an Integer are both
+     * an exact number, so the rows with the same value are equal; a Long and a Double are not compared, a database converts the
+     * exact number and rounds it, and neither are a text and a number, so those two never match for eqProperty and always for
+     * neProperty when both associations are there.
+     */
+    private static final List<Map> FAMILY_PAIRS = [
+        [name: 'a Character and a String', left: 'charPair', right: 'strPair', compared: true,
+         makeLeft: { String v -> new SpcCharPair(letter: v as Character, code: 'x').save(flush: true) },
+         makeRight: { String v -> new SpcStrPair(letter: v, code: 'x').save(flush: true) }, same: 'a', other: 'b'],
+        [name: 'a LocalDate and a java.sql.Date', left: 'datePair', right: 'sqlDatePair', compared: true,
+         makeLeft: { String v -> new SpcDatePair(dated: java.time.LocalDate.parse(v), code: 'x').save(flush: true) },
+         makeRight: { String v -> new SpcSqlDatePair(dated: java.sql.Date.valueOf(v), code: 'x').save(flush: true) }, same: '2026-01-02', other: '2026-01-03'],
+        [name: 'an Integer and a Long', left: 'intPair', right: 'longPair', compared: true,
+         makeLeft: { String v -> new SpcIntPair(amount: v as Integer, code: 'x').save(flush: true) },
+         makeRight: { String v -> new SpcLongPair(amount: v as Long, code: 'x').save(flush: true) }, same: '5', other: '6'],
+        [name: 'a Long and a Double', left: 'longPair', right: 'doublePair', compared: false,
+         makeLeft: { String v -> new SpcLongPair(amount: v as Long, code: 'x').save(flush: true) },
+         makeRight: { String v -> new SpcDoublePair(amount: v as Double, code: 'x').save(flush: true) }, same: '5', other: '6'],
+        [name: 'a String and a Long', left: 'strPair', right: 'longPair', compared: false,
+         makeLeft: { String v -> new SpcStrPair(letter: v, code: 'x').save(flush: true) },
+         makeRight: { String v -> new SpcLongPair(amount: v as Long, code: 'x').save(flush: true) }, same: '5', other: '6'],
+    ]
+
+    def 'two associations whose identifiers are of #name are compared as the database compares them: #data rows, #form, #api'() {
+        given:
+        Object holder = new SpcFamilyHolder(label: 'row')
+        holder[pair.left] = pair.makeLeft.call(pair.same)
+        holder[pair.right] = pair.makeRight.call(data == 'same' ? pair.same : pair.other)
+        holder.save(flush: true)
+        manager.session.clear()
+        String l = pair.left
+        String r = pair.right
+        Closure criteria = form == 'eq' ? { eqProperty(l, r) } : { neProperty(l, r) }
+
+        expect:
+        (api == 'criteria' ? SpcFamilyHolder.withCriteria(criteria) : new DetachedCriteria(SpcFamilyHolder).build(criteria).list())*.label == expected
+
+        where:
+        [pair, data, form, api] << [FAMILY_PAIRS, ['same', 'different'], ['eq', 'ne'], ['criteria', 'detached']].combinations()
+        name = pair.name
+        // the rows that a database matches: equal values for parts it compares, and for parts it does not compare no row for eqProperty
+        // and the row for neProperty
+        expected = (pair.compared ? (form == 'eq') == (data == 'same') : form == 'ne') ? ['row'] : []
     }
 
     def 'an association compared with the identifier of the holder is still compared by its identifier'() {
@@ -622,4 +670,115 @@ class SpcEmbHolder {
     SpcEmbLeft left
     @ManyToOne
     SpcEmbRight right
+}
+
+@Entity
+class SpcCharPair implements Serializable {
+
+    Character letter
+    String code
+
+    static mapping = {
+        id composite: ['letter', 'code']
+        version false
+    }
+
+    @Override
+    boolean equals(Object other) {
+        other instanceof SpcCharPair && other.letter == letter && other.code == code
+    }
+
+    @Override
+    int hashCode() {
+        Objects.hash(letter, code)
+    }
+}
+
+@Entity
+class SpcStrPair implements Serializable {
+
+    String letter
+    String code
+
+    static mapping = {
+        id composite: ['letter', 'code']
+        version false
+    }
+
+    @Override
+    boolean equals(Object other) {
+        other instanceof SpcStrPair && other.letter == letter && other.code == code
+    }
+
+    @Override
+    int hashCode() {
+        Objects.hash(letter, code)
+    }
+}
+
+@Entity
+class SpcDatePair implements Serializable {
+
+    java.time.LocalDate dated
+    String code
+
+    static mapping = {
+        id composite: ['dated', 'code']
+        version false
+    }
+
+    @Override
+    boolean equals(Object other) {
+        other instanceof SpcDatePair && other.dated == dated && other.code == code
+    }
+
+    @Override
+    int hashCode() {
+        Objects.hash(dated, code)
+    }
+}
+
+@Entity
+class SpcSqlDatePair implements Serializable {
+
+    java.sql.Date dated
+    String code
+
+    static mapping = {
+        id composite: ['dated', 'code']
+        version false
+    }
+
+    @Override
+    boolean equals(Object other) {
+        other instanceof SpcSqlDatePair && other.dated == dated && other.code == code
+    }
+
+    @Override
+    int hashCode() {
+        Objects.hash(dated, code)
+    }
+}
+
+@Entity
+class SpcFamilyHolder {
+
+    String label
+    SpcCharPair charPair
+    SpcStrPair strPair
+    SpcDatePair datePair
+    SpcSqlDatePair sqlDatePair
+    SpcIntPair intPair
+    SpcLongPair longPair
+    SpcDoublePair doublePair
+
+    static constraints = {
+        charPair(nullable: true)
+        strPair(nullable: true)
+        datePair(nullable: true)
+        sqlDatePair(nullable: true)
+        intPair(nullable: true)
+        longPair(nullable: true)
+        doublePair(nullable: true)
+    }
 }
