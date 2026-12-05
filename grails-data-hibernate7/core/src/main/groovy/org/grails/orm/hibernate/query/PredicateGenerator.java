@@ -164,9 +164,9 @@ public class PredicateGenerator {
     /**
      * Sets whether the criteria compare as the statement of an update or a delete does, also in their subqueries: a
      * property that is not equal to a value does not match a null, a {@code null} in a list of values matches
-     * nothing, and a subquery without a projection selects its instances. In a query that lists instances, a
-     * property that is not equal to a value also matches when it is null, and a subquery without a projection selects
-     * the property that it is compared with.
+     * nothing, also where the criteria negate the list, and a subquery without a projection selects its instances. In
+     * a query that lists instances, a property that is not equal to a value also matches when it is null, and a
+     * subquery without a projection selects the property that it is compared with.
      */
     void setComparedAsStatement(boolean comparedAsStatement) {
         this.comparedAsStatement = comparedAsStatement;
@@ -449,17 +449,19 @@ public class PredicateGenerator {
             }
 
             Collection<?> collection = value instanceof Collection ? (Collection<?>) value : Collections.singletonList(value);
-            if (comparedAsStatement && collection.stream().anyMatch(Objects::isNull)) {
-                // the statement of an update or a delete compares with each value, and a comparison with null matches
-                // nothing
+            boolean comparedWithNull = comparedAsStatement && collection.stream().anyMatch(Objects::isNull);
+            if (comparedWithNull) {
+                // the statement of an update or a delete binds a null of the list as it is, which a conversion rejects
                 collection = collection.stream().filter(Objects::nonNull).toList();
-                if (collection.isEmpty()) {
-                    return criteriaBuilder.disjunction();
-                }
             }
             List<Object> converted = collection.stream()
                 .map(v -> convertValue(entity, propertyName, v, propertyPath))
-                .collect(Collectors.toList());
+                .collect(Collectors.toCollection(ArrayList::new));
+            if (comparedWithNull && !isCollectionPath(propertyPath)) {
+                // the comparison with the null is unknown, as in the statement, so that it matches no row, also where
+                // the criteria negate the list
+                converted.add(null);
+            }
 
             if (isCollectionPath(propertyPath)) {
                 // For collection properties, we use "member of" for each value joined with OR

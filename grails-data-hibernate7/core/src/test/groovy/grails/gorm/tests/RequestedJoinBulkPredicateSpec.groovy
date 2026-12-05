@@ -28,7 +28,8 @@ import grails.gorm.annotation.Entity
 /**
  * An update and a delete that go by identifiers compare as their statement does: every row has a tag, so the
  * requested inner join leaves none out, a property that is not equal to a value does not match a null, also inside
- * the subquery that selects the identifiers, and a {@code null} in the values of {@code inList} matches nothing.
+ * the subquery that selects the identifiers, and a {@code null} in the values of {@code inList} matches nothing, also
+ * where the criteria negate the list.
  */
 class RequestedJoinBulkPredicateSpec extends HibernateGormDatastoreSpec {
 
@@ -197,6 +198,151 @@ class RequestedJoinBulkPredicateSpec extends HibernateGormDatastoreSpec {
         'deleteAll' | 'a requested join'               | ['open', null]
         'deleteAll' | 'a requested join in a subquery' | ['open']
         'deleteAll' | 'a requested join in a subquery' | ['open', null]
+    }
+
+    /**
+     * The statement of an update or a delete binds a {@code null} of the list, and the comparison with it is unknown,
+     * so a negated list that holds a {@code null} matches no row: {@code not (status in ('open', null))} is not true
+     * for the held row, whose comparison with the {@code null} is unknown, nor for the row without a status. The
+     * update or the delete that selects the identifiers first, for the requested join or for the join of its subquery,
+     * writes the same rows as the statement without a join type, and as GORM for Hibernate 5 does on each route:
+     * none for a negated list with a {@code null}, the held row for {@code not inList('status', ['open'])}, and the
+     * open and the held row for {@code or { inList('status', ['open', null]); eq('status', 'held') }}.
+     */
+    @Unroll
+    void '#operation with #shape and #route writes the rows with status #written'() {
+        given:
+        final query = listCriteria(shape)
+        applyRoute(query, route)
+
+        when:
+        final long changed = operation == 'updateAll' ? query.updateAll(label: 'changed') : query.deleteAll()
+        RequestedJoinBulkPredicateEntry.withSession { it.clear() }
+        final rowsByStatus = RequestedJoinBulkPredicateEntry.list().collectEntries {
+            [(it.status): [label: it.label, tags: it.tags.toList().sort()]]
+        }
+
+        then:
+        [count: changed, rowsByStatus: rowsByStatus] == [count: (long) written.size(), rowsByStatus: expectedRows(operation, written)]
+
+        where:
+        operation   | shape                              | route                            || written
+        'updateAll' | 'not inList [open, null]'          | 'no join'                        || []
+        'updateAll' | 'not inList [open, null]'          | 'a requested join'               || []
+        'updateAll' | 'not inList [open, null]'          | 'a requested join in a subquery' || []
+        'updateAll' | 'not inList [held, null]'          | 'no join'                        || []
+        'updateAll' | 'not inList [held, null]'          | 'a requested join'               || []
+        'updateAll' | 'not inList [held, null]'          | 'a requested join in a subquery' || []
+        'updateAll' | 'not inList [null]'                | 'no join'                        || []
+        'updateAll' | 'not inList [null]'                | 'a requested join'               || []
+        'updateAll' | 'not inList [null]'                | 'a requested join in a subquery' || []
+        'updateAll' | 'not inList [open]'                | 'no join'                        || ['held']
+        'updateAll' | 'not inList [open]'                | 'a requested join'               || ['held']
+        'updateAll' | 'not inList [open]'                | 'a requested join in a subquery' || ['held']
+        'updateAll' | 'or { inList [open, null], held }' | 'no join'                        || ['open', 'held']
+        'updateAll' | 'or { inList [open, null], held }' | 'a requested join'               || ['open', 'held']
+        'updateAll' | 'or { inList [open, null], held }' | 'a requested join in a subquery' || ['open', 'held']
+        'deleteAll' | 'not inList [open, null]'          | 'no join'                        || []
+        'deleteAll' | 'not inList [open, null]'          | 'a requested join'               || []
+        'deleteAll' | 'not inList [open, null]'          | 'a requested join in a subquery' || []
+        'deleteAll' | 'not inList [held, null]'          | 'no join'                        || []
+        'deleteAll' | 'not inList [held, null]'          | 'a requested join'               || []
+        'deleteAll' | 'not inList [held, null]'          | 'a requested join in a subquery' || []
+        'deleteAll' | 'not inList [null]'                | 'no join'                        || []
+        'deleteAll' | 'not inList [null]'                | 'a requested join'               || []
+        'deleteAll' | 'not inList [null]'                | 'a requested join in a subquery' || []
+        'deleteAll' | 'not inList [open]'                | 'no join'                        || ['held']
+        'deleteAll' | 'not inList [open]'                | 'a requested join'               || ['held']
+        'deleteAll' | 'not inList [open]'                | 'a requested join in a subquery' || ['held']
+        'deleteAll' | 'or { inList [open, null], held }' | 'no join'                        || ['open', 'held']
+        'deleteAll' | 'or { inList [open, null], held }' | 'a requested join'               || ['open', 'held']
+        'deleteAll' | 'or { inList [open, null], held }' | 'a requested join in a subquery' || ['open', 'held']
+    }
+
+    /**
+     * A list without a {@code null} in the values of {@code inList} reads as an update or a delete does, with and
+     * without a requested join, as with GORM for Hibernate 5.
+     */
+    @Unroll
+    void '#api with #shape, which holds no null, and #route reads #expected'() {
+        expect:
+        readEntries(api, shape, route) == expected
+
+        where:
+        api                   | shape               | route                            || expected
+        'detached list'       | 'not inList [open]' | 'no join'                        || ['held-row']
+        'detached list'       | 'not inList [open]' | 'a requested join'               || ['held-row']
+        'detached list'       | 'not inList [open]' | 'a requested join in a subquery' || ['held-row']
+        'detached list'       | 'inList [open]'     | 'no join'                        || ['open-row']
+        'createCriteria list' | 'inList [open]'     | 'no join'                        || ['open-row']
+        'detached count'      | 'inList [open]'     | 'no join'                        || 1
+        'dynamic finder'      | 'inList [open]'     | 'no join'                        || ['open-row']
+    }
+
+    private static DetachedCriteria<RequestedJoinBulkPredicateEntry> listCriteria(String shape) {
+        final query = new DetachedCriteria(RequestedJoinBulkPredicateEntry)
+        switch (shape) {
+            case 'inList [open]':
+                return query.build { inList('status', ['open']) }
+            case 'inList [open, null]':
+                return query.build { inList('status', ['open', null]) }
+            case 'inList [null]':
+                return query.build { inList('status', [null]) }
+            case 'not inList [open]':
+                return query.build { not { inList('status', ['open']) } }
+            case 'not inList [open, null]':
+                return query.build { not { inList('status', ['open', null]) } }
+            case 'not inList [held, null]':
+                return query.build { not { inList('status', ['held', null]) } }
+            case 'not inList [null]':
+                return query.build { not { inList('status', [null]) } }
+            case 'or { inList [open, null], held }':
+                return query.build {
+                    or {
+                        inList('status', ['open', null])
+                        eq('status', 'held')
+                    }
+                }
+            default:
+                throw new IllegalArgumentException("Unknown shape: ${shape}")
+        }
+    }
+
+    private static void applyRoute(DetachedCriteria<RequestedJoinBulkPredicateEntry> query, String route) {
+        if (route == 'a requested join') {
+            query.join('tags', JoinType.INNER)
+        }
+        else if (route == 'a requested join in a subquery') {
+            query.inList('id', new DetachedCriteria(RequestedJoinBulkPredicateEntry).property('id').join('tags', JoinType.INNER))
+        }
+    }
+
+    private static Object readEntries(String api, String shape, String route) {
+        final query = listCriteria(shape)
+        applyRoute(query, route)
+        // the values of the shapes that the createCriteria and dynamic finder rows read
+        final List<String> values = ['inList [open]': ['open'], 'inList [open, null]': ['open', null], 'inList [null]': [null]][shape]
+        switch (api) {
+            case 'detached list':
+                return query.list()*.label.sort()
+            case 'createCriteria list':
+                return RequestedJoinBulkPredicateEntry.createCriteria().list { inList('status', values) }*.label.sort()
+            case 'detached count':
+                return query.count()
+            case 'dynamic finder':
+                return RequestedJoinBulkPredicateEntry.findAllByStatusInList(values)*.label.sort()
+            case 'where query':
+                return RequestedJoinBulkPredicateEntry.findAll { status in ['open', null] }*.label.sort()
+            default:
+                throw new IllegalArgumentException("Unknown api: ${api}")
+        }
+    }
+
+    private static Map expectedRows(String operation, List<String> written) {
+        final Map labels = ['open': 'open-row', 'held': 'held-row', (null): 'null-row']
+        labels.findAll { status, label -> operation == 'updateAll' || !written.contains(status) }.collectEntries { status, label ->
+            [(status): [label: written.contains(status) ? 'changed' : label, tags: ['x']]]
+        }
     }
 
     void 'updateAll without a join or subquery preserves nullable ne targets'() {
