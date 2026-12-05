@@ -5269,3 +5269,110 @@ lookup fails. Numbers with a scale of up to 1,000 either way are bound and looke
 In a statically compiled JSON view, the default, a closure passed to `tmpl.render` or `tmpl.inline` is now checked against the JSON delegate, as one passed to `g.render` or `g.inline` already was. `json tmpl.render(book) { delegate.call('extra', true) }` failed to compile, and the same call in a closure passed to `tmpl.inline` failed with a cast error when the view was rendered. Both now write `"extra":true`.
 
 One result changes: `tmpl.render(book) { call('extra', true) }`, without `delegate.`, wrote a field named `call` that held the arguments, `"call":["extra",true]`. It now writes `"extra":true`, as `g.render(book) { call('extra', true) }` does. Search the JSON views for `call(` in a closure passed to `tmpl.render`. To keep writing a field named `call`, name it: `call('call', ['extra', true])` writes `"call":["extra",true]`. No setting keeps the old output, which contradicted what `call(name, value)` asks for.
+
+==== GSP in a Spring Boot Application: Expression Encoding and SiteMesh Defaults
+
+A Spring Boot application that renders GSP views with `grails-gsp-spring-boot` and chooses an expression codec, with
+`grails.views.gsp.codecs.expression` or, when that is not set, `grails.views.default.codec`, now has the `HTML`,
+`HTML4`, `JavaScript`, `URL` and `Raw` codecs. In 8.0.0 it had none, so `grails.views.gsp.codecs.expression=html`
+left the value of every `${...}` expression unencoded without any warning. It is now encoded as configured, also in a
+page compiled at build time. An empty value or `none` chooses no codec, and the other codec settings do not make the
+codecs available on their own.
+
+An application that chooses no expression codec still has no codecs, and writes expressions unencoded, as before. What
+changes for it, and for any application, is a warning: the first time a codec name is not found it is logged, so such
+an application logs that no codec named `html` is registered, GSP's default expression codec, and every page looks up
+the `Raw` codec, so the first page also logs that no codec named `Raw` is registered. To encode expressions, set `grails.views.gsp.codecs.expression` to `html`.
+A page compiled at build time keeps the expression codec it was compiled with, which in a Spring Boot application is
+`html`, because `compileGroovyPages` does not read `application.properties`: with the codecs available it encodes as
+HTML whatever codec the property names, so set `html`, or leave the property unset to keep expressions unencoded.
+
+Such an application can also use SiteMesh's filter integration (`sitemesh.integration=filter`), which in 8.0.0 failed
+to start. With it a GSP layout decorates nothing: the GSP defaults of the `sitemesh.decorator.*` properties still
+apply, and a page that selects a layout, with `<meta name="layout">` or through the default layout, is answered with
+an empty body, since the filter cannot reach it by URL. `<g:applyLayout>` fails, saying that it needs the
+view-resolver integration.
+
+An application, Grails or Spring Boot, that excludes `org.grails.plugins.sitemesh3.Sitemesh3AutoConfiguration` with
+the `spring.autoconfigure.exclude` property no longer gets the GSP defaults of the `sitemesh.decorator.*` properties:
+`prefix` (`/layouts/`), `metaTag` (`layout`), `attribute` (`org.grails.layout.name`), and `default`, which is no
+longer taken from `grails.sitemesh.default.layout` or `grails.views.layout.default`. SiteMesh's own defaults apply
+instead. `<g:applyLayout name="...">` then no longer selects its layout, unless the application sets
+`sitemesh.decorator.attribute` and `sitemesh.decorator.prefix` itself, and a page no longer gets its default layout.
+An application that relied on any of these after excluding the auto-configuration sets them itself. An exclusion made
+with `@SpringBootApplication(exclude = ...)` or `@EnableAutoConfiguration(exclude = ...)` is not detected, and keeps
+the GSP defaults.
+
+==== A dynamic finder refuses text after its operator
+
+A dynamic finder name with text after its last operator that the finder does not understand used to run as if the text
+were not there: `findAllByAgeGreaterThanOrderByName(18)` ran as `findAllByAgeGreaterThan(18)` and returned the rows
+unsorted, with no error. The finder now throws an `IllegalArgumentException` whose message names the `sort` and `order`
+arguments, which is how a finder is sorted: `findAllByAgeGreaterThan(18, [sort: 'name'])`. Search the application for
+finders that carry an `OrderBy` or other trailing text and move the sort into the arguments. A name that ends with
+`And` or `Or` after another expression, such as `findAllByNameAndAgeInListAnd`, ran as if the last operator were
+absent, and one that ends with the other operator, such as `findAllByNameAndAgeOr`, searched a property named `ageOr`;
+both are refused now, unless the entity has a property with that name, such as `bitwiseOr`, and a name that ends with the operator the finder joins with no longer matches a finder in a data service interface. Remove the operator. A finder that
+joins with one operator and has the other inside an expression, such as `findAllByNameAndAgeOrTitle`, searched a property named
+`ageOrTitle`; it is refused now unless the entity has a property of that name. Use only `And` or only `Or`, or a `where`
+query. Finder names without trailing text or a second operator are unchanged.
+
+==== Query arguments reach where queries and dynamic finders with Hibernate 5
+
+`findAll(Map queryParams, Closure whereCriteria)`, the dynamic finders and the `where` queries document the `readOnly`, `fetchSize`, `timeout` and `flushMode` arguments, but Hibernate 5 ignored them for these queries: `Person.where { age > 18 }.list(readOnly: true)`, `Person.findAll(readOnly: true) { age > 18 }` and `Person.findAllByAgeGreaterThan(18, [readOnly: true])` loaded modifiable entities (issue https://github.com/apache/grails-core/issues/16808[#16808]). They now apply, as they already did for `list(args)` and `createCriteria().list(args)`. For these queries and for `createCriteria().list(args)`, a `fetchSize` or `timeout` that is not a whole number, or a `flushMode` that is not the name of a Hibernate `FlushMode`, throws an `IllegalArgumentException` that names the argument, and the total of a paged list is read with the `flushMode` and `timeout` of the call, so a page read with `flushMode: 'MANUAL'` does not flush for its `totalCount` either. `list(args)` is unchanged: it still accepts a `timeout` such as `0.5`, and the total of `list(max: 10, flushMode: 'MANUAL')` is read with the default flush mode.
+
+To keep the earlier result, remove `readOnly`, `fetchSize`, `timeout` or `flushMode` from the call.
+
+==== A finder with `lock: false` no longer locks
+
+Before, with Hibernate 5, `findBy*`, `findAllBy*` and the other finders that take a `lock` argument ended in `for update` when the argument was `false`, as they did when it was `true`. A finder called with `[lock: params.boolean('lock')]`, for example, took a write lock for every request, whatever the parameter said.
+
+Now `lock: false` takes no lock, also after `lock(true)` on a query, and `lock: true` still takes a write lock. A query that was cached before it was asked to lock is cached again when it is asked not to.
+
+To keep the lock, pass `lock: true`. An application that relied on `lock: false` to lock has to say so.
+
+==== Enums, interfaces, traits and nested classes are not domain classes because they are under `grails-app/domain`
+
+As of Grails 8.0.1, and 7.0.18 on the 7.0.x line, an enum, an interface, a trait or a nested class is no longer treated as a domain class at compile time because its source file is under `grails-app/domain`. Such a class never became an entity there, but while it was compiled together with a domain class that has a property of its type, the property was taken for an association, and the domain class got an association id getter, such as `getStatusId()` for a `status` property. Compiled against the already compiled type, as in an incremental build or when the type comes from another module, the same domain class did not get the getter. The getter is no longer generated in either case, so the domain class is the same however it is compiled.
+
+A nested class that implements `GormEntity` or carries an entity annotation, such as `jakarta.persistence.Entity`, and an interface or a trait that extends `GormEntity`, are still domain classes, wherever they are declared.
+
+* Code that calls such a getter no longer compiles when it is statically compiled, and fails at runtime otherwise. The getter returned nothing useful for a type that is not an entity: read the property itself.
+
+==== A layout name cannot reach above grails-app/views
+
+A layout name that reaches above `grails-app/views` with `..` segments, such as `../../main`, or whose path still
+contains `%` once its `..` segments are applied, now names no layout, as a layout that does not exist does, and the
+page is rendered without one. This applies to a name from `<meta name="layout">`, the `layout` argument of `render`,
+`<g:applyLayout>` and a controller's `layout` property. Previously such a name was resolved as a view path. A name
+that uses `..` and stays in `grails-app/views`, such as `../shared/main` for `grails-app/views/shared/main.gsp`, works
+as before.
+
+==== A SiteMesh 3 layout name cannot reach above grails-app/views
+
+With the SiteMesh 3 layouts (`grails-sitemesh3`), a layout name that reaches above `grails-app/views` with `..`
+segments, such as `../../main`, or whose path still contains `%` once its `..` segments are applied, now names no
+layout, as a layout that does not exist does: the page is rendered without one, or, in a comma-separated list of
+layouts, that name is skipped. Nor does a name whose path the view locator would read as a resource location, such as
+`file:` or `classpath:` followed by a path, or as a path above the directory it looks the layout up in. This applies to
+a name from `<meta name="layout">`, the `layout` argument of `render`, `<g:applyLayout>` and a controller's `layout`
+property. Previously such a name was resolved as a view path. A name that uses `..` and stays in `grails-app/views`,
+such as `../shared/main` for `grails-app/views/shared/main.gsp`, works as before. The same holds for the SiteMesh 2
+layouts (`grails-layout`) and for view and template names, as the notes above say.
+
+==== A view or template name cannot reach above the directory it is looked up in
+
+A view, template or layout is looked up as a path in `grails-app/views` and, where it is not found there, at the root of
+the application (the project directory in development, the web application in a WAR). A name whose path reaches above
+that directory with `..` segments, such as the view `../../../main` given to `render`, or that contains `%`, now names
+no view, as a view that does not exist does. Nor does a name that a resource loader would read as a location of its own,
+such as `file:` or `classpath:` followed by a path, rather than as a path in the application, and `/WEB-INF` is removed
+from the start of a name only where a `/` or `\` follows it, or where it is the whole name. A name that uses `..` and
+stays within it, such as `../shared/main`, works as before.
+
+==== A JSON or markup view name cannot reach above grails-app/views
+
+A JSON (`.gson`) or markup (`.gml`) view or template is resolved as a path in `grails-app/views`, or in the views
+directory of a binary plugin. A name whose path reaches above that directory with `..` segments, such as the view
+`../../../main` given to `render`, now names no view, as a view that does not exist does. A name that uses `..` and
+stays within it, such as `../shared/_item`, works as before.

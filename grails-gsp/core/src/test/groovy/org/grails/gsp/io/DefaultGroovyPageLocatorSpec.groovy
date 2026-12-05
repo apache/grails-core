@@ -1,0 +1,138 @@
+/*
+ *  Licensed to the Apache Software Foundation (ASF) under one
+ *  or more contributor license agreements.  See the NOTICE file
+ *  distributed with this work for additional information
+ *  regarding copyright ownership.  The ASF licenses this file
+ *  to you under the Apache License, Version 2.0 (the
+ *  "License"); you may not use this file except in compliance
+ *  with the License.  You may obtain a copy of the License at
+ *
+ *    https://www.apache.org/licenses/LICENSE-2.0
+ *
+ *  Unless required by applicable law or agreed to in writing,
+ *  software distributed under the License is distributed on an
+ *  "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY
+ *  KIND, either express or implied.  See the License for the
+ *  specific language governing permissions and limitations
+ *  under the License.
+ */
+
+package org.grails.gsp.io
+
+import java.nio.file.Files
+import java.nio.file.Path
+
+import org.springframework.core.io.DefaultResourceLoader
+import org.springframework.core.io.Resource
+import org.springframework.core.io.UrlResource
+import spock.lang.Requires
+import spock.lang.Specification
+import spock.lang.TempDir
+import spock.lang.Unroll
+
+import grails.plugins.GrailsPluginManager
+import org.grails.gsp.GroovyPageBinding
+import org.grails.plugins.BinaryGrailsPlugin
+
+class DefaultGroovyPageLocatorSpec extends Specification {
+
+    @TempDir
+    Path tempDir
+
+    Path projectDir
+    DefaultGroovyPageLocator locator
+
+    def setup() {
+        projectDir = tempDir.resolve('project')
+        Files.createDirectories(projectDir.resolve('grails-app/views/shared'))
+        Files.createDirectories(projectDir.resolve('grails-app/views/book'))
+        Files.writeString(projectDir.resolve('grails-app/views/shared/main.gsp'), 'shared')
+        // Above the project directory, which grails-app/views/../../.. reaches.
+        Files.writeString(tempDir.resolve('outside.gsp'), 'outside')
+
+        locator = new DefaultGroovyPageLocator()
+        // Resolves a path against the project directory, as the GSP resource loader does in development: its base
+        // resource is the file: URL of the project directory.
+        locator.addResourceLoader(new DefaultResourceLoader() {
+            @Override
+            Resource getResource(String location) {
+                new UrlResource(projectDir.toUri()).createRelative(location)
+            }
+        })
+    }
+
+    void 'a page URI that uses .. and stays in the application finds its page'() {
+        expect:
+        locator.findPage('/book/../shared/main.gsp') != null
+        locator.findReloadablePage('/book/../shared/main.gsp') != null
+    }
+
+    void 'a template looked up in a binding may step up into the binding\'s context path'() {
+        given: 'a binding whose context path the template URI steps up into, staying inside the views directory'
+        GroovyPageBinding binding = new GroovyPageBinding('/book')
+
+        expect:
+        locator.findPageInBinding(null, '/../shared/main.gsp', binding) != null
+
+        and: 'stepping above the views directory from the context path still names no page'
+        locator.findPageInBinding(null, '/../../../../outside.gsp', binding) == null
+    }
+
+    @Unroll('a page URI that reaches above the directory it is looked up in names no page: #uri')
+    void 'a page URI that reaches above the directory it is looked up in names no page'() {
+        expect:
+        locator.findPage(uri) == null
+        locator.findPageInBinding(uri, null) == null
+        locator.findPageInBinding(null, uri, null) == null
+        locator.findReloadablePage(uri) == null
+
+        where:
+        uri << ['/../../../outside.gsp', '/book/../../../../outside.gsp', '/../../../project/../outside.gsp',
+                '\\..\\..\\..\\..\\outside.gsp', 'x:/../../../../outside.gsp',
+                // The views prefix is removed before the URI is looked up, so it cannot make up for the '..'.
+                '/grails-app/views/book/../../outside.gsp', '/WEB-INF/grails-app/views/book/../../outside.gsp',
+                // An empty segment is no directory to climb out of, though cleanPath counts it as one.
+                '//../outside.gsp',
+                // A URI that contains '%' names no page.
+                '/%2e%2e/%2e%2e/%2e%2e/outside.gsp', '/%2E%2E/%2E%2E/%2E%2E/outside.gsp',
+                '/..%2f..%2f..%2foutside.gsp', '/book/%2e%2e/%2e%2e/%2e%2e/%2e%2e/outside.gsp']
+    }
+
+    @Requires({ !os.windows })
+    void 'a directory whose name contains a backslash is one directory to climb out of, as on Unix'() {
+        given: 'a binary plugin whose views directory has a directory named w\\x\\y\\z, which Unix reads as one name'
+        Path pluginDir = tempDir.resolve('plugin')
+        Files.createDirectories(pluginDir.resolve('grails-app/views/w\\x\\y\\z'))
+        locator.pluginManager = pluginManagerWith(pluginDir)
+
+        expect: 'four parent segments climb from it to the directory above the plugin, so the URI names no page'
+        locator.findPage('/w\\x\\y\\z/../../../../outside.gsp') == null
+    }
+
+    void 'a page URI that does not start with a slash is looked up in a binary plugin\'s views directory'() {
+        given: 'a binary plugin with a view, and a directory beside its views directory whose name starts with views'
+        Path pluginDir = tempDir.resolve('plugin')
+        Files.createDirectories(pluginDir.resolve('grails-app/views/shared'))
+        Files.writeString(pluginDir.resolve('grails-app/views/shared/plugin.gsp'), 'plugin')
+        Files.createDirectories(pluginDir.resolve('grails-app/viewsnested'))
+        Files.writeString(pluginDir.resolve('grails-app/outside.gsp'), 'outside')
+        locator.pluginManager = pluginManagerWith(pluginDir)
+
+        expect: 'nested names no directory in the views directory, so the URI names no page'
+        locator.findPage('nested/../outside.gsp') == null
+
+        and:
+        locator.findPage('shared/plugin.gsp') != null
+        locator.findPage('/shared/plugin.gsp') != null
+    }
+
+    private GrailsPluginManager pluginManagerWith(Path projectDirectory) {
+        BinaryGrailsPlugin plugin = Stub {
+            getProjectDirectory() >> projectDirectory.toFile()
+            resolveView(_) >> null
+        }
+        Stub(GrailsPluginManager) {
+            getAllPlugins() >> ([plugin] as grails.plugins.GrailsPlugin[])
+        }
+    }
+}
