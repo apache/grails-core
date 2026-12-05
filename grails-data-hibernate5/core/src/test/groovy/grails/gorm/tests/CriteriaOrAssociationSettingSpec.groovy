@@ -445,6 +445,37 @@ class CriteriaOrAssociationSettingSpec extends Specification {
         [shape, setting] << [NAMED_IN_OR.keySet().toList(), [false, true]].combinations()
     }
 
+    private static final Map<String, List<Closure>> NAMED_AND_UNNAMED_TWINS = [
+        'in an or in a not'             : [{ or { club { eq('name', 'Arsenal') }; eq('name', 'Empty') }; not { or { club { eq('name', 'Arsenal') }; eq('name', 'Unattached') } } },
+                                           { or { club { eq('name', 'Arsenal') }; eq('name', 'Empty') }; not { or { club('c') { eq('name', 'Arsenal') }; eq('name', 'Unattached') } } }],
+        'in a not in an or'             : [{ or { club { eq('name', 'Arsenal') }; eq('name', 'Empty') }; or { not { club { eq('name', 'Arsenal') } }; eq('name', 'Unattached') } },
+                                           { or { club { eq('name', 'Arsenal') }; eq('name', 'Empty') }; or { not { club('c') { eq('name', 'Arsenal') } }; eq('name', 'Unattached') } }],
+        'in an and in an or'            : [{ or { club { eq('name', 'Arsenal') }; eq('name', 'Empty') }; or { and { club { ne('name', 'nobody') } }; eq('name', 'Unattached') } },
+                                           { or { club { eq('name', 'Arsenal') }; eq('name', 'Empty') }; or { and { club('c') { ne('name', 'nobody') } }; eq('name', 'Unattached') } }],
+        'in a nested or'                : [{ or { club { eq('name', 'Arsenal') }; or { club { isNull('name') }; eq('name', 'Empty') } } },
+                                           { or { club { eq('name', 'Arsenal') }; or { club('c') { isNull('name') }; eq('name', 'Empty') } } }],
+    ]
+
+    @Unroll
+    void 'a block that names an alias and reuses the left join finds what the unnamed block finds, #shape, with the setting #setting'() {
+        given:
+        start(setting)
+
+        expect:
+        OrTeam.withNewSession {
+            OrTeam.withTransaction {
+                createTeams()
+                List<String> unnamed = new DetachedCriteria(OrTeam).build(NAMED_AND_UNNAMED_TWINS[shape][0]).list()*.name.sort()
+                List<String> named = new DetachedCriteria(OrTeam).build(NAMED_AND_UNNAMED_TWINS[shape][1]).list()*.name.sort()
+                assert named == unnamed
+                true
+            }
+        }
+
+        where:
+        [shape, setting] << [NAMED_AND_UNNAMED_TWINS.keySet().toList(), [false, true]].combinations()
+    }
+
     @Unroll
     void 'a null test matches no missing association and an empty block in an or is unchanged, through #api, with the setting #setting'() {
         given:
