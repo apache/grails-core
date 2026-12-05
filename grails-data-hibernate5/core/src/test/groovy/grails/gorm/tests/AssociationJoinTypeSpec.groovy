@@ -312,7 +312,7 @@ class AssociationJoinTypeSpec extends GrailsDataTckSpec<GrailsDataHibernate5TckM
     }
 
     @IgnoreIf({ instance.leftJoinSort })
-    void 'a page of list with a bag fetch sorted by another collection has a row for each element, as a page of a criteria query has'() {
+    void 'a page of list with a bag fetch sorted by another collection lists each team of the rows of the page once, where a page of a criteria query has a row for each element'() {
         given: 'a team with a member and two trophies'
         final full = new RequestedJoinBagTeam(name: 'Full')
         full.addToMembers(name: 'M1').addToTrophies(name: 'T1').addToTrophies(name: 'T2')
@@ -320,8 +320,8 @@ class AssociationJoinTypeSpec extends GrailsDataTckSpec<GrailsDataHibernate5TckM
         new RequestedJoinBagTeam(name: 'Trophies').addToTrophies(name: 'T3').save(failOnError: true, flush: true)
         manager.session.clear()
 
-        expect: 'the bag is loaded after the query, so the first page holds the two rows of the trophies of the first team'
-        RequestedJoinBagTeam.list(max: 2, sort: 'trophies.name', fetch: [members: 'join'])*.name == ['Full'] // Hibernate 7: ['Full', 'Full']
+        expect: 'the bag is loaded after the query, so the first page goes through the two rows of the trophies of the first team'
+        RequestedJoinBagTeam.list(max: 2, sort: 'trophies.name', fetch: [members: 'join'])*.name == ['Full']
         RequestedJoinBagTeam.createCriteria().list(max: 2, sort: 'trophies.name', fetch: [members: 'join']) { }*.name == ['Full', 'Full']
     }
 
@@ -1092,7 +1092,7 @@ class AssociationJoinTypeSpec extends GrailsDataTckSpec<GrailsDataHibernate5TckM
         when:
         final results = query.call()
 
-        then: 'list sorted by the trophies has a row for each of them, as a criteria query and as with Hibernate 5'
+        then: 'the team is listed once, as with Hibernate 5, with each member and each trophy once'
         results*.name == rows
         Hibernate.isInitialized(results.first().members) == membersLoaded
         results.first().members*.name.sort() == ['Member A', 'Member B']
@@ -1101,7 +1101,7 @@ class AssociationJoinTypeSpec extends GrailsDataTckSpec<GrailsDataHibernate5TckM
         where:
         api        | query                                                                                                                    || rows          | membersLoaded
         'criteria' | { RequestedJoinBagTeam.where { members { name == 'Member A' } }.join('members', JoinType.LEFT).join('trophies').list() } || ['Full team'] | false         // Hibernate 7: the members are loaded
-        'list'     | { RequestedJoinBagTeam.list(sort: 'trophies.name', fetch: [members: 'join']) }                                           || ['Full team'] | true          // Hibernate 7: ['Full team', 'Full team']
+        'list'     | { RequestedJoinBagTeam.list(sort: 'trophies.name', fetch: [members: 'join']) }                                           || ['Full team'] | true
     }
 
     @IgnoreIf({ instance.leftJoinSort })

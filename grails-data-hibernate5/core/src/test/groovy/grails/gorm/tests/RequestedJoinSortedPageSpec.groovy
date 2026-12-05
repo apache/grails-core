@@ -46,16 +46,16 @@ import jakarta.persistence.criteria.JoinType
 class RequestedJoinSortedPageSpec extends GrailsDataTckSpec<GrailsDataHibernate5TckManager> {
 
     private static final Map<String, String> EXPECTED = [
-            '1 BagTeam static list max2 offset0 sort trophies.name fetch=[members:join]': 'A[a1,a2] T=3', // Hibernate 7: A[a1,a2]+A[a1,a2] T=3
+            '1 BagTeam static list max2 offset0 sort trophies.name fetch=[members:join]': 'A[a1,a2] T=3',
             '1 BagTeam criteria list max2 offset0 sort trophies.name fetchArg=[members:join]': 'A[a1,a2]+A[a1,a2] T=3',
             '1 BagTeam static list max2 offset2 sort trophies.name fetch=[members:join]': 'B[b1] T=3',
             '1 BagTeam criteria list max2 offset2 sort trophies.name fetchArg=[members:join]': 'B[b1] T=3',
-            '1 BagTeam static list sort trophies.name fetch=[members:join]': 'A[a1,a2]+B[b1]', // Hibernate 7: A[a1,a2]+A[a1,a2]+B[b1]
-            '1 BagTeam static list max2 offset0 sort trophies.name fetch=[members:LEFT]': 'A[a1,a2] T=3', // Hibernate 7: A[a1,a2]+A[a1,a2] T=3
+            '1 BagTeam static list sort trophies.name fetch=[members:join]': 'A[a1,a2]+B[b1]',
+            '1 BagTeam static list max2 offset0 sort trophies.name fetch=[members:LEFT]': 'A[a1,a2] T=3',
             '1 BagTeam criteria list max2 offset0 sort trophies.name fetchArg=[members:LEFT]': 'A[lazy]+A[lazy] T=3', // Hibernate 7: A[a1,a2]+A[a1,a2] T=3
             '1 BagTeam static list max2 offset2 sort trophies.name fetch=[members:LEFT]': 'B[b1] T=3',
             '1 BagTeam criteria list max2 offset2 sort trophies.name fetchArg=[members:LEFT]': 'B[lazy] T=3', // Hibernate 7: B[b1] T=3
-            '1 BagTeam static list sort trophies.name fetch=[members:LEFT]': 'A[a1,a2]+B[b1]', // Hibernate 7: A[a1,a2]+A[a1,a2]+B[b1]
+            '1 BagTeam static list sort trophies.name fetch=[members:LEFT]': 'A[a1,a2]+B[b1]',
             '1 BagTeam static list max2 offset0 sort trophies.name fetch=[:]': 'A[lazy]+A[lazy] T=3',
             '1 BagTeam criteria list max2 offset0 sort trophies.name fetchArg=[:]': 'A[lazy]+A[lazy] T=3',
             '1 BagTeam static list max2 offset2 sort trophies.name fetch=[:]': 'B[lazy] T=3',
