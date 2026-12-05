@@ -492,27 +492,37 @@ class HibernateGormStaticApi<D> extends GormStaticApi<D> {
      */
     private Object withWhereCriteria(Map queryMap, Map<String, Object> args, Closure callable) {
         DetachedCriteria<D> criteria = whereCriteria(queryMap)
-        withDatastoreSession { DatastoreSession session ->
-            GormQuery query = session.createQuery(persistentClass)
-            DynamicFinder.applyDetachedCriteria(query, criteria)
-            Map<String, Object> criteriaArguments = withoutLazyFetches(args)
-            if (args.get(HibernateQueryArgument.SORT.value()) == null && args.containsKey(HibernateQueryArgument.ORDER.value())) {
-                // the HQL query of a call without a sort does not order by anything, where a criteria query would
-                // order by the identifier in the direction that it is given
-                criteriaArguments = new LinkedHashMap<String, Object>(criteriaArguments)
-                criteriaArguments.remove(HibernateQueryArgument.ORDER.value())
-            }
-            DynamicFinder.populateArgumentsForCriteria(persistentClass, query, criteriaArguments)
-            if (query instanceof HibernateQuery) {
-                applyQuerySettings((HibernateQuery) query, args)
-                if (requestsJoinType(args)) {
-                    applyRemainingHints((HibernateQuery) query, args)
-                }
-            }
-            // in the template, as the HQL query of an unsorted call runs, so that a session that the template makes
-            // read-only loads read-only instances, and a Hibernate exception is translated
-            hibernateTemplate.execute { Session templateSession -> callable.call(query) }
+        if (requestsJoinType(args) && !requestsSort(args)) {
+            // on the connection of this API, as the HQL query of a call without a join type runs: the session of the
+            // datastore is that of the current tenant, also for a class that is not multi-tenant
+            HibernateQuery query = new HibernateQuery(hibernateSession, (GrailsHibernatePersistentEntity) persistentEntity)
+            applyTimeoutThatIsNotPositive(query, args)
+            return runWhereCriteria(query, criteria, args, callable)
         }
+        withDatastoreSession { DatastoreSession session ->
+            runWhereCriteria(session.createQuery(persistentClass), criteria, args, callable)
+        }
+    }
+
+    private Object runWhereCriteria(GormQuery query, DetachedCriteria<D> criteria, Map<String, Object> args, Closure callable) {
+        DynamicFinder.applyDetachedCriteria(query, criteria)
+        Map<String, Object> criteriaArguments = withoutLazyFetches(args)
+        if (args.get(HibernateQueryArgument.SORT.value()) == null && args.containsKey(HibernateQueryArgument.ORDER.value())) {
+            // the HQL query of a call without a sort does not order by anything, where a criteria query would
+            // order by the identifier in the direction that it is given
+            criteriaArguments = new LinkedHashMap<String, Object>(criteriaArguments)
+            criteriaArguments.remove(HibernateQueryArgument.ORDER.value())
+        }
+        DynamicFinder.populateArgumentsForCriteria(persistentClass, query, criteriaArguments)
+        if (query instanceof HibernateQuery) {
+            applyQuerySettings((HibernateQuery) query, args)
+            if (requestsJoinType(args)) {
+                applyRemainingHints((HibernateQuery) query, args)
+            }
+        }
+        // in the template, as the HQL query of an unsorted call runs, so that a session that the template makes
+        // read-only loads read-only instances, and a Hibernate exception is translated
+        hibernateTemplate.execute { Session templateSession -> callable.call(query) }
     }
 
     /**
@@ -608,6 +618,27 @@ class HibernateGormStaticApi<D> extends GormStaticApi<D> {
             // the criteria query leaves out a fetch size that is not positive, where the HQL query hands it to the
             // driver, which reads some of them, such as the one that makes MySQL stream, and rejects the others
             query.setHint(AvailableHints.HINT_FETCH_SIZE, HqlQueryMethods.toInteger(fetchSize))
+        }
+    }
+
+    /**
+     * Hands Hibernate a timeout that is not positive, which the criteria query leaves out, as the HQL query of a call
+     * without a join type does: a timeout of zero takes the place of the timeout that the session gives its queries.
+     * The timeout is read as {@link #applyQuerySettings} reads it, the hints after the argument.
+     */
+    private static void applyTimeoutThatIsNotPositive(HibernateQuery query, Map<String, Object> args) {
+        Integer timeout = null
+        if (args.get(HibernateQueryArgument.TIMEOUT.value()) != null) {
+            timeout = HqlQueryMethods.toInteger(args.get(HibernateQueryArgument.TIMEOUT.value()))
+        }
+        if (args.get(AvailableHints.HINT_TIMEOUT) != null) {
+            timeout = HqlQueryMethods.toInteger(args.get(AvailableHints.HINT_TIMEOUT))
+        }
+        if (args.get(AvailableHints.HINT_SPEC_QUERY_TIMEOUT) != null) {
+            timeout = (int) Math.round(HqlQueryMethods.toInteger(args.get(AvailableHints.HINT_SPEC_QUERY_TIMEOUT)) / 1000.0d)
+        }
+        if (timeout != null && timeout <= 0) {
+            query.setHint(AvailableHints.HINT_TIMEOUT, timeout)
         }
     }
 
@@ -915,13 +946,35 @@ class HibernateGormStaticApi<D> extends GormStaticApi<D> {
                 new HibernateQuery(hibernateSession, (GrailsHibernatePersistentEntity) persistentEntity)
         DynamicFinder.populateArgumentsForCriteria(persistentClass, query, withListFetches(arguments))
         applyQuerySettings(query, arguments)
+        applyTimeoutThatIsNotPositive(query, arguments)
         query.setRowForEachElement(true)
         query.setSortedByUpperCase(true)
         // in the template, as the HQL query of a list without a join type runs, so that a session that the
         // template makes read-only loads read-only instances, and a Hibernate exception is translated
         (List<D>) hibernateTemplate.execute { Session templateSession ->
             // a page whenever the arguments name max, as with Hibernate 5, also for a null max, which limits nothing
-            arguments.containsKey(HibernateQueryArgument.MAX.value()) ? new HibernatePagedResultList(query) : query.list()
+            arguments.containsKey(HibernateQueryArgument.MAX.value()) ? pageCountedInTemplate(query) : query.list()
+        }
+    }
+
+    /**
+     * The page of a static list whose total, read after the list, is counted in the template, as the total of the HQL
+     * query of a list without a join type is, so that the count flushes the session as the template does.
+     */
+    private HibernatePagedResultList pageCountedInTemplate(HibernateQuery query) {
+        GrailsHibernateTemplate template = hibernateTemplate
+        new HibernatePagedResultList(query) {
+            @Override
+            int getTotalCount() {
+                if (this.@totalCount != Integer.MIN_VALUE) {
+                    return this.@totalCount
+                }
+                (int) template.execute { Session templateSession -> countTotal() }
+            }
+
+            int countTotal() {
+                super.getTotalCount()
+            }
         }
     }
 

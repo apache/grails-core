@@ -22,6 +22,7 @@ import java.util.UUID
 
 import jakarta.persistence.criteria.JoinType
 
+import org.hibernate.Session
 import org.hibernate.dialect.H2Dialect
 import spock.lang.AutoCleanup
 import spock.lang.Shared
@@ -36,9 +37,10 @@ import org.grails.datastore.mapping.multitenancy.TenantResolver
 import org.grails.orm.hibernate.HibernateDatastore
 
 /**
- * A static list on a named connection reads that connection while a DATABASE tenant is bound, with and without a
- * requested join type. The entities do not implement MultiTenant: they are mapped to both connections through
- * datasource 'ALL'.
+ * A static list, {@code findWhere}, {@code findAllWhere}, and {@code find} and {@code findAll} with an example, on a
+ * named connection read that connection while a DATABASE tenant is bound, with and without a requested join type,
+ * and inside a transaction of the connection. The entities do not implement MultiTenant: they are mapped to both
+ * connections through datasource 'ALL'.
  */
 class RequestedJoinTenantConnectionSpec extends Specification {
 
@@ -57,7 +59,8 @@ class RequestedJoinTenantConnectionSpec extends Specification {
                 'dataSources.secondary.url': "jdbc:h2:mem:${database}_secondary;DB_CLOSE_DELAY=-1".toString(),
                 'dataSources.secondary.dbCreate': 'create-drop',
                 'dataSources.secondary.dialect': H2Dialect.name
-        ], RequestedJoinConnectionBook, RequestedJoinConnectionAuthor)
+        ], RequestedJoinConnectionBook, RequestedJoinConnectionAuthor, RequestedJoinConnectionSharedBook,
+                RequestedJoinConnectionSharedAuthor)
 
         RequestedJoinConnectionBook.'default'.withNewTransaction {
             final author = new RequestedJoinConnectionAuthor(name: 'Default author').save(failOnError: true)
@@ -67,6 +70,19 @@ class RequestedJoinTenantConnectionSpec extends Specification {
             final author = new RequestedJoinConnectionAuthor(name: 'Secondary author').secondary.save(failOnError: true)
             new RequestedJoinConnectionBook(title: 'Secondary book', author: author).secondary.save(failOnError: true)
             new RequestedJoinConnectionBook(title: 'Secondary unlinked').secondary.save(failOnError: true, flush: true)
+        }
+        // a book with the same title on both connections, so that a finder that reads the wrong one finds a book too
+        RequestedJoinConnectionSharedBook.'default'.withNewTransaction {
+            final author = new RequestedJoinConnectionSharedAuthor(name: 'Default shared author')
+                    .'default'.save(failOnError: true)
+            new RequestedJoinConnectionSharedBook(title: 'Shared title', author: author)
+                    .'default'.save(failOnError: true, flush: true)
+        }
+        RequestedJoinConnectionSharedBook.secondary.withNewTransaction {
+            final author = new RequestedJoinConnectionSharedAuthor(name: 'Secondary shared author')
+                    .secondary.save(failOnError: true)
+            new RequestedJoinConnectionSharedBook(title: 'Shared title', author: author)
+                    .secondary.save(failOnError: true, flush: true)
         }
     }
 
@@ -128,6 +144,35 @@ class RequestedJoinTenantConnectionSpec extends Specification {
         'secondary' | true        || ['Secondary book', 'Secondary unlinked']
     }
 
+    @Unroll
+    void 'explicit default #method with requestedLeft=#requestedLeft, transaction=#transactional and tenant scope #tenantScope reads the default connection'() {
+        when:
+        final authors = withConnections(tenantScope) {
+            final Closure read = {
+                assert RequestedJoinConnectionSharedBook.'default'.withSession { Session session -> session.transaction.active } == transactional
+                final Map arguments = requestedLeft ? [fetch: [author: JoinType.LEFT]] : [:]
+                final Object criterion = method in ['find', 'findAll'] ?
+                        new RequestedJoinConnectionSharedBook(title: 'Shared title') : [title: 'Shared title']
+                final Object result = RequestedJoinConnectionSharedBook.'default'."$method"(criterion, arguments)
+                final List books = result instanceof List ? (List) result : result == null ? [] : [result]
+                // read while both sessions are bound, so that the author of the call without a join type loads
+                books.collect { it.author?.name }
+            }
+            transactional ? RequestedJoinConnectionSharedBook.'default'.withTransaction { read.call() } : read.call()
+        }
+
+        then: 'the book of the default connection, and not the book with the same title on the tenant connection'
+        authors == ['Default shared author']
+
+        where:
+        [method, requestedLeft, transactional, tenantScope] << [
+                ['findWhere', 'findAllWhere', 'find', 'findAll'],
+                [false, true],
+                [false, true],
+                [false, true]
+        ].combinations()
+    }
+
     private Object withConnections(boolean tenantScope, Closure work) {
         // Bind both native sessions before the tenant scope, so a wrong connection produces observable rows
         // rather than a missing-session exception. Each case gets fresh persistence contexts.
@@ -168,5 +213,23 @@ class RequestedJoinConnectionAuthor {
     Collection<RequestedJoinConnectionBook> books
 
     static hasMany = [books: RequestedJoinConnectionBook]
+    static mapping = { datasource 'ALL' }
+}
+
+@Entity
+class RequestedJoinConnectionSharedBook {
+
+    String title
+    RequestedJoinConnectionSharedAuthor author
+
+    static mapping = { datasource 'ALL' }
+    static constraints = { author nullable: true }
+}
+
+@Entity
+class RequestedJoinConnectionSharedAuthor {
+
+    String name
+
     static mapping = { datasource 'ALL' }
 }
