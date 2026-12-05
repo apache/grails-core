@@ -115,7 +115,7 @@ public class HibernateQuery extends Query {
     protected DetachedCriteria<?> detachedCriteria;
     protected ProxyHandler proxyHandler = new HibernateProxyHandler();
     private boolean sortedByUpperCase;
-    private boolean notEqualMatchingNull = true;
+    private boolean comparedAsStatement;
     private Integer fetchSize;
     private Integer timeout;
     private final Map<String, Object> hints = new LinkedHashMap<>();
@@ -656,16 +656,18 @@ public class HibernateQuery extends Query {
     }
 
     /**
-     * Sets whether a property that is not equal to a value also matches when it is null, as it does in a query that
-     * lists instances. The query that selects the instances of an update or a delete does not match it, as the
-     * statement of the update or the delete does not.
+     * Sets whether the criteria compare as the statement of an update or a delete does, also in their subqueries, for
+     * the query that selects the instances that the update or the delete writes: a property that is not equal to a
+     * value does not match a null, a {@code null} in a list of values matches nothing, and a subquery without a
+     * projection selects its instances. A query that lists instances matches a null for a property that is not equal
+     * to a value, and selects the property that it compares from a subquery without a projection.
      */
-    public void setNotEqualMatchingNull(boolean notEqualMatchingNull) {
-        this.notEqualMatchingNull = notEqualMatchingNull;
+    public void setComparedAsStatement(boolean comparedAsStatement) {
+        this.comparedAsStatement = comparedAsStatement;
     }
 
-    boolean isNotEqualMatchingNull() {
-        return notEqualMatchingNull;
+    boolean isComparedAsStatement() {
+        return comparedAsStatement;
     }
 
     /**
@@ -1286,7 +1288,7 @@ public class HibernateQuery extends Query {
                     hibernateQuery.junctionInnerJoins.addAll(this.junctionInnerJoins);
                     hibernateQuery.rowForEachElement = this.rowForEachElement;
                     hibernateQuery.sortedByUpperCase = this.sortedByUpperCase;
-                    hibernateQuery.notEqualMatchingNull = this.notEqualMatchingNull;
+                    hibernateQuery.comparedAsStatement = this.comparedAsStatement;
                     hibernateQuery.clearedOrders.addAll(this.clearedOrders);
                     hibernateQuery.listSelectsProperties =
                             !this.projections.getProjectionList().stream().allMatch(Query.DistinctProjection.class::isInstance);

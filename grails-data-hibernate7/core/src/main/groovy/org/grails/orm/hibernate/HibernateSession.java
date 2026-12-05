@@ -497,8 +497,8 @@ public class HibernateSession extends AbstractAttributeStoringSession implements
             detached.getJoinTypes().forEach(selection::join);
         }
         selection.projections().id();
-        // as the statement of the update or the delete compares, which does not match a null
-        selection.setNotEqualMatchingNull(false);
+        // as the statement of the update or the delete compares, also in the subqueries of the criteria
+        selection.setComparedAsStatement(true);
         ApplicationEventPublisher applicationEventPublisher = datastore.getApplicationEventPublisher();
         // announced as any query is, which enables the filter of a multi-tenant entity for the selection. The
         // instances to write are those that the database selected: a listener is handed a copy of the identifiers,

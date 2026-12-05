@@ -38,6 +38,7 @@ import jakarta.persistence.criteria.Join;
 import jakarta.persistence.criteria.ParameterExpression;
 import jakarta.persistence.criteria.Path;
 import jakarta.persistence.criteria.Predicate;
+import jakarta.persistence.criteria.Root;
 import jakarta.persistence.criteria.Subquery;
 
 import org.hibernate.query.criteria.HibernateCriteriaBuilder;
@@ -158,14 +159,36 @@ public class PredicateGenerator {
         this.conversionService = conversionService;
     }
 
-    private boolean notEqualMatchesNull = true;
+    private boolean comparedAsStatement;
 
     /**
-     * Sets whether a property that is not equal to a value also matches when it is null, as it does in a query that
-     * lists instances, or not, as in the statement of an update or a delete.
+     * Sets whether the criteria compare as the statement of an update or a delete does, also in their subqueries: a
+     * property that is not equal to a value does not match a null, a {@code null} in a list of values matches
+     * nothing, and a subquery without a projection selects its instances. In a query that lists instances, a
+     * property that is not equal to a value also matches when it is null, and a subquery without a projection selects
+     * the property that it is compared with.
      */
-    void setNotEqualMatchesNull(boolean notEqualMatchesNull) {
-        this.notEqualMatchesNull = notEqualMatchesNull;
+    void setComparedAsStatement(boolean comparedAsStatement) {
+        this.comparedAsStatement = comparedAsStatement;
+    }
+
+    /**
+     * Creates the query of a subquery, which compares as the query that it belongs to does.
+     */
+    private JpaCriteriaQueryCreator<?> subqueryCreator(Query.ProjectionList projections, QueryableCriteria<?> subquery) {
+        var creator = new JpaCriteriaQueryCreator<>(projections, criteriaBuilder,
+                (GrailsHibernatePersistentEntity) subquery.getPersistentEntity(), (DetachedCriteria<?>) subquery, conversionService);
+        creator.setComparedAsStatement(comparedAsStatement);
+        return creator;
+    }
+
+    /**
+     * Selects the instances of a subquery that has no projection, as the statement of an update or a delete does.
+     */
+    @SuppressWarnings("unchecked")
+    private static void selectInstances(Subquery<?> subquery) {
+        Root<?> root = subquery.getRoots().iterator().next();
+        ((Subquery<Object>) subquery).select((Expression<Object>) (Expression<?>) root);
     }
 
     public Predicate[] getPredicates(
@@ -246,8 +269,10 @@ public class PredicateGenerator {
         // If it's a comparison criterion, we expect the subquery to return the same type as the property
         Class<?> expectedType = propertyPath != null ? propertyPath.getJavaType() : qc.getPersistentEntity().getJavaClass();
 
+        // the statement of an update or a delete compares with the instances of a subquery without a projection
+        boolean selectsInstances = comparedAsStatement && qc.getProjections().isEmpty();
         // If the subquery has no projections, we default to projecting the SAME property name if available on the subquery entity
-        if (qc.getProjections().isEmpty()) {
+        if (qc.getProjections().isEmpty() && !selectsInstances) {
             PersistentProperty prop = qc.getPersistentEntity().getPropertyByName(c.getProperty());
             if (prop != null) {
                 ((QueryableCriteria) qc).getProjections().add(Projections.property(c.getProperty()));
@@ -260,10 +285,13 @@ public class PredicateGenerator {
         }
 
         Subquery<?> subquery = criteriaQuery.subquery(expectedType);
-        var creator = new JpaCriteriaQueryCreator(projectionList, criteriaBuilder, (GrailsHibernatePersistentEntity) qc.getPersistentEntity(), (DetachedCriteria) qc, conversionService);
+        var creator = subqueryCreator(projectionList, qc);
         creator.setParentContext(fromsByProvider);
 
         creator.populateSubquery((JpaSubQuery) subquery);
+        if (selectsInstances) {
+            selectInstances(subquery);
+        }
 
         if (c instanceof Query.EqualsAll) {
             return criteriaBuilder.equal(propertyPath, (Expression) criteriaBuilder.all(subquery));
@@ -394,8 +422,10 @@ public class PredicateGenerator {
             if (value instanceof QueryableCriteria qc) {
                 Class<?> expectedType = propertyPath != null ? propertyPath.getJavaType() : qc.getPersistentEntity().getJavaClass();
 
+                // the statement of an update or a delete compares with the instances of a subquery without a projection
+                boolean selectsInstances = comparedAsStatement && qc.getProjections().isEmpty();
                 // If the subquery has no projections, we default to projecting the SAME property name if available on the subquery entity
-                if (qc.getProjections().isEmpty() && propertyPath != null) {
+                if (qc.getProjections().isEmpty() && propertyPath != null && !selectsInstances) {
                     PersistentProperty prop = qc.getPersistentEntity().getPropertyByName(propertyName);
                     if (prop != null) {
                         ((QueryableCriteria) qc).getProjections().add(Projections.property(propertyName));
@@ -408,14 +438,25 @@ public class PredicateGenerator {
                 }
 
                 Subquery<?> subquery = criteriaQuery.subquery(expectedType);
-                var creator = new JpaCriteriaQueryCreator(projectionList, criteriaBuilder, (GrailsHibernatePersistentEntity) qc.getPersistentEntity(), (DetachedCriteria) qc, conversionService);
+                var creator = subqueryCreator(projectionList, qc);
                 creator.setParentContext(fromsByProvider);
 
                 creator.populateSubquery((JpaSubQuery) subquery);
+                if (selectsInstances) {
+                    selectInstances(subquery);
+                }
                 return propertyPath.in(subquery);
             }
 
             Collection<?> collection = value instanceof Collection ? (Collection<?>) value : Collections.singletonList(value);
+            if (comparedAsStatement && collection.stream().anyMatch(Objects::isNull)) {
+                // the statement of an update or a delete compares with each value, and a comparison with null matches
+                // nothing
+                collection = collection.stream().filter(Objects::nonNull).toList();
+                if (collection.isEmpty()) {
+                    return criteriaBuilder.disjunction();
+                }
+            }
             List<Object> converted = collection.stream()
                 .map(v -> convertValue(entity, propertyName, v, propertyPath))
                 .collect(Collectors.toList());
@@ -569,7 +610,7 @@ public class PredicateGenerator {
         if (pc.getValue() instanceof QueryableCriteria qc) {
             Class<?> expectedType = propertyPath != null ? propertyPath.getJavaType() : qc.getPersistentEntity().getJavaClass();
             Subquery<?> subquery = criteriaQuery.subquery(expectedType);
-            var creator = new JpaCriteriaQueryCreator(new Query.ProjectionList(), criteriaBuilder, (GrailsHibernatePersistentEntity) qc.getPersistentEntity(), (DetachedCriteria) qc, conversionService);
+            var creator = subqueryCreator(new Query.ProjectionList(), qc);
             creator.setParentContext(fromsByProvider);
 
             if (qc.getProjections().isEmpty() && propertyPath != null) {
@@ -619,7 +660,7 @@ public class PredicateGenerator {
         if (value instanceof QueryableCriteria qc) {
             Class<?> expectedType = propertyPath != null ? propertyPath.getJavaType() : qc.getPersistentEntity().getJavaClass();
             Subquery<?> subquery = criteriaQuery.subquery(expectedType);
-            var creator = new JpaCriteriaQueryCreator(new Query.ProjectionList(), criteriaBuilder, (GrailsHibernatePersistentEntity) qc.getPersistentEntity(), (DetachedCriteria) qc, conversionService);
+            var creator = subqueryCreator(new Query.ProjectionList(), qc);
             creator.setParentContext(fromsByProvider);
 
             if (qc.getProjections().isEmpty() && propertyPath != null) {
@@ -637,7 +678,7 @@ public class PredicateGenerator {
             return criteriaBuilder.or(criteriaBuilder.notEqual(propertyPath, subquery), criteriaBuilder.isNull(propertyPath));
         }
         Predicate notEqual = criteriaBuilder.notEqual(propertyPath, convertComparisonValue(entity, pc.getProperty(), value, fromsByProvider, propertyPath));
-        return notEqualMatchesNull ? criteriaBuilder.or(notEqual, criteriaBuilder.isNull(propertyPath)) : notEqual;
+        return comparedAsStatement ? notEqual : criteriaBuilder.or(notEqual, criteriaBuilder.isNull(propertyPath));
     }
 
     @SuppressWarnings("unchecked")
@@ -648,7 +689,7 @@ public class PredicateGenerator {
         QueryableCriteria subqueryCriteria = exists.getSubquery();
         GrailsHibernatePersistentEntity subqueryEntity = (GrailsHibernatePersistentEntity) subqueryCriteria.getPersistentEntity();
         Subquery<?> subquery = criteriaQuery.subquery(subqueryEntity.getJavaClass());
-        var creator = new JpaCriteriaQueryCreator(new Query.ProjectionList(), criteriaBuilder, subqueryEntity, (DetachedCriteria) subqueryCriteria, conversionService);
+        var creator = subqueryCreator(new Query.ProjectionList(), subqueryCriteria);
         creator.setParentContext(fromsByProvider);
         creator.populateSubquery((JpaSubQuery) subquery);
         return criteriaBuilder.exists(subquery);

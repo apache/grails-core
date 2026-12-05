@@ -93,6 +93,8 @@ public class JpaCriteriaQueryCreator<T> {
     private boolean sortedByCollection;
     // whether the query is read with a cursor, see setScrolled
     private boolean scrolled;
+    // whether the subquery compares as the statement of an update or a delete, see setComparedAsStatement
+    private boolean comparedAsStatement;
 
     public JpaCriteriaQueryCreator(
             Query.ProjectionList projections,
@@ -164,6 +166,16 @@ public class JpaCriteriaQueryCreator<T> {
      */
     void setScrolled(boolean scrolled) {
         this.scrolled = scrolled;
+    }
+
+    /**
+     * Sets whether the criteria of a subquery compare as the statement of an update or a delete does, as those of the
+     * query that the subquery belongs to do, see {@link HibernateQuery#setComparedAsStatement(boolean)}.
+     *
+     * @param comparedAsStatement whether the criteria compare as the statement of an update or a delete
+     */
+    void setComparedAsStatement(boolean comparedAsStatement) {
+        this.comparedAsStatement = comparedAsStatement;
     }
 
     public JpaCriteriaQuery<?> createQuery() {
@@ -1120,7 +1132,7 @@ public class JpaCriteriaQueryCreator<T> {
         if (!criteriaList.isEmpty()) {
             aliasRegistrar.discover(criteriaList, context);
             var predicateGenerator = new PredicateGenerator(criteriaBuilder, conversionService);
-            predicateGenerator.setNotEqualMatchesNull(hibernateQuery == null || hibernateQuery.isNotEqualMatchingNull());
+            predicateGenerator.setComparedAsStatement(comparedAsStatement || hibernateQuery != null && hibernateQuery.isComparedAsStatement());
             var predicate = predicateGenerator.generate(cq, root, criteriaList, context, entity);
             if (predicate != null) {
                 requestedJoinRestrictions.add(0, predicate);

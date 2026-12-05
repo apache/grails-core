@@ -29,13 +29,15 @@ import jakarta.persistence.criteria.JoinType
 
 /**
  * An update and a delete with a requested join type write the instances by their identifiers: a row of a right join
- * without an instance has no identifier to write, and a delete that is restricted cannot remove instances that refer
- * to each other in a ring, with or without a requested join, as H2 checks the foreign key for each row.
+ * without an instance has no identifier to write, a subquery without a projection selects its instances, as in the
+ * statement of the update, and a delete that is restricted cannot remove instances that refer to each other in a
+ * ring, with or without a requested join, as H2 checks the foreign key for each row.
  */
 class RequestedJoinBulkIdentifierSpec extends GrailsDataTckSpec<GrailsDataHibernate7TckManager> {
 
     void setupSpec() {
-        manager.registerDomainClasses(RequestedJoinBulkIdentifierPrimitiveItem, RequestedJoinBulkIdentifierItemGroup, RequestedJoinBulkIdentifierRingNode)
+        manager.registerDomainClasses(RequestedJoinBulkIdentifierPrimitiveItem, RequestedJoinBulkIdentifierItemGroup, RequestedJoinBulkIdentifierRingNode,
+                RequestedJoinBulkIdentifierLinkedNode)
     }
 
     @Unroll
@@ -72,6 +74,48 @@ class RequestedJoinBulkIdentifierSpec extends GrailsDataTckSpec<GrailsDataHibern
         operation   || expectedNames
         'updateAll' || ['changed']
         'deleteAll' || []
+    }
+
+    @Unroll
+    void 'updateAll with a subquery that selects the second node itself changes the first node with requestedJoin=#requestedJoin'() {
+        given: 'a ring first -> second -> third -> first, with a tag on every node'
+        final List<RequestedJoinBulkIdentifierLinkedNode> nodes = ['first', 'second', 'third'].collect { String name ->
+            new RequestedJoinBulkIdentifierLinkedNode(name: name, label: 'original')
+                    .addToTags('x')
+                    .save(failOnError: true)
+        }
+        manager.session.flush()
+        nodes.eachWithIndex { RequestedJoinBulkIdentifierLinkedNode node, int index ->
+            node.next = nodes[(index + 1) % nodes.size()]
+        }
+        manager.session.flush()
+        manager.session.clear()
+
+        and: 'the subquery has no projection, so it selects the second node and not a property of it'
+        final selected = new DetachedCriteria(RequestedJoinBulkIdentifierLinkedNode).build {
+            eq('name', 'second')
+        }
+        if (requestedJoin) {
+            selected.join('tags', JoinType.INNER)
+        }
+        final query = new DetachedCriteria(RequestedJoinBulkIdentifierLinkedNode).build {
+            inList('next', selected)
+        }
+
+        when:
+        final changed = query.updateAll(label: 'changed')
+        manager.session.clear()
+        final List<RequestedJoinBulkIdentifierLinkedNode> rows = RequestedJoinBulkIdentifierLinkedNode.list(sort: 'name')
+
+        then: 'only the first node refers to the second node, and the ring is unchanged'
+        [count: changed, labels: rows.collectEntries { [(it.name): it.label] }, links: rows.collectEntries { [(it.name): it.next.name] }] == [
+                count: 1,
+                labels: [first: 'changed', second: 'original', third: 'original'],
+                links: [first: 'second', second: 'third', third: 'first']
+        ]
+
+        where:
+        requestedJoin << [false, true]
     }
 
     @Unroll
@@ -150,6 +194,23 @@ class RequestedJoinBulkIdentifierPrimitiveItem {
 @Entity
 class RequestedJoinBulkIdentifierItemGroup {
     String name
+}
+
+@Entity
+class RequestedJoinBulkIdentifierLinkedNode {
+    String name
+    String label
+    RequestedJoinBulkIdentifierLinkedNode next
+
+    static hasMany = [tags: String]
+
+    static constraints = {
+        next nullable: true
+    }
+
+    static mapping = {
+        next cascade: 'none'
+    }
 }
 
 @Entity
