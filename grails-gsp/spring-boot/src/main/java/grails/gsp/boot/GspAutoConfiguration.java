@@ -173,6 +173,12 @@ public class GspAutoConfiguration {
                     return paths;
                 }
 
+                @Override
+                protected boolean removesViewLocationPrefixes() {
+                    // Each URI is looked up as it is under a template root, grails-app/views included
+                    return false;
+                }
+
                 protected String cleanUri(String uri) {
                     uri = StringUtils.cleanPath(uri);
                     if (!uri.startsWith("/")) {

@@ -1814,6 +1814,14 @@ With GORM for Hibernate 5, a where query, a detached criteria, a dynamic finder 
 - **`sitemesh.integration=filter` no longer fails at startup** in such an application. A GSP layout decorates nothing with it: the GSP `sitemesh.decorator.*` defaults still apply, and a page that selects a layout (`<meta name="layout">` or the default layout) gets an empty body. `<g:applyLayout>` fails, saying it needs the view-resolver integration.
 - **Excluding `org.grails.plugins.sitemesh3.Sitemesh3AutoConfiguration` with `spring.autoconfigure.exclude` drops the GSP `sitemesh.decorator.*` defaults**, in a Grails or a Spring Boot application: `prefix` (`/layouts/`), `metaTag` (`layout`), `attribute` (`org.grails.layout.name`) and `default` (no longer taken from `grails.sitemesh.default.layout` / `grails.views.layout.default`). SiteMesh's own defaults apply. `<g:applyLayout name="...">` stops selecting its layout unless the application sets `sitemesh.decorator.attribute` and `sitemesh.decorator.prefix` itself. An exclusion through `@SpringBootApplication(exclude = ...)` or `@EnableAutoConfiguration(exclude = ...)` is not detected and keeps the GSP defaults.
 
+## Enums, interfaces, traits and nested classes under `grails-app/domain`
+
+An enum, an interface, a trait or a nested class is no longer a domain class at compile time because its source file is under `grails-app/domain`. While such a type was compiled together with a domain class that has a property of its type, the domain class got an association id getter for the property, such as `getStatusId()` for a `status` property. Compiled against the already compiled type, as in an incremental build or when the type comes from another module, it did not. As of 8.0.1, and 7.0.18 on the 7.0.x line, the getter is not generated in either case.
+
+- Search for calls to `get<Property>Id()` on domain classes where the property's type is an enum, an interface, a trait or a nested class declared under `grails-app/domain`. Such a call no longer compiles when it is statically compiled, and fails at runtime otherwise. Read the property itself instead.
+- A nested class that implements `GormEntity` or carries an entity annotation such as `jakarta.persistence.Entity`, and an interface or a trait that extends `GormEntity`, are still domain classes. Nothing changes for them.
+- No setting restores the getter.
+
 # After the Upgrade
 
 ## Verification Checklist
