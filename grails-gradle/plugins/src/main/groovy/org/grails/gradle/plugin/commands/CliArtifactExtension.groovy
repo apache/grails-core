@@ -39,7 +39,8 @@ abstract class CliArtifactExtension {
     /**
      * The artifactId of the companion with the standalone tools of {@code src/standalone}; defaults to
      * {@code "${project.name}-cli-standalone"}. Customized, it is an additional capability of the
-     * companion's variants, as {@link #getArtifactId} is.
+     * companion's variants, as {@link #getArtifactId} is, and the companion {@code -cli} depends on the
+     * companion by this coordinate, in the build and in its published POM and module metadata.
      *
      * @since 10.0
      */

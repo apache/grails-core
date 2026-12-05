@@ -190,10 +190,13 @@ abstract class GrailsCliArtifactGradlePlugin implements Plugin<Project> {
                     dependencies.add(project.dependencies.create(project))
                     dependencies.add(project.dependencies.create('org.apache.grails:grails-core-cli'))
                     if (publishesStandalone) {
-                        // the companion -cli-standalone of this very project, by the capability its feature always has
+                        // the companion -cli-standalone of this very project, by the capability of the coordinate it is
+                        // published under (`cliArtifact { standaloneArtifactId = ... }`, a capability of its variants when
+                        // customized): the published metadata of -cli names the module of the capability, so it has to be
+                        // the one that is published. Read when the dependencies are resolved, after the build script set it
                         ModuleDependency standalone = (ModuleDependency) project.dependencies.create(project)
                         standalone.capabilities { capabilities ->
-                            capabilities.requireCapability("${project.group}:${project.name}${ToolBuildNames.CLI_STANDALONE_ARTIFACT_SUFFIX}")
+                            capabilities.requireCapability("${project.group}:${extension.standaloneArtifactId.get()}")
                         }
                         dependencies.add(standalone)
                     }
@@ -229,8 +232,8 @@ abstract class GrailsCliArtifactGradlePlugin implements Plugin<Project> {
             publishCompanion(project, CLI_STANDALONE_COMPONENT_NAME, standaloneApiElements, standaloneRuntimeElements, standaloneRuntimeClasspath)
             exportArtifactId(project, ToolBuildNames.CLI_STANDALONE_ARTIFACT_ID_PROPERTY, extension.standaloneArtifactId)
             advertise(project, CLI_STANDALONE_ARTIFACT_MANIFEST_ATTRIBUTE, extension.standaloneArtifactId)
-            // -cli depends on -cli-standalone of this project by the capability of its feature, which a POM cannot say.
-            // The POM has the module of that capability all the same (dependency mapping, see CliPublishingSupport),
+            // -cli depends on -cli-standalone of this project by the capability of its coordinate, which a POM cannot say.
+            // The POM has the module of that coordinate all the same (dependency mapping, see CliPublishingSupport),
             // and Gradle's warning of each publication of -cli that it could not write the capability is not said
             withoutPomWarningsOfCapabilities(project, [cliApiElements, cliRuntimeElements])
         }
