@@ -154,6 +154,16 @@ public class HibernateCriteriaBuilder extends AbstractHibernateCriteriaBuilder {
      * @see #createAlias(String, String)
      */
     public Criteria createAlias(String path, String alias, int joinType) {
+        if (!pathsFromRoot && path.startsWith(THIS_PREFIX) && !aliasMap.containsValue("this")) {
+            // a path that starts with this is written from the root of the query, whichever block the call is in, so the block
+            // takes no part in finding, joining and qualifying it
+            boolean declared = createAliasDepth == 0;
+            Criteria created = createAliasFromRoot(path, alias, joinType);
+            if (declared && !aliasRedirects.containsKey(alias) && aliasMap.containsValue(alias)) {
+                declaredAliases.add(alias);
+            }
+            return created;
+        }
         boolean declaredByCaller = createAliasDepth == 0 && !pathsFromRoot;
         createAliasDepth++;
         try {

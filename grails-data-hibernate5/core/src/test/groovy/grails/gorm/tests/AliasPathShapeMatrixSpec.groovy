@@ -129,6 +129,71 @@ class AliasPathShapeMatrixSpec extends GrailsDataTckSpec<GrailsDataHibernate5Tck
         where:
         [label, aliases] << TWO_ALIASES_OF_ONE_PATH
     }
+
+    /** a path that starts with this is written from the root of the query, so a block has no say in it: label, the block, the alias path, the alias property, Ann's value and Bob's */
+    private static final List<List> ROOT_PATHS_IN_A_BLOCK = [
+            ['an embedded association of the root in a block of an association', 'one', 'this.address.country', 'c.name', 'C1', 'C2'],
+            ['an association of the root in a nested block', 'nested', 'this.address.country', 'c.name', 'C1', 'C2'],
+            ['an association of the root that the block entity lacks, in a block', 'one', 'this.owner', 'c.name', 'A', 'B'],
+            ['the same association of the root in a nested block', 'nested', 'this.owner', 'c.name', 'A', 'B']
+    ]
+
+    @Unroll
+    void "a root-qualified alias path in a block: #label, with the alias restricting #side"() {
+        given:
+        String aliasPath = shape[2]
+        String aliasProperty = shape[3]
+        String value = side == 'Ann' ? shape[4] : shape[5]
+
+        when:
+        List<ShPet> pets = ShPet.withCriteria {
+            if (shape[1] == 'one') {
+                owner {
+                    createAlias(aliasPath, 'c')
+                    eq(aliasProperty, value)
+                }
+            } else {
+                owner {
+                    club {
+                        createAlias(aliasPath, 'c')
+                        eq(aliasProperty, value)
+                    }
+                }
+            }
+            order('name')
+        }
+
+        then: 'the alias joins the association of the root, so the pet that has the value is the only one'
+        pets*.name == [side]
+
+        where:
+        [shape, side] << [ROOT_PATHS_IN_A_BLOCK, ['Ann', 'Bob']].combinations()
+        label = shape[0]
+    }
+
+    @Unroll
+    void "an alias for a join that a block made, #alias, in #where, restricts the owner of K1 whatever its length"() {
+        when:
+        List<String> names = where == 'the root' ?
+                ShOwner.withCriteria {
+                    club { eq('name', 'K1') }
+                    createAlias('club', alias)
+                    eq(alias + '.name', 'K1')
+                }*.name :
+                ShPet.withCriteria {
+                    owner {
+                        club { eq('name', 'K1') }
+                        createAlias('club', alias)
+                        eq(alias + '.name', 'K1')
+                    }
+                }*.name
+
+        then:
+        names == [where == 'the root' ? 'A' : 'Ann']
+
+        where:
+        [where, alias] << [['the root', 'a block'], ['k', 'club', 'clubAliasAa', 'clubAliasAaa', 'aVeryLongAliasForClubOfTheOwner']].combinations()
+    }
 }
 
 @Entity

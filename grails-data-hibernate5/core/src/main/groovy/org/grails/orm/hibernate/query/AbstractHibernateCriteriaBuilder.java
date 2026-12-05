@@ -187,16 +187,20 @@ public abstract class AbstractHibernateCriteriaBuilder extends GroovyObjectSuppo
     protected ConversionService conversionService;
     protected int defaultFlushMode;
     protected AbstractHibernateDatastore datastore;
+    /** The class the query is of, whatever block the builder is in: a path written from the root starts at it. */
+    protected Class rootClass;
 
     @SuppressWarnings("rawtypes")
     public AbstractHibernateCriteriaBuilder(Class targetClass, SessionFactory sessionFactory) {
         this.targetClass = targetClass;
+        this.rootClass = targetClass;
         this.sessionFactory = sessionFactory;
     }
 
     @SuppressWarnings("rawtypes")
     public AbstractHibernateCriteriaBuilder(Class targetClass, SessionFactory sessionFactory, boolean uniqueResult) {
         this.targetClass = targetClass;
+        this.rootClass = targetClass;
         this.sessionFactory = sessionFactory;
         this.uniqueResult = uniqueResult;
     }
@@ -515,6 +519,8 @@ public abstract class AbstractHibernateCriteriaBuilder extends GroovyObjectSuppo
             usedPropertyHeads.add(head);
             if (aliasRedirects.containsKey(head)) {
                 propertyName = aliasRedirects.get(head) + propertyName.substring(dot);
+                // the head is another name now, so the separator is where the redirected name ends
+                dot = propertyName.indexOf('.');
             }
         }
         String lastAlias = getLastAlias();
@@ -843,8 +849,10 @@ public abstract class AbstractHibernateCriteriaBuilder extends GroovyObjectSuppo
             return associationPath;
         }
         String block = blockPath();
-        PersistentEntity entity = datastore == null ? null : datastore.getMappingContext().getPersistentEntity(targetClass.getName());
-        ClassMetadata metadata = entity == null ? sessionFactory.getClassMetadata(targetClass) : null;
+        // a path written from the root starts at the class of the query, not at the class of the block the call is in
+        Class startClass = pathsFromRoot && rootClass != null ? rootClass : targetClass;
+        PersistentEntity entity = datastore == null ? null : datastore.getMappingContext().getPersistentEntity(startClass.getName());
+        ClassMetadata metadata = entity == null ? sessionFactory.getClassMetadata(startClass) : null;
         ComponentType component = null;
         String current = null;
         StringBuilder absolute = new StringBuilder();
