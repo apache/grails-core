@@ -55,7 +55,7 @@ import org.grails.orm.hibernate.HibernateDatastore
  * <p>
  * Adaptations to Hibernate 5:
  * <ul>
- * <li>a call that fails with an error, not an exception, records the class and the message of the error: a static
+ * <li>a call that fails with an error, not an exception, records the class of the error and what it names: a static
  *     {@code list} with a {@code timeout} argument fails with an {@code AbstractMethodError} on 8.0.x, a defect of the
  *     Hibernate 5 module there (see {@code SET_TIMEOUT_ERROR}), so the
  *     first feature catches the failure of its call as {@code observe} does, and the first two features compare what
@@ -76,10 +76,7 @@ class RequestedJoinTimeoutSpec extends Specification {
      * On 7.0.x, compiled against Jakarta Persistence 3.1, the same call binds to {@code setTimeout(int)}, and the list
      * executes with the timeout, as with Hibernate 7.
      */
-    private static final String SET_TIMEOUT_ERROR = 'AbstractMethodError: Receiver class ' +
-            'org.hibernate.query.criteria.internal.compile.CriteriaQueryTypeQueryAdapter does not define or inherit an ' +
-            "implementation of the resolved method 'jakarta.persistence.TypedQuery setTimeout(java.lang.Integer)' of " +
-            'interface org.hibernate.query.Query.'
+    private static final String SET_TIMEOUT_ERROR = 'AbstractMethodError: CriteriaQueryTypeQueryAdapter.setTimeout(Integer)'
 
     /**
      * A static {@code list} with a {@code timeout} argument executes no statement.
@@ -454,7 +451,16 @@ class RequestedJoinTimeoutSpec extends Specification {
      * The simple name of the class of an exception, and of an error with its message.
      */
     private static String failureOf(Throwable failure) {
-        failure instanceof Exception ? failure.class.simpleName : "${failure.class.simpleName}: ${failure.message}".toString()
+        if (failure instanceof Exception) {
+            return failure.class.simpleName
+        }
+        String message = failure.message ?: ''
+        if (failure instanceof AbstractMethodError && message.contains('CriteriaQueryTypeQueryAdapter') && message.contains('setTimeout')) {
+            // the JVM words this error one way when it interprets the call and another way once it compiled it, so
+            // the error is recorded by the class and the method that it names
+            return 'AbstractMethodError: CriteriaQueryTypeQueryAdapter.setTimeout(Integer)'
+        }
+        "${failure.class.simpleName}: ${message}".toString()
     }
 
     /**
