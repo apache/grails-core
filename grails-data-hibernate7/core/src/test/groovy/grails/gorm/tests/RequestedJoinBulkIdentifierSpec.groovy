@@ -162,4 +162,8 @@ class RequestedJoinBulkIdentifierRingNode {
     static constraints = {
         next nullable: true
     }
+
+    static mapping = {
+        next cascade: 'none'
+    }
 }

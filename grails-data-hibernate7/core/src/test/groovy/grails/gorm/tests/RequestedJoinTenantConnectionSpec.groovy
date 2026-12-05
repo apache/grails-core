@@ -40,7 +40,7 @@ import org.grails.orm.hibernate.HibernateDatastore
  * requested join type. The entities do not implement MultiTenant: they are mapped to both connections through
  * datasource 'ALL'.
  */
-class RequestedJoinConnectionSpec extends Specification {
+class RequestedJoinTenantConnectionSpec extends Specification {
 
     @Shared
     @AutoCleanup

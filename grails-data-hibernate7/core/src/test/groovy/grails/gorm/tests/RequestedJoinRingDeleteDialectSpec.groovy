@@ -123,4 +123,8 @@ class RequestedJoinRingDeleteDialectNode {
     static constraints = {
         next nullable: true
     }
+
+    static mapping = {
+        next cascade: 'none'
+    }
 }
