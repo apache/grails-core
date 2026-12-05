@@ -83,6 +83,8 @@ import org.grails.orm.hibernate.cfg.HibernateMappingContext
 import org.grails.orm.hibernate.cfg.Mapping
 import org.grails.orm.hibernate.cfg.SortConfig
 import org.grails.orm.hibernate.cfg.domainbinding.hibernate.GrailsHibernatePersistentEntity
+import org.grails.orm.hibernate.cfg.domainbinding.hibernate.HibernatePersistentProperty
+import org.grails.orm.hibernate.cfg.domainbinding.hibernate.HibernateToManyProperty
 import org.grails.orm.hibernate.query.GrailsQueryFlushMode
 import org.grails.orm.hibernate.query.HibernateHqlQueryCreator
 import org.grails.orm.hibernate.query.HibernatePagedResultList
@@ -1034,7 +1036,9 @@ class HibernateGormStaticApi<D> extends GormStaticApi<D> {
 
     /**
      * Whether the {@code fetch} argument of a static {@code list} fetches a collection, also on a longer path through
-     * one, with a join type or a fetch mode that the list fetches.
+     * one, with a join type or a fetch mode that the list fetches. A collection that is mapped to a column of its
+     * owner, as a serializable one is, is read with its owner and has nothing to join, so its path fetches nothing, as
+     * the criteria query leaves it out.
      */
     private boolean fetchesCollection(Map<String, Object> arguments) {
         Object fetch = arguments.get(HibernateQueryArgument.FETCH.value())
@@ -1046,6 +1050,10 @@ class HibernateGormStaticApi<D> extends GormStaticApi<D> {
             for (String token : path.toString().split('\\.', -1)) {
                 PersistentProperty property = current?.getPropertyByName(token)
                 if (!(property instanceof Association) || property instanceof Embedded) {
+                    break
+                }
+                if (property instanceof ToMany && property instanceof HibernatePersistentProperty &&
+                        !HibernateToManyProperty.isBoundAsCollection((HibernatePersistentProperty) property)) {
                     break
                 }
                 if (property instanceof ToMany) {
