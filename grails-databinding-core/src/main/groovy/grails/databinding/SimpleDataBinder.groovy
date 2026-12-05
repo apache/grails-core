@@ -362,8 +362,8 @@ class SimpleDataBinder implements DataBinder {
                     Integer position = positionOf(target.index)
                     if (position == null) {
                         addBindingError(obj, name.substring(prefix.size()), source.getPropertyValue(name),
-                                new IllegalArgumentException("The index [" + (target.index.size() > 40 ? target.index.take(40) + '...' : target.index) +
-                                        "] is not a position in a list, which is a number that an int holds"), listener, errors)
+                                new IllegalArgumentException('The index [' + (target.index.size() > 40 ? target.index.take(40) + '...' : target.index) +
+                                        '] is not a position in a list, which is a number that an int holds'), listener, errors)
                         continue
                     }
                     elementKey = prefix + target.propertyName + '[' + position + ']'
