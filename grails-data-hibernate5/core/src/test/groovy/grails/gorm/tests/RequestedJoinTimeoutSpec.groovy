@@ -56,7 +56,8 @@ import org.grails.orm.hibernate.HibernateDatastore
  * Adaptations to Hibernate 5:
  * <ul>
  * <li>a call that fails with an error, not an exception, records the class and the message of the error: a static
- *     {@code list} with a {@code timeout} argument fails with an {@code AbstractMethodError} on this branch, so the
+ *     {@code list} with a {@code timeout} argument fails with an {@code AbstractMethodError} on 8.0.x, a defect of the
+ *     Hibernate 5 module there (see {@code SET_TIMEOUT_ERROR}), so the
  *     first feature catches the failure of its call as {@code observe} does, and the first two features compare what
  *     they observe with an expected map of each row;</li>
  * <li>the first feature does not check that the statement had a timeout set apart from its last timeout, which is
@@ -68,9 +69,12 @@ import org.grails.orm.hibernate.HibernateDatastore
 class RequestedJoinTimeoutSpec extends Specification {
 
     /**
-     * The error of a static {@code list} with a {@code timeout} argument: the Hibernate 5 module, compiled against
-     * the Jakarta Persistence API of this branch, calls {@code TypedQuery.setTimeout(Integer)} on the query of the
-     * list, which Hibernate 5 does not implement.
+     * The error of a static {@code list} with a {@code timeout} argument, a defect of the Hibernate 5 module on 8.0.x
+     * that this branch does not change: compiled against Jakarta Persistence 3.2, which Spring Boot 4 manages, the
+     * {@code query.setTimeout(Integer)} of {@code GrailsHibernateQueryUtils.populateArgumentsForCriteria} binds to
+     * {@code TypedQuery.setTimeout(Integer)}, which Jakarta Persistence 3.2 added and Hibernate 5 does not implement.
+     * On 7.0.x, compiled against Jakarta Persistence 3.1, the same call binds to {@code setTimeout(int)}, and the list
+     * executes with the timeout, as with Hibernate 7.
      */
     private static final String SET_TIMEOUT_ERROR = 'AbstractMethodError: Receiver class ' +
             'org.hibernate.query.criteria.internal.compile.CriteriaQueryTypeQueryAdapter does not define or inherit an ' +
@@ -181,16 +185,16 @@ class RequestedJoinTimeoutSpec extends Specification {
         'list'         | true          | 'omitted'  || 1               | executedWith(1)
         'findWhere'    | true          | 'omitted'  || 1               | NO_TIMEOUT_SET // Hibernate 7: executedWith(1)
         'findAllWhere' | true          | 'omitted'  || 1               | NO_TIMEOUT_SET // Hibernate 7: executedWith(1)
-        'list'         | false         | 'zero'     || 0               | LIST_TIMEOUT_FAILURE // Hibernate 7: executedWith(0)
+        'list'         | false         | 'zero'     || 0               | LIST_TIMEOUT_FAILURE // Hibernate 7: executedWith(0); Hibernate 5 on 7.0.x: executedWith(0), the error is a defect of the Hibernate 5 module on 8.0.x
         'findWhere'    | false         | 'zero'     || 0               | executedWith(0)
         'findAllWhere' | false         | 'zero'     || 0               | executedWith(0)
-        'list'         | true          | 'zero'     || 0               | LIST_TIMEOUT_FAILURE // Hibernate 7: executedWith(0)
+        'list'         | true          | 'zero'     || 0               | LIST_TIMEOUT_FAILURE // Hibernate 7: executedWith(0); Hibernate 5 on 7.0.x: executedWith(0), the error is a defect of the Hibernate 5 module on 8.0.x
         'findWhere'    | true          | 'zero'     || 0               | executedWith(0)
         'findAllWhere' | true          | 'zero'     || 0               | executedWith(0)
-        'list'         | false         | 'positive' || 3               | LIST_TIMEOUT_FAILURE // Hibernate 7: executedWith(3)
+        'list'         | false         | 'positive' || 3               | LIST_TIMEOUT_FAILURE // Hibernate 7: executedWith(3); Hibernate 5 on 7.0.x: executedWith(3), the error is a defect of the Hibernate 5 module on 8.0.x
         'findWhere'    | false         | 'positive' || 3               | executedWith(3)
         'findAllWhere' | false         | 'positive' || 3               | executedWith(3)
-        'list'         | true          | 'positive' || 3               | LIST_TIMEOUT_FAILURE // Hibernate 7: executedWith(3)
+        'list'         | true          | 'positive' || 3               | LIST_TIMEOUT_FAILURE // Hibernate 7: executedWith(3); Hibernate 5 on 7.0.x: executedWith(3), the error is a defect of the Hibernate 5 module on 8.0.x
         'findWhere'    | true          | 'positive' || 3               | executedWith(3)
         'findAllWhere' | true          | 'positive' || 3               | executedWith(3)
     }
@@ -223,8 +227,8 @@ class RequestedJoinTimeoutSpec extends Specification {
         'findAllWhere' | 'omitted'  || 1               | NO_TIMEOUT_SET // Hibernate 7: executedWith(1)
         'findAllWhere' | 'positive' || 3               | executedWith(3)
         'list'         | 'omitted'  || 1               | executedWith(1)
-        'list'         | 'zero'     || 0               | LIST_TIMEOUT_FAILURE // Hibernate 7: executedWith(0)
-        'list'         | 'positive' || 3               | LIST_TIMEOUT_FAILURE // Hibernate 7: executedWith(3)
+        'list'         | 'zero'     || 0               | LIST_TIMEOUT_FAILURE // Hibernate 7: executedWith(0); Hibernate 5 on 7.0.x: the call of the unsorted list, executedWith(0), the error is a defect of the Hibernate 5 module on 8.0.x
+        'list'         | 'positive' || 3               | LIST_TIMEOUT_FAILURE // Hibernate 7: executedWith(3); Hibernate 5 on 7.0.x: the call of the unsorted list, executedWith(3), the error is a defect of the Hibernate 5 module on 8.0.x
     }
 
     /**
