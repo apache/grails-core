@@ -32,7 +32,7 @@ import org.gradle.api.provider.ValueSourceParameters
  * that the build puts into {@code System.properties}. Left out of the entry, such a property was found added when
  * the next build checked the entry, so every build calculated the configuration again.</p>
  *
- * @since 8.0
+ * @since 8.0.1
  */
 @CompileStatic
 abstract class GrailsSystemPropertiesValueSource implements ValueSource<Map<String, String>, ValueSourceParameters.None> {
