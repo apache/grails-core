@@ -381,6 +381,10 @@ class SimpleDataBinder implements DataBinder {
                 grouped.remove(element)
             } else if (held instanceof List && writeIntoHeldList(obj, elementName, (List) held, entries, listener, errors)) {
                 grouped.remove(element)
+            } else if (owner != null && okToBind && !takesEntries(elementTypeOf(owner, obj))) {
+                // an element that the binder cannot build from the entries is left out, as the name was before several indexers were
+                // grouped, so that the other fields still bind
+                return
             } else {
                 grouped.put(element, entries)
             }
@@ -388,6 +392,34 @@ class SimpleDataBinder implements DataBinder {
         SimpleMapDataBindingSource result = new SimpleMapDataBindingSource(grouped)
         result.dataSourceAware = source.dataSourceAware
         result
+    }
+
+    /**
+     * The type of the elements that the list or map property holds, from its generic declaration, or null when it has none.
+     */
+    private Class elementTypeOf(MetaProperty owner, obj) {
+        def field = getField(obj.getClass(), owner.name)
+        def genericType = field?.genericType
+        if (!(genericType instanceof ParameterizedType)) {
+            return null
+        }
+        def arguments = ((ParameterizedType) genericType).actualTypeArguments
+        def argument = Map.isAssignableFrom(owner.type) ? (arguments.length > 1 ? arguments[1] : null) : arguments[0]
+        argument instanceof Class ? (Class) argument : argument instanceof ParameterizedType ? (Class) ((ParameterizedType) argument).rawType : null
+    }
+
+    /**
+     * Whether an element of the type can be built from the entries of one index: an element with no declared type, or of a type
+     * that a map is, such as {@code Map} or {@code Object}, takes the map, and a class of the application with a constructor of no
+     * arguments is bound property by property. Another type, such as {@code String} or {@code List}, cannot be built from them.
+     */
+    private static boolean takesEntries(Class elementType) {
+        if (elementType == null || elementType.isAssignableFrom(LinkedHashMap)) {
+            return true
+        }
+        !elementType.isInterface() && !elementType.isPrimitive() && !elementType.isArray() && !elementType.isEnum() &&
+                !Modifier.isAbstract(elementType.modifiers) && !elementType.name.startsWith('java.') &&
+                elementType.constructors.any { it.parameterCount == 0 }
     }
 
     private static String elementPath(String element, String filter) {
@@ -667,7 +699,7 @@ class SimpleDataBinder implements DataBinder {
                 def referencedType = getReferencedTypeForCollection(propName, obj)
                 if (referencedType != null) {
                     if (val instanceof Map) {
-                        mapInstance[indexedPropertyReferenceDescriptor.index] = referencedType.newInstance(val)
+                        mapInstance[indexedPropertyReferenceDescriptor.index] = referencedType.isInstance(val) ? new LinkedHashMap((Map) val) : referencedType.newInstance(val)
                     } else {
                         mapInstance[indexedPropertyReferenceDescriptor.index] = convert(referencedType, val)
                     }
