@@ -1,0 +1,279 @@
+/*
+ * Licensed to the Apache Software Foundation (ASF) under one
+ * or more contributor license agreements. See the NOTICE file
+ * distributed with this work for additional information
+ * regarding copyright ownership. The ASF licenses this file
+ * to you under the Apache License, Version 2.0 (the
+ * "License"); you may not use this file except in compliance
+ * with the License. You may obtain a copy of the License at
+ *
+ *   https://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing,
+ * software distributed under the License is distributed on an
+ * "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY
+ * KIND, either express or implied. See the License for the
+ * specific language governing permissions and limitations
+ * under the License.
+ */
+package grails.gorm.tests
+
+import grails.gorm.annotation.Entity
+import jakarta.persistence.criteria.JoinType
+import org.hibernate.FetchMode
+import org.hibernate.Hibernate
+import org.hibernate.resource.jdbc.spi.StatementInspector
+import spock.lang.Shared
+import spock.lang.Unroll
+
+/**
+ * What the aliases of a query decide for the collection that it fetches: a join type that a fetch mode replaced
+ * and that nothing joins, a first alias whose right join a later join replaces, and a right join of an alias of
+ * its own. A failure shows the rows, the total, the state of the collection and the SQL.
+ */
+class RequestedJoinAliasPlanSpec extends HibernateGormDatastoreSpec {
+
+    @Shared
+    RequestedJoinAliasPlanSqlCapture sqlCapture = new RequestedJoinAliasPlanSqlCapture()
+
+    void setupSpec() {
+        manager.grailsConfig['grails.gorm.leftJoinAssociationSort'] = false
+        manager.grailsConfig.hibernate.session_factory.statement_inspector = sqlCapture
+        manager.registerDomainClasses(RequestedJoinAliasPlanOwner, RequestedJoinAliasPlanLink, RequestedJoinAliasPlanTag, RequestedJoinAliasPlanMember)
+    }
+
+    void setup() {
+        def tag = new RequestedJoinAliasPlanTag(name: 'linked tag').save(failOnError: true)
+        new RequestedJoinAliasPlanTag(name: 'unmatched tag one').save(failOnError: true)
+        new RequestedJoinAliasPlanTag(name: 'unmatched tag two').save(failOnError: true)
+
+        def link = new RequestedJoinAliasPlanLink(name: 'linked', tag: tag).save(failOnError: true)
+        new RequestedJoinAliasPlanLink(name: 'orphan one').save(failOnError: true)
+        new RequestedJoinAliasPlanLink(name: 'orphan two').save(failOnError: true)
+
+        new RequestedJoinAliasPlanOwner(name: 'A', link: link)
+                .addToMembers(name: 'a').addToMembers(name: 'b').save(failOnError: true)
+        new RequestedJoinAliasPlanOwner(name: 'B')
+                .addToMembers(name: 'c').save(failOnError: true, flush: true)
+        RequestedJoinAliasPlanOwner.withSession { it.clear() }
+        sqlCapture.statements.clear()
+    }
+
+    @Unroll
+    void 'unused superseded nested RIGHT does not change a parent-only sort: superseded=#superseded operation=#operation'() {
+        given: 'the control sorts the same parent without the cancelled descendant request'
+        Closure criteria = {
+            if (superseded) {
+                join('link.tag', JoinType.RIGHT)
+                fetchMode('link.tag', FetchMode.SELECT)
+            }
+            order('link.name', 'asc')
+        }
+
+        when:
+        List rows = operation == 'page' ?
+                RequestedJoinAliasPlanOwner.createCriteria().list([max: 10], criteria) :
+                RequestedJoinAliasPlanOwner.createCriteria().list(criteria)
+        Map observation = observe(rows, operation)
+        Map actual = observation.subMap(['names', 'total'])
+        Map expected = [names: ['A'], total: operation == 'page' ? 1 : null]
+
+        then: 'sorting a parent cannot revive the unused descendant RIGHT request or add orphan-link rows'
+        assert actual == expected : observation.toString()
+
+        where:
+        [superseded, operation] << [[false, true], ['list', 'page']].combinations()
+    }
+
+    @Unroll
+    void 'a first alias replaced by #replacementType keeps fetched-bag instance results: startedRight=#startedRight operation=#operation'() {
+        given: 'the control declares the alias with its final type from the outset'
+        int aliasType = replacementType == JoinType.LEFT ? 1 : 0
+        if (startedRight) {
+            aliasType = 2
+        }
+        Closure criteria = {
+            createAlias('link', 'linked', aliasType)
+            join('link', replacementType)
+            join('members', JoinType.LEFT)
+            order('members.name', 'asc')
+        }
+
+        when:
+        List rows = operation == 'page' ?
+                RequestedJoinAliasPlanOwner.createCriteria().list([max: 10], criteria) :
+                RequestedJoinAliasPlanOwner.createCriteria().list(criteria)
+        Map observation = observe(rows, operation)
+        List expectedNames = replacementType == JoinType.LEFT ? ['A', 'B'] : ['A']
+        Map actual = observation.subMap(['names', 'total', 'initialized'])
+        Map expected = [
+                names: expectedNames,
+                total: operation == 'page' ? expectedNames.size() : null,
+                initialized: true
+        ]
+
+        then: 'the list returns each owner once and the page total counts those same owners'
+        assert actual == expected : observation.toString()
+        !observation.sql.any { String sql -> sql.toLowerCase().contains('right join') }
+
+        and: 'the fetched bag has each persisted member exactly once'
+        rows.collectEntries { owner -> [(owner.name): owner.members*.name.sort()] } ==
+                (replacementType == JoinType.LEFT ? [A: ['a', 'b'], B: ['c']] : [A: ['a', 'b']])
+
+        where:
+        [startedRight, replacementType, operation] << [
+                [false, true],
+                [JoinType.LEFT, JoinType.INNER],
+                ['list', 'page']
+        ].combinations()
+    }
+
+    /**
+     * Every one-row page is read before the assertion, so a failure shows whether the offsets go through the
+     * rows of the members.
+     */
+    @Unroll
+    void 'one-row pages follow owner offsets after alias replacement: startedRight=#startedRight replacement=#replacementType'() {
+        given: 'the control starts with the final alias type and otherwise makes the same requests'
+        int aliasType = replacementType == JoinType.LEFT ? 1 : 0
+        if (startedRight) {
+            aliasType = 2
+        }
+        Closure criteria = {
+            createAlias('link', 'linked', aliasType)
+            join('link', replacementType)
+            join('members', JoinType.LEFT)
+            order('members.name', 'asc')
+        }
+        List expectedOwners = replacementType == JoinType.LEFT ? ['A', 'B'] : ['A']
+
+        when: 'fresh builders and cleared sessions read offsets zero, one and two independently'
+        List<Map> observations = [0, 1, 2].collect { int offset ->
+            RequestedJoinAliasPlanOwner.withSession { it.clear() }
+            sqlCapture.statements.clear()
+            List rows = RequestedJoinAliasPlanOwner.createCriteria().list(
+                    [max: 1, offset: offset], (Closure) criteria.clone())
+            Map observation = observe(rows, 'page')
+            observation.offset = offset
+            observation
+        }
+        List<Map> actual = observations.collect { it.subMap(['offset', 'names', 'total', 'initialized']) }
+        List<Map> expected = [0, 1, 2].collect { int offset ->
+            [
+                    offset: offset,
+                    names: offset < expectedOwners.size() ? [expectedOwners[offset]] : [],
+                    total: expectedOwners.size(),
+                    initialized: true
+            ]
+        }
+
+        then: 'member multiplicity cannot repeat an owner on another page or inflate the advertised total'
+        assert actual == expected : observations.toString()
+        observations.every { Map observation ->
+            !observation.sql.any { String sql -> sql.toLowerCase().contains('right join') }
+        }
+
+        where:
+        [startedRight, replacementType] << [[false, true], [JoinType.LEFT, JoinType.INNER]].combinations()
+    }
+
+    @Unroll
+    void 'a nested RIGHT alias retains both unmatched rows: route=#aliasRoute fetchMembers=#fetchMembers operation=#operation'() {
+        given: 'canonical paths and an unfetched query control the independent-alias spelling and fetch effect'
+        Closure criteria = {
+            createAlias('link', 'first', 1)
+            createAlias('link', 'second', 1)
+            if (aliasRoute == 'independent') {
+                createAlias('second.tag', 'nested', 2)
+            }
+            else {
+                createAlias('link.tag', 'nested', 2)
+            }
+        }
+        Map arguments = [:]
+        if (fetchMembers) {
+            arguments.fetch = [members: 'join']
+        }
+        if (operation == 'page') {
+            arguments.max = 10
+        }
+
+        when:
+        List rows = arguments ? RequestedJoinAliasPlanOwner.createCriteria().list(arguments, criteria) :
+                RequestedJoinAliasPlanOwner.createCriteria().list(criteria)
+        Map observation = observe(rows, operation)
+        List names = observation.names.sort()
+
+        then: 'adding a collection fetch must not collapse the two unmatched tag rows'
+        assert names == [null, null, 'A'] : observation.toString()
+
+        and: 'reading the surviving owner still gives the complete bag'
+        rows.findAll().collectEntries { owner -> [(owner.name): owner.members*.name.sort()] } == [A: ['a', 'b']]
+
+        where:
+        [aliasRoute, fetchMembers, operation] << [
+                ['canonical', 'independent'],
+                [false, true],
+                ['list', 'page']
+        ].combinations()
+    }
+
+    /**
+     * Observes the state of the collection before its elements are read. The feature of the nested right join
+     * asserts the rows only: the total there does not count the rows without an instance, as on 8.0.x.
+     */
+    private Map observe(List rows, String operation) {
+        Map observation = [
+                names: rows.collect { it?.name },
+                total: operation == 'page' ? rows.totalCount : null,
+                initialized: rows.findAll().every { Hibernate.isInitialized(it.members) },
+                sql: new ArrayList<String>(sqlCapture.statements)
+        ]
+        observation
+    }
+}
+
+@Entity
+class RequestedJoinAliasPlanOwner {
+    String name
+    RequestedJoinAliasPlanLink link
+    Collection<RequestedJoinAliasPlanMember> members
+
+    static hasMany = [members: RequestedJoinAliasPlanMember]
+
+    static constraints = {
+        link nullable: true
+    }
+}
+
+@Entity
+class RequestedJoinAliasPlanLink {
+    String name
+    RequestedJoinAliasPlanTag tag
+
+    static constraints = {
+        tag nullable: true
+    }
+}
+
+@Entity
+class RequestedJoinAliasPlanTag {
+    String name
+}
+
+@Entity
+class RequestedJoinAliasPlanMember {
+    String name
+
+    static belongsTo = [owner: RequestedJoinAliasPlanOwner]
+}
+
+class RequestedJoinAliasPlanSqlCapture implements StatementInspector {
+    final List<String> statements = []
+
+    @Override
+    String inspect(String sql) {
+        statements.add(sql)
+        sql
+    }
+}

@@ -1,0 +1,672 @@
+/*
+ *  Licensed to the Apache Software Foundation (ASF) under one
+ *  or more contributor license agreements.  See the NOTICE file
+ *  distributed with this work for additional information
+ *  regarding copyright ownership.  The ASF licenses this file
+ *  to you under the Apache License, Version 2.0 (the
+ *  "License"); you may not use this file except in compliance
+ *  with the License.  You may obtain a copy of the License at
+ *
+ *    https://www.apache.org/licenses/LICENSE-2.0
+ *
+ *  Unless required by applicable law or agreed to in writing,
+ *  software distributed under the License is distributed on an
+ *  "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY
+ *  KIND, either express or implied.  See the License for the
+ *  specific language governing permissions and limitations
+ *  under the License.
+ */
+package grails.gorm.tests
+
+import grails.gorm.DetachedCriteria
+import grails.gorm.PagedResultList
+import grails.gorm.annotation.Entity
+import org.apache.grails.data.hibernate5.core.GrailsDataHibernate5TckManager
+import org.apache.grails.data.testing.tck.base.GrailsDataTckSpec
+import org.hibernate.FetchMode
+import org.hibernate.Hibernate
+
+import jakarta.persistence.criteria.JoinType
+
+/**
+ * What a list returns, with what it fetched and the total of a page, for the lists of a review of the requested join
+ * types: a page that fetches a collection and sorts by another one, the pages and the total of a list that fetches a
+ * collection and sorts by an association of its elements, a fetch of a path through a collection next to such a sort,
+ * a fetch mode inside an association block next to an inner join inside {@code and}, and a direction of the sort
+ * given as a GString. A team has its members as a bag or as a list.
+ *
+ * <p>The Hibernate 5 mirror of the Hibernate 7 specification of the same name: the same entities, data, calls,
+ * features and rows. Each value is what Hibernate 5 returns; a row whose value differs from the one the Hibernate 7
+ * specification asserts gives that value in a comment. Adaptations to Hibernate 5:
+ * <ul>
+ *     <li>the specification runs on the Hibernate 5 TCK manager, given the identity generator that the Hibernate 7
+ *     TCK manager configures for every entity</li>
+ * </ul>
+ */
+class RequestedJoinSortedPageSpec extends GrailsDataTckSpec<GrailsDataHibernate5TckManager> {
+
+    private static final Map<String, String> EXPECTED = [
+            '1 BagTeam static list max2 offset0 sort trophies.name fetch=[members:join]': 'A[a1,a2] T=3',
+            '1 BagTeam criteria list max2 offset0 sort trophies.name fetchArg=[members:join]': 'A[a1,a2]+A[a1,a2] T=3',
+            '1 BagTeam static list max2 offset2 sort trophies.name fetch=[members:join]': 'B[b1] T=3',
+            '1 BagTeam criteria list max2 offset2 sort trophies.name fetchArg=[members:join]': 'B[b1] T=3',
+            '1 BagTeam static list sort trophies.name fetch=[members:join]': 'A[a1,a2]+B[b1]',
+            '1 BagTeam static list max2 offset0 sort trophies.name fetch=[members:LEFT]': 'A[a1,a2] T=3',
+            '1 BagTeam criteria list max2 offset0 sort trophies.name fetchArg=[members:LEFT]': 'A[lazy]+A[lazy] T=3', // Hibernate 7: A[a1,a2]+A[a1,a2] T=3
+            '1 BagTeam static list max2 offset2 sort trophies.name fetch=[members:LEFT]': 'B[b1] T=3',
+            '1 BagTeam criteria list max2 offset2 sort trophies.name fetchArg=[members:LEFT]': 'B[lazy] T=3', // Hibernate 7: B[b1] T=3
+            '1 BagTeam static list sort trophies.name fetch=[members:LEFT]': 'A[a1,a2]+B[b1]',
+            '1 BagTeam static list max2 offset0 sort trophies.name fetch=[:]': 'A[lazy]+A[lazy] T=3',
+            '1 BagTeam criteria list max2 offset0 sort trophies.name fetchArg=[:]': 'A[lazy]+A[lazy] T=3',
+            '1 BagTeam static list max2 offset2 sort trophies.name fetch=[:]': 'B[lazy] T=3',
+            '1 BagTeam criteria list max2 offset2 sort trophies.name fetchArg=[:]': 'B[lazy] T=3',
+            '1 BagTeam static list sort trophies.name fetch=[:]': 'A[lazy]+A[lazy]+B[lazy]',
+            '1 BagTeam criteria list max2 sort trophies.name join(members)': 'A[a1,a2]+A[a1,a2] T=3',
+            '1 ListTeam static list max2 offset0 sort trophies.name fetch=[members:join]': 'A[a1,a2]+B[b1] T=2',
+            '1 ListTeam criteria list max2 offset0 sort trophies.name fetchArg=[members:join]': 'A[a1,a2]+A[a1,a2] T=3', // Hibernate 7: A[a1,a2]+B[b1] T=2
+            '1 ListTeam static list max2 offset2 sort trophies.name fetch=[members:join]': ' T=2',
+            '1 ListTeam criteria list max2 offset2 sort trophies.name fetchArg=[members:join]': 'A[a1,a2]+A[a1,a2] T=3', // Hibernate 7:  T=2
+            '1 ListTeam static list sort trophies.name fetch=[members:join]': 'A[a1,a2]+B[b1]',
+            '1 ListTeam static list max2 offset0 sort trophies.name fetch=[members:LEFT]': 'A[a1,a2]+B[b1] T=2',
+            '1 ListTeam criteria list max2 offset0 sort trophies.name fetchArg=[members:LEFT]': 'A[lazy]+A[lazy] T=3', // Hibernate 7: A[a1,a2]+B[b1] T=2
+            '1 ListTeam static list max2 offset2 sort trophies.name fetch=[members:LEFT]': ' T=2',
+            '1 ListTeam criteria list max2 offset2 sort trophies.name fetchArg=[members:LEFT]': 'B[lazy] T=3', // Hibernate 7:  T=2
+            '1 ListTeam static list sort trophies.name fetch=[members:LEFT]': 'A[a1,a2]+B[b1]',
+            '1 ListTeam static list max2 offset0 sort trophies.name fetch=[:]': 'A[lazy]+A[lazy] T=3',
+            '1 ListTeam criteria list max2 offset0 sort trophies.name fetchArg=[:]': 'A[lazy]+A[lazy] T=3',
+            '1 ListTeam static list max2 offset2 sort trophies.name fetch=[:]': 'B[lazy] T=3',
+            '1 ListTeam criteria list max2 offset2 sort trophies.name fetchArg=[:]': 'B[lazy] T=3',
+            '1 ListTeam static list sort trophies.name fetch=[:]': 'A[lazy]+A[lazy]+B[lazy]',
+            '1 ListTeam criteria list max2 sort trophies.name join(members)': 'A[a1,a2]+A[a1,a2] T=3', // Hibernate 7: A[a1,a2]+B[b1] T=2
+            '2 BagTeam static list max1 offset0 sort members.badge.name fetch=[members:LEFT]': 'A[a1,a2] T=2',
+            '2 BagTeam criteria list max1 offset0 sort members.badge.name fetchArg=[members:LEFT]': 'A[lazy] T=3', // Hibernate 7: A[a1,a2] T=2
+            '2 BagTeam static list max1 offset0 sort members.name fetch=[members:LEFT]': 'C[] T=3',
+            '2 BagTeam static list max1 offset1 sort members.badge.name fetch=[members:LEFT]': 'B[b1] T=2',
+            '2 BagTeam criteria list max1 offset1 sort members.badge.name fetchArg=[members:LEFT]': 'A[lazy] T=3', // Hibernate 7: B[b1] T=2
+            '2 BagTeam static list max1 offset1 sort members.name fetch=[members:LEFT]': 'A[a1,a2] T=3',
+            '2 BagTeam static list max1 offset2 sort members.badge.name fetch=[members:LEFT]': ' T=2',
+            '2 BagTeam criteria list max1 offset2 sort members.badge.name fetchArg=[members:LEFT]': 'B[lazy] T=3', // Hibernate 7:  T=2
+            '2 BagTeam static list max1 offset2 sort members.name fetch=[members:LEFT]': 'B[b1] T=3',
+            '2 BagTeam static list sort members.badge.name fetch=[members:LEFT]': 'A[a1,a2]+B[b1]',
+            '2 BagTeam static list max1 offset0 sort members.badge.name fetch=[members:INNER]': 'A[a1,a2] T=2',
+            '2 BagTeam criteria list max1 offset0 sort members.badge.name fetchArg=[members:INNER]': 'A[lazy] T=3', // Hibernate 7: A[a1,a2] T=2
+            '2 BagTeam static list max1 offset0 sort members.name fetch=[members:INNER]': 'A[a1,a2] T=2',
+            '2 BagTeam static list max1 offset1 sort members.badge.name fetch=[members:INNER]': 'B[b1] T=2',
+            '2 BagTeam criteria list max1 offset1 sort members.badge.name fetchArg=[members:INNER]': 'A[lazy] T=3', // Hibernate 7: B[b1] T=2
+            '2 BagTeam static list max1 offset1 sort members.name fetch=[members:INNER]': 'B[b1] T=2',
+            '2 BagTeam static list max1 offset2 sort members.badge.name fetch=[members:INNER]': ' T=2',
+            '2 BagTeam criteria list max1 offset2 sort members.badge.name fetchArg=[members:INNER]': 'B[lazy] T=3', // Hibernate 7:  T=2
+            '2 BagTeam static list max1 offset2 sort members.name fetch=[members:INNER]': ' T=2',
+            '2 BagTeam static list sort members.badge.name fetch=[members:INNER]': 'A[a1,a2]+B[b1]',
+            '2 BagTeam static list max1 offset0 sort members.badge.name fetch=[members:join]': 'A[a1,a2] T=2',
+            '2 BagTeam criteria list max1 offset0 sort members.badge.name fetchArg=[members:join]': 'A[lazy] T=3', // Hibernate 7: A[a1,a2] T=2
+            '2 BagTeam static list max1 offset0 sort members.name fetch=[members:join]': 'C[] T=3',
+            '2 BagTeam static list max1 offset1 sort members.badge.name fetch=[members:join]': 'B[b1] T=2',
+            '2 BagTeam criteria list max1 offset1 sort members.badge.name fetchArg=[members:join]': 'A[lazy] T=3', // Hibernate 7: B[b1] T=2
+            '2 BagTeam static list max1 offset1 sort members.name fetch=[members:join]': 'A[a1,a2] T=3',
+            '2 BagTeam static list max1 offset2 sort members.badge.name fetch=[members:join]': ' T=2',
+            '2 BagTeam criteria list max1 offset2 sort members.badge.name fetchArg=[members:join]': 'B[lazy] T=3', // Hibernate 7:  T=2
+            '2 BagTeam static list max1 offset2 sort members.name fetch=[members:join]': 'B[b1] T=3',
+            '2 BagTeam static list sort members.badge.name fetch=[members:join]': 'A[a1,a2]+B[b1]',
+            '2 BagTeam static list max1 offset0 sort members.badge.name fetch=[:]': 'A[lazy] T=3',
+            '2 BagTeam criteria list max1 offset0 sort members.badge.name fetchArg=[:]': 'A[lazy] T=3',
+            '2 BagTeam static list max1 offset0 sort members.name fetch=[:]': 'A[lazy] T=3',
+            '2 BagTeam static list max1 offset1 sort members.badge.name fetch=[:]': 'A[lazy] T=3',
+            '2 BagTeam criteria list max1 offset1 sort members.badge.name fetchArg=[:]': 'A[lazy] T=3',
+            '2 BagTeam static list max1 offset1 sort members.name fetch=[:]': 'A[lazy] T=3',
+            '2 BagTeam static list max1 offset2 sort members.badge.name fetch=[:]': 'B[lazy] T=3',
+            '2 BagTeam criteria list max1 offset2 sort members.badge.name fetchArg=[:]': 'B[lazy] T=3',
+            '2 BagTeam static list max1 offset2 sort members.name fetch=[:]': 'B[lazy] T=3',
+            '2 BagTeam static list sort members.badge.name fetch=[:]': 'A[lazy]+A[lazy]+B[lazy]',
+            '2 BagTeam criteria list max1 offset0 {join members LEFT; order members.badge.name}': 'A[lazy] T=3', // Hibernate 7: A[a1,a2] T=2
+            '2 BagTeam criteria list max1 offset1 {join members LEFT; order members.badge.name}': 'A[lazy] T=3', // Hibernate 7: B[b1] T=2
+            '2 BagTeam criteria list max1 offset2 {join members LEFT; order members.badge.name}': 'B[lazy] T=3', // Hibernate 7:  T=2
+            '2 BagTeam criteria count {join members LEFT; order members.badge.name}': 'ERR:SQLGrammarException/JdbcSQLSyntaxErrorException', // Hibernate 7: 2; Hibernate 5 message: Column "BADGE_ALIA2_.NAME" must be in the GROUP BY list
+            '2 ListTeam static list max1 offset0 sort members.badge.name fetch=[members:LEFT]': 'A[a1,a2] T=2',
+            '2 ListTeam criteria list max1 offset0 sort members.badge.name fetchArg=[members:LEFT]': 'A[lazy] T=3', // Hibernate 7: A[a1,a2] T=2
+            '2 ListTeam static list max1 offset0 sort members.name fetch=[members:LEFT]': 'C[] T=3',
+            '2 ListTeam static list max1 offset1 sort members.badge.name fetch=[members:LEFT]': 'B[b1] T=2',
+            '2 ListTeam criteria list max1 offset1 sort members.badge.name fetchArg=[members:LEFT]': 'A[lazy] T=3', // Hibernate 7: B[b1] T=2
+            '2 ListTeam static list max1 offset1 sort members.name fetch=[members:LEFT]': 'A[a1,a2] T=3',
+            '2 ListTeam static list max1 offset2 sort members.badge.name fetch=[members:LEFT]': ' T=2',
+            '2 ListTeam criteria list max1 offset2 sort members.badge.name fetchArg=[members:LEFT]': 'B[lazy] T=3', // Hibernate 7:  T=2
+            '2 ListTeam static list max1 offset2 sort members.name fetch=[members:LEFT]': 'B[b1] T=3',
+            '2 ListTeam static list sort members.badge.name fetch=[members:LEFT]': 'A[a1,a2]+B[b1]',
+            '2 ListTeam static list max1 offset0 sort members.badge.name fetch=[members:INNER]': 'A[a1,a2] T=2',
+            '2 ListTeam criteria list max1 offset0 sort members.badge.name fetchArg=[members:INNER]': 'A[lazy] T=3', // Hibernate 7: A[a1,a2] T=2
+            '2 ListTeam static list max1 offset0 sort members.name fetch=[members:INNER]': 'A[a1,a2] T=2',
+            '2 ListTeam static list max1 offset1 sort members.badge.name fetch=[members:INNER]': 'B[b1] T=2',
+            '2 ListTeam criteria list max1 offset1 sort members.badge.name fetchArg=[members:INNER]': 'A[lazy] T=3', // Hibernate 7: B[b1] T=2
+            '2 ListTeam static list max1 offset1 sort members.name fetch=[members:INNER]': 'B[b1] T=2',
+            '2 ListTeam static list max1 offset2 sort members.badge.name fetch=[members:INNER]': ' T=2',
+            '2 ListTeam criteria list max1 offset2 sort members.badge.name fetchArg=[members:INNER]': 'B[lazy] T=3', // Hibernate 7:  T=2
+            '2 ListTeam static list max1 offset2 sort members.name fetch=[members:INNER]': ' T=2',
+            '2 ListTeam static list sort members.badge.name fetch=[members:INNER]': 'A[a1,a2]+B[b1]',
+            '2 ListTeam static list max1 offset0 sort members.badge.name fetch=[members:join]': 'A[a1,a2] T=2',
+            '2 ListTeam criteria list max1 offset0 sort members.badge.name fetchArg=[members:join]': 'A[lazy] T=3', // Hibernate 7: A[a1,a2] T=2
+            '2 ListTeam static list max1 offset0 sort members.name fetch=[members:join]': 'C[] T=3',
+            '2 ListTeam static list max1 offset1 sort members.badge.name fetch=[members:join]': 'B[b1] T=2',
+            '2 ListTeam criteria list max1 offset1 sort members.badge.name fetchArg=[members:join]': 'A[lazy] T=3', // Hibernate 7: B[b1] T=2
+            '2 ListTeam static list max1 offset1 sort members.name fetch=[members:join]': 'A[a1,a2] T=3',
+            '2 ListTeam static list max1 offset2 sort members.badge.name fetch=[members:join]': ' T=2',
+            '2 ListTeam criteria list max1 offset2 sort members.badge.name fetchArg=[members:join]': 'B[lazy] T=3', // Hibernate 7:  T=2
+            '2 ListTeam static list max1 offset2 sort members.name fetch=[members:join]': 'B[b1] T=3',
+            '2 ListTeam static list sort members.badge.name fetch=[members:join]': 'A[a1,a2]+B[b1]',
+            '2 ListTeam static list max1 offset0 sort members.badge.name fetch=[:]': 'A[lazy] T=3',
+            '2 ListTeam criteria list max1 offset0 sort members.badge.name fetchArg=[:]': 'A[lazy] T=3',
+            '2 ListTeam static list max1 offset0 sort members.name fetch=[:]': 'A[lazy] T=3',
+            '2 ListTeam static list max1 offset1 sort members.badge.name fetch=[:]': 'A[lazy] T=3',
+            '2 ListTeam criteria list max1 offset1 sort members.badge.name fetchArg=[:]': 'A[lazy] T=3',
+            '2 ListTeam static list max1 offset1 sort members.name fetch=[:]': 'A[lazy] T=3',
+            '2 ListTeam static list max1 offset2 sort members.badge.name fetch=[:]': 'B[lazy] T=3',
+            '2 ListTeam criteria list max1 offset2 sort members.badge.name fetchArg=[:]': 'B[lazy] T=3',
+            '2 ListTeam static list max1 offset2 sort members.name fetch=[:]': 'B[lazy] T=3',
+            '2 ListTeam static list sort members.badge.name fetch=[:]': 'A[lazy]+A[lazy]+B[lazy]',
+            '2 ListTeam criteria list max1 offset0 {join members LEFT; order members.badge.name}': 'A[lazy] T=3', // Hibernate 7: A[a1,a2] T=2
+            '2 ListTeam criteria list max1 offset1 {join members LEFT; order members.badge.name}': 'A[lazy] T=3', // Hibernate 7: B[b1] T=2
+            '2 ListTeam criteria list max1 offset2 {join members LEFT; order members.badge.name}': 'B[lazy] T=3', // Hibernate 7:  T=2
+            '2 ListTeam criteria count {join members LEFT; order members.badge.name}': 'ERR:SQLGrammarException/JdbcSQLSyntaxErrorException', // Hibernate 7: 2; Hibernate 5 message: Column "BADGE_ALIA2_.NAME" must be in the GROUP BY list
+            '3 BagTeam static list sort members.contract.name fetch=[members.badge:LEFT]': 'A[a1]+B[b1]', // Hibernate 7: A[a1,a2]+B[b1]
+            '3 BagTeam static page10 sort members.contract.name fetch=[members.badge:LEFT]': 'A[a1]+B[b1] T=2', // Hibernate 7: A[a1,a2]+B[b1] T=2
+            '3 BagTeam criteria list sort members.contract.name fetchArg=[members.badge:LEFT]': 'A[a1]+B[b1] T=2', // Hibernate 7: A[a1,a2]+B[b1] T=2
+            '3 BagTeam finder sort members.contract.name fetch=[members.badge:LEFT]': 'A[a1]+B[b1]', // Hibernate 7: A[a1,a2]+B[b1]
+            '3 BagTeam static list sort members.contract.name fetch=[members.badge:INNER]': 'A[a1]+B[b1]', // Hibernate 7: A[a1,a2]+B[b1]
+            '3 BagTeam static page10 sort members.contract.name fetch=[members.badge:INNER]': 'A[a1]+B[b1] T=2', // Hibernate 7: A[a1,a2]+B[b1] T=2
+            '3 BagTeam criteria list sort members.contract.name fetchArg=[members.badge:INNER]': 'A[lazy]+B[lazy] T=2', // Hibernate 7: A[a1,a2]+B[b1] T=2
+            '3 BagTeam finder sort members.contract.name fetch=[members.badge:INNER]': 'A[lazy]+B[lazy]', // Hibernate 7: A[a1,a2]+B[b1]
+            '3 BagTeam static list sort members.contract.name fetch=[members.badge:join]': 'A[a1]+B[b1]', // Hibernate 7: A[a1,a2]+B[b1]
+            '3 BagTeam static page10 sort members.contract.name fetch=[members.badge:join]': 'A[a1]+B[b1] T=2', // Hibernate 7: A[a1,a2]+B[b1] T=2
+            '3 BagTeam criteria list sort members.contract.name fetchArg=[members.badge:join]': 'A[lazy]+B[lazy] T=2', // Hibernate 7: A[a1,a2]+B[b1] T=2
+            '3 BagTeam finder sort members.contract.name fetch=[members.badge:join]': 'A[lazy]+B[lazy]', // Hibernate 7: A[a1,a2]+B[b1]
+            '3 BagTeam static list sort members.contract.name fetch=[members:LEFT, members.badge:LEFT]': 'A[a1]+B[b1]', // Hibernate 7: A[a1,a2]+B[b1]
+            '3 BagTeam static page10 sort members.contract.name fetch=[members:LEFT, members.badge:LEFT]': 'A[a1]+B[b1] T=2', // Hibernate 7: A[a1,a2]+B[b1] T=2
+            '3 BagTeam criteria list sort members.contract.name fetchArg=[members:LEFT, members.badge:LEFT]': 'A[a1]+B[b1] T=2', // Hibernate 7: A[a1,a2]+B[b1] T=2
+            '3 BagTeam finder sort members.contract.name fetch=[members:LEFT, members.badge:LEFT]': 'A[lazy]+B[lazy]', // Hibernate 7: A[a1,a2]+B[b1]
+            '3 BagTeam static list sort members.contract.name fetch=[members:LEFT]': 'A[a1]+B[b1]', // Hibernate 7: A[a1,a2]+B[b1]
+            '3 BagTeam static page10 sort members.contract.name fetch=[members:LEFT]': 'A[a1]+B[b1] T=2', // Hibernate 7: A[a1,a2]+B[b1] T=2
+            '3 BagTeam criteria list sort members.contract.name fetchArg=[members:LEFT]': 'A[a1]+B[b1] T=2', // Hibernate 7: A[a1,a2]+B[b1] T=2
+            '3 BagTeam finder sort members.contract.name fetch=[members:LEFT]': 'A[lazy]+B[lazy]', // Hibernate 7: A[a1,a2]+B[b1]
+            '3 BagTeam static list sort members.contract.name fetch=[:]': 'A[lazy]+B[lazy]',
+            '3 BagTeam static page10 sort members.contract.name fetch=[:]': 'A[lazy]+B[lazy] T=2',
+            '3 BagTeam criteria list sort members.contract.name fetchArg=[:]': 'A[lazy]+B[lazy] T=2',
+            '3 BagTeam finder sort members.contract.name fetch=[:]': 'A[lazy]+B[lazy]',
+            '3 BagTeam criteria {join members.badge LEFT; order members.contract.name}': 'A[a1]+B[b1]', // Hibernate 7: A[a1,a2]+B[b1]
+            '3 BagTeam criteria {join members.badge; order members.contract.name}': 'A[lazy]+B[lazy]', // Hibernate 7: A[a1,a2]+B[b1]
+            '3 BagTeam detached join members.badge LEFT sort members.contract.name': 'A[a1]+B[b1]', // Hibernate 7: A[a1,a2]+B[b1]
+            '3 BagTeam static list sort name fetch=[members.badge:LEFT]': 'A[a1,a2]+B[b1]+C[]',
+            '3 ListTeam static list sort members.contract.name fetch=[members.badge:LEFT]': 'A[a1]+B[b1]', // Hibernate 7: A[a1,a2]+B[b1]
+            '3 ListTeam static page10 sort members.contract.name fetch=[members.badge:LEFT]': 'A[a1]+B[b1] T=2', // Hibernate 7: A[a1,a2]+B[b1] T=2
+            '3 ListTeam criteria list sort members.contract.name fetchArg=[members.badge:LEFT]': 'A[a1]+B[b1] T=2', // Hibernate 7: A[a1,a2]+B[b1] T=2
+            '3 ListTeam finder sort members.contract.name fetch=[members.badge:LEFT]': 'A[a1]+B[b1]', // Hibernate 7: A[a1,a2]+B[b1]
+            '3 ListTeam static list sort members.contract.name fetch=[members.badge:INNER]': 'A[a1]+B[b1]', // Hibernate 7: A[a1,a2]+B[b1]
+            '3 ListTeam static page10 sort members.contract.name fetch=[members.badge:INNER]': 'A[a1]+B[b1] T=2', // Hibernate 7: A[a1,a2]+B[b1] T=2
+            '3 ListTeam criteria list sort members.contract.name fetchArg=[members.badge:INNER]': 'A[lazy]+B[lazy] T=2', // Hibernate 7: A[a1,a2]+B[b1] T=2
+            '3 ListTeam finder sort members.contract.name fetch=[members.badge:INNER]': 'A[lazy]+B[lazy]', // Hibernate 7: A[a1,a2]+B[b1]
+            '3 ListTeam static list sort members.contract.name fetch=[members.badge:join]': 'A[a1]+B[b1]', // Hibernate 7: A[a1,a2]+B[b1]
+            '3 ListTeam static page10 sort members.contract.name fetch=[members.badge:join]': 'A[a1]+B[b1] T=2', // Hibernate 7: A[a1,a2]+B[b1] T=2
+            '3 ListTeam criteria list sort members.contract.name fetchArg=[members.badge:join]': 'A[lazy]+B[lazy] T=2', // Hibernate 7: A[a1,a2]+B[b1] T=2
+            '3 ListTeam finder sort members.contract.name fetch=[members.badge:join]': 'A[lazy]+B[lazy]', // Hibernate 7: A[a1,a2]+B[b1]
+            '3 ListTeam static list sort members.contract.name fetch=[members:LEFT, members.badge:LEFT]': 'A[a1]+B[b1]', // Hibernate 7: A[a1,a2]+B[b1]
+            '3 ListTeam static page10 sort members.contract.name fetch=[members:LEFT, members.badge:LEFT]': 'A[a1]+B[b1] T=2', // Hibernate 7: A[a1,a2]+B[b1] T=2
+            '3 ListTeam criteria list sort members.contract.name fetchArg=[members:LEFT, members.badge:LEFT]': 'A[a1]+B[b1] T=2', // Hibernate 7: A[a1,a2]+B[b1] T=2
+            '3 ListTeam finder sort members.contract.name fetch=[members:LEFT, members.badge:LEFT]': 'A[lazy]+B[lazy]', // Hibernate 7: A[a1,a2]+B[b1]
+            '3 ListTeam static list sort members.contract.name fetch=[members:LEFT]': 'A[a1]+B[b1]', // Hibernate 7: A[a1,a2]+B[b1]
+            '3 ListTeam static page10 sort members.contract.name fetch=[members:LEFT]': 'A[a1]+B[b1] T=2', // Hibernate 7: A[a1,a2]+B[b1] T=2
+            '3 ListTeam criteria list sort members.contract.name fetchArg=[members:LEFT]': 'A[a1]+B[b1] T=2', // Hibernate 7: A[a1,a2]+B[b1] T=2
+            '3 ListTeam finder sort members.contract.name fetch=[members:LEFT]': 'A[lazy]+B[lazy]', // Hibernate 7: A[a1,a2]+B[b1]
+            '3 ListTeam static list sort members.contract.name fetch=[:]': 'A[lazy]+B[lazy]',
+            '3 ListTeam static page10 sort members.contract.name fetch=[:]': 'A[lazy]+B[lazy] T=2',
+            '3 ListTeam criteria list sort members.contract.name fetchArg=[:]': 'A[lazy]+B[lazy] T=2',
+            '3 ListTeam finder sort members.contract.name fetch=[:]': 'A[lazy]+B[lazy]',
+            '3 ListTeam criteria {join members.badge LEFT; order members.contract.name}': 'A[a1]+B[b1]', // Hibernate 7: A[a1,a2]+B[b1]
+            '3 ListTeam criteria {join members.badge; order members.contract.name}': 'A[lazy]+B[lazy]', // Hibernate 7: A[a1,a2]+B[b1]
+            '3 ListTeam detached join members.badge LEFT sort members.contract.name': 'A[a1]+B[b1]', // Hibernate 7: A[a1,a2]+B[b1]
+            '3 ListTeam static list sort name fetch=[members.badge:LEFT]': 'A[a1,a2]+B[b1]+C[]',
+            '5 {and {join club INNER; eq active}}': 'p1[club:fetched]+p5[club:fetched]', // Hibernate 7: p1[club:lazy]+p5[club:lazy]
+            '5 {and {join club INNER; eq active}; team {fetchMode club SELECT}}': 'p1[club:lazy]+p2[club:none]+p5[club:lazy]', // Hibernate 7: p1[club:lazy]+p5[club:lazy]
+            '5 {and {join club INNER; eq active}; team {fetchMode club JOIN}}': 'p1[club:fetched]+p2[club:none]+p5[club:fetched]', // Hibernate 7: p1[club:fetched]+p5[club:fetched]
+            '5 {and {join club INNER; eq active}; team {select club}}': 'p1[club:fetched]+p5[club:fetched]', // Hibernate 7: ERR:MissingPropertyException/MissingPropertyException
+            '5 {and {join club INNER; eq active}; team {join club}}': 'p1[club:fetched]+p5[club:fetched]',
+            '5 {and {join club INNER; eq active}; team {join club LEFT}}': 'p1[club:fetched]+p5[club:fetched]',
+            '5 {and {join club INNER; eq active}; team {like name}}': 'p1[club:fetched]+p5[club:fetched]', // Hibernate 7: p1[club:lazy]+p5[club:lazy]
+            '5 {team {fetchMode club SELECT}; and {join club INNER; eq active}}': 'p1[club:fetched]+p5[club:fetched]', // Hibernate 7: p1[club:lazy]+p5[club:lazy]
+            '5 {and {join club INNER; eq active}; fetchMode club SELECT}': 'p1[club:lazy]+p2[club:none]+p3[club:none]+p5[club:lazy]',
+            '5 {and {join club INNER; eq active}; fetchMode team.club SELECT}': 'p1[club:fetched]+p5[club:fetched]', // Hibernate 7: p1[club:lazy]+p5[club:lazy]
+            '5 count {and {join club INNER; eq active}; team {fetchMode club SELECT}}': '3', // Hibernate 7: 2
+            '5 {team {and {join club INNER; like name}}}': 'p1[club:fetched]+p2[club:none]', // Hibernate 7: p1[club:lazy]+p2[club:none]+p4[club:lazy]+p5[club:lazy]
+            '5 {team {and {join club INNER; like name}}; fetchMode club SELECT}': 'p1[club:fetched]+p2[club:none]', // Hibernate 7: p1[club:lazy]+p2[club:none]+p4[club:lazy]+p5[club:lazy]
+            '5 {and {join club INNER; eq active}; team {and {join club LEFT; like name}}}': 'p1[club:fetched]+p5[club:fetched]', // Hibernate 7: p1[club:lazy]+p5[club:lazy]
+            '5 {and {join club INNER; eq active}; team {or {fetchMode club SELECT; like name}}}': 'p1[club:lazy]+p2[club:none]+p5[club:lazy]', // Hibernate 7: p1[club:lazy]+p5[club:lazy]
+            '5 {and {join club INNER; eq active}; team {and {join club; like name}}}': 'p1[club:fetched]+p5[club:fetched]', // Hibernate 7: p1[club:lazy]+p5[club:lazy]
+            '3 nested sort members.badge.name fetch=[members.badge:LEFT]': 'C[]+A[a1,a2]+B[b1]',
+            '3 nested sort members.badge.name fetch=[members.badge:INNER]': 'A[a1,a2]+B[b1]',
+            '3 nested List sort members.badge.name fetch=[members.badge:LEFT]': 'C[]+A[a1,a2]+B[b1]',
+            '3 nested criteria {join members.badge LEFT; order members.badge.name}': 'C[]+A[a1,a2]+A[a1,a2]+B[b1]', // Hibernate 7: C[]+A[a1,a2]+B[b1]
+            '5 {eq active}': 'p1[club:lazy]+p2[club:none]+p3[club:none]+p5[club:lazy]',
+            '7 BagTeam static list sort name order GString desc fetch=[members:join]': 'ERR:ClassCastException/ClassCastException', // Hibernate 7: A[a1,a2]+B[b1]+C[]; Hibernate 5 message: GStringImpl cannot be cast to String
+            '7 BagTeam static list sort name order String desc fetch=[members:join]': 'C[]+B[b1]+A[a1,a2]',
+            '7 BagTeam static page2 sort name order GString desc fetch=[members:join]': 'ERR:ClassCastException/ClassCastException', // Hibernate 7: A[a1,a2]+B[b1] T=3; Hibernate 5 message: GStringImpl cannot be cast to String
+            '7 BagTeam static list sort name order GString desc fetch=[members:LEFT]': 'ERR:ClassCastException/ClassCastException', // Hibernate 7: A[a1,a2]+B[b1]+C[]; Hibernate 5 message: GStringImpl cannot be cast to String
+            '7 BagTeam static list sort name order String desc fetch=[members:LEFT]': 'C[]+B[b1]+A[a1,a2]',
+            '7 BagTeam static page2 sort name order GString desc fetch=[members:LEFT]': 'ERR:ClassCastException/ClassCastException', // Hibernate 7: A[a1,a2]+B[b1] T=3; Hibernate 5 message: GStringImpl cannot be cast to String
+            '7 BagTeam static list sort name order GString desc fetch=[:]': 'ERR:ClassCastException/ClassCastException', // Hibernate 7: A[lazy]+B[lazy]+C[lazy]; Hibernate 5 message: GStringImpl cannot be cast to String
+            '7 BagTeam static list sort name order String desc fetch=[:]': 'C[lazy]+B[lazy]+A[lazy]',
+            '7 BagTeam static page2 sort name order GString desc fetch=[:]': 'ERR:ClassCastException/ClassCastException', // Hibernate 7: A[lazy]+B[lazy] T=3; Hibernate 5 message: GStringImpl cannot be cast to String
+            '7 BagTeam criteria list sort name order GString desc': 'ERR:ClassCastException/ClassCastException',
+            '7 BagTeam finder sort name order GString desc': 'ERR:ClassCastException/ClassCastException',
+            '7 BagTeam findAllWhere sort name order GString desc fetch LEFT': 'ERR:ClassCastException/ClassCastException',
+            '7 BagTeam static list sort name order GString asc fetch=[members:join]': 'ERR:ClassCastException/ClassCastException', // Hibernate 7: A[a1,a2]+B[b1]+C[]; Hibernate 5 message: GStringImpl cannot be cast to String
+            '7 BagTeam static list sort name order String asc fetch=[members:join]': 'A[a1,a2]+B[b1]+C[]',
+            '7 BagTeam static page2 sort name order GString asc fetch=[members:join]': 'ERR:ClassCastException/ClassCastException', // Hibernate 7: A[a1,a2]+B[b1] T=3; Hibernate 5 message: GStringImpl cannot be cast to String
+            '7 BagTeam static list sort name order GString asc fetch=[members:LEFT]': 'ERR:ClassCastException/ClassCastException', // Hibernate 7: A[a1,a2]+B[b1]+C[]; Hibernate 5 message: GStringImpl cannot be cast to String
+            '7 BagTeam static list sort name order String asc fetch=[members:LEFT]': 'A[a1,a2]+B[b1]+C[]',
+            '7 BagTeam static page2 sort name order GString asc fetch=[members:LEFT]': 'ERR:ClassCastException/ClassCastException', // Hibernate 7: A[a1,a2]+B[b1] T=3; Hibernate 5 message: GStringImpl cannot be cast to String
+            '7 BagTeam static list sort name order GString asc fetch=[:]': 'ERR:ClassCastException/ClassCastException', // Hibernate 7: A[lazy]+B[lazy]+C[lazy]; Hibernate 5 message: GStringImpl cannot be cast to String
+            '7 BagTeam static list sort name order String asc fetch=[:]': 'A[lazy]+B[lazy]+C[lazy]',
+            '7 BagTeam static page2 sort name order GString asc fetch=[:]': 'ERR:ClassCastException/ClassCastException', // Hibernate 7: A[lazy]+B[lazy] T=3; Hibernate 5 message: GStringImpl cannot be cast to String
+            '7 BagTeam criteria list sort name order GString asc': 'ERR:ClassCastException/ClassCastException',
+            '7 BagTeam finder sort name order GString asc': 'ERR:ClassCastException/ClassCastException',
+            '7 BagTeam findAllWhere sort name order GString asc fetch LEFT': 'ERR:ClassCastException/ClassCastException',
+            '7 BagTeam static list sort name order GString DESC fetch=[members:join]': 'ERR:ClassCastException/ClassCastException', // Hibernate 7: A[a1,a2]+B[b1]+C[]; Hibernate 5 message: GStringImpl cannot be cast to String
+            '7 BagTeam static list sort name order String DESC fetch=[members:join]': 'C[]+B[b1]+A[a1,a2]',
+            '7 BagTeam static page2 sort name order GString DESC fetch=[members:join]': 'ERR:ClassCastException/ClassCastException', // Hibernate 7: A[a1,a2]+B[b1] T=3; Hibernate 5 message: GStringImpl cannot be cast to String
+            '7 BagTeam static list sort name order GString DESC fetch=[members:LEFT]': 'ERR:ClassCastException/ClassCastException', // Hibernate 7: A[a1,a2]+B[b1]+C[]; Hibernate 5 message: GStringImpl cannot be cast to String
+            '7 BagTeam static list sort name order String DESC fetch=[members:LEFT]': 'C[]+B[b1]+A[a1,a2]',
+            '7 BagTeam static page2 sort name order GString DESC fetch=[members:LEFT]': 'ERR:ClassCastException/ClassCastException', // Hibernate 7: A[a1,a2]+B[b1] T=3; Hibernate 5 message: GStringImpl cannot be cast to String
+            '7 BagTeam static list sort name order GString DESC fetch=[:]': 'ERR:ClassCastException/ClassCastException', // Hibernate 7: A[lazy]+B[lazy]+C[lazy]; Hibernate 5 message: GStringImpl cannot be cast to String
+            '7 BagTeam static list sort name order String DESC fetch=[:]': 'C[lazy]+B[lazy]+A[lazy]',
+            '7 BagTeam static page2 sort name order GString DESC fetch=[:]': 'ERR:ClassCastException/ClassCastException', // Hibernate 7: A[lazy]+B[lazy] T=3; Hibernate 5 message: GStringImpl cannot be cast to String
+            '7 BagTeam criteria list sort name order GString DESC': 'ERR:ClassCastException/ClassCastException',
+            '7 BagTeam finder sort name order GString DESC': 'ERR:ClassCastException/ClassCastException',
+            '7 BagTeam findAllWhere sort name order GString DESC fetch LEFT': 'ERR:ClassCastException/ClassCastException',
+            '7 BagTeam static list sort name order GString other fetch=[members:join]': 'ERR:ClassCastException/ClassCastException', // Hibernate 7: A[a1,a2]+B[b1]+C[]; Hibernate 5 message: GStringImpl cannot be cast to String
+            '7 BagTeam static list sort name order String other fetch=[members:join]': 'ERR:IllegalArgumentException/IllegalArgumentException',
+            '7 BagTeam static page2 sort name order GString other fetch=[members:join]': 'ERR:ClassCastException/ClassCastException', // Hibernate 7: A[a1,a2]+B[b1] T=3; Hibernate 5 message: GStringImpl cannot be cast to String
+            '7 BagTeam static list sort name order GString other fetch=[members:LEFT]': 'ERR:ClassCastException/ClassCastException', // Hibernate 7: A[a1,a2]+B[b1]+C[]; Hibernate 5 message: GStringImpl cannot be cast to String
+            '7 BagTeam static list sort name order String other fetch=[members:LEFT]': 'ERR:IllegalArgumentException/IllegalArgumentException',
+            '7 BagTeam static page2 sort name order GString other fetch=[members:LEFT]': 'ERR:ClassCastException/ClassCastException', // Hibernate 7: A[a1,a2]+B[b1] T=3; Hibernate 5 message: GStringImpl cannot be cast to String
+            '7 BagTeam static list sort name order GString other fetch=[:]': 'ERR:ClassCastException/ClassCastException', // Hibernate 7: A[lazy]+B[lazy]+C[lazy]; Hibernate 5 message: GStringImpl cannot be cast to String
+            '7 BagTeam static list sort name order String other fetch=[:]': 'ERR:IllegalArgumentException/IllegalArgumentException',
+            '7 BagTeam static page2 sort name order GString other fetch=[:]': 'ERR:ClassCastException/ClassCastException', // Hibernate 7: A[lazy]+B[lazy] T=3; Hibernate 5 message: GStringImpl cannot be cast to String
+            '7 BagTeam criteria list sort name order GString other': 'ERR:ClassCastException/ClassCastException',
+            '7 BagTeam finder sort name order GString other': 'ERR:ClassCastException/ClassCastException',
+            '7 BagTeam findAllWhere sort name order GString other fetch LEFT': 'ERR:ClassCastException/ClassCastException',
+            '7 BagTeam static list sort GString name fetch=[members:join]': 'ERR:ClassCastException/ClassCastException', // Hibernate 7: A[a1,a2]+B[b1]+C[]; Hibernate 5 message: GStringImpl cannot be cast to String
+            '7 ListTeam static list sort name order GString desc fetch=[members:join]': 'ERR:ClassCastException/ClassCastException', // Hibernate 7: A[a1,a2]+B[b1]+C[]; Hibernate 5 message: GStringImpl cannot be cast to String
+            '7 ListTeam static list sort name order String desc fetch=[members:join]': 'C[]+B[b1]+A[a1,a2]',
+            '7 ListTeam static page2 sort name order GString desc fetch=[members:join]': 'ERR:ClassCastException/ClassCastException', // Hibernate 7: A[a1,a2]+B[b1] T=3; Hibernate 5 message: GStringImpl cannot be cast to String
+            '7 ListTeam static list sort name order GString desc fetch=[members:LEFT]': 'ERR:ClassCastException/ClassCastException', // Hibernate 7: A[a1,a2]+B[b1]+C[]; Hibernate 5 message: GStringImpl cannot be cast to String
+            '7 ListTeam static list sort name order String desc fetch=[members:LEFT]': 'C[]+B[b1]+A[a1,a2]',
+            '7 ListTeam static page2 sort name order GString desc fetch=[members:LEFT]': 'ERR:ClassCastException/ClassCastException', // Hibernate 7: A[a1,a2]+B[b1] T=3; Hibernate 5 message: GStringImpl cannot be cast to String
+            '7 ListTeam static list sort name order GString desc fetch=[:]': 'ERR:ClassCastException/ClassCastException', // Hibernate 7: A[lazy]+B[lazy]+C[lazy]; Hibernate 5 message: GStringImpl cannot be cast to String
+            '7 ListTeam static list sort name order String desc fetch=[:]': 'C[lazy]+B[lazy]+A[lazy]',
+            '7 ListTeam static page2 sort name order GString desc fetch=[:]': 'ERR:ClassCastException/ClassCastException', // Hibernate 7: A[lazy]+B[lazy] T=3; Hibernate 5 message: GStringImpl cannot be cast to String
+            '7 ListTeam criteria list sort name order GString desc': 'ERR:ClassCastException/ClassCastException',
+            '7 ListTeam finder sort name order GString desc': 'ERR:ClassCastException/ClassCastException',
+            '7 ListTeam findAllWhere sort name order GString desc fetch LEFT': 'ERR:ClassCastException/ClassCastException',
+            '7 ListTeam static list sort name order GString asc fetch=[members:join]': 'ERR:ClassCastException/ClassCastException', // Hibernate 7: A[a1,a2]+B[b1]+C[]; Hibernate 5 message: GStringImpl cannot be cast to String
+            '7 ListTeam static list sort name order String asc fetch=[members:join]': 'A[a1,a2]+B[b1]+C[]',
+            '7 ListTeam static page2 sort name order GString asc fetch=[members:join]': 'ERR:ClassCastException/ClassCastException', // Hibernate 7: A[a1,a2]+B[b1] T=3; Hibernate 5 message: GStringImpl cannot be cast to String
+            '7 ListTeam static list sort name order GString asc fetch=[members:LEFT]': 'ERR:ClassCastException/ClassCastException', // Hibernate 7: A[a1,a2]+B[b1]+C[]; Hibernate 5 message: GStringImpl cannot be cast to String
+            '7 ListTeam static list sort name order String asc fetch=[members:LEFT]': 'A[a1,a2]+B[b1]+C[]',
+            '7 ListTeam static page2 sort name order GString asc fetch=[members:LEFT]': 'ERR:ClassCastException/ClassCastException', // Hibernate 7: A[a1,a2]+B[b1] T=3; Hibernate 5 message: GStringImpl cannot be cast to String
+            '7 ListTeam static list sort name order GString asc fetch=[:]': 'ERR:ClassCastException/ClassCastException', // Hibernate 7: A[lazy]+B[lazy]+C[lazy]; Hibernate 5 message: GStringImpl cannot be cast to String
+            '7 ListTeam static list sort name order String asc fetch=[:]': 'A[lazy]+B[lazy]+C[lazy]',
+            '7 ListTeam static page2 sort name order GString asc fetch=[:]': 'ERR:ClassCastException/ClassCastException', // Hibernate 7: A[lazy]+B[lazy] T=3; Hibernate 5 message: GStringImpl cannot be cast to String
+            '7 ListTeam criteria list sort name order GString asc': 'ERR:ClassCastException/ClassCastException',
+            '7 ListTeam finder sort name order GString asc': 'ERR:ClassCastException/ClassCastException',
+            '7 ListTeam findAllWhere sort name order GString asc fetch LEFT': 'ERR:ClassCastException/ClassCastException',
+            '7 ListTeam static list sort name order GString DESC fetch=[members:join]': 'ERR:ClassCastException/ClassCastException', // Hibernate 7: A[a1,a2]+B[b1]+C[]; Hibernate 5 message: GStringImpl cannot be cast to String
+            '7 ListTeam static list sort name order String DESC fetch=[members:join]': 'C[]+B[b1]+A[a1,a2]',
+            '7 ListTeam static page2 sort name order GString DESC fetch=[members:join]': 'ERR:ClassCastException/ClassCastException', // Hibernate 7: A[a1,a2]+B[b1] T=3; Hibernate 5 message: GStringImpl cannot be cast to String
+            '7 ListTeam static list sort name order GString DESC fetch=[members:LEFT]': 'ERR:ClassCastException/ClassCastException', // Hibernate 7: A[a1,a2]+B[b1]+C[]; Hibernate 5 message: GStringImpl cannot be cast to String
+            '7 ListTeam static list sort name order String DESC fetch=[members:LEFT]': 'C[]+B[b1]+A[a1,a2]',
+            '7 ListTeam static page2 sort name order GString DESC fetch=[members:LEFT]': 'ERR:ClassCastException/ClassCastException', // Hibernate 7: A[a1,a2]+B[b1] T=3; Hibernate 5 message: GStringImpl cannot be cast to String
+            '7 ListTeam static list sort name order GString DESC fetch=[:]': 'ERR:ClassCastException/ClassCastException', // Hibernate 7: A[lazy]+B[lazy]+C[lazy]; Hibernate 5 message: GStringImpl cannot be cast to String
+            '7 ListTeam static list sort name order String DESC fetch=[:]': 'C[lazy]+B[lazy]+A[lazy]',
+            '7 ListTeam static page2 sort name order GString DESC fetch=[:]': 'ERR:ClassCastException/ClassCastException', // Hibernate 7: A[lazy]+B[lazy] T=3; Hibernate 5 message: GStringImpl cannot be cast to String
+            '7 ListTeam criteria list sort name order GString DESC': 'ERR:ClassCastException/ClassCastException',
+            '7 ListTeam finder sort name order GString DESC': 'ERR:ClassCastException/ClassCastException',
+            '7 ListTeam findAllWhere sort name order GString DESC fetch LEFT': 'ERR:ClassCastException/ClassCastException',
+            '7 ListTeam static list sort name order GString other fetch=[members:join]': 'ERR:ClassCastException/ClassCastException', // Hibernate 7: A[a1,a2]+B[b1]+C[]; Hibernate 5 message: GStringImpl cannot be cast to String
+            '7 ListTeam static list sort name order String other fetch=[members:join]': 'ERR:IllegalArgumentException/IllegalArgumentException',
+            '7 ListTeam static page2 sort name order GString other fetch=[members:join]': 'ERR:ClassCastException/ClassCastException', // Hibernate 7: A[a1,a2]+B[b1] T=3; Hibernate 5 message: GStringImpl cannot be cast to String
+            '7 ListTeam static list sort name order GString other fetch=[members:LEFT]': 'ERR:ClassCastException/ClassCastException', // Hibernate 7: A[a1,a2]+B[b1]+C[]; Hibernate 5 message: GStringImpl cannot be cast to String
+            '7 ListTeam static list sort name order String other fetch=[members:LEFT]': 'ERR:IllegalArgumentException/IllegalArgumentException',
+            '7 ListTeam static page2 sort name order GString other fetch=[members:LEFT]': 'ERR:ClassCastException/ClassCastException', // Hibernate 7: A[a1,a2]+B[b1] T=3; Hibernate 5 message: GStringImpl cannot be cast to String
+            '7 ListTeam static list sort name order GString other fetch=[:]': 'ERR:ClassCastException/ClassCastException', // Hibernate 7: A[lazy]+B[lazy]+C[lazy]; Hibernate 5 message: GStringImpl cannot be cast to String
+            '7 ListTeam static list sort name order String other fetch=[:]': 'ERR:IllegalArgumentException/IllegalArgumentException',
+            '7 ListTeam static page2 sort name order GString other fetch=[:]': 'ERR:ClassCastException/ClassCastException', // Hibernate 7: A[lazy]+B[lazy] T=3; Hibernate 5 message: GStringImpl cannot be cast to String
+            '7 ListTeam criteria list sort name order GString other': 'ERR:ClassCastException/ClassCastException',
+            '7 ListTeam finder sort name order GString other': 'ERR:ClassCastException/ClassCastException',
+            '7 ListTeam findAllWhere sort name order GString other fetch LEFT': 'ERR:ClassCastException/ClassCastException',
+            '7 ListTeam static list sort GString name fetch=[members:join]': 'ERR:ClassCastException/ClassCastException', // Hibernate 7: A[a1,a2]+B[b1]+C[]; Hibernate 5 message: GStringImpl cannot be cast to String
+    ]
+
+    private final Map<String, Closure> calls = [:]
+
+    void setupSpec() {
+        manager.configuration['grails.gorm.default.mapping'] = { id generator: 'identity' }
+        manager.registerDomainClasses(RequestedJoinSortedPageBagTeam, RequestedJoinSortedPageBagMember, RequestedJoinSortedPageBagTrophy, RequestedJoinSortedPageListTeam, RequestedJoinSortedPageListMember, RequestedJoinSortedPageListTrophy, RequestedJoinSortedPageBadge, RequestedJoinSortedPageContract,
+                RequestedJoinSortedPagePlayer, RequestedJoinSortedPageSide, RequestedJoinSortedPageClub)
+    }
+
+    void setup() {
+        RequestedJoinSortedPageBadge a = new RequestedJoinSortedPageBadge(name: 'a').save(failOnError: true)
+        RequestedJoinSortedPageBadge b = new RequestedJoinSortedPageBadge(name: 'b').save(failOnError: true)
+        RequestedJoinSortedPageBadge c = new RequestedJoinSortedPageBadge(name: 'c').save(failOnError: true)
+        RequestedJoinSortedPageContract k1 = new RequestedJoinSortedPageContract(name: 'k1').save(failOnError: true)
+        RequestedJoinSortedPageContract k2 = new RequestedJoinSortedPageContract(name: 'k2').save(failOnError: true)
+        [RequestedJoinSortedPageBagTeam, RequestedJoinSortedPageListTeam].each { Class d ->
+            d.newInstance(name: 'A').addToMembers(name: 'a1', badge: a, contract: k1).addToMembers(name: 'a2', badge: b)
+                    .addToTrophies(name: 'a').addToTrophies(name: 'b').save(failOnError: true)
+            d.newInstance(name: 'B').addToMembers(name: 'b1', badge: c, contract: k2).addToTrophies(name: 'c').save(failOnError: true)
+            d.newInstance(name: 'C').save(failOnError: true)
+        }
+        RequestedJoinSortedPageClub c1 = new RequestedJoinSortedPageClub(name: 'c1').save(failOnError: true)
+        RequestedJoinSortedPageSide t1 = new RequestedJoinSortedPageSide(name: 't1', club: c1).save(failOnError: true)
+        RequestedJoinSortedPageSide t2 = new RequestedJoinSortedPageSide(name: 't2').save(failOnError: true)
+        new RequestedJoinSortedPagePlayer(name: 'p1', active: true, club: c1, team: t1).save(failOnError: true)
+        new RequestedJoinSortedPagePlayer(name: 'p2', active: true, team: t1).save(failOnError: true)
+        new RequestedJoinSortedPagePlayer(name: 'p3', active: true).save(failOnError: true)
+        new RequestedJoinSortedPagePlayer(name: 'p4', active: false, club: c1, team: t2).save(failOnError: true)
+        new RequestedJoinSortedPagePlayer(name: 'p5', active: true, club: c1, team: t2).save(failOnError: true, flush: true)
+        manager.session.clear()
+    }
+
+    private static String show(Object result) {
+        result.collect { it == null ? 'null' : "${it.name}[${Hibernate.isInitialized(it.members) ? it.members.collect { m -> m?.name }.sort().join(',') : 'lazy'}]" }.join('+') +
+                (result instanceof PagedResultList ? " T=${result.totalCount}" : '')
+    }
+
+    private static String players(Object result) {
+        result.collect { "${it.name}[club:${it.club == null ? 'none' : Hibernate.isInitialized(it.club) ? 'fetched' : 'lazy'}]" }.sort().join('+')
+    }
+
+    private String attempt(Closure body) {
+        String result
+        try {
+            result = String.valueOf(body.call())
+        }
+        catch (Throwable e) {
+            Throwable root = e
+            while (root.cause != null && root.cause != root) {
+                root = root.cause
+            }
+            result = "ERR:${e.class.simpleName}/${root.class.simpleName}"
+        }
+        manager.session.clear()
+        result
+    }
+
+    private void record(String key, Closure body) {
+        calls[key] = body
+    }
+
+    private void calls1() {
+        [RequestedJoinSortedPageBagTeam, RequestedJoinSortedPageListTeam].each { Class d ->
+            String n = d.simpleName - 'RequestedJoinSortedPage'
+            [[members: 'join'], [members: JoinType.LEFT], [:]].each { Map f ->
+                Map fa = f ? [fetch: f] : [:]
+                [0, 2].each { int offset ->
+                    record("1 $n static list max2 offset$offset sort trophies.name fetch=${f}") { show(d.list([max: 2, offset: offset, sort: 'trophies.name'] + fa)) }
+                    record("1 $n criteria list max2 offset$offset sort trophies.name fetchArg=${f}") { show(d.createCriteria().list([max: 2, offset: offset, sort: 'trophies.name'] + fa) { }) }
+                }
+                record("1 $n static list sort trophies.name fetch=${f}") { show(d.list([sort: 'trophies.name'] + fa)) }
+            }
+            record("1 $n criteria list max2 sort trophies.name join(members)") { show(d.createCriteria().list([max: 2, sort: 'trophies.name']) { join('members') }) }
+        }
+    }
+
+    private void calls2() {
+        [RequestedJoinSortedPageBagTeam, RequestedJoinSortedPageListTeam].each { Class d ->
+            String n = d.simpleName - 'RequestedJoinSortedPage'
+            [[members: JoinType.LEFT], [members: JoinType.INNER], [members: 'join'], [:]].each { Map f ->
+                Map fa = f ? [fetch: f] : [:]
+                [0, 1, 2].each { int offset ->
+                    record("2 $n static list max1 offset$offset sort members.badge.name fetch=${f}") { show(d.list([max: 1, offset: offset, sort: 'members.badge.name'] + fa)) }
+                    record("2 $n criteria list max1 offset$offset sort members.badge.name fetchArg=${f}") { show(d.createCriteria().list([max: 1, offset: offset, sort: 'members.badge.name'] + fa) { }) }
+                    record("2 $n static list max1 offset$offset sort members.name fetch=${f}") { show(d.list([max: 1, offset: offset, sort: 'members.name'] + fa)) }
+                }
+                record("2 $n static list sort members.badge.name fetch=${f}") { show(d.list([sort: 'members.badge.name'] + fa)) }
+            }
+            [0, 1, 2].each { int offset ->
+                record("2 $n criteria list max1 offset$offset {join members LEFT; order members.badge.name}") { show(d.createCriteria().list(max: 1, offset: offset) { join('members', JoinType.LEFT); order('members.badge.name') }) }
+            }
+            record("2 $n criteria count {join members LEFT; order members.badge.name}") { d.createCriteria().count { join('members', JoinType.LEFT); order('members.badge.name') } }
+        }
+    }
+
+    private void calls3() {
+        [RequestedJoinSortedPageBagTeam, RequestedJoinSortedPageListTeam].each { Class d ->
+            String n = d.simpleName - 'RequestedJoinSortedPage'
+            [['members.badge': JoinType.LEFT], ['members.badge': JoinType.INNER], ['members.badge': 'join'], [members: JoinType.LEFT, 'members.badge': JoinType.LEFT], [members: JoinType.LEFT], [:]].each { Map f ->
+                Map fa = f ? [fetch: f] : [:]
+                record("3 $n static list sort members.contract.name fetch=${f}") { show(d.list([sort: 'members.contract.name'] + fa)) }
+                record("3 $n static page10 sort members.contract.name fetch=${f}") { show(d.list([max: 10, sort: 'members.contract.name'] + fa)) }
+                record("3 $n criteria list sort members.contract.name fetchArg=${f}") { show(d.createCriteria().list([sort: 'members.contract.name'] + fa) { }) }
+                record("3 $n finder sort members.contract.name fetch=${f}") { show(d.findAllByNameLike('%', [sort: 'members.contract.name'] + fa)) }
+            }
+            record("3 $n criteria {join members.badge LEFT; order members.contract.name}") { show(d.createCriteria().list { join('members.badge', JoinType.LEFT); order('members.contract.name') }) }
+            record("3 $n criteria {join members.badge; order members.contract.name}") { show(d.createCriteria().list { join('members.badge'); order('members.contract.name') }) }
+            record("3 $n detached join members.badge LEFT sort members.contract.name") { show(new DetachedCriteria(d).join('members.badge', JoinType.LEFT).sort('members.contract.name').list()) }
+            record("3 $n static list sort name fetch=[members.badge:LEFT]") { show(d.list(sort: 'name', fetch: ['members.badge': JoinType.LEFT])) }
+        }
+    }
+
+    private void calls5() {
+        record('5 {and {join club INNER; eq active}}') { players(RequestedJoinSortedPagePlayer.createCriteria().list { and { join('club', JoinType.INNER); eq('active', true) } }) }
+        record('5 {and {join club INNER; eq active}; team {fetchMode club SELECT}}') { players(RequestedJoinSortedPagePlayer.createCriteria().list { and { join('club', JoinType.INNER); eq('active', true) }; team { fetchMode('club', FetchMode.SELECT) } }) }
+        record('5 {and {join club INNER; eq active}; team {fetchMode club JOIN}}') { players(RequestedJoinSortedPagePlayer.createCriteria().list { and { join('club', JoinType.INNER); eq('active', true) }; team { fetchMode('club', FetchMode.JOIN) } }) }
+        record('5 {and {join club INNER; eq active}; team {select club}}') { players(RequestedJoinSortedPagePlayer.createCriteria().list { and { join('club', JoinType.INNER); eq('active', true) }; team { select('club') } }) }
+        record('5 {and {join club INNER; eq active}; team {join club}}') { players(RequestedJoinSortedPagePlayer.createCriteria().list { and { join('club', JoinType.INNER); eq('active', true) }; team { join('club') } }) }
+        record('5 {and {join club INNER; eq active}; team {join club LEFT}}') { players(RequestedJoinSortedPagePlayer.createCriteria().list { and { join('club', JoinType.INNER); eq('active', true) }; team { join('club', JoinType.LEFT) } }) }
+        record('5 {and {join club INNER; eq active}; team {like name}}') { players(RequestedJoinSortedPagePlayer.createCriteria().list { and { join('club', JoinType.INNER); eq('active', true) }; team { like('name', '%') } }) }
+        record('5 {team {fetchMode club SELECT}; and {join club INNER; eq active}}') { players(RequestedJoinSortedPagePlayer.createCriteria().list { team { fetchMode('club', FetchMode.SELECT) }; and { join('club', JoinType.INNER); eq('active', true) } }) }
+        record('5 {and {join club INNER; eq active}; fetchMode club SELECT}') { players(RequestedJoinSortedPagePlayer.createCriteria().list { and { join('club', JoinType.INNER); eq('active', true) }; fetchMode('club', FetchMode.SELECT) }) }
+        record('5 {and {join club INNER; eq active}; fetchMode team.club SELECT}') { players(RequestedJoinSortedPagePlayer.createCriteria().list { and { join('club', JoinType.INNER); eq('active', true) }; fetchMode('team.club', FetchMode.SELECT) }) }
+        record('5 count {and {join club INNER; eq active}; team {fetchMode club SELECT}}') { RequestedJoinSortedPagePlayer.createCriteria().count { and { join('club', JoinType.INNER); eq('active', true) }; team { fetchMode('club', FetchMode.SELECT) } } }
+        record('5 {team {and {join club INNER; like name}}}') { players(RequestedJoinSortedPagePlayer.createCriteria().list { team { and { join('club', JoinType.INNER); like('name', '%') } } }) }
+        record('5 {team {and {join club INNER; like name}}; fetchMode club SELECT}') { players(RequestedJoinSortedPagePlayer.createCriteria().list { team { and { join('club', JoinType.INNER); like('name', '%') } }; fetchMode('club', FetchMode.SELECT) }) }
+        record('5 {and {join club INNER; eq active}; team {and {join club LEFT; like name}}}') { players(RequestedJoinSortedPagePlayer.createCriteria().list { and { join('club', JoinType.INNER); eq('active', true) }; team { and { join('club', JoinType.LEFT); like('name', '%') } } }) }
+        record('5 {and {join club INNER; eq active}; team {or {fetchMode club SELECT; like name}}}') { players(RequestedJoinSortedPagePlayer.createCriteria().list { and { join('club', JoinType.INNER); eq('active', true) }; team { or { fetchMode('club', FetchMode.SELECT); like('name', '%') } } }) }
+        record('5 {and {join club INNER; eq active}; team {and {join club; like name}}}') { players(RequestedJoinSortedPagePlayer.createCriteria().list { and { join('club', JoinType.INNER); eq('active', true) }; team { and { join('club'); like('name', '%') } } }) }
+        record('3 nested sort members.badge.name fetch=[members.badge:LEFT]') { show(RequestedJoinSortedPageBagTeam.list(sort: 'members.badge.name', fetch: ['members.badge': JoinType.LEFT])) }
+        record('3 nested sort members.badge.name fetch=[members.badge:INNER]') { show(RequestedJoinSortedPageBagTeam.list(sort: 'members.badge.name', fetch: ['members.badge': JoinType.INNER])) }
+        record('3 nested List sort members.badge.name fetch=[members.badge:LEFT]') { show(RequestedJoinSortedPageListTeam.list(sort: 'members.badge.name', fetch: ['members.badge': JoinType.LEFT])) }
+        record('3 nested criteria {join members.badge LEFT; order members.badge.name}') { show(RequestedJoinSortedPageBagTeam.createCriteria().list { join('members.badge', JoinType.LEFT); order('members.badge.name') }) }
+        record('5 {eq active}') { players(RequestedJoinSortedPagePlayer.createCriteria().list { eq('active', true) }) }
+    }
+
+    private void calls7() {
+        [RequestedJoinSortedPageBagTeam, RequestedJoinSortedPageListTeam].each { Class d ->
+            String n = d.simpleName - 'RequestedJoinSortedPage'
+            ['desc', 'asc', 'DESC', 'other'].each { String direction ->
+                [[members: 'join'], [members: JoinType.LEFT], [:]].each { Map f ->
+                    Map fa = f ? [fetch: f] : [:]
+                    record("7 $n static list sort name order GString $direction fetch=${f}") { show(d.list([sort: 'name', order: "${direction}"] + fa)) }
+                    record("7 $n static list sort name order String $direction fetch=${f}") { show(d.list([sort: 'name', order: direction] + fa)) }
+                    record("7 $n static page2 sort name order GString $direction fetch=${f}") { show(d.list([max: 2, sort: 'name', order: "${direction}"] + fa)) }
+                }
+                record("7 $n criteria list sort name order GString $direction") { show(d.createCriteria().list([sort: 'name', order: "${direction}"]) { }) }
+                record("7 $n finder sort name order GString $direction") { show(d.findAllByNameLike('%', [sort: 'name', order: "${direction}"])) }
+                record("7 $n findAllWhere sort name order GString $direction fetch LEFT") { show(d.findAllWhere([name: 'A'], [sort: 'name', order: "${direction}", fetch: [members: JoinType.LEFT]])) }
+            }
+            record("7 $n static list sort GString name fetch=[members:join]") { String p = 'name'; show(d.list(sort: "${p}", fetch: [members: 'join'])) }
+        }
+    }
+
+    private static List<String> keysOf(String prefix) {
+        EXPECTED.keySet().findAll { String key -> key.startsWith(prefix) }.toList()
+    }
+
+    void 'every measured call is a row'() {
+        when:
+        calls1()
+        calls2()
+        calls3()
+        calls5()
+        calls7()
+
+        then:
+        calls.keySet() == EXPECTED.keySet()
+        calls.size() == 295
+    }
+
+    void 'a page that fetches the members and sorts by the trophies: #key'() {
+        given:
+        calls1()
+
+        expect:
+        attempt(calls[key]) == EXPECTED[key]
+
+        where:
+        key << keysOf('1 ')
+    }
+
+    /**
+     * The static {@code list} of the review, without an offset: team A has two trophies and team B one, so the first
+     * page of two rows of the sort by the names of the trophies holds team A once, with both of its members, and the
+     * total counts the three rows, as the rows of the same list with {@code offset: 0} above.
+     */
+    void 'the static list #arguments of the teams with the members as a bag reads #expected'() {
+        expect:
+        attempt { show(RequestedJoinSortedPageBagTeam.list(arguments)) } == expected
+
+        where:
+        arguments                                                           || expected
+        [max: 2, sort: 'trophies.name', fetch: [members: JoinType.LEFT]]   || 'A[a1,a2] T=3'
+        [max: 2, sort: 'trophies.name', fetch: [members: 'join']]          || 'A[a1,a2] T=3'
+    }
+
+    void 'the pages and the total of a list that fetches the members and sorts by their badge name the same teams: #key'() {
+        given:
+        calls2()
+
+        expect:
+        attempt(calls[key]) == EXPECTED[key]
+
+        where:
+        key << keysOf('2 ')
+    }
+
+    void 'the fetch of the badge of the members keeps the members without the contract that the list sorts by: #key'() {
+        given:
+        calls3()
+        calls5()
+
+        expect:
+        attempt(calls[key]) == EXPECTED[key]
+
+        where:
+        key << keysOf('3 ')
+    }
+
+    void 'a fetch mode or a join inside an association block leaves an inner join inside and of the queried class alone: #key'() {
+        given:
+        calls5()
+
+        expect:
+        attempt(calls[key]) == EXPECTED[key]
+
+        where:
+        key << keysOf('5 ')
+    }
+
+    void 'a direction of the sort given as a GString sorts in ascending order: #key'() {
+        given:
+        calls7()
+
+        expect:
+        attempt(calls[key]) == EXPECTED[key]
+
+        where:
+        key << keysOf('7 ')
+    }
+}
+
+@Entity
+class RequestedJoinSortedPageBadge {
+    String name
+}
+
+@Entity
+class RequestedJoinSortedPageContract {
+    String name
+}
+
+@Entity
+class RequestedJoinSortedPageBagTeam {
+    String name
+    Collection<RequestedJoinSortedPageBagMember> members
+    static hasMany = [members: RequestedJoinSortedPageBagMember, trophies: RequestedJoinSortedPageBagTrophy]
+}
+
+@Entity
+class RequestedJoinSortedPageBagMember {
+    String name
+    RequestedJoinSortedPageBadge badge
+    RequestedJoinSortedPageContract contract
+    static belongsTo = [team: RequestedJoinSortedPageBagTeam]
+    static constraints = {
+        badge nullable: true
+        contract nullable: true
+    }
+}
+
+@Entity
+class RequestedJoinSortedPageBagTrophy {
+    String name
+    static belongsTo = [team: RequestedJoinSortedPageBagTeam]
+}
+
+@Entity
+class RequestedJoinSortedPageListTeam {
+    String name
+    List<RequestedJoinSortedPageListMember> members
+    static hasMany = [members: RequestedJoinSortedPageListMember, trophies: RequestedJoinSortedPageListTrophy]
+}
+
+@Entity
+class RequestedJoinSortedPageListMember {
+    String name
+    RequestedJoinSortedPageBadge badge
+    RequestedJoinSortedPageContract contract
+    static belongsTo = [team: RequestedJoinSortedPageListTeam]
+    static constraints = {
+        badge nullable: true
+        contract nullable: true
+    }
+}
+
+@Entity
+class RequestedJoinSortedPageListTrophy {
+    String name
+    static belongsTo = [team: RequestedJoinSortedPageListTeam]
+}
+
+@Entity
+class RequestedJoinSortedPageClub {
+    String name
+}
+
+@Entity
+class RequestedJoinSortedPageSide {
+    String name
+    RequestedJoinSortedPageClub club
+    static constraints = {
+        club nullable: true
+    }
+}
+
+@Entity
+class RequestedJoinSortedPagePlayer {
+    String name
+    boolean active
+    RequestedJoinSortedPageClub club
+    RequestedJoinSortedPageSide team
+    static constraints = {
+        club nullable: true
+        team nullable: true
+    }
+}
