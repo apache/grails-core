@@ -430,6 +430,16 @@ public class JpaCriteriaQueryCreator<T> {
             // on 8.0.x, and returns an instance once
             boolean sortedThroughElements = !scrolled && collection >= 0 && sortedPaths.stream().anyMatch(sortedPath ->
                     sortedPath.startsWith(fetchedCollection + '.') && !path.equals(sortedPath) && !path.startsWith(sortedPath + '.'));
+            // but a cursor leaves a collection that join requests without a join type or with an inner join, also on a
+            // longer path through it, to be read when the sort joins an association of its elements, as GORM for
+            // Hibernate 5 does, whose sort would leave elements out of it; a left join still fetches it with the query
+            JoinType topLevelJoinType = detachedCriteria.getJoinTypes().get(path);
+            if (scrolled && collection >= 0 && detachedCriteria.getFetchStrategies().get(path) == FetchType.EAGER &&
+                    (topLevelJoinType == null || topLevelJoinType == JoinType.INNER) &&
+                    sortedPaths.stream().anyMatch(sortedPath -> sortedPath.startsWith(fetchedCollection + '.') &&
+                            !path.equals(sortedPath) && !path.startsWith(sortedPath + '.'))) {
+                return;
+            }
             boolean deferred = deferForRightJoin && collection >= 0 || bags == 1 && multiplied && !blockSortedByOther ||
                     sortedThroughElements;
             // the join of an alias of another collection repeats the elements of the bag as well, so the list loads

@@ -30,8 +30,8 @@ import grails.gorm.annotation.Entity
  * of team A with the members a1 and a2, team B with b1 and team C without members. Every member has a badge, and only
  * a1 and b1 have a contract. Each row records the team of each row of the cursor, whether its members were loaded when
  * the row was read, and the names of the members that the team holds when they are read, and the same for the
- * {@code list} of the same criteria. Value under review in round 52: each row asserts the value of the head of the
- * pull request, measured at b7b5abfb987 with the uncommitted fixes of the round.
+ * {@code list} of the same criteria. Measured with GORM for Hibernate 5 on 7.0.x (f3e134d2445) and on 8.0.x
+ * (a592b38921c) in round 52.
  */
 class RequestedJoinScrollSortPathSpec extends HibernateGormDatastoreSpec {
 
@@ -50,11 +50,24 @@ class RequestedJoinScrollSortPathSpec extends HibernateGormDatastoreSpec {
         manager.session.clear()
     }
 
+    /**
+     * A cursor that sorts through the contracts of the members leaves the members to be read when join requests them
+     * without a join type or with an inner join, also through {@code members.badge}, so the team holds all of its
+     * members, as GORM for Hibernate 5 does; the inner join of the contract that the sort makes would leave a2 out of a
+     * collection that the query fetched. 8.0.x ignored the join of {@code members.badge} and left the members to be read
+     * as well, and fetched them for {@code join('members')}, holding a1 only. A left join still fetches the members with
+     * the query, and the team holds only the members that the sort joins, as with Hibernate 5; 8.0.x held a1 only for
+     * {@code join('members', LEFT)} too, and left them to be read for the left join of {@code members.badge}. The
+     * list of the same criteria loads the members after the query and holds a1 and a2, where Hibernate 5 holds a1 only
+     * after a left join and leaves them to be read otherwise, and 8.0.x leaves them to be read. Without a sort through
+     * the members, the left join of the cursor returns each team once with all of its members, where Hibernate 5
+     * returns A twice, each time with a1 only, and 8.0.x leaves the members to be read; Hibernate 5 cannot resolve
+     * {@code like('members.contract.name', '%')} ({@code QueryException}).
+     */
     @Unroll
     void '#api of #criteria reads #expected'() {
         when:
         List<Map> observed = api == 'scroll' ? scrolled(criteria) : listed(criteria)
-        println "R52B|${api}|${criteria}|${observed}"
 
         then:
         observed == expected
@@ -62,15 +75,15 @@ class RequestedJoinScrollSortPathSpec extends HibernateGormDatastoreSpec {
         where:
         api      | criteria                                                         || expected
         'scroll' | "join('members.badge', LEFT); order('members.contract.name')"    || [A_ONE, B_ONE]
-        'scroll' | "join('members.badge', INNER); order('members.contract.name')"   || [A_ONE, B_ONE]
-        'scroll' | "join('members.badge'); order('members.contract.name')"          || [A_ONE, B_ONE]
+        'scroll' | "join('members.badge', INNER); order('members.contract.name')"   || [A_TO_READ, B_TO_READ]
+        'scroll' | "join('members.badge'); order('members.contract.name')"          || [A_TO_READ, B_TO_READ]
         'list'   | "join('members.badge', LEFT); order('members.contract.name')"    || [A_BOTH, B_ONE]
         'list'   | "join('members.badge', INNER); order('members.contract.name')"   || [A_BOTH, B_ONE]
         'list'   | "join('members.badge'); order('members.contract.name')"          || [A_BOTH, B_ONE]
         'scroll' | "join('members.badge', LEFT)"                                    || [A_BOTH, B_ONE, C_NONE]
         'scroll' | "join('members.badge', LEFT); order('name')"                     || [A_BOTH, B_ONE, C_NONE]
         'scroll' | "join('members.badge', LEFT); like('members.contract.name', '%')" || [A_BOTH, B_ONE]
-        'scroll' | "join('members'); order('members.contract.name')"               || [A_ONE, B_ONE]
+        'scroll' | "join('members'); order('members.contract.name')"               || [A_TO_READ, B_TO_READ]
         'scroll' | "join('members', LEFT); order('members.contract.name')"         || [A_ONE, B_ONE]
     }
 
@@ -78,6 +91,8 @@ class RequestedJoinScrollSortPathSpec extends HibernateGormDatastoreSpec {
     private static final Map A_BOTH = [team: 'A', initialized: true, members: ['a1', 'a2']]
     private static final Map B_ONE = [team: 'B', initialized: true, members: ['b1']]
     private static final Map C_NONE = [team: 'C', initialized: true, members: []]
+    private static final Map A_TO_READ = [team: 'A', initialized: false, members: ['a1', 'a2']]
+    private static final Map B_TO_READ = [team: 'B', initialized: false, members: ['b1']]
 
     private static RequestedJoinScrollSortPathMember member(String name, boolean contract) {
         new RequestedJoinScrollSortPathMember(name: name,
