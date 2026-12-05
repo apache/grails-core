@@ -48,24 +48,28 @@ class CriteriaMethodInvokerSpec extends Specification {
         query.getDetachedCriteria() >> Stub(DetachedCriteria) { getCriteria() >> [] }
     }
 
-    void "a list with an empty not block is refused, as it is on Hibernate 5"() {
-        given:
-        def detached = Stub(DetachedCriteria) {
-            getCriteria() >> [new org.grails.datastore.mapping.query.Query.Disjunction([new org.grails.datastore.mapping.query.Query.Negation()])]
-        }
-        def refusing = Mock(HibernateQuery) {
-            getDetachedCriteria() >> detached
-        }
-        def refusingBuilder = Mock(HibernateCriteriaBuilder) {
-            getHibernateQuery() >> refusing
-        }
-
+    void "a list asks the builder to refuse an empty negation before it runs the query"() {
         when:
-        new CriteriaMethodInvoker(refusingBuilder).invokeMethod("list", [{ } ] as Object[])
+        new CriteriaMethodInvoker(builder).invokeMethod("list", [{ } ] as Object[])
 
         then:
-        def e = thrown(IllegalArgumentException)
-        e.message == 'Logical expression [not] must contain at least 1 expression'
+        1 * builder.rejectEmptyNegation()
+    }
+
+    void "an empty negation is found #shape"() {
+        expect:
+        CriteriaMethodInvoker.hasEmptyNegation(criteria) == found
+
+        where:
+        shape                            | criteria                                                                                              || found
+        'directly'                       | [new Query.Negation()]                                                                                || true
+        'in a disjunction'               | [new Query.Disjunction([new Query.Negation()])]                                                      || true
+        'in a conjunction'               | [new Query.Conjunction([new Query.Negation()])]                                                      || true
+        'in a negation'                  | [new Query.Negation().add(new Query.Negation())]                                                     || true
+        'beside a condition'             | [new Query.Equals('title', 'x'), new Query.Negation()]                                               || true
+        'not when it holds a condition'  | [new Query.Negation().add(new Query.Equals('title', 'x'))]                                           || false
+        'not in an empty disjunction'    | [new Query.Disjunction()]                                                                            || false
+        'not in nothing'                 | []                                                                                                   || false
     }
 
     void "test invokeMethod handles list call"() {

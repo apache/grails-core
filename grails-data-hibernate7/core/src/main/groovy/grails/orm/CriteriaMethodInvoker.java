@@ -117,7 +117,7 @@ public class CriteriaMethodInvoker {
         } else {
             invokeClosureNode(args[0]);
         }
-        rejectEmptyNegation(hibernateQuery.getDetachedCriteria().getCriteria());
+        builder.rejectEmptyNegation();
 
         Object result;
         if (!builder.isUniqueResult()) {
@@ -411,22 +411,30 @@ public class CriteriaMethodInvoker {
     }
 
     /**
-     * The criteria builder refuses an empty {@code not {}} wherever it stands, as it does on Hibernate 5. A detached criteria
-     * does not come this way and runs one as a negation that is false.
+     * Whether a criteria holds an empty {@code not {}} anywhere: directly, in another junction, or in an association block.
+     * The criteria builder refuses one, as it does on Hibernate 5; a detached criteria does not come this way and runs one as
+     * a negation that is false.
      */
-    private static void rejectEmptyNegation(List<Query.Criterion> criteria) {
+    static boolean hasEmptyNegation(List<Query.Criterion> criteria) {
         for (Query.Criterion criterion : criteria) {
             if (criterion instanceof Query.Negation negation && negation.getCriteria().isEmpty()) {
-                throw new IllegalArgumentException("Logical expression [not] must contain at least 1 expression");
+                return true;
             }
             if (criterion instanceof Query.Junction junction) {
-                rejectEmptyNegation(junction.getCriteria());
+                if (hasEmptyNegation(junction.getCriteria())) {
+                    return true;
+                }
             } else if (criterion instanceof DetachedAssociationCriteria<?> block) {
-                rejectEmptyNegation(block.getCriteria());
+                if (hasEmptyNegation(block.getCriteria())) {
+                    return true;
+                }
             } else if (criterion instanceof HibernateAssociationQuery query) {
-                rejectEmptyNegation(query.getAssociationCriteria());
+                if (hasEmptyNegation(query.getAssociationCriteria())) {
+                    return true;
+                }
             }
         }
+        return false;
     }
 
     protected void invokeClosureNode(Object args) {

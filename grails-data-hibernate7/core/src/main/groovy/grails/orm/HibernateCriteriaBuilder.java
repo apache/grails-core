@@ -1393,7 +1393,19 @@ public class HibernateCriteriaBuilder extends GroovyObjectSupport implements Bui
         return invokeMethod(CriteriaMethods.LIST_CALL.getName(), new Object[] {c});
     }
 
+    /**
+     * Refuses a query that holds an empty {@code not {}}, as the criteria builder does on Hibernate 5, and closes the session
+     * that the builder opened, as {@link #throwRuntimeException(RuntimeException)} does. Every call that runs the query asks
+     * this first, the ones that take the criteria as a closure and the ones that run what the builder holds.
+     */
+    void rejectEmptyNegation() {
+        if (CriteriaMethodInvoker.hasEmptyNegation(hibernateQuery.getDetachedCriteria().getCriteria())) {
+            throwRuntimeException(new IllegalArgumentException("Logical expression [not] must contain at least 1 expression"));
+        }
+    }
+
     public List<?> list() {
+        rejectEmptyNegation();
         try {
             return hibernateQuery.list();
         } finally {
@@ -1402,6 +1414,7 @@ public class HibernateCriteriaBuilder extends GroovyObjectSupport implements Bui
     }
 
     public Object singleResult() {
+        rejectEmptyNegation();
         try {
             return hibernateQuery.singleResult();
         } finally {
