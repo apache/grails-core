@@ -22,9 +22,12 @@ import groovy.json.JsonSlurper
 import org.apache.grails.forge.core.change.EarlierGeneratedFiles
 import org.apache.grails.forge.core.state.ProjectManifest
 import org.apache.grails.forge.core.state.ProjectState
+import org.grails.config.yaml.YamlPropertySourceLoader
 import org.grails.forge.cli.CliRunner
 import org.grails.forge.cli.ForgeCli
 import org.grails.forge.util.VersionInfo
+import org.springframework.core.env.EnumerablePropertySource
+import org.springframework.core.io.ByteArrayResource
 import spock.lang.Unroll
 
 /**
@@ -355,6 +358,47 @@ class ProjectMigrateBaselineSpec extends AbstractFeatureAddCommandSpec {
         tree(dir) == before
     }
 
+    void "the settings of a feature are not put at the end of a configuration that has one of them for an environment, which they would take the place of"() {
+        given: 'an application the Grails shell created, which has the cache off in development'
+        EarlierApplication.copy(EarlierApplication.GRAILS_8_SHELL, dir)
+        EarlierApplication.upgrade(dir)
+        File configuration = new File(dir, 'grails-app/conf/application.yml')
+        String generated = configuration.text
+        String own = generated.replace('    development:\n', '    development:\n        grails:\n            cache:\n                enabled: false\n')
+        assert own != generated
+        configuration.text = own
+        assert migrate() == 0
+        assert effective(own, 'development').get('grails.cache.enabled') == false
+        Map<String, String> before = tree(dir)
+        reset()
+
+        when: 'a feature that has the cache on, for every environment'
+        int exit = add('cache')
+
+        then: 'in a document at the end, its setting would be the one of development, so the file is a conflict and nothing is written'
+        exit == 1
+        out.toString() =~ /conflict +grails-app\/conf\/application\.yml: /
+        !out.toString().contains('what the feature sets, which the file does not set, put into a document of its own at the end of it')
+        err.toString().contains('The feature was not added: 1 file cannot be written without losing what the application has. Nothing was changed.')
+        tree(dir) == before
+        effective(configuration.text, 'development').get('grails.cache.enabled') == false
+
+        when: 'the application has another setting in development instead'
+        String other = generated.replace('    development:\n', '    development:\n        grails:\n            serverURL: http://localhost:8080\n')
+        configuration.text = other
+        reset()
+        exit = add('cache')
+        Map<String, Object> development = effective(configuration.text, 'development')
+
+        then: 'the settings of the feature are put at the end, and in development the application has both'
+        done(exit)
+        out.toString().contains('what the feature sets, which the file does not set, put into a document of its own at the end of it')
+        configuration.text.startsWith(other)
+        development.get('grails.cache.enabled') == true
+        development.get('grails.serverURL') == 'http://localhost:8080'
+        effective(configuration.text, 'production').get('grails.cache.enabled') == true
+    }
+
     @Unroll
     void "#feature is #outcome an application that #created: #conflicts in the way, #left left out"() {
         given:
@@ -630,5 +674,24 @@ class ProjectMigrateBaselineSpec extends AbstractFeatureAddCommandSpec {
     // the files of the record of a project, with the digests of their content
     private static Map<String, String> record(File project) {
         return tree(project).findAll { String path, String content -> path.startsWith('.grails') }
+    }
+
+    // what the application gets from its application.yml in an environment, by the loader of its runtime: every setting, with the dots of its keys
+    private static Map<String, Object> effective(String yaml, String environment) {
+        YamlPropertySourceLoader loader = new YamlPropertySourceLoader() {
+
+            @Override
+            protected String environmentName() {
+                return environment
+            }
+
+            @Override
+            protected String activeProfiles() {
+                return ''
+            }
+        }
+        EnumerablePropertySource<?> source = (EnumerablePropertySource<?>) loader.load('application.yml', new ByteArrayResource(yaml.getBytes('UTF-8'))).first()
+        // the property source is a Groovy object whose getProperty is that of a setting, so its names are asked for by the method
+        return source.getPropertyNames().collectEntries { String name -> [name, source.getProperty(name)] }
     }
 }
