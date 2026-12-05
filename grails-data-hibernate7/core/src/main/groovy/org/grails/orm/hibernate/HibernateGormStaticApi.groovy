@@ -951,6 +951,7 @@ class HibernateGormStaticApi<D> extends GormStaticApi<D> {
         // on the connection of this API, as the HQL query of a list without a join type runs: the session of the
         // datastore is that of the current tenant, also for a class that is not multi-tenant
         HibernateQuery query = listsNoInstance ? queryListingNoInstance(hibernateSession) :
+                fetchesCollection(withListFetches(arguments)) ? queryListingEachInstanceOnce(hibernateSession) :
                 new HibernateQuery(hibernateSession, (GrailsHibernatePersistentEntity) persistentEntity)
         DynamicFinder.populateArgumentsForCriteria(persistentClass, query, withListFetches(arguments))
         applyQuerySettings(query, arguments, true)
@@ -981,6 +982,54 @@ class HibernateGormStaticApi<D> extends GormStaticApi<D> {
                 Collections.emptyList()
             }
         }
+    }
+
+    /**
+     * The query of a static {@code list} that fetches a collection, which lists each instance once, as GORM for
+     * Hibernate 5 does: also when the list loads a bag after the query next to a sort by another collection, whose
+     * rows repeat an instance. The pages still go through those rows, and the total counts them. A {@code null} that a
+     * right join lists for a row without an instance stays a row of its own.
+     */
+    private HibernateQuery queryListingEachInstanceOnce(HibernateSession session) {
+        GrailsHibernatePersistentEntity entity = (GrailsHibernatePersistentEntity) persistentEntity
+        new HibernateQuery(session, entity) {
+            @Override
+            List list(Session currentSession) {
+                Set<Object> listed = Collections.newSetFromMap(new IdentityHashMap<Object, Boolean>())
+                List<Object> instances = []
+                for (Object row : super.list(currentSession)) {
+                    if (row == null || listed.add(row)) {
+                        instances.add(row)
+                    }
+                }
+                instances
+            }
+        }
+    }
+
+    /**
+     * Whether the {@code fetch} argument of a static {@code list} fetches a collection, also on a longer path through
+     * one, with a join type or a fetch mode that the list fetches.
+     */
+    private boolean fetchesCollection(Map<String, Object> arguments) {
+        Object fetch = arguments.get(HibernateQueryArgument.FETCH.value())
+        if (!(fetch instanceof Map)) {
+            return false
+        }
+        for (Object path : ((Map) fetch).keySet()) {
+            PersistentEntity current = persistentEntity
+            for (String token : path.toString().split('\\.', -1)) {
+                PersistentProperty property = current?.getPropertyByName(token)
+                if (!(property instanceof Association) || property instanceof Embedded) {
+                    break
+                }
+                if (property instanceof ToMany) {
+                    return true
+                }
+                current = ((Association) property).associatedEntity
+            }
+        }
+        false
     }
 
     /**

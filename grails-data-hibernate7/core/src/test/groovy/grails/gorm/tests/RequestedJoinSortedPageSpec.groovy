@@ -39,16 +39,16 @@ import jakarta.persistence.criteria.JoinType
 class RequestedJoinSortedPageSpec extends GrailsDataTckSpec<GrailsDataHibernate7TckManager> {
 
     private static final Map<String, String> EXPECTED = [
-            '1 BagTeam static list max2 offset0 sort trophies.name fetch=[members:join]': 'A[a1,a2]+A[a1,a2] T=3',
+            '1 BagTeam static list max2 offset0 sort trophies.name fetch=[members:join]': 'A[a1,a2] T=3',
             '1 BagTeam criteria list max2 offset0 sort trophies.name fetchArg=[members:join]': 'A[a1,a2]+A[a1,a2] T=3',
             '1 BagTeam static list max2 offset2 sort trophies.name fetch=[members:join]': 'B[b1] T=3',
             '1 BagTeam criteria list max2 offset2 sort trophies.name fetchArg=[members:join]': 'B[b1] T=3',
-            '1 BagTeam static list sort trophies.name fetch=[members:join]': 'A[a1,a2]+A[a1,a2]+B[b1]',
-            '1 BagTeam static list max2 offset0 sort trophies.name fetch=[members:LEFT]': 'A[a1,a2]+A[a1,a2] T=3',
+            '1 BagTeam static list sort trophies.name fetch=[members:join]': 'A[a1,a2]+B[b1]',
+            '1 BagTeam static list max2 offset0 sort trophies.name fetch=[members:LEFT]': 'A[a1,a2] T=3',
             '1 BagTeam criteria list max2 offset0 sort trophies.name fetchArg=[members:LEFT]': 'A[a1,a2]+A[a1,a2] T=3',
             '1 BagTeam static list max2 offset2 sort trophies.name fetch=[members:LEFT]': 'B[b1] T=3',
             '1 BagTeam criteria list max2 offset2 sort trophies.name fetchArg=[members:LEFT]': 'B[b1] T=3',
-            '1 BagTeam static list sort trophies.name fetch=[members:LEFT]': 'A[a1,a2]+A[a1,a2]+B[b1]',
+            '1 BagTeam static list sort trophies.name fetch=[members:LEFT]': 'A[a1,a2]+B[b1]',
             '1 BagTeam static list max2 offset0 sort trophies.name fetch=[:]': 'A[lazy]+A[lazy] T=3',
             '1 BagTeam criteria list max2 offset0 sort trophies.name fetchArg=[:]': 'A[lazy]+A[lazy] T=3',
             '1 BagTeam static list max2 offset2 sort trophies.name fetch=[:]': 'B[lazy] T=3',
@@ -505,11 +505,19 @@ class RequestedJoinSortedPageSpec extends GrailsDataTckSpec<GrailsDataHibernate7
         calls.size() == 295
     }
 
+    /**
+     * A bag is loaded after the query, so a page goes through the rows of the trophies and the total counts them. A
+     * static {@code list} that fetches a collection lists each team once, as with Hibernate 5 on 7.0.x (f3e134d2445),
+     * which takes the teams of a page from those rows: the first page of two rows holds team A once, the next one
+     * team B. A criteria list keeps a team for each row, as with Hibernate 5. 8.0.x (847e06d5f92) listed the teams of
+     * the static list with each member once for each trophy, {@code A[a1,a1,a2,a2]+B[b1] T=2}, and with a join type
+     * in the fetch argument fetched nothing, {@code A[lazy]+A[lazy] T=3}.
+     */
     void 'a page that fetches the members and sorts by the trophies: #key'() {
         given:
         calls1()
 
-        expect: 'on 8.0.x a join type and the fetch argument of a criteria list fetched nothing; a bag is loaded after the query, so its page goes through the rows of the trophies and the total counts them, where 8.0.x listed the teams with each member once for each trophy'
+        expect: 'on 8.0.x a join type and the fetch argument of a criteria list fetched nothing; a bag is loaded after the query, so its page goes through the rows of the trophies and the total counts them, and a static list lists each team of those rows once'
         attempt(calls[key]) == EXPECTED[key]
 
         where:
