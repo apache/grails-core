@@ -438,8 +438,10 @@ public class JpaCriteriaQueryCreator<T> {
             // and so is a bag that the query fetches next to another collection that an entity graph hint names, which
             // Hibernate fetches with the query: the join of another collection, also of a set, repeats the elements
             // of a bag, and so does the join of a collection that the query fetches for a bag of the graph
+            // a List that Hibernate maps as a bag is a bag next to a graph as well
+            String mappedBag = graphCollections.isEmpty() ? null : firstMappedBag(path);
             boolean deferredNextToGraph = collection >= 0 && (
-                    bag != null && graphCollections.stream().anyMatch(graphCollection -> !graphCollection.equals(bag)) ||
+                    mappedBag != null && graphCollections.stream().anyMatch(graphCollection -> !graphCollection.equals(mappedBag)) ||
                     graphBags.stream().anyMatch(graphBag -> !graphBag.equals(fetchedCollection)));
             deferredNextToBlock |= deferredNextToCriteria || deferredNextToGraph;
             if (countsList && (deferredNextToBlock || deferredNextToAlias) && goesThrough(sortedPaths, path)) {
@@ -733,6 +735,26 @@ public class JpaCriteriaQueryCreator<T> {
             current = association.getAssociatedEntity();
         }
         return bags;
+    }
+
+    /**
+     * Returns the first collection on a path of associations that Hibernate maps as a bag, also a {@code List} without
+     * an index column, see {@link HibernateQuery#isBag}, or {@code null}.
+     */
+    private String firstMappedBag(String path) {
+        PersistentEntity current = entity;
+        String prefix = "";
+        for (String token : path.split("\\.")) {
+            if (current == null || !(current.getPropertyByName(token) instanceof Association<?> association)) {
+                return null;
+            }
+            prefix = prefix.isEmpty() ? token : prefix + '.' + token;
+            if (association instanceof ToMany && hibernateQuery.isBag(current, association)) {
+                return prefix;
+            }
+            current = association.getAssociatedEntity();
+        }
+        return null;
     }
 
     /**

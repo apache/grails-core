@@ -58,6 +58,9 @@ import org.hibernate.engine.spi.SharedSessionContractImplementor;
 import org.hibernate.graph.GraphParser;
 import org.hibernate.jpa.HibernateHints;
 import org.hibernate.jpa.LegacySpecHints;
+import org.hibernate.metamodel.CollectionClassification;
+import org.hibernate.metamodel.mapping.PluralAttributeMapping;
+import org.hibernate.persister.entity.EntityPersister;
 import org.hibernate.jpa.SpecHints;
 import org.hibernate.query.QueryFlushMode;
 import org.hibernate.query.criteria.HibernateCriteriaBuilder;
@@ -821,7 +824,7 @@ public class HibernateQuery extends Query {
             if (association instanceof ToMany &&
                     (!(association instanceof HibernatePersistentProperty mapped) || HibernateToManyProperty.isBoundAsCollection(mapped))) {
                 collections.add(path);
-                if (association.getType() == Collection.class) {
+                if (isBag(owner, association)) {
                     bags.add(path);
                 }
             }
@@ -833,6 +836,24 @@ public class HibernateQuery extends Query {
                         typed.getAttributeNodes(), collections, bags);
             }
         }
+    }
+
+    /**
+     * Whether Hibernate maps a collection as a bag, which it does not fetch together with another bag: a
+     * {@code Collection}, and a {@code List} without an index column, as a {@code List} that the JPA annotations map
+     * with {@code @Bag} is.
+     */
+    boolean isBag(PersistentEntity owner, Association<?> association) {
+        if (association.getType() == Collection.class) {
+            return true;
+        }
+        if (!List.class.isAssignableFrom(association.getType())) {
+            return false;
+        }
+        SessionFactoryImplementor factory = (SessionFactoryImplementor) getCurrentSession().getSessionFactory();
+        EntityPersister persister = factory.getMappingMetamodel().findEntityDescriptor(owner.getName());
+        return persister != null && persister.findSubPart(association.getName()) instanceof PluralAttributeMapping collection &&
+                collection.getCollectionDescriptor().getCollectionSemantics().getCollectionClassification() == CollectionClassification.BAG;
     }
 
     public void setFetchSize(Integer fetchSize) {
