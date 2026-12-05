@@ -197,6 +197,34 @@ class HeldNameMembers {
         e.message.contains('rename one of them')
     }
 
+    @Unroll
+    void "a #kind named #name in the query is unchanged by its name"() {
+        given:
+        Closure<String> body = { String n -> "HeldNameBook.where { ${kind == 'for variable' ? "for (${n} in [1]) { title == 'a' }" : kind == 'catch variable' ? "try { title == 'a' } catch (Exception ${n}) { }" : "title == 'a' || title in [1].collect { ${n} -> ${n} }"} }" }
+        String expected = describe(compileMembers("static find() { ${body.call(CONTROL)} }").find())
+
+        expect:
+        expected.contains('[')
+        describe(compileMembers("static find() { ${body.call(name)} }").find()) == expected
+
+        where:
+        [kind, name] << [['for variable', 'catch variable', 'closure parameter'], ['eq', 'ne', 'inList', 'or', 'delegate', 'author']].combinations()
+    }
+
+    void "the compile error of a clash names the line of the call"() {
+        when:
+        compileMembers("""
+            static fine() { HeldNameBook.where { title == 'a' } }
+            static clash() {
+                HeldNameBook.where { def getDelegate = 'a'; def eq = 'a'; title == 'a' || title in ['x'].collect { [eq, getDelegate] } }
+            }
+        """)
+
+        then:
+        MultipleCompilationErrorsException e = thrown()
+        e.message =~ /\.groovy: [1-9]\d*: A where query cannot use a variable named eq/
+    }
+
     void "a statically compiled query is unchanged by a variable named eq that it holds"() {
         given:
         String body = "(title == 'a') || title in ['x'].collect { NAME }"

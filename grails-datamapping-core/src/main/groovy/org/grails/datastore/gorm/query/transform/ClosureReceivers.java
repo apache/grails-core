@@ -22,6 +22,7 @@ import java.util.HashSet;
 import java.util.Iterator;
 import java.util.Set;
 
+import org.codehaus.groovy.ast.ASTNode;
 import org.codehaus.groovy.ast.CodeVisitorSupport;
 import org.codehaus.groovy.ast.Parameter;
 import org.codehaus.groovy.ast.Variable;
@@ -60,10 +61,11 @@ final class ClosureReceivers {
     }
 
     static void apply(ClosureExpression whereClosure, SourceUnit sourceUnit) {
-        rewrite(whereClosure, sourceUnit);
+        rewrite(whereClosure, sourceUnit, whereClosure);
     }
 
-    private static void rewrite(ClosureExpression closure, SourceUnit sourceUnit) {
+    /** @param position the nearest node of the source around the closure: a call or closure the transform wrote has none */
+    private static void rewrite(ClosureExpression closure, SourceUnit sourceUnit, ASTNode position) {
         Set<String> held = new HashSet<>();
         for (Iterator<Variable> variables = closure.getVariableScope().getReferencedLocalVariablesIterator(); variables.hasNext(); ) {
             held.add(variables.next().getName());
@@ -75,7 +77,7 @@ final class ClosureReceivers {
             }
         }
         closure.getCode().visit(new Declarations(inScope));
-        closure.getCode().visit(new Calls(held, inScope, sourceUnit));
+        closure.getCode().visit(new Calls(held, inScope, sourceUnit, closure.getLineNumber() > 0 ? closure : position));
     }
 
     /** What the code of one closure declares, not what the closures inside it do. */
@@ -127,36 +129,43 @@ final class ClosureReceivers {
         private final Set<String> held;
         private final Set<String> inScope;
         private final SourceUnit sourceUnit;
+        private final ASTNode position;
 
-        private Calls(Set<String> held, Set<String> inScope, SourceUnit sourceUnit) {
+        private Calls(Set<String> held, Set<String> inScope, SourceUnit sourceUnit, ASTNode position) {
             this.held = held;
             this.inScope = inScope;
             this.sourceUnit = sourceUnit;
+            this.position = position;
         }
 
         @Override
         public void visitClosureExpression(ClosureExpression expression) {
-            rewrite(expression, sourceUnit);
+            rewrite(expression, sourceUnit, position);
+        }
+
+        /** The call when it came from the source, else the nearest node of the source around it. */
+        private ASTNode line(ASTNode call) {
+            return call.getLineNumber() > 0 ? call : position;
         }
 
         @Override
         public void visitMethodCallExpression(MethodCallExpression call) {
             super.visitMethodCallExpression(call);
             Expression receiver = call.getObjectExpression();
-            boolean heldCall = call.isImplicitThis() && call.getMethod() instanceof ConstantExpression
-                    && held.contains(call.getMethodAsString());
-            boolean shadowedDelegate = receiver instanceof VariableExpression
-                    && DELEGATE.equals(((VariableExpression) receiver).getName())
-                    && ((VariableExpression) receiver).getAccessedVariable() == null && inScope.contains(DELEGATE);
+            boolean heldCall = call.isImplicitThis() && call.getMethod() instanceof ConstantExpression &&
+                    held.contains(call.getMethodAsString());
+            boolean shadowedDelegate = receiver instanceof VariableExpression &&
+                    DELEGATE.equals(((VariableExpression) receiver).getName()) &&
+                    ((VariableExpression) receiver).getAccessedVariable() == null && inScope.contains(DELEGATE);
             if (!heldCall && !shadowedDelegate) {
                 return;
             }
             if (held.contains(DELEGATE_GETTER)) {
                 // the call that replaces it would be read as a call on that variable too
                 String name = heldCall ? call.getMethodAsString() : DELEGATE;
-                sourceUnit.getErrorCollector().addError(new LocatedMessage("A where query cannot use a variable named " + name
-                        + " together with a variable named " + DELEGATE_GETTER + ": rename one of them",
-                        Token.newString(name, call.getLineNumber(), call.getColumnNumber()), sourceUnit));
+                sourceUnit.getErrorCollector().addError(new LocatedMessage("A where query cannot use a variable named " + name +
+                        " together with a variable named " + DELEGATE_GETTER + ": rename one of them",
+                        Token.newString(name, line(call).getLineNumber(), line(call).getColumnNumber()), sourceUnit));
                 return;
             }
             MethodCallExpression delegate = new MethodCallExpression(VariableExpression.THIS_EXPRESSION, DELEGATE_GETTER, ArgumentListExpression.EMPTY_ARGUMENTS);
