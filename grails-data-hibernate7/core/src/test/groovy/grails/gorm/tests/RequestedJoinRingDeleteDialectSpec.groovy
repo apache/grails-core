@@ -40,7 +40,7 @@ import jakarta.persistence.criteria.JoinType
 @Requires({ isDockerAvailable() })
 class RequestedJoinRingDeleteDialectSpec extends HibernateGormDatastoreSpec {
 
-    @Shared PostgreSQLContainer postgres = new PostgreSQLContainer('postgres:16')
+    @Shared PostgreSQLContainer postgres = new PostgreSQLContainer(DatabaseContainers.postgresImage)
 
     void setupSpec() {
         manager.registerDomainClasses(RequestedJoinRingDeleteDialectNode, RequestedJoinRingDeleteDialectTreeNode)
