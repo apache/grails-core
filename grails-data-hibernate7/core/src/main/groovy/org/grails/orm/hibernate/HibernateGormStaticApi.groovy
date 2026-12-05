@@ -953,28 +953,11 @@ class HibernateGormStaticApi<D> extends GormStaticApi<D> {
         // template makes read-only loads read-only instances, and a Hibernate exception is translated
         (List<D>) hibernateTemplate.execute { Session templateSession ->
             // a page whenever the arguments name max, as with Hibernate 5, also for a null max, which limits nothing
-            arguments.containsKey(HibernateQueryArgument.MAX.value()) ? pageCountedInTemplate(query) : query.list()
-        }
-    }
-
-    /**
-     * The page of a static list whose total, read after the list, is counted in the template, as the total of the HQL
-     * query of a list without a join type is, so that the count flushes the session as the template does.
-     */
-    private HibernatePagedResultList pageCountedInTemplate(HibernateQuery query) {
-        GrailsHibernateTemplate template = hibernateTemplate
-        new HibernatePagedResultList(query) {
-            @Override
-            int getTotalCount() {
-                if (this.@totalCount != Integer.MIN_VALUE) {
-                    return this.@totalCount
-                }
-                (int) template.execute { Session templateSession -> countTotal() }
-            }
-
-            int countTotal() {
-                super.getTotalCount()
-            }
+            // the total, read after the list, is counted in the template, as the total of the HQL query of a list
+            // without a join type is, so that the count flushes the session as the template does
+            arguments.containsKey(HibernateQueryArgument.MAX.value()) ?
+                    new HibernatePagedResultList(hibernateTemplate, (GrailsHibernatePersistentEntity) persistentEntity, query) :
+                    query.list()
         }
     }
 
