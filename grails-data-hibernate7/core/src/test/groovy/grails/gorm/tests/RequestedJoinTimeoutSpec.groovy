@@ -274,6 +274,42 @@ class RequestedJoinTimeoutSpec extends Specification {
     }
 
     /**
+     * A sorted {@code findWhere} and {@code findAllWhere} with a {@code fetchSize} argument that is not positive and
+     * the {@code org.hibernate.fetchSize} hint 10. Without a join type, the call hands the driver the argument, as GORM
+     * for Hibernate 5 on 7.0.x does, which reads no fetch size hint there: H2 rejects -1 with a
+     * {@code DataIntegrityViolationException}, and runs the statement with its default fetch size of 100 for 0. With a
+     * join type the hint wins, as on 8.0.x, and the statement runs with the fetch size 10; GORM for Hibernate 5 on
+     * 7.0.x has no fetch size hint and fails for -1 and runs with 100 for 0 there too, so these two rows differ from it.
+     */
+    @Unroll
+    void 'sorted #api with a join type #typedFetch, the fetchSize #argument and the hint 10 runs with #expectedFetchSize or fails with #expectedFailure'() {
+        given:
+        Map arguments = [sort: 'title', fetchSize: argument, 'org.hibernate.fetchSize': 10]
+        if (typedFetch) {
+            arguments.fetch = [author: JoinType.LEFT]
+        }
+
+        when:
+        Map observed = observe(api, arguments, false)
+
+        then:
+        [titles: observed.titles, failure: observed.failure, fetchSizes: observed.statements*.fetchSizeAtExecution] ==
+                (expectedFailure ? [titles: null, failure: expectedFailure, fetchSizes: []] :
+                        [titles: ['Timeout book'], failure: null, fetchSizes: [expectedFetchSize]])
+
+        where:
+        api            | typedFetch | argument || expectedFetchSize | expectedFailure
+        'findWhere'    | false      | -1       || null              | 'DataIntegrityViolationException'
+        'findAllWhere' | false      | -1       || null              | 'DataIntegrityViolationException'
+        'findWhere'    | true       | -1       || 10                | null
+        'findAllWhere' | true       | -1       || 10                | null
+        'findWhere'    | false      | 0        || 100               | null
+        'findAllWhere' | false      | 0        || 100               | null
+        'findWhere'    | true       | 0        || 10                | null
+        'findAllWhere' | true       | 0        || 10                | null
+    }
+
+    /**
      * Runs the call in a new session and transaction, which gives every query a timeout of one second when
      * {@code sessionTimeout} is set, and records the statements that read the book.
      */
@@ -375,6 +411,7 @@ class RequestedJoinTimeoutRecordingDataSource extends DelegatingDataSource {
                             (arguments == null || arguments.length == 0)
                     // read before the statement runs: Hibernate may reset the timeout when it releases the result
                     int timeout = execution ? target.getQueryTimeout() : -1
+                    int fetchSize = execution ? target.getFetchSize() : -1
                     List<Integer> assignments = execution ? new ArrayList<Integer>(assignedTimeouts) : null
                     List<Integer> fetchSizes = execution ? new ArrayList<Integer>(assignedFetchSizes) : null
                     Object result = invokeTarget(target, proxy, method, arguments)
@@ -385,7 +422,7 @@ class RequestedJoinTimeoutRecordingDataSource extends DelegatingDataSource {
                         assignedFetchSizes.add(((Number) arguments[0]).intValue())
                     }
                     if (execution) {
-                        recording.add(new RequestedJoinTimeoutObservation(sql, timeout, assignments, fetchSizes))
+                        recording.add(new RequestedJoinTimeoutObservation(sql, timeout, assignments, fetchSizes, fetchSize))
                     }
                     return result
                 } as InvocationHandler)
@@ -419,13 +456,15 @@ class RequestedJoinTimeoutObservation {
     final int timeoutAtExecution
     final List<Integer> timeoutAssignments
     final List<Integer> fetchSizeAssignments
+    final int fetchSizeAtExecution
 
     RequestedJoinTimeoutObservation(String sql, int timeoutAtExecution, List<Integer> timeoutAssignments,
-                                    List<Integer> fetchSizeAssignments) {
+                                    List<Integer> fetchSizeAssignments, int fetchSizeAtExecution) {
         this.sql = sql
         this.timeoutAtExecution = timeoutAtExecution
         this.timeoutAssignments = timeoutAssignments
         this.fetchSizeAssignments = fetchSizeAssignments
+        this.fetchSizeAtExecution = fetchSizeAtExecution
     }
 }
 
