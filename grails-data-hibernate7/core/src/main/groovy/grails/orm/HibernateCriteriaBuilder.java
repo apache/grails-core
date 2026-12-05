@@ -406,7 +406,12 @@ public class HibernateCriteriaBuilder extends GroovyObjectSupport implements Bui
             // takes the place of a join type that was requested for the association before it: a fetch stays one,
             // with a left join, and an inner join that join requested inside a junction is no longer made
             hibernateQuery.fetchModeRequested(associationPath);
-            if (hibernateQuery.getDetachedCriteria().getFetchStrategies().get(associationPath) == FetchType.EAGER) {
+            DetachedCriteria<?> criteria = hibernateQuery.getDetachedCriteria();
+            // an alias requests its join type as a fetch, and fetches nothing unless join or the fetch argument does
+            boolean aliasOnly = !hibernateQuery.getFetchJoinPaths().contains(associationPath) &&
+                    criteria.getCriteria().stream().anyMatch(criterion -> criterion instanceof HibernateAlias alias &&
+                            alias.explicit() && alias.path().equals(associationPath));
+            if (criteria.getFetchStrategies().get(associationPath) == FetchType.EAGER && !aliasOnly) {
                 hibernateQuery.join(associationPath);
             }
         } else {
