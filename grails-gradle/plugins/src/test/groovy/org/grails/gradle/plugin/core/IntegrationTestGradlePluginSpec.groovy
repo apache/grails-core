@@ -31,8 +31,8 @@ import java.nio.charset.StandardCharsets
  * Grails version of the application.</p>
  *
  * <p>The values of the tokens are inputs of the task, so that it runs again when the version changes, and the files
- * without tokens are copied unchanged. The tokens are also replaced in the files that a convention of the build has
- * filtered before.</p>
+ * without tokens are copied unchanged. The files are read with the charset of the copy, and the tokens are also
+ * replaced in the files that a convention of the build has filtered before, without running its filter once more.</p>
  *
  * @see GrailsGradlePlugin#configureIntegrationTestResources
  */
@@ -81,31 +81,49 @@ class IntegrationTestGradlePluginSpec extends GradleSpecification {
         new File(projectDir, 'build/resources/integrationTest/latin1.xml').bytes == content
     }
 
-    def "integration tests replace the tokens after the filter of a convention"() {
-        given: 'a convention that filters the resources, configured before the Grails plugin is applied'
+    def "integration tests replace the tokens in a file in the charset of the copy"() {
+        given: 'a file in UTF-16, the charset of the copy'
+        def projectDir = setupTestResourceProject('integration-test-resources').projectDir
+        new File(projectDir, 'build.gradle') << '''
+            tasks.named('processIntegrationTestResources') {
+                filteringCharset = 'UTF-16'
+            }
+        '''
+        new File(projectDir, 'grails-app/conf/utf16.xml').setText('<version>@info.app.version@</version>', 'UTF-16')
+
+        when:
+        executeTask('processIntegrationTestResources')
+
+        then:
+        new File(projectDir, 'build/resources/integrationTest/utf16.xml').getText('UTF-16') == '<version>1.2.3</version>'
+    }
+
+    def "integration tests replace the tokens after the filter of a convention, which runs once"() {
+        given: 'a convention that numbers the lines of each file, configured before the Grails plugin is applied'
         def projectDir = setupTestResourceProject('integration-test-resources').projectDir
         new File(projectDir, 'settings.gradle') << '''
             gradle.beforeProject { project ->
                 project.tasks.withType(ProcessResources).configureEach {
                     filesMatching('**/*.yml') {
-                        expand(description: 'An application')
+                        int lines = 0
+                        filter { String line -> "${++lines}: ${line}" }
                     }
                 }
             }
         '''
 
-        and: 'files that it changes, with and without a token'
-        new File(projectDir, 'grails-app/conf/token.yml').text = 'description: ${description}\nversion: @info.app.version@\n'
-        new File(projectDir, 'grails-app/conf/no-token.yml').text = 'description: ${description}\n'
+        and: 'files that it numbers, with and without a token'
+        new File(projectDir, 'grails-app/conf/token.yml').text = 'version: @info.app.version@\n'
+        new File(projectDir, 'grails-app/conf/no-token.yml').text = 'a: 1\n'
 
         when:
         executeTask('processIntegrationTestResources')
 
         then: 'both filters change the file with a token'
-        new File(projectDir, 'build/resources/integrationTest/token.yml').text == 'description: An application\nversion: 1.2.3\n'
+        new File(projectDir, 'build/resources/integrationTest/token.yml').text == '1: version: 1.2.3\n'
 
-        and: 'the filter of the convention changes the file without a token'
-        new File(projectDir, 'build/resources/integrationTest/no-token.yml').text == 'description: An application\n'
+        and: 'the file without a token is numbered once'
+        new File(projectDir, 'build/resources/integrationTest/no-token.yml').text == '1: a: 1\n'
     }
 
     def "the integration tests of a plugin get its spring/resources.groovy"() {
