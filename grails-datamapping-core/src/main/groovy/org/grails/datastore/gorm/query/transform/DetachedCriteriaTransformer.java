@@ -180,6 +180,8 @@ public class DetachedCriteriaTransformer extends ClassCodeVisitorSupport {
             super.visitClass(node);
             // once the whole class is rewritten, so that a closure is completed with the closures it holds as they end up
             rewrittenClosures.forEach(ClosureCaptures::complete);
+            // and the calls it wrote are not read as variables the closures hold
+            rewrittenClosures.forEach(ClosureReceivers::apply);
         } catch (Exception e) {
             logTransformationError(node, e);
         } finally {
