@@ -34,6 +34,7 @@ import org.hibernate.dialect.H2Dialect
 import org.springframework.jdbc.datasource.DelegatingDataSource
 import org.springframework.jdbc.datasource.DriverManagerDataSource
 import spock.lang.Issue
+import spock.lang.PendingFeature
 import spock.lang.Shared
 import spock.lang.Specification
 import spock.lang.Unroll
@@ -55,11 +56,10 @@ import org.grails.orm.hibernate.HibernateDatastore
  * <p>
  * Adaptations to Hibernate 5:
  * <ul>
- * <li>a call that fails with an error, not an exception, records the class of the error and what it names: a static
- *     {@code list} with a {@code timeout} argument fails with an {@code AbstractMethodError} on 8.0.x, a defect of the
- *     Hibernate 5 module there (see {@code SET_TIMEOUT_ERROR}), so the
- *     first feature catches the failure of its call as {@code observe} does, and the first two features compare what
- *     they observe with an expected map of each row;</li>
+ * <li>a static {@code list} with a {@code timeout} argument fails with an {@code AbstractMethodError} on 8.0.x, a
+ *     defect of the Hibernate 5 module there (#17340), so its rows are pending features of their own that expect the
+ *     timeout of Hibernate 7; the first feature catches the failure of its call as {@code observe} does, and the
+ *     first two features compare what they observe with an expected map of each row;</li>
  * <li>the first feature does not check that the statement had a timeout set apart from its last timeout, which is
  *     {@code null} when none was set;</li>
  * <li>the feature of a sorted call with a timeout of zero is not pending, as on Hibernate 7, since Hibernate 5
@@ -67,21 +67,6 @@ import org.grails.orm.hibernate.HibernateDatastore
  * </ul>
  */
 class RequestedJoinTimeoutSpec extends Specification {
-
-    /**
-     * The error of a static {@code list} with a {@code timeout} argument, a defect of the Hibernate 5 module on 8.0.x
-     * that this branch does not change: compiled against Jakarta Persistence 3.2, which Spring Boot 4 manages, the
-     * {@code query.setTimeout(Integer)} of {@code GrailsHibernateQueryUtils.populateArgumentsForCriteria} binds to
-     * {@code TypedQuery.setTimeout(Integer)}, which Jakarta Persistence 3.2 added and Hibernate 5 does not implement.
-     * On 7.0.x, compiled against Jakarta Persistence 3.1, the same call binds to {@code setTimeout(int)}, and the list
-     * executes with the timeout, as with Hibernate 7.
-     */
-    private static final String SET_TIMEOUT_ERROR = 'AbstractMethodError: CriteriaQueryTypeQueryAdapter.setTimeout(Integer)'
-
-    /**
-     * A static {@code list} with a {@code timeout} argument executes no statement.
-     */
-    private static final Map LIST_TIMEOUT_FAILURE = [titles: null, failure: SET_TIMEOUT_ERROR, statements: 0, lastAssignment: [], atExecution: []]
 
     /**
      * {@code findWhere} and {@code findAllWhere} without a {@code timeout} argument set no timeout on the statement,
@@ -182,16 +167,12 @@ class RequestedJoinTimeoutSpec extends Specification {
         'list'         | true          | 'omitted'  || 1               | executedWith(1)
         'findWhere'    | true          | 'omitted'  || 1               | NO_TIMEOUT_SET // Hibernate 7: executedWith(1)
         'findAllWhere' | true          | 'omitted'  || 1               | NO_TIMEOUT_SET // Hibernate 7: executedWith(1)
-        'list'         | false         | 'zero'     || 0               | LIST_TIMEOUT_FAILURE // Hibernate 7: executedWith(0); Hibernate 5 on 7.0.x: executedWith(0), the error is a defect of the Hibernate 5 module on 8.0.x
         'findWhere'    | false         | 'zero'     || 0               | executedWith(0)
         'findAllWhere' | false         | 'zero'     || 0               | executedWith(0)
-        'list'         | true          | 'zero'     || 0               | LIST_TIMEOUT_FAILURE // Hibernate 7: executedWith(0); Hibernate 5 on 7.0.x: executedWith(0), the error is a defect of the Hibernate 5 module on 8.0.x
         'findWhere'    | true          | 'zero'     || 0               | executedWith(0)
         'findAllWhere' | true          | 'zero'     || 0               | executedWith(0)
-        'list'         | false         | 'positive' || 3               | LIST_TIMEOUT_FAILURE // Hibernate 7: executedWith(3); Hibernate 5 on 7.0.x: executedWith(3), the error is a defect of the Hibernate 5 module on 8.0.x
         'findWhere'    | false         | 'positive' || 3               | executedWith(3)
         'findAllWhere' | false         | 'positive' || 3               | executedWith(3)
-        'list'         | true          | 'positive' || 3               | LIST_TIMEOUT_FAILURE // Hibernate 7: executedWith(3); Hibernate 5 on 7.0.x: executedWith(3), the error is a defect of the Hibernate 5 module on 8.0.x
         'findWhere'    | true          | 'positive' || 3               | executedWith(3)
         'findAllWhere' | true          | 'positive' || 3               | executedWith(3)
     }
@@ -224,8 +205,60 @@ class RequestedJoinTimeoutSpec extends Specification {
         'findAllWhere' | 'omitted'  || 1               | NO_TIMEOUT_SET // Hibernate 7: executedWith(1)
         'findAllWhere' | 'positive' || 3               | executedWith(3)
         'list'         | 'omitted'  || 1               | executedWith(1)
-        'list'         | 'zero'     || 0               | LIST_TIMEOUT_FAILURE // Hibernate 7: executedWith(0); Hibernate 5 on 7.0.x: the call of the unsorted list, executedWith(0), the error is a defect of the Hibernate 5 module on 8.0.x
-        'list'         | 'positive' || 3               | LIST_TIMEOUT_FAILURE // Hibernate 7: executedWith(3); Hibernate 5 on 7.0.x: the call of the unsorted list, executedWith(3), the error is a defect of the Hibernate 5 module on 8.0.x
+    }
+
+    /**
+     * A static {@code list} with a {@code timeout} argument executes with that timeout, with and without a requested
+     * join type, in a session that gives every query a timeout of one second: a timeout of zero takes its place and a
+     * positive timeout wins, as with GORM for Hibernate 5 on 7.0.x and with Hibernate 7. On 8.0.x the call fails with
+     * an {@code AbstractMethodError} before it executes a statement: compiled against Jakarta Persistence 3.2, which
+     * Spring Boot 4 manages, the {@code query.setTimeout(Integer)} of
+     * {@code GrailsHibernateQueryUtils.populateArgumentsForCriteria} binds to {@code TypedQuery.setTimeout(Integer)},
+     * which Jakarta Persistence 3.2 added and Hibernate 5 does not implement.
+     */
+    @Issue('https://github.com/apache/grails-core/issues/17340')
+    @PendingFeature(reason = 'a static list with a timeout argument fails with an AbstractMethodError, as on 8.0.x')
+    @Unroll
+    void 'list with requestedLeft=#requestedLeft and timeout #setting executes with JDBC timeout #expectedTimeout'() {
+        given:
+        Map arguments = requestedLeft ? [fetch: [author: JoinType.LEFT], timeout: expectedTimeout] : [timeout: expectedTimeout]
+
+        when:
+        Map observed = observe('list', arguments, true)
+
+        then:
+        [titles: observed.titles, failure: observed.failure, statements: observed.statements.size(),
+         lastAssignment: observed.statements.collect { it.timeoutAssignments ? it.timeoutAssignments.last() : null },
+         atExecution: observed.statements*.timeoutAtExecution] == executedWith(expectedTimeout)
+
+        where:
+        requestedLeft | setting    || expectedTimeout
+        false         | 'zero'     || 0
+        true          | 'zero'     || 0
+        false         | 'positive' || 3
+        true          | 'positive' || 3
+    }
+
+    /**
+     * A sorted static {@code list} with a {@code timeout} argument executes with that timeout as well, see the
+     * feature above, and fails with the same {@code AbstractMethodError} on 8.0.x.
+     */
+    @Issue('https://github.com/apache/grails-core/issues/17340')
+    @PendingFeature(reason = 'a static list with a timeout argument fails with an AbstractMethodError, as on 8.0.x')
+    @Unroll
+    void 'sorted list with timeout #setting executes with JDBC timeout #expectedTimeout'() {
+        when:
+        Map observed = observe('list', [sort: 'title', timeout: expectedTimeout], true)
+
+        then:
+        [titles: observed.titles, failure: observed.failure, statements: observed.statements.size(),
+         lastAssignment: observed.statements.collect { it.timeoutAssignments ? it.timeoutAssignments.last() : null },
+         atExecution: observed.statements*.timeoutAtExecution] == executedWith(expectedTimeout)
+
+        where:
+        setting    || expectedTimeout
+        'zero'     || 0
+        'positive' || 3
     }
 
     /**
@@ -451,16 +484,7 @@ class RequestedJoinTimeoutSpec extends Specification {
      * The simple name of the class of an exception, and of an error with its message.
      */
     private static String failureOf(Throwable failure) {
-        if (failure instanceof Exception) {
-            return failure.class.simpleName
-        }
-        String message = failure.message ?: ''
-        if (failure instanceof AbstractMethodError && message.contains('CriteriaQueryTypeQueryAdapter') && message.contains('setTimeout')) {
-            // the JVM words this error one way when it interprets the call and another way once it compiled it, so
-            // the error is recorded by the class and the method that it names
-            return 'AbstractMethodError: CriteriaQueryTypeQueryAdapter.setTimeout(Integer)'
-        }
-        "${failure.class.simpleName}: ${message}".toString()
+        failure instanceof Exception ? failure.class.simpleName : "${failure.class.simpleName}: ${failure.message}".toString()
     }
 
     /**
