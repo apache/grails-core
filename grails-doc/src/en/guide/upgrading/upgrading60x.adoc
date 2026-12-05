@@ -1458,6 +1458,46 @@ keeps the columns it has, and `hbm2ddl.auto: update` does not change an existing
 The one difference from a `String` property is a `maxSize` shorter than the longest constant name: `maxSize` does not validate an
 enum, so the column is made as long as the longest name, and no value of the enum fails at the database.
 
+==== A Request Without a Certificate Reaches the Login Form With X.509 (Spring Security Core)
+
+With `grails.plugin.springsecurity.useX509` and the default `x509.continueFilterChainOnUnsuccessfulAuthentication` of `true`,
+the plugin used to leave the entry point of the X.509 configuration, a bare 403, in place. A request that needs authentication
+and has no usable certificate was answered with 403. It is now answered like any other unauthenticated request: with a 302 to
+`/login/auth`, or to `/login/authAjax` for an Ajax request. This changes two results with the default:
+
+* A request without a certificate that needs authentication: 403 before, 302 to the login form now.
+* A request with a certificate that maps to no user, on a URL that needs authentication: 403 before, 302 to the login form now.
+
+A request with a certificate that maps to a user, a request with a certificate on a URL that needs a role the user lacks (403, and
+the forward to `/login/denied`), and the requests of an application with `x509.continueFilterChainOnUnsuccessfulAuthentication`
+set to `false` are unchanged.
+
+To keep the earlier result, define the entry point in `grails-app/conf/spring/resources.groovy`:
+
+[source,groovy]
+----
+import org.springframework.security.web.authentication.Http403ForbiddenEntryPoint
+
+beans = {
+    authenticationEntryPoint(Http403ForbiddenEntryPoint)
+}
+----
+
+Setting `x509.continueFilterChainOnUnsuccessfulAuthentication` to `false` is not the same. With `false`, a certificate that fails
+authentication is rethrown by the X.509 filter, which runs before the exception translation filter, so the request ends in a
+server error on every URL, public ones included, while the earlier default answered 403 on a secured URL and served public pages.
+
+Two more consequences:
+
+* `authenticationEntryPointBeanClass` applies to the entry point that X.509 keeps when it continues the filter chain, if the entry point can
+be built for the login form: the class has a constructor of the login URL and the properties of the form login (`ajaxLoginFormUrl`,
+`forceHttps`, `useForward`, `portMapper`, `portResolver` and `redirectStrategy`), `auth.loginFormUrl` starts with a slash or is an absolute
+`http` or `https` URL, and `auth.ajaxLoginFormUrl` is not set or starts with a slash. Otherwise, for a class that lacks them, such as
+`Http403ForbiddenEntryPoint` itself, or a blank or relative `auth.loginFormUrl`, the entry point is built with no arguments, as the X.509
+configuration always built it, so an application that started before still starts and answers 403 as before.
+* An application that restricts URLs with `interceptUrlMap` or `Requestmap` needs a rule that permits `/login/**`, or the redirect to
+the login form is itself rejected.
+
 ==== A role hierarchy line written without spaces around `>` now grants its roles
 
 As of Grails 7.0.18, the Spring Security plugin reads a role hierarchy line in which no `>` has a space on each side, such as `ROLE_ADMIN>ROLE_USER`, the same as `ROLE_ADMIN > ROLE_USER`, both in `grails.plugin.springsecurity.roleHierarchy` and in the entries of the class named by `grails.plugin.springsecurity.roleHierarchyEntryClassName` (issue https://github.com/apache/grails-core/issues/15892[#15892]). Before, Spring Security ignored such a line without a message, so the role on the left did not get the role on the right.
