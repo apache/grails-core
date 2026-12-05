@@ -22,7 +22,9 @@ import grails.gorm.annotation.Entity
 import org.apache.grails.data.hibernate5.core.GrailsDataHibernate5TckManager
 import org.apache.grails.data.testing.tck.base.GrailsDataTckSpec
 import org.hibernate.Hibernate
+import org.hibernate.cfg.NotYetImplementedException
 import org.hibernate.graph.RootGraph
+import spock.lang.Issue
 
 import jakarta.persistence.criteria.JoinType
 import jakarta.persistence.metamodel.Attribute
@@ -32,7 +34,8 @@ import jakarta.persistence.metamodel.Attribute
  * league of a squad with a subgraph of a collection of the league, next to a fetch mode or a join type in the
  * {@code fetch} argument. The clubs of a league, and the members and the coaches of a squad, are bags; the divisions
  * of a league are a set. A pro league is a subclass of the league that declares the sponsors, a bag, which a subgraph
- * of the league that targets the pro league names.
+ * of the league that targets the pro league names. A pro squad is a subclass of the squad that declares the scouts, a
+ * bag, which a subgraph of the root graph that targets the pro squad names.
  *
  * <p>The Hibernate 5 mirror of the Hibernate 7 specification of the same name: the same entities, data, calls,
  * features and rows. Each value is what Hibernate 5 returns; a row whose value differs from the one the Hibernate 7
@@ -42,6 +45,10 @@ import jakarta.persistence.metamodel.Attribute
  *     TCK manager configures for every entity</li>
  *     <li>the feature of the subgraph forms that Jakarta Persistence 3.2 added asserts the failure that building the
  *     subgraph raises, as Hibernate 5 does not implement these forms, in place of what the call returns</li>
+ *     <li>the two features of the subgraph of the root graph that targets the pro squad assert the failure that
+ *     building the subgraph raises, as Hibernate 5 implements neither {@code addSubclassSubgraph} nor
+ *     {@code addTreatedSubgraph} of a class, in place of what the call returns; the second of them is therefore not
+ *     pending, as it is on Hibernate 7</li>
  * </ul>
  */
 class RequestedJoinSubgraphFetchSpec extends GrailsDataTckSpec<GrailsDataHibernate5TckManager> {
@@ -141,7 +148,7 @@ class RequestedJoinSubgraphFetchSpec extends GrailsDataTckSpec<GrailsDataHiberna
 
     void setupSpec() {
         manager.configuration['grails.gorm.default.mapping'] = { id generator: 'identity' }
-        manager.registerDomainClasses(RequestedJoinSubgraphFetchSquad, RequestedJoinSubgraphFetchMember, RequestedJoinSubgraphFetchCoach, RequestedJoinSubgraphFetchLeague, RequestedJoinSubgraphFetchClub, RequestedJoinSubgraphFetchDivision, RequestedJoinSubgraphFetchProLeague, RequestedJoinSubgraphFetchSponsor)
+        manager.registerDomainClasses(RequestedJoinSubgraphFetchSquad, RequestedJoinSubgraphFetchMember, RequestedJoinSubgraphFetchCoach, RequestedJoinSubgraphFetchLeague, RequestedJoinSubgraphFetchClub, RequestedJoinSubgraphFetchDivision, RequestedJoinSubgraphFetchProLeague, RequestedJoinSubgraphFetchSponsor, RequestedJoinSubgraphFetchProSquad, RequestedJoinSubgraphFetchScout)
     }
 
     void setup() {
@@ -442,6 +449,109 @@ class RequestedJoinSubgraphFetchSpec extends GrailsDataTckSpec<GrailsDataHiberna
         "addSubgraph('league').addTreatedSubgraph(ProLeague)" | 'findWhere'    | 'fetchgraph' | [members: JoinType.INNER] | null           || MissingMethodException // Hibernate 7: loaded ['members', 'league', 'sponsors'], sponsors [q1: 1, q2: 1]
     }
 
+    /**
+     * {@code findAllWhere} and {@code findWhere} of squad s4, a pro squad whose two members each add a row to the join
+     * that a sort by their names makes and whose league is a pro league, with an entity graph hint whose root graph has
+     * a subgraph that targets the pro squad and names its scouts, a bag that the pro squad declares and the squad does
+     * not, next to a join type of the members, with that sort. The subgraph is built with
+     * {@code addSubclassSubgraph}, which Jakarta Persistence 3.0 offers, and with {@code addTreatedSubgraph} of the
+     * class, which Jakarta Persistence 3.2 added. Hibernate 5 implements neither, so neither finder can be given the
+     * graph: its root graph throws a {@link NotYetImplementedException} for {@code addSubclassSubgraph}, and does not
+     * implement the method of the Jakarta Persistence 3.2 interface, which raises an {@link AbstractMethodError}.
+     */
+    void '#method with fetch #fetch, sort #sort and a #hint whose subgraph #form of the root graph names the scouts of the pro squad loads the members and holds each scout once'() {
+        given:
+        saveProSquadOfProLeague()
+
+        when:
+        findWithScoutsSubgraph(form, method, hint, fetch, sort)
+
+        then: 'Hibernate 5 does not implement the form, so building the subgraph fails'
+        Throwable raised = thrown()
+        raised.class == failure
+
+        where:
+        form                            | method         | hint         | fetch                     | sort           || failure
+        'addSubclassSubgraph(ProSquad)' | 'findAllWhere' | 'loadgraph'  | [members: JoinType.LEFT]  | 'members.name' || NotYetImplementedException // Hibernate 7: loaded ['members'], scouts [r1: 1, r2: 1]
+        'addSubclassSubgraph(ProSquad)' | 'findAllWhere' | 'loadgraph'  | [members: JoinType.INNER] | 'members.name' || NotYetImplementedException // Hibernate 7: loaded ['members'], scouts [r1: 1, r2: 1]
+        'addSubclassSubgraph(ProSquad)' | 'findAllWhere' | 'fetchgraph' | [members: JoinType.LEFT]  | 'members.name' || NotYetImplementedException // Hibernate 7: loaded ['members'], scouts [r1: 1, r2: 1]
+        'addSubclassSubgraph(ProSquad)' | 'findAllWhere' | 'fetchgraph' | [members: JoinType.INNER] | 'members.name' || NotYetImplementedException // Hibernate 7: loaded ['members'], scouts [r1: 1, r2: 1]
+        'addSubclassSubgraph(ProSquad)' | 'findWhere'    | 'loadgraph'  | [members: JoinType.LEFT]  | 'members.name' || NotYetImplementedException // Hibernate 7: loaded ['members'], scouts [r1: 1, r2: 1]
+        'addSubclassSubgraph(ProSquad)' | 'findWhere'    | 'loadgraph'  | [members: JoinType.INNER] | 'members.name' || NotYetImplementedException // Hibernate 7: loaded ['members'], scouts [r1: 1, r2: 1]
+        'addSubclassSubgraph(ProSquad)' | 'findWhere'    | 'fetchgraph' | [members: JoinType.LEFT]  | 'members.name' || NotYetImplementedException // Hibernate 7: loaded ['members'], scouts [r1: 1, r2: 1]
+        'addSubclassSubgraph(ProSquad)' | 'findWhere'    | 'fetchgraph' | [members: JoinType.INNER] | 'members.name' || NotYetImplementedException // Hibernate 7: loaded ['members'], scouts [r1: 1, r2: 1]
+        'addTreatedSubgraph(ProSquad)'  | 'findAllWhere' | 'loadgraph'  | [members: JoinType.LEFT]  | 'members.name' || AbstractMethodError        // Hibernate 7: loaded ['members'], scouts [r1: 1, r2: 1]
+        'addTreatedSubgraph(ProSquad)'  | 'findAllWhere' | 'loadgraph'  | [members: JoinType.INNER] | 'members.name' || AbstractMethodError        // Hibernate 7: loaded ['members'], scouts [r1: 1, r2: 1]
+        'addTreatedSubgraph(ProSquad)'  | 'findAllWhere' | 'fetchgraph' | [members: JoinType.LEFT]  | 'members.name' || AbstractMethodError        // Hibernate 7: loaded ['members'], scouts [r1: 1, r2: 1]
+        'addTreatedSubgraph(ProSquad)'  | 'findAllWhere' | 'fetchgraph' | [members: JoinType.INNER] | 'members.name' || AbstractMethodError        // Hibernate 7: loaded ['members'], scouts [r1: 1, r2: 1]
+        'addTreatedSubgraph(ProSquad)'  | 'findWhere'    | 'loadgraph'  | [members: JoinType.LEFT]  | 'members.name' || AbstractMethodError        // Hibernate 7: loaded ['members'], scouts [r1: 1, r2: 1]
+        'addTreatedSubgraph(ProSquad)'  | 'findWhere'    | 'loadgraph'  | [members: JoinType.INNER] | 'members.name' || AbstractMethodError        // Hibernate 7: loaded ['members'], scouts [r1: 1, r2: 1]
+        'addTreatedSubgraph(ProSquad)'  | 'findWhere'    | 'fetchgraph' | [members: JoinType.LEFT]  | 'members.name' || AbstractMethodError        // Hibernate 7: loaded ['members'], scouts [r1: 1, r2: 1]
+        'addTreatedSubgraph(ProSquad)'  | 'findWhere'    | 'fetchgraph' | [members: JoinType.INNER] | 'members.name' || AbstractMethodError        // Hibernate 7: loaded ['members'], scouts [r1: 1, r2: 1]
+    }
+
+    /**
+     * The calls of the feature above without the sort, which fail in the same way. On Hibernate 7 the feature is
+     * pending: its rows assert the squad once, with each member and each scout once, where Hibernate 7 returns the
+     * squad twice to {@code findAllWhere}, and to {@code findWhere} the squad with only the first of its scouts, as it
+     * does for this graph without the {@code fetch} argument.
+     */
+    @Issue('https://github.com/apache/grails-core/issues/17328')
+    void '#method with fetch #fetch and a #hint whose subgraph #form of the root graph names the scouts of the pro squad lists the squad once and holds each scout once'() {
+        given:
+        saveProSquadOfProLeague()
+
+        when:
+        findWithScoutsSubgraph(form, method, hint, fetch, null)
+
+        then: 'Hibernate 5 does not implement the form, so building the subgraph fails'
+        Throwable raised = thrown()
+        raised.class == failure
+
+        where:
+        form                            | method         | hint         | fetch                     || failure
+        'addSubclassSubgraph(ProSquad)' | 'findAllWhere' | 'loadgraph'  | [members: JoinType.LEFT]  || NotYetImplementedException // Hibernate 7 (pending, #17328): the squad twice, each loaded ['members', 'scouts'], scouts [r1: 1, r2: 1]
+        'addSubclassSubgraph(ProSquad)' | 'findAllWhere' | 'loadgraph'  | [members: JoinType.INNER] || NotYetImplementedException // Hibernate 7 (pending, #17328): the squad twice, each loaded ['members', 'scouts'], scouts [r1: 1, r2: 1]
+        'addSubclassSubgraph(ProSquad)' | 'findAllWhere' | 'fetchgraph' | [members: JoinType.LEFT]  || NotYetImplementedException // Hibernate 7 (pending, #17328): the squad twice, each loaded ['members', 'scouts'], scouts [r1: 1, r2: 1]
+        'addSubclassSubgraph(ProSquad)' | 'findAllWhere' | 'fetchgraph' | [members: JoinType.INNER] || NotYetImplementedException // Hibernate 7 (pending, #17328): the squad twice, each loaded ['members', 'scouts'], scouts [r1: 1, r2: 1]
+        'addSubclassSubgraph(ProSquad)' | 'findWhere'    | 'loadgraph'  | [members: JoinType.LEFT]  || NotYetImplementedException // Hibernate 7 (pending, #17328): loaded ['members', 'scouts'], scouts [r1: 1]
+        'addSubclassSubgraph(ProSquad)' | 'findWhere'    | 'loadgraph'  | [members: JoinType.INNER] || NotYetImplementedException // Hibernate 7 (pending, #17328): loaded ['members', 'scouts'], scouts [r1: 1]
+        'addSubclassSubgraph(ProSquad)' | 'findWhere'    | 'fetchgraph' | [members: JoinType.LEFT]  || NotYetImplementedException // Hibernate 7 (pending, #17328): loaded ['members', 'scouts'], scouts [r1: 1]
+        'addSubclassSubgraph(ProSquad)' | 'findWhere'    | 'fetchgraph' | [members: JoinType.INNER] || NotYetImplementedException // Hibernate 7 (pending, #17328): loaded ['members', 'scouts'], scouts [r1: 1]
+        'addTreatedSubgraph(ProSquad)'  | 'findAllWhere' | 'loadgraph'  | [members: JoinType.LEFT]  || AbstractMethodError        // Hibernate 7 (pending, #17328): the squad twice, each loaded ['members', 'scouts'], scouts [r1: 1, r2: 1]
+        'addTreatedSubgraph(ProSquad)'  | 'findAllWhere' | 'loadgraph'  | [members: JoinType.INNER] || AbstractMethodError        // Hibernate 7 (pending, #17328): the squad twice, each loaded ['members', 'scouts'], scouts [r1: 1, r2: 1]
+        'addTreatedSubgraph(ProSquad)'  | 'findAllWhere' | 'fetchgraph' | [members: JoinType.LEFT]  || AbstractMethodError        // Hibernate 7 (pending, #17328): the squad twice, each loaded ['members', 'scouts'], scouts [r1: 1, r2: 1]
+        'addTreatedSubgraph(ProSquad)'  | 'findAllWhere' | 'fetchgraph' | [members: JoinType.INNER] || AbstractMethodError        // Hibernate 7 (pending, #17328): the squad twice, each loaded ['members', 'scouts'], scouts [r1: 1, r2: 1]
+        'addTreatedSubgraph(ProSquad)'  | 'findWhere'    | 'loadgraph'  | [members: JoinType.LEFT]  || AbstractMethodError        // Hibernate 7 (pending, #17328): loaded ['members', 'scouts'], scouts [r1: 1]
+        'addTreatedSubgraph(ProSquad)'  | 'findWhere'    | 'loadgraph'  | [members: JoinType.INNER] || AbstractMethodError        // Hibernate 7 (pending, #17328): loaded ['members', 'scouts'], scouts [r1: 1]
+        'addTreatedSubgraph(ProSquad)'  | 'findWhere'    | 'fetchgraph' | [members: JoinType.LEFT]  || AbstractMethodError        // Hibernate 7 (pending, #17328): loaded ['members', 'scouts'], scouts [r1: 1]
+        'addTreatedSubgraph(ProSquad)'  | 'findWhere'    | 'fetchgraph' | [members: JoinType.INNER] || AbstractMethodError        // Hibernate 7 (pending, #17328): loaded ['members', 'scouts'], scouts [r1: 1]
+    }
+
+    private void saveProSquadOfProLeague() {
+        RequestedJoinSubgraphFetchProLeague p1 = new RequestedJoinSubgraphFetchProLeague(name: 'p1').addToSponsors(name: 'q1').addToSponsors(name: 'q2').save(failOnError: true)
+        new RequestedJoinSubgraphFetchProSquad(name: 's4', league: p1).addToMembers(name: 'm4').addToMembers(name: 'm5').addToScouts(name: 'r1').addToScouts(name: 'r2').save(failOnError: true, flush: true)
+        manager.session.clear()
+    }
+
+    private Object findWithScoutsSubgraph(String form, String method, String hint, Map fetch, String sort) {
+        RootGraph graph = manager.hibernateSession.createEntityGraph(RequestedJoinSubgraphFetchSquad)
+        switch (form) {
+            case 'addSubclassSubgraph(ProSquad)':
+                graph.addSubclassSubgraph(RequestedJoinSubgraphFetchProSquad).addAttributeNodes('scouts')
+                break
+            case 'addTreatedSubgraph(ProSquad)':
+                graph.addTreatedSubgraph(RequestedJoinSubgraphFetchProSquad).addAttributeNodes('scouts')
+                break
+            default:
+                throw new IllegalArgumentException(form)
+        }
+        Map arguments = [fetch: fetch] + (sort ? [sort: sort, order: 'asc'] : [:]) + [("jakarta.persistence.$hint".toString()): graph]
+        method == 'findWhere' ?
+                RequestedJoinSubgraphFetchSquad.findWhere([name: 's4'], arguments) :
+                RequestedJoinSubgraphFetchSquad.findAllWhere([name: 's4'], arguments)
+    }
+
     private void saveSquadOfProLeague() {
         RequestedJoinSubgraphFetchProLeague p1 = new RequestedJoinSubgraphFetchProLeague(name: 'p1').addToSponsors(name: 'q1').addToSponsors(name: 'q2').save(failOnError: true)
         new RequestedJoinSubgraphFetchSquad(name: 's4', league: p1).addToMembers(name: 'm4').addToMembers(name: 'm5').save(failOnError: true, flush: true)
@@ -546,6 +656,18 @@ class RequestedJoinSubgraphFetchSquad {
     static constraints = {
         league nullable: true
     }
+}
+
+@Entity
+class RequestedJoinSubgraphFetchProSquad extends RequestedJoinSubgraphFetchSquad {
+    Collection<RequestedJoinSubgraphFetchScout> scouts
+    static hasMany = [scouts: RequestedJoinSubgraphFetchScout]
+}
+
+@Entity
+class RequestedJoinSubgraphFetchScout {
+    String name
+    static belongsTo = [squad: RequestedJoinSubgraphFetchProSquad]
 }
 
 @Entity
