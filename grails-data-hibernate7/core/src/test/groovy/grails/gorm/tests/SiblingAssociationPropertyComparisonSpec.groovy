@@ -38,7 +38,7 @@ class SiblingAssociationPropertyComparisonSpec extends HibernateGormDatastoreSpe
     def setupSpec() {
         manager.registerDomainClasses(SpcLeft, SpcRight, SpcPlainLeft, SpcPlainRight, SpcHolder, SpcOwnerA, SpcOwnerB, SpcRefLeft, SpcRefRight, SpcRefHolder,
                 SpcMixed, SpcTextNum, SpcLongPair, SpcIntPair, SpcDoublePair, SpcTypeHolder, SpcInexactHolder, SpcEmbLeft, SpcEmbRight, SpcEmbHolder,
-                SpcCharPair, SpcStrPair, SpcDatePair, SpcSqlDatePair, SpcFamilyHolder)
+                SpcCharPair, SpcStrPair, SpcDatePair, SpcSqlDatePair, SpcDecimalPair, SpcBoolPair, SpcFamilyHolder)
     }
 
     private void seedComposite() {
@@ -257,29 +257,59 @@ class SiblingAssociationPropertyComparisonSpec extends HibernateGormDatastoreSpe
     }
 
     /**
-     * Two parts of identifiers are compared when the database compares their mapped types, not when Java relates their classes:
-     * a Character and a String are both text, a LocalDate and a java.sql.Date are both a date, and a Long and an Integer are both
-     * an exact number, so the rows with the same value are equal; a Long and a Double are not compared, a database converts the
-     * exact number and rounds it, and neither are a text and a number, so those two never match for eqProperty and always for
-     * neProperty when both associations are there.
+     * Two parts of identifiers are compared when Hibernate compares them in a query written by hand: a Character and a String are
+     * both text, a LocalDate and a java.sql.Date are both a date, and a Long, an Integer, a Double and a BigDecimal are all numbers,
+     * so the rows with the same value are equal; a text and a number, and a boolean and a number, are refused by Hibernate, so those
+     * two never match for eqProperty and always for neProperty when both associations are there. The pairs are not sorted into families
+     * by the handler, so the table does not repeat a table of families: {@code compared} is what the HQL of the pair says, checked below.
      */
     private static final List<Map> FAMILY_PAIRS = [
-        [name: 'a Character and a String', left: 'charPair', right: 'strPair', compared: true,
+        [name: 'a Character and a String', left: 'charPair', right: 'strPair', leftPart: 'letter', rightPart: 'letter', compared: true,
          makeLeft: { String v -> new SpcCharPair(letter: v as Character, code: 'x').save(flush: true) },
          makeRight: { String v -> new SpcStrPair(letter: v, code: 'x').save(flush: true) }, same: 'a', other: 'b'],
-        [name: 'a LocalDate and a java.sql.Date', left: 'datePair', right: 'sqlDatePair', compared: true,
+        [name: 'a LocalDate and a java.sql.Date', left: 'datePair', right: 'sqlDatePair', leftPart: 'dated', rightPart: 'dated', compared: true,
          makeLeft: { String v -> new SpcDatePair(dated: java.time.LocalDate.parse(v), code: 'x').save(flush: true) },
          makeRight: { String v -> new SpcSqlDatePair(dated: java.sql.Date.valueOf(v), code: 'x').save(flush: true) }, same: '2026-01-02', other: '2026-01-03'],
-        [name: 'an Integer and a Long', left: 'intPair', right: 'longPair', compared: true,
+        [name: 'an Integer and a Long', left: 'intPair', right: 'longPair', leftPart: 'amount', rightPart: 'amount', compared: true,
          makeLeft: { String v -> new SpcIntPair(amount: v as Integer, code: 'x').save(flush: true) },
          makeRight: { String v -> new SpcLongPair(amount: v as Long, code: 'x').save(flush: true) }, same: '5', other: '6'],
-        [name: 'a Long and a Double', left: 'longPair', right: 'doublePair', compared: false,
+        [name: 'a Long and a Double', left: 'longPair', right: 'doublePair', leftPart: 'amount', rightPart: 'amount', compared: true,
          makeLeft: { String v -> new SpcLongPair(amount: v as Long, code: 'x').save(flush: true) },
          makeRight: { String v -> new SpcDoublePair(amount: v as Double, code: 'x').save(flush: true) }, same: '5', other: '6'],
-        [name: 'a String and a Long', left: 'strPair', right: 'longPair', compared: false,
+        [name: 'an Integer and a Double', left: 'intPair', right: 'doublePair', leftPart: 'amount', rightPart: 'amount', compared: true,
+         makeLeft: { String v -> new SpcIntPair(amount: v as Integer, code: 'x').save(flush: true) },
+         makeRight: { String v -> new SpcDoublePair(amount: v as Double, code: 'x').save(flush: true) }, same: '5', other: '6'],
+        [name: 'a Long and a BigDecimal', left: 'longPair', right: 'decimalPair', leftPart: 'amount', rightPart: 'amount', compared: true,
+         makeLeft: { String v -> new SpcLongPair(amount: v as Long, code: 'x').save(flush: true) },
+         makeRight: { String v -> new SpcDecimalPair(amount: v as BigDecimal, code: 'x').save(flush: true) }, same: '5', other: '6'],
+        [name: 'a Double and a BigDecimal', left: 'doublePair', right: 'decimalPair', leftPart: 'amount', rightPart: 'amount', compared: true,
+         makeLeft: { String v -> new SpcDoublePair(amount: v as Double, code: 'x').save(flush: true) },
+         makeRight: { String v -> new SpcDecimalPair(amount: v as BigDecimal, code: 'x').save(flush: true) }, same: '5', other: '6'],
+        [name: 'a String and a Long', left: 'strPair', right: 'longPair', leftPart: 'letter', rightPart: 'amount', compared: false,
          makeLeft: { String v -> new SpcStrPair(letter: v, code: 'x').save(flush: true) },
          makeRight: { String v -> new SpcLongPair(amount: v as Long, code: 'x').save(flush: true) }, same: '5', other: '6'],
+        [name: 'a Boolean and an Integer', left: 'boolPair', right: 'intPair', leftPart: 'flag', rightPart: 'amount', compared: false,
+         makeLeft: { String v -> new SpcBoolPair(flag: v == '1', code: 'x').save(flush: true) },
+         makeRight: { String v -> new SpcIntPair(amount: v as Integer, code: 'x').save(flush: true) }, same: '1', other: '0'],
     ]
+
+    def 'a pair of identifier parts is compared exactly when Hibernate accepts the comparison of the two properties written by hand: #name'() {
+        when:
+        Throwable refused = null
+        try {
+            manager.hibernateSession.createQuery("select h.label from SpcFamilyHolder h where h.${pair.left}.${pair.leftPart} = h.${pair.right}.${pair.rightPart}".toString()).list()
+        }
+        catch (Exception e) {
+            refused = e
+        }
+
+        then:
+        (refused == null) == pair.compared
+
+        where:
+        pair << FAMILY_PAIRS
+        name = pair.name
+    }
 
     def 'two associations whose identifiers are of #name are compared as the database compares them: #data rows, #form, #api'() {
         given:
@@ -761,6 +791,50 @@ class SpcSqlDatePair implements Serializable {
 }
 
 @Entity
+class SpcDecimalPair implements Serializable {
+
+    BigDecimal amount
+    String code
+
+    static mapping = {
+        id composite: ['amount', 'code']
+        version false
+    }
+
+    @Override
+    boolean equals(Object other) {
+        other instanceof SpcDecimalPair && other.amount == amount && other.code == code
+    }
+
+    @Override
+    int hashCode() {
+        Objects.hash(amount, code)
+    }
+}
+
+@Entity
+class SpcBoolPair implements Serializable {
+
+    Boolean flag
+    String code
+
+    static mapping = {
+        id composite: ['flag', 'code']
+        version false
+    }
+
+    @Override
+    boolean equals(Object other) {
+        other instanceof SpcBoolPair && other.flag == flag && other.code == code
+    }
+
+    @Override
+    int hashCode() {
+        Objects.hash(flag, code)
+    }
+}
+
+@Entity
 class SpcFamilyHolder {
 
     String label
@@ -771,6 +845,8 @@ class SpcFamilyHolder {
     SpcIntPair intPair
     SpcLongPair longPair
     SpcDoublePair doublePair
+    SpcDecimalPair decimalPair
+    SpcBoolPair boolPair
 
     static constraints = {
         charPair(nullable: true)
@@ -780,5 +856,7 @@ class SpcFamilyHolder {
         intPair(nullable: true)
         longPair(nullable: true)
         doublePair(nullable: true)
+        decimalPair(nullable: true)
+        boolPair(nullable: true)
     }
 }

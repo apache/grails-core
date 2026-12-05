@@ -18,7 +18,6 @@
  */
 package org.grails.orm.hibernate.query;
 
-import java.sql.Types;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
@@ -31,12 +30,8 @@ import jakarta.persistence.metamodel.EmbeddableType;
 import jakarta.persistence.metamodel.EntityType;
 import jakarta.persistence.metamodel.SingularAttribute;
 
+import org.hibernate.query.SemanticException;
 import org.hibernate.query.criteria.HibernateCriteriaBuilder;
-import org.hibernate.query.sqm.tree.expression.SqmExpression;
-import org.hibernate.type.BasicType;
-import org.hibernate.type.descriptor.jdbc.JdbcType;
-
-import org.springframework.util.ClassUtils;
 
 import org.grails.datastore.mapping.core.exceptions.ConfigurationException;
 import org.grails.datastore.mapping.query.Query;
@@ -139,19 +134,15 @@ class PropertyComparisonCriterionHandler implements InternalCriterionHandler<Que
      * are compared by their identifiers, one part at a time: a generated identifier is one part, and a composite
      * identifier has one part for each of its properties, paired in the order of their names. This is what
      * Hibernate 5 does with the columns of the two foreign keys. Identifiers with a different number of parts, or with parts
-     * of types that are never equal, are never equal, so such a comparison matches no row, and its negation matches the rows
+     * that Hibernate does not compare, are never equal, so such a comparison matches no row, and its negation matches the rows
      * that have both associations; a row with a null association is matched by neither, as it is when the identifiers can be compared.
      */
     private static Predicate compareIdentifiers(HibernateCriteriaBuilder criteriaBuilder, Path<?> left, Path<?> right, boolean negate) {
         List<Expression<?>> leftParts = identifierParts(left, entityTypeOf(left));
         List<Expression<?>> rightParts = identifierParts(right, entityTypeOf(right));
-        if (!comparable(leftParts, rightParts)) {
+        List<Predicate> parts = comparisons(criteriaBuilder, leftParts, rightParts, negate);
+        if (parts == null) {
             return neverEqual(criteriaBuilder, leftParts, rightParts, negate);
-        }
-        List<Predicate> parts = new ArrayList<>();
-        for (int i = 0; i < leftParts.size(); i++) {
-            parts.add(negate ? criteriaBuilder.notEqual(leftParts.get(i), rightParts.get(i)) :
-                    criteriaBuilder.equal(leftParts.get(i), rightParts.get(i)));
         }
         Predicate[] predicates = parts.toArray(new Predicate[0]);
         return negate ? criteriaBuilder.or(predicates) : criteriaBuilder.and(predicates);
@@ -178,87 +169,27 @@ class PropertyComparisonCriterionHandler implements InternalCriterionHandler<Que
     }
 
     /**
-     * Whether two identifiers have the same number of parts and, part by part, types that a database compares: numbers of
-     * any width with each other, and otherwise a type with itself or with its subtype. A text part and a number part are
-     * never equal, so identifiers that differ in a part's type are not compared at all, as a different number of parts is not.
+     * The comparisons of two identifiers part by part, or {@code null} when they cannot be compared: a different number of parts,
+     * or a pair of parts that Hibernate refuses to compare when it builds the comparison (a {@code SemanticException}), as it does for a text and a number. What
+     * Hibernate builds is left to the database, which decides as it does for the columns of two foreign keys, so the parts are not
+     * sorted into families of types here.
      */
-    private static boolean comparable(List<Expression<?>> leftParts, List<Expression<?>> rightParts) {
+    private static List<Predicate> comparisons(HibernateCriteriaBuilder criteriaBuilder, List<Expression<?>> leftParts,
+            List<Expression<?>> rightParts, boolean negate) {
         if (leftParts.size() != rightParts.size()) {
-            return false;
+            return null;
         }
+        List<Predicate> parts = new ArrayList<>();
         for (int i = 0; i < leftParts.size(); i++) {
-            if (!comparableParts(leftParts.get(i), rightParts.get(i))) {
-                return false;
+            try {
+                parts.add(negate ? criteriaBuilder.notEqual(leftParts.get(i), rightParts.get(i)) :
+                        criteriaBuilder.equal(leftParts.get(i), rightParts.get(i)));
+            }
+            catch (SemanticException cannotCompare) {
+                return null;
             }
         }
-        return true;
-    }
-
-    /**
-     * The families of the types that a database compares with each other: it compares text with text, a date with a timestamp, a
-     * number with a number, so a {@code Character} and a {@code String}, or a {@code LocalDate} and a {@code java.sql.Date}, can be
-     * equal, and does not compare text with a number or a time with a date. A floating point number is a family of its own, as
-     * a database converts an exact number to it, which rounds a value that it cannot hold.
-     */
-    private enum Family { TEXT, EXACT_NUMBER, FLOATING_POINT, DATE_TIME, TIME, BOOLEAN, BINARY }
-
-    /**
-     * The family of the type that the mapping gives the part, or {@code null} when it has no basic JDBC type, as an enum or a UUID
-     * may not have.
-     */
-    private static Family familyOf(Expression<?> part) {
-        if (part instanceof SqmExpression<?> sqm && sqm.getNodeType() instanceof BasicType<?> basic) {
-            JdbcType jdbcType = basic.getJdbcType();
-            if (jdbcType.isStringLikeExcludingClob()) {
-                return Family.TEXT;
-            }
-            if (jdbcType.isFloat()) {
-                return Family.FLOATING_POINT;
-            }
-            if (jdbcType.isInteger() || jdbcType.isDecimal()) {
-                return Family.EXACT_NUMBER;
-            }
-            if (jdbcType.isTemporal()) {
-                int code = jdbcType.getJdbcTypeCode();
-                return code == Types.TIME || code == Types.TIME_WITH_TIMEZONE ? Family.TIME : Family.DATE_TIME;
-            }
-            if (jdbcType.isBoolean()) {
-                return Family.BOOLEAN;
-            }
-            if (jdbcType.isBinary()) {
-                return Family.BINARY;
-            }
-        }
-        return null;
-    }
-
-    /**
-     * Whether a database compares the two parts: they are of the same family by their mapped types, or, when one has no basic JDBC
-     * type, of types that Java relates, as before.
-     */
-    private static boolean comparableParts(Expression<?> left, Expression<?> right) {
-        Family leftFamily = familyOf(left);
-        Family rightFamily = familyOf(right);
-        if (leftFamily != null && rightFamily != null) {
-            return leftFamily == rightFamily;
-        }
-        return comparableTypes(left.getJavaType(), right.getJavaType());
-    }
-
-    private static boolean floatingPoint(Class<?> type) {
-        Class<?> boxed = ClassUtils.resolvePrimitiveIfNecessary(type);
-        return Float.class.equals(boxed) || Double.class.equals(boxed);
-    }
-
-    private static boolean comparableTypes(Class<?> left, Class<?> right) {
-        Class<?> a = ClassUtils.resolvePrimitiveIfNecessary(left);
-        Class<?> b = ClassUtils.resolvePrimitiveIfNecessary(right);
-        if (Number.class.isAssignableFrom(a) && Number.class.isAssignableFrom(b)) {
-            // an integral number and a floating point one are not compared: a database converts the integral one, which
-            // rounds a value that a double cannot hold, so two parts that are not the same value could compare equal
-            return floatingPoint(a) == floatingPoint(b);
-        }
-        return a.isAssignableFrom(b) || b.isAssignableFrom(a);
+        return parts;
     }
 
     @SuppressWarnings({"unchecked", "rawtypes"})
