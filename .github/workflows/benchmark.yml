@@ -258,7 +258,7 @@ jobs:
           fi
       - name: "📤 Upload JMH artifacts"
         if: always()
-        uses: actions/upload-artifact@v7.0.1
+        uses: actions/upload-artifact@v7.0.2
         with:
           name: jmh-results-${{ matrix.shard }}
           path: |
@@ -311,7 +311,7 @@ jobs:
         run: ./gradlew --no-daemon :grails-test-examples-benchmarks:appIndyBench -PappBenchWarmup=30000 -PappBenchSamples=10000 -PappBenchChunks=10 -PappBenchOutDir="$RESULT_DIR" --max-workers=4
       - name: "Upload app benchmark artifacts"
         if: always()
-        uses: actions/upload-artifact@v7.0.1
+        uses: actions/upload-artifact@v7.0.2
         with:
           name: app-bench-results
           path: |
