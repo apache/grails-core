@@ -85,6 +85,8 @@ public class JpaCriteriaQueryCreator<T> {
     private JpaQueryContext context;
     private boolean distinctInMemory;
     private final Set<String> deferredCollectionFetches = new HashSet<>();
+    // the bags of the entity graph that the query loads after it, see getGraphBagsLoadedAfterQuery
+    private final Set<String> graphBagsLoadedAfterQuery = new HashSet<>();
     // whether the list that a count is made for fetches a collection, so that Hibernate lists each instance once
     private boolean listsInstancesOnce;
     private boolean pagedByInstance;
@@ -248,6 +250,7 @@ public class JpaCriteriaQueryCreator<T> {
     private void applyRequestedJoins(AbstractQuery<?> query, Root<?> root, boolean entitySelect, boolean countsList) {
         requestedJoinRestrictions.clear();
         deferredCollectionFetches.clear();
+        graphBagsLoadedAfterQuery.clear();
         listsInstancesOnce = false;
         pagedByInstance = false;
         // a fetch mode that is requested after a join type replaces it, so the fetch strategies say what is joined
@@ -499,6 +502,16 @@ public class JpaCriteriaQueryCreator<T> {
             if (entitySelect) {
                 if (deferred || deferredNextToAlias || deferredNextToBlock) {
                     deferredCollectionFetches.add(path);
+                    if (!scrolled && goesThrough(sortedPaths, path)) {
+                        // the sort keeps the join of the collection, which repeats the elements of a bag that the
+                        // entity graph names, so the list loads that bag after the query as well
+                        graphBags.stream()
+                                .filter(graphBag -> graphBag.indexOf('.') < 0 && !graphBag.equals(fetchedCollection))
+                                .forEach(graphBag -> {
+                                    graphBagsLoadedAfterQuery.add(graphBag);
+                                    deferredCollectionFetches.add(graphBag);
+                                });
+                    }
                     return;
                 }
                 // a path through a collection is fetched with left joins, so that the collection holds all of its
@@ -819,6 +832,19 @@ public class JpaCriteriaQueryCreator<T> {
 
     Set<String> getDeferredCollectionFetches() {
         return Collections.unmodifiableSet(deferredCollectionFetches);
+    }
+
+    /**
+     * The bags that the entity graph of the query names and that the query last built by {@link #createQuery()} loads
+     * after it, among {@link #getDeferredCollectionFetches()}: a sort through a collection that the query loads after
+     * it keeps the join of that collection, which would repeat the elements of a bag that the graph fetches with the
+     * query, so the graph is applied without such a bag, which is loaded after the query, as GORM for Hibernate 5 and
+     * 8.0.x, which apply no graph there, hold each element once.
+     *
+     * @return the paths of those bags
+     */
+    Set<String> getGraphBagsLoadedAfterQuery() {
+        return Collections.unmodifiableSet(graphBagsLoadedAfterQuery);
     }
 
     private void collectCollectionPaths(String path, Set<String> paths) {

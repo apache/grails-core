@@ -20,8 +20,8 @@ package grails.gorm.tests
 
 import jakarta.persistence.criteria.JoinType
 
+import org.hibernate.Hibernate
 import org.hibernate.graph.RootGraph
-import spock.lang.PendingFeature
 import spock.lang.Unroll
 
 import grails.gorm.annotation.Entity
@@ -73,20 +73,26 @@ class RequestedJoinGraphSortSpec extends HibernateGormDatastoreSpec {
 
     /**
      * With the graph of the coaches and a sort by the names of the members, the query loads the members after it and
-     * keeps the join of the members that the sort makes, which repeats the coaches that the graph fetches: each coach
-     * occurs twice. GORM for Hibernate 5 on 7.0.x, which applies no entity graph hint to {@code findAllWhere}, and
-     * 8.0.x, which applies none to a sorted call, hold each member and each coach once. Leaving the graph out of such
-     * a query changes the pages of the rows of {@code RequestedJoinHintAndListenerSpec} that page through a sort by
-     * the requested collection next to a graph of another bag, so this is left open.
+     * keeps the join of the members that the sort makes, which would repeat the coaches that the graph fetches with
+     * the query. The graph is applied without the coaches, which are loaded after the query as well, so both
+     * collections are initialized when the call returns, as the graph asks, and each member and each coach occurs
+     * once, as with GORM for Hibernate 5 on 7.0.x (f3e134d2445), which applies no entity graph hint to
+     * {@code findAllWhere} and leaves the coaches to be loaded when they are read, and as on 8.0.x, which applies none
+     * to a sorted call. The pages of such a call still go through the rows of the join of the sort, as with Hibernate
+     * 5, see {@code RequestedJoinHintAndListenerSpec}.
      */
-    @PendingFeature
     @Unroll
     void 'findAllWhere with the members fetched, the graph hint #hint and a sort by the names of the members holds each coach once'() {
         when:
-        List<Map> contents = contentsOf(RequestedJoinGraphSortTeam.findAllWhere([name: 'A'], arguments(hint, 'members.name')))
+        List<RequestedJoinGraphSortTeam> teams = RequestedJoinGraphSortTeam.findAllWhere([name: 'A'], arguments(hint, 'members.name'))
+        List<Map> initialized = teams.collect { RequestedJoinGraphSortTeam team ->
+            [members: Hibernate.isInitialized(team.members), coaches: Hibernate.isInitialized(team.coaches)]
+        }
 
         then:
-        contents == [[name: 'A', members: [a1: 1, a2: 1], coaches: [c1: 1, c2: 1]]]
+        [initialized: initialized, contents: contentsOf(teams)] ==
+                [initialized: [[members: true, coaches: true]],
+                 contents: [[name: 'A', members: [a1: 1, a2: 1], coaches: [c1: 1, c2: 1]]]]
 
         where:
         hint << ['jakarta.persistence.loadgraph', 'jakarta.persistence.fetchgraph']
