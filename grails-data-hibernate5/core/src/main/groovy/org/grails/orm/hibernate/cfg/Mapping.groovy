@@ -20,6 +20,7 @@ package org.grails.orm.hibernate.cfg
 
 import groovy.transform.CompileDynamic
 import groovy.transform.CompileStatic
+import groovy.transform.PackageScope
 import groovy.transform.builder.Builder
 import groovy.transform.builder.SimpleStrategy
 
@@ -195,10 +196,50 @@ class Mapping extends Entity<PropertyConfig> {
     @Override
     Mapping id(Map identityConfig) {
         if (identity instanceof Identity) {
-            Identity.configureExisting((Identity) identity, identityConfig)
+            Map config = new LinkedHashMap(identityConfig)
+            Object length = config.remove('length')
+            Identity.configureExisting((Identity) identity, config)
+            if (length instanceof Number) {
+                // kept until the mapping closure ends, when the name of the identifier is final: its declarations come in any order
+                identityLength = ((Number) length).intValue()
+            }
         }
         return this
     }
+
+    /**
+     * The length that {@code id length: n} gave the identifier column, applied by {@link #sizeIdentityColumn()} when the mapping closure ends.
+     */
+    private Integer identityLength
+
+    /**
+     * Gives the column of the identifier the length that {@code id length: n} asked for. It runs when the mapping closure has ended, so
+     * the column is the one of the final name of the identifier, whatever order its declarations came in, and the mapping of any other
+     * property is left as it was. The column starts from the wildcard defaults, as that of every other property does, so the id keeps
+     * the SQL type they give, and a column that a declaration of the identifier made is sized where it is, unless that declaration sets its own length.
+     */
+    @PackageScope
+    void sizeIdentityColumn() {
+        if (identityLength == null || !(identity instanceof Identity)) {
+            return
+        }
+        String name = ((Identity) identity).name ?: 'id'
+        PropertyConfig pc = columns[name]
+        if (pc == null) {
+            pc = getOrInitializePropertyConfig(name)
+            columns[name] = pc
+            pc.column(length: identityLength)
+            return
+        }
+        if (pc.columns.isEmpty()) {
+            pc.columns << new ColumnConfig()
+        }
+        // a length that the declaration of the column sets itself stays (a column length that is not set is -1)
+        if (pc.columns[0].length <= 0) {
+            pc.columns[0].length = identityLength
+        }
+    }
+
     /**
      * Define the identity config
      * @param identityConfig The id config
@@ -506,6 +547,8 @@ class Mapping extends Entity<PropertyConfig> {
         config.setDelegate(mapping)
         config.setResolveStrategy(Closure.DELEGATE_ONLY)
         config.call()
+        // every declaration of the identifier is in, so its name is final: the length that id length: n asked for goes on that column
+        mapping.sizeIdentityColumn()
         return mapping
     }
 
