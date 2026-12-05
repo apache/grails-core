@@ -53,6 +53,7 @@ import org.hibernate.Hibernate;
 import org.hibernate.ScrollableResults;
 import org.hibernate.Session;
 import org.hibernate.SessionFactory;
+import org.hibernate.engine.spi.EntityEntry;
 import org.hibernate.engine.spi.PersistenceContext;
 import org.hibernate.engine.spi.SessionFactoryImplementor;
 import org.hibernate.engine.spi.SharedSessionContractImplementor;
@@ -913,11 +914,14 @@ public class HibernateQuery extends Query {
             held.addAll(context.getEntitiesByKey().values());
             session.setDefaultReadOnly(readOnly);
         }
+        // the instances on the paths of the collections, from the instances of the query to the elements, which the
+        // query fetches, also those that it reaches through an instance that the session held before
+        Set<Object> walked = Collections.newSetFromMap(new IdentityHashMap<>());
         try {
             for (String path : paths) {
                 String[] tokens = path.split("\\.");
                 for (Object result : results) {
-                    initializeCollectionPath(entity, result, tokens, 0);
+                    initializeCollectionPath(entity, result, tokens, 0, walked);
                 }
             }
         }
@@ -935,13 +939,23 @@ public class HibernateQuery extends Query {
             Set<Object> loaded = Collections.newSetFromMap(new IdentityHashMap<>());
             loaded.addAll(context.getEntitiesByKey().values());
             loaded.removeAll(held);
-            Set<Object> reached = reachedThroughLoadedAssociations(results, loaded);
+            Set<Object> reached = reachedThroughLoadedAssociations(walked, loaded);
+            reached.addAll(walked);
             for (Object instance : loaded) {
-                if (!reached.contains(instance)) {
+                if (!reached.contains(instance) && isMutable(context, instance)) {
                     session.setReadOnly(instance, defaultReadOnly);
                 }
             }
         }
+    }
+
+    /**
+     * Whether an instance can be made writable: an instance of an immutable entity is read-only, whatever the session
+     * loads by default.
+     */
+    private static boolean isMutable(PersistenceContext context, Object instance) {
+        EntityEntry entry = context.getEntry(instance);
+        return entry == null || entry.getPersister().isMutable();
     }
 
     /**
@@ -1009,22 +1023,25 @@ public class HibernateQuery extends Query {
         return CacheMode.fromJpaModes(retrieveMode, storeMode);
     }
 
-    private static void initializeCollectionPath(PersistentEntity entity, Object owner, String[] path, int index) {
+    private static void initializeCollectionPath(PersistentEntity entity, Object owner, String[] path, int index, Set<Object> walked) {
         if (owner == null) {
             return;
         }
         if (index == path.length) {
             // an element that a cached collection holds as a proxy, which a fetch of the query would have loaded
             Hibernate.initialize(owner);
+            walked.add(Hibernate.unproxy(owner));
             return;
         }
-        Object value = entity.getReflector().getProperty(Hibernate.unproxy(owner), path[index]);
+        Object instance = Hibernate.unproxy(owner);
+        walked.add(instance);
+        Object value = entity.getReflector().getProperty(instance, path[index]);
         Hibernate.initialize(value);
         PersistentEntity associated = ((Association<?>) entity.getPropertyByName(path[index])).getAssociatedEntity();
         Collection<?> values = value instanceof Map<?, ?> map ? map.values() :
                 value instanceof Collection<?> collection ? collection : Collections.singletonList(value);
         for (Object next : values) {
-            initializeCollectionPath(associated, next, path, index + 1);
+            initializeCollectionPath(associated, next, path, index + 1, walked);
         }
     }
 
