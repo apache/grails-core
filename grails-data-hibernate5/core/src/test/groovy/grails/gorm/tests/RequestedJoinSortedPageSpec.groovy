@@ -524,6 +524,21 @@ class RequestedJoinSortedPageSpec extends GrailsDataTckSpec<GrailsDataHibernate5
         key << keysOf('1 ')
     }
 
+    /**
+     * The static {@code list} of the review, without an offset: team A has two trophies and team B one, so the first
+     * page of two rows of the sort by the names of the trophies holds team A once, with both of its members, and the
+     * total counts the three rows, as the rows of the same list with {@code offset: 0} above.
+     */
+    void 'the static list #arguments of the teams with the members as a bag reads #expected'() {
+        expect:
+        attempt { show(RequestedJoinSortedPageBagTeam.list(arguments)) } == expected
+
+        where:
+        arguments                                                           || expected
+        [max: 2, sort: 'trophies.name', fetch: [members: JoinType.LEFT]]   || 'A[a1,a2] T=3'
+        [max: 2, sort: 'trophies.name', fetch: [members: 'join']]          || 'A[a1,a2] T=3'
+    }
+
     void 'the pages and the total of a list that fetches the members and sorts by their badge name the same teams: #key'() {
         given:
         calls2()
