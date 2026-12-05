@@ -42,9 +42,10 @@ import org.grails.orm.hibernate.HibernateDatastore
 
 /**
  * A collection that a query loads after it has listed its instances, because it sorts by an association of the
- * elements, is loaded as the query reads: a read-only query loads it read-only without making the collection of
- * another instance that Hibernate loads in the same batch read-only, and the cache mode of the query applies to it.
- * Every observation is made before the collections are read.
+ * elements, is loaded as the query reads: a read-only query loads it read-only, with an association of the elements
+ * that is loaded with them, as when the query fetches the collection, without making the collection of another
+ * instance that Hibernate loads in the same batch read-only, and the cache mode of the query applies to it. Every
+ * observation is made before the collections are read.
  */
 class RequestedJoinDeferredLoadSpec extends Specification {
 
@@ -78,7 +79,7 @@ class RequestedJoinDeferredLoadSpec extends Specification {
                 ]
         ]
         datastore = new HibernateDatastore(DatastoreUtils.createPropertyResolver(config),
-                RequestedJoinDeferredLoadBatchParent, RequestedJoinDeferredLoadBatchChild, RequestedJoinDeferredLoadBatchBadge,
+                RequestedJoinDeferredLoadBatchParent, RequestedJoinDeferredLoadBatchChild, RequestedJoinDeferredLoadBatchBadge, RequestedJoinDeferredLoadBatchSponsor,
                 RequestedJoinDeferredLoadCacheParent, RequestedJoinDeferredLoadCacheChild, RequestedJoinDeferredLoadCacheBadge)
         datastore.sessionFactory.statistics.statisticsEnabled = true
     }
@@ -86,9 +87,11 @@ class RequestedJoinDeferredLoadSpec extends Specification {
     void setup() {
         batchIds = (Map) inNewTransaction { Session session ->
             RequestedJoinDeferredLoadBatchBadge badge = new RequestedJoinDeferredLoadBatchBadge(name: 'Badge').save(failOnError: true)
-            RequestedJoinDeferredLoadBatchChild selectedChild = new RequestedJoinDeferredLoadBatchChild(name: 'Selected child', badge: badge)
+            RequestedJoinDeferredLoadBatchChild selectedChild = new RequestedJoinDeferredLoadBatchChild(name: 'Selected child', badge: badge,
+                    sponsor: new RequestedJoinDeferredLoadBatchSponsor(name: 'Selected sponsor').save(failOnError: true))
                     .save(failOnError: true)
-            RequestedJoinDeferredLoadBatchChild otherChild = new RequestedJoinDeferredLoadBatchChild(name: 'Unrelated child', badge: badge)
+            RequestedJoinDeferredLoadBatchChild otherChild = new RequestedJoinDeferredLoadBatchChild(name: 'Unrelated child', badge: badge,
+                    sponsor: new RequestedJoinDeferredLoadBatchSponsor(name: 'Unrelated sponsor').save(failOnError: true))
                     .save(failOnError: true)
             RequestedJoinDeferredLoadBatchParent selected = new RequestedJoinDeferredLoadBatchParent(name: 'Selected parent', children: [selectedChild])
                     .save(failOnError: true)
@@ -150,13 +153,15 @@ class RequestedJoinDeferredLoadSpec extends Specification {
             observation.selectedChildInitialized == [true]
             observation.selectedReadOnly == queryReadOnly
             observation.selectedChildReadOnly == [queryReadOnly]
+            observation.selectedSponsorReadOnly == [queryReadOnly]
             observation.otherInitiallyLazy
             !observation.defaultReadOnlyAfterQuery
         }
 
-        and: 'the child of the other parent is writable, and its change is written'
+        and: 'the child of the other parent and its sponsor are writable, and the change of the child is written'
         verifyAll {
             !observation.otherChildReadOnly
+            !observation.otherSponsorReadOnly
             observation.persistedName == UPDATED_BATCH_NAME
         }
 
@@ -257,6 +262,7 @@ class RequestedJoinDeferredLoadSpec extends Specification {
                         selectedChildInitialized: selectedLoaded ? selectedChildren.collect { Hibernate.isInitialized(it) } : [],
                         selectedReadOnly: session.isReadOnly(selected),
                         selectedChildReadOnly: selectedLoaded ? selectedChildren.collect { session.isReadOnly(it) } : [],
+                        selectedSponsorReadOnly: selectedLoaded ? selectedChildren.collect { session.isReadOnly(it.sponsor) } : [],
                         otherInitiallyLazy: otherInitiallyLazy,
                         otherCollectionInitializedAfterQuery: Hibernate.isInitialized(other.children),
                         defaultReadOnlyAfterQuery: session.defaultReadOnly
@@ -264,6 +270,7 @@ class RequestedJoinDeferredLoadSpec extends Specification {
 
                 RequestedJoinDeferredLoadBatchChild child = (RequestedJoinDeferredLoadBatchChild) other.children.iterator().next()
                 observation.otherChildReadOnly = session.isReadOnly(child)
+                observation.otherSponsorReadOnly = session.isReadOnly(child.sponsor)
                 child.name = UPDATED_BATCH_NAME
                 session.flush()
                 observation
@@ -398,14 +405,21 @@ class RequestedJoinDeferredLoadBatchParent {
 class RequestedJoinDeferredLoadBatchChild {
     String name
     RequestedJoinDeferredLoadBatchBadge badge
+    RequestedJoinDeferredLoadBatchSponsor sponsor
 
     static mapping = {
         badge lazy: true
+        sponsor lazy: false
     }
 }
 
 @Entity
 class RequestedJoinDeferredLoadBatchBadge {
+    String name
+}
+
+@Entity
+class RequestedJoinDeferredLoadBatchSponsor {
     String name
 }
 
