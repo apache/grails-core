@@ -179,7 +179,10 @@ class CriteriaCollectionBlockChartSpec extends GrailsDataTckSpec<GrailsDataHiber
 
     /**
      * The queries that fetch a bag next to a sort by another bag, an alias or a criterion of the bag itself, and a right
-     * join of the league next to the fetch, which the chart above does not hold.
+     * join of the league next to the fetch, which the chart above does not hold. A static {@code list} that fetches a
+     * bag and sorts by another bag lists each squad once, as with Hibernate 5 on 7.0.x (f3e134d2445); its page still
+     * goes through the rows of the sort and its total counts them. 8.0.x (847e06d5f92) listed s1 once with each member
+     * twice and a total of 3 for the fetch mode, and s1 twice with the members not loaded for the join type.
      */
     void 'a query returns #expected for the #description'() {
         when:
