@@ -58,6 +58,8 @@ import org.hibernate.engine.spi.PersistenceContext;
 import org.hibernate.engine.spi.SessionFactoryImplementor;
 import org.hibernate.engine.spi.SharedSessionContractImplementor;
 import org.hibernate.graph.GraphParser;
+import org.hibernate.graph.spi.GraphImplementor;
+import org.hibernate.graph.spi.SubGraphImplementor;
 import org.hibernate.jpa.HibernateHints;
 import org.hibernate.jpa.LegacySpecHints;
 import org.hibernate.jpa.SpecHints;
@@ -791,10 +793,10 @@ public class HibernateQuery extends Query {
 
     /**
      * Collects the paths of the collections, and of those of them that are bags, which the entity graph of the
-     * query names, also in its subgraphs, and which Hibernate fetches with the query. The graph is the one that
-     * Hibernate applies, which is the last of the entity graph hints; each attribute is read from the entity of
-     * its graph or subgraph, so that a subgraph of a subclass finds the collections of the subclass, and a
-     * collection that is mapped to a column of its owner is none.
+     * query names, also in its subgraphs and in the subgraphs of the graph itself that target a subclass, and which
+     * Hibernate fetches with the query. The graph is the one that Hibernate applies, which is the last of the entity
+     * graph hints; each attribute is read from the entity of its graph or subgraph, so that a subgraph of a subclass
+     * finds the collections of the subclass, and a collection that is mapped to a column of its owner is none.
      */
     void collectEntityGraphCollections(Set<String> collections, Set<String> bags) {
         Object applied = null;
@@ -812,6 +814,13 @@ public class HibernateQuery extends Query {
         }
         if (graph != null) {
             collectGraphCollections("", entity, graph.getAttributeNodes(), collections, bags);
+            // a subgraph that the graph has for a subclass of its entity holds attributes that are no nodes of the graph
+            if (graph instanceof GraphImplementor<?> implementor) {
+                for (SubGraphImplementor<?> treated : implementor.getTreatedSubgraphs().values()) {
+                    PersistentEntity subclass = getSession().getMappingContext().getPersistentEntity(treated.getClassType().getName());
+                    collectGraphCollections("", subclass != null ? subclass : entity, treated.getAttributeNodes(), collections, bags);
+                }
+            }
         }
     }
 

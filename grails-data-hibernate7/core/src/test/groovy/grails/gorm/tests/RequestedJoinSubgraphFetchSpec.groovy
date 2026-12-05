@@ -23,6 +23,8 @@ import org.apache.grails.data.hibernate7.core.GrailsDataHibernate7TckManager
 import org.apache.grails.data.testing.tck.base.GrailsDataTckSpec
 import org.hibernate.Hibernate
 import org.hibernate.graph.RootGraph
+import spock.lang.Issue
+import spock.lang.PendingFeature
 
 import jakarta.persistence.criteria.JoinType
 import jakarta.persistence.metamodel.Attribute
@@ -32,8 +34,9 @@ import jakarta.persistence.metamodel.Attribute
  * league of a squad with a subgraph of a collection of the league, next to a fetch mode or a join type in the
  * {@code fetch} argument. The clubs of a league, and the members and the coaches of a squad, are bags; the divisions
  * of a league are a set. A pro league is a subclass of the league that declares the sponsors, a bag, which a subgraph
- * of the league that targets the pro league names. Each row was measured on 8.0.x as well, where a join type in the
- * {@code fetch} argument fetched nothing.
+ * of the league that targets the pro league names. A pro squad is a subclass of the squad that declares the scouts, a
+ * bag, which a subgraph of the root graph that targets the pro squad names. Each row was measured on 8.0.x as well,
+ * where a join type in the {@code fetch} argument fetched nothing.
  */
 class RequestedJoinSubgraphFetchSpec extends GrailsDataTckSpec<GrailsDataHibernate7TckManager> {
 
@@ -131,7 +134,7 @@ class RequestedJoinSubgraphFetchSpec extends GrailsDataTckSpec<GrailsDataHiberna
     ]
 
     void setupSpec() {
-        manager.registerDomainClasses(RequestedJoinSubgraphFetchSquad, RequestedJoinSubgraphFetchMember, RequestedJoinSubgraphFetchCoach, RequestedJoinSubgraphFetchLeague, RequestedJoinSubgraphFetchClub, RequestedJoinSubgraphFetchDivision, RequestedJoinSubgraphFetchProLeague, RequestedJoinSubgraphFetchSponsor)
+        manager.registerDomainClasses(RequestedJoinSubgraphFetchSquad, RequestedJoinSubgraphFetchMember, RequestedJoinSubgraphFetchCoach, RequestedJoinSubgraphFetchLeague, RequestedJoinSubgraphFetchClub, RequestedJoinSubgraphFetchDivision, RequestedJoinSubgraphFetchProLeague, RequestedJoinSubgraphFetchSponsor, RequestedJoinSubgraphFetchProSquad, RequestedJoinSubgraphFetchScout)
     }
 
     void setup() {
@@ -441,6 +444,137 @@ class RequestedJoinSubgraphFetchSpec extends GrailsDataTckSpec<GrailsDataHiberna
         "addSubgraph('league').addTreatedSubgraph(ProLeague)" | 'findWhere'    | 'fetchgraph' | [members: JoinType.INNER] | null           || ['members', 'league', 'sponsors'] | [q1: 1, q2: 1]
     }
 
+    /**
+     * {@code findAllWhere} and {@code findWhere} of squad s4, a pro squad whose two members each add a row to the join
+     * that a sort by their names makes and whose league is a pro league, with an entity graph hint whose root graph has
+     * a subgraph that targets the pro squad and names its scouts, a bag that the pro squad declares and the squad does
+     * not, next to a join type of the members, with that sort. The subgraph is built with
+     * {@code addSubclassSubgraph}, which Jakarta Persistence 3.0 offers, and with {@code addTreatedSubgraph} of the
+     * class, which Jakarta Persistence 3.2 added. Each row records which of the members, the league, its sponsors and
+     * the scouts were loaded when the call returned, and how often each member, each sponsor and each scout occurs
+     * once they are read.
+     *
+     * <p>Hibernate 5 cannot build this graph (the specification of the same name of its module), so each row asserts
+     * the value that is right for the query: the squad once, with each member and each scout once. The members and
+     * the scouts are two bags, which Hibernate cannot fetch with one query, so the members are loaded after the query,
+     * as next to a bag that a subgraph of an association names; the sort keeps the join of the members, which would
+     * repeat each scout once for each member if the graph fetched the scouts with the query, so the call hands no
+     * entity graph to Hibernate and leaves the scouts to be read. 8.0.x (847e06d5f92), where the join type fetched
+     * nothing and a sorted call applied no graph, returned the same value, with the same associations loaded.
+     */
+    void '#method with fetch #fetch, sort #sort and a #hint whose subgraph #form of the root graph names the scouts of the pro squad loads the members and holds each scout once'() {
+        given:
+        saveProSquadOfProLeague()
+
+        when:
+        Object result = findWithScoutsSubgraph(form, method, hint, fetch, sort)
+
+        then:
+        observedWithScouts(result) == [[name: 's4', type: RequestedJoinSubgraphFetchProSquad, loaded: ['members'], members: [m4: 1, m5: 1], sponsors: [q1: 1, q2: 1], scouts: [r1: 1, r2: 1]]]
+
+        where:
+        form                            | method         | hint         | fetch                     | sort
+        'addSubclassSubgraph(ProSquad)' | 'findAllWhere' | 'loadgraph'  | [members: JoinType.LEFT]  | 'members.name'
+        'addSubclassSubgraph(ProSquad)' | 'findAllWhere' | 'loadgraph'  | [members: JoinType.INNER] | 'members.name'
+        'addSubclassSubgraph(ProSquad)' | 'findAllWhere' | 'fetchgraph' | [members: JoinType.LEFT]  | 'members.name'
+        'addSubclassSubgraph(ProSquad)' | 'findAllWhere' | 'fetchgraph' | [members: JoinType.INNER] | 'members.name'
+        'addSubclassSubgraph(ProSquad)' | 'findWhere'    | 'loadgraph'  | [members: JoinType.LEFT]  | 'members.name'
+        'addSubclassSubgraph(ProSquad)' | 'findWhere'    | 'loadgraph'  | [members: JoinType.INNER] | 'members.name'
+        'addSubclassSubgraph(ProSquad)' | 'findWhere'    | 'fetchgraph' | [members: JoinType.LEFT]  | 'members.name'
+        'addSubclassSubgraph(ProSquad)' | 'findWhere'    | 'fetchgraph' | [members: JoinType.INNER] | 'members.name'
+        'addTreatedSubgraph(ProSquad)'  | 'findAllWhere' | 'loadgraph'  | [members: JoinType.LEFT]  | 'members.name'
+        'addTreatedSubgraph(ProSquad)'  | 'findAllWhere' | 'loadgraph'  | [members: JoinType.INNER] | 'members.name'
+        'addTreatedSubgraph(ProSquad)'  | 'findAllWhere' | 'fetchgraph' | [members: JoinType.LEFT]  | 'members.name'
+        'addTreatedSubgraph(ProSquad)'  | 'findAllWhere' | 'fetchgraph' | [members: JoinType.INNER] | 'members.name'
+        'addTreatedSubgraph(ProSquad)'  | 'findWhere'    | 'loadgraph'  | [members: JoinType.LEFT]  | 'members.name'
+        'addTreatedSubgraph(ProSquad)'  | 'findWhere'    | 'loadgraph'  | [members: JoinType.INNER] | 'members.name'
+        'addTreatedSubgraph(ProSquad)'  | 'findWhere'    | 'fetchgraph' | [members: JoinType.LEFT]  | 'members.name'
+        'addTreatedSubgraph(ProSquad)'  | 'findWhere'    | 'fetchgraph' | [members: JoinType.INNER] | 'members.name'
+    }
+
+    /**
+     * The calls of the feature above without the sort. Hibernate 5 cannot build the graph (the specification of the
+     * same name of its module), so each row asserts the value that is right for the query: the squad once, with each
+     * member and each scout once, the members loaded after the query as above and the scouts loaded by the graph,
+     * which the call applies. Hibernate 7 returns the squad twice to {@code findAllWhere}, and to {@code findWhere} the
+     * squad with only the first of its scouts, as it does for this graph without the {@code fetch} argument, which
+     * #17328 tracks; 8.0.x (847e06d5f92), where the join type fetched nothing, returned the same, with only the scouts
+     * loaded. Only a condition that is not met leaves a row pending: a call that fails, as it would with a
+     * {@code MultipleBagFetchException} if the members were fetched with the scouts, fails the row.
+     */
+    @Issue('https://github.com/apache/grails-core/issues/17328')
+    @PendingFeature(exceptions = AssertionError, reason = 'the graph alone already repeats the squad or drops a scout, as on 8.0.x')
+    void '#method with fetch #fetch and a #hint whose subgraph #form of the root graph names the scouts of the pro squad lists the squad once and holds each scout once'() {
+        given:
+        saveProSquadOfProLeague()
+
+        when:
+        Object result = findWithScoutsSubgraph(form, method, hint, fetch, null)
+
+        then:
+        observedWithScouts(result) == [[name: 's4', type: RequestedJoinSubgraphFetchProSquad, loaded: ['members', 'scouts'], members: [m4: 1, m5: 1], sponsors: [q1: 1, q2: 1], scouts: [r1: 1, r2: 1]]]
+
+        where:
+        form                            | method         | hint         | fetch
+        'addSubclassSubgraph(ProSquad)' | 'findAllWhere' | 'loadgraph'  | [members: JoinType.LEFT]
+        'addSubclassSubgraph(ProSquad)' | 'findAllWhere' | 'loadgraph'  | [members: JoinType.INNER]
+        'addSubclassSubgraph(ProSquad)' | 'findAllWhere' | 'fetchgraph' | [members: JoinType.LEFT]
+        'addSubclassSubgraph(ProSquad)' | 'findAllWhere' | 'fetchgraph' | [members: JoinType.INNER]
+        'addSubclassSubgraph(ProSquad)' | 'findWhere'    | 'loadgraph'  | [members: JoinType.LEFT]
+        'addSubclassSubgraph(ProSquad)' | 'findWhere'    | 'loadgraph'  | [members: JoinType.INNER]
+        'addSubclassSubgraph(ProSquad)' | 'findWhere'    | 'fetchgraph' | [members: JoinType.LEFT]
+        'addSubclassSubgraph(ProSquad)' | 'findWhere'    | 'fetchgraph' | [members: JoinType.INNER]
+        'addTreatedSubgraph(ProSquad)'  | 'findAllWhere' | 'loadgraph'  | [members: JoinType.LEFT]
+        'addTreatedSubgraph(ProSquad)'  | 'findAllWhere' | 'loadgraph'  | [members: JoinType.INNER]
+        'addTreatedSubgraph(ProSquad)'  | 'findAllWhere' | 'fetchgraph' | [members: JoinType.LEFT]
+        'addTreatedSubgraph(ProSquad)'  | 'findAllWhere' | 'fetchgraph' | [members: JoinType.INNER]
+        'addTreatedSubgraph(ProSquad)'  | 'findWhere'    | 'loadgraph'  | [members: JoinType.LEFT]
+        'addTreatedSubgraph(ProSquad)'  | 'findWhere'    | 'loadgraph'  | [members: JoinType.INNER]
+        'addTreatedSubgraph(ProSquad)'  | 'findWhere'    | 'fetchgraph' | [members: JoinType.LEFT]
+        'addTreatedSubgraph(ProSquad)'  | 'findWhere'    | 'fetchgraph' | [members: JoinType.INNER]
+    }
+
+    private void saveProSquadOfProLeague() {
+        RequestedJoinSubgraphFetchProLeague p1 = new RequestedJoinSubgraphFetchProLeague(name: 'p1').addToSponsors(name: 'q1').addToSponsors(name: 'q2').save(failOnError: true)
+        new RequestedJoinSubgraphFetchProSquad(name: 's4', league: p1).addToMembers(name: 'm4').addToMembers(name: 'm5').addToScouts(name: 'r1').addToScouts(name: 'r2').save(failOnError: true, flush: true)
+        manager.session.clear()
+    }
+
+    private Object findWithScoutsSubgraph(String form, String method, String hint, Map fetch, String sort) {
+        RootGraph graph = manager.hibernateSession.createEntityGraph(RequestedJoinSubgraphFetchSquad)
+        switch (form) {
+            case 'addSubclassSubgraph(ProSquad)':
+                graph.addSubclassSubgraph(RequestedJoinSubgraphFetchProSquad).addAttributeNodes('scouts')
+                break
+            case 'addTreatedSubgraph(ProSquad)':
+                graph.addTreatedSubgraph(RequestedJoinSubgraphFetchProSquad).addAttributeNodes('scouts')
+                break
+            default:
+                throw new IllegalArgumentException(form)
+        }
+        Map arguments = [fetch: fetch] + (sort ? [sort: sort, order: 'asc'] : [:]) + [("jakarta.persistence.$hint".toString()): graph]
+        method == 'findWhere' ?
+                RequestedJoinSubgraphFetchSquad.findWhere([name: 's4'], arguments) :
+                RequestedJoinSubgraphFetchSquad.findAllWhere([name: 's4'], arguments)
+    }
+
+    private static List<Map> observedWithScouts(Object result) {
+        List<RequestedJoinSubgraphFetchSquad> squads = result instanceof Collection ? result as List : [result]
+        List<List<String>> loaded = squads.collect { RequestedJoinSubgraphFetchSquad squad ->
+            boolean league = Hibernate.isInitialized(squad.league)
+            [members: Hibernate.isInitialized(squad.members), league: league,
+             sponsors: league && Hibernate.isInitialized(((RequestedJoinSubgraphFetchProLeague) Hibernate.unproxy(squad.league)).sponsors),
+             scouts: Hibernate.isInitialized(((RequestedJoinSubgraphFetchProSquad) squad).scouts)].findAll { String name, boolean initialized -> initialized }.keySet().toList()
+        }
+        [squads, loaded].transpose().collect { RequestedJoinSubgraphFetchSquad squad, List<String> initialized ->
+            RequestedJoinSubgraphFetchProLeague league = (RequestedJoinSubgraphFetchProLeague) Hibernate.unproxy(squad.league)
+            [name: squad.name, type: squad.getClass(), loaded: initialized,
+             members: squad.members.countBy { RequestedJoinSubgraphFetchMember member -> member.name },
+             sponsors: league.sponsors.countBy { RequestedJoinSubgraphFetchSponsor sponsor -> sponsor.name },
+             scouts: ((RequestedJoinSubgraphFetchProSquad) squad).scouts.countBy { RequestedJoinSubgraphFetchScout scout -> scout.name }]
+        }
+    }
+
     private void saveSquadOfProLeague() {
         RequestedJoinSubgraphFetchProLeague p1 = new RequestedJoinSubgraphFetchProLeague(name: 'p1').addToSponsors(name: 'q1').addToSponsors(name: 'q2').save(failOnError: true)
         new RequestedJoinSubgraphFetchSquad(name: 's4', league: p1).addToMembers(name: 'm4').addToMembers(name: 'm5').save(failOnError: true, flush: true)
@@ -545,6 +679,18 @@ class RequestedJoinSubgraphFetchSquad {
     static constraints = {
         league nullable: true
     }
+}
+
+@Entity
+class RequestedJoinSubgraphFetchProSquad extends RequestedJoinSubgraphFetchSquad {
+    Collection<RequestedJoinSubgraphFetchScout> scouts
+    static hasMany = [scouts: RequestedJoinSubgraphFetchScout]
+}
+
+@Entity
+class RequestedJoinSubgraphFetchScout {
+    String name
+    static belongsTo = [squad: RequestedJoinSubgraphFetchProSquad]
 }
 
 @Entity
