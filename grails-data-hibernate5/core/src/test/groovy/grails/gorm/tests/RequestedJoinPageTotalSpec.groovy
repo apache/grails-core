@@ -116,7 +116,7 @@ class RequestedJoinPageTotalSpec extends GrailsDataTckSpec<GrailsDataHibernate5T
         }
 
         then:
-        // Hibernate 7: [pages: [[names: ['A'], total: 2], [names: ['B'], total: 2], [names: [], total: 2], [names: [], total: 2]], count: 2]
+        // Hibernate 7: the same pages and totals, and count 3
         [pages: pages, count: count] == [pages: [
                 [names: ['A'], total: 3], [names: ['A'], total: 3],
                 [names: ['B'], total: 3], [names: [], total: 3]],

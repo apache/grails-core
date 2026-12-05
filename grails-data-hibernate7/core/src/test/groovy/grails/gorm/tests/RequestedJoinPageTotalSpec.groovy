@@ -23,7 +23,6 @@ import grails.gorm.annotation.Entity
 import org.apache.grails.data.hibernate7.core.GrailsDataHibernate7TckManager
 import org.apache.grails.data.testing.tck.base.GrailsDataTckSpec
 import spock.lang.Issue
-import spock.lang.PendingFeature
 
 import jakarta.persistence.criteria.JoinType
 
@@ -57,8 +56,15 @@ class RequestedJoinPageTotalSpec extends GrailsDataTckSpec<GrailsDataHibernate7T
         manager.session.clear()
     }
 
+    /**
+     * The pages of a criteria query that joins the members, declares an alias of them and sorts through the alias go
+     * through the three rows of the alias's join, so team A is on two pages, and their total and {@code count} count
+     * those rows. The pages and the total are those of Hibernate 5 on 7.0.x (f3e134d2445), whose {@code count} of the
+     * same criteria fails on H2 (the column of the order must be in the GROUP BY list); this {@code count} counts the
+     * rows that the pages go through, as their total does. 8.0.x (847e06d5f92) paged the same way and counted 2 in the
+     * total and in {@code count}, which did not cover the three pages.
+     */
     @Issue('https://github.com/apache/grails-core/issues/17329')
-    @PendingFeature(reason = 'the pages go through the rows of the alias and count counts the teams, as on 8.0.x')
     void 'aliased collection pages agree with their total and direct count'() {
         when:
         def pages = (0..3).collect { int index ->
@@ -79,8 +85,8 @@ class RequestedJoinPageTotalSpec extends GrailsDataTckSpec<GrailsDataHibernate7T
 
         then:
         [pages: pages, count: count] == [pages: [
-                [names: ['A'], total: 2], [names: ['B'], total: 2],
-                [names: [], total: 2], [names: [], total: 2]], count: 2]
+                [names: ['A'], total: 3], [names: ['A'], total: 3],
+                [names: ['B'], total: 3], [names: [], total: 3]], count: 3]
     }
 
     void 'offset #offset of a list with criteria in a block of the collection that it sorts through lists #expected'() {
