@@ -118,6 +118,7 @@ class ${name}Inner {
 class ${name}Category {
     Integer qty
     ${name}Inner inner
+    ${name}Category other
     static embedded = ['inner']
 }
 
@@ -161,6 +162,40 @@ class ${name} {
             'a collection of a class that is no entity in an embedded value': 'stats { tags { QUERY } }',
             'a collection of entities in an embedded value'  : 'stats { categories { QUERY } }',
     ].asImmutable()
+
+    // the property that the comparison is on decides, however the query gets to it: a block, a dotted path of one step or of several.
+    // A dotted path to a property of an entity inside the block of an embedded value is built over the entity, as its block is
+    private static final Map<String, List> DOTTED_PATHS = [
+            'an entity in an embedded value'                              : ['stats { category.qty > QUERY }', false],
+            'an entity of an entity in an embedded value'                 : ['stats { category.other.qty > QUERY }', false],
+            'a collection of entities in an embedded value'               : ['stats { categories.qty > QUERY }', false],
+            'an entity outside any embedded value'                        : ['direct.qty > QUERY', false],
+            'an entity of an entity outside any embedded value'           : ['direct.other.qty > QUERY', false],
+            'an embedded value of an entity in an embedded value'         : ['stats { category.inner.qty > QUERY }', true],
+            'a collection of a class that is no entity in an embedded value': ['stats { tags.qty > QUERY }', true],
+    ].asImmutable()
+
+    void "the call #receiver#function(#arguments) compared with the property of #path as a dotted path is #outcome"() {
+        given:
+        String body = DOTTED_PATHS[path][0].replace('QUERY', "${receiver}${function}(${arguments})")
+
+        when:
+        MultipleCompilationErrorsException error = null
+        try {
+            compileEntityInEmbedded(body)
+        } catch (MultipleCompilationErrorsException e) {
+            error = e
+        }
+
+        then:
+        (error != null) == refused
+        !refused || error.message.contains('inside the block of the embedded property')
+
+        where:
+        [path, function, receiver, arguments] << [DOTTED_PATHS.keySet().toList(), ['avg', 'max', 'sum', 'count'], ['', 'helpers.'], ['qty', '']].combinations()
+        refused = DOTTED_PATHS[path][1] && receiver == '' && arguments == 'qty'
+        outcome = refused ? 'refused' : 'compiled'
+    }
 
     void "the call #receiver#function(#arguments) inside the block of #path is #outcome"() {
         given:

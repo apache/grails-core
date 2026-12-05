@@ -904,13 +904,9 @@ public class DetachedCriteriaTransformer extends ClassCodeVisitorSupport {
                 // the block of an entity inside the block of an embedded value, or of a collection of entities, is built over the entity, so
                 // an aggregate in it is built over an entity as it is anywhere else: the embedded properties it is inside of are set aside
                 // until it ends. The block of a collection of another class, one that is no entity, keeps them
-                java.util.ArrayDeque<String> outerEmbedded = type != null && AstUtils.isDomainClass(type) && !embeddedPath.isEmpty() ?
-                        new java.util.ArrayDeque<>(embeddedPath) : null;
+                java.util.ArrayDeque<String> outerEmbedded = setAsideEmbedded(type);
                 try {
                     if (type != null) {
-                        if (outerEmbedded != null) {
-                            embeddedPath.clear();
-                        }
                         if (enteredEmbedded) {
                             embeddedPath.addLast(methodName);
                         }
@@ -923,9 +919,7 @@ public class DetachedCriteriaTransformer extends ClassCodeVisitorSupport {
                     if (enteredEmbedded) {
                         embeddedPath.removeLast();
                     }
-                    if (outerEmbedded != null) {
-                        embeddedPath.addAll(outerEmbedded);
-                    }
+                    restoreEmbedded(outerEmbedded);
                 }
             }
         }
@@ -1089,6 +1083,28 @@ public class DetachedCriteriaTransformer extends ClassCodeVisitorSupport {
         return isThis && hasOneArg && SUPPORTED_FUNCTIONS.contains(methodName);
     }
 
+    /**
+     * Sets the embedded properties that the query is inside of aside when it enters an entity, however it gets there: the block of
+     * the entity, or a dotted path to it. What follows is built over the entity, so an aggregate in it is built over an entity as it
+     * is anywhere else. The class that is no entity, one of a collection of another class or an embedded value, keeps them.
+     *
+     * @return what to give back to {@link #restoreEmbedded}, or null when nothing was set aside
+     */
+    private java.util.ArrayDeque<String> setAsideEmbedded(ClassNode type) {
+        if (type == null || embeddedPath.isEmpty() || !AstUtils.isDomainClass(type)) {
+            return null;
+        }
+        java.util.ArrayDeque<String> outer = new java.util.ArrayDeque<>(embeddedPath);
+        embeddedPath.clear();
+        return outer;
+    }
+
+    private void restoreEmbedded(java.util.ArrayDeque<String> outer) {
+        if (outer != null) {
+            embeddedPath.addAll(outer);
+        }
+    }
+
     private void handleFunctionCall(BlockStatement newCode, String operator, Expression rightExpression, String functionName, Expression propertyNameExpression) {
         ArgumentListExpression newArgs = new ArgumentListExpression();
         ArgumentListExpression constructorArgs = new ArgumentListExpression();
@@ -1174,6 +1190,7 @@ public class DetachedCriteriaTransformer extends ClassCodeVisitorSupport {
                         String associationProperty = pe.getPropertyAsString();
                         List<String> associationPropertyNames = getPropertyNamesForAssociation(type);
                         ClassNode existing = this.currentClassNode;
+                        java.util.ArrayDeque<String> outerEmbedded = setAsideEmbedded(type);
                         try {
 
                             this.currentClassNode = type;
@@ -1185,6 +1202,7 @@ public class DetachedCriteriaTransformer extends ClassCodeVisitorSupport {
                             }
                         } finally {
                             this.currentClassNode = existing;
+                            restoreEmbedded(outerEmbedded);
                         }
                     }
                 }
@@ -1252,6 +1270,7 @@ public class DetachedCriteriaTransformer extends ClassCodeVisitorSupport {
                         sourceUnit.getErrorCollector().addError(new LocatedMessage("Cannot query property \"" + associationProperty + "\" - no such property on class " + type.getName() + " exists.", Token.newString(propertyName, pe.getLineNumber(), pe.getColumnNumber()), sourceUnit));
                     }
                     ClassNode existing = this.currentClassNode;
+                    java.util.ArrayDeque<String> outerEmbedded = setAsideEmbedded(type);
                     try {
                         this.currentClassNode = type;
                         if (functionName != null) {
@@ -1260,6 +1279,7 @@ public class DetachedCriteriaTransformer extends ClassCodeVisitorSupport {
                             addCriteriaCallMethodExpression(currentBody, operator, pe, oppositeSide, associationProperty, associationPropertyNames, hasNoProperties, variableScope);
                         }
                     } finally {
+                        restoreEmbedded(outerEmbedded);
                         this.currentClassNode = existing;
                     }
                     MethodCallExpression domainDelegateCall = new MethodCallExpression(new VariableExpression("delegate"), actualPropertyName, arguments);
