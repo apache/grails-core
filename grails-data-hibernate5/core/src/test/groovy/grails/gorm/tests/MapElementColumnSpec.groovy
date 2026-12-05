@@ -168,6 +168,31 @@ class MapElementColumnSpec extends Specification {
         [kind, how, owner, property, collectionType, registeredAsElementType, registration] << userCollectionTypeRows()
     }
 
+    @Unroll
+    void "a user collection type that a #kind names #how is its collection type, #registration, when the context class loader sees #sees"() {
+        given: 'the class loader of the thread is the one of another module, as in a worker of a pool'
+        ClassLoader original = Thread.currentThread().contextClassLoader
+        if (isolated) {
+            Thread.currentThread().contextClassLoader = new ClassLoader(null) { }
+        }
+        HibernateDatastore other = null
+
+        when:
+        other = new HibernateDatastore(owner)
+
+        then: 'the class is resolved as Hibernate resolves it, whichever loader the thread has'
+        other.metadata.getCollectionBinding(owner.name + '.' + property).typeName == collectionType.name
+
+        cleanup:
+        Thread.currentThread().contextClassLoader = original
+        other?.close()
+
+        where:
+        [kind, how, owner, property, collectionType, registeredAsElementType, registration, isolated] <<
+                userCollectionTypeRows().collectMany { List row -> [false, true].collect { boolean isolated -> row + [isolated] } }
+        sees = isolated ? 'nothing of the application' : 'the application'
+    }
+
     private static List userCollectionTypeRows() {
         List rows = []
         [
