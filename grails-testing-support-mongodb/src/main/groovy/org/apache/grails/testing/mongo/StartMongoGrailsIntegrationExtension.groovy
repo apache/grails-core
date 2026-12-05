@@ -26,19 +26,41 @@ import org.testcontainers.utility.DockerImageName
 
 /**
  * While unit tests can spin up as many Mongo instances as they desire, integration tests require a fully running
- * server.  This extension will start a single MongoDB instance for the life of the entire test run if an existing
- * instance is not detected.  If the container cannot be started, for example because Docker is not available, the
- * specifications annotated with {@code @Integration} fail with the reason, and the other specifications still run.
+ * server.  This extension will start a single MongoDB instance for the life of the entire test run, or use the
+ * MongoDB listening on {@code localhost:27017} instead when the {@code mongodbUseRunningServer} system property is
+ * {@code true}.
+ *
+ * <p>The application is given the server through the {@code grails.mongodb.host} and {@code grails.mongodb.port}
+ * system properties, and {@link MongoIntegrationTestEnvironmentPostProcessor} points a {@code grails.mongodb.url} of
+ * its configuration at the server, so the integration tests use the database of the application's configuration
+ * whether a container was started or not.</p>
+ *
+ * <p>If the container cannot be started, for example because Docker is not available, the specifications annotated
+ * with {@code @Integration} fail with the reason, and the other specifications still run.</p>
  *
  * @since 7.0.0
  * @author James Daugherty
  */
 class StartMongoGrailsIntegrationExtension extends AbstractMongoGrailsExtension implements IGlobalExtension {
 
+    /**
+     * The system property that, set to {@code true}, has the integration tests use the MongoDB listening on
+     * {@code localhost:27017} instead of a container, such as where Docker is not available. A container is started
+     * otherwise, even when MongoDB listens there, as that server can hold data the tests must not change.
+     *
+     * @since 9.0.0
+     */
+    static final String USE_RUNNING_SERVER_PROPERTY = 'mongodbUseRunningServer'
+
     static GenericContainer dbContainer
+
+    /**
+     * The connection string of the MongoDB server the integration tests use, without a database, such as
+     * {@code mongodb://localhost:27017}; {@code null} outside an integration test run.
+     */
     static String connectionString
 
-    // why the container could not be started when no MongoDB was running either, for the integration specifications
+    // why the container could not be started, for the integration specifications
     private Exception containerFailure
 
     @Override
@@ -47,7 +69,14 @@ class StartMongoGrailsIntegrationExtension extends AbstractMongoGrailsExtension 
             return
         }
 
-        if (!isMongoAlreadyRunning()) {
+        String host
+        int port
+        if (Boolean.getBoolean(USE_RUNNING_SERVER_PROPERTY)) {
+            System.out.println("Using the MongoDB on localhost:${DEFAULT_MONGO_PORT}, as the ${USE_RUNNING_SERVER_PROPERTY} system property is true")
+            host = 'localhost'
+            port = DEFAULT_MONGO_PORT
+        }
+        else {
             System.out.println("Starting MongoDB container on port ${DEFAULT_MONGO_PORT}")
             DockerImageName dockerImage = getDesiredMongoDockerName()
             try {
@@ -59,31 +88,23 @@ class StartMongoGrailsIntegrationExtension extends AbstractMongoGrailsExtension 
                 System.err.println("The MongoDB container could not be started, so the @Integration specifications fail: ${e.message}")
                 return
             }
-
-            System.setProperty('grails.mongodb.host', dbContainer.getHost())
-            System.setProperty('grails.mongodb.port', dbContainer.getMappedPort(DEFAULT_MONGO_PORT) as String)
-            connectionString = createConnectionString(dbContainer.getHost(), dbContainer.getMappedPort(DEFAULT_MONGO_PORT))
-            System.setProperty('grails.mongodb.url', connectionString)
+            host = dbContainer.host
+            port = dbContainer.getMappedPort(DEFAULT_MONGO_PORT)
         }
-        else {
-            // Assume the defaults, for consistency, set the same variables
-            System.out.println("MongoDB is already running on localhost:${DEFAULT_MONGO_PORT}")
 
-            System.setProperty('grails.mongodb.host', 'localhost')
-            System.setProperty('grails.mongodb.port', DEFAULT_MONGO_PORT as String)
-            connectionString = "mongodb://localhost:${DEFAULT_MONGO_PORT as String}/myDb" as String
-            System.setProperty('spring.data.mongodb.uri', connectionString)
-        }
+        System.setProperty('grails.mongodb.host', host)
+        System.setProperty('grails.mongodb.port', port as String)
+        connectionString = "mongodb://${host}:${port}" as String
     }
 
     /**
-     * Fails a specification annotated with {@code @Integration} when MongoDB is neither running nor could be started
-     * in a container. Spock reports the exception as the failure of that specification only.
+     * Fails a specification annotated with {@code @Integration} when the MongoDB container could not be started.
+     * Spock reports the exception as the failure of that specification only.
      */
     @Override
     void visitSpec(SpecInfo spec) {
         if (containerFailure && isIntegrationSpec(spec)) {
-            throw new IllegalStateException("MongoDB is not running on localhost:${DEFAULT_MONGO_PORT}, and the MongoDB container for the integration tests could not be started. Start MongoDB on localhost:${DEFAULT_MONGO_PORT}, or make Docker available.", containerFailure)
+            throw new IllegalStateException("The MongoDB container for the integration tests could not be started. Make Docker available, or set the ${USE_RUNNING_SERVER_PROPERTY} system property to true to use a MongoDB on localhost:${DEFAULT_MONGO_PORT}.", containerFailure)
         }
     }
 
@@ -91,6 +112,7 @@ class StartMongoGrailsIntegrationExtension extends AbstractMongoGrailsExtension 
 
     @Override
     void stop() {
+        connectionString = null
         if (dbContainer) {
             dbContainer.stop()
             dbContainer = null

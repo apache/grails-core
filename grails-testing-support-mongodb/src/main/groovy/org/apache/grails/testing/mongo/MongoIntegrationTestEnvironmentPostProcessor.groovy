@@ -1,0 +1,177 @@
+/*
+ * Licensed to the Apache Software Foundation (ASF) under one
+ * or more contributor license agreements.  See the NOTICE file
+ * distributed with this work for additional information
+ * regarding copyright ownership.  The ASF licenses this file
+ * to you under the Apache License, Version 2.0 (the
+ * "License"); you may not use this file except in compliance
+ * with the License.  You may obtain a copy of the License at
+ *
+ *   https://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing,
+ * software distributed under the License is distributed on an
+ * "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY
+ * KIND, either express or implied.  See the License for the
+ * specific language governing permissions and limitations
+ * under the License.
+ */
+
+package org.apache.grails.testing.mongo
+
+import java.util.regex.Matcher
+import java.util.regex.Pattern
+
+import groovy.transform.CompileStatic
+
+import org.springframework.boot.EnvironmentPostProcessor
+import org.springframework.boot.SpringApplication
+import org.springframework.core.Ordered
+import org.springframework.core.env.ConfigurableEnvironment
+import org.springframework.core.env.MapPropertySource
+import org.springframework.core.env.PropertySourcesPropertyResolver
+
+/**
+ * Points the {@code grails.mongodb.url} of the application's configuration at the MongoDB server that
+ * {@link StartMongoGrailsIntegrationExtension} provides for the integration tests, and keeps the database of that URL.
+ * The hosts, credentials and options of the configured URL are not used, and a placeholder in them need not be set.
+ *
+ * <p>When the integration tests use the MongoDB listening on {@code localhost:27017}, as the
+ * {@code mongodbUseRunningServer} system property asks, a configured URL that names that server among its hosts, such
+ * as one with the credentials the server needs, is left as it is; {@code localhost}, {@code 127.0.0.1}
+ * and {@code [::1]} name the same server. An application configured without {@code grails.mongodb.url} is then given
+ * the server through the {@code grails.mongodb.host} and {@code grails.mongodb.port} system properties that the
+ * extension sets, and keeps its database and credentials.</p>
+ *
+ * <p>A container that the extension starts has no users, so no credentials of the configuration reach it. An
+ * application configured without {@code grails.mongodb.url}, or with one that is not a MongoDB connection string and
+ * that GORM therefore does not read either, such as a placeholder that is not set, is given the container as a URL
+ * without a database, which GORM reads in place of the host, the port, the username and the password of the
+ * configuration, choosing the database as it does without a URL.</p>
+ *
+ * <p>Outside an integration test run, when the extension provides no server, the configuration is left as it is.</p>
+ *
+ * @since 9.0.0
+ */
+@CompileStatic
+class MongoIntegrationTestEnvironmentPostProcessor implements EnvironmentPostProcessor, Ordered {
+
+    public static final String PROPERTY_SOURCE_NAME = 'grailsMongoIntegrationTest'
+    public static final String URL_PROPERTY = 'grails.mongodb.url'
+
+    // the scheme and the credentials, then the hosts, then the path that names the database, up to the options
+    private static final Pattern CONNECTION_STRING = ~'^mongodb(?:\\+srv)?://(?:[^@/]*@)?([^/?]*)(/[^?]*)?'
+
+    // a host, a bracketed IPv6 address among them, and its port without the zeros it starts with, as the driver reads
+    // the port as a number
+    private static final Pattern HOST = ~'^(\\[[^\\]]*\\]|[^:]*)(?::0*(\\d+))?$'
+
+    private static final Set<String> LOOPBACK = ['localhost', '127.0.0.1', '[::1]'] as Set<String>
+
+    private static final String DEFAULT_PORT = '27017'
+
+    private static final String PLACEHOLDER_PREFIX = '${'
+
+    private static final char PLACEHOLDER_SUFFIX = '}' as char
+
+    private static final char BLANK = '_' as char
+
+    @Override
+    void postProcessEnvironment(ConfigurableEnvironment environment, SpringApplication application) {
+        val server = StartMongoGrailsIntegrationExtension.connectionString
+        if (!server) {
+            return
+        }
+        val containerStarted = StartMongoGrailsIntegrationExtension.dbContainer != null
+        // Read with the placeholders that are not set left in it: only the database of the URL is kept, so a
+        // placeholder in its hosts, credentials or options, such as one set only where the application is deployed,
+        // must not stop the tests. One in the database is still resolved when the application reads the URL.
+        val resolver = new PropertySourcesPropertyResolver(environment.propertySources).tap {
+            ignoreUnresolvableNestedPlaceholders = true
+        }
+        val url = resolver.getProperty(URL_PROPERTY) ?: ''
+        val matcher = CONNECTION_STRING.matcher(withPlaceholdersBlanked(url))
+        if (!matcher.find()) {
+            // GORM ignores a URL that is not a connection string, such as a placeholder that is not set, and without a
+            // URL it sends the username and password of the configuration with the host and port
+            if (containerStarted) {
+                useUrl(environment, server)
+            }
+            return
+        }
+        if (!containerStarted && namesServer(part(url, matcher, 1), server)) {
+            return
+        }
+        useUrl(environment, server + part(url, matcher, 2))
+    }
+
+    /**
+     * The URL with each placeholder in it, such as {@code ${mongodb/host}}, blanked out, so that a slash, an at sign
+     * or a question mark in a placeholder that is not set ends no part of the URL. The URL keeps its length, so the
+     * parts found in it are taken from the URL itself, with their placeholders.
+     */
+    private static String withPlaceholdersBlanked(String url) {
+        val blanked = new StringBuilder(url)
+        var depth = 0
+        for (var i = 0; i < url.length(); i++) {
+            if (url.startsWith(PLACEHOLDER_PREFIX, i)) {
+                depth++
+            }
+            if (depth > 0) {
+                if (url.charAt(i) == PLACEHOLDER_SUFFIX) {
+                    depth--
+                }
+                blanked.setCharAt(i, BLANK)
+            }
+        }
+        blanked.toString()
+    }
+
+    /**
+     * A part of the URL that a group of the matcher found in it with its placeholders blanked, or an empty string
+     * when the URL has no such part.
+     */
+    private static String part(String url, Matcher matcher, int group) {
+        matcher.start(group) < 0 ? '' : url.substring(matcher.start(group), matcher.end(group))
+    }
+
+    private static void useUrl(ConfigurableEnvironment environment, String url) {
+        environment.propertySources.addFirst(new MapPropertySource(PROPERTY_SOURCE_NAME,
+                [(URL_PROPERTY): url] as Map<String, Object>))
+    }
+
+    /**
+     * Whether the hosts of a URL, such as {@code db1.example.com:27018,db2.example.com}, include the server, given as
+     * a connection string such as {@code mongodb://localhost:27017}.
+     */
+    private static boolean namesServer(String hosts, String server) {
+        val serverMatcher = CONNECTION_STRING.matcher(server)
+        if (!serverMatcher.find()) {
+            return false
+        }
+        val serverAddress = address(serverMatcher.group(1))
+        return hosts.split(',').any { String host -> address(host) == serverAddress }
+    }
+
+    /**
+     * A host with its port, MongoDB's default port when it has none, and with {@code localhost} for each name of the
+     * loopback address.
+     */
+    private static String address(String host) {
+        val name = host.trim().toLowerCase(Locale.ROOT)
+        val matcher = HOST.matcher(name)
+        if (!matcher.matches()) {
+            return name
+        }
+        val hostName = matcher.group(1)
+        return (LOOPBACK.contains(hostName) ? 'localhost' : hostName) + ':' + (matcher.group(2) ?: DEFAULT_PORT)
+    }
+
+    /**
+     * Runs after the application's configuration has been loaded.
+     */
+    @Override
+    int getOrder() {
+        Ordered.LOWEST_PRECEDENCE
+    }
+}

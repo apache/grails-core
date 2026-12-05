@@ -651,6 +651,15 @@ The cache annotations and `GrailsCacheAdminService` cache with the bean named `g
 - Search the main sources for classes implementing `ASTTransformation` that the pages apply. Move them to `src/ast` or a library to have the pages compiled again when only what they do changes; one in the main sources is compared by its ABI only, and its pages keep the previous result until a change they can see, or a `clean`.
 - A `GroovyPageForkCompileTask` the build registers itself still compares its whole `classpath` by content unless it sets `projectClasses`.
 
+## MongoDB Integration Tests Start a Container and Use the Database of the Application's Configuration
+
+With `grails-testing-support-mongodb`, the integration tests run against a container the library starts, even when a MongoDB listens on `localhost:27017`, which Grails 8 used instead; the new `mongodbUseRunningServer` system property, `false` by default, has them use that server. They use the database of the application's configuration: the library points a configured `grails.mongodb.url` at the server the tests use and keeps its database, without the URL's hosts, credentials and options, unless the URL names the MongoDB on `localhost:27017` that the tests use. Grails 8 used the database `myDb` in a container, and the configured URL unchanged when MongoDB was already running. The library no longer sets the `grails.mongodb.url` and `spring.data.mongodb.uri` system properties, and `StartMongoGrailsIntegrationExtension.connectionString` names the server without a database.
+
+- If the integration tests are to keep using a MongoDB on `localhost:27017`, such as where Docker is not available, set `systemProperty('mongodbUseRunningServer', 'true')` on the `integrationTest` task. If the `test` environment uses the database of an environment whose data matters, such as `development`, give the `test` environment a database of its own first.
+- Search the integration tests for `myDb`, `System.getProperty('grails.mongodb.url')` and `StartMongoGrailsIntegrationExtension.connectionString`, and read the database and URL from the application's configuration instead.
+- Search for `spring.data.mongodb.uri`: an application that reads it itself sets it in the configuration of its `test` environment.
+- Integration tests whose `grails.mongodb.url` names another server, while a MongoDB listens on `localhost:27017`, now run against the container, or against `localhost:27017` with `mongodbUseRunningServer`.
+
 # After the Upgrade
 
 ## Verification Checklist

@@ -82,11 +82,23 @@ specification or helper can still need the container.
 
 == Integration Testing
 
-For integration tests, Spock global extensions start a single MongoDB container for the test run when MongoDB is not already listening on port `27017`. Connection details are exposed via system properties such as `grails.mongodb.url`, `grails.mongodb.host`, and `grails.mongodb.port`.
+For integration tests, a Spock global extension starts one MongoDB container for the test run and stops it when the test run ends. When the `mongodbUseRunningServer` system property is `true`, the integration tests use the MongoDB listening on `localhost:27017` instead, which the extension neither starts nor stops.
 
-The extension stops a container it started when the test run ends. It does not stop an existing MongoDB server.
+The application is given the server through the `grails.mongodb.host` and `grails.mongodb.port` system properties. When its configuration sets `grails.mongodb.url`, the URL is pointed at the server and keeps the database it names; the hosts, credentials and options of the configured URL are not used, and a placeholder in them need not be set. With `mongodbUseRunningServer`, a URL that names the MongoDB listening on `localhost:27017`, such as one with the credentials that server needs, is left as it is. A container that the extension starts has no users, so the credentials of the configuration are not sent to it, from a URL or from `grails.mongodb.username` and `grails.mongodb.password`. The integration tests therefore use the database of the application's configuration for the `test` environment, on the container or on the running MongoDB. Without a database in the URL, GORM chooses the database as it does outside the tests, from `grails.mongodb.databaseName` for example.
 
-Since Grails 7.0.18, if MongoDB is not listening on port `27017` and the container cannot be started, for example because Docker is not available, every specification annotated with `@Integration` fails with the reason, and the other specifications still run.
+The Grails configuration reads the process environment before any other source, so an environment variable that sets `grails.mongodb.url`, such as `GRAILS_MONGODB_URL`, wins over the URL the integration tests are given. The tests then use the server that the variable names, so leave it unset when they run.
+
+The extension starts a container even when a MongoDB listens on `localhost:27017`, as that server can hold data that the integration tests must not change, such as the database of the `development` environment when the `test` environment uses the same one. To have the integration tests use that server, for example where Docker is not available, give the `test` environment a database of its own if the server holds data that matters, and set the `mongodbUseRunningServer` system property:
+
+[source,groovy]
+.build.gradle
+----
+tasks.named('integrationTest') {
+    systemProperty('mongodbUseRunningServer', 'true')
+}
+----
+
+Since Grails 7.0.18, if the container cannot be started, for example because Docker is not available, every specification annotated with `@Integration` fails with the reason, and the other specifications still run.
 
 == MongoDB Container Version
 
