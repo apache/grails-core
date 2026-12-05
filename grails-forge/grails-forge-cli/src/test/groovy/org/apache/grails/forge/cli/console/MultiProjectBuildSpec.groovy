@@ -369,7 +369,9 @@ class MultiProjectBuildSpec extends CommandSpec implements CommandFixture {
         when:
         int exit = run('apps/admin/grails-app', 'run-app', '--detach', '--port', port as String, '--ready-timeout', '600')
         File record = new File(root, 'apps/admin/.grails/run/app.json')
-        started = (new JsonSlurper().parse(record) as Map).pid as long
+        // what was recorded is ended in the cleanup whatever follows; a run-app that failed recorded nothing, and fails here with why
+        started = record.isFile() ? (new JsonSlurper().parse(record) as Map).pid as Long : null
+        DetachedStart.answered(exit, new File(root, 'apps/admin'), port, out.toString())
 
         then: 'the record is in the project, not where the command was given or at the root of the build'
         exit == 0
