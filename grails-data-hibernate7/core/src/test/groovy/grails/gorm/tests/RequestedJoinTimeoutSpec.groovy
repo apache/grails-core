@@ -47,8 +47,9 @@ import org.grails.orm.hibernate.HibernateDatastore
 /**
  * The {@code timeout} argument of a static {@code list}, {@code findWhere} and {@code findAllWhere} reaches the JDBC
  * statement with and without a requested join type: a session that gives every query a timeout of one second, an
- * omitted timeout takes it, an explicit zero takes its place, and a positive timeout wins. The {@code fetchSize}
- * argument and hint of these calls reach the JDBC statement as well, with and without a sort.
+ * omitted timeout takes it, an explicit zero takes its place, and a positive timeout wins, also inside a transaction
+ * with a timeout. The {@code fetchSize} argument and hint of these calls reach the JDBC statement as well, with and
+ * without a sort.
  */
 class RequestedJoinTimeoutSpec extends Specification {
 
@@ -178,6 +179,38 @@ class RequestedJoinTimeoutSpec extends Specification {
     }
 
     /**
+     * The sorted {@code findWhere} and {@code findAllWhere} of the feature above with a join type for the author,
+     * {@code fetch: [author: JoinType.LEFT]}: an omitted timeout takes the one second of the session and a positive
+     * timeout wins, as without a join type and as on 8.0.x (847e06d5f92). GORM for Hibernate 5 sets no timeout on the
+     * statement for an omitted one, as for the calls without a sort (the specification of the same name of its module).
+     */
+    @Unroll
+    void 'sorted #api with a join type and timeout #setting executes with JDBC timeout #expectedTimeout'() {
+        given:
+        Map arguments = [sort: 'title', fetch: [author: JoinType.LEFT]]
+        if (setting != 'omitted') {
+            arguments.timeout = 3
+        }
+
+        when:
+        Map observed = observe(api, arguments, true)
+
+        then:
+        [titles: observed.titles, failure: observed.failure, statements: observed.statements.size(),
+         lastAssignment: observed.statements.collect { it.timeoutAssignments ? it.timeoutAssignments.last() : null },
+         atExecution: observed.statements*.timeoutAtExecution] ==
+                [titles: ['Timeout book'], failure: null, statements: 1, lastAssignment: [expectedTimeout],
+                 atExecution: [expectedTimeout]]
+
+        where:
+        api            | setting    || expectedTimeout
+        'findWhere'    | 'omitted'  || 1
+        'findWhere'    | 'positive' || 3
+        'findAllWhere' | 'omitted'  || 1
+        'findAllWhere' | 'positive' || 3
+    }
+
+    /**
      * A sorted {@code findWhere} and {@code findAllWhere} with {@code timeout: 0} execute with a JDBC timeout of zero,
      * which takes the place of the one second of the session, as the same call without a sort does, and as GORM for
      * Hibernate 5 does with and without a sort. Hibernate 7 leaves a timeout that is not positive out of the criteria
@@ -198,6 +231,111 @@ class RequestedJoinTimeoutSpec extends Specification {
 
         where:
         api << ['findWhere', 'findAllWhere']
+    }
+
+    /**
+     * The sorted calls of the feature above with a join type for the author: {@code timeout: 0} executes with a JDBC
+     * timeout of zero, as the same call without a sort does, and as GORM for Hibernate 5 does with and without a sort.
+     * Hibernate 7 runs the sorted call with a join type as the sorted call without one, as on 8.0.x (847e06d5f92), and
+     * leaves the timeout of zero out of its criteria query, so the statement takes the one second of the session.
+     */
+    @PendingFeature
+    @Issue('https://github.com/apache/grails-core/issues/17337')
+    @Unroll
+    void 'sorted #api with a join type and timeout zero executes with JDBC timeout 0'() {
+        when:
+        Map observed = observe(api, [sort: 'title', fetch: [author: JoinType.LEFT], timeout: 0], true)
+
+        then:
+        [titles: observed.titles, failure: observed.failure, statements: observed.statements.size(),
+         lastAssignment: observed.statements.collect { it.timeoutAssignments ? it.timeoutAssignments.last() : null },
+         atExecution: observed.statements*.timeoutAtExecution] ==
+                [titles: ['Timeout book'], failure: null, statements: 1, lastAssignment: [0], atExecution: [0]]
+
+        where:
+        api << ['findWhere', 'findAllWhere']
+    }
+
+    /**
+     * {@code findWhere} and {@code findAllWhere}, with and without a sort and a join type for the author, inside a
+     * transaction with a timeout of thirty seconds: an omitted timeout takes what is left of the timeout of the
+     * transaction, a positive timeout wins, and without a sort a timeout of zero takes its place. These are the values
+     * of 8.0.x (847e06d5f92) and of GORM for Hibernate 5; the sorted calls with a timeout of zero are the feature below.
+     */
+    @Unroll
+    void '#api with sorted=#sorted, a join type #typedFetch and timeout #setting in a transaction with a timeout executes with #expected'() {
+        given:
+        Map arguments = sorted ? [sort: 'title'] : [:]
+        if (typedFetch) {
+            arguments.fetch = [author: JoinType.LEFT]
+        }
+        if (setting != 'omitted') {
+            arguments.timeout = setting == 'zero' ? 0 : 3
+        }
+
+        when:
+        Map observed = observeInTransactionWithTimeout(api, arguments)
+
+        then:
+        [titles: observed.titles, failure: observed.failure, statements: observed.statements.size(),
+         atExecution: observed.statements.collect { transactionTimeoutOf(it.timeoutAtExecution) }] ==
+                [titles: ['Timeout book'], failure: null, statements: 1, atExecution: [expected]]
+
+        where:
+        api            | sorted | typedFetch | setting    || expected
+        'findWhere'    | false  | false      | 'omitted'  || 'the transaction'
+        'findWhere'    | false  | false      | 'zero'     || 0
+        'findWhere'    | false  | false      | 'positive' || 3
+        'findWhere'    | false  | true       | 'omitted'  || 'the transaction'
+        'findWhere'    | false  | true       | 'zero'     || 0
+        'findWhere'    | false  | true       | 'positive' || 3
+        'findWhere'    | true   | false      | 'omitted'  || 'the transaction'
+        'findWhere'    | true   | false      | 'positive' || 3
+        'findWhere'    | true   | true       | 'omitted'  || 'the transaction'
+        'findWhere'    | true   | true       | 'positive' || 3
+        'findAllWhere' | false  | false      | 'omitted'  || 'the transaction'
+        'findAllWhere' | false  | false      | 'zero'     || 0
+        'findAllWhere' | false  | false      | 'positive' || 3
+        'findAllWhere' | false  | true       | 'omitted'  || 'the transaction'
+        'findAllWhere' | false  | true       | 'zero'     || 0
+        'findAllWhere' | false  | true       | 'positive' || 3
+        'findAllWhere' | true   | false      | 'omitted'  || 'the transaction'
+        'findAllWhere' | true   | false      | 'positive' || 3
+        'findAllWhere' | true   | true       | 'omitted'  || 'the transaction'
+        'findAllWhere' | true   | true       | 'positive' || 3
+    }
+
+    /**
+     * A sorted {@code findWhere} and {@code findAllWhere}, with and without a join type for the author, with
+     * {@code timeout: 0} inside a transaction with a timeout execute with a JDBC timeout of zero, as the same calls
+     * without a sort do, and as GORM for Hibernate 5 does with and without a sort. Hibernate 7 leaves the timeout of zero
+     * out of the criteria query of a sorted call, as on 8.0.x (847e06d5f92), so the statement takes what is left of the
+     * timeout of the transaction.
+     */
+    @PendingFeature
+    @Issue('https://github.com/apache/grails-core/issues/17337')
+    @Unroll
+    void 'sorted #api with a join type #typedFetch and timeout zero in a transaction with a timeout executes with JDBC timeout 0'() {
+        given:
+        Map arguments = [sort: 'title', timeout: 0]
+        if (typedFetch) {
+            arguments.fetch = [author: JoinType.LEFT]
+        }
+
+        when:
+        Map observed = observeInTransactionWithTimeout(api, arguments)
+
+        then:
+        [titles: observed.titles, failure: observed.failure, statements: observed.statements.size(),
+         atExecution: observed.statements.collect { transactionTimeoutOf(it.timeoutAtExecution) }] ==
+                [titles: ['Timeout book'], failure: null, statements: 1, atExecution: [0]]
+
+        where:
+        api            | typedFetch
+        'findWhere'    | false
+        'findWhere'    | true
+        'findAllWhere' | false
+        'findAllWhere' | true
     }
 
     /**
@@ -395,6 +533,41 @@ class RequestedJoinTimeoutSpec extends Specification {
         [titles: titles, failure: failure, statements: executions.findAll { RequestedJoinTimeoutObservation execution ->
             execution.sql.toLowerCase(Locale.ROOT).contains('from requested_join_timeout_book ')
         }]
+    }
+
+    /**
+     * Runs the call in a new session and a new transaction with a timeout of thirty seconds, and records the
+     * statements that read the book.
+     */
+    private Map observeInTransactionWithTimeout(String api, Map arguments) {
+        List<String> titles = null
+        String failure = null
+        List<RequestedJoinTimeoutObservation> executions = []
+        RequestedJoinTimeoutBook.withNewSession {
+            RequestedJoinTimeoutBook.withNewTransaction([timeout: 30]) {
+                recordingDataSource.startRecording()
+                try {
+                    titles = runQuery(api, arguments).collect { RequestedJoinTimeoutBook book -> book.title }
+                }
+                catch (Exception e) {
+                    failure = e.class.simpleName
+                }
+                finally {
+                    executions = recordingDataSource.stopRecording()
+                }
+            }
+        }
+        [titles: titles, failure: failure, statements: executions.findAll { RequestedJoinTimeoutObservation execution ->
+            execution.sql.toLowerCase(Locale.ROOT).contains('from requested_join_timeout_book ')
+        }]
+    }
+
+    /**
+     * The JDBC timeout of a statement, with {@code 'the transaction'} for what is left of the thirty seconds of the
+     * transaction, which depends on when the statement runs: the timeout of three seconds and zero are kept.
+     */
+    private static Object transactionTimeoutOf(int timeout) {
+        timeout == 0 || timeout == 3 ? timeout : timeout >= 1 && timeout <= 30 ? 'the transaction' : timeout
     }
 
     private static List<RequestedJoinTimeoutBook> runQuery(String api, Map arguments) {
