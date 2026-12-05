@@ -58,10 +58,6 @@ import org.hibernate.engine.spi.PersistenceContext;
 import org.hibernate.engine.spi.SessionFactoryImplementor;
 import org.hibernate.engine.spi.SharedSessionContractImplementor;
 import org.hibernate.graph.GraphParser;
-import org.hibernate.graph.spi.AttributeNodeImplementor;
-import org.hibernate.graph.spi.GraphImplementor;
-import org.hibernate.graph.spi.RootGraphImplementor;
-import org.hibernate.graph.spi.SubGraphImplementor;
 import org.hibernate.jpa.HibernateHints;
 import org.hibernate.jpa.LegacySpecHints;
 import org.hibernate.jpa.SpecHints;
@@ -756,47 +752,17 @@ public class HibernateQuery extends Query {
     }
 
     /**
-     * The hints of the query, whose entity graph Hibernate applies without the bags that the query last built by the
-     * creator loads after it, see {@link JpaCriteriaQueryCreator#getGraphBagsLoadedAfterQuery()}.
+     * The hints of the query, without an entity graph when the sort of the query last built by the creator goes
+     * through a collection that the query loads after it, see
+     * {@link JpaCriteriaQueryCreator#isSortedThroughCollectionLoadedAfterQuery()}.
      */
     private Map<String, Object> hintsOf(JpaCriteriaQueryCreator<?> creator) {
-        Set<String> loadedAfter = creator.getGraphBagsLoadedAfterQuery();
-        String applied = null;
-        for (String name : hints.keySet()) {
-            if (ENTITY_GRAPH_HINTS.contains(name)) {
-                applied = name;
-            }
-        }
-        if (loadedAfter.isEmpty() || applied == null) {
+        if (!creator.isSortedThroughCollectionLoadedAfterQuery()) {
             return hints;
         }
-        Object value = hints.get(applied);
-        EntityGraph<?> graph = value instanceof EntityGraph<?> given ? given : value instanceof String text ? readEntityGraph(text) : null;
-        if (!(graph instanceof RootGraphImplementor<?> rootGraph)) {
-            return hints;
-        }
-        RootGraphImplementor<?> withoutBags = rootGraph.makeCopy(true);
-        loadedAfter.forEach(path -> removeAttributeNode(withoutBags, path.split("\\."), 0));
         Map<String, Object> result = new LinkedHashMap<>(hints);
-        result.put(applied, withoutBags);
+        result.keySet().removeAll(ENTITY_GRAPH_HINTS);
         return result;
-    }
-
-    /**
-     * Removes the attribute node at the end of a path from a copy of a graph, from each subgraph of the attribute
-     * nodes before it.
-     */
-    private static void removeAttributeNode(GraphImplementor<?> graph, String[] path, int index) {
-        if (index == path.length - 1) {
-            graph.removeAttributeNode(path[index]);
-            return;
-        }
-        AttributeNodeImplementor<?, ?, ?> node = graph.findAttributeNode(path[index]);
-        if (node != null) {
-            for (SubGraphImplementor<?> subgraph : node.getSubGraphs().values()) {
-                removeAttributeNode(subgraph, path, index + 1);
-            }
-        }
     }
 
     /** An executor that never pages, because max and offset do not apply to a count. */

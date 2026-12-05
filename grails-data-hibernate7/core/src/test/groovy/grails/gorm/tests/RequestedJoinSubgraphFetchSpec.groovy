@@ -234,10 +234,11 @@ class RequestedJoinSubgraphFetchSpec extends GrailsDataTckSpec<GrailsDataHiberna
      * same name of its module), which applies no entity graph hint to these calls and leaves the league to be read,
      * and as on 8.0.x (847e06d5f92), which applies no graph to a sorted call. With a join type and the sort, the query
      * loads the members after it and keeps the join of the members that the sort makes, which would repeat each club
-     * of the league once for each member: the graph is applied without the clubs, which are loaded after the query as
-     * well, so the league and its clubs are loaded when the call returns, as the graph asks. Without a join type, a
-     * sorted call applies no graph, as on 8.0.x. 8.0.x loaded the same contents; with a join type it left the league to
-     * be read next to the sort and the members to be read without it.
+     * of the league once for each member if the graph fetched them with the query: such a call hands no entity graph
+     * to Hibernate, so the members are loaded and the league is left to be read when the call returns, as on 8.0.x;
+     * Hibernate 5 leaves the league to be read as well. Without a join type, a sorted call applies no graph, as on 8.0.x. 8.0.x loaded the same
+     * contents in every row, and the same associations in every sorted row; with a join type and without the sort it
+     * left the members to be read.
      */
     void '#method with fetch #fetch, sort #sort and a #hint of the #graphed of the league loads #loaded and holds the clubs #clubs'() {
         given:
@@ -255,34 +256,34 @@ class RequestedJoinSubgraphFetchSpec extends GrailsDataTckSpec<GrailsDataHiberna
 
         where:
         method         | hint         | fetch                     | graphed     | sort           || loaded                             | members        | clubs
-        'findAllWhere' | 'loadgraph'  | [members: JoinType.LEFT]  | 'clubs'     | 'members.name' || ['members', 'league', 'clubs']     | [m1: 1, m2: 1] | [k1: 1, k2: 1]
-        'findAllWhere' | 'loadgraph'  | [members: JoinType.LEFT]  | 'divisions' | 'members.name' || ['members', 'league', 'divisions'] | [m1: 1, m2: 1] | [k1: 1, k2: 1]
-        'findAllWhere' | 'loadgraph'  | [members: JoinType.INNER] | 'clubs'     | 'members.name' || ['members', 'league', 'clubs']     | [m1: 1, m2: 1] | [k1: 1, k2: 1]
-        'findAllWhere' | 'loadgraph'  | [members: JoinType.INNER] | 'divisions' | 'members.name' || ['members', 'league', 'divisions'] | [m1: 1, m2: 1] | [k1: 1, k2: 1]
+        'findAllWhere' | 'loadgraph'  | [members: JoinType.LEFT]  | 'clubs'     | 'members.name' || ['members']                        | [m1: 1, m2: 1] | [k1: 1, k2: 1]
+        'findAllWhere' | 'loadgraph'  | [members: JoinType.LEFT]  | 'divisions' | 'members.name' || ['members']                        | [m1: 1, m2: 1] | [k1: 1, k2: 1]
+        'findAllWhere' | 'loadgraph'  | [members: JoinType.INNER] | 'clubs'     | 'members.name' || ['members']                        | [m1: 1, m2: 1] | [k1: 1, k2: 1]
+        'findAllWhere' | 'loadgraph'  | [members: JoinType.INNER] | 'divisions' | 'members.name' || ['members']                        | [m1: 1, m2: 1] | [k1: 1, k2: 1]
         'findAllWhere' | 'loadgraph'  | [members: 'join']         | 'clubs'     | 'members.name' || ['members']                        | [m1: 1, m2: 1] | [k1: 1, k2: 1]
         'findAllWhere' | 'loadgraph'  | [members: 'join']         | 'divisions' | 'members.name' || ['members']                        | [m1: 1, m2: 1] | [k1: 1, k2: 1]
         'findAllWhere' | 'loadgraph'  | [:]                       | 'clubs'     | 'members.name' || []                                 | [m1: 1, m2: 1] | [k1: 1, k2: 1]
         'findAllWhere' | 'loadgraph'  | [:]                       | 'divisions' | 'members.name' || []                                 | [m1: 1, m2: 1] | [k1: 1, k2: 1]
-        'findAllWhere' | 'fetchgraph' | [members: JoinType.LEFT]  | 'clubs'     | 'members.name' || ['members', 'league', 'clubs']     | [m1: 1, m2: 1] | [k1: 1, k2: 1]
-        'findAllWhere' | 'fetchgraph' | [members: JoinType.LEFT]  | 'divisions' | 'members.name' || ['members', 'league', 'divisions'] | [m1: 1, m2: 1] | [k1: 1, k2: 1]
-        'findAllWhere' | 'fetchgraph' | [members: JoinType.INNER] | 'clubs'     | 'members.name' || ['members', 'league', 'clubs']     | [m1: 1, m2: 1] | [k1: 1, k2: 1]
-        'findAllWhere' | 'fetchgraph' | [members: JoinType.INNER] | 'divisions' | 'members.name' || ['members', 'league', 'divisions'] | [m1: 1, m2: 1] | [k1: 1, k2: 1]
+        'findAllWhere' | 'fetchgraph' | [members: JoinType.LEFT]  | 'clubs'     | 'members.name' || ['members']                        | [m1: 1, m2: 1] | [k1: 1, k2: 1]
+        'findAllWhere' | 'fetchgraph' | [members: JoinType.LEFT]  | 'divisions' | 'members.name' || ['members']                        | [m1: 1, m2: 1] | [k1: 1, k2: 1]
+        'findAllWhere' | 'fetchgraph' | [members: JoinType.INNER] | 'clubs'     | 'members.name' || ['members']                        | [m1: 1, m2: 1] | [k1: 1, k2: 1]
+        'findAllWhere' | 'fetchgraph' | [members: JoinType.INNER] | 'divisions' | 'members.name' || ['members']                        | [m1: 1, m2: 1] | [k1: 1, k2: 1]
         'findAllWhere' | 'fetchgraph' | [members: 'join']         | 'clubs'     | 'members.name' || ['members']                        | [m1: 1, m2: 1] | [k1: 1, k2: 1]
         'findAllWhere' | 'fetchgraph' | [members: 'join']         | 'divisions' | 'members.name' || ['members']                        | [m1: 1, m2: 1] | [k1: 1, k2: 1]
         'findAllWhere' | 'fetchgraph' | [:]                       | 'clubs'     | 'members.name' || []                                 | [m1: 1, m2: 1] | [k1: 1, k2: 1]
         'findAllWhere' | 'fetchgraph' | [:]                       | 'divisions' | 'members.name' || []                                 | [m1: 1, m2: 1] | [k1: 1, k2: 1]
-        'findWhere'    | 'loadgraph'  | [members: JoinType.LEFT]  | 'clubs'     | 'members.name' || ['members', 'league', 'clubs']     | [m1: 1, m2: 1] | [k1: 1, k2: 1]
-        'findWhere'    | 'loadgraph'  | [members: JoinType.LEFT]  | 'divisions' | 'members.name' || ['members', 'league', 'divisions'] | [m1: 1, m2: 1] | [k1: 1, k2: 1]
-        'findWhere'    | 'loadgraph'  | [members: JoinType.INNER] | 'clubs'     | 'members.name' || ['members', 'league', 'clubs']     | [m1: 1, m2: 1] | [k1: 1, k2: 1]
-        'findWhere'    | 'loadgraph'  | [members: JoinType.INNER] | 'divisions' | 'members.name' || ['members', 'league', 'divisions'] | [m1: 1, m2: 1] | [k1: 1, k2: 1]
+        'findWhere'    | 'loadgraph'  | [members: JoinType.LEFT]  | 'clubs'     | 'members.name' || ['members']                        | [m1: 1, m2: 1] | [k1: 1, k2: 1]
+        'findWhere'    | 'loadgraph'  | [members: JoinType.LEFT]  | 'divisions' | 'members.name' || ['members']                        | [m1: 1, m2: 1] | [k1: 1, k2: 1]
+        'findWhere'    | 'loadgraph'  | [members: JoinType.INNER] | 'clubs'     | 'members.name' || ['members']                        | [m1: 1, m2: 1] | [k1: 1, k2: 1]
+        'findWhere'    | 'loadgraph'  | [members: JoinType.INNER] | 'divisions' | 'members.name' || ['members']                        | [m1: 1, m2: 1] | [k1: 1, k2: 1]
         'findWhere'    | 'loadgraph'  | [members: 'join']         | 'clubs'     | 'members.name' || ['members']                        | [m1: 1, m2: 1] | [k1: 1, k2: 1]
         'findWhere'    | 'loadgraph'  | [members: 'join']         | 'divisions' | 'members.name' || ['members']                        | [m1: 1, m2: 1] | [k1: 1, k2: 1]
         'findWhere'    | 'loadgraph'  | [:]                       | 'clubs'     | 'members.name' || []                                 | [m1: 1, m2: 1] | [k1: 1, k2: 1]
         'findWhere'    | 'loadgraph'  | [:]                       | 'divisions' | 'members.name' || []                                 | [m1: 1, m2: 1] | [k1: 1, k2: 1]
-        'findWhere'    | 'fetchgraph' | [members: JoinType.LEFT]  | 'clubs'     | 'members.name' || ['members', 'league', 'clubs']     | [m1: 1, m2: 1] | [k1: 1, k2: 1]
-        'findWhere'    | 'fetchgraph' | [members: JoinType.LEFT]  | 'divisions' | 'members.name' || ['members', 'league', 'divisions'] | [m1: 1, m2: 1] | [k1: 1, k2: 1]
-        'findWhere'    | 'fetchgraph' | [members: JoinType.INNER] | 'clubs'     | 'members.name' || ['members', 'league', 'clubs']     | [m1: 1, m2: 1] | [k1: 1, k2: 1]
-        'findWhere'    | 'fetchgraph' | [members: JoinType.INNER] | 'divisions' | 'members.name' || ['members', 'league', 'divisions'] | [m1: 1, m2: 1] | [k1: 1, k2: 1]
+        'findWhere'    | 'fetchgraph' | [members: JoinType.LEFT]  | 'clubs'     | 'members.name' || ['members']                        | [m1: 1, m2: 1] | [k1: 1, k2: 1]
+        'findWhere'    | 'fetchgraph' | [members: JoinType.LEFT]  | 'divisions' | 'members.name' || ['members']                        | [m1: 1, m2: 1] | [k1: 1, k2: 1]
+        'findWhere'    | 'fetchgraph' | [members: JoinType.INNER] | 'clubs'     | 'members.name' || ['members']                        | [m1: 1, m2: 1] | [k1: 1, k2: 1]
+        'findWhere'    | 'fetchgraph' | [members: JoinType.INNER] | 'divisions' | 'members.name' || ['members']                        | [m1: 1, m2: 1] | [k1: 1, k2: 1]
         'findWhere'    | 'fetchgraph' | [members: 'join']         | 'clubs'     | 'members.name' || ['members']                        | [m1: 1, m2: 1] | [k1: 1, k2: 1]
         'findWhere'    | 'fetchgraph' | [members: 'join']         | 'divisions' | 'members.name' || ['members']                        | [m1: 1, m2: 1] | [k1: 1, k2: 1]
         'findWhere'    | 'fetchgraph' | [:]                       | 'clubs'     | 'members.name' || []                                 | [m1: 1, m2: 1] | [k1: 1, k2: 1]

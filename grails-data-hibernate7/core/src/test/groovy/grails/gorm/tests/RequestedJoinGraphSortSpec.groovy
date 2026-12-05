@@ -73,13 +73,12 @@ class RequestedJoinGraphSortSpec extends HibernateGormDatastoreSpec {
 
     /**
      * With the graph of the coaches and a sort by the names of the members, the query loads the members after it and
-     * keeps the join of the members that the sort makes, which would repeat the coaches that the graph fetches with
-     * the query. The graph is applied without the coaches, which are loaded after the query as well, so both
-     * collections are initialized when the call returns, as the graph asks, and each member and each coach occurs
-     * once, as with GORM for Hibernate 5 on 7.0.x (f3e134d2445), which applies no entity graph hint to
-     * {@code findAllWhere} and leaves the coaches to be loaded when they are read, and as on 8.0.x, which applies none
-     * to a sorted call. The pages of such a call still go through the rows of the join of the sort, as with Hibernate
-     * 5, see {@code RequestedJoinHintAndListenerSpec}.
+     * keeps the join of the members that the sort makes, which would repeat the coaches if the graph fetched them with
+     * the query. Such a call hands no entity graph to Hibernate, so the members are initialized when the call returns
+     * and the coaches are left to be loaded when they are read, and each member and each coach occurs once, as with
+     * GORM for Hibernate 5 on 7.0.x (f3e134d2445), which applies no entity graph hint to {@code findAllWhere}, and as
+     * on 8.0.x (847e06d5f92), which applies none to a sorted call. The pages of such a call still go through the rows
+     * of the join of the sort, as with Hibernate 5, see {@code RequestedJoinHintAndListenerSpec}.
      */
     @Unroll
     void 'findAllWhere with the members fetched, the graph hint #hint and a sort by the names of the members holds each coach once'() {
@@ -91,7 +90,7 @@ class RequestedJoinGraphSortSpec extends HibernateGormDatastoreSpec {
 
         then:
         [initialized: initialized, contents: contentsOf(teams)] ==
-                [initialized: [[members: true, coaches: true]],
+                [initialized: [[members: true, coaches: false]],
                  contents: [[name: 'A', members: [a1: 1, a2: 1], coaches: [c1: 1, c2: 1]]]]
 
         where:
