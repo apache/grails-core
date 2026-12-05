@@ -34,6 +34,35 @@ class TestAppFunctionalSpec extends GradleSpecification {
     private static final List<String> EVERY_TASK = [':test', ':integrationTest', ':functionalTest', ':smoke']
     private static final List<String> EVERY_TEST = ['BothFunctionalTest', 'BothIntegrationTest', 'BothUnitTest', 'FunctionalOnlyTest', 'IntegrationOnlyTest', 'UnitOnlyTest']
 
+    // chains of tasks that have the unit tests run after the integration tests, through tasks that are no test task
+    private static final String FINALIZED_BY_CLEANUP = '''\
+        tasks.register('cleanup') { doLast { }; finalizedBy 'test' }
+        tasks.named('integrationTest') { finalizedBy 'cleanup' }
+        '''.stripIndent()
+    private static final String THROUGH_TWO_TASKS = '''\
+        tasks.register('report') { doLast { }; finalizedBy 'cleanup' }
+        tasks.register('cleanup') { doLast { }; finalizedBy 'test' }
+        tasks.named('integrationTest') { finalizedBy 'report' }
+        '''.stripIndent()
+    private static final String MUST_RUN_AFTER_CHAIN = '''\
+        tasks.register('report') { doLast { }; finalizedBy 'cleanup' }
+        tasks.register('cleanup') { doLast { } }
+        tasks.named('integrationTest') { finalizedBy 'report' }
+        tasks.named('test') { mustRunAfter 'cleanup' }
+        '''.stripIndent()
+    private static final String DEPEND_ON_CHAIN = '''\
+        tasks.register('report') { doLast { }; finalizedBy 'cleanup' }
+        tasks.register('cleanup') { doLast { } }
+        tasks.named('integrationTest') { finalizedBy 'report' }
+        tasks.named('test') { dependsOn 'cleanup' }
+        '''.stripIndent()
+    private static final String DEPENDS_AND_FINALIZED = '''\
+        tasks.register('report') { doLast { }; dependsOn 'integrationTest'; finalizedBy 'test' }
+        '''.stripIndent()
+    private static final String RUNS_AFTER_AND_FINALIZED = '''\
+        tasks.register('report') { doLast { }; mustRunAfter 'integrationTest'; finalizedBy 'test' }
+        '''.stripIndent()
+
     private GradleRunner runner
 
     def setup() {
@@ -384,6 +413,86 @@ class TestAppFunctionalSpec extends GradleSpecification {
         'the unit tests depend on the integration tests'     | "tasks.named('test') { dependsOn 'integrationTest' }"    | ['test']                   | [':integrationTest', ':test']  || [[':integrationTest', ':test'], [':test', ':functionalTest'], [':test', ':smoke']]
         'the unit tests are to run after another Test task'  | "tasks.named('test') { mustRunAfter 'functionalTest' }"  | ['test', 'functionalTest'] | [':functionalTest', ':test']   || [[':functionalTest', ':test'], [':test', ':integrationTest'], [':integrationTest', ':smoke']]
         'another Test task is finalized by the unit tests'   | "tasks.named('smoke') { finalizedBy 'test' }"            | ['smoke']                  | [':smoke', ':test']            || [[':smoke', ':test'], [':test', ':integrationTest'], [':integrationTest', ':functionalTest']]
+    }
+
+    @Unroll
+    def "a build in which #what is built as it is without the task, and the task keeps that order: #asked"() {
+        given:
+        new File(runner.projectDir, 'build.gradle') << "\n${script}\n"
+
+        when: 'what an ordinary build asks for'
+        BuildResult result = run(ordinary)
+
+        then: 'there is no circular dependency, and the tasks run in the order the build script asks for'
+        sequence.every { result.task(it).outcome == TaskOutcome.SUCCESS }
+        inOrder(result, sequence)
+
+        when:
+        result = run(asked)
+
+        then: 'every phase runs, in the order the build script asks for, and the phases after it in the order of the phases'
+        EVERY_TASK.every { result.task(it).outcome == TaskOutcome.SUCCESS }
+        result.task(':testApp').outcome == TaskOutcome.SUCCESS
+        passed(result) == EVERY_TEST
+        inOrder(result, sequence)
+        [[':test', ':functionalTest'], [':test', ':smoke']].every { List<String> pair -> inOrder(result, pair) }
+
+        where:
+        what                                                                                     | script                   | ordinary                      | sequence                                             || asked
+        'the integration tests are finalized by a task that the unit tests finalize'             | FINALIZED_BY_CLEANUP     | ['integrationTest']           | [':integrationTest', ':cleanup', ':test']            || ['testApp', '--rerun-tests']
+        'the integration tests are finalized by a chain of two tasks that the unit tests finalize' | THROUGH_TWO_TASKS      | ['integrationTest']           | [':integrationTest', ':report', ':cleanup', ':test'] || ['testApp', '--rerun-tests']
+        'the unit tests must run after the last task of a chain that finalizes the integration tests' | MUST_RUN_AFTER_CHAIN | ['integrationTest', 'test']   | [':integrationTest', ':report', ':cleanup', ':test'] || ['testApp', '--rerun-tests']
+        'the unit tests depend on the last task of a chain that finalizes the integration tests' | DEPEND_ON_CHAIN          | ['integrationTest', 'test']   | [':integrationTest', ':report', ':cleanup', ':test'] || ['testApp', '--rerun-tests']
+        'a task that depends on the integration tests is finalized by the unit tests'            | DEPENDS_AND_FINALIZED    | ['report']                    | [':integrationTest', ':report', ':test']             || ['testApp', '--rerun-tests', 'report']
+        'a task that depends on the integration tests is finalized by the unit tests'            | DEPENDS_AND_FINALIZED    | ['report']                    | [':integrationTest', ':report', ':test']             || ['report', 'testApp', '--rerun-tests']
+        'a task that runs after the integration tests is finalized by the unit tests'            | RUNS_AFTER_AND_FINALIZED | ['integrationTest', 'report'] | [':integrationTest', ':report', ':test']             || ['testApp', '--rerun-tests', 'report']
+    }
+
+    def "a build in which the integration tests are finalized by a task of another project that the unit tests finalize is built as it is without the task, and the task keeps that order"() {
+        given:
+        new File(runner.projectDir, 'settings.gradle') << "\ninclude 'tools'\n"
+        new File(runner.projectDir, 'tools').mkdirs()
+        new File(runner.projectDir, 'tools/build.gradle').text = "tasks.register('cleanup') { doLast { }; finalizedBy ':test' }\n"
+        new File(runner.projectDir, 'build.gradle') << "\ntasks.named('integrationTest') { finalizedBy ':tools:cleanup' }\n"
+        List<String> sequence = [':integrationTest', ':tools:cleanup', ':test']
+
+        when:
+        BuildResult result = run(['integrationTest'])
+
+        then:
+        sequence.every { result.task(it).outcome == TaskOutcome.SUCCESS }
+        inOrder(result, sequence)
+
+        when:
+        result = run(['testApp', '--rerun-tests'])
+
+        then:
+        EVERY_TASK.every { result.task(it).outcome == TaskOutcome.SUCCESS }
+        result.task(':testApp').outcome == TaskOutcome.SUCCESS
+        passed(result) == EVERY_TEST
+        inOrder(result, sequence)
+        [[':test', ':functionalTest'], [':test', ':smoke']].every { List<String> pair -> inOrder(result, pair) }
+    }
+
+    @Unroll
+    def "a build with #what, which the build does not run, runs testApp as without it"() {
+        given:
+        new File(runner.projectDir, 'build.gradle') << "\n${script}\n"
+
+        when:
+        BuildResult result = run(['testApp'])
+
+        then:
+        EVERY_TASK.every { result.task(it).outcome == TaskOutcome.SUCCESS }
+        result.task(':testApp').outcome == TaskOutcome.SUCCESS
+        passed(result) == EVERY_TEST
+        inOrder(result, [':test', ':integrationTest', ':functionalTest'])
+        inOrder(result, [':integrationTest', ':smoke'])
+
+        where:
+        what                                                 | script
+        'a task that cannot be configured'                   | "tasks.register('broken') { throw new GradleException('this task cannot be configured') }"
+        'a task whose dependency and finalizer are no tasks' | "tasks.register('dangling') { dependsOn 'noSuchTask'; finalizedBy 'noSuchFinalizer' }"
     }
 
     def "in a build without testApp the phases are in their order where Gradle runs one task of a project at a time"() {
