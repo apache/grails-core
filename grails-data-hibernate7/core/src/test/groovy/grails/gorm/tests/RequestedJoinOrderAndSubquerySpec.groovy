@@ -19,11 +19,9 @@
 package grails.gorm.tests
 
 import grails.gorm.DetachedCriteria
-import grails.gorm.PagedResultList
 import grails.gorm.annotation.Entity
 import org.apache.grails.data.hibernate7.core.GrailsDataHibernate7TckManager
 import org.apache.grails.data.testing.tck.base.GrailsDataTckSpec
-import org.hibernate.Hibernate
 
 import jakarta.persistence.criteria.JoinType
 
