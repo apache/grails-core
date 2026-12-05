@@ -31,7 +31,9 @@ import jakarta.persistence.criteria.JoinType
  * These public queries preserve the unrestricted result for both an empty set and
  * a populated set, as they do without a requested join type. A projection of the sets
  * through an association to the item lists them, and {@code select} of that path is a
- * fetch mode that lists the owners.
+ * fetch mode that lists the owners. A join type for such a property in the {@code fetch}
+ * argument of a static {@code list} fetches nothing, so the list and its pages are those
+ * of the list without it.
  * <p>
  * The Hibernate 5 port of the Hibernate 7 specification of the same name, with the same entities, data, calls,
  * features and rows. Each expected value is the value that Hibernate 5 returns on this branch, and a row or a
@@ -45,7 +47,9 @@ import jakarta.persistence.criteria.JoinType
  * <li>the count, the row count and the bulk update assert the exception that Hibernate 5 throws, and the bulk update
  *     the names and the tags of the items after it;</li>
  * <li>the list and the pages of a projection record a {@code QueryException}, with its message, as
- *     {@code failure}.</li>
+ *     {@code failure};</li>
+ * <li>the static list of the teams with a join type or a fetch mode for the labels records the
+ *     {@code BasicPathUsageException} that Hibernate 5 throws, as Hibernate 7 records its {@code ClassCastException}.</li>
  * </ul>
  */
 class RequestedJoinScalarCollectionSpec extends GrailsDataTckSpec<GrailsDataHibernate5TckManager> {
@@ -54,7 +58,8 @@ class RequestedJoinScalarCollectionSpec extends GrailsDataTckSpec<GrailsDataHibe
         manager.configuration['grails.gorm.default.mapping'] = {
             id generator: 'identity'
         }
-        manager.registerDomainClasses(RequestedJoinScalarCollectionItem, RequestedJoinScalarCollectionOwner)
+        manager.registerDomainClasses(RequestedJoinScalarCollectionItem, RequestedJoinScalarCollectionOwner,
+                RequestedJoinScalarCollectionTeam, RequestedJoinScalarCollectionPlayer)
     }
 
     void setup() {
@@ -181,6 +186,109 @@ class RequestedJoinScalarCollectionSpec extends GrailsDataTckSpec<GrailsDataHibe
         'detached' | 'select'   || 'owners'
     }
 
+    /**
+     * A join type or a fetch mode for {@code labels}, a hasMany of a basic type mapped to a column with
+     * {@code type: 'serializable'}, in the {@code fetch} argument of a static {@code list}. Team A has the players Ann
+     * and Bob and the labels x and y, team B the player Cid and no label, team C the label z and no player. The sort by
+     * the names of the players joins them with an inner join, which leaves team C out, and the list holds a team once
+     * for each of its players, A, A, B, as the HQL of {@code list} does; a page goes through those rows and its total
+     * counts them.
+     *
+     * <p>The labels are a column of the team, so a join type for them fetches nothing, and the list is the list
+     * without it, for each join type, as on 8.0.x (847e06d5f92), which ignored a join type in the {@code fetch} argument
+     * of a static {@code list}. GORM for Hibernate 5 cannot run these calls: it rejects every fetch of the labels with a
+     * {@code BasicPathUsageException} (the rows below). At caf11b63c02 the join type counted as a fetch of a collection
+     * with Hibernate 7, so the list held each team once, A, B, and the first page of two rows held A alone, with the
+     * total 3. The fetch modes {@code 'join'} and {@code 'eager'} keep the HQL of {@code list} with Hibernate 7, which
+     * fails for the column with a {@code ClassCastException}, as on 8.0.x.
+     */
+    void 'the static list #arguments of the teams with serializable labels reads #expected'() {
+        given:
+        saveTeams()
+
+        expect:
+        listedTeams(arguments) == expected
+
+        where:
+        arguments                                                                         || expected
+        [sort: 'players.name']                                                            || 'A+A+B'
+        [sort: 'players.name', max: 2]                                                    || 'A+A T=3'
+        [sort: 'players.name', max: 2, offset: 2]                                         || 'B T=3'
+        [sort: 'players.name', max: 10]                                                   || 'A+A+B T=3'
+        [sort: 'players.name', fetch: [labels: JoinType.LEFT]]                            || 'BasicPathUsageException' // Hibernate 7: 'A+A+B'
+        [sort: 'players.name', max: 2, fetch: [labels: JoinType.LEFT]]                    || 'BasicPathUsageException' // Hibernate 7: 'A+A T=3'
+        [sort: 'players.name', max: 2, offset: 2, fetch: [labels: JoinType.LEFT]]         || 'BasicPathUsageException' // Hibernate 7: 'B T=3'
+        [sort: 'players.name', max: 10, fetch: [labels: JoinType.LEFT]]                   || 'BasicPathUsageException' // Hibernate 7: 'A+A+B T=3'
+        [sort: 'players.name', fetch: [labels: JoinType.INNER]]                           || 'BasicPathUsageException' // Hibernate 7: 'A+A+B'
+        [sort: 'players.name', max: 2, fetch: [labels: JoinType.INNER]]                   || 'BasicPathUsageException' // Hibernate 7: 'A+A T=3'
+        [sort: 'players.name', max: 2, offset: 2, fetch: [labels: JoinType.INNER]]        || 'BasicPathUsageException' // Hibernate 7: 'B T=3'
+        [sort: 'players.name', max: 10, fetch: [labels: JoinType.INNER]]                  || 'BasicPathUsageException' // Hibernate 7: 'A+A+B T=3'
+        [sort: 'players.name', fetch: [labels: JoinType.RIGHT]]                           || 'BasicPathUsageException' // Hibernate 7: 'A+A+B'
+        [sort: 'players.name', max: 2, fetch: [labels: JoinType.RIGHT]]                   || 'BasicPathUsageException' // Hibernate 7: 'A+A T=3'
+        [sort: 'players.name', max: 2, offset: 2, fetch: [labels: JoinType.RIGHT]]        || 'BasicPathUsageException' // Hibernate 7: 'B T=3'
+        [sort: 'players.name', max: 10, fetch: [labels: JoinType.RIGHT]]                  || 'BasicPathUsageException' // Hibernate 7: 'A+A+B T=3'
+        [sort: 'players.name', fetch: [labels: 'join']]                                   || 'BasicPathUsageException' // Hibernate 7: 'ClassCastException'
+        [sort: 'players.name', max: 2, fetch: [labels: 'join']]                           || 'BasicPathUsageException' // Hibernate 7: 'ClassCastException'
+        [sort: 'players.name', max: 2, offset: 2, fetch: [labels: 'join']]                || 'BasicPathUsageException' // Hibernate 7: 'ClassCastException'
+        [sort: 'players.name', max: 10, fetch: [labels: 'join']]                          || 'BasicPathUsageException' // Hibernate 7: 'ClassCastException'
+        [sort: 'players.name', fetch: [labels: 'eager']]                                  || 'BasicPathUsageException' // Hibernate 7: 'ClassCastException'
+        [sort: 'players.name', max: 2, fetch: [labels: 'eager']]                          || 'BasicPathUsageException' // Hibernate 7: 'ClassCastException'
+        [sort: 'players.name', max: 2, offset: 2, fetch: [labels: 'eager']]               || 'BasicPathUsageException' // Hibernate 7: 'ClassCastException'
+        [sort: 'players.name', max: 10, fetch: [labels: 'eager']]                         || 'BasicPathUsageException' // Hibernate 7: 'ClassCastException'
+        [sort: 'name']                                                                    || 'A+B+C'
+        [sort: 'name', max: 2]                                                            || 'A+B T=3'
+        [sort: 'name', max: 2, offset: 2]                                                 || 'C T=3'
+        [sort: 'name', max: 10]                                                           || 'A+B+C T=3'
+        [sort: 'name', fetch: [labels: JoinType.LEFT]]                                    || 'BasicPathUsageException' // Hibernate 7: 'A+B+C'
+        [sort: 'name', max: 2, fetch: [labels: JoinType.LEFT]]                            || 'BasicPathUsageException' // Hibernate 7: 'A+B T=3'
+        [sort: 'name', max: 2, offset: 2, fetch: [labels: JoinType.LEFT]]                 || 'BasicPathUsageException' // Hibernate 7: 'C T=3'
+        [sort: 'name', max: 10, fetch: [labels: JoinType.LEFT]]                           || 'BasicPathUsageException' // Hibernate 7: 'A+B+C T=3'
+        [sort: 'name', fetch: [labels: JoinType.INNER]]                                   || 'BasicPathUsageException' // Hibernate 7: 'A+B+C'
+        [sort: 'name', max: 2, fetch: [labels: JoinType.INNER]]                           || 'BasicPathUsageException' // Hibernate 7: 'A+B T=3'
+        [sort: 'name', max: 2, offset: 2, fetch: [labels: JoinType.INNER]]                || 'BasicPathUsageException' // Hibernate 7: 'C T=3'
+        [sort: 'name', max: 10, fetch: [labels: JoinType.INNER]]                          || 'BasicPathUsageException' // Hibernate 7: 'A+B+C T=3'
+        [sort: 'name', fetch: [labels: JoinType.RIGHT]]                                   || 'BasicPathUsageException' // Hibernate 7: 'A+B+C'
+        [sort: 'name', max: 2, fetch: [labels: JoinType.RIGHT]]                           || 'BasicPathUsageException' // Hibernate 7: 'A+B T=3'
+        [sort: 'name', max: 2, offset: 2, fetch: [labels: JoinType.RIGHT]]                || 'BasicPathUsageException' // Hibernate 7: 'C T=3'
+        [sort: 'name', max: 10, fetch: [labels: JoinType.RIGHT]]                          || 'BasicPathUsageException' // Hibernate 7: 'A+B+C T=3'
+        [sort: 'name', fetch: [labels: 'join']]                                           || 'BasicPathUsageException' // Hibernate 7: 'ClassCastException'
+        [sort: 'name', max: 2, fetch: [labels: 'join']]                                   || 'BasicPathUsageException' // Hibernate 7: 'ClassCastException'
+        [sort: 'name', max: 2, offset: 2, fetch: [labels: 'join']]                        || 'BasicPathUsageException' // Hibernate 7: 'ClassCastException'
+        [sort: 'name', max: 10, fetch: [labels: 'join']]                                  || 'BasicPathUsageException' // Hibernate 7: 'ClassCastException'
+        [sort: 'name', fetch: [labels: 'eager']]                                          || 'BasicPathUsageException' // Hibernate 7: 'ClassCastException'
+        [sort: 'name', max: 2, fetch: [labels: 'eager']]                                  || 'BasicPathUsageException' // Hibernate 7: 'ClassCastException'
+        [sort: 'name', max: 2, offset: 2, fetch: [labels: 'eager']]                       || 'BasicPathUsageException' // Hibernate 7: 'ClassCastException'
+        [sort: 'name', max: 10, fetch: [labels: 'eager']]                                 || 'BasicPathUsageException' // Hibernate 7: 'ClassCastException'
+    }
+
+    private static void saveTeams() {
+        RequestedJoinScalarCollectionTeam a = new RequestedJoinScalarCollectionTeam(name: 'A', labels: ['x', 'y'] as Set)
+        a.addToPlayers(new RequestedJoinScalarCollectionPlayer(name: 'Ann'))
+        a.addToPlayers(new RequestedJoinScalarCollectionPlayer(name: 'Bob'))
+        a.save(failOnError: true)
+        RequestedJoinScalarCollectionTeam b = new RequestedJoinScalarCollectionTeam(name: 'B', labels: [] as Set)
+        b.addToPlayers(new RequestedJoinScalarCollectionPlayer(name: 'Cid'))
+        b.save(failOnError: true)
+        new RequestedJoinScalarCollectionTeam(name: 'C', labels: ['z'] as Set).save(failOnError: true, flush: true)
+        RequestedJoinScalarCollectionTeam.withSession { it.clear() }
+    }
+
+    /**
+     * The names of the teams that a static list returns, with the total of a page, or the simple name of the class of
+     * the exception that it throws.
+     */
+    private static String listedTeams(Map arguments) {
+        RequestedJoinScalarCollectionTeam.withSession { it.clear() }
+        try {
+            List teams = RequestedJoinScalarCollectionTeam.list(arguments)
+            String names = teams.collect { it == null ? 'null' : it.name }.join('+')
+            return arguments.containsKey('max') ? "${names} T=${teams.totalCount}".toString() : names
+        }
+        catch (Exception e) {
+            return e.class.simpleName
+        }
+    }
+
     private static void saveOwners() {
         new RequestedJoinScalarCollectionOwner(name: 'A', item: RequestedJoinScalarCollectionItem.findByName('populated'))
                 .save(failOnError: true)
@@ -254,4 +362,23 @@ class RequestedJoinScalarCollectionItem {
     static mapping = {
         tags type: 'serializable'
     }
+}
+
+@Entity
+class RequestedJoinScalarCollectionTeam {
+    String name
+    Set<String> labels
+
+    static hasMany = [players: RequestedJoinScalarCollectionPlayer, labels: String]
+
+    static mapping = {
+        labels type: 'serializable'
+    }
+}
+
+@Entity
+class RequestedJoinScalarCollectionPlayer {
+    String name
+
+    static belongsTo = [team: RequestedJoinScalarCollectionTeam]
 }

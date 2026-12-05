@@ -43,8 +43,8 @@ import org.grails.orm.hibernate.HibernateDatastore
  * and inside a transaction of the connection. The entities do not implement MultiTenant: they are mapped to both
  * connections through datasource 'ALL'.
  *
- * <p>The same rows with Hibernate 5, each of which returns the value of the Hibernate 7 specification. The feature that
- * the Hibernate 7 specification marks pending for issue 17336 runs as an ordinary feature here.
+ * <p>The same rows with Hibernate 5, each of which returns the value of the Hibernate 7 specification. The features that
+ * the Hibernate 7 specification marks pending for issue 17336 run as ordinary features here.
  */
 class RequestedJoinTenantConnectionSpec extends Specification {
 
@@ -212,6 +212,98 @@ class RequestedJoinTenantConnectionSpec extends Specification {
         [method, transactional] << [['findWhere', 'findAllWhere'], [false, true]].combinations()
     }
 
+    /**
+     * The sorted calls of the features above with a join type for the author, {@code fetch: [author: JoinType.LEFT]},
+     * read the default connection as long as no DATABASE tenant is bound, as on 8.0.x (847e06d5f92) and with
+     * Hibernate 5; the feature below covers a bound tenant.
+     */
+    @Unroll
+    void 'explicit default sorted #method with a join type, transaction=#transactional and no tenant scope reads the default connection'() {
+        when:
+        final authors = withConnections(false) {
+            readShared('default', method, [sort: 'title', fetch: [author: JoinType.LEFT]], transactional)
+        }
+
+        then:
+        authors == ['Default shared author']
+
+        where:
+        [method, transactional] << [['findWhere', 'findAllWhere'], [false, true]].combinations()
+    }
+
+    /**
+     * A sorted {@code findWhere} or {@code findAllWhere} with a join type for the author on the default connection reads
+     * the default connection while a DATABASE tenant is bound, as GORM for Hibernate 5 does with and without a sort and
+     * a join type. Hibernate 7 runs the sorted call on the session of the tenant with a join type as well, as it runs
+     * the sorted call without one (the pending feature above) and as on 8.0.x (847e06d5f92): it reads the book of the
+     * tenant connection, and inside a transaction of the default connection it fails with a
+     * {@code TransactionRequiredException}. The same call without a sort reads the default connection (the first
+     * feature of {@code findWhere} above).
+     */
+    @Issue('https://github.com/apache/grails-core/issues/17336')
+    @Unroll
+    void 'explicit default sorted #method with a join type, transaction=#transactional and tenant scope reads the default connection'() {
+        when:
+        final authors = withConnections(true) {
+            readShared('default', method, [sort: 'title', fetch: [author: JoinType.LEFT]], transactional)
+        }
+
+        then:
+        authors == ['Default shared author']
+
+        where:
+        [method, transactional] << [['findWhere', 'findAllWhere'], [false, true]].combinations()
+    }
+
+    /**
+     * {@code findWhere} and {@code findAllWhere} on the named connection {@code secondary} read that connection, with
+     * and without a sort and a join type for the author, inside a transaction of the connection and outside one, also
+     * while the DATABASE tenant {@code default} is bound: a named connection is not routed to the tenant. That is the
+     * result of 8.0.x (847e06d5f92) and of GORM for Hibernate 5 for each of these calls.
+     */
+    @Unroll
+    void 'explicit secondary #method with sorted=#sorted, requestedLeft=#requestedLeft, transaction=#transactional and tenant scope #tenantScope reads the secondary connection'() {
+        given:
+        final Map arguments = [:]
+        if (sorted) {
+            arguments.sort = 'title'
+        }
+        if (requestedLeft) {
+            arguments.fetch = [author: JoinType.LEFT]
+        }
+
+        when:
+        final authors = withConnectionsAndTenant(tenantScope ? ConnectionSource.DEFAULT : null) {
+            readShared('secondary', method, arguments, transactional)
+        }
+
+        then: 'the book of the secondary connection, and not the book with the same title on the tenant connection'
+        authors == ['Secondary shared author']
+
+        where:
+        [method, sorted, requestedLeft, transactional, tenantScope] << [
+                ['findWhere', 'findAllWhere'],
+                [false, true],
+                [false, true],
+                [false, true],
+                [false, true]
+        ].combinations()
+    }
+
+    /**
+     * The authors of the books with the shared title that {@code findWhere} or {@code findAllWhere} on the connection
+     * returns, read while both sessions are bound, inside a transaction of the connection or outside one.
+     */
+    private static List<String> readShared(String connection, String method, Map arguments, boolean transactional) {
+        final Closure read = {
+            assert RequestedJoinConnectionSharedBook."$connection".withSession { Session session -> session.transaction.active } == transactional
+            final Object result = RequestedJoinConnectionSharedBook."$connection"."$method"([title: 'Shared title'], arguments)
+            final List books = result instanceof List ? (List) result : result == null ? [] : [result]
+            books.collect { it.author?.name }
+        }
+        (List<String>) (transactional ? RequestedJoinConnectionSharedBook."$connection".withTransaction { read.call() } : read.call())
+    }
+
     private static List<String> readSorted(String method, boolean transactional) {
         final Closure read = {
             final Object result = RequestedJoinConnectionSharedBook.'default'."$method"([title: 'Shared title'], [sort: 'title'])
@@ -228,6 +320,21 @@ class RequestedJoinTenantConnectionSpec extends Specification {
             RequestedJoinConnectionBook.secondary.withNewSession {
                 if (tenantScope) {
                     return Tenants.withId(datastore, 'secondary') { -> work.call() }
+                }
+                work.call()
+            }
+        }
+    }
+
+    /**
+     * Runs the work as {@link #withConnections} does, with the given tenant bound, or without a tenant for
+     * {@code null}.
+     */
+    private Object withConnectionsAndTenant(String tenant, Closure work) {
+        RequestedJoinConnectionBook.'default'.withNewSession {
+            RequestedJoinConnectionBook.secondary.withNewSession {
+                if (tenant != null) {
+                    return Tenants.withId(datastore, tenant) { -> work.call() }
                 }
                 work.call()
             }
