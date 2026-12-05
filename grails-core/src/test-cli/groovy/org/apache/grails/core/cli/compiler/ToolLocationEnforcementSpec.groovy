@@ -184,24 +184,26 @@ class ToolLocationEnforcementSpec extends Specification {
     }
 
     @Unroll
-    def "a class that implements #type itself compiles with a warning that names what to implement instead"() {
+    def "a class #className that implements #type itself compiles with a warning that names what to implement instead, and #what"() {
         when:
-        Compiled compiled = compile('src/cli/groovy/example/OldTool.groovy',
-                "${abstractness}class OldTool implements org.apache.grails.core.cli.${type} { ${DESCRIBED} ${members} }")
+        Compiled compiled = compile("src/cli/groovy/example/${className}.groovy",
+                "${abstractness}class ${className} implements org.apache.grails.core.cli.${type} { ${DESCRIBED} ${members} }")
 
         then:
         compiled.errors.isEmpty()
-        compiled.warnings == [("OldTool implements ${type}, which is deprecated: implement ApplicationTool " +
-                                      '(GrailsApplicationCommand: ApplicationTool, ToolSupport). Nothing else changes.').toString()]
+        compiled.warnings == [("${className} implements ${type}, which is deprecated: implement ApplicationTool " +
+                                      "(GrailsApplicationCommand: ApplicationTool, ToolSupport)${rest}").toString()]
 
         and: 'a build that does not show the warnings of the compiler, as Gradle, shows the standard error'
         compiled.err.readLines() == ["${compiled.source.path}:2: warning: ${compiled.warnings[0]}".toString()]
 
         where:
-        type                       | abstractness | members
-        'ApplicationCommand'       | ''           | HANDLE
-        'GrailsApplicationCommand' | ''           | 'boolean handle() { true }'
-        'ApplicationCommand'       | 'abstract '  | ''
+        className    | type                       | abstractness | members                                         || what                                                   | rest
+        'OldTool'    | 'ApplicationCommand'       | ''           | HANDLE                                          || 'how it keeps the name it loses as a tool'             | ", and return 'old-tool' from getName() to keep its name, which is otherwise old."
+        'OldTool'    | 'GrailsApplicationCommand' | ''           | 'boolean handle() { true }'                     || 'how it keeps the name it loses as a tool'             | ", and return 'old-tool' from getName() to keep its name, which is otherwise old."
+        'OldTool'    | 'ApplicationCommand'       | 'abstract '  | ''                                              || 'that nothing else changes, as it has no name'         | '. Nothing else changes.'
+        'OldTool'    | 'ApplicationCommand'       | ''           | "String getName() { 'old-tool' }\n${HANDLE}"    || 'that nothing else changes, as it names itself'        | '. Nothing else changes.'
+        'OldCommand' | 'ApplicationCommand'       | ''           | HANDLE                                          || 'that nothing else changes, as its name is the same'   | '. Nothing else changes.'
     }
 
     @Unroll

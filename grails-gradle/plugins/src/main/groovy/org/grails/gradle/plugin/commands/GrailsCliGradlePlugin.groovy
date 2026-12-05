@@ -854,20 +854,15 @@ class GrailsCliGradlePlugin implements Plugin<Project> {
     /**
      * Registers a task for each tool registered by a jar of {@code grailsCliClasspath} (or of the class
      * path of the build script), named after the name of the tool: {@code dbm-update} is run by the
-     * task {@code dbmUpdate}. The name of a tool is the one its class name gives
-     * ({@link ToolDescriptor#conventionName}).
+     * task {@code dbmUpdate}. The name of a tool is the one its descriptor gives, which the catalog of
+     * the tools lists it by, and for a class without a descriptor the one its class name gives
+     * ({@link ToolDescriptor#registeredName}): as a tool, or, for a command that a companion of Grails 8
+     * or 9 registers under the key of the command contract alone, as Grails 8 and 9 named it.
      */
     @CompileDynamic
     protected void configureApplicationCommands(Project project) {
         // a tool is registered under the key of the tool contract, and by a companion of Grails 8 or 9 under the key of the command contract
-        List<String> applicationContextCommands = []
-        for (String key : ToolDescriptor.FACTORIES_KEYS) {
-            String[] registered = FactoriesLoaderSupport.loadFactoryNames(key,
-                    FactoriesLoaderSupport.classLoader, FactoriesLoaderSupport.CLI_FACTORIES_RESOURCE_LOCATION)
-            if (registered) {
-                applicationContextCommands.addAll(registered as List<String>)
-            }
-        }
+        Map<String, String> applicationContextCommands = toolNames(FactoriesLoaderSupport.classLoader)
         project.afterEvaluate {
             if (!project.pluginManager.hasPlugin('java')) {
                 return
@@ -876,18 +871,16 @@ class GrailsCliGradlePlugin implements Plugin<Project> {
             // tools come from the buildscript classloader (legacy placement) and from the
             // project's tool tier, so auto-provisioned companions register their tasks
             // without any buildscript classpath entry
-            Set<String> commandClassNames = new LinkedHashSet<String>()
-            if (applicationContextCommands) {
-                commandClassNames.addAll(applicationContextCommands as List)
-            }
+            Map<String, String> commandNames = new LinkedHashMap<String, String>(applicationContextCommands)
             GrailsExtension grails = project.extensions.getByType(GrailsExtension)
             if (grails.cliAutoProvision.get()) {
-                commandClassNames.addAll(loadCommandNamesFromCliClasspath(project))
+                loadToolNamesFromCliClasspath(project).each { String className, String name -> commandNames.putIfAbsent(className, name) }
             }
-            for (ctxCommand in commandClassNames) {
-                // the name a tool has by its class name, as the tool works it out: CreateReportTool and
-                // CreateReportCommand are both create-report, and the task is createReport
-                String commandName = ToolDescriptor.conventionName(ctxCommand)
+            for (String listedName : commandNames.values()) {
+                // the name the catalog lists the tool by: CreateReportTool and CreateReportCommand are both
+                // create-report, and the task is createReport. A variable of its own for each task, which
+                // the task is configured with when it is realized, after the loop.
+                String commandName = listedName
                 if (!ToolDescriptor.isCommandName(commandName)) {
                     continue
                 }
@@ -915,7 +908,19 @@ class GrailsCliGradlePlugin implements Plugin<Project> {
      */
     @CompileDynamic
     protected Collection<String> loadCommandNamesFromCliClasspath(Project project) {
-        Set<String> names = new LinkedHashSet<String>()
+        loadToolNamesFromCliClasspath(project).keySet()
+    }
+
+    /**
+     * Reads the tools the jars of the resolved {@code grailsCliClasspath} register, as
+     * {@link #loadCommandNamesFromCliClasspath} does, with the name of each: the one its descriptor in
+     * the same jar gives, or the one its class name gives ({@link ToolDescriptor#registeredName}).
+     *
+     * @return the name of each tool by its class name, in the order of the class path
+     */
+    @CompileDynamic
+    protected Map<String, String> loadToolNamesFromCliClasspath(Project project) {
+        Map<String, String> names = new LinkedHashMap<String, String>()
         Configuration cliClasspath = project.configurations.findByName(GRAILS_CLI_CLASSPATH_CONFIGURATION)
         if (cliClasspath == null) {
             return names
@@ -933,11 +938,20 @@ class GrailsCliGradlePlugin implements Plugin<Project> {
                 jarFile.getInputStream(entry).withCloseable { input ->
                     properties.load(input)
                 }
+                Map<String, List<String>> registered = [:]
                 for (String key : ToolDescriptor.FACTORIES_KEYS) {
                     String factoryNames = properties.getProperty(key)
-                    if (factoryNames) {
-                        names.addAll(factoryNames.split(',').toList()*.trim())
+                    registered[key] = factoryNames ? factoryNames.split(',').toList()*.trim().findAll { it } : []
+                }
+                for (String className : registered.values().flatten()) {
+                    if (names.containsKey(className)) {
+                        continue
                     }
+                    String location = ToolDescriptor.location(className)
+                    def descriptor = location == null ? null : jarFile.getEntry(location)
+                    byte[] bytes = descriptor == null ? null :
+                            jarFile.getInputStream(descriptor).withCloseable { InputStream input -> input.readNBytes(ToolDescriptor.MAX_BYTES + 1) }
+                    names.put(className, toolName(className, bytes, registered[ToolDescriptor.FACTORIES_KEY_TOOL].contains(className)))
                 }
             }
             catch (IOException ignored) {
@@ -945,6 +959,53 @@ class GrailsCliGradlePlugin implements Plugin<Project> {
             }
         }
         names
+    }
+
+    /**
+     * Reads the tools the {@code META-INF/grails-cli.factories} resources of a class loader register,
+     * with the name of each, as {@link #loadToolNamesFromCliClasspath} does for the jars of a class path.
+     *
+     * @return the name of each tool by its class name, in the order they are registered
+     */
+    @PackageScope
+    static Map<String, String> toolNames(ClassLoader classLoader) {
+        Map<String, String> names = new LinkedHashMap<String, String>()
+        Set<String> registeredAsTools = new HashSet<String>()
+        for (String key : ToolDescriptor.FACTORIES_KEYS) {
+            String[] registered = FactoriesLoaderSupport.loadFactoryNames(key, classLoader, FactoriesLoaderSupport.CLI_FACTORIES_RESOURCE_LOCATION)
+            if (registered != null && key == ToolDescriptor.FACTORIES_KEY_TOOL) {
+                registeredAsTools.addAll(registered.toList())
+            }
+            for (String className : (registered ?: new String[0])) {
+                if (names.containsKey(className)) {
+                    continue
+                }
+                String location = ToolDescriptor.location(className)
+                URL descriptor = location == null ? null : classLoader.getResource(location)
+                byte[] bytes = null
+                if (descriptor != null) {
+                    try {
+                        bytes = descriptor.openStream().withCloseable { InputStream input -> input.readNBytes(ToolDescriptor.MAX_BYTES + 1) }
+                    } catch (IOException ignored) {
+                        // a descriptor that cannot be read gives no name
+                    }
+                }
+                names.put(className, toolName(className, bytes, registeredAsTools.contains(className)))
+            }
+        }
+        names
+    }
+
+    // the name a tool is listed by: the one its descriptor gives, or, where it has none that can be read, the one its class name gives
+    private static String toolName(String className, byte[] descriptor, boolean registeredAsTool) {
+        if (descriptor != null) {
+            try {
+                return ToolDescriptor.read(className, descriptor).name
+            } catch (ToolDescriptor.Refused ignored) {
+                // the catalog does not list it, and its task keeps the name its class name gives
+            }
+        }
+        ToolDescriptor.registeredName(className, registeredAsTool)
     }
 
     protected void configureConsoleTask(Project project) {

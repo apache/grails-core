@@ -62,7 +62,9 @@ trait GrailsTool implements Named, Described {
     /**
      * The name of the tool as it is typed, which its class name gives: {@code CreateReportTool} is
      * {@code create-report}. A class whose name does not end with {@code Tool} is named without the
-     * ending {@code Command}: {@code UrlMappingsReportCommand} is {@code url-mappings-report}.
+     * ending {@code Command}: {@code UrlMappingsReportCommand} is {@code url-mappings-report}. A class
+     * that implements the deprecated {@link ApplicationCommand} is named as Grails 8 and 9 named it,
+     * without {@code Command} only ({@link ApplicationCommand#getName()}).
      *
      * @return the name of the tool
      */

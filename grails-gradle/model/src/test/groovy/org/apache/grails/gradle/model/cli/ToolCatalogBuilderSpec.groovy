@@ -282,6 +282,53 @@ class ToolCatalogBuilderSpec extends Specification {
         catalog.diagnostics == ["There are 80 commands, more than a catalog lists in ${ToolCatalogBuilder.MAX_VALUES} values: the last ${80 - listed} by name are not listed.".toString()]
     }
 
+    @Unroll
+    def "a class registered without a descriptor #how is listed as #name"() {
+        given:
+        File element = new File(dir, 'companion')
+        new File(element, 'META-INF').mkdirs()
+        new File(element, 'META-INF/grails-cli.factories').text = registrations
+        if (described != null) {
+            File file = new File(element, ToolDescriptor.location('demo.ExportTool'))
+            file.parentFile.mkdirs()
+            file.text = ToolDescriptor.describe('demo.ExportTool', described, null)
+        }
+
+        when:
+        ToolCatalogBuilder builder = new ToolCatalogBuilder()
+        builder.add('org.example:export-cli:1.0', element)
+        Map<String, Object> catalog = builder.build()
+
+        then:
+        ((List<Map>) catalog.tools).collect { [it.name, it.registration] } == [[name, registration]]
+        catalog.diagnostics == []
+
+        where:
+        how                                                                         | registrations                                                                                                      | described     || name          | registration
+        'under the key of Grails 8 and 9 alone, a command of a companion of those versions, keeps its ending Tool' | "${ToolDescriptor.FACTORIES_KEY_COMMAND}=demo.ExportTool\n"   | null          || 'export-tool' | 'factories'
+        'under the key of the tool contract is named as a tool'                     | "${ToolDescriptor.FACTORIES_KEY_TOOL}=demo.ExportTool\n"                                                           | null          || 'export'      | 'factories'
+        'under both keys is named as a tool'                                        | "${ToolDescriptor.FACTORIES_KEY_TOOL}=demo.ExportTool\n${ToolDescriptor.FACTORIES_KEY_COMMAND}=demo.ExportTool\n" | null          || 'export'      | 'factories'
+        'under either key, with a descriptor, has the name of its descriptor'       | "${ToolDescriptor.FACTORIES_KEY_TOOL}=demo.ExportTool\n"                                                           | 'export-tool' || 'export-tool' | 'descriptor'
+    }
+
+    def "a class one element registers under the key of the tool contract is named as a tool, also where another registers it under the key of Grails 8 and 9"() {
+        given:
+        File first = new File(dir, 'first')
+        new File(first, 'META-INF').mkdirs()
+        new File(first, 'META-INF/grails-cli.factories').text = "${ToolDescriptor.FACTORIES_KEY_COMMAND}=demo.ExportTool\n"
+        File second = new File(dir, 'second')
+        new File(second, 'META-INF').mkdirs()
+        new File(second, 'META-INF/grails-cli.factories').text = "${ToolDescriptor.FACTORIES_KEY_TOOL}=demo.ExportTool\n"
+
+        when:
+        ToolCatalogBuilder builder = new ToolCatalogBuilder()
+        builder.add('org.example:first:1.0', first)
+        builder.add('org.example:second:1.0', second)
+
+        then:
+        ((List<Map>) builder.build().tools)*.name == ['export']
+    }
+
     // the values of a document as the reader of a catalog counts them: every value, and not the names of the members of objects
     private static int values(Object value) {
         int count = 1

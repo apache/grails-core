@@ -48,7 +48,9 @@ import org.grails.build.parsing.CommandLineParser
  * is written beside it, to {@code tool-result-<n>.json}, once the tool has returned.</p>
  *
  * <p>What the runner says, each one line, goes to the standard error the process was started with, also
- * when making a tool replaced {@code System.err}, as the console of Grails does.</p>
+ * when making a tool replaced {@code System.err}, as the console of Grails does. Where the name is listed
+ * for one class and another command gives itself that name, a line {@code | Warning ...} names both and
+ * the one that runs ({@link ApplicationContextCommandRegistry#conflictOf}).</p>
  *
  * @since 10.0
  */
@@ -97,6 +99,11 @@ final class StandaloneToolRunner {
             String hint = registry.missingCommandHint
             err.println(hint ? "Command not found for name: ${name}\n${hint}" : "Command not found for name: ${name}")
             return 1
+        }
+        // a name that is listed for one class and that another command gives itself runs one of them: which, is said
+        String conflict = registry.conflictOf(name)
+        if (conflict != null) {
+            err.println("| Warning ${conflict}")
         }
         Object target = command instanceof ApplicationCommandTargetAware ? ((ApplicationCommandTargetAware) command).target : command
         if (!(target instanceof StandaloneTool) || target instanceof ApplicationTool) {

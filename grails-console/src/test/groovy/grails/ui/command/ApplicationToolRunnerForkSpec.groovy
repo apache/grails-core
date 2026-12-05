@@ -38,6 +38,8 @@ import org.apache.grails.core.cli.GrailsApplicationCommand
 import org.apache.grails.core.cli.StandaloneTool
 import org.apache.grails.core.cli.ToolSupport
 import org.apache.grails.gradle.model.cli.JvmOptions
+import org.apache.grails.gradle.model.cli.ToolCatalogBuilder
+import org.apache.grails.gradle.model.cli.ToolDescriptor
 
 /**
  * A tool that does not start the application, as the {@code runTool} task of a build starts it: by the
@@ -208,9 +210,96 @@ class ApplicationToolRunnerForkSpec extends Specification {
         result.out.readLines().contains(said)
 
         where:
-        what                                      | command          || said
-        'an ApplicationCommand'                   | 'grails9-plain'  || 'COMMAND=grails9-plain described=grails9-plain [one] value context=true'
-        'a GrailsApplicationCommand'              | 'grails9-report' || 'COMMAND=grails9-report described=of Grails 9 [one] value context=true file=notes.txt'
+        what                                                   | command               || said
+        'an ApplicationCommand'                                | 'grails9-plain'       || 'COMMAND=grails9-plain described=grails9-plain [one] value context=true'
+        'a GrailsApplicationCommand'                           | 'grails9-report'      || 'COMMAND=grails9-report described=of Grails 9 [one] value context=true file=notes.txt'
+        'an ApplicationCommand whose class name ends with Tool' | 'grails9-export-tool' || 'COMMAND=grails9-export-tool described=grails9-export-tool [one] value context=true'
+    }
+
+    def "a command of a jar that was compiled with Grails 9, whose class name ends with Tool, is not found by the name it would have as a tool"() {
+        when:
+        Map result = run([jarCompiledWithGrails9()], 'grails9-export', ToolKindStartedApplication.name)
+
+        then:
+        result.ended
+        result.exit == 1
+        result.err.readLines()[0] == 'Command not found for name: grails9-export'
+        !result.out.contains('COMMAND=')
+    }
+
+    @Unroll
+    def "of two commands of a jar compiled with Grails 9, the one that gives itself a name runs by it, as in Grails 9, also where the other is listed by it, and the runner says so: #command"() {
+        when:
+        Map result = run([jarCompiledWithGrails9()], command, ToolKindStartedApplication.name)
+
+        then:
+        result.ended
+        result.exit == 0
+        result.out.readLines().contains("COMMAND=${ran}".toString())
+        result.err.readLines().findAll { String line -> line.startsWith('| Warning') } == (warned ? [CLASS_GIVEN_WARNING] : [])
+
+        where:
+        command               || ran                                                  | warned
+        'grails9-class-given' || 'grails9-class-given Grails9RunsAsClassGivenCommand' | true
+        'grails9-elsewhere'   || 'grails9-elsewhere Grails9ClassGivenCommand'         | false
+    }
+
+    private static final String CLASS_GIVEN_WARNING = '| Warning grails9-class-given is listed for example.Grails9ClassGivenCommand, ' +
+            'and example.Grails9RunsAsClassGivenCommand gives itself that name: example.Grails9RunsAsClassGivenCommand runs'
+
+    @Unroll
+    def "a class that #how and ends with Tool, compiled again with this version, is described, listed and run as the command Grails 9 named it"() {
+        given: 'the class compiled from src/cli as the compiler of this version compiles it'
+        File classes = compileWithThisVersion("RecompiledExportTool", source)
+
+        when:
+        ToolDescriptor.Described descriptor = ToolDescriptor.read('example.RecompiledExportTool',
+                new File(classes, ToolDescriptor.location('example.RecompiledExportTool')).bytes)
+        ToolCatalogBuilder catalog = new ToolCatalogBuilder()
+        catalog.add(ToolCatalogBuilder.ORIGIN_APPLICATION, classes)
+        List<String> listed = ((List<Map>) catalog.build().tools)*.name
+        Map result = run([classes], 'recompiled-export-tool', ToolKindStartedApplication.name)
+
+        then: 'its descriptor, the catalog and the runner have the name Grails 9 gave it'
+        descriptor.name == 'recompiled-export-tool'
+        listed == ['recompiled-export-tool']
+        result.ended
+        result.exit == 0
+        result.out.readLines().contains('COMMAND=recompiled-export-tool')
+
+        where:
+        how                                   | source
+        'implements ApplicationCommand'       | RECOMPILED_COMMAND
+        'implements GrailsApplicationCommand' | RECOMPILED_GRAILS_COMMAND
+    }
+
+    private static final String RECOMPILED_COMMAND = '''\
+        class RecompiledExportTool implements org.apache.grails.core.cli.ApplicationCommand {
+            boolean startsApplication = false
+            boolean handle(org.apache.grails.core.cli.ExecutionContext executionContext) { println "COMMAND=${name}"; true }
+        }
+        '''.stripIndent()
+
+    private static final String RECOMPILED_GRAILS_COMMAND = '''\
+        class RecompiledExportTool implements org.apache.grails.core.cli.GrailsApplicationCommand {
+            boolean startsApplication = false
+            boolean handle() { println "COMMAND=${name}"; true }
+        }
+        '''.stripIndent()
+
+    // compiles a class from src/cli/groovy of a project, with the transformations of this version, as the build of a project compiles it
+    private File compileWithThisVersion(String className, String source) {
+        File sourceFile = new File(dir, "project/src/cli/groovy/example/${className}.groovy")
+        sourceFile.parentFile.mkdirs()
+        sourceFile.text = "package example\n${source}"
+        File classes = new File(dir, 'project/build/classes/groovy/cli')
+        CompilerConfiguration configuration = new CompilerConfiguration()
+        configuration.targetDirectory = classes
+        configuration.classpathList = System.getProperty('java.class.path').split(File.pathSeparator).toList()
+        CompilationUnit unit = new CompilationUnit(configuration, null, new GroovyClassLoader(getClass().classLoader, configuration))
+        unit.addSource(sourceFile)
+        unit.compile()
+        classes
     }
 
     // The classes of two commands, compiled against the traits ApplicationCommand and GrailsApplicationCommand
@@ -260,12 +349,48 @@ class ApplicationToolRunnerForkSpec extends Specification {
                     true
                 }
             }
+
+            // Grails 9 named it grails9-export-tool
+            class Grails9ExportTool implements ApplicationCommand {
+
+                boolean handle(ExecutionContext executionContext) {
+                    println "COMMAND=${name} described=${description} ${executionContext.commandLine.remainingArgs} " +
+                            "${executionContext.commandLine.optionValue('flag')} context=${applicationContext != null}"
+                    true
+                }
+            }
+
+            // listed by the name its class gives, grails9-class-given, which the next command gives itself
+            class Grails9ClassGivenCommand implements ApplicationCommand {
+
+                String getName() {
+                    'grails9-elsewhere'
+                }
+
+                boolean handle(ExecutionContext executionContext) {
+                    println "COMMAND=${name} ${getClass().simpleName}"
+                    true
+                }
+            }
+
+            class Grails9RunsAsClassGivenCommand implements ApplicationCommand {
+
+                String getName() {
+                    'grails9-class-given'
+                }
+
+                boolean handle(ExecutionContext executionContext) {
+                    println "COMMAND=${name} ${getClass().simpleName}"
+                    true
+                }
+            }
         ''')
         unit.compile()
         File jar = new File(dir, 'grails9-plugin-cli.jar')
         new JarOutputStream(new FileOutputStream(jar)).withCloseable { JarOutputStream output ->
             output.putNextEntry(new JarEntry('META-INF/grails-cli.factories'))
-            output.write('org.apache.grails.core.cli.ApplicationCommand=example.Grails9PlainCommand,example.Grails9ReportCommand\n'.getBytes('UTF-8'))
+            output.write(('org.apache.grails.core.cli.ApplicationCommand=example.Grails9PlainCommand,example.Grails9ReportCommand,' +
+                    'example.Grails9ExportTool,example.Grails9ClassGivenCommand,example.Grails9RunsAsClassGivenCommand\n').getBytes('UTF-8'))
             output.closeEntry()
             new File(classes, 'example').eachFile { File file ->
                 output.putNextEntry(new JarEntry("example/${file.name}"))

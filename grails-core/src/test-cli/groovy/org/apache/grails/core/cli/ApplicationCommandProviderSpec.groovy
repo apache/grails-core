@@ -448,8 +448,8 @@ class ApplicationCommandProviderSpec extends Specification {
     }
 
     @Unroll
-    def "a command is found by the name its class gives, which the build lists it by, and by its name when no class gives that name: #lookedFor"() {
-        given: 'commands whose names are not the names their classes give, as the catalog of a build lists a command without a descriptor'
+    def "a command is found by the name it gives itself, as in Grails 9, and by the name its class gives, which the build lists it by, when no command gives itself that name: #lookedFor"() {
+        given: 'commands of a companion of Grails 9, without descriptors, whose names are not the names their classes give'
         URL plugin = createFactoryJar(
                 'class-named-commands.jar',
                 'example.OtherFactory=example.OtherImplementation',
@@ -457,18 +457,24 @@ class ApplicationCommandProviderSpec extends Specification {
                         "${ClassGivenCommand.name},${RunsAsClassGivenCommand.name}")
         useFactoryResources([plugin])
 
-        expect:
-        new ApplicationContextCommandRegistry().findCommand(lookedFor)?.getClass() == found
+        when:
+        ApplicationContextCommandRegistry registry = new ApplicationContextCommandRegistry()
 
-        where: 'the name a class gives is the one the catalog lists the command by'
-        lookedFor                                                       || found
-        'ordered-collision'                                             || ZOrderedCollisionCommand
-        ToolDescriptor.conventionName(ZOrderedCollisionCommand.name)   || ZOrderedCollisionCommand
-        ToolDescriptor.conventionName(AUnorderedCollisionCommand.name) || AUnorderedCollisionCommand
-        'something-else'                                                || ClassGivenCommand
-        'class-given'                                                   || ClassGivenCommand
-        'runs-as-class-given'                                           || RunsAsClassGivenCommand
-        'no-such-command'                                               || null
+        then:
+        registry.findCommand(lookedFor)?.getClass() == found
+
+        and: 'where the name the catalog lists for one class runs another, that is said, and nowhere else'
+        registry.conflictOf(lookedFor) == (conflict == null ? null : conflict.toString())
+
+        where: 'the name a class gives, the one the catalog lists the command by, is the name of Grails 9: ClassGivenCommand is class-given'
+        lookedFor                                                              || found                      | conflict
+        'ordered-collision'                                                    || ZOrderedCollisionCommand   | null
+        ToolDescriptor.commandConventionName(ZOrderedCollisionCommand.name)   || ZOrderedCollisionCommand   | null
+        ToolDescriptor.commandConventionName(AUnorderedCollisionCommand.name) || AUnorderedCollisionCommand | null
+        'something-else'                                                       || ClassGivenCommand          | null
+        'class-given'                                                          || RunsAsClassGivenCommand    | "class-given is listed for ${ClassGivenCommand.name}, and ${RunsAsClassGivenCommand.name} gives itself that name: ${RunsAsClassGivenCommand.name} runs"
+        'runs-as-class-given'                                                  || RunsAsClassGivenCommand    | null
+        'no-such-command'                                                      || null                       | null
     }
 
     private URL createFactoryJar(String name, String legacyFactories, String cliFactories = null) {

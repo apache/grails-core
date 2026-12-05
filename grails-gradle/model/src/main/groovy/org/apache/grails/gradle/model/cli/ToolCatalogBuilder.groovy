@@ -71,7 +71,11 @@ class ToolCatalogBuilder {
     /** How a command with a descriptor is declared. */
     public static final String REGISTRATION_DESCRIPTOR = 'descriptor'
 
-    /** How a command is declared that is registered without a descriptor: its name is the one its class name gives. */
+    /**
+     * How a command is declared that is registered without a descriptor: its name is the one its class name gives
+     * ({@link ToolDescriptor#registeredName}), as a command of Grails 8 or 9 for a class registered under the key of
+     * the command contract alone.
+     */
     public static final String REGISTRATION_FACTORIES = 'factories'
 
     /** The most bytes of a factories file that are read. */
@@ -128,6 +132,8 @@ class ToolCatalogBuilder {
 
     // class name -> where it is registered, in the order of the class path
     private final Map<String, List<Candidate>> registered = new LinkedHashMap<String, List<Candidate>>()
+    // the class names an element registers under the key of the tool contract, which are named as tools without a descriptor
+    private final Set<String> registeredAsTools = new HashSet<String>()
     // the class name of a command of Grails 7 -> where it is registered
     private final Map<String, String> legacy = new LinkedHashMap<String, String>()
     private final Set<String> diagnostics = new TreeSet<String>()
@@ -409,7 +415,7 @@ class ToolCatalogBuilder {
                 said << line("The command class ${className} is listed as the application has it: another descriptor for it, in ${some(elsewhere)}, is not used.")
             }
             if (application.digest == null) {
-                return named(application.origin, className, REGISTRATION_FACTORIES, said)
+                return named(application.origin, className, registeredAsTools.contains(className), said)
             }
             if (application.refusal != null) {
                 said << line("The command class ${className} of ${application.origin} is not listed: its descriptor ${application.refusal}.")
@@ -426,7 +432,7 @@ class ToolCatalogBuilder {
         }
         List<Candidate> described = candidates.findAll { Candidate candidate -> candidate.digest != null }
         if (described.isEmpty()) {
-            return named(candidates[0].origin, className, REGISTRATION_FACTORIES, said)
+            return named(candidates[0].origin, className, registeredAsTools.contains(className), said)
         }
         Candidate first = described[0]
         List<String> others = described.findAll { Candidate candidate -> candidate.digest != first.digest }
@@ -460,14 +466,16 @@ class ToolCatalogBuilder {
                 'Move it to src/cli/groovy, or implement StandaloneTool. It is not listed.'
     }
 
-    private static Entry named(String origin, String className, String registration, Set<String> said) {
-        String name = ToolDescriptor.conventionName(className)
+    // a class without a descriptor is listed by the name its class name gives, as a command of Grails 8 or 9 when it is
+    // registered under the key of the command contract alone, as the companions of those versions register them
+    private static Entry named(String origin, String className, boolean registeredAsTool, Set<String> said) {
+        String name = ToolDescriptor.registeredName(className, registeredAsTool)
         if (!ToolDescriptor.isCommandName(name)) {
             said << line("The command class ${className} of ${origin} is not listed: it has no descriptor, " +
                     'and the name its class name gives cannot be the name of a command.')
             return null
         }
-        new Entry(name: name, origin: origin, className: className, registration: registration)
+        new Entry(name: name, origin: origin, className: className, registration: REGISTRATION_FACTORIES)
     }
 
     private void read(String origin, List<Source> sources, String folders, String target) {
@@ -479,6 +487,7 @@ class ToolCatalogBuilder {
                 for (String key : ToolDescriptor.FACTORIES_KEYS) {
                     commandClasses.addAll(names(registrations, key))
                 }
+                registeredAsTools.addAll(names(registrations, ToolDescriptor.FACTORIES_KEY_TOOL))
             }
             Properties legacyRegistrations = factories(origin, source, FactoriesLoaderSupport.FACTORIES_RESOURCE_LOCATION)
             if (legacyRegistrations != null) {
