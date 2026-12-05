@@ -1344,6 +1344,119 @@ class SimpleDataBinderSpec extends Specification {
         '5'       | 5
         '1e-1000' | 0
     }
+
+    private static final List<List> LIST_INDEXES = [
+        ['0', 'bound', 0], ['7', 'bound', 7], ['007', 'bound', 7], ['255', 'bound', 255], ['0' * 3000 + '5', 'bound', 5],
+        ['256', 'skipped', null], ['2147483647', 'skipped', null],
+        ['2147483648', 'rejected', null], ['4294967296', 'rejected', null], ['9223372036854775807', 'rejected', null],
+        ['9223372036854775808', 'rejected', null], ['9' * 30, 'rejected', null], ['9' * 3000, 'rejected', null],
+        ['-1', 'rejected', null], ['abc', 'rejected', null], ['', 'rejected', null], ['1.5', 'rejected', null],
+    ]
+
+    @Unroll
+    @Issue('https://github.com/apache/grails-core/issues/15064')
+    void 'The index of a name with two indexers in a list is #kind for a text of #size characters, with a listener #withListener'() {
+        given:
+        IndexedTable table = new IndexedTable()
+        List<String> rejected = []
+        DataBindingListener listener = withListener ? new DataBindingListenerAdapter() {
+            void bindingError(BindingError error, Object errors) {
+                rejected << error.propertyName
+            }
+        } : null
+        String name = "columns[${index}][data]".toString()
+        Map<String, Object> source = new LinkedHashMap<String, Object>()
+        source.put('columns[0][keep]', 'yes')
+        source.put(name, 'v')
+
+        when:
+        if (withListener) {
+            new SimpleDataBinder().bind(table, new SimpleMapDataBindingSource(source), listener)
+        } else {
+            new SimpleDataBinder().bind(table, new SimpleMapDataBindingSource(source))
+        }
+
+        then: 'the bind goes on, so the other fields are bound whatever the index'
+        noExceptionThrown()
+        table.columns[0].keep == 'yes'
+
+        and: 'a position is bound, a position past the growth limit is left out as it always was, and any other text is a binding error that names the parameter'
+        kind == 'bound' ? table.columns[position].data == 'v' : table.columns.every { it?.data != 'v' }
+        kind == 'bound' || table.columns.size() == 1
+        rejected == (withListener && kind == 'rejected' ? [name] : [])
+
+        where:
+        [index, kind, position, withListener] << LIST_INDEXES.collectMany { List row -> [true, false].collect { Boolean listenerOn -> row + [listenerOn] } }
+        size = index.size()
+    }
+
+    @Unroll
+    @Issue('https://github.com/apache/grails-core/issues/15064')
+    void 'The spellings #first and #second of one position in a list are one element, whichever comes first'() {
+        given:
+        IndexedTable table = new IndexedTable()
+        Map<String, Object> source = new LinkedHashMap<String, Object>()
+        (swapped ? [[second, 'other', 'b'], [first, 'data', 'a']] : [[first, 'data', 'a'], [second, 'other', 'b']]).each { List part ->
+            source.put("columns[${part[0]}][${part[1]}]".toString(), part[2])
+        }
+
+        when:
+        new SimpleDataBinder().bind(table, new SimpleMapDataBindingSource(source))
+
+        then:
+        table.columns[1] == [data: 'a', other: 'b']
+        table.columns.size() == 2
+
+        where:
+        [first, second, swapped] << [['1', '01'], ['1', '001'], ['01', '001'], ['1', '0001'], ['01', '1']].collectMany { List pair -> [false, true].collect { Boolean flip -> pair + [flip] } }
+    }
+
+    @Unroll
+    @Issue('https://github.com/apache/grails-core/issues/15064')
+    void 'The spellings #first and #second of a key in a map are two entries'() {
+        given:
+        IndexedTable table = new IndexedTable()
+
+        when:
+        new SimpleDataBinder().bind(table, new SimpleMapDataBindingSource([("cells[${first}][data]".toString()): 'a', ("cells[${second}][other]".toString()): 'b']))
+
+        then:
+        table.cells[first] == [data: 'a']
+        table.cells[second] == [other: 'b']
+
+        where:
+        [first, second] << [['1', '01'], ['1', '001'], ['01', '001']]
+    }
+
+    private static final Map<String, Class> DECLARED_MAPS = [
+        'Map': MapOfMaps, 'LinkedHashMap': MapOfLinkedHashMaps, 'HashMap': MapOfHashMaps, 'TreeMap': MapOfTreeMaps, 'Hashtable': MapOfHashtables,
+    ]
+
+    @Unroll
+    @Issue('https://github.com/apache/grails-core/issues/15064')
+    void 'A map declared with #declared elements stores an element of that type, given #given'() {
+        given:
+        Class holderType = DECLARED_MAPS[declared]
+        def holder = holderType.getDeclaredConstructor().newInstance()
+        Class elementType = holderType.getDeclaredField('values').genericType.actualTypeArguments[1].with { it instanceof Class ? it : it.rawType }
+        Class ownType = elementType.isInterface() ? LinkedHashMap : elementType
+        Map source = given == 'a map of its own type' ? ['values[a]': ownType.getDeclaredConstructor().newInstance().with { it.putAll([x: '1']); it }] :
+                given == 'another kind of map' ? ['values[a]': new LinkedHashMap([x: '1'])] : ['values[a][x]': '1']
+
+        when:
+        new SimpleDataBinder().bind(holder, new SimpleMapDataBindingSource(source))
+
+        then: 'an element is stored as the declared type; a name with two indexers is built into a map type that a LinkedHashMap is, and is left out, as the guide says, for a map type that it is not'
+        if (given == 'a name with two indexers' && declared in ['TreeMap', 'Hashtable']) {
+            assert holder.values == null
+        } else {
+            assert elementType.isInstance(holder.values.a)
+            assert holder.values.a.x == '1'
+        }
+
+        where:
+        [declared, given] << [DECLARED_MAPS.keySet().toList(), ['a map of its own type', 'another kind of map', 'a name with two indexers']].combinations()
+    }
 }
 
 class Numbers {
@@ -1456,11 +1569,32 @@ class ClassWithInheritedTypedCollection extends AbstractClassWithTypedCollection
 
 class DateCollection {
     List<Date> dates
+
 }
 
 class IndexedHolder {
     List<Factory> factories
     Map<String, Factory> byName
+}
+
+class MapOfMaps {
+    Map<String, Map> values
+}
+
+class MapOfLinkedHashMaps {
+    Map<String, LinkedHashMap> values
+}
+
+class MapOfHashMaps {
+    Map<String, HashMap> values
+}
+
+class MapOfTreeMaps {
+    Map<String, TreeMap> values
+}
+
+class MapOfHashtables {
+    Map<String, Hashtable> values
 }
 
 class IndexedTable {

@@ -355,7 +355,20 @@ class SimpleDataBinder implements DataBinder {
                 if (key.size() > 2 && ((key.startsWith("'") && key.endsWith("'")) || (key.startsWith('"') && key.endsWith('"')))) {
                     key = key[1..-2]
                 }
-                elements.computeIfAbsent(prefix + matcher.group(1)) { new LinkedHashMap<String, Object>() }.put(key + rest.group(2), source.getPropertyValue(name))
+                String elementKey = prefix + matcher.group(1)
+                def target = indexedTarget(obj, elementKey, filter)
+                if (target != null) {
+                    // a list names its elements by position, so 1 and 01 are one element; a map by the text of the key
+                    Integer position = positionOf(target.index)
+                    if (position == null) {
+                        addBindingError(obj, name.substring(prefix.size()), source.getPropertyValue(name),
+                                new IllegalArgumentException("The index [" + (target.index.size() > 40 ? target.index.take(40) + '...' : target.index) +
+                                        "] is not a position in a list, which is a number that an int holds"), listener, errors)
+                        continue
+                    }
+                    elementKey = prefix + target.propertyName + '[' + position + ']'
+                }
+                elements.computeIfAbsent(elementKey) { new LinkedHashMap<String, Object>() }.put(key + rest.group(2), source.getPropertyValue(name))
             } else {
                 grouped.put(name, source.getPropertyValue(name))
             }
@@ -458,10 +471,40 @@ class SimpleDataBinder implements DataBinder {
             return held == null || ((Map) held).containsKey(index) || ((Map) held).size() < autoGrowCollectionLimit
         }
         if ((held instanceof List || (held == null && List.isAssignableFrom(owner.type))) && index ==~ /\d+/) {
-            int position = index.toInteger()
-            return position < autoGrowCollectionLimit || (held != null && position < ((List) held).size())
+            Integer position = positionOf(index)
+            return position != null && (position < autoGrowCollectionLimit || (held != null && position < ((List) held).size()))
         }
         true
+    }
+
+    /**
+     * The property and the index of an element whose property is a list, a set or an array, which are named by position, or
+     * null for any other element, a map among them, whose elements are named by the text of the key.
+     */
+    private Map<String, String> indexedTarget(obj, String element, String filter) {
+        def descriptor = getIndexedPropertyReferenceDescriptor(elementPath(element, filter))
+        MetaProperty owner = descriptor ? obj.metaClass.getMetaProperty(descriptor.propertyName) : null
+        if (owner != null && (Collection.isAssignableFrom(owner.type) || owner.type.isArray())) {
+            return [propertyName: descriptor.propertyName, index: descriptor.index]
+        }
+        null
+    }
+
+    /**
+     * The position that the text names in a list, or null when it is not made of digits or names more than an int holds. The text
+     * is not converted to a number, so a text of any length is read the same way: the zeros in front are dropped, and more than
+     * ten digits are more than an int has.
+     */
+    private static Integer positionOf(String index) {
+        if (index == null || !(index ==~ /\d+/)) {
+            return null
+        }
+        String digits = index.replaceFirst(/^0+(?=\d)/, '')
+        if (digits.length() > 10) {
+            return null
+        }
+        long value = Long.parseLong(digits)
+        value > Integer.MAX_VALUE ? null : (int) value
     }
 
     /**
@@ -479,8 +522,8 @@ class SimpleDataBinder implements DataBinder {
         def selected = null
         if (held instanceof Map) {
             selected = ((Map) held).get(index)
-        } else if (held instanceof List && index ==~ /\d+/ && index.toInteger() < ((List) held).size()) {
-            selected = ((List) held).get(index.toInteger())
+        } else if (held instanceof List && positionOf(index) != null && positionOf(index) < ((List) held).size()) {
+            selected = ((List) held).get(positionOf(index))
         }
         (selected instanceof Map || selected instanceof List) ? selected : null
     }
@@ -499,7 +542,12 @@ class SimpleDataBinder implements DataBinder {
             if (rejectedScale(obj, elementName + '[' + key + ']', value, listener, errors)) {
                 return
             }
-            int position = key.toInteger()
+            Integer position = positionOf(key)
+            if (position == null) {
+                addBindingError(obj, elementName + '[' + key.take(40) + (key.size() > 40 ? '...' : '') + ']', value,
+                        new IllegalArgumentException('The index is not a position in a list, which is a number that an int holds'), listener, errors)
+                return
+            }
             // the list grows only as far as it does for an index of its own: below the growth limit, or inside the list
             if (position < autoGrowCollectionLimit || position < held.size()) {
                 if (listener == null || listener.beforeBinding(held, key, value, errors) != false) {
@@ -562,8 +610,8 @@ class SimpleDataBinder implements DataBinder {
         if (held instanceof Map) {
             return ((Map) held).get(index)
         }
-        if (held instanceof List && index ==~ /\d+/ && index.toInteger() < ((List) held).size()) {
-            return ((List) held).get(index.toInteger())
+        if (held instanceof List && positionOf(index) != null && positionOf(index) < ((List) held).size()) {
+            return ((List) held).get(positionOf(index))
         }
         null
     }
@@ -699,7 +747,7 @@ class SimpleDataBinder implements DataBinder {
                 def referencedType = getReferencedTypeForCollection(propName, obj)
                 if (referencedType != null) {
                     if (val instanceof Map) {
-                        mapInstance[indexedPropertyReferenceDescriptor.index] = referencedType.isInstance(val) ? new LinkedHashMap((Map) val) : referencedType.newInstance(val)
+                        mapInstance[indexedPropertyReferenceDescriptor.index] = referencedType.isInstance(val) ? val : referencedType.newInstance(val)
                     } else {
                         mapInstance[indexedPropertyReferenceDescriptor.index] = convert(referencedType, val)
                     }
