@@ -93,6 +93,8 @@ public class JpaCriteriaQueryCreator<T> {
     private boolean sortedByCollection;
     // whether the query is read with a cursor, see setScrolled
     private boolean scrolled;
+    // whether the query reads a single instance that it is limited to, see setSingleInstance
+    private boolean singleInstance;
     // whether the subquery compares as the statement of an update or a delete, see setComparedAsStatement
     private boolean comparedAsStatement;
 
@@ -166,6 +168,19 @@ public class JpaCriteriaQueryCreator<T> {
      */
     void setScrolled(boolean scrolled) {
         this.scrolled = scrolled;
+    }
+
+    /**
+     * Sets whether the query reads a single instance that it is limited to, as that of {@code findWhere} is. Such a
+     * query loads a {@code List} that Hibernate maps as a bag after it when it fetches another collection, whose join
+     * would repeat the elements of the bag, so the instance holds each element once, as with GORM for Hibernate 5,
+     * whose {@code findWhere} fetches nothing. A list, and a single result of another call, fetch the bag with the
+     * query, as Hibernate 5 does, and hold each element once for each element of the other collection.
+     *
+     * @param singleInstance whether the query reads a single instance that it is limited to
+     */
+    void setSingleInstance(boolean singleInstance) {
+        this.singleInstance = singleInstance;
     }
 
     /**
@@ -461,7 +476,12 @@ public class JpaCriteriaQueryCreator<T> {
             boolean deferredNextToGraph = collection >= 0 && (
                     mappedBag != null && graphCollections.stream().anyMatch(graphCollection -> !graphCollection.equals(mappedBag)) ||
                     graphBags.stream().anyMatch(graphBag -> !graphBag.equals(fetchedCollection)));
-            deferredNextToBlock |= deferredNextToCriteria || deferredNextToGraph;
+            // and so is such a List that the single instance of findWhere fetches next to another collection, see
+            // setSingleInstance
+            String singleInstanceBag = singleInstance && bag == null && collection >= 0 ? firstMappedBag(path) : null;
+            boolean deferredForSingleInstance = singleInstanceBag != null &&
+                    joinedCollections.stream().anyMatch(collectionPath -> !collectionPath.equals(singleInstanceBag));
+            deferredNextToBlock |= deferredNextToCriteria || deferredNextToGraph || deferredForSingleInstance;
             if (countsList && (deferredNextToBlock || deferredNextToAlias) && goesThrough(sortedPaths, path)) {
                 // the pages of a list sorted by the bag go through the rows of its join, so the total counts those
                 // rows, as for any sort by a collection; the sort joins the bag as the fetch would have

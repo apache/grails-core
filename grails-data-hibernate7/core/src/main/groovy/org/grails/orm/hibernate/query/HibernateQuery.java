@@ -880,6 +880,8 @@ public class HibernateQuery extends Query {
 
     public Object singleResult(Session session) {
         var creator = createJpaCriteriaQueryCreator();
+        // the single instance of findWhere, whose query is limited to one
+        creator.setSingleInstance(max != null && max == 1);
         JpaCriteriaQuery<?> criteriaQuery = creator.createQuery();
         Object result;
         if (creator.isPagedByInstance() && isSet(offset)) {
