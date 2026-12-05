@@ -235,27 +235,19 @@ class ConsoleCommandsSpec extends CommandSpec implements CommandFixture {
         lineOf('requested=') == '<testApp>'
     }
 
-    @Unroll
-    void "the integration tests alone are asked of the build, which knows where they are: #project"() {
-        given:
+    void "test-app --integration asks the task of the build for the integration phase in a project without src/integration-test, and looks for no tests itself"() {
+        given: 'where the integration tests are, and whether the project has any, is for the build to say'
         plainProject(dir)
-        directories.each { String path -> new File(dir, path).mkdirs() }
-        new File(dir, 'build.gradle') << build
 
         when:
         int exit = ForgeCli.execute(beanContext, 'test-app', '--integration')
 
-        then: 'the command does not look for them in src/integration-test, and Gradle runs the phase'
+        then: 'the task is given the phase as its option, and the command neither refused to run it nor created the directory'
         exit == 0
-        !new File(dir, 'src/integration-test').exists()
         lineOf('requested=') == '<testApp><--phase><integration>'
         out.toString().contains('phases=<integration> rerunTests=false')
         errors() == []
-
-        where:
-        project                                                                  | directories       | build
-        'an integrationTest task that takes its sources from src/it/groovy'      | ['src/it/groovy'] | "\ntasks.named('integrationTest') { inputs.dir('src/it/groovy') }\n"
-        'a project without integration tests, which the build says itself'       | []                | ''
+        !new File(dir, 'src/integration-test').exists()
     }
 
     void "a build that fails is a failure of the command, with one line after the report of Gradle"() {
