@@ -131,7 +131,7 @@ final class ToolsCheck extends HealthCheck {
             if (!typed.isEmpty()) {
                 findings << found('legacy-type', HealthLevel.ADVICE, "${typed.size() == 1 ? 'The tool' : 'The tools'} ${typed.join(', ')} of the application " +
                         "${typed.size() == 1 ? 'implements' : 'implement'} ApplicationCommand or GrailsApplicationCommand, which are deprecated",
-                        'Implement ApplicationTool instead (for GrailsApplicationCommand: ApplicationTool, ToolSupport); nothing else changes', null,
+                        'Implement ApplicationTool instead (for GrailsApplicationCommand: ApplicationTool, ToolSupport); a class whose name ends with Tool also returns its name from getName() to keep it, and nothing else changes', null,
                         [ToolCatalogFile.LOCATION], NOTE_TOOLS_RENAMED)
             }
             findings.addAll(incomplete(catalog))

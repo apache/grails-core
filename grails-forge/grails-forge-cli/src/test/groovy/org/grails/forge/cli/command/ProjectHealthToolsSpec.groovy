@@ -189,7 +189,7 @@ class ProjectHealthToolsSpec extends CommandSpec {
         exit == 0
         findings['tools.legacy-type'].level == 'advice'
         findings['tools.legacy-type'].message == 'The tools old-greet, old-report of the application implement ApplicationCommand or GrailsApplicationCommand, which are deprecated'
-        findings['tools.legacy-type'].fix == 'Implement ApplicationTool instead (for GrailsApplicationCommand: ApplicationTool, ToolSupport); nothing else changes'
+        findings['tools.legacy-type'].fix == 'Implement ApplicationTool instead (for GrailsApplicationCommand: ApplicationTool, ToolSupport); a class whose name ends with Tool also returns its name from getName() to keep it, and nothing else changes'
         findings['tools.legacy-type'].files == ['.grails/cache/tool-catalog.json']
         findings['tools.legacy-type'].upgradeNote == NOTES + 'upgradingToolsRenamed'
         findings['tool-catalog.ok'].message == 'The tools of the application and its plugins are listed (.grails/cache/tool-catalog.json): 5 tools'
