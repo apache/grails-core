@@ -26,6 +26,8 @@ import jakarta.persistence.criteria.JoinType;
 import grails.gorm.DetachedCriteria;
 import grails.orm.HibernateCriteriaBuilder;
 import org.grails.datastore.gorm.query.criteria.DetachedAssociationCriteria;
+import org.grails.datastore.mapping.model.PersistentEntity;
+import org.grails.datastore.mapping.model.types.Association;
 import org.grails.datastore.mapping.model.types.Embedded;
 import org.grails.datastore.mapping.query.Query;
 
@@ -107,13 +109,35 @@ final class JoinPlanner {
 
     private void configure(JoinPlan plan, String scope, DetachedCriteria<?> owner) {
         requestedJoinTypes(owner).forEach((path, joinType) -> {
-            if (!path.contains(HibernateCriteriaBuilder.ALIAS_SEPARATOR)) {
+            if (!path.contains(HibernateCriteriaBuilder.ALIAS_SEPARATOR) && (!scope.isEmpty() || decidesJoins(path, joinType))) {
                 plan.configure(join(scope, path), joinType);
                 if (!owner.getJoinTypes().containsKey(path)) {
                     replacedByFetchMode.add(join(scope, path));
                 }
             }
         });
+    }
+
+    /**
+     * Whether a join type requested for a path of the queried class decides the joins of the query. A path whose
+     * names are not all associations, as {@code author.name}, has nothing to join, so its join type decides nothing
+     * and the join that a sort makes through the association, as {@code sort('author.name')}, is the join without
+     * it, as with Hibernate 5, whose where queries and detached criteria only count a left join requested for an
+     * association below the association that a sort joins. A criteria query of Hibernate 5 counts a left join
+     * requested for any path below it, so a left join that a criteria query requests still decides that join.
+     */
+    private boolean decidesJoins(String path, JoinType joinType) {
+        if (joinType == JoinType.LEFT && hibernateQuery != null && hibernateQuery.isRowForEachElement()) {
+            return true;
+        }
+        PersistentEntity current = criteria.getPersistentEntity();
+        for (String name : path.split("\\.")) {
+            if (!((current != null ? current.getPropertyByName(name) : null) instanceof Association<?> association)) {
+                return false;
+            }
+            current = association.getAssociatedEntity();
+        }
+        return true;
     }
 
     private void scan(List<Query.Criterion> criteria, String scope, Map<String, JoinType> ownerJoinTypes) {
