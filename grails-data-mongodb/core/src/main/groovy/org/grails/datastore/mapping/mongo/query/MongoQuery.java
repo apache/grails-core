@@ -83,6 +83,7 @@ import org.grails.datastore.mapping.mongo.engine.MongoEntityPersister;
 import org.grails.datastore.mapping.mongo.engine.codecs.PersistentEntityCodec;
 import org.grails.datastore.mapping.query.AssociationQuery;
 import org.grails.datastore.mapping.query.Query;
+import org.grails.datastore.mapping.query.api.Criteria;
 import org.grails.datastore.mapping.query.api.QueryArgumentsAware;
 import org.grails.datastore.mapping.query.api.QueryableCriteria;
 import org.grails.datastore.mapping.query.projections.ManualProjections;
@@ -559,13 +560,21 @@ public class MongoQuery extends BsonQuery implements QueryArgumentsAware {
 
     private static boolean sumOfNoValue(QueryableCriteria<?> subquery) {
         List<Projection> projections = subquery.getProjections();
-        if (projections == null || projections.size() != 1 || !(projections.get(0) instanceof SumProjection sum)) {
+        if (projections == null || projections.size() != 1 || !(projections.get(0) instanceof SumProjection sum) ||
+                !(subquery instanceof DetachedCriteria<?> detached)) {
             return false;
         }
-        DetachedCriteria<?> withValue = new DetachedCriteria<>(subquery.getPersistentEntity().getJavaClass());
-        subquery.getCriteria().forEach(withValue::add);
-        withValue.add(new IsNotNull(sum.getPropertyName()));
-        return ((Number) withValue.count()).longValue() == 0L;
+        String property = sum.getPropertyName();
+        // the subquery derived with a test that the value is there: it keeps the connection and the criteria of the subquery, so it
+        // reads the collection that the subquery reads, and a sum over no row that passes the test is no row at all
+        Closure<Object> hasValue = new Closure<Object>(subquery) {
+            public Object doCall(Object derived) {
+                ((Criteria) getDelegate()).isNotNull(property);
+                return null;
+            }
+        };
+        List<?> rows = detached.where(hasValue).list();
+        return rows == null || rows.isEmpty();
     }
 
     /**
