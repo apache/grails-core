@@ -18,6 +18,7 @@
  */
 package grails.gorm.tests
 
+import grails.gorm.DetachedCriteria
 import grails.gorm.annotation.Entity
 import org.apache.grails.data.hibernate7.core.GrailsDataHibernate7TckManager
 import org.apache.grails.data.testing.tck.base.GrailsDataTckSpec
@@ -29,13 +30,14 @@ import jakarta.persistence.criteria.JoinType
 /**
  * The pages of a list that fetches a collection name what its total counts: next to criteria on another collection,
  * next to a right join whose rows without an instance the list keeps as one {@code null}, for a cursor, and for a
- * finder that returns one instance.
+ * finder that returns one instance. A list with criteria on an element of a collection, an inner join of an
+ * association of the elements and a sort through that association lists, counts and pages as its HQL does.
  */
 class RequestedJoinPageTotalSpec extends GrailsDataTckSpec<GrailsDataHibernate7TckManager> {
 
     void setupSpec() {
         manager.registerDomainClasses(RequestedJoinPageTotalTeam, RequestedJoinPageTotalMember, RequestedJoinPageTotalBadge,
-                RequestedJoinPageTotalClub, RequestedJoinPageTotalTrophy)
+                RequestedJoinPageTotalClub, RequestedJoinPageTotalTrophy, RequestedJoinPageTotalParent, RequestedJoinPageTotalChild)
     }
 
     void setup() {
@@ -179,6 +181,91 @@ class RequestedJoinPageTotalSpec extends GrailsDataTckSpec<GrailsDataHibernate7T
         page*.name == ['B']
     }
 
+    void 'the list, count and page of criteria on a child, with #description, agree with the HQL'() {
+        given: 'a parent whose selected child has a badge or not, and whose other child has one'
+        def badge = new RequestedJoinPageTotalBadge(name: 'Badge').save(failOnError: true)
+        new RequestedJoinPageTotalParent(name: 'Parent')
+                .addToChildren(name: 'selected', badge: selectedHasBadge ? badge : null)
+                .addToChildren(name: 'other', badge: badge)
+                .save(failOnError: true, flush: true)
+        manager.session.clear()
+
+        when:
+        def actual = [
+                requested: measureParents { parentCriteria(fetchBadges, sortByBadge) },
+                hql: measureParentHql(fetchBadges, sortByBadge)
+        ]
+
+        then: 'the criterion and the sort read the selected child; the other child only makes the inner join of the fetch find a badge'
+        def rows = sortByBadge && !selectedHasBadge ? [] : ['Parent']
+        def expected = [list: rows, count: rows.size() as Long, page: [rows: rows, total: rows.size() as Long]]
+        actual == [requested: expected, hql: expected]
+
+        where:
+        description                                                  | fetchBadges | sortByBadge | selectedHasBadge
+        'an inner join of the badges and a sort by the badge'        | true        | true        | false
+        'an inner join of the badges without a sort'                 | true        | false       | false
+        'a sort by the badge without a join'                         | false       | true        | false
+        'neither a join nor a sort'                                  | false       | false       | false
+        'an inner join and a sort, and a badge of the selected child' | true        | true        | true
+    }
+
+    private static DetachedCriteria<RequestedJoinPageTotalParent> parentCriteria(boolean fetchBadges, boolean sortByBadge) {
+        DetachedCriteria<RequestedJoinPageTotalParent> query = new DetachedCriteria<RequestedJoinPageTotalParent>(RequestedJoinPageTotalParent).build {
+            eq('children.name', 'selected')
+        }
+        if (fetchBadges) {
+            query = query.join('children.badge', JoinType.INNER)
+        }
+        if (sortByBadge) {
+            query = query.sort('children.badge.name')
+        }
+        query
+    }
+
+    private Map measureParents(Closure<DetachedCriteria<RequestedJoinPageTotalParent>> criteria) {
+        def actual = [:]
+        actual.list = observe { criteria.call().list()*.name.sort() }
+        actual.count = observe { criteria.call().count() }
+        actual.page = observe {
+            def page = criteria.call().list(max: 10)
+            [rows: page*.name.sort(), total: observe { page.totalCount as Long }]
+        }
+        actual
+    }
+
+    private Map measureParentHql(boolean fetchBadges, boolean sortByBadge) {
+        String from = 'from RequestedJoinPageTotalParent p join p.children child'
+        if (sortByBadge) {
+            from += ' join child.badge badge'
+        }
+        from += ' where child.name = :selected'
+        if (fetchBadges) {
+            // any child of the parent with a badge satisfies the inner join of the fetch
+            from += ' and exists (select 1 from RequestedJoinPageTotalParent other join other.children otherChild join otherChild.badge otherBadge where other = p)'
+        }
+        String orderBy = sortByBadge ? ' order by badge.name' : ''
+        Map parameters = [selected: 'selected']
+        def actual = [:]
+        actual.list = observe { RequestedJoinPageTotalParent.executeQuery('select p ' + from + orderBy, parameters)*.name.sort() }
+        actual.count = observe { RequestedJoinPageTotalParent.executeQuery('select count(*) ' + from, parameters).first() }
+        actual.page = observe {
+            def rows = RequestedJoinPageTotalParent.executeQuery('select p ' + from + orderBy, parameters, [max: 10])*.name.sort()
+            [rows: rows, total: observe { RequestedJoinPageTotalParent.executeQuery('select count(*) ' + from, parameters).first() }]
+        }
+        actual
+    }
+
+    private Object observe(Closure operation) {
+        try {
+            manager.session.clear()
+            return operation.call()
+        }
+        catch (Exception failure) {
+            return [error: failure.class.name, message: failure.message]
+        }
+    }
+
     void 'distinct root count includes surviving unmatched right row'() {
         given:
         new RequestedJoinPageTotalClub(name: 'Unmatched one').save(failOnError: true)
@@ -220,6 +307,23 @@ class RequestedJoinPageTotalBadge {
 @Entity
 class RequestedJoinPageTotalClub {
     String name
+}
+
+@Entity
+class RequestedJoinPageTotalParent {
+    String name
+    Set<RequestedJoinPageTotalChild> children
+    static hasMany = [children: RequestedJoinPageTotalChild]
+}
+
+@Entity
+class RequestedJoinPageTotalChild {
+    String name
+    RequestedJoinPageTotalBadge badge
+    static belongsTo = [parent: RequestedJoinPageTotalParent]
+    static constraints = {
+        badge nullable: true
+    }
 }
 
 @Entity

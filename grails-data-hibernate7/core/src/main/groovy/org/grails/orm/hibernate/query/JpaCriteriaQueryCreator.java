@@ -272,7 +272,7 @@ public class JpaCriteriaQueryCreator<T> {
         Map<String, JoinType> replaced = new HashMap<>();
         collectReplacedJoinTypes(detachedCriteria, "", replaced);
         Set<String> criteriaPaths = new HashSet<>();
-        collectCriteriaPaths(detachedCriteria, "", aliasPaths, criteriaPaths);
+        collectCriteriaPaths(detachedCriteria, "", aliasPaths, referredNames(), criteriaPaths);
         // a to-one fetch joins every association on its path, so a replaced right join on that path is a fetch
         Set<String> toOneFetches = new HashSet<>();
         requested.keySet().forEach(path -> {
@@ -415,10 +415,10 @@ public class JpaCriteriaQueryCreator<T> {
             // which the pages go through, as on 8.0.x: it leaves the collection of a block to the join of the block,
             // and does not join a collection that the list fetches, unless the query sorts by it. A sort through a
             // collection that the list fetches with the query and that the criteria join as well goes through the rows
-            // of the join of the criteria too
+            // of the join of the criteria too, also for a longer path through that collection
             boolean loadedAfter = deferred || deferredNextToAlias || deferredNextToBlock || deferredNextToCriteria;
-            boolean fetchedOnly = !criteriaJoinedCollections.isEmpty() &&
-                    (!goesThrough(sortedPaths, path) || !loadedAfter && goesThrough(criteriaPaths, path));
+            boolean fetchedOnly = !criteriaJoinedCollections.isEmpty() && (!goesThrough(sortedPaths, path) ||
+                    !loadedAfter && fetchedCollection != null && goesThrough(criteriaPaths, fetchedCollection));
             // The pages of a list that loads the collection after the query because it sorts by an association of
             // its elements go through its instances, as when the query fetched the collection, unless its criteria
             // join that collection or a block fetches it: those pages go through the rows of that join
@@ -588,20 +588,25 @@ public class JpaCriteriaQueryCreator<T> {
     /**
      * Collects the paths of the associations that the criteria of the query join, for an association block, an alias
      * or a property of an association, also inside association blocks, whose paths start at the block. A path that
-     * starts with an alias is the path of the association that the alias names.
+     * starts with an alias is the path of the association that the alias names. An alias of a collection of a basic
+     * type is joined only when the query refers to it, see {@link QueryAliasRegistrar}, so one that nothing refers to
+     * joins nothing.
      */
-    private static void collectCriteriaPaths(DetachedCriteria<?> owner, String prefix, Map<String, String> aliasPaths,
-            Set<String> paths) {
+    private void collectCriteriaPaths(DetachedCriteria<?> owner, String prefix, Map<String, String> aliasPaths,
+            Set<String> referredNames, Set<String> paths) {
         CriteriaVisitor.walk(owner.getCriteria(), new CriteriaVisitor() {
             @Override
             public void alias(HibernateAlias alias) {
-                paths.add(pathFromRoot(alias.path(), prefix, aliasPaths));
+                String path = pathFromRoot(alias.path(), prefix, aliasPaths);
+                if (!alias.explicit() || referredNames.contains(alias.alias()) || !namesBasicCollection(path)) {
+                    paths.add(path);
+                }
             }
 
             @Override
             public void block(DetachedAssociationCriteria<?> block) {
                 paths.add(prefix + block.getAssociationPath());
-                collectCriteriaPaths(block, prefix + block.getAssociationPath() + '.', aliasPaths, paths);
+                collectCriteriaPaths(block, prefix + block.getAssociationPath() + '.', aliasPaths, referredNames, paths);
             }
 
             @Override
@@ -613,6 +618,74 @@ public class JpaCriteriaQueryCreator<T> {
                 }
             }
         });
+    }
+
+    /**
+     * The names that the property paths of the criteria, also inside association blocks, of the orders and of the
+     * projections of the query start with, which is how the query refers to an alias.
+     */
+    private Set<String> referredNames() {
+        Set<String> names = new HashSet<>();
+        collectReferredNames(detachedCriteria.getCriteria(), names);
+        for (Query.Order order : sortOrders(true)) {
+            names.add(firstName(order.getProperty()));
+        }
+        for (Query.Projection projection : projections.getProjectionList()) {
+            if (projection instanceof Query.PropertyProjection property) {
+                names.add(firstName(property.getPropertyName()));
+            }
+        }
+        return names;
+    }
+
+    private static void collectReferredNames(List<Query.Criterion> criteria, Set<String> names) {
+        CriteriaVisitor.walk(criteria, new CriteriaVisitor() {
+            @Override
+            public void block(DetachedAssociationCriteria<?> block) {
+                collectReferredNames(block.getCriteria(), names);
+            }
+
+            @Override
+            public void associationQuery(HibernateAssociationQuery query) {
+                collectReferredNames(query.getAssociationCriteria(), names);
+            }
+
+            @Override
+            public void property(String property) {
+                if (property != null) {
+                    names.add(firstName(property));
+                }
+            }
+        });
+    }
+
+    /**
+     * The first name of a property path, before a dot or the separator of an alias.
+     */
+    private static String firstName(String path) {
+        String name = withoutRootPrefix(path);
+        int dot = name.indexOf('.');
+        int separator = name.indexOf(grails.orm.HibernateCriteriaBuilder.ALIAS_SEPARATOR);
+        int end = dot < 0 ? separator : separator < 0 ? dot : Math.min(dot, separator);
+        return end < 0 ? name : name.substring(0, end);
+    }
+
+    /**
+     * Whether a path of associations from the entity ends with a collection of a basic type.
+     */
+    private boolean namesBasicCollection(String path) {
+        PersistentEntity current = entity;
+        String[] tokens = path.split("\\.");
+        for (int i = 0; i < tokens.length; i++) {
+            if (current == null || !(current.getPropertyByName(tokens[i]) instanceof Association<?> association)) {
+                return false;
+            }
+            if (i == tokens.length - 1) {
+                return association instanceof Basic;
+            }
+            current = association.getAssociatedEntity();
+        }
+        return false;
     }
 
     /**
