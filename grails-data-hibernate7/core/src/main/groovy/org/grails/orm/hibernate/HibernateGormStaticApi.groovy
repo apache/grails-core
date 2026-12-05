@@ -515,7 +515,7 @@ class HibernateGormStaticApi<D> extends GormStaticApi<D> {
         }
         DynamicFinder.populateArgumentsForCriteria(persistentClass, query, criteriaArguments)
         if (query instanceof HibernateQuery) {
-            applyQuerySettings((HibernateQuery) query, args)
+            applyQuerySettings((HibernateQuery) query, args, requestsJoinType(args))
             if (requestsJoinType(args)) {
                 applyRemainingHints((HibernateQuery) query, args)
             }
@@ -567,7 +567,7 @@ class HibernateGormStaticApi<D> extends GormStaticApi<D> {
         arguments
     }
 
-    private static void applyQuerySettings(HibernateQuery query, Map<String, Object> args) {
+    private static void applyQuerySettings(HibernateQuery query, Map<String, Object> args, boolean handsHintedFetchSize) {
         // the criteria query leaves out a negative max or offset and lists every row, where Hibernate rejects it for
         // the HQL query of an unsorted call
         Object max = args.get(HibernateQueryArgument.MAX.value())
@@ -612,8 +612,10 @@ class HibernateGormStaticApi<D> extends GormStaticApi<D> {
             // in milliseconds, which Hibernate rounds to the seconds of the query timeout
             query.setTimeout((int) Math.round(HqlQueryMethods.toInteger(args.get(AvailableHints.HINT_SPEC_QUERY_TIMEOUT)) / 1000.0d))
         }
-        Object fetchSize = args.containsKey(AvailableHints.HINT_FETCH_SIZE) ? args.get(AvailableHints.HINT_FETCH_SIZE) :
-                args.get(HibernateQueryArgument.FETCH_SIZE.value())
+        // a sorted findWhere or findAllWhere without a join type hands the driver the fetchSize argument only, as GORM
+        // for Hibernate 5 does, which reads no fetch size hint there
+        Object fetchSize = handsHintedFetchSize && args.containsKey(AvailableHints.HINT_FETCH_SIZE) ?
+                args.get(AvailableHints.HINT_FETCH_SIZE) : args.get(HibernateQueryArgument.FETCH_SIZE.value())
         if (fetchSize != null && HqlQueryMethods.toInteger(fetchSize) <= 0) {
             // the criteria query leaves out a fetch size that is not positive, where the HQL query hands it to the
             // driver, which reads some of them, such as the one that makes MySQL stream, and rejects the others
@@ -945,7 +947,7 @@ class HibernateGormStaticApi<D> extends GormStaticApi<D> {
         HibernateQuery query = listsNoInstance ? queryListingNoInstance(hibernateSession) :
                 new HibernateQuery(hibernateSession, (GrailsHibernatePersistentEntity) persistentEntity)
         DynamicFinder.populateArgumentsForCriteria(persistentClass, query, withListFetches(arguments))
-        applyQuerySettings(query, arguments)
+        applyQuerySettings(query, arguments, true)
         applyTimeoutThatIsNotPositive(query, arguments)
         query.setRowForEachElement(true)
         query.setSortedByUpperCase(true)

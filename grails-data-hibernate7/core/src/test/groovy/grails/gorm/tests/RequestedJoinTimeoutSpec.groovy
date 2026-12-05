@@ -45,7 +45,8 @@ import org.grails.orm.hibernate.HibernateDatastore
 /**
  * The {@code timeout} argument of a static {@code list}, {@code findWhere} and {@code findAllWhere} reaches the JDBC
  * statement with and without a requested join type: a session that gives every query a timeout of one second, an
- * omitted timeout takes it, an explicit zero takes its place, and a positive timeout wins.
+ * omitted timeout takes it, an explicit zero takes its place, and a positive timeout wins. The {@code fetchSize}
+ * argument and hint of these calls reach the JDBC statement as well, with and without a sort.
  */
 class RequestedJoinTimeoutSpec extends Specification {
 
@@ -140,6 +141,111 @@ class RequestedJoinTimeoutSpec extends Specification {
         expectedTimeout = setting == 'omitted' ? 1 : setting == 'zero' ? 0 : 3
     }
 
+    /**
+     * The {@code fetchSize} argument reaches the JDBC statement with and without a sort, as with GORM for Hibernate 5:
+     * a fetch size of zero is set on the statement, and H2 rejects a negative one. The {@code org.hibernate.fetchSize}
+     * hint reaches the statement of {@code findWhere} and {@code findAllWhere} as their HQL query hands it to the
+     * driver, except that a sorted call without a join type leaves out a hint that is not positive, as on 8.0.x: GORM
+     * for Hibernate 5 reads no fetch size hint there. The HQL query of a static {@code list} does not read the hint.
+     */
+    @Unroll
+    void '#api with sorted=#sorted and the fetch size #fetchSize as the #source sets #expectedFetchSizes or fails with #expectedFailure'() {
+        given:
+        Map arguments = sorted ? [sort: 'title'] : [:]
+        arguments.put(source == 'argument' ? 'fetchSize' : 'org.hibernate.fetchSize', fetchSize)
+
+        when:
+        Map observed = observe(api, arguments, false)
+
+        then:
+        [titles: observed.titles, failure: observed.failure, fetchSizes: observed.statements*.fetchSizeAssignments] ==
+                (expectedFailure ? [titles: null, failure: expectedFailure, fetchSizes: []] :
+                        [titles: ['Timeout book'], failure: null, fetchSizes: [expectedFetchSizes]])
+
+        where:
+        api            | sorted | source     | fetchSize         || expectedFetchSizes | expectedFailure
+        'findWhere'    | false  | 'argument' | 10                || [10]               | null
+        'findWhere'    | false  | 'argument' | 0                 || [0]                | null
+        'findWhere'    | false  | 'argument' | -1                || null               | 'DataIntegrityViolationException'
+        'findWhere'    | false  | 'argument' | Integer.MIN_VALUE || null               | 'DataIntegrityViolationException'
+        'findWhere'    | false  | 'hint'     | 10                || [10]               | null
+        'findWhere'    | false  | 'hint'     | 0                 || [0]                | null
+        'findWhere'    | false  | 'hint'     | -1                || null               | 'DataIntegrityViolationException'
+        'findWhere'    | false  | 'hint'     | Integer.MIN_VALUE || null               | 'DataIntegrityViolationException'
+        'findWhere'    | true   | 'argument' | 10                || [10]               | null
+        'findWhere'    | true   | 'argument' | 0                 || [0]                | null
+        'findWhere'    | true   | 'argument' | -1                || null               | 'DataIntegrityViolationException'
+        'findWhere'    | true   | 'argument' | Integer.MIN_VALUE || null               | 'DataIntegrityViolationException'
+        'findWhere'    | true   | 'hint'     | 10                || [10]               | null
+        'findWhere'    | true   | 'hint'     | 0                 || []                 | null
+        'findWhere'    | true   | 'hint'     | -1                || []                 | null
+        'findWhere'    | true   | 'hint'     | Integer.MIN_VALUE || []                 | null
+        'findAllWhere' | false  | 'argument' | 10                || [10]               | null
+        'findAllWhere' | false  | 'argument' | 0                 || [0]                | null
+        'findAllWhere' | false  | 'argument' | -1                || null               | 'DataIntegrityViolationException'
+        'findAllWhere' | false  | 'argument' | Integer.MIN_VALUE || null               | 'DataIntegrityViolationException'
+        'findAllWhere' | false  | 'hint'     | 10                || [10]               | null
+        'findAllWhere' | false  | 'hint'     | 0                 || [0]                | null
+        'findAllWhere' | false  | 'hint'     | -1                || null               | 'DataIntegrityViolationException'
+        'findAllWhere' | false  | 'hint'     | Integer.MIN_VALUE || null               | 'DataIntegrityViolationException'
+        'findAllWhere' | true   | 'argument' | 10                || [10]               | null
+        'findAllWhere' | true   | 'argument' | 0                 || [0]                | null
+        'findAllWhere' | true   | 'argument' | -1                || null               | 'DataIntegrityViolationException'
+        'findAllWhere' | true   | 'argument' | Integer.MIN_VALUE || null               | 'DataIntegrityViolationException'
+        'findAllWhere' | true   | 'hint'     | 10                || [10]               | null
+        'findAllWhere' | true   | 'hint'     | 0                 || []                 | null
+        'findAllWhere' | true   | 'hint'     | -1                || []                 | null
+        'findAllWhere' | true   | 'hint'     | Integer.MIN_VALUE || []                 | null
+        'list'         | false  | 'argument' | 10                || [10]               | null
+        'list'         | false  | 'argument' | 0                 || [0]                | null
+        'list'         | false  | 'argument' | -1                || null               | 'DataIntegrityViolationException'
+        'list'         | false  | 'argument' | Integer.MIN_VALUE || null               | 'DataIntegrityViolationException'
+        'list'         | false  | 'hint'     | 10                || []                 | null
+        'list'         | false  | 'hint'     | 0                 || []                 | null
+        'list'         | false  | 'hint'     | -1                || []                 | null
+        'list'         | false  | 'hint'     | Integer.MIN_VALUE || []                 | null
+        'list'         | true   | 'argument' | 10                || [10]               | null
+        'list'         | true   | 'argument' | 0                 || [0]                | null
+        'list'         | true   | 'argument' | -1                || null               | 'DataIntegrityViolationException'
+        'list'         | true   | 'argument' | Integer.MIN_VALUE || null               | 'DataIntegrityViolationException'
+        'list'         | true   | 'hint'     | 10                || []                 | null
+        'list'         | true   | 'hint'     | 0                 || []                 | null
+        'list'         | true   | 'hint'     | -1                || []                 | null
+        'list'         | true   | 'hint'     | Integer.MIN_VALUE || []                 | null
+    }
+
+    /**
+     * Runs the call in a new session and transaction, which gives every query a timeout of one second when
+     * {@code sessionTimeout} is set, and records the statements that read the book.
+     */
+    private Map observe(String api, Map arguments, boolean sessionTimeout) {
+        List<String> titles = null
+        String failure = null
+        List<RequestedJoinTimeoutObservation> executions = []
+        RequestedJoinTimeoutBook.withNewSession {
+            RequestedJoinTimeoutBook.withNewTransaction {
+                RequestedJoinTimeoutBook.withSession { Session session ->
+                    if (sessionTimeout) {
+                        session.setProperty('jakarta.persistence.query.timeout', 1000)
+                    }
+                    recordingDataSource.startRecording()
+                    try {
+                        titles = runQuery(api, arguments).collect { RequestedJoinTimeoutBook book -> book.title }
+                    }
+                    catch (Exception e) {
+                        failure = e.class.simpleName
+                    }
+                    finally {
+                        executions = recordingDataSource.stopRecording()
+                    }
+                }
+            }
+        }
+        [titles: titles, failure: failure, statements: executions.findAll { RequestedJoinTimeoutObservation execution ->
+            execution.sql.toLowerCase(Locale.ROOT).contains('from requested_join_timeout_book ')
+        }]
+    }
+
     private static List<RequestedJoinTimeoutBook> runQuery(String api, Map arguments) {
         switch (api) {
             case 'list':
@@ -201,6 +307,7 @@ class RequestedJoinTimeoutRecordingDataSource extends DelegatingDataSource {
 
     private PreparedStatement wrapStatement(PreparedStatement target, String sql) {
         List<Integer> assignedTimeouts = new ArrayList<>()
+        List<Integer> assignedFetchSizes = new ArrayList<>()
         return (PreparedStatement) Proxy.newProxyInstance(PreparedStatement.classLoader, [PreparedStatement] as Class[],
                 { Object proxy, Method method, Object[] arguments ->
                     List<RequestedJoinTimeoutObservation> recording = recordings.get()
@@ -210,12 +317,16 @@ class RequestedJoinTimeoutRecordingDataSource extends DelegatingDataSource {
                     // read before the statement runs: Hibernate may reset the timeout when it releases the result
                     int timeout = execution ? target.getQueryTimeout() : -1
                     List<Integer> assignments = execution ? new ArrayList<Integer>(assignedTimeouts) : null
+                    List<Integer> fetchSizes = execution ? new ArrayList<Integer>(assignedFetchSizes) : null
                     Object result = invokeTarget(target, proxy, method, arguments)
                     if (method.name == 'setQueryTimeout') {
                         assignedTimeouts.add(((Number) arguments[0]).intValue())
                     }
+                    if (method.name == 'setFetchSize') {
+                        assignedFetchSizes.add(((Number) arguments[0]).intValue())
+                    }
                     if (execution) {
-                        recording.add(new RequestedJoinTimeoutObservation(sql, timeout, assignments))
+                        recording.add(new RequestedJoinTimeoutObservation(sql, timeout, assignments, fetchSizes))
                     }
                     return result
                 } as InvocationHandler)
@@ -248,11 +359,14 @@ class RequestedJoinTimeoutObservation {
     final String sql
     final int timeoutAtExecution
     final List<Integer> timeoutAssignments
+    final List<Integer> fetchSizeAssignments
 
-    RequestedJoinTimeoutObservation(String sql, int timeoutAtExecution, List<Integer> timeoutAssignments) {
+    RequestedJoinTimeoutObservation(String sql, int timeoutAtExecution, List<Integer> timeoutAssignments,
+                                    List<Integer> fetchSizeAssignments) {
         this.sql = sql
         this.timeoutAtExecution = timeoutAtExecution
         this.timeoutAssignments = timeoutAssignments
+        this.fetchSizeAssignments = fetchSizeAssignments
     }
 }
 
