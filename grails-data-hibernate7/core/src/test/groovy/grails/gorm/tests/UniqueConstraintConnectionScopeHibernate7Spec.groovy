@@ -184,6 +184,54 @@ class UniqueConstraintConnectionScopeHibernate7Spec extends Specification {
             !new UnqScopeEntity(name: 'taken').validate()
         }
     }
+
+    private boolean childScopedSave(String entry, String scope, String where) {
+        // the title is taken on the connections that the row names, and nowhere else
+        if (where in ['only on the second connection', 'on both']) {
+            UnqScopeBook.second.withNewTransaction {
+                new UnqScopeBook(title: 'taken').second.save(validate: false, flush: true)
+            }
+        }
+        if (where in ['only on the default connection', 'on both']) {
+            UnqScopeBook.withNewTransaction {
+                new UnqScopeBook(title: 'taken').save(validate: false, flush: true)
+            }
+        }
+        UnqScopeAuthor author = new UnqScopeAuthor(name: 'a')
+        author.addToBooks(new UnqScopeBook(title: 'taken'))
+        Closure save = {
+            switch (entry) {
+                case 'the API of the default connection':
+                    return UnqScopeAuthor.DEFAULT.save(author) != null
+                case 'an unqualified instance save':
+                    return author.save() != null
+                default:
+                    return author.validate()
+            }
+        }
+        // the block is for the class of the child, and the author is not in it: the cascaded book is the only one it can reach
+        scope == 'a session' ?
+                UnqScopeAuthor.withNewSession { UnqScopeBook.second.withNewSession(save) } :
+                UnqScopeAuthor.withNewTransaction { UnqScopeBook.second.withNewTransaction(save) }
+    }
+
+    void "a #entry of an author with a book titled taken, #where, inside #scope of the second connection for the book, is accepted: #accepted"() {
+        expect: 'a cascaded book follows the connection of the save that names the default connection, not the block for its class'
+        childScopedSave(entry, scope, where) == accepted
+
+        cleanup:
+        [UnqScopeBook, UnqScopeAuthor].each { Class type ->
+            type.withNewTransaction { type.executeUpdate("delete from ${type.simpleName}".toString()) }
+            type.second.withNewTransaction { type.second.executeUpdate("delete from ${type.simpleName}".toString()) }
+        }
+
+        where:
+        [entry, scope, where] << [
+                ['the API of the default connection', 'an unqualified instance save', 'a validation'],
+                ['a session', 'a transaction'],
+                ['only on the second connection', 'only on the default connection', 'on both', 'on neither']].combinations()
+        accepted = !(where in ['only on the default connection', 'on both'])
+    }
 }
 
 @Entity

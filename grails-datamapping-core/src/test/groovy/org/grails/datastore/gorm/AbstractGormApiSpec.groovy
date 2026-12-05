@@ -153,15 +153,36 @@ class AbstractGormApiSpec extends Specification {
         resolver.resolve().is(ds)
     }
 
-    void "inConnection follows the connection block around it when the API is for the default connection"() {
+    void "inConnection of the default connection routes every class to the default connection, whatever block is around it"() {
         given:
         MinimalGormApi api = new MinimalGormApi(AbstractGormApiThing, datastore, GormRegistry.instance)
 
-        expect:
+        expect: 'a block for another connection, open for the class of the API or for another class, does not decide where the call runs'
         GormRegistry.withConnectionScope(AbstractGormApiThing, 'second') {
             api.inConnection { GormRegistry.currentConnection(AbstractGormApiThing) }
+        } == ConnectionSource.DEFAULT
+        GormRegistry.withConnectionScope(AbstractGormApiMapped, 'second') {
+            api.inConnection { GormRegistry.currentConnection(AbstractGormApiMapped) }
+        } == ConnectionSource.DEFAULT
+
+        and: 'the block around it is back once it has run'
+        GormRegistry.withConnectionScope(AbstractGormApiMapped, 'second') {
+            api.inConnection { }
+            GormRegistry.currentConnection(AbstractGormApiMapped)
         } == 'second'
+
+        and: 'outside every block the call is on the default connection, as it is without it'
         api.inConnection { GormRegistry.currentConnection(AbstractGormApiThing) } == ConnectionSource.DEFAULT
+    }
+
+    void "inConnection of the default connection routes a class that a block for a whole connection covers to the default connection too"() {
+        given:
+        MinimalGormApi api = new MinimalGormApi(AbstractGormApiThing, datastore, GormRegistry.instance)
+
+        expect: 'a cascaded class that a block for the second connection covers is checked on the default connection by a save that names it'
+        GormRegistry.withConnectionScope('second') {
+            api.inConnection { GormRegistry.currentConnection(AbstractGormApiUnmapped) }
+        } == ConnectionSource.DEFAULT
     }
 
     void "inConnection runs on the connection the datastore of the API was built for, whatever block is around it"() {
