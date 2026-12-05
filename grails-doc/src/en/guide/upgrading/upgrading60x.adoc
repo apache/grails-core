@@ -1492,6 +1492,18 @@ a value that cannot be converted. Previously such a number was bound, or convert
 class action argument whose request body has such a number as its `id` is not looked up either, and is `null`, as when the
 lookup fails. Numbers with a scale of up to 1,000 either way are bound and looked up as before.
 
+==== GORM for Hibernate 5: setting for an association block inside `or`
+
+An association block written inside `or { }`, such as `or { child { eq('name', 'kid') }; eq('name', 'orphan') }`, joins the association with an inner join, so it leaves out an entity without the association before the other branch can match it (issue https://github.com/apache/grails-core/issues/16924[#16924]). A where query with `||` over an association, such as `Parent.where { child.name == 'kid' || name == 'orphan' }`, does the same. That is unchanged by default. 7.0.18 adds the `grails.gorm.leftJoinAssociationInOr` setting, default `false`; see link:upgrading.html#compatibilitySettings[Compatibility Settings].
+
+With `grails.gorm.leftJoinAssociationInOr: true`:
+
+* The block is a left join, as the criteria guide describes the `or`, and the entities without the association are found by the other branches. A criteria query, a detached criteria, a where query, `count` and the `totalCount` of a paged list can return more rows. Search for association blocks inside `or`, and for where queries with `||` over an association.
+* A block still requires an associated entity that matches it: a null test in the block does not match an entity without the association. A block outside an `or` requires the association as before, also when it follows a block inside one, and so does a block without criteria. In a criteria query, a block on an association of the entity's own class, which is left-joined by default, keeps its results.
+* A block in a `not` requires the association too, also when the `not` is a branch of an `or`: the entities without the association are found by the other branches, not by the negation. An `or` inside a `not`, as in `not { or { ... } }`, keeps the entities without the association.
+* A collection that a block in an `or` restricts is not filled from that join, so it holds all of its elements when it is read.
+* The setting changes only the joins that the query leaves to GORM. An association that the query gives an alias, with `createAlias` or as in `def c = child` in a where query, is joined as before, and so is one that the query requests a join type for.
+
 ==== Query arguments reach where queries and dynamic finders with Hibernate 5
 
 `findAll(Map queryParams, Closure whereCriteria)`, the dynamic finders and the `where` queries document the `readOnly`, `fetchSize`, `timeout` and `flushMode` arguments, but Hibernate 5 ignored them for these queries: `Person.where { age > 18 }.list(readOnly: true)`, `Person.findAll(readOnly: true) { age > 18 }` and `Person.findAllByAgeGreaterThan(18, [readOnly: true])` loaded modifiable entities (issue https://github.com/apache/grails-core/issues/16808[#16808]). They now apply, as they already did for `list(args)` and `createCriteria().list(args)`. For these queries and for `createCriteria().list(args)`, a `fetchSize` or `timeout` that is not a whole number, or a `flushMode` that is not the name of a Hibernate `FlushMode`, throws an `IllegalArgumentException` that names the argument, and the total of a paged list is read with the `flushMode` and `timeout` of the call, so a page read with `flushMode: 'MANUAL'` does not flush for its `totalCount` either. `list(args)` is unchanged: it still accepts a `timeout` such as `0.5`, and the total of `list(max: 10, flushMode: 'MANUAL')` is read with the default flush mode.
