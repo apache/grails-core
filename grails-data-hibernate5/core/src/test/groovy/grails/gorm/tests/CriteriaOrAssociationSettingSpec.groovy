@@ -100,7 +100,6 @@ class CriteriaOrAssociationSettingSpec extends Specification {
         'a named empty block'  : { or { club { eq('name', 'Arsenal') }; eq('name', 'Empty') }; club('c') { } },
         'a named block in an and': { or { club { eq('name', 'Arsenal') }; eq('name', 'Empty') }; and { club('c') { ne('name', 'nobody') } } },
         'a named block before the or': { club('c') { ne('name', 'nobody') }; or { club { eq('name', 'Arsenal') }; eq('name', 'Empty') } },
-        'a named block in a second or': { or { club { eq('name', 'Arsenal') }; eq('name', 'Empty') }; or { club('c') { ne('name', 'nobody') }; eq('name', 'Empty') } },
         'a collection with a named null test': { or { players { eq('name', 'Squad A') }; eq('name', 'Empty') }; players('p') { isNull('name') } },
         'a collection with a named block': { or { players { eq('name', 'Squad A') }; eq('name', 'Empty') }; players('p') { ne('name', 'nobody') } },
     ]
@@ -119,7 +118,6 @@ class CriteriaOrAssociationSettingSpec extends Specification {
         'a named empty block'  : ['Arsenal'],
         'a named block in an and': ['Arsenal'],
         'a named block before the or': ['Arsenal'],
-        'a named block in a second or': ['Arsenal'],
         'a collection with a named null test': [],
         'a collection with a named block': ['Squad'],
     ]
@@ -408,6 +406,43 @@ class CriteriaOrAssociationSettingSpec extends Specification {
         query = api == 'a criteria query' ?
                 { Closure block -> OrTeam.createCriteria().list(block) } :
                 { Closure block -> new DetachedCriteria(OrTeam).build(block).list() }
+    }
+
+    private static final Map<String, Closure> NAMED_IN_OR = [
+        'a named block beside an unnamed one'   : { or { club { eq('name', 'Arsenal') }; club('c') { isNull('name') }; eq('name', 'Empty') } },
+        'a named block in an and in the or'     : { or { club { eq('name', 'Arsenal') }; and { club('c') { ne('name', 'nobody') } }; eq('name', 'Empty') } },
+        'a negated named block in the or'       : { or { club { eq('name', 'Arsenal') }; not { club('c') { eq('name', 'Arsenal') } }; eq('name', 'Empty') } },
+        'a named null test before the unnamed'  : { or { club('c') { isNull('name') }; club { eq('name', 'Arsenal') }; eq('name', 'Empty') } },
+        'a named block in two ors'              : { or { club { eq('name', 'Arsenal') }; eq('name', 'Empty') }; or { club('c') { isNull('name') }; eq('name', 'Unattached') } },
+        'a named block in a second or'          : { or { club { eq('name', 'Arsenal') }; eq('name', 'Empty') }; or { club('c') { ne('name', 'nobody') }; eq('name', 'Empty') } },
+    ]
+
+    // a block that names the alias and creates the join first keeps it an inner join, as it was, whatever follows it in the or
+    private static final Map<String, Map<Boolean, List<String>>> NAMED_IN_OR_ROWS = [
+        'a named block beside an unnamed one'   : [(false): ['Arsenal'], (true): ['Arsenal', 'Empty']],
+        'a named block in an and in the or'     : [(false): ['Arsenal', 'Squad'], (true): ['Arsenal', 'Empty', 'Squad']],
+        'a negated named block in the or'       : [(false): ['Arsenal', 'Squad'], (true): ['Arsenal', 'Empty', 'Squad']],
+        'a named null test before the unnamed'  : [(false): ['Arsenal'], (true): ['Arsenal']],
+        'a named block in two ors'              : [(false): [], (true): []],
+        'a named block in a second or'          : [(false): ['Arsenal'], (true): ['Arsenal', 'Empty']],
+    ]
+
+    @Unroll
+    void 'a block that names an alias inside an or requires the association of its own branch only, #shape, with the setting #setting'() {
+        given:
+        start(setting)
+
+        expect:
+        OrTeam.withNewSession {
+            OrTeam.withTransaction {
+                createTeams()
+                assert new DetachedCriteria(OrTeam).build(NAMED_IN_OR[shape]).list()*.name.sort() == NAMED_IN_OR_ROWS[shape][setting]
+                true
+            }
+        }
+
+        where:
+        [shape, setting] << [NAMED_IN_OR.keySet().toList(), [false, true]].combinations()
     }
 
     @Unroll

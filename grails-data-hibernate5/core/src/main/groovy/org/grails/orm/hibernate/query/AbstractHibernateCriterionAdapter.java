@@ -191,7 +191,8 @@ public abstract class AbstractHibernateCriterionAdapter {
                 DetachedAssociationCriteria<?> existing = (DetachedAssociationCriteria<?>) criterion;
                 // a block without criteria is not a branch of an or: it keeps its join
                 final boolean emptyBlock = existing.getCriteria().isEmpty();
-                final boolean branchOfOr = existing.getAlias() == null && !emptyBlock && hibernateQuery.isInDisjunction();
+                final boolean inOr = !emptyBlock && hibernateQuery.isInDisjunction();
+                final boolean branchOfOr = existing.getAlias() == null && inOr;
                 if (existing.getAlias() != null) {
                     alias = hibernateQuery.handleAssociationQuery(existing.getAssociation(), existing.getCriteria(), existing.getAlias());
                 }
@@ -210,8 +211,9 @@ public abstract class AbstractHibernateCriterionAdapter {
                 Junction conjunction = Restrictions.conjunction();
                 if (requiresAssociated) {
                     Criterion associated = hibernateQuery.requirementOf(alias);
-                    if (!branchOfOr) {
-                        // outside an or, or without criteria, the whole query requires it
+                    if (!inOr) {
+                        // outside an or, or without criteria, the whole query requires it; a block in an or, named or not,
+                        // requires it of its own branch, so that the other branches still find the instances without it
                         hibernateQuery.addToRootCriteria(associated);
                     }
                     else if (hibernateQuery.negationRequirements != null) {
