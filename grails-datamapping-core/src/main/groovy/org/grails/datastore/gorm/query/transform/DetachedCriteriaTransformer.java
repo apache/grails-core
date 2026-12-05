@@ -22,6 +22,7 @@ import java.io.PrintWriter;
 import java.io.StringWriter;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Collection;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -165,6 +166,7 @@ public class DetachedCriteriaTransformer extends ClassCodeVisitorSupport {
     protected Map<String, ClassNode> staticDetachedCriteriaVariables = new HashMap<>();
     protected Set<Expression> aliasExpressions = new HashSet<>();
     protected ClassNode currentClassNode;
+    private Set<String> reservedParameterNames = Collections.emptySet();
 
     public DetachedCriteriaTransformer(SourceUnit sourceUnit) {
         this.sourceUnit = sourceUnit;
@@ -605,6 +607,21 @@ public class DetachedCriteriaTransformer extends ClassCodeVisitorSupport {
             visitMethodCall(classNode, arguments);
         }
         super.visitStaticMethodCallExpression(call);
+    }
+
+    /**
+     * Transforms the closure of a data service method, whose parameters become variables of the closure after the transformation.
+     *
+     * @param reservedNames The names of the parameters of the method, which the transformation does not use for a variable of its own
+     */
+    public void transformClosureExpression(ClassNode classNode, ClosureExpression closureExpression, Collection<String> reservedNames) {
+        Set<String> previous = this.reservedParameterNames;
+        try {
+            this.reservedParameterNames = new HashSet<>(reservedNames);
+            transformClosureExpression(classNode, closureExpression);
+        } finally {
+            this.reservedParameterNames = previous;
+        }
     }
 
     public void transformClosureExpression(ClassNode classNode, ClosureExpression closureExpression) {
@@ -1259,15 +1276,22 @@ public class DetachedCriteriaTransformer extends ClassCodeVisitorSupport {
 
                             boolean validProperty = aggregatePropertyName != null && propertyNames.contains(aggregatePropertyName);
                             if (validProperty) {
-                                ClosureAndArguments closureAndArguments = new ClosureAndArguments(variableScope);
-                                BlockStatement currentBody = closureAndArguments.getCurrentBody();
+                                if ("property".equals(aggregateFunctionName)) {
+                                    ClosureAndArguments closureAndArguments = new ClosureAndArguments(variableScope);
+                                    addProjectionToCurrentBody(closureAndArguments.getCurrentBody(), aggregateFunctionName, aggregatePropertyName, variableScope);
+                                    rightExpression = closureAndArguments.getClosureExpression();
 
-                                addProjectionToCurrentBody(currentBody, aggregateFunctionName, aggregatePropertyName, variableScope);
-
-                                rightExpression = closureAndArguments.getClosureExpression();
-
-                                if ("property".equals(aggregateFunctionName) && METHOD_TO_SUBQUERY_MAP.containsKey(methodToCall)) {
-                                    methodToCall = methodToCall + "All";
+                                    if (METHOD_TO_SUBQUERY_MAP.containsKey(methodToCall)) {
+                                        methodToCall = methodToCall + "All";
+                                    }
+                                } else {
+                                    // The closure takes the subquery as its parameter and calls projections on it. The
+                                    // @Where of a data service is compiled statically, and there the calls of a closure
+                                    // without that parameter resolve to the enclosing criteria, so the aggregate was
+                                    // added to the outer query. The criteria the closure is passed to builds the
+                                    // subquery when the query runs, of its own class, which can be a subclass of the
+                                    // class named where the query is written.
+                                    rightExpression = projectionsOnParameter(aggregateFunctionName, aggregatePropertyName, variableScope);
                                 }
                             } else {
                                 sourceUnit.getErrorCollector().addError(new LocatedMessage("Cannot use aggregate function " + aggregateFunctionName + " on property \"" + aggregatePropertyName + "\" - no such property on class " + this.currentClassNode.getName() + " exists.", Token.newString(propertyName, aggregateMethodCall.getLineNumber(), aggregateMethodCall.getColumnNumber()), sourceUnit));
@@ -1385,6 +1409,55 @@ public class DetachedCriteriaTransformer extends ClassCodeVisitorSupport {
         VariableExpression thisExpression = new VariableExpression("this");
         projectionsBody.getCurrentBody().addStatement(new ExpressionStatement(new MethodCallExpression(thisExpression, functionName, aggregateArgs)));
         currentBody.addStatement(new ExpressionStatement(new MethodCallExpression(thisExpression, "projections", projectionsBody.getArguments())));
+    }
+
+    /**
+     * The name of the parameter of the generated closure, to which {@code $} is added for as long as the application declares it:
+     * as a variable of an enclosing scope, or as a parameter of the data service method that the closure is moved into, which
+     * {@link #transformClosureExpression(ClassNode, ClosureExpression, Collection)} is given. The compiler refuses to see the
+     * name declared twice.
+     */
+    private static final String SUBQUERY_PARAMETER_NAME = "$subquery";
+
+    /**
+     * A closure that adds the aggregate to the criteria it is called with:
+     * {@code { DetachedCriteria c -> c.getProjectionList().fn(property) }}. The call names its receiver: in a statically
+     * compiled closure, such as the {@code @Where} of a data service, a call without a receiver is not sent to the
+     * delegate, and the subquery is left without a projection. The receiver is the parameter of the closure, which no
+     * variable of the application can hide.
+     */
+    private String subqueryParameterName(VariableScope variableScope) {
+        String name = SUBQUERY_PARAMETER_NAME;
+        while (reservedParameterNames.contains(name) || isDeclaredInScope(variableScope, name)) {
+            name = name + '$';
+        }
+        return name;
+    }
+
+    private static boolean isDeclaredInScope(VariableScope variableScope, String name) {
+        for (VariableScope scope = variableScope; scope != null; scope = scope.getParent()) {
+            if (scope.getDeclaredVariable(name) != null) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private ClosureExpression projectionsOnParameter(String functionName, String aggregatePropertyName, VariableScope variableScope) {
+        Parameter criteria = new Parameter(getParameterizedDetachedCriteriaClassNode(null), subqueryParameterName(variableScope));
+        VariableScope scope = new VariableScope(variableScope);
+        scope.putDeclaredVariable(criteria);
+        MethodCallExpression projectionList = new MethodCallExpression(new VariableExpression(criteria), "getProjectionList",
+                new ArgumentListExpression());
+        projectionList.setImplicitThis(false);
+        MethodCallExpression aggregate = new MethodCallExpression(projectionList, functionName,
+                new ArgumentListExpression(new ConstantExpression(aggregatePropertyName)));
+        aggregate.setImplicitThis(false);
+        BlockStatement body = new BlockStatement();
+        body.addStatement(new ExpressionStatement(aggregate));
+        ClosureExpression closure = new ClosureExpression(new Parameter[]{criteria}, body);
+        closure.setVariableScope(scope);
+        return closure;
     }
 
     @Override
