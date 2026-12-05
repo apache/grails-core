@@ -94,7 +94,7 @@ class RequestedJoinGraphSortSpec extends HibernateGormDatastoreSpec {
 
         then:
         [initialized: initialized, contents: contentsOf(teams)] ==
-                [initialized: [[members: true, coaches: false]], // Hibernate 7: [[members: true, coaches: true]]
+                [initialized: [[members: true, coaches: false]],
                  contents: [[name: 'A', members: [a1: 1, a2: 1], coaches: [c1: 1, c2: 1]]]]
 
         where:
