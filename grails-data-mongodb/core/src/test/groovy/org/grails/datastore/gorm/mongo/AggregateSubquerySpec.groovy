@@ -526,10 +526,26 @@ class AggregateSubquerySpec extends GrailsDataTckSpec<GrailsDataMongoTckManager>
         'the average'          : { projections { avg('age') } },
         'the sum'              : { projections { sum('age') } },
         'the sum of no value'  : { eq('firstName', 'ageless'); projections { sum('age') } },
+        'the sum limited to rows with no age' : { isNull('age'); projections { sum('age') } },
+        'the sum limited to age equal to null' : { eq('age', null); projections { sum('age') } },
+        'the sum limited to the row with no age or none at all' : { or { isNull('age'); eq('firstName', 'nobody') }; projections { sum('age') } },
+        'the sum limited to the first row by age' : { order('age'); projections { sum('age') } },
+        'the sum limited to the first two rows by age' : { order('age'); projections { sum('age') } },
+        'the sum limited to the last row by age' : { order('age', 'desc'); projections { sum('age') } },
+        'the sum limited to the person with no age by name in a list' : { inList('firstName', ['ageless']); projections { sum('age') } },
     ]
 
     private static final Map<String, Number> SUBQUERY_VALUES = [
         'the maximum': 30, 'the minimum': 0, 'the average': 15, 'the sum': 60, 'the sum of no value': null,
+        'the sum limited to rows with no age': null, 'the sum limited to age equal to null': null,
+        'the sum limited to the row with no age or none at all': null, 'the sum limited to the first row by age': null,
+        'the sum limited to the person with no age by name in a list': null,
+        'the sum limited to the first two rows by age': 0, 'the sum limited to the last row by age': 30,
+    ]
+
+    /** the rows a subquery keeps by its limit, taken in the order it gives: the person with no age comes first */
+    private static final Map<String, Integer> SUBQUERY_LIMITS = [
+        'the sum limited to the first row by age': 1, 'the sum limited to the first two rows by age': 2, 'the sum limited to the last row by age': 1,
     ]
 
     private static final Map<String, Closure> OPERATORS = [
@@ -555,6 +571,9 @@ class AggregateSubquerySpec extends GrailsDataTckSpec<GrailsDataMongoTckManager>
             age != null && value != null && (negation == 'plain' ? OPERATORS[operator].call(age, value) : !OPERATORS[operator].call(age, value))
         }.keySet()
         DetachedCriteria<AggSubPerson> sub = new DetachedCriteria<AggSubPerson>(AggSubPerson).build(SUBQUERIES[subquery])
+        if (SUBQUERY_LIMITS[subquery] != null) {
+            sub = sub.max(SUBQUERY_LIMITS[subquery])
+        }
         String op = operator
         DetachedCriteria<AggSubPerson> query = new DetachedCriteria<AggSubPerson>(AggSubPerson).build(negation == 'plain' ?
                 { "$op"('age', sub) } : { not { "$op"('age', sub) } })

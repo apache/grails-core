@@ -60,6 +60,7 @@ import org.grails.datastore.bson.query.BsonQuery;
 import org.grails.datastore.bson.query.EmbeddedQueryEncoder;
 import org.grails.datastore.gorm.mongo.geo.GeoJSONType;
 import org.grails.datastore.gorm.query.AbstractResultList;
+import org.grails.datastore.gorm.query.criteria.AbstractDetachedCriteria;
 import org.grails.datastore.mapping.core.SessionImplementor;
 import org.grails.datastore.mapping.engine.EntityAccess;
 import org.grails.datastore.mapping.engine.EntityPersister;
@@ -82,8 +83,8 @@ import org.grails.datastore.mapping.mongo.engine.MongoCodecEntityPersister;
 import org.grails.datastore.mapping.mongo.engine.MongoEntityPersister;
 import org.grails.datastore.mapping.mongo.engine.codecs.PersistentEntityCodec;
 import org.grails.datastore.mapping.query.AssociationQuery;
+import org.grails.datastore.mapping.query.Projections;
 import org.grails.datastore.mapping.query.Query;
-import org.grails.datastore.mapping.query.api.Criteria;
 import org.grails.datastore.mapping.query.api.QueryArgumentsAware;
 import org.grails.datastore.mapping.query.api.QueryableCriteria;
 import org.grails.datastore.mapping.query.projections.ManualProjections;
@@ -565,16 +566,19 @@ public class MongoQuery extends BsonQuery implements QueryArgumentsAware {
             return false;
         }
         String property = sum.getPropertyName();
-        // the subquery derived with a test that the value is there: it keeps the connection and the criteria of the subquery, so it
-        // reads the collection that the subquery reads, and a sum over no row that passes the test is no row at all
-        Closure<Object> hasValue = new Closure<Object>(subquery) {
+        // the subquery derived to take the maximum of the property instead of its sum: it keeps the connection, the criteria, the
+        // order, the limit and the offset of the subquery, so it reads the very rows the sum adds up, and the maximum ignores a missing
+        // value as the sum does. A maximum of no value is the sum of no value, whichever rows the limit has left
+        Closure<Object> maximum = new Closure<Object>(subquery) {
             public Object doCall(Object derived) {
-                ((Criteria) getDelegate()).isNotNull(property);
+                List<Projection> own = ((AbstractDetachedCriteria<?>) getDelegate()).getProjections();
+                own.clear();
+                own.add(Projections.max(property));
                 return null;
             }
         };
-        List<?> rows = detached.where(hasValue).list();
-        return rows == null || rows.isEmpty();
+        List<?> rows = detached.where(maximum).list();
+        return rows == null || rows.stream().noneMatch(Objects::nonNull);
     }
 
     /**
