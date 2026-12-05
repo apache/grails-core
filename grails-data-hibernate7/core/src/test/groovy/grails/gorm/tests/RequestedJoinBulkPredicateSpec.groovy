@@ -262,6 +262,64 @@ class RequestedJoinBulkPredicateSpec extends HibernateGormDatastoreSpec {
     }
 
     /**
+     * {@code ne('status', null)} compares the status with a {@code null} that the statement of an update or a delete
+     * binds, and that comparison is unknown, so it matches no row: the update or the delete that selects the
+     * identifiers first, for the requested join of the tags or for the requested join of its subquery, writes no row,
+     * as the statement without a join type does. GORM for Hibernate 5 on 7.0.x binds the {@code null} on every route
+     * ({@code status<>?}) and writes no row in each of the twelve rows without {@code not}. With {@code not}, the
+     * comparison is still unknown, so no row is written either: Hibernate 5 renders {@code not (status<>?)} with the
+     * bound {@code null}.
+     */
+    @Unroll
+    void '#operation with ne(status, null) #placement, negated=#negated and requestedJoin=#requestedJoin writes no row'() {
+        given:
+        final query = new DetachedCriteria(RequestedJoinBulkPredicateEntry)
+        if (placement == 'at the top') {
+            restrictToNotEqualToNull(query, negated)
+            if (requestedJoin) {
+                query.join('tags', JoinType.INNER)
+            }
+        }
+        else {
+            final selected = new DetachedCriteria(RequestedJoinBulkPredicateEntry).property('id')
+            restrictToNotEqualToNull(placement == 'inside the subquery' ? selected : query, negated)
+            if (requestedJoin) {
+                selected.join('tags', JoinType.INNER)
+            }
+            query.inList('id', selected)
+        }
+
+        when:
+        final long changed = operation == 'updateAll' ? query.updateAll(label: 'changed') : query.deleteAll()
+        RequestedJoinBulkPredicateEntry.withSession { it.clear() }
+        final rowsByStatus = RequestedJoinBulkPredicateEntry.list().collectEntries {
+            [(it.status): [label: it.label, tags: it.tags.toList().sort()]]
+        }
+
+        then: 'every row keeps its label and its tag'
+        [count: changed, rowsByStatus: rowsByStatus] == [count: 0L, rowsByStatus: expectedRows(operation, [])]
+
+        where:
+        operation   | placement                    | negated | requestedJoin
+        'updateAll' | 'at the top'                 | false   | false
+        'updateAll' | 'at the top'                 | false   | true
+        'deleteAll' | 'at the top'                 | false   | false
+        'deleteAll' | 'at the top'                 | false   | true
+        'updateAll' | 'outside the subquery'       | false   | false
+        'updateAll' | 'outside the subquery'       | false   | true
+        'deleteAll' | 'outside the subquery'       | false   | false
+        'deleteAll' | 'outside the subquery'       | false   | true
+        'updateAll' | 'inside the subquery'        | false   | false
+        'updateAll' | 'inside the subquery'        | false   | true
+        'deleteAll' | 'inside the subquery'        | false   | false
+        'deleteAll' | 'inside the subquery'        | false   | true
+        'updateAll' | 'at the top'                 | true    | true
+        'deleteAll' | 'at the top'                 | true    | true
+        'updateAll' | 'inside the subquery'        | true    | true
+        'deleteAll' | 'inside the subquery'        | true    | true
+    }
+
+    /**
      * A list without a {@code null} in the values of {@code inList} reads as an update or a delete does, with and
      * without a requested join, as with GORM for Hibernate 5.
      */
@@ -347,6 +405,15 @@ class RequestedJoinBulkPredicateSpec extends HibernateGormDatastoreSpec {
                 }
             default:
                 throw new IllegalArgumentException("Unknown shape: ${shape}")
+        }
+    }
+
+    private static void restrictToNotEqualToNull(DetachedCriteria<RequestedJoinBulkPredicateEntry> criteria, boolean negated) {
+        if (negated) {
+            criteria.not { ne('status', null) }
+        }
+        else {
+            criteria.ne('status', null)
         }
     }
 
