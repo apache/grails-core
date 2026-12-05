@@ -1489,10 +1489,12 @@ server error on every URL, public ones included, while the earlier default answe
 
 Two more consequences:
 
-* `authenticationEntryPointBeanClass` applies to the entry point that X.509 keeps when it continues the filter chain. A class with a
-constructor of the login URL receives `auth.loginFormUrl`. A class without one, such as `Http403ForbiddenEntryPoint` itself, is built with
-no arguments, as the X.509 configuration always built it, so such an application starts and answers 403 as before. A blank `auth.loginFormUrl`
-does the same: there is no login form to send the request to, so the entry point is the bare 403.
+* `authenticationEntryPointBeanClass` applies to the entry point that X.509 keeps when it continues the filter chain, if the entry point can
+be built for the login form: the class has a constructor of the login URL and the properties of the form login (`ajaxLoginFormUrl`,
+`forceHttps`, `useForward`, `portMapper`, `portResolver` and `redirectStrategy`), `auth.loginFormUrl` starts with a slash or is an absolute
+`http` or `https` URL, and `auth.ajaxLoginFormUrl` is not set or starts with a slash. Otherwise, for a class that lacks them, such as
+`Http403ForbiddenEntryPoint` itself, or a blank or relative `auth.loginFormUrl`, the entry point is built with no arguments, as the X.509
+configuration always built it, so an application that started before still starts and answers 403 as before.
 * An application that restricts URLs with `interceptUrlMap` or `Requestmap` needs a rule that permits `/login/**`, or the redirect to
 the login form is itself rejected.
 

@@ -22,6 +22,7 @@ import groovy.util.logging.Slf4j
 
 import jakarta.servlet.DispatcherType
 
+import org.springframework.beans.BeanUtils
 import org.springframework.beans.SimpleTypeConverter
 import org.springframework.boot.autoconfigure.security.SecurityProperties
 import org.springframework.boot.web.servlet.FilterRegistrationBean
@@ -94,6 +95,7 @@ import org.springframework.security.web.savedrequest.HttpSessionRequestCache
 import org.springframework.security.web.savedrequest.NullRequestCache
 import org.springframework.security.web.servletapi.SecurityContextHolderAwareRequestFilter
 import org.springframework.security.web.session.HttpSessionEventPublisher
+import org.springframework.security.web.util.UrlUtils
 import org.springframework.security.web.util.matcher.AnyRequestMatcher
 import org.springframework.web.filter.FormContentFilter
 
@@ -1108,24 +1110,33 @@ to default to 'Annotation'; setting value to 'Annotation'
             throwExceptionWhenTokenRejected = conf.x509.throwExceptionWhenTokenRejected // false
         }
 
-        if (!continueFilterChain || !takesLoginFormUrl(classFor('authenticationEntryPoint', AjaxAwareAuthenticationEntryPoint), conf.auth.loginFormUrl)) {
+        if (!continueFilterChain || !takesLoginForm(classFor('authenticationEntryPoint', AjaxAwareAuthenticationEntryPoint),
+                conf.auth.loginFormUrl, conf.auth.ajaxLoginFormUrl)) {
             // the flag only decides which entry point answers an unauthenticated request: with false it is a bare 403, otherwise the
             // default entry point stays, which sends the request to the login form (or the Ajax equivalent). The form login,
             // remember-me and basic filters stay in the chain, and a request without a certificate passes the X.509 filter whatever
             // the flag says, as Spring consults it only when a certificate was presented and rejected. The default entry point also
-            // goes when there is no login form to send the request to, a blank auth.loginFormUrl, or the class that the application
-            // configures for the bean takes no login URL, as Http403ForbiddenEntryPoint does not: the bean is then built as it
-            // always was with X.509, without a constructor argument
+            // goes whenever the definition of the login form entry point could not be built: a login URL or an Ajax login URL that the
+            // entry point rejects, or a class that the application configures for the bean that does not take the login URL and the
+            // properties of that definition, as Http403ForbiddenEntryPoint does not. The bean is then built as it always was with
+            // X.509, without a constructor argument, so that an application that started with X.509 still starts
             authenticationEntryPoint(classFor('authenticationEntryPoint', Http403ForbiddenEntryPoint))
         }
     }
 
+    private static final List<String> LOGIN_FORM_PROPERTIES = [
+            'ajaxLoginFormUrl', 'forceHttps', 'useForward', 'portMapper', 'portResolver', 'redirectStrategy'].asImmutable()
+
     /**
-     * Whether the entry point can be built for the login form: it has a constructor of a login URL, and there is one to give it.
+     * Whether the definition of the entry point of the login form can be built: the class has a constructor of a login URL and
+     * the properties that the definition sets, the login URL is one that Spring Security redirects to (it starts with a slash, or
+     * is an absolute http or https URL), and the Ajax login URL, when there is one, starts with a slash.
      */
-    private static boolean takesLoginFormUrl(Class entryPointType, Object loginFormUrl) {
-        loginFormUrl instanceof CharSequence && loginFormUrl.toString().trim() &&
-                entryPointType.constructors.any { it.parameterTypes == [String] as Class[] }
+    private static boolean takesLoginForm(Class entryPointType, Object loginFormUrl, Object ajaxLoginFormUrl) {
+        loginFormUrl instanceof CharSequence && UrlUtils.isValidRedirectUrl(loginFormUrl.toString()) &&
+                (ajaxLoginFormUrl == null || ajaxLoginFormUrl instanceof CharSequence && ajaxLoginFormUrl.toString().startsWith('/')) &&
+                entryPointType.constructors.any { it.parameterTypes == [String] as Class[] } &&
+                LOGIN_FORM_PROPERTIES.every { String name -> BeanUtils.getPropertyDescriptor(entryPointType, name)?.writeMethod != null }
     }
 
     private Class classFor(String beanName, Class defaultType) {

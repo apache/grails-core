@@ -47,11 +47,13 @@ class X509EntryPointSpec extends Specification implements GrailsWebUnitTest {
         SpringSecurityUtils.application = null
     }
 
-    private Object entryPoint(Object continueFilterChain, Object loginFormUrl = '/login/auth', Class entryPointType = null) {
+    private Object entryPoint(Object continueFilterChain, Object loginFormUrl = '/login/auth', Class entryPointType = null,
+                              Object ajaxLoginFormUrl = '/login/authAjax') {
         ConfigObject conf = new ConfigObject()
         conf.active = true
         conf.useX509 = true
         conf.auth.loginFormUrl = loginFormUrl
+        conf.auth.ajaxLoginFormUrl = ajaxLoginFormUrl
         if (entryPointType != null) {
             conf.authenticationEntryPointBeanClass = entryPointType
         }
@@ -121,19 +123,25 @@ class X509EntryPointSpec extends Specification implements GrailsWebUnitTest {
     private static List entryPointRows() {
         List rows = []
         [true, 'true', false, 'false'].each { Object flag ->
-            [null, Http403ForbiddenEntryPoint, X509NoArgEntryPoint, X509AjaxEntryPoint].each { Class configured ->
-                ['/login/auth', '', '   ', null].each { Object url ->
-                    boolean continues = flag in [true, 'true']
-                    boolean urlGiven = url != null && url.toString().trim()
-                    Class resolved = configured ?: AjaxAwareAuthenticationEntryPoint
-                    boolean takesUrl = resolved.constructors.any { it.parameterTypes == [String] as Class[] }
-                    boolean noArgBefore = resolved.constructors.any { it.parameterCount == 0 }
-                    // the login entry point stays when X.509 continues and there is a URL for a class that takes one, and else the
-                    // class that is configured, or Http403ForbiddenEntryPoint by default, is built with no arguments, as it always was
-                    boolean keepsLogin = continues && urlGiven && takesUrl
-                    Class expectedType = keepsLogin ? resolved : (configured ?: Http403ForbiddenEntryPoint)
-                    boolean starts = keepsLogin || (configured ?: Http403ForbiddenEntryPoint).constructors.any { it.parameterCount == 0 }
-                    rows << [flag, configured, url, expectedType, starts]
+            [null, Http403ForbiddenEntryPoint, X509NoArgEntryPoint, X509AjaxEntryPoint, X509BothConstructorsEntryPoint,
+             X509AjaxBothConstructorsEntryPoint].each { Class configured ->
+                ['/login/auth', 'https://idp.example.com/login', 'login/auth', ' /login/auth', '', '   ', null].each { Object url ->
+                    ['/login/authAjax', 'login/authAjax', '', null].each { Object ajaxUrl ->
+                        boolean continues = flag in [true, 'true']
+                        Class resolved = configured ?: AjaxAwareAuthenticationEntryPoint
+                        // what the definition of the login form sets and gives: a class takes it with a login URL constructor and the
+                        // setters of the form login, a login URL is one that Spring Security redirects to, an Ajax URL starts with a slash
+                        boolean urlOk = url != null && (url.startsWith('/') || url.startsWith('http://') || url.startsWith('https://'))
+                        boolean ajaxOk = ajaxUrl == null || ajaxUrl.startsWith('/')
+                        boolean classOk = resolved in [AjaxAwareAuthenticationEntryPoint, X509AjaxEntryPoint, X509AjaxBothConstructorsEntryPoint]
+                        boolean keepsLogin = continues && urlOk && ajaxOk && classOk
+                        // else the class that is configured, or Http403ForbiddenEntryPoint by default, is built with no arguments, as it
+                        // always was with X.509, so that what started before still starts
+                        Class fallback = configured ?: Http403ForbiddenEntryPoint
+                        Class expectedType = keepsLogin ? resolved : fallback
+                        boolean starts = keepsLogin || fallback.constructors.any { it.parameterCount == 0 }
+                        rows << [flag, configured, url, ajaxUrl, expectedType, starts]
+                    }
                 }
             }
         }
@@ -141,12 +149,12 @@ class X509EntryPointSpec extends Specification implements GrailsWebUnitTest {
     }
 
     @Unroll
-    void 'the entry point with X.509 for the continue setting #flag, the class #configured and the login URL #url starts as #expected: #starts'() {
+    void 'the entry point with X.509 for the continue setting #flag, the class #configured, the login URL #url and the Ajax URL #ajaxUrl is #expected and starts: #starts'() {
         when:
         Object bean = null
         Throwable failure = null
         try {
-            bean = entryPoint(flag, url, configured)
+            bean = entryPoint(flag, url, configured, ajaxUrl)
         } catch (BeansException e) {
             failure = e
         }
@@ -156,7 +164,7 @@ class X509EntryPointSpec extends Specification implements GrailsWebUnitTest {
         !starts || bean.class == expected
 
         where:
-        [flag, configured, url, expected, starts] << entryPointRows()
+        [flag, configured, url, ajaxUrl, expected, starts] << entryPointRows()
     }
 
     void 'the filter is told the setting as one boolean, also when it is the string #value'() {
@@ -190,6 +198,30 @@ class X509NoArgEntryPoint implements AuthenticationEntryPoint {
 
 class X509AjaxEntryPoint extends AjaxAwareAuthenticationEntryPoint {
     X509AjaxEntryPoint(String loginUrl) {
+        super(loginUrl)
+    }
+}
+
+class X509BothConstructorsEntryPoint implements AuthenticationEntryPoint {
+    X509BothConstructorsEntryPoint() {
+    }
+
+    X509BothConstructorsEntryPoint(String loginUrl) {
+        throw new IllegalStateException('a login URL given to a class that has no property of the form login')
+    }
+
+    @Override
+    void commence(HttpServletRequest request, HttpServletResponse response, AuthenticationException authException) {
+        response.sendError(403)
+    }
+}
+
+class X509AjaxBothConstructorsEntryPoint extends AjaxAwareAuthenticationEntryPoint {
+    X509AjaxBothConstructorsEntryPoint() {
+        super('/login/auth')
+    }
+
+    X509AjaxBothConstructorsEntryPoint(String loginUrl) {
         super(loginUrl)
     }
 }
