@@ -18,6 +18,7 @@
  */
 package grails.gorm.tests
 
+import grails.gorm.DetachedCriteria
 import grails.gorm.annotation.Entity
 import spock.lang.Unroll
 
@@ -337,6 +338,24 @@ class SortArgumentValidationSpec extends HibernateGormDatastoreSpec {
         'club.notAProperty' | 'naming an unknown property of an association'
         'name.length'       | 'descending into a property that is not an association'
         'tags.value'        | 'descending into a basic collection'
+    }
+
+    void "a detached criteria counts with a sort key that resolves only through its alias, and with one after an alias that is not the name of a property"() {
+        expect: 'a count does not sort, so the key only has to pass the check'
+        new DetachedCriteria(SavTeam, 'club').count(sort: 'club.club.name') == 2
+        new DetachedCriteria(SavTeam, 'club').count(sort: ['club.club.name': 'desc']) == 2
+        new DetachedCriteria(SavTeam, 'name').count(sort: 'name.name') == 2
+        new DetachedCriteria(SavTeam, 't').count(sort: 't.unknown') == 2
+        new DetachedCriteria(SavTeam, 't').count(sort: 't.club.unknown') == 2
+    }
+
+    void "a detached criteria rejects a sort key after an alias named like a property whose rest is not a path"() {
+        when:
+        new DetachedCriteria(SavTeam, 'club').count(sort: 'club.club.unknown')
+
+        then:
+        def e = thrown(IllegalArgumentException)
+        e.message == 'Invalid sort property'
     }
 }
 

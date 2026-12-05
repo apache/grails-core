@@ -23,6 +23,7 @@ import groovy.transform.CompileStatic
 
 import junit.framework.AssertionFailedError
 import junit.framework.ComparisonFailure
+import org.jspecify.annotations.Nullable
 
 import grails.artefact.Controller
 import grails.core.DefaultGrailsApplication
@@ -102,7 +103,7 @@ trait UrlMappingsUnitTest<T> implements ParameterizedGrailsUnitTest<T>, GrailsWe
      * @param uri The URI to map
      * @return The controller instance or null if no mapping was found
      */
-    Controller mapURI(String uri) {
+    @Nullable Controller mapURI(String uri) {
         def mappingsHolder = getUrlMappingsHolder()
         def mappingInfos = mappingsHolder.matchAll(uri, request.method)
         for (def info : mappingInfos) {

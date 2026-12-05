@@ -121,6 +121,20 @@ class PruneGeneratedFactoriesSpec extends Specification {
         compileGroovy.actions.size() == before + 1
     }
 
+    void 'registered action executes against a non-AbstractCompile task without casting'() {
+        given:
+        compiled('example.KeepHandler')
+        write(generated, 'grails.core.ArtefactHandler=example.GoneHandler,example.KeepHandler\n')
+        Task otherTask = project.tasks.register('compileIncrementalGroovy').get()
+
+        when: 'the action registered on compileGroovy is forwarded to a plain DefaultTask'
+        PruneGeneratedFactories.register(project, compileGroovy, PruneGeneratedFactories.GRAILS_FACTORIES_LOCATION, [HAND_AUTHORED])
+        compileGroovy.actions.last().execute(otherTask)
+
+        then:
+        load(generated) == ['grails.core.ArtefactHandler': 'example.KeepHandler']
+    }
+
     private void prune() {
         Action<Task> action = new PruneGeneratedFactories(PruneGeneratedFactories.GRAILS_FACTORIES_LOCATION,
                 [new File(projectDir, HAND_AUTHORED)])
