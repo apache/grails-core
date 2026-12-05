@@ -23,6 +23,7 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 
+import jakarta.persistence.FetchType;
 import jakarta.persistence.criteria.AbstractQuery;
 import jakarta.persistence.criteria.CriteriaBuilder;
 import jakarta.persistence.criteria.CriteriaQuery;
@@ -178,7 +179,9 @@ public class JpaCriteriaQueryCreator<T> {
             Set<String> requestedFetches = new HashSet<>(hibernateQuery.getFetchJoinPaths());
             for (PersistentProperty<?> property : entity.getPersistentProperties()) {
                 // The fetch: 'join' mapping of a to-one association applies to every full-entity query that does not request it
+                // unless the caller names the association with an explicit select, which the mapping does not override
                 if (property instanceof ToOne && !(property instanceof Embedded) && !requestedFetches.contains(property.getName()) &&
+                        detachedCriteria.getFetchStrategies().get(property.getName()) != FetchType.LAZY &&
                         property instanceof HibernatePersistentProperty hibernateProperty &&
                         hibernateProperty.getHibernateMappedForm() != null &&
                         hibernateProperty.getHibernateMappedForm().getFetchMode() == FetchMode.JOIN) {
