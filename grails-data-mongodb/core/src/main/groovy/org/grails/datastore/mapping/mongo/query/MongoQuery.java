@@ -550,35 +550,38 @@ public class MongoQuery extends BsonQuery implements QueryArgumentsAware {
      * The rows of a subquery. The sum of a property that no row has a value of is null in SQL, so a comparison with it is
      * unknown; MongoDB sums the missing values to zero, which would match a row whose value is zero. That sum is
      * returned as a single null, as the average of no rows is.
+     *
+     * <p>The sum and the maximum of the property are read together, in one aggregation, so that both are over the very
+     * rows the limit and the offset leave, also when rows share the key the subquery is ordered by. The maximum ignores a
+     * missing value as the sum does, and MongoDB leaves a null out of the values an aggregation returns, while a sum is
+     * never null: one value back is a sum of no value, two are the sum and the maximum.</p>
      */
     private List<?> subqueryRows(QueryableCriteria<?> subquery) {
-        List<?> rows = subquery.list();
-        if (rows != null && rows.size() == 1 && sumOfNoValue(subquery)) {
-            return Collections.singletonList(null);
-        }
-        return rows;
-    }
-
-    private static boolean sumOfNoValue(QueryableCriteria<?> subquery) {
         List<Projection> projections = subquery.getProjections();
         if (projections == null || projections.size() != 1 || !(projections.get(0) instanceof SumProjection sum) ||
                 !(subquery instanceof DetachedCriteria<?> detached)) {
-            return false;
+            return subquery.list();
         }
         String property = sum.getPropertyName();
-        // the subquery derived to take the maximum of the property instead of its sum: it keeps the connection, the criteria, the
-        // order, the limit and the offset of the subquery, so it reads the very rows the sum adds up, and the maximum ignores a missing
-        // value as the sum does. A maximum of no value is the sum of no value, whichever rows the limit has left
-        Closure<Object> maximum = new Closure<Object>(subquery) {
+        // the subquery derived to read the sum and the maximum of the property: it keeps the connection, the criteria, the
+        // order, the limit and the offset of the subquery
+        Closure<Object> sumAndMaximum = new Closure<Object>(subquery) {
             public Object doCall(Object derived) {
                 List<Projection> own = ((AbstractDetachedCriteria<?>) getDelegate()).getProjections();
                 own.clear();
+                own.add(Projections.sum(property));
                 own.add(Projections.max(property));
                 return null;
             }
         };
-        List<?> rows = detached.where(maximum).list();
-        return rows == null || rows.stream().noneMatch(Objects::nonNull);
+        List<?> read = detached.where(sumAndMaximum).list();
+        if (read != null && read.size() == 1) {
+            return Collections.singletonList(null);
+        }
+        if (read != null && read.size() == 2) {
+            return Collections.singletonList(read.get(0));
+        }
+        return subquery.list();
     }
 
     /**
