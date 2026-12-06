@@ -34,6 +34,7 @@ import org.springframework.mock.web.MockServletContext
 import org.springframework.web.context.request.RequestContextHolder
 
 import spock.lang.Specification
+import spock.lang.Unroll
 
 class Sitemesh3LayoutFinderSpec extends Specification {
 
@@ -83,6 +84,114 @@ class Sitemesh3LayoutFinderSpec extends Specification {
         then:
         1 * locator.findViewByPath('/layouts/meta-layout') >> Mock(GroovyPageScriptSource)
         paths == ['/layouts/meta-layout'] as String[]
+    }
+
+    void 'a layout name may use .. to name a view elsewhere in the views directory'() {
+        given:
+        Content content = contentWithMetaLayout('../shared/main')
+
+        when:
+        String[] paths = finder.selectDecoratorPaths(content, context)
+
+        then:
+        1 * locator.findViewByPath('/shared/main') >> Mock(GroovyPageScriptSource)
+        paths == ['/shared/main'] as String[]
+    }
+
+    @Unroll('a layout name that steps up past a colon and stays within the views directory is used: #layoutName')
+    void 'a layout name that steps up past a colon and stays within the views directory is used'() {
+        given:
+        Content content = contentWithMetaLayout(layoutName)
+
+        when:
+        String[] paths = finder.selectDecoratorPaths(content, context)
+
+        then:
+        1 * locator.findViewByPath(path) >> Mock(GroovyPageScriptSource)
+        paths == [path] as String[]
+
+        where:
+        layoutName                  | path
+        '../x:y/../layouts/main'    | '/layouts/main'
+        'x:y/../../shared/main'     | '/shared/main'
+        'x:y/../main'               | '/layouts/main'
+        'a:b'                       | '/layouts/a:b'
+    }
+
+    void 'a % that a .. removes is not in the layout path that is looked up'() {
+        given:
+        Content content = contentWithMetaLayout('theme%/../main')
+
+        when:
+        String[] paths = finder.selectDecoratorPaths(content, context)
+
+        then:
+        1 * locator.findViewByPath('/layouts/main') >> Mock(GroovyPageScriptSource)
+        paths == ['/layouts/main'] as String[]
+    }
+
+    @Unroll('a layout name keeps its trailing slash: #layoutName')
+    void 'a layout name keeps its trailing slash'() {
+        given:
+        Content content = contentWithMetaLayout(layoutName)
+
+        when:
+        String[] paths = finder.selectDecoratorPaths(content, context)
+
+        then: 'the path looked up is the one with the slash, not the layout without it'
+        1 * locator.findViewByPath(path) >> null
+        0 * locator.findViewByPath(_)
+        paths.length == 0
+
+        where:
+        layoutName   | path
+        'main/'      | '/layouts/main/'
+        '../shared/' | '/shared/'
+    }
+
+    @Unroll('a layout name that reaches above the views directory names no layout: #layoutName')
+    void 'a layout name that reaches above the views directory names no layout'() {
+        given:
+        finder.cacheEnabled = true
+        request.setAttribute(WebUtils.LAYOUT_ATTRIBUTE, layoutName)
+
+        when:
+        String[] paths = finder.selectDecoratorPaths(contentWithMetaLayout(layoutName), context)
+
+        then:
+        0 * locator.findViewByPath(_)
+        paths.length == 0
+
+        where:
+        layoutName << ['../../main', '../shared/../../main', '../../../../main', '/../../main', '..\\..\\main',
+                       'x:/../../../main', 'x:y/../../../main', '../x:y/../../main', '%2e%2e/%2e%2e/main', 'main%2f..',
+                       '../WEB-INF../main', '../WEB-INFfile:/tmp/main', '../WEB-INF/grails-app/views/file:/tmp/main',
+                       '../grails-app/views/classpath:main']
+    }
+
+    void 'a meta layout that reaches above the views directory names no layout'() {
+        given:
+        Content content = contentWithMetaLayout('../../main')
+
+        when:
+        String[] paths = finder.selectDecoratorPaths(content, context)
+
+        then:
+        0 * locator.findViewByPath(_)
+        paths.length == 0
+    }
+
+    void 'in a list of layouts, a name that reaches above the views directory is skipped'() {
+        given:
+        Content content = contentWithMetaLayout('main, ../../secret')
+
+        when:
+        String[] paths = finder.selectDecoratorPaths(content, context)
+
+        then:
+        1 * locator.findViewByPath('/layouts/main') >> Mock(GroovyPageScriptSource)
+        0 * locator.findViewByPath(_)
+        paths == ['/layouts/main'] as String[]
     }
 
     void 'falls back to configured default when no controller is bound'() {
