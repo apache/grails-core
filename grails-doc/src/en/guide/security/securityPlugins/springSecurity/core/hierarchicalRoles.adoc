@@ -63,6 +63,8 @@ grails.plugin.springsecurity.roleHierarchy = '''
 '''
 ----
 
+Write one assignment on each line. The spaces around the `>` operator are optional: `ROLE_ADMIN>ROLE_USER` and `ROLE_ADMIN > ROLE_USER` are the same assignment. In a line where a `>` has a space on each side, only the `>` signs written that way separate roles, and any other `>` is part of a role name, as in `ROLE_ADMIN > ROLE_REPORTS>READ`.
+
 Then you can simplify your mappings by specifying only the roles that are required:
 
 [source,groovy]

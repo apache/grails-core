@@ -18,6 +18,8 @@
  */
 package grails.orm;
 
+import java.util.Arrays;
+import java.util.Collections;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -124,6 +126,9 @@ public class HibernateCriteriaBuilder extends AbstractHibernateCriteriaBuilder {
     public static final Type MATERIALIZED_CLOB = StandardBasicTypes.MATERIALIZED_CLOB;
     public static final Type SERIALIZABLE = StandardBasicTypes.SERIALIZABLE;
 
+    /** The arguments of a query that {@link HibernateQuery#setArguments(Map)} checks and applies. */
+    private static final List<String> QUERY_SETTINGS = Arrays.asList("fetchSize", "timeout", "readOnly", "flushMode");
+
     @SuppressWarnings("rawtypes")
     public HibernateCriteriaBuilder(Class targetClass, SessionFactory sessionFactory) {
         super(targetClass, sessionFactory);
@@ -150,7 +155,7 @@ public class HibernateCriteriaBuilder extends AbstractHibernateCriteriaBuilder {
      * @see #createAlias(String, String)
      */
     public Criteria createAlias(String associationPath, String alias, int joinType) {
-        aliasMap.put(associationPath, alias);
+        aliasMap.put(getWholeAssociationPath(associationPath), alias);
         return criteria.createAlias(associationPath, alias, JoinType.parse(joinType));
     }
 
@@ -176,18 +181,40 @@ public class HibernateCriteriaBuilder extends AbstractHibernateCriteriaBuilder {
 
     @Override
     protected List createPagedResultList(Map args) {
-        Map populateArgs = args;
+        // the Hibernate settings of the arguments are read as the arguments of any other query are, with the same message
+        // naming the argument for a value that is not valid: HibernateQuery.setArguments checks them and sets them on the
+        // criteria, before the arguments of the page are applied. A builder made from a session factory alone has no datastore,
+        // and the settings need no entity
+        PersistentEntity entity = datastore == null ? null : datastore.getMappingContext().getPersistentEntity(targetClass.getName());
+        new HibernateQuery(criteria, entity).setArguments(args);
+        // those settings are applied once: the arguments of the page are read without them, so a value that the check above
+        // accepts, such as a timeout of '9.0' or a flushMode of ' MANUAL ', is not parsed a second time and refused there
+        Map pageArguments = new HashMap(args);
+        pageArguments.keySet().removeAll(QUERY_SETTINGS);
+        Map populateArgs = pageArguments;
         boolean closureDecided = cacheAsked || ((CriteriaImpl) criteria).getCacheable() != cacheableAtCreation;
         if (closureDecided || !args.containsKey(GrailsHibernateUtil.ARGUMENT_CACHE)) {
             // The criteria holds the setting that is to apply: the mapping's default, set when it was created, or what the
             // closure asked for with cache(boolean) or setCacheable. The closure speaks last and most specifically, so what it
             // asked for wins over the cache argument; without a cache argument the mapping would be applied again over it.
-            populateArgs = new HashMap(args);
             populateArgs.put(GrailsHibernateUtil.ARGUMENT_CACHE, ((CriteriaImpl) criteria).getCacheable());
         }
         GrailsHibernateUtil.populateArgumentsForCriteria(datastore, targetClass, criteria, populateArgs, conversionService);
         GrailsHibernateTemplate ght = new GrailsHibernateTemplate(sessionFactory, (HibernateDatastore) datastore, getDefaultFlushMode());
-        return new PagedResultList(ght, criteria);
+        // the page is read when the list is made, so the fetches are deferred before it. A builder made from a session factory
+        // alone has no entity to walk the deferred collections with, so it defers none
+        List<String> deferred = entity == null ? Collections.<String>emptyList() : GrailsHibernateUtil.deferSortedCollectionFetches(criteria);
+        PagedResultList paged = new PagedResultList(ght, criteria);
+        Object mode = args.get("flushMode");
+        if (mode != null) {
+            // the value was checked above, so this cannot fail
+            paged.flushMode = mode instanceof org.hibernate.FlushMode ?
+                    (org.hibernate.FlushMode) mode : org.hibernate.FlushMode.valueOf(String.valueOf(mode).trim());
+        }
+        if (!deferred.isEmpty()) {
+            GrailsHibernateUtil.initializeCollections(entity, paged, deferred);
+        }
+        return paged;
     }
 
     /**
