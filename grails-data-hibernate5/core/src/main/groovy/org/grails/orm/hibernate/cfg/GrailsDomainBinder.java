@@ -48,7 +48,6 @@ import org.hibernate.MappingException;
 import org.hibernate.boot.internal.MetadataBuildingContextRootImpl;
 import org.hibernate.boot.model.naming.Identifier;
 import org.hibernate.boot.registry.classloading.spi.ClassLoaderService;
-import org.hibernate.boot.registry.classloading.spi.ClassLoadingException;
 import org.hibernate.boot.spi.InFlightMetadataCollector;
 import org.hibernate.boot.spi.MetadataBuildingContext;
 import org.hibernate.boot.spi.MetadataBuildingOptions;
@@ -63,6 +62,7 @@ import org.hibernate.engine.spi.FilterDefinition;
 import org.hibernate.engine.spi.PersistentAttributeInterceptable;
 import org.hibernate.id.PersistentIdentifierGenerator;
 import org.hibernate.id.enhanced.SequenceStyleGenerator;
+import org.hibernate.internal.util.ReflectHelper;
 import org.hibernate.mapping.Backref;
 import org.hibernate.mapping.Bag;
 import org.hibernate.mapping.Collection;
@@ -3722,7 +3722,7 @@ public class GrailsDomainBinder implements MetadataContributor {
             String typeName = binder.getTypeName(property, config, mapping);
             if (property instanceof Basic && typeName != null &&
                     mappings.getTypeConfiguration().getBasicTypeRegistry().getRegisteredType(typeName) != null &&
-                    !namesUserCollectionType(property, config, mapping, typeName, mappings)) {
+                    !namesUserCollectionType(property, config, mapping, typeName)) {
                 return null;
             }
             return typeName;
@@ -3731,17 +3731,18 @@ public class GrailsDomainBinder implements MetadataContributor {
         /**
          * Whether the type of the property is a user collection type, which is the collection type of the property even when
          * the same name is registered as the type of an element. The class is the one the mapping holds when it names a class, and
-         * else the class that the name resolves to through the class loader service of Hibernate, as Hibernate resolves it.
+         * else the class that Hibernate loads for the name: the lookup is the one Hibernate makes when it builds the collection type
+         * ({@code ReflectHelper.classForName}, the loader of the thread and then its own), so that a name is kept as the collection
+         * type exactly when Hibernate will find its class, and no other loader decides it.
          */
-        private static boolean namesUserCollectionType(ToMany property, PropertyConfig config, Mapping mapping, String typeName, InFlightMetadataCollector mappings) {
+        private static boolean namesUserCollectionType(ToMany property, PropertyConfig config, Mapping mapping, String typeName) {
             Object mapped = config != null && config.getType() != null ? config.getType() : (mapping != null ? mapping.getUserTypes().get(property.getType()) : null);
             Class<?> userType = mapped instanceof Class<?> ? (Class<?>) mapped : null;
             if (userType == null) {
                 try {
-                    // resolved as Hibernate resolves the name of a type, through its class loader service, not through the loader of the thread
-                    userType = mappings.getBootstrapContext().getClassLoaderAccess().classForName(typeName);
+                    userType = ReflectHelper.classForName(typeName);
                 }
-                catch (ClassLoadingException | LinkageError ignored) {
+                catch (ClassNotFoundException | LinkageError ignored) {
                     // not a class name, as the text type of the elements is not
                 }
             }

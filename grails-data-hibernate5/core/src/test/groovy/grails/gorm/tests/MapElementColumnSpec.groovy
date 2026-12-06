@@ -24,6 +24,7 @@ import org.hibernate.boot.model.TypeContributions
 import org.hibernate.boot.model.TypeContributor
 import org.hibernate.service.ServiceRegistry
 import org.hibernate.collection.internal.PersistentList
+import org.hibernate.internal.util.ReflectHelper
 import org.hibernate.collection.internal.PersistentMap
 import org.hibernate.collection.internal.PersistentSet
 import org.hibernate.collection.spi.PersistentCollection
@@ -191,6 +192,48 @@ class MapElementColumnSpec extends Specification {
         [kind, how, owner, property, collectionType, registeredAsElementType, registration, isolated] <<
                 userCollectionTypeRows().collectMany { List row -> [false, true].collect { boolean isolated -> row + [isolated] } }
         sees = isolated ? 'nothing of the application' : 'the application'
+    }
+
+    static final String DYNAMIC_TYPE = 'grails.gorm.tests.DynRegCollectionType'
+
+    /** a class that only the loader that defines it can see, as a type of another module is */
+    private static ClassLoader dynamicTypeLoader() {
+        GroovyClassLoader loader = new GroovyClassLoader(MapElementColumnSpec.classLoader)
+        loader.parseClass("package grails.gorm.tests\nclass DynRegCollectionType extends RegMapUserType { }\n")
+        loader
+    }
+
+    @Unroll
+    void "a collection type whose name is also the type of an elements is kept exactly when Hibernate loads its class: #where"() {
+        given: 'the loaders of the thread and the one the datastore is given decide what is visible, as in an application with its own loader'
+        ClassLoader original = Thread.currentThread().contextClassLoader
+        ClassLoader dynamic = dynamicTypeLoader()
+        Thread.currentThread().contextClassLoader = threadLoader == 'dynamic' ? dynamic : original
+        Map config = configLoader == 'dynamic' ? ['hibernate.classLoaders': dynamic] : [:]
+
+        when: 'the oracle is the lookup that Hibernate itself makes when it builds the collection type'
+        boolean hibernateLoadsIt
+        try {
+            hibernateLoadsIt = UserCollectionType.isAssignableFrom(ReflectHelper.classForName(DYNAMIC_TYPE))
+        }
+        catch (ClassNotFoundException ignored) {
+            hibernateLoadsIt = false
+        }
+        HibernateDatastore other = new HibernateDatastore(config, DynRegMap)
+
+        then:
+        hibernateLoadsIt == expectedLoaded
+        other.metadata.getCollectionBinding(DynRegMap.name + '.body').typeName == (hibernateLoadsIt ? DYNAMIC_TYPE : null)
+
+        cleanup:
+        Thread.currentThread().contextClassLoader = original
+        other?.close()
+
+        where:
+        where                                                           | threadLoader | configLoader | expectedLoaded
+        'the class is visible to no loader that Hibernate uses'          | 'app'        | 'app'        | false
+        'the class is visible to the loader of the thread'              | 'dynamic'    | 'app'        | true
+        'the class is visible only to the loader the datastore is given' | 'app'        | 'dynamic'    | false
     }
 
     private static List userCollectionTypeRows() {
@@ -492,7 +535,7 @@ class RegListUserType extends ListEltUserType {
 class EltTypeContributor implements TypeContributor {
     @Override
     void contribute(TypeContributions typeContributions, ServiceRegistry serviceRegistry) {
-        typeContributions.contributeType(StringType.INSTANCE, RegMapUserType.name, RegSetUserType.name, RegListUserType.name)
+        typeContributions.contributeType(StringType.INSTANCE, RegMapUserType.name, RegSetUserType.name, RegListUserType.name, MapElementColumnSpec.DYNAMIC_TYPE)
     }
 }
 
@@ -580,5 +623,14 @@ class RegListUserTypeMapping {
 
     static mapping = {
         'user-type'(type: RegListUserType, class: List)
+    }
+}
+
+@Entity
+class DynRegMap {
+    Map<String, String> body
+
+    static mapping = {
+        body type: 'grails.gorm.tests.DynRegCollectionType'
     }
 }
