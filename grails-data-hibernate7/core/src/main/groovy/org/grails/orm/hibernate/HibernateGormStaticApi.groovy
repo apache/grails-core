@@ -527,9 +527,6 @@ class HibernateGormStaticApi<D> extends GormStaticApi<D> {
             if (requestsJoinType(args)) {
                 applyRemainingHints((HibernateQuery) query, args)
             }
-            // a join type for a path that ends with a dot joins the association before the dot with it, as the
-            // criteria that GORM for Hibernate 5 runs here does, where a dynamic finder joins it with a left join
-            ((HibernateQuery) query).setJoinTypeAppliedBeforeDot(true)
         }
         // in the template, as the HQL query of an unsorted call runs, so that a session that the template makes
         // read-only loads read-only instances, and a Hibernate exception is translated

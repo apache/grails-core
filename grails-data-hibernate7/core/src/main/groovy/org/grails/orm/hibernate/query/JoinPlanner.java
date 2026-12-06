@@ -110,7 +110,7 @@ final class JoinPlanner {
     private void configure(JoinPlan plan, String scope, DetachedCriteria<?> owner) {
         requestedJoinTypes(owner).forEach((path, joinType) -> {
             if (!path.contains(HibernateCriteriaBuilder.ALIAS_SEPARATOR) && (!scope.isEmpty() || decidesJoins(path, joinType))) {
-                plan.configure(join(scope, path), scope.isEmpty() && joinsLeftBeforeDot(path) ? JoinType.LEFT : joinType);
+                plan.configure(join(scope, path), joinType);
                 if (!owner.getJoinTypes().containsKey(path)) {
                     replacedByFetchMode.add(join(scope, path));
                 }
@@ -138,19 +138,6 @@ final class JoinPlanner {
             current = association.getAssociatedEntity();
         }
         return true;
-    }
-
-    /**
-     * Whether a join type requested for a path of the queried class that ends with a dot, as {@code author.}, is a
-     * left join of the association before the dot, whatever the join type. A where query, a detached criteria and a
-     * dynamic finder of Hibernate 5 join that association for such a path and look its join type up under the name of
-     * the association, which has none, so they join it with a left join, and a sort through it, as
-     * {@code sort('author.name')}, keeps the instances without one. A criteria query, a static {@code list},
-     * {@code findWhere} and {@code findAllWhere} of Hibernate 5 join it with the join type.
-     */
-    private boolean joinsLeftBeforeDot(String path) {
-        return path.endsWith(".") && hibernateQuery != null && !hibernateQuery.isRowForEachElement() &&
-                !hibernateQuery.isJoinTypeAppliedBeforeDot();
     }
 
     private void scan(List<Query.Criterion> criteria, String scope, Map<String, JoinType> ownerJoinTypes) {
