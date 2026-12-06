@@ -581,6 +581,7 @@ public class MongoQuery extends BsonQuery implements QueryArgumentsAware {
         if (read != null && read.size() == 2) {
             return Collections.singletonList(read.get(0));
         }
+        // no row at all: an aggregation over no row returns nothing, not a sum, so the subquery is read as it is, which returns no row
         return subquery.list();
     }
 
