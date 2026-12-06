@@ -969,6 +969,24 @@ With GORM for Hibernate, a where query, a detached criteria, a dynamic finder or
 - To keep the previous result of a query, remove the join type that it requests, or request `JoinType.LEFT`.
 - Check queries that store a sort with `sort()` before passing a `fetch` argument to `list` or `find`. `Book.where { ... }.sort('author.name').list(fetch: [author: JoinType.LEFT])` now also returns books without an author. Request `JoinType.INNER` to keep leaving them out; nested paths follow the same rule.
 
+## Enums, interfaces, traits and nested classes under `grails-app/domain`
+
+An enum, an interface, a trait or a nested class is no longer a domain class at compile time because its source file is under `grails-app/domain`. While such a type was compiled together with a domain class that has a property of its type, the domain class got an association id getter for the property, such as `getStatusId()` for a `status` property. Compiled against the already compiled type, as in an incremental build or when the type comes from another module, it did not. As of 7.0.18 the getter is not generated in either case.
+
+- Search for calls to `get<Property>Id()` on domain classes where the property's type is an enum, an interface, a trait or a nested class declared under `grails-app/domain`. Such a call no longer compiles when it is statically compiled, and fails at runtime otherwise. Read the property itself instead.
+- A nested class that implements `GormEntity` or carries an entity annotation such as `jakarta.persistence.Entity`, and an interface or a trait that extends `GormEntity`, are still domain classes. Nothing changes for them.
+- No setting restores the getter.
+
+## Log4j 2.25.6: a new serialized form of log events and messages
+
+Grails 7.0.18 manages Log4j 2.25.6, which changes the Java serialized form of `Log4jLogEvent`, `ParameterizedMessage` and some other log event and message classes. A log event or message serialized by Log4j 2.25.5 or earlier cannot be deserialized by 2.25.6, and the other way around. Logging with the default setup of a Grails application, through Logback, `log4j-api` and `log4j-to-slf4j`, serializes nothing and is not affected.
+
+- Check whether `log4j-core` is on the application's runtime classpath, for example through `spring-boot-starter-log4j2`. Without it, nothing changes.
+- With `log4j-core`, search the Log4j configuration files, such as `log4j2.xml` or `log4j2-spring.xml`, for `SerializedLayout`, and the code for an `ObjectOutputStream` or `ObjectInputStream` that writes or reads a `LogEvent` or a `Message`, for example to a file, a database, a cache or a message queue, or over a socket to another JVM.
+- Upgrade every application that serializes such events or messages together with every application that deserializes them.
+- Before the upgrade, let the applications that deserialize them process the events and messages still queued, or delete those. Read stored ones that are still needed with Log4j 2.25.5 or earlier, for example to write them out with a text or JSON layout.
+- No Grails setting keeps the previous form.
+
 # After the Upgrade
 
 ## Verification Checklist
