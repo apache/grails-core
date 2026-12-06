@@ -2375,8 +2375,8 @@ public abstract class AbstractHibernateCriteriaBuilder extends GroovyObjectSuppo
     }
 
     /**
-     * Sorts by a property of an association that the query joined, or of an association below one that it joined,
-     * on the join the query made: the part of the path that is joined is reused, and the rest is joined from it.
+     * Sorts by a property of an association that the query joined with an alias, on the join the query made. A path
+     * that needs a join the query does not have is left to the sort of the paged list, which makes or finds the join.
      *
      * @return whether the property was sorted by, which it is not when the query joined no part of its path
      */
@@ -2417,7 +2417,12 @@ public abstract class AbstractHibernateCriteriaBuilder extends GroovyObjectSuppo
             joined.append(names[i]);
             current = step instanceof Association ? ((Association) step).getAssociatedEntity() : null;
         }
-        addOrder(criteria, aliasForSortedAssociation(joinedPart) + "." + embeddedPart + leaf, order, ignoreCase);
+        String joinedAlias = aliasMap.get(joinedPart);
+        if (joinedAlias == null) {
+            // a join that the query does not have yet is made, or found, as any other sort joins it
+            return false;
+        }
+        addOrder(criteria, joinedAlias + "." + embeddedPart + leaf, order, ignoreCase);
         return true;
     }
 
@@ -2429,59 +2434,6 @@ public abstract class AbstractHibernateCriteriaBuilder extends GroovyObjectSuppo
                 return false;
             }
             current = ((Embedded) property).getAssociatedEntity();
-        }
-        return true;
-    }
-
-    private String aliasForSortedAssociation(String association) {
-        String joined = aliasMap.get(association);
-        if (joined != null) {
-            return joined;
-        }
-        int lastDot = association.lastIndexOf('.');
-        if (lastDot > 0) {
-            aliasForSortedAssociation(association.substring(0, lastDot));
-        }
-        aliasCount++;
-        String alias = association.substring(lastDot + 1) + ALIAS + aliasCount;
-        createAlias(association, alias, org.hibernate.sql.JoinType.INNER_JOIN.getJoinTypeValue());
-        return alias;
-    }
-
-    /**
-     * Joins once an association that two or more of the sort properties go through, on the way to the property or as its owner, so that each of them orders by that
-     * join: sorting a property of an association joins it, and a second property of the same association would join it again.
-     */
-    private void joinAssociationsSortedTwice(PersistentEntity entity, Map<?, ?> sortMap) {
-        Map<String, Integer> uses = new LinkedHashMap<>();
-        for (Object key : sortMap.keySet()) {
-            String property = (String) key;
-            // every association on the way to the property is used: author.publisher.name goes through author as well
-            int dot = property.indexOf('.');
-            while (dot > 0) {
-                uses.merge(property.substring(0, dot), 1, Integer::sum);
-                dot = property.indexOf('.', dot + 1);
-            }
-        }
-        for (Map.Entry<String, Integer> use : uses.entrySet()) {
-            String association = use.getKey();
-            if (use.getValue() > 1 && !aliasMap.containsKey(association) && isJoinableAssociationPath(entity, association)) {
-                aliasForSortedAssociation(association);
-            }
-        }
-    }
-
-    /**
-     * @return whether every name of the path is an association of the entity it starts from, and none is embedded
-     */
-    private static boolean isJoinableAssociationPath(PersistentEntity entity, String path) {
-        PersistentEntity current = entity;
-        for (String name : path.split("\\.")) {
-            PersistentProperty property = current == null ? null : current.getPropertyByName(name);
-            if (!(property instanceof Association) || property instanceof Embedded) {
-                return false;
-            }
-            current = ((Association) property).getAssociatedEntity();
         }
         return true;
     }
@@ -2498,12 +2450,11 @@ public abstract class AbstractHibernateCriteriaBuilder extends GroovyObjectSuppo
             ignoreCase = (Boolean) caseArg;
         }
         PersistentEntity entity = datastore.getMappingContext().getPersistentEntity(targetClass.getName());
-        joinAssociationsSortedTwice(entity, sortMap);
         for (Map.Entry<?, ?> entry : sortMap.entrySet()) {
             String property = (String) entry.getKey();
             String order = GrailsHibernateQueryUtils.sortDirection(property, entry.getValue());
             if (!addOrderOnJoinedPath(entity, property, order, ignoreCase)) {
-                GrailsHibernateQueryUtils.addOrderPossiblyNested(criteria, entity, property, order, ignoreCase);
+                GrailsHibernateUtil.addSortedOrder(datastore, criteria, targetClass, property, order, ignoreCase);
             }
         }
     }

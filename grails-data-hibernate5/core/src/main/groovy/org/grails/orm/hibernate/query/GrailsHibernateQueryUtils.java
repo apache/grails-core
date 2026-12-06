@@ -361,13 +361,6 @@ public class GrailsHibernateQueryUtils {
     }
 
     /**
-     * Add order to criteria, creating necessary subCriteria if nested sort property (ie. sort:'nested.property').
-     */
-    static void addOrderPossiblyNested(Criteria c, PersistentEntity entity, String sort, String order, boolean ignoreCase) {
-        addOrderPossiblyNested(c, null, entity, sort, order, ignoreCase, null);
-    }
-
-    /**
      * Fetches the association that the {@code fetch} argument requests a join type for, with the
      * associations before it on the path.
      * <p>
