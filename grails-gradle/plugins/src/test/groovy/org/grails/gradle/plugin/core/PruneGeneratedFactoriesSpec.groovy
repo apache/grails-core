@@ -159,6 +159,73 @@ class PruneGeneratedFactoriesSpec extends Specification {
         generated.text == sourceText
     }
 
+    void 'an explicitly supplied destination is used when an AbstractCompile task runs the action'() {
+        given: 'a stale entry in compileGroovy destination that must be left alone'
+        String compileGroovyText = 'grails.core.ArtefactHandler=example.SourceGoneHandler\n'
+        write(generated, compileGroovyText)
+
+        and: 'a directory of its own with a stale entry'
+        File suppliedDirectory = new File(projectDir, 'build/supplied')
+        write(new File(suppliedDirectory, 'example/SuppliedKeepHandler.class'), '')
+        File suppliedGenerated = new File(suppliedDirectory, PruneGeneratedFactories.GRAILS_FACTORIES_LOCATION)
+        write(suppliedGenerated, 'grails.core.ArtefactHandler=example.SuppliedGoneHandler,example.SuppliedKeepHandler\n')
+        Action<Task> action = new PruneGeneratedFactories(PruneGeneratedFactories.GRAILS_FACTORIES_LOCATION,
+                [new File(projectDir, HAND_AUTHORED)], project.objects.directoryProperty().fileValue(suppliedDirectory))
+
+        when:
+        action.execute(compileGroovy)
+
+        then:
+        load(suppliedGenerated) == ['grails.core.ArtefactHandler': 'example.SuppliedKeepHandler']
+        generated.text == compileGroovyText
+    }
+
+    void 'an explicitly supplied destination is used when a non-AbstractCompile task runs the action'() {
+        given:
+        File suppliedDirectory = new File(projectDir, 'build/supplied')
+        write(new File(suppliedDirectory, 'example/SuppliedKeepHandler.class'), '')
+        File suppliedGenerated = new File(suppliedDirectory, PruneGeneratedFactories.GRAILS_FACTORIES_LOCATION)
+        write(suppliedGenerated, 'grails.core.ArtefactHandler=example.SuppliedGoneHandler,example.SuppliedKeepHandler\n')
+        Action<Task> action = new PruneGeneratedFactories(PruneGeneratedFactories.GRAILS_FACTORIES_LOCATION,
+                [new File(projectDir, HAND_AUTHORED)], project.objects.directoryProperty().fileValue(suppliedDirectory))
+
+        when:
+        action.execute(project.tasks.register('plainTask').get())
+
+        then:
+        load(suppliedGenerated) == ['grails.core.ArtefactHandler': 'example.SuppliedKeepHandler']
+    }
+
+    void 'a supplied destination with no value falls back to the running AbstractCompile task'() {
+        given:
+        compiled('example.KeepHandler')
+        write(generated, 'grails.core.ArtefactHandler=example.GoneHandler,example.KeepHandler\n')
+        Action<Task> action = new PruneGeneratedFactories(PruneGeneratedFactories.GRAILS_FACTORIES_LOCATION,
+                [new File(projectDir, HAND_AUTHORED)], project.objects.directoryProperty())
+
+        when:
+        action.execute(compileGroovy)
+
+        then:
+        load(generated) == ['grails.core.ArtefactHandler': 'example.KeepHandler']
+    }
+
+    void 'a supplied destination with no value leaves a non-AbstractCompile task alone'() {
+        given:
+        compiled('example.KeepHandler')
+        String text = 'grails.core.ArtefactHandler=example.GoneHandler,example.KeepHandler\n'
+        write(generated, text)
+        Action<Task> action = new PruneGeneratedFactories(PruneGeneratedFactories.GRAILS_FACTORIES_LOCATION,
+                [new File(projectDir, HAND_AUTHORED)], project.objects.directoryProperty())
+
+        when:
+        action.execute(project.tasks.register('plainTask').get())
+
+        then:
+        noExceptionThrown()
+        generated.text == text
+    }
+
     void 'two-argument constructor ignores a non-AbstractCompile task without throwing'() {
         given:
         Task otherTask = project.tasks.register('plainTask').get()
