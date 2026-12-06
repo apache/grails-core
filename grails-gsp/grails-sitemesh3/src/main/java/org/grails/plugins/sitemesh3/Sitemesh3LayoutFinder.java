@@ -40,7 +40,6 @@ import grails.util.GrailsClassUtils;
 import grails.util.GrailsNameUtils;
 import grails.util.GrailsStringUtils;
 import org.grails.core.artefact.ControllerArtefactHandler;
-import org.grails.gsp.io.GroovyPageScriptSource;
 import org.grails.io.support.GrailsResourceUtils;
 import org.grails.web.gsp.io.GrailsConventionGroovyPageLocator;
 import org.grails.web.servlet.mvc.GrailsWebRequest;
@@ -194,13 +193,30 @@ public class Sitemesh3LayoutFinder implements DecoratorSelector<SiteMeshContext>
             return cached.path;
         }
 
-        String path = pathWithinViews(GrailsResourceUtils.appendPiecesForUri(LAYOUTS_PATH, name));
-        if (path == null || leavesViewsOnceLookedUp(path)) {
+        // The path cleanPath makes of the name, which is the one the layout was looked up by before, is tried first,
+        // so every layout found by it is still found by it. The path with each segment resolved, a colon included,
+        // is tried next, so a name that steps up past a colon names the layout it reaches.
+        String appended = GrailsResourceUtils.appendPiecesForUri(LAYOUTS_PATH, name);
+        String cleaned = GrailsResourceUtils.cleanPath(appended);
+        String withinViews = pathWithinViews(appended);
+        List<String> paths = new ArrayList<>(2);
+        if (isLookedUpWithinViews(cleaned)) {
+            paths.add(cleaned);
+        }
+        if (withinViews != null && !withinViews.equals(cleaned) && isLookedUpWithinViews(withinViews)) {
+            paths.add(withinViews);
+        }
+        if (paths.isEmpty()) {
             LOG.debug("Layout name [{}] names no path within the views directory; no layout", name);
             return null;
         }
-        GroovyPageScriptSource view = groovyPageLocator != null ? groovyPageLocator.findViewByPath(path) : null;
-        String resolved = view != null ? path : null;
+        String resolved = null;
+        for (String path : paths) {
+            if (groovyPageLocator != null && groovyPageLocator.findViewByPath(path) != null) {
+                resolved = path;
+                break;
+            }
+        }
 
         if (cacheEnabled) {
             namedDecoratorCache.put(name, new LayoutCacheValue(resolved));
@@ -209,8 +225,9 @@ public class Sitemesh3LayoutFinder implements DecoratorSelector<SiteMeshContext>
     }
 
     /**
-     * The layout path with its {@code .} and {@code ..} segments resolved, or {@code null} when it reaches above the
-     * views directory or, once resolved, contains {@code %}. A layout name may use {@code ..} to name a view outside
+     * The layout path with its {@code .} and {@code ..} segments resolved, a colon treated as any other character, or
+     * {@code null} when it reaches above the views directory or, once resolved, contains {@code %}. It is looked up
+     * when the path {@code cleanPath} makes of the name names no layout. A layout name may use {@code ..} to name a view outside
      * {@code /layouts}, but not reach above the views directory. The segments are resolved one by one, as the file
      * system resolves them, a colon included: {@code GrailsResourceUtils.cleanPath} takes whatever precedes a colon
      * as a prefix it leaves as it is, so a name that steps up and then names a layout within the views directory
@@ -250,7 +267,6 @@ public class Sitemesh3LayoutFinder implements DecoratorSelector<SiteMeshContext>
         return resolved;
     }
 
-
     private static boolean onlyCurrentSegmentsAfter(String[] parts, int index) {
         for (int i = index + 1; i < parts.length; i++) {
             if (!".".equals(parts[i])) {
@@ -261,17 +277,55 @@ public class Sitemesh3LayoutFinder implements DecoratorSelector<SiteMeshContext>
     }
 
     /**
+     * Whether the locator looks a layout path up within the views directory: the path has no {@code %}, which a
+     * resource loader that decodes it would read, as in {@code %2e%2e}, and neither the path with the {@code .gsp} the
+     * locator adds nor that path with its segments resolved, as a resource loader that resolves them reads it, leaves
+     * the views directory. {@code cleanPath} leaves a {@code ..} it has nothing to remove for, and the segments before
+     * a colon, as they are, so {@code /layouts/../WEB-INFfile:/x} is one such path: resolved, it is
+     * {@code /WEB-INFfile:/x}.
+     */
+    private static boolean isLookedUpWithinViews(String path) {
+        if (path.indexOf('%') >= 0) {
+            return false;
+        }
+        String lookedUp = path + VIEW_SUFFIX;
+        String resolved = resolvedWithinViews(lookedUp);
+        return resolved != null && !leavesViewsOnceLookedUp(lookedUp) && !leavesViewsOnceLookedUp(resolved);
+    }
+
+    /**
+     * The path with its {@code .} and {@code ..} segments resolved, as the file system resolves them, or {@code null}
+     * when it steps above the views directory.
+     */
+    private static String resolvedWithinViews(String path) {
+        List<String> segments = new ArrayList<>();
+        for (String segment : path.replace('\\', '/').split("/")) {
+            if (segment.isEmpty() || ".".equals(segment)) {
+                continue;
+            }
+            if ("..".equals(segment)) {
+                if (segments.isEmpty()) {
+                    return null;
+                }
+                segments.remove(segments.size() - 1);
+            } else {
+                segments.add(segment);
+            }
+        }
+        return "/" + String.join("/", segments);
+    }
+
+    /**
      * Whether the locator would look a layout path up outside the views directory. The locator removes
      * {@code /WEB-INF} and {@code grails-app/views/} from the start of a path before looking it up, so what is left
      * of a path such as {@code /WEB-INF../x} or {@code /WEB-INFfile:/x} is no longer a path in the application: it
      * starts with {@code ..}, or has a colon in its first segment, which a resource loader reads as a location of its
      * own, such as {@code file:/x} or {@code classpath:x}. A path that still starts with {@code /}, such as
      * {@code /layouts/a:b}, is looked up as it is. The locator adds {@code .gsp} to a path before it removes the
-     * prefixes, so the path is checked with it: {@code /WEB-INF..} is looked up as {@code ...gsp}, a file in the
-     * views directory, while {@code /WEB-INF../x} is looked up as {@code ../x.gsp}.
+     * prefixes, so the path is checked with it: {@code /WEB-INF...gsp} is looked up as {@code ...gsp}, a file in the
+     * views directory, while {@code /WEB-INF../x.gsp} is looked up as {@code ../x.gsp}.
      */
-    private static boolean leavesViewsOnceLookedUp(String path) {
-        String lookedUp = path + VIEW_SUFFIX;
+    private static boolean leavesViewsOnceLookedUp(String lookedUp) {
         if (lookedUp.startsWith(GrailsResourceUtils.WEB_INF)) {
             lookedUp = lookedUp.substring(GrailsResourceUtils.WEB_INF.length());
         }

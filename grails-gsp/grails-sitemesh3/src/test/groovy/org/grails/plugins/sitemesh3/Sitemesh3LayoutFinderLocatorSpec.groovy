@@ -64,6 +64,9 @@ class Sitemesh3LayoutFinderLocatorSpec extends Specification {
         // A file named ...gsp, which the layout names ../.. and ../WEB-INF.. name once .gsp is added (and, for the
         // second, /WEB-INF removed).
         Files.writeString(views.resolve('...gsp'), 'dots')
+        // A file named .gsp in a directory named theme:, which theme:/. names: cleanPath leaves what precedes a colon.
+        Files.createDirectories(views.resolve('layouts/theme:'))
+        Files.writeString(views.resolve('layouts/theme:/.gsp'), 'theme')
         // Above the project directory, which grails-app/views/../../.. reaches.
         Files.writeString(tempDir.resolve('outside.gsp'), 'outside')
         outside = tempDir.toAbsolutePath().toString().replace('\\', '/')
@@ -107,6 +110,9 @@ class Sitemesh3LayoutFinderLocatorSpec extends Specification {
         'main/sub/..'       | '/layouts/main'
         '../layouts/main/.' | '/layouts/main'
         '../../.'           | '/..'
+        'theme:/.'          | '/layouts/theme:/'
+        'theme:/child/..'   | '/layouts/theme:/'
+        'main\\\\..'        | '/layouts/main'
     }
 
     @Unroll('a layout name that names a file outside the views directory names no layout: #layoutName')

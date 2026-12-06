@@ -98,6 +98,30 @@ class Sitemesh3LayoutFinderSpec extends Specification {
         paths == ['/shared/main'] as String[]
     }
 
+    @Unroll('a layout name is looked up first by the path cleanPath makes of it: #layoutName')
+    void 'a layout name is looked up first by the path cleanPath makes of it'() {
+        given:
+        Content content = contentWithMetaLayout(layoutName)
+
+        when:
+        String[] paths = finder.selectDecoratorPaths(content, context)
+
+        then: 'the path the layout was looked up by before is the one used, and no other is looked up'
+        1 * locator.findViewByPath(path) >> Mock(GroovyPageScriptSource)
+        0 * locator.findViewByPath(_)
+        paths == [path] as String[]
+
+        where:
+        layoutName          | path
+        'x:y/../main'       | '/layouts/x:main'
+        'theme:/.'          | '/layouts/theme:/'
+        'theme:/child/..'   | '/layouts/theme:/'
+        'main\\\\..'        | '/layouts/main'
+        // cleanPath keeps the colon's segment, so the steps up stay within the views directory.
+        'x:y/../../../main' | '/layouts/x:../../main'
+        '../x:y/../../main' | '/layouts/../x:../main'
+    }
+
     @Unroll('a layout name that steps up past a colon and stays within the views directory is used: #layoutName')
     void 'a layout name that steps up past a colon and stays within the views directory is used'() {
         given:
@@ -164,7 +188,7 @@ class Sitemesh3LayoutFinderSpec extends Specification {
 
         where:
         layoutName << ['../../main', '../shared/../../main', '../../../../main', '/../../main', '..\\..\\main',
-                       'x:/../../../main', 'x:y/../../../main', '../x:y/../../main', '%2e%2e/%2e%2e/main', 'main%2f..',
+                       'x:/../../../main', '%2e%2e/%2e%2e/main', 'main%2f..',
                        '../WEB-INF../main', '../WEB-INFfile:/tmp/main', '../WEB-INF/grails-app/views/file:/tmp/main',
                        '../grails-app/views/classpath:main', '../../..', '../../',
                        '../..\\', '../.././']
