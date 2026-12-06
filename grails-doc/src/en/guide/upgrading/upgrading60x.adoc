@@ -1403,6 +1403,18 @@ With GORM for Hibernate, a where query, a detached criteria or a dynamic finder 
 * An unpaged criteria query whose `fetch` argument now fetches a collection can return an instance once per collection element. Previously a join type in that argument fetched nothing and did not multiply those rows. Its `totalCount` counts root instances when the requested collection join is applied through a subquery, so it can differ from the number of unpaged fetched rows.
 * A sort stored on the query with `sort()`, as in `Book.where { ... }.sort('author.name').list(fetch: [author: JoinType.LEFT])`, now uses the join type requested by the `fetch` argument. It also returns books without an author. The same holds for a nested association path. Request `JoinType.INNER` to keep leaving those books out.
 
+==== GORM for Hibernate 5: `merge()` of a detached instance writes its changes
+
+`merge()` of a detached instance now writes the properties that were changed, as `save(flush: true)` of the same instance does. Before, the merge returned the managed instance with the changes copied onto it, and the flush wrote nothing, so the row kept its old values. This includes an instance built by hand with the id and version of a row, one restored from a serialized copy, and one marked dirty as a whole: all of its properties are written.
+
+Search the application for `merge(` and check each call whose instance was changed before it:
+
+* An application that changes an instance it keeps in the HTTP session, for example to render a page, and calls `merge()` only to attach it again, now writes those changes. Call `discard()` on the instance, or load it again, to keep the row as it is.
+* `merge()` of a new instance whose id belongs to an instance that the session already manages, with its insert still pending, writes the newer values. Before, the row kept the values of the first merge.
+* An instance that the session already manages is returned as it is.
+
+GORM for Hibernate 5 only. The guide gives no setting that restores the old result.
+
 ==== A dynamic finder refuses text after its operator
 
 A dynamic finder name with text after its last operator that the finder does not understand used to run as if the text
