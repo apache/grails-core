@@ -753,9 +753,13 @@ class RequestedJoinSortedPageSpec extends GrailsDataTckSpec<GrailsDataHibernate7
      * criteria query join the author with the join type, as with Hibernate 5: {@code findAllWhere([author: null])}
      * lists Anonymous for a left join, nothing for an inner join and {@code null} for the row of Orphan, whose book
      * columns are empty, for a right join, and the list of a criteria query keeps Anonymous for a left join, leaves it
-     * out for an inner join and lists {@code null} for Orphan for a right join. A static {@code list} leaves a path
-     * that ends with a dot out, as a path that names no association, and lists Emma and It for each join type;
-     * Hibernate 5 joins the author with the join type there, so it keeps Anonymous for a left join. {@code .author} and
+     * out for an inner join and lists {@code null} for Orphan for a right join. {@code findWhere} returns the first
+     * book of that query, as on 8.0.x and with Hibernate 5: Anonymous for {@code [author: null]} and a left join, and
+     * {@code null} for an inner and a right join, Emma for {@code [title: 'Emma']} and an inner join, with the author
+     * left to be read, where Hibernate 5 fetches it, and {@code null} for {@code [title: 'Anonymous']} and an inner or
+     * a right join. A static {@code list} leaves a path that ends with a dot out, as a path that names no
+     * association, and lists Emma and It for each join type; Hibernate 5 joins the author with the join type there,
+     * so it keeps Anonymous for a left join. {@code .author} and
      * {@code author..name} name no association: each form lists the books of the list without the join type, as with
      * Hibernate 5, except that a left join for {@code author..name} in the list of a criteria query keeps Anonymous, as
      * for {@code author.name} above. With {@code author}, a right join lists {@code null} for Orphan in the detached
@@ -793,6 +797,12 @@ class RequestedJoinSortedPageSpec extends GrailsDataTckSpec<GrailsDataHibernate7
         'Book.findAllWhere([author: null], [fetch: [author.: RIGHT], sort: author.name])'      | { RequestedJoinSortedPageBook.findAllWhere([author: null], [fetch: ['author.': JoinType.RIGHT], sort: 'author.name']) }      || 'null'
         'Book.createCriteria().list(fetch: [author.: RIGHT], sort: author.name) { }'           | { RequestedJoinSortedPageBook.createCriteria().list(fetch: ['author.': JoinType.RIGHT], sort: 'author.name') { } }           || 'Emma[lazy]+It[lazy]+null'
         'Book.list(fetch: [author.: RIGHT], sort: author.name)'                                | { RequestedJoinSortedPageBook.list(fetch: ['author.': JoinType.RIGHT], sort: 'author.name') }                                || 'Emma[lazy]+It[lazy]'
+        'Book.findWhere([author: null], [fetch: [author.: LEFT], sort: author.name])' | { [RequestedJoinSortedPageBook.findWhere([author: null], [fetch: ['author.': JoinType.LEFT], sort: 'author.name'])] } || 'Anonymous[none]'
+        'Book.findWhere([author: null], [fetch: [author.: INNER], sort: author.name])' | { [RequestedJoinSortedPageBook.findWhere([author: null], [fetch: ['author.': JoinType.INNER], sort: 'author.name'])] } || 'null'
+        'Book.findWhere([author: null], [fetch: [author.: RIGHT], sort: author.name])' | { [RequestedJoinSortedPageBook.findWhere([author: null], [fetch: ['author.': JoinType.RIGHT], sort: 'author.name'])] } || 'null'
+        'Book.findWhere([title: Emma], [fetch: [author.: INNER], sort: author.name])' | { [RequestedJoinSortedPageBook.findWhere([title: 'Emma'], [fetch: ['author.': JoinType.INNER], sort: 'author.name'])] } || 'Emma[lazy]'
+        'Book.findWhere([title: Anonymous], [fetch: [author.: INNER], sort: author.name])' | { [RequestedJoinSortedPageBook.findWhere([title: 'Anonymous'], [fetch: ['author.': JoinType.INNER], sort: 'author.name'])] } || 'null'
+        'Book.findWhere([title: Anonymous], [fetch: [author.: RIGHT], sort: author.name])' | { [RequestedJoinSortedPageBook.findWhere([title: 'Anonymous'], [fetch: ['author.': JoinType.RIGHT], sort: 'author.name'])] } || 'null'
         'new DetachedCriteria(Book).list(fetch: [.author: LEFT], sort: author.name)'           | { new DetachedCriteria(RequestedJoinSortedPageBook).list(fetch: ['.author': JoinType.LEFT], sort: 'author.name') }           || 'Emma[lazy]+It[lazy]'
         'Book.where { title ==~ % }.list(fetch: [.author: LEFT], sort: author.name)'           | { RequestedJoinSortedPageBook.where { title ==~ '%' }.list(fetch: ['.author': JoinType.LEFT], sort: 'author.name') }         || 'Emma[lazy]+It[lazy]'
         'Book.findAllByTitleLike(%, [fetch: [.author: LEFT], sort: author.name])'              | { RequestedJoinSortedPageBook.findAllByTitleLike('%', [fetch: ['.author': JoinType.LEFT], sort: 'author.name']) }            || 'Emma[lazy]+It[lazy]'
@@ -865,7 +875,10 @@ class RequestedJoinSortedPageSpec extends GrailsDataTckSpec<GrailsDataHibernate7
      * finder leaves that row out, as with Hibernate 5. With {@code findAllWhere([author: null])} an inner and a right
      * join list nothing, where Hibernate 5 lists {@code null} for the row of Orphan for a right join, and the static
      * {@code list} lists {@code null} for Orphan for a right join, where Hibernate 5 lists Emma and It, as in
-     * {@code RequestedJoinPageTotalSpec}.
+     * {@code RequestedJoinPageTotalSpec}. {@code findWhere} with {@code author.} returns the first book of the same
+     * query, as on 8.0.x: Anonymous for {@code [author: null]} and {@code [title: 'Anonymous']} with each join type,
+     * and Emma with the author left to be read; Hibernate 5 joins the author with the join type there, so it returns
+     * {@code null} for an inner and a right join, and fetches the author of Emma.
      *
      * <p>8.0.x (847e06d5f92) listed the same books, except that the list of a criteria query and the static
      * {@code list} ignored the join type of their {@code fetch} argument for {@code author} as well, and listed every
@@ -908,6 +921,12 @@ class RequestedJoinSortedPageSpec extends GrailsDataTckSpec<GrailsDataHibernate7
         'Book.findAllWhere([author: null], [fetch: [author.: RIGHT]])'      | { RequestedJoinSortedPageBook.findAllWhere([author: null], [fetch: ['author.': JoinType.RIGHT]]) }      || 'Anonymous[none]'
         'Book.createCriteria().list(fetch: [author.: RIGHT]) { }'           | { RequestedJoinSortedPageBook.createCriteria().list(fetch: ['author.': JoinType.RIGHT]) { } }           || 'Anonymous[none]+Emma[lazy]+It[lazy]'
         'Book.list(fetch: [author.: RIGHT])'                                | { RequestedJoinSortedPageBook.list(fetch: ['author.': JoinType.RIGHT]) }                                || 'Anonymous[none]+Emma[lazy]+It[lazy]'
+        'Book.findWhere([author: null], [fetch: [author.: LEFT]])' | { [RequestedJoinSortedPageBook.findWhere([author: null], [fetch: ['author.': JoinType.LEFT]])] } || 'Anonymous[none]'
+        'Book.findWhere([author: null], [fetch: [author.: INNER]])' | { [RequestedJoinSortedPageBook.findWhere([author: null], [fetch: ['author.': JoinType.INNER]])] } || 'Anonymous[none]'
+        'Book.findWhere([author: null], [fetch: [author.: RIGHT]])' | { [RequestedJoinSortedPageBook.findWhere([author: null], [fetch: ['author.': JoinType.RIGHT]])] } || 'Anonymous[none]'
+        'Book.findWhere([title: Emma], [fetch: [author.: INNER]])' | { [RequestedJoinSortedPageBook.findWhere([title: 'Emma'], [fetch: ['author.': JoinType.INNER]])] } || 'Emma[lazy]'
+        'Book.findWhere([title: Anonymous], [fetch: [author.: INNER]])' | { [RequestedJoinSortedPageBook.findWhere([title: 'Anonymous'], [fetch: ['author.': JoinType.INNER]])] } || 'Anonymous[none]'
+        'Book.findWhere([title: Anonymous], [fetch: [author.: RIGHT]])' | { [RequestedJoinSortedPageBook.findWhere([title: 'Anonymous'], [fetch: ['author.': JoinType.RIGHT]])] } || 'Anonymous[none]'
         'new DetachedCriteria(Book).join(.author, LEFT)'                    | { new DetachedCriteria(RequestedJoinSortedPageBook).join('.author', JoinType.LEFT).list() }             || 'Anonymous[none]+Emma[lazy]+It[lazy]'
         'Book.where { title ==~ % }.join(.author, LEFT)'                    | { RequestedJoinSortedPageBook.where { title ==~ '%' }.join('.author', JoinType.LEFT).list() }           || 'Anonymous[none]+Emma[lazy]+It[lazy]'
         'Book.where {}.join(.author, LEFT)'                                 | { RequestedJoinSortedPageBook.where {}.join('.author', JoinType.LEFT).list() }                          || 'Anonymous[none]+Emma[lazy]+It[lazy]'
