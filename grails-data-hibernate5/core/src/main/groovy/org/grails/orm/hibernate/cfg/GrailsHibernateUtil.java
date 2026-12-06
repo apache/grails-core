@@ -294,7 +294,8 @@ public class GrailsHibernateUtil extends HibernateRuntimeUtils {
             criteria = getOrCreateSortCriteria(c, criteria, associationPath, sortHead, persistentProperty instanceof ToMany,
                     isLeftJoinAssociationSort(persistentProperty.getOwner()));
             currentClass = ((Association) persistentProperty).getAssociatedEntity().getJavaClass();
-            GrailsHibernateUtil.cacheCriteriaByMapping(datastore, currentClass, criteria);
+            // the cache setting of a query comes from its own entity, the cache argument and the cache call: the mapping of an
+            // entity that is only sorted through is no part of it, and a sub-criteria shares the setting of its root
             property = property.substring(firstDotPos + 1);
         }
         addOrder(criteria, property, order, ignoreCase);

@@ -1458,6 +1458,50 @@ keeps the columns it has, and `hbm2ddl.auto: update` does not change an existing
 The one difference from a `String` property is a `maxSize` shorter than the longest constant name: `maxSize` does not validate an
 enum, so the column is made as long as the longest name, and no value of the enum fails at the database.
 
+==== UPGRADE-NUMBER. The query cache follows the `cache` option of a criteria
+
+With Hibernate 5, some queries were put in the query cache against the `cache` argument or the `cache` call that was given for them, and some were put in it that no mapping or argument had asked for. A query is now cached when the mapping of its entity caches, when `cache: true` or `cache(true)` asks for it, or when `grails.hibernate.cache.queries` is `true`, and an explicit `false` always keeps it out. The first two columns below say what changes.
+
+[cols="3,2,2"]
+|===
+|Query |Before |Now
+
+|`createCriteria().list([:]) { cache(false) }` on an entity whose mapping caches
+|cached
+|not cached
+
+|`list(max: 2, sort: 'author.name', cache: false)` or `cache(false)` in a criteria, when `author` is a cached entity
+|cached
+|not cached
+
+|`findAllWhere(props, [sort: 'author.name', cache: false])`
+|cached
+|not cached
+
+|`findWhere`, `findAllWhere`, `find(example, args)` and `findAll(example, args)` with `sort: 'author.name'`, on an entity whose mapping does not cache, when `author` is a cached entity
+|cached
+|not cached
+
+|a criteria list with `sort: 'author.name'` on an entity whose mapping does not cache, when `author` is a cached entity
+|cached
+|not cached
+
+|a criteria list with `lock: true` and `sort: 'author.name'`
+|cached
+|not cached
+
+|`createCriteria().list(max: 2, cache: true) { cache(false) }`
+|cached
+|not cached
+
+|`createCriteria().list(max: 2, cache: false) { cache(true) }`
+|not cached
+|cached
+
+|===
+
+To keep the old result for one query, pass `cache: true`, or call `cache(true)` in the criteria. A query that nothing asked to cache, whose entity does not cache, is no longer cached because of the entity it sorts through.
+
 ==== A role hierarchy line written without spaces around `>` now grants its roles
 
 As of Grails 7.0.18, the Spring Security plugin reads a role hierarchy line in which no `>` has a space on each side, such as `ROLE_ADMIN>ROLE_USER`, the same as `ROLE_ADMIN > ROLE_USER`, both in `grails.plugin.springsecurity.roleHierarchy` and in the entries of the class named by `grails.plugin.springsecurity.roleHierarchyEntryClassName` (issue https://github.com/apache/grails-core/issues/15892[#15892]). Before, Spring Security ignored such a line without a message, so the role on the left did not get the role on the right.
