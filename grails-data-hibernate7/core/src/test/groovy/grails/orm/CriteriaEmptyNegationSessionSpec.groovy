@@ -160,6 +160,42 @@ class CriteriaEmptyNegationSessionSpec extends Specification {
         [position, refusing, next] << [POSITIONS.keySet().toList(), ['list()', 'singleResult()'], NEXT_QUERIES.keySet().toList()].combinations()
     }
 
+    private static final Map<String, Closure> REFUSING_CALLS = [
+        'a list with a closure': { Closure steps, c -> c.list(steps) },
+        'steps, then list()'   : { Closure steps, c -> steps.delegate = c; steps.resolveStrategy = Closure.DELEGATE_FIRST; steps.call(); c.list() },
+        'steps, then singleResult()' : { Closure steps, c -> steps.delegate = c; steps.resolveStrategy = Closure.DELEGATE_FIRST; steps.call(); c.singleResult() },
+    ]
+
+    /** what the next query on a builder gives, or the error it raises: the builder opened its own session, outside any session of the caller */
+    private Object nextOutcome(Closure first) {
+        assert !sessionBound()
+        def c = EmptyNegationBook.createCriteria()
+        try {
+            first.call(c)
+        }
+        catch (IllegalArgumentException ignored) {
+            // a refusal is the first call's own result
+        }
+        try {
+            return c.list { eq('title', 'kept') }*.title
+        }
+        catch (RuntimeException e) {
+            return e.getClass().name + ': ' + e.message
+        }
+        finally {
+            SessionHolder holder = TransactionSynchronizationManager.unbindResourceIfPossible(datastore.sessionFactory) as SessionHolder
+            holder?.session?.close()
+        }
+    }
+
+    void "a builder that opened its own session is left by #refusing that refused an empty negation #position as a call that ran leaves it"() {
+        expect: 'the next query on the same builder gives what it gives after a list that ran, which is the way a builder that opened its own session is left by any call'
+        nextOutcome({ c -> REFUSING_CALLS[refusing].call(POSITIONS[position].clone() as Closure, c) }) == nextOutcome({ c -> c.list { eq('title', 'kept') } })
+
+        where:
+        [position, refusing] << [POSITIONS.keySet().toList(), REFUSING_CALLS.keySet().toList()].combinations()
+    }
+
     void "a criteria with a negation that holds a condition is not refused by #entry"() {
         when:
         def result = ENTRY_POINTS[entry].call({ not { eq('title', 'other') } })
