@@ -728,12 +728,12 @@ class RequestedJoinSortedPageSpec extends GrailsDataTckSpec<GrailsDataHibernate5
      * join, and {@code null} for {@code [title: 'Anonymous']} and an inner or a right join; Hibernate 7 leaves the
      * author of Emma to be read. {@code .author} and {@code author..name} name no association: each form lists the
      * books of the list without the join type, except that a left join for {@code author..name} in the list of a
-     * criteria query keeps Anonymous, as for {@code author.name} above. With {@code author}, a right join lists {@code null} for Orphan in the detached
-     * criteria and the list of a criteria query, and for the row of Orphan in {@code findAllWhere}, and the static
-     * {@code list} lists Emma and It. The join of the sort loads the author in every row. Hibernate 7 joins the author
-     * with the join type for {@code author.} in the detached criteria, the where query and the dynamic finder as well,
-     * as on 8.0.x, so an inner join leaves Anonymous out there and a right join lists {@code null} for Orphan in the
-     * detached criteria.
+     * criteria query keeps Anonymous, as for {@code author.name} above. With {@code author}, a right join lists
+     * {@code null} for Orphan in the detached criteria and the list of a criteria query, and for the row of Orphan in
+     * {@code findAllWhere}, and the static {@code list} lists Emma and It. The join of the sort loads the author in
+     * every row. Hibernate 7 joins the author with the join type for {@code author.} in the detached criteria, the
+     * where query and the dynamic finder as well, as on 8.0.x, so an inner join leaves Anonymous out there and a right
+     * join lists {@code null} for Orphan in the detached criteria.
      */
     void 'the books of the fetch argument #call read #expected'() {
         expect:
