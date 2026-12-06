@@ -70,6 +70,7 @@ public class Sitemesh3LayoutFinder implements DecoratorSelector<SiteMeshContext>
     private static final Logger LOG = LoggerFactory.getLogger(Sitemesh3LayoutFinder.class);
 
     private static final String LAYOUTS_PATH = "/layouts";
+    private static final String VIEW_SUFFIX = ".gsp";
 
     private final GrailsConventionGroovyPageLocator groovyPageLocator;
 
@@ -249,10 +250,12 @@ public class Sitemesh3LayoutFinder implements DecoratorSelector<SiteMeshContext>
      * of a path such as {@code /WEB-INF../x} or {@code /WEB-INFfile:/x} is no longer a path in the application: it
      * starts with {@code ..}, or has a colon in its first segment, which a resource loader reads as a location of its
      * own, such as {@code file:/x} or {@code classpath:x}. A path that still starts with {@code /}, such as
-     * {@code /layouts/a:b}, is looked up as it is.
+     * {@code /layouts/a:b}, is looked up as it is. The locator adds {@code .gsp} to a path before it removes the
+     * prefixes, so the path is checked with it: {@code /WEB-INF..} is looked up as {@code ...gsp}, a file in the
+     * views directory, while {@code /WEB-INF../x} is looked up as {@code ../x.gsp}.
      */
     private static boolean leavesViewsOnceLookedUp(String path) {
-        String lookedUp = path;
+        String lookedUp = path + VIEW_SUFFIX;
         if (lookedUp.startsWith(GrailsResourceUtils.WEB_INF)) {
             lookedUp = lookedUp.substring(GrailsResourceUtils.WEB_INF.length());
         }

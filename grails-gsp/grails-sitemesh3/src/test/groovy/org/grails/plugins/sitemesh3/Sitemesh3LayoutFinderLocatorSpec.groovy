@@ -61,6 +61,8 @@ class Sitemesh3LayoutFinderLocatorSpec extends Specification {
         Files.createDirectories(views.resolve('shared'))
         Files.writeString(views.resolve('layouts/main.gsp'), 'main')
         Files.writeString(views.resolve('shared/main.gsp'), 'shared')
+        // A file named ...gsp, which the layout name ../WEB-INF.. names once .gsp is added and /WEB-INF removed.
+        Files.writeString(views.resolve('...gsp'), 'dots')
         // Above the project directory, which grails-app/views/../../.. reaches.
         Files.writeString(tempDir.resolve('outside.gsp'), 'outside')
         outside = tempDir.toAbsolutePath().toString().replace('\\', '/')
@@ -97,6 +99,7 @@ class Sitemesh3LayoutFinderLocatorSpec extends Specification {
         layoutName       | path
         'main'           | '/layouts/main'
         '../shared/main' | '/shared/main'
+        '../WEB-INF..'   | '/WEB-INF..'
     }
 
     @Unroll('a layout name that names a file outside the views directory names no layout: #layoutName')
