@@ -214,33 +214,50 @@ public class Sitemesh3LayoutFinder implements DecoratorSelector<SiteMeshContext>
      * {@code /layouts}, but not reach above the views directory. The segments are resolved one by one, as the file
      * system resolves them, a colon included: {@code GrailsResourceUtils.cleanPath} takes whatever precedes a colon
      * as a prefix it leaves as it is, so a name that steps up and then names a layout within the views directory
-     * would be refused, and one that steps up past a colon would not be resolved at all. The locator adds
-     * {@code .gsp} to a path before it resolves it, so the path is resolved with it and returned without it: a last
-     * segment of {@code ..} is then part of a file name, so {@code ../..} names {@code /...gsp} in the views directory,
-     * and {@code main/} names {@code main/.gsp}, not {@code main}. The resolved path, not the name, is what the
-     * locator looks up, so {@code theme%/../main} names {@code /layouts/main}, as it did before.
+     * would be refused, and one that steps up past a colon would not be resolved at all. A trailing slash is kept, as
+     * {@code cleanPath} keeps it, so {@code main/} does not name {@code main}. The path is resolved before the
+     * locator adds {@code .gsp}, as {@code cleanPath} resolved it, so {@code main/.} and {@code main/sub/..} name
+     * {@code /layouts/main}. A last segment of {@code ..} that has nothing left to remove stays, because the locator
+     * then makes it part of the file name {@code ...gsp} in the views directory: {@code ../..} and {@code ../../.}
+     * name {@code /..}. Any other {@code ..} that has nothing left to remove reaches above the views directory, as
+     * does one followed by a slash: {@code ../../} is looked up as {@code /../.gsp}. The resolved path, not the
+     * name, is what the locator looks up, so {@code theme%/../main} names {@code /layouts/main}, as it did before.
      */
     private static String pathWithinViews(String path) {
-        String lookedUp = path.replace('\\', '/') + VIEW_SUFFIX;
+        path = path.replace('\\', '/');
+        String[] parts = path.split("/");
         List<String> segments = new ArrayList<>();
-        for (String segment : lookedUp.split("/")) {
+        for (int i = 0; i < parts.length; i++) {
+            String segment = parts[i];
             if (segment.isEmpty() || ".".equals(segment)) {
                 continue;
             }
-            if ("..".equals(segment)) {
-                if (segments.isEmpty()) {
-                    return null;
-                }
+            if ("..".equals(segment) && !segments.isEmpty()) {
                 segments.remove(segments.size() - 1);
+            } else if ("..".equals(segment) && (path.endsWith("/") || !onlyCurrentSegmentsAfter(parts, i))) {
+                return null;
             } else {
                 segments.add(segment);
             }
         }
         String resolved = "/" + String.join("/", segments);
+        if (path.endsWith("/") && !segments.isEmpty()) {
+            resolved += "/";
+        }
         if (resolved.indexOf('%') >= 0) {
             return null;
         }
-        return resolved.substring(0, resolved.length() - VIEW_SUFFIX.length());
+        return resolved;
+    }
+
+
+    private static boolean onlyCurrentSegmentsAfter(String[] parts, int index) {
+        for (int i = index + 1; i < parts.length; i++) {
+            if (!".".equals(parts[i])) {
+                return false;
+            }
+        }
+        return true;
     }
 
     /**

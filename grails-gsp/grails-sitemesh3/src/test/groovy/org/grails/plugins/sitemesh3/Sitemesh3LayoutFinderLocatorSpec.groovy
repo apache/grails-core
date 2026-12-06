@@ -97,12 +97,16 @@ class Sitemesh3LayoutFinderLocatorSpec extends Specification {
         finder.selectDecoratorPaths(emptyContent(), context) == [path] as String[]
 
         where:
-        layoutName        | path
-        'main'            | '/layouts/main'
-        '../shared/main'  | '/shared/main'
-        '../WEB-INF..'    | '/WEB-INF..'
-        '../..'           | '/..'
-        '../shared/../..' | '/..'
+        layoutName          | path
+        'main'              | '/layouts/main'
+        '../shared/main'    | '/shared/main'
+        '../WEB-INF..'      | '/WEB-INF..'
+        '../..'             | '/..'
+        '../shared/../..'   | '/..'
+        'main/.'            | '/layouts/main'
+        'main/sub/..'       | '/layouts/main'
+        '../layouts/main/.' | '/layouts/main'
+        '../../.'           | '/..'
     }
 
     @Unroll('a layout name that names a file outside the views directory names no layout: #layoutName')
