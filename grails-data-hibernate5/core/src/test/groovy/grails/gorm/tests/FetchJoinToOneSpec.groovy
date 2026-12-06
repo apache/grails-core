@@ -135,7 +135,7 @@ class FetchJoinToOneSpec extends GrailsDataTckSpec<GrailsDataHibernate5TckManage
         List all = list(route, args)
         def page = list(route, args + [max: 2])
 
-        then: 'the list leaves out the flights the join leaves out, the paged list with an inner join and the others with an outer one, and the total counts the same flights'
+        then: 'the fetch mode join fetches the association and leaves out no flight, whichever route reads it, and the total counts the same flights'
         all.size() == expected
         page.size() == 2
         page.totalCount == expected
@@ -143,9 +143,9 @@ class FetchJoinToOneSpec extends GrailsDataTckSpec<GrailsDataHibernate5TckManage
         where:
         route            | fetched                      | expected
         'list'           | []                           | 5
-        'list'           | ['destination']              | 4
-        'list'           | ['origin']                   | 4
-        'list'           | ['destination', 'origin']    | 3
+        'list'           | ['destination']              | 5
+        'list'           | ['origin']                   | 5
+        'list'           | ['destination', 'origin']    | 5
         'where query'    | []                           | 5
         'where query'    | ['destination']              | 5
         'where query'    | ['origin']                   | 5
