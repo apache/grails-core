@@ -55,6 +55,29 @@ class ReportedCriteriaShapesHibernateSpec extends HibernateGormDatastoreSpec {
         titles == ['with', 'without']
     }
 
+    private static final Map<String, List> NEGATED_BLOCKS = [
+        'not { author {} }'                    : [{ -> not { author { } } }, ['with']],
+        'not { author { eq name nobody } }'    : [{ -> not { author { eq('name', 'nobody') } } }, ['with']],
+        'or { not { author {} }; eq title without }' : [{ -> or { not { author { } }; eq('title', 'without') } }, ['with']],
+        'not { and { author {} } }'            : [{ -> not { and { author { } } } }, []],
+        'not { or { author {} } }'             : [{ -> not { or { author { } } } }, []],
+    ]
+
+    @Issue('https://github.com/apache/grails-core/issues/14635')
+    void "a negation that holds an association block with no criteria is not an empty negation and requires the associated entity, as it did before an empty junction became true: #shape"() {
+        given:
+        ShapeAuthor writer = new ShapeAuthor(name: 'a').save(failOnError: true)
+        new ShapeBook(title: 'with', author: writer).save(failOnError: true)
+        new ShapeBook(title: 'without').save(flush: true, failOnError: true)
+        manager.session.clear()
+
+        expect:
+        ShapeBook.createCriteria().list(NEGATED_BLOCKS[shape][0])*.title.sort() == NEGATED_BLOCKS[shape][1]
+
+        where:
+        shape << NEGATED_BLOCKS.keySet().toList()
+    }
+
     @Issue('https://github.com/apache/grails-core/issues/14530')
     void "a where query on a self-referencing hasMany asks for a collection member with a block or a size, as the guide documents"() {
         given:

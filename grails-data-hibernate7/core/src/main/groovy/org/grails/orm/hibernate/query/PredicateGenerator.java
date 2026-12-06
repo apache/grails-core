@@ -304,11 +304,15 @@ public class PredicateGenerator {
                 alternativesDepth--;
             }
         }
-        if (predicates.length == 0) {
+        // a negation that holds criteria which add no predicate, such as an association block with no criteria, is not an empty one: it
+        // keeps answering as before, with the join its block makes, so that it still requires the associated entity
+        boolean keptNegation = junction instanceof Query.Negation && !criteriaList.isEmpty();
+        if (predicates.length == 0 && !keptNegation) {
             // an empty junction is true wherever it stands, as it is on Hibernate 5: beside a property it adds no restriction, in an
             // or it makes the or true, in an and it is neutral, and under a not the negation is false. Dropping it, or letting JPA
             // make an empty disjunction false, answers differently in an or and under a not. An empty not {} itself is false, as a
-            // detached criteria is on Hibernate 5; the criteria builder refuses it before it gets here (HibernateQuery.not).
+            // detached criteria is on Hibernate 5; the criteria builder refuses it before it gets here
+            // (HibernateCriteriaBuilder.rejectEmptyNegation).
             return junction instanceof Query.Negation ? criteriaBuilder.disjunction() : criteriaBuilder.conjunction();
         }
         if (junction instanceof Query.Conjunction) {

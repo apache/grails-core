@@ -68,6 +68,7 @@ class CriteriaEmptyNegationSessionSpec extends Specification {
         'list'                    : { Closure criteria -> EmptyNegationBook.createCriteria().list(criteria) },
         'list with arguments'     : { Closure criteria -> EmptyNegationBook.createCriteria().list([max: 5], criteria) },
         'listDistinct'            : { Closure criteria -> EmptyNegationBook.createCriteria().listDistinct(criteria) },
+        'count'                   : { Closure criteria -> EmptyNegationBook.createCriteria().count(criteria) },
         'get'                     : { Closure criteria -> EmptyNegationBook.createCriteria().get(criteria) },
         'scroll'                  : { Closure criteria -> EmptyNegationBook.createCriteria().scroll(criteria) },
         'steps, then list()'      : { Closure criteria ->
