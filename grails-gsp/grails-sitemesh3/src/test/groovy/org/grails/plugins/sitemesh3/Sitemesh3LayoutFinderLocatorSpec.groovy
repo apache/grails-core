@@ -49,6 +49,7 @@ class Sitemesh3LayoutFinderLocatorSpec extends Specification {
     Path tempDir
 
     String outside
+    Path views
     GenericWebApplicationContext applicationContext
     Sitemesh3LayoutFinder finder
     MockHttpServletRequest request = new MockHttpServletRequest()
@@ -56,7 +57,7 @@ class Sitemesh3LayoutFinderLocatorSpec extends Specification {
 
     def setup() {
         Path projectDir = tempDir.resolve('project')
-        Path views = projectDir.resolve('grails-app/views')
+        views = projectDir.resolve('grails-app/views')
         Files.createDirectories(views.resolve('layouts'))
         Files.createDirectories(views.resolve('shared'))
         Files.writeString(views.resolve('layouts/main.gsp'), 'main')
@@ -113,6 +114,20 @@ class Sitemesh3LayoutFinderLocatorSpec extends Specification {
         'theme:/.'          | '/layouts/theme:/'
         'theme:/child/..'   | '/layouts/theme:/'
         'main\\\\..'        | '/layouts/main'
+    }
+
+    @Unroll('a layout name whose layout is missing names no other layout: #layoutName')
+    void 'a layout name whose layout is missing names no other layout'() {
+        given: 'no layouts/main.gsp, and a layouts.gsp'
+        Files.delete(views.resolve('layouts/main.gsp'))
+        Files.writeString(views.resolve('layouts.gsp'), 'layouts')
+        request.setAttribute(WebUtils.LAYOUT_ATTRIBUTE, layoutName)
+
+        expect: 'the empty segment between the backslashes is one the .. removes, so layouts.gsp is not used'
+        finder.selectDecoratorPaths(emptyContent(), context).length == 0
+
+        where:
+        layoutName << ['main\\\\..', 'x:y/../main\\\\..']
     }
 
     @Unroll('a layout name that names a file outside the views directory names no layout: #layoutName')

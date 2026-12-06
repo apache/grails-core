@@ -194,11 +194,13 @@ public class Sitemesh3LayoutFinder implements DecoratorSelector<SiteMeshContext>
         }
 
         // The path cleanPath makes of the name, which is the one the layout was looked up by before, is tried first,
-        // so every layout found by it is still found by it. The path with each segment resolved, a colon included,
-        // is tried next, so a name that steps up past a colon names the layout it reaches.
+        // so every layout found by it is still found by it. cleanPath leaves whatever precedes a colon as it is, so
+        // for a name with a colon the path with each segment resolved, the colon included, is tried next, and a name
+        // that steps up past a colon names the layout it reaches. A name without a colon is looked up only as
+        // cleanPath makes it, as before.
         String appended = GrailsResourceUtils.appendPiecesForUri(LAYOUTS_PATH, name);
         String cleaned = GrailsResourceUtils.cleanPath(appended);
-        String withinViews = pathWithinViews(appended);
+        String withinViews = name.indexOf(':') >= 0 ? pathWithinViews(appended) : null;
         List<String> paths = new ArrayList<>(2);
         if (isLookedUpWithinViews(cleaned)) {
             paths.add(cleaned);
@@ -227,7 +229,9 @@ public class Sitemesh3LayoutFinder implements DecoratorSelector<SiteMeshContext>
     /**
      * The layout path with its {@code .} and {@code ..} segments resolved, a colon treated as any other character, or
      * {@code null} when it reaches above the views directory or, once resolved, contains {@code %}. It is looked up
-     * when the path {@code cleanPath} makes of the name names no layout. A layout name may use {@code ..} to name a view outside
+     * when the path {@code cleanPath} makes of the name names no layout, and only for a name with a colon. An empty
+     * segment within the path, as between two backslashes, is kept as {@code cleanPath} keeps it, so a {@code ..}
+     * after it removes it, not the segment before it. A layout name may use {@code ..} to name a view outside
      * {@code /layouts}, but not reach above the views directory. The segments are resolved one by one, as the file
      * system resolves them, a colon included: {@code GrailsResourceUtils.cleanPath} takes whatever precedes a colon
      * as a prefix it leaves as it is, so a name that steps up and then names a layout within the views directory
@@ -246,6 +250,12 @@ public class Sitemesh3LayoutFinder implements DecoratorSelector<SiteMeshContext>
         List<String> segments = new ArrayList<>();
         for (int i = 0; i < parts.length; i++) {
             String segment = parts[i];
+            if (segment.isEmpty() && i > 0) {
+                // An empty segment within the path, as between two backslashes, is one a .. removes, as cleanPath
+                // removes it: main\\.. names main.
+                segments.add(segment);
+                continue;
+            }
             if (segment.isEmpty() || ".".equals(segment)) {
                 continue;
             }

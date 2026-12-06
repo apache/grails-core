@@ -122,6 +122,19 @@ class Sitemesh3LayoutFinderSpec extends Specification {
         '../x:y/../../main' | '/layouts/../x:../main'
     }
 
+    void 'a layout name without a colon is looked up only by the path cleanPath makes of it'() {
+        given:
+        Content content = contentWithMetaLayout('main\\\\..')
+
+        when:
+        String[] paths = finder.selectDecoratorPaths(content, context)
+
+        then:
+        1 * locator.findViewByPath('/layouts/main') >> null
+        0 * locator.findViewByPath(_)
+        paths.length == 0
+    }
+
     @Unroll('a layout name that steps up past a colon and stays within the views directory is used: #layoutName')
     void 'a layout name that steps up past a colon and stays within the views directory is used'() {
         given:
