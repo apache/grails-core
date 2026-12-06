@@ -22,6 +22,7 @@ import grails.gorm.DetachedCriteria
 import grails.gorm.annotation.Entity
 import org.apache.grails.data.hibernate5.core.GrailsDataHibernate5TckManager
 import org.apache.grails.data.testing.tck.base.GrailsDataTckSpec
+import org.hibernate.Hibernate
 import org.hibernate.exception.SQLGrammarException
 import spock.lang.Issue
 
@@ -31,7 +32,8 @@ import jakarta.persistence.criteria.JoinType
  * The pages of a list that fetches a collection name what its total counts: next to criteria on another collection,
  * next to a right join whose rows without an instance the list keeps as one {@code null}, for a cursor, and for a
  * finder that returns one instance. A list with criteria on an element of a collection, an inner join of an
- * association of the elements and a sort through that association lists, counts and pages as its HQL does.
+ * association of the elements and a sort through that association lists, counts and pages as its HQL does. A right
+ * join of a collection whose elements can have no owner lists, counts and pages the instances of an inner join.
  * <p>
  * The Hibernate 5 port of the Hibernate 7 specification of the same name, with the same entities, data, calls,
  * features and rows. Each expected value is the value that Hibernate 5 returns on this branch, and a row or a
@@ -70,7 +72,8 @@ class RequestedJoinPageTotalSpec extends GrailsDataTckSpec<GrailsDataHibernate5T
             id generator: 'identity'
         }
         manager.registerDomainClasses(RequestedJoinPageTotalTeam, RequestedJoinPageTotalMember, RequestedJoinPageTotalBadge,
-                RequestedJoinPageTotalClub, RequestedJoinPageTotalTrophy, RequestedJoinPageTotalParent, RequestedJoinPageTotalChild)
+                RequestedJoinPageTotalClub, RequestedJoinPageTotalTrophy, RequestedJoinPageTotalParent, RequestedJoinPageTotalChild,
+                RequestedJoinPageTotalOrphanParent, RequestedJoinPageTotalOrphanChild)
     }
 
     void setup() {
@@ -399,6 +402,78 @@ class RequestedJoinPageTotalSpec extends GrailsDataTckSpec<GrailsDataHibernate5T
         then:
         actual == [names: ['A', 'B'], total: 2] // Hibernate 7: [names: [null, 'A', 'B'], total: 3]
     }
+
+    /**
+     * A right join requested for a collection whose elements can have no owner: the children of a parent are mapped
+     * by the {@code parent} of the child, which can be {@code null}. The parent Holder has the children c1 and c2, the
+     * parent Alone has none, and the child Orphan has no parent. A right join of the children lists, counts and pages
+     * the parents that an inner join does, Holder alone, without a {@code null} for Orphan, in a detached criteria, a
+     * where query, a criteria query and the {@code fetch} argument of a static {@code list}, as with Hibernate 7.
+     * Next to them are the rows of an inner and a left join and of the HQL of the right join, which keeps a
+     * {@code null} for Orphan. A page leaves the children to be read, the criteria query lists Holder once for each
+     * child, and the HQL of the right join lists Holder once for each child; Hibernate 7 fetches the children of a page
+     * and lists Holder once, as the comments of the rows say.
+     */
+    void 'a right join of a collection whose elements can have no owner: #call reads #expected'() {
+        given: 'a parent without children, a parent with two children and a child without a parent'
+        new RequestedJoinPageTotalOrphanParent(name: 'Alone').save(failOnError: true)
+        def holder = new RequestedJoinPageTotalOrphanParent(name: 'Holder').save(failOnError: true)
+        new RequestedJoinPageTotalOrphanChild(name: 'c1', parent: holder).save(failOnError: true)
+        new RequestedJoinPageTotalOrphanChild(name: 'c2', parent: holder).save(failOnError: true)
+        new RequestedJoinPageTotalOrphanChild(name: 'Orphan').save(failOnError: true, flush: true)
+        manager.session.clear()
+
+        expect:
+        observe { query.call() } == expected
+
+        where:
+        call                                                               | query                                                                                                                                                            || expected
+        'new DetachedCriteria(Parent).join(children, RIGHT).list()'        | { parents(new DetachedCriteria(RequestedJoinPageTotalOrphanParent).join('children', JoinType.RIGHT).list()) }                                                    || 'Holder[c1,c2]'
+        'new DetachedCriteria(Parent).join(children, RIGHT).list(max: 10)' | { parentPage(new DetachedCriteria(RequestedJoinPageTotalOrphanParent).join('children', JoinType.RIGHT).list(max: 10)) }                                          || 'Holder[lazy] T=1' // Hibernate 7: Holder[c1,c2] T=1
+        'new DetachedCriteria(Parent).join(children, RIGHT).count()'       | { String.valueOf(new DetachedCriteria(RequestedJoinPageTotalOrphanParent).join('children', JoinType.RIGHT).count()) }                                            || '1'
+        'Parent.where {}.join(children, RIGHT).list()'                     | { parents(RequestedJoinPageTotalOrphanParent.where {}.join('children', JoinType.RIGHT).list()) }                                                                 || 'Holder[c1,c2]'
+        'Parent.where {}.join(children, RIGHT).list(max: 10)'              | { parentPage(RequestedJoinPageTotalOrphanParent.where {}.join('children', JoinType.RIGHT).list(max: 10)) }                                                       || 'Holder[lazy] T=1' // Hibernate 7: Holder[c1,c2] T=1
+        'Parent.where {}.join(children, RIGHT).count()'                    | { String.valueOf(RequestedJoinPageTotalOrphanParent.where {}.join('children', JoinType.RIGHT).count()) }                                                         || '1'
+        'Parent.createCriteria().list { join(children, RIGHT) }'           | { parents(RequestedJoinPageTotalOrphanParent.createCriteria().list { join('children', JoinType.RIGHT) }) }                                                       || 'Holder[c1,c2]+Holder[c1,c2]' // Hibernate 7: Holder[c1,c2]
+        'Parent.createCriteria().list(max: 10) { join(children, RIGHT) }'  | { parentPage(RequestedJoinPageTotalOrphanParent.createCriteria().list(max: 10) { join('children', JoinType.RIGHT) }) }                                           || 'Holder[lazy] T=1' // Hibernate 7: Holder[c1,c2] T=1
+        'Parent.createCriteria().count { join(children, RIGHT) }'          | { String.valueOf(RequestedJoinPageTotalOrphanParent.createCriteria().count { join('children', JoinType.RIGHT) }) }                                               || '1'
+        'Parent.list(fetch: [children: RIGHT])'                            | { parents(RequestedJoinPageTotalOrphanParent.list(fetch: [children: JoinType.RIGHT])) }                                                                          || 'Holder[c1,c2]'
+        'Parent.list(max: 10, fetch: [children: RIGHT])'                   | { parentPage(RequestedJoinPageTotalOrphanParent.list(max: 10, fetch: [children: JoinType.RIGHT])) }                                                              || 'Holder[c1,c2] T=1'
+        'new DetachedCriteria(Parent).join(children, INNER).list()'        | { parents(new DetachedCriteria(RequestedJoinPageTotalOrphanParent).join('children', JoinType.INNER).list()) }                                                    || 'Holder[c1,c2]'
+        'new DetachedCriteria(Parent).join(children, INNER).list(max: 10)' | { parentPage(new DetachedCriteria(RequestedJoinPageTotalOrphanParent).join('children', JoinType.INNER).list(max: 10)) }                                          || 'Holder[lazy] T=1' // Hibernate 7: Holder[c1,c2] T=1
+        'new DetachedCriteria(Parent).join(children, INNER).count()'       | { String.valueOf(new DetachedCriteria(RequestedJoinPageTotalOrphanParent).join('children', JoinType.INNER).count()) }                                            || '1'
+        'Parent.where {}.join(children, INNER).list()'                     | { parents(RequestedJoinPageTotalOrphanParent.where {}.join('children', JoinType.INNER).list()) }                                                                 || 'Holder[c1,c2]'
+        'Parent.where {}.join(children, INNER).list(max: 10)'              | { parentPage(RequestedJoinPageTotalOrphanParent.where {}.join('children', JoinType.INNER).list(max: 10)) }                                                       || 'Holder[lazy] T=1' // Hibernate 7: Holder[c1,c2] T=1
+        'Parent.where {}.join(children, INNER).count()'                    | { String.valueOf(RequestedJoinPageTotalOrphanParent.where {}.join('children', JoinType.INNER).count()) }                                                         || '1'
+        'Parent.createCriteria().list { join(children, INNER) }'           | { parents(RequestedJoinPageTotalOrphanParent.createCriteria().list { join('children', JoinType.INNER) }) }                                                       || 'Holder[c1,c2]+Holder[c1,c2]' // Hibernate 7: Holder[c1,c2]
+        'Parent.createCriteria().list(max: 10) { join(children, INNER) }'  | { parentPage(RequestedJoinPageTotalOrphanParent.createCriteria().list(max: 10) { join('children', JoinType.INNER) }) }                                           || 'Holder[lazy] T=1' // Hibernate 7: Holder[c1,c2] T=1
+        'Parent.createCriteria().count { join(children, INNER) }'          | { String.valueOf(RequestedJoinPageTotalOrphanParent.createCriteria().count { join('children', JoinType.INNER) }) }                                               || '1'
+        'Parent.list(fetch: [children: INNER])'                            | { parents(RequestedJoinPageTotalOrphanParent.list(fetch: [children: JoinType.INNER])) }                                                                          || 'Holder[c1,c2]'
+        'Parent.list(max: 10, fetch: [children: INNER])'                   | { parentPage(RequestedJoinPageTotalOrphanParent.list(max: 10, fetch: [children: JoinType.INNER])) }                                                              || 'Holder[c1,c2] T=1'
+        'new DetachedCriteria(Parent).join(children, LEFT).list()'         | { parents(new DetachedCriteria(RequestedJoinPageTotalOrphanParent).join('children', JoinType.LEFT).list()) }                                                     || 'Alone[]+Holder[c1,c2]'
+        'new DetachedCriteria(Parent).join(children, LEFT).list(max: 10)'  | { parentPage(new DetachedCriteria(RequestedJoinPageTotalOrphanParent).join('children', JoinType.LEFT).list(max: 10)) }                                           || 'Alone[lazy]+Holder[lazy] T=2' // Hibernate 7: Alone[]+Holder[c1,c2] T=2
+        'new DetachedCriteria(Parent).join(children, LEFT).count()'        | { String.valueOf(new DetachedCriteria(RequestedJoinPageTotalOrphanParent).join('children', JoinType.LEFT).count()) }                                             || '2'
+        'Parent.where {}.join(children, LEFT).list()'                      | { parents(RequestedJoinPageTotalOrphanParent.where {}.join('children', JoinType.LEFT).list()) }                                                                  || 'Alone[]+Holder[c1,c2]'
+        'Parent.where {}.join(children, LEFT).list(max: 10)'               | { parentPage(RequestedJoinPageTotalOrphanParent.where {}.join('children', JoinType.LEFT).list(max: 10)) }                                                        || 'Alone[lazy]+Holder[lazy] T=2' // Hibernate 7: Alone[]+Holder[c1,c2] T=2
+        'Parent.where {}.join(children, LEFT).count()'                     | { String.valueOf(RequestedJoinPageTotalOrphanParent.where {}.join('children', JoinType.LEFT).count()) }                                                          || '2'
+        'Parent.createCriteria().list { join(children, LEFT) }'            | { parents(RequestedJoinPageTotalOrphanParent.createCriteria().list { join('children', JoinType.LEFT) }) }                                                        || 'Alone[]+Holder[c1,c2]+Holder[c1,c2]' // Hibernate 7: Alone[]+Holder[c1,c2]
+        'Parent.createCriteria().list(max: 10) { join(children, LEFT) }'   | { parentPage(RequestedJoinPageTotalOrphanParent.createCriteria().list(max: 10) { join('children', JoinType.LEFT) }) }                                            || 'Alone[lazy]+Holder[lazy] T=2' // Hibernate 7: Alone[]+Holder[c1,c2] T=2
+        'Parent.createCriteria().count { join(children, LEFT) }'           | { String.valueOf(RequestedJoinPageTotalOrphanParent.createCriteria().count { join('children', JoinType.LEFT) }) }                                                || '2'
+        'Parent.list(fetch: [children: LEFT])'                             | { parents(RequestedJoinPageTotalOrphanParent.list(fetch: [children: JoinType.LEFT])) }                                                                           || 'Alone[]+Holder[c1,c2]'
+        'Parent.list(max: 10, fetch: [children: LEFT])'                    | { parentPage(RequestedJoinPageTotalOrphanParent.list(max: 10, fetch: [children: JoinType.LEFT])) }                                                               || 'Alone[]+Holder[c1,c2] T=2'
+        'HQL select p from Parent p right join p.children c'               | { parents(RequestedJoinPageTotalOrphanParent.executeQuery('select p from RequestedJoinPageTotalOrphanParent p right join p.children c')) }                       || 'Holder[lazy]+Holder[lazy]+null' // Hibernate 7: Holder[lazy]+null
+        'HQL select count(*) from Parent p right join p.children c'        | { String.valueOf(RequestedJoinPageTotalOrphanParent.executeQuery('select count(*) from RequestedJoinPageTotalOrphanParent p right join p.children c').first()) } || '3'
+    }
+
+    private static String parents(Collection result) {
+        result.collect {
+            it == null ? 'null' : "${it.name}[${Hibernate.isInitialized(it.children) ? it.children*.name.sort().join(',') : 'lazy'}]"
+        }.sort().join('+')
+    }
+
+    private static String parentPage(Collection result) {
+        "${parents(result)} T=${result.totalCount}"
+    }
 }
 
 @Entity
@@ -449,4 +524,20 @@ class RequestedJoinPageTotalChild {
 class RequestedJoinPageTotalTrophy {
     String name
     static belongsTo = [team: RequestedJoinPageTotalTeam]
+}
+
+@Entity
+class RequestedJoinPageTotalOrphanParent {
+    String name
+    Set<RequestedJoinPageTotalOrphanChild> children
+    static hasMany = [children: RequestedJoinPageTotalOrphanChild]
+}
+
+@Entity
+class RequestedJoinPageTotalOrphanChild {
+    String name
+    RequestedJoinPageTotalOrphanParent parent
+    static constraints = {
+        parent nullable: true
+    }
 }

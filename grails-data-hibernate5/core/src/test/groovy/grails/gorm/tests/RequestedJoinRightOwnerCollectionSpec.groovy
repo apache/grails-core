@@ -30,7 +30,8 @@ import jakarta.persistence.criteria.JoinType
  * and the count and the total agree with the list. The join type of the collection is not applied there, as on
  * 8.0.x, which the pending feature records. A collection of an association of the right-joined instance restricts
  * the query to the instances for which its inner join has a row, which the rows without an instance have not. Each
- * operation is observed by itself, next to the equivalent HQL.
+ * operation is observed by itself, next to the equivalent HQL. The right join of the owner without the join of the
+ * collection lists, counts and pages the same rows as the first feature with the inner join, with its data.
  *
  * <p>The same features with Hibernate 5, with the values that Hibernate 5 returns. The feature that the Hibernate 7
  * specification marks pending for issue 17332 runs as an ordinary feature here. The HQL keeps the row without a book
@@ -88,6 +89,75 @@ class RequestedJoinRightOwnerCollectionSpec extends HibernateGormDatastoreSpec {
 
         where:
         form << ['block-local', 'parent-first', 'collection-first']
+    }
+
+    /**
+     * The queries of the two features above without the inner join of the tags, so with the right join of the author
+     * alone: the criteria query with the block {@code author(2) { }}, and the detached criteria with
+     * {@code join('author', JoinType.RIGHT)}, which is the query of both other forms once the join of the tags is left
+     * out. With the authors of the first feature, who both have a tag, they list, count and page what the queries with
+     * the inner join of the tags do there with Hibernate 7, so that feature cannot tell there whether the inner join of
+     * the tags is applied; the tagless authors of the second feature tell it, which Hibernate 5 applies and Hibernate 7
+     * does not yet (issue 17332). With the tagless authors as well, the right join keeps the books of the two linked
+     * authors and a {@code null} for each of the two unlinked ones, and counts the four rows, as with Hibernate 7.
+     */
+    @Unroll
+    void '#form without the join of the tags lists, counts and pages #expected with #data'() {
+        given:
+        if (data == 'the tagless authors as well') {
+            final author = new RequestedJoinRightOwnerCollectionAuthor(name: 'Linked tagless author')
+                    .save(failOnError: true)
+            new RequestedJoinRightOwnerCollectionAuthor(name: 'Unlinked tagless author').save(failOnError: true)
+            new RequestedJoinRightOwnerCollectionBook(title: 'Linked tagless book', author: author)
+                    .save(failOnError: true, flush: true)
+            RequestedJoinRightOwnerCollectionBook.withSession { session -> session.clear() }
+        }
+
+        when:
+        final actual = measureRightJoinAlone(form)
+
+        then:
+        actual == [list: expected, count: expected.size as Long, page: [rows: expected, total: expected.size]]
+
+        where:
+        form          | data                          || expected
+        'block-local' | 'the tagged authors only'     || [size: 2, titles: ['Linked tagged book'], nulls: 1]
+        'join-only'   | 'the tagged authors only'     || [size: 2, titles: ['Linked tagged book'], nulls: 1]
+        'block-local' | 'the tagless authors as well' || [size: 4, titles: ['Linked tagged book', 'Linked tagless book'], nulls: 2]
+        'join-only'   | 'the tagless authors as well' || [size: 4, titles: ['Linked tagged book', 'Linked tagless book'], nulls: 2]
+    }
+
+    private static Map measureRightJoinAlone(String form) {
+        final Map actual = [:]
+        actual.list = observe {
+            final rows = form == 'block-local' ?
+                    RequestedJoinRightOwnerCollectionBook.createCriteria().list(rightJoinBlock()) :
+                    rightJoinAlone().list()
+            summarizeRows(rows)
+        }
+        actual.count = observe {
+            form == 'block-local' ?
+                    RequestedJoinRightOwnerCollectionBook.createCriteria().count(rightJoinBlock()) :
+                    rightJoinAlone().count()
+        }
+        actual.page = observe {
+            final page = form == 'block-local' ?
+                    RequestedJoinRightOwnerCollectionBook.createCriteria().list([max: 10], rightJoinBlock()) :
+                    rightJoinAlone().list(max: 10)
+            [rows: summarizeRows(page), total: observe { page.totalCount }]
+        }
+        actual
+    }
+
+    private static Closure rightJoinBlock() {
+        return {
+            author(2) { }
+        }
+    }
+
+    private static DetachedCriteria<RequestedJoinRightOwnerCollectionBook> rightJoinAlone() {
+        new DetachedCriteria<RequestedJoinRightOwnerCollectionBook>(RequestedJoinRightOwnerCollectionBook)
+                .join('author', JoinType.RIGHT)
     }
 
     /**

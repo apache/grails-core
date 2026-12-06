@@ -985,6 +985,54 @@ class RequestedJoinSortedPageSpec extends GrailsDataTckSpec<GrailsDataHibernate5
         'Player.where {}.sort(team.name)'                    | { RequestedJoinSortedPagePlayer.where {}.sort('team.name').list() }                               || 'p1[club:lazy]+p2[club:none]+p4[club:lazy]+p5[club:lazy]'
     }
 
+    /**
+     * {@code join('author')} without a join type, with the books and the authors of the features above, in a criteria
+     * query, a detached criteria and a where query, listed by title: it sets the fetch mode {@code JOIN}, so it fetches
+     * the author with a left join and keeps Anonymous, the book without an author, in the list, the page, its total,
+     * {@code count} and {@code get}, as with Hibernate 7. {@code join('author', JoinType.INNER)} leaves Anonymous out,
+     * and the criteria query without {@code join} leaves the author to be read.
+     */
+    void 'the books of #call with join of the author without a join type read #expected'() {
+        expect:
+        attempt { query.call() } == expected
+
+        where:
+        call                                                                 | query                                                                                                               || expected
+        'Book.createCriteria().list { join(author) }'                        | { booksByTitle(RequestedJoinSortedPageBook.createCriteria().list { join('author') }) }                              || 'Anonymous[none]+Emma[Austen]+It[King]'
+        'Book.createCriteria().list(max: 2) { join(author) }'                | { sizeAndTotal(RequestedJoinSortedPageBook.createCriteria().list(max: 2) { join('author') }) }                      || 'size=2 T=3'
+        'Book.createCriteria().list(max: 10) { join(author) }'               | { bookPage(RequestedJoinSortedPageBook.createCriteria().list(max: 10) { join('author') }) }                         || 'Anonymous[none]+Emma[Austen]+It[King] T=3'
+        'Book.createCriteria().count { join(author) }'                       | { String.valueOf(RequestedJoinSortedPageBook.createCriteria().count { join('author') }) }                           || '3'
+        'Book.createCriteria().get { eq(title, Anonymous); join(author) }'   | { booksByTitle([RequestedJoinSortedPageBook.createCriteria().get { eq('title', 'Anonymous'); join('author') }]) }   || 'Anonymous[none]'
+        'Book.createCriteria().get { eq(title, Emma); join(author) }'        | { booksByTitle([RequestedJoinSortedPageBook.createCriteria().get { eq('title', 'Emma'); join('author') }]) }        || 'Emma[Austen]'
+        'Book.withCriteria { join(author) }'                                 | { booksByTitle(RequestedJoinSortedPageBook.withCriteria { join('author') }) }                                       || 'Anonymous[none]+Emma[Austen]+It[King]'
+        'Book.createCriteria().list { join(author, INNER) }'                 | { booksByTitle(RequestedJoinSortedPageBook.createCriteria().list { join('author', JoinType.INNER) }) }              || 'Emma[Austen]+It[King]'
+        'Book.createCriteria().list(max: 10) { join(author, INNER) }'        | { bookPage(RequestedJoinSortedPageBook.createCriteria().list(max: 10) { join('author', JoinType.INNER) }) }         || 'Emma[Austen]+It[King] T=2'
+        'Book.createCriteria().count { join(author, INNER) }'                | { String.valueOf(RequestedJoinSortedPageBook.createCriteria().count { join('author', JoinType.INNER) }) }           || '2'
+        'Book.createCriteria().list { }'                                     | { booksByTitle(RequestedJoinSortedPageBook.createCriteria().list { }) }                                             || 'Anonymous[none]+Emma[lazy]+It[lazy]'
+        'new DetachedCriteria(Book).join(author).list()'                     | { booksByTitle(new DetachedCriteria(RequestedJoinSortedPageBook).join('author').list()) }                           || 'Anonymous[none]+Emma[Austen]+It[King]'
+        'new DetachedCriteria(Book).join(author).list(max: 2)'               | { sizeAndTotal(new DetachedCriteria(RequestedJoinSortedPageBook).join('author').list(max: 2)) }                     || 'size=2 T=3'
+        'new DetachedCriteria(Book).join(author).list(max: 10)'              | { bookPage(new DetachedCriteria(RequestedJoinSortedPageBook).join('author').list(max: 10)) }                        || 'Anonymous[none]+Emma[Austen]+It[King] T=3'
+        'new DetachedCriteria(Book).join(author).count()'                    | { String.valueOf(new DetachedCriteria(RequestedJoinSortedPageBook).join('author').count()) }                        || '3'
+        'new DetachedCriteria(Book).eq(title, Anonymous).join(author).get()' | { booksByTitle([new DetachedCriteria(RequestedJoinSortedPageBook).eq('title', 'Anonymous').join('author').get()]) } || 'Anonymous[none]'
+        'Book.where { title ==~ % }.join(author).list()'                     | { booksByTitle(RequestedJoinSortedPageBook.where { title ==~ '%' }.join('author').list()) }                         || 'Anonymous[none]+Emma[Austen]+It[King]'
+        'Book.where { title ==~ % }.join(author).list(max: 2)'               | { sizeAndTotal(RequestedJoinSortedPageBook.where { title ==~ '%' }.join('author').list(max: 2)) }                   || 'size=2 T=3'
+        'Book.where { title ==~ % }.join(author).list(max: 10)'              | { bookPage(RequestedJoinSortedPageBook.where { title ==~ '%' }.join('author').list(max: 10)) }                      || 'Anonymous[none]+Emma[Austen]+It[King] T=3'
+        'Book.where { title ==~ % }.join(author).count()'                    | { String.valueOf(RequestedJoinSortedPageBook.where { title ==~ '%' }.join('author').count()) }                      || '3'
+        'Book.where { title == Anonymous }.join(author).get()'               | { booksByTitle([RequestedJoinSortedPageBook.where { title == 'Anonymous' }.join('author').get()]) }                 || 'Anonymous[none]'
+    }
+
+    private static String booksByTitle(Collection result) {
+        books(result).tokenize('+').sort().join('+')
+    }
+
+    private static String bookPage(Collection result) {
+        "${booksByTitle(result)} T=${result.totalCount}"
+    }
+
+    private static String sizeAndTotal(Collection result) {
+        "size=${result.size()} T=${result.totalCount}"
+    }
+
     void 'the pages and the total of a list that fetches the members and sorts by their badge name the same teams: #key'() {
         given:
         calls2()
