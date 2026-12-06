@@ -47,6 +47,8 @@ import org.hibernate.FetchMode;
 import org.hibernate.FlushMode;
 import org.hibernate.Hibernate;
 import org.hibernate.LockMode;
+import org.hibernate.MappingException;
+import org.hibernate.QueryException;
 import org.hibernate.Session;
 import org.hibernate.SessionFactory;
 import org.hibernate.criterion.Criterion;
@@ -253,6 +255,14 @@ public class GrailsHibernateUtil extends HibernateRuntimeUtils {
     }
 
     /**
+     * Sorts a criteria by a property, which can be a path through associations, joining them as the sort argument of a
+     * list does: a join that the criteria already have is used.
+     */
+    public static void addSortedOrder(AbstractHibernateDatastore datastore, Criteria c, Class<?> targetClass, String sort, String order, boolean ignoreCase) {
+        addOrderPossiblyNested(datastore, c, targetClass, sort, order, ignoreCase);
+    }
+
+    /**
      * Add order to criteria, creating necessary subCriteria if nested sort property (ie. sort:'nested.property').
      */
     private static void addOrderPossiblyNested(AbstractHibernateDatastore datastore, Criteria c, Class<?> targetClass, String sort, String order, boolean ignoreCase) {
@@ -261,6 +271,10 @@ public class GrailsHibernateUtil extends HibernateRuntimeUtils {
         String associationPath = null;
         String property = sort;
         int firstDotPos = property.indexOf('.');
+        if (datastore == null && firstDotPos != -1) {
+            addOrderPossiblyNestedByHibernateMetadata(c, targetClass, property.substring(0, firstDotPos), property.substring(firstDotPos + 1), sort, order, ignoreCase);
+            return;
+        }
         if (firstDotPos != -1 && property.substring(0, firstDotPos).equals(c.getAlias()) &&
                 getGrailsDomainClassProperty(datastore, currentClass, property.substring(0, firstDotPos)) == null) {
             // the alias of the queried class: the rest of the path starts from the queried class
@@ -1075,6 +1089,73 @@ public class GrailsHibernateUtil extends HibernateRuntimeUtils {
         subquery.add(Restrictions.eqProperty(subqueryAlias + ".id", rootAlias + ".id"));
         subquery.setProjection(Projections.id());
         return Subqueries.exists(subquery);
+    }
+
+    /**
+     * A nested sort of a criteria that has no datastore, such as one of a criteria builder constructed with a session
+     * factory: there is no mapping of the class, so the property is looked up in the Hibernate metadata of the session
+     * factory of the criteria. An association is joined, as with a mapping, with an inner join (the
+     * <code>grails.gorm.leftJoinAssociationSort</code> setting is part of the mapping), a component is sorted by the
+     * path, and any other property is sorted as given, which Hibernate reports when it cannot resolve it.
+     */
+    private static void addOrderPossiblyNestedByHibernateMetadata(Criteria c, Class<?> targetClass, String sortHead, String sortTail,
+            String sort, String order, boolean ignoreCase) {
+        SessionFactoryImplementor factory = sessionFactoryOf(c);
+        Type type = null;
+        if (factory != null && targetClass != null) {
+            try {
+                type = factory.getMetamodel().entityPersister(targetClass).getPropertyType(sortHead);
+            }
+            catch (MappingException | QueryException ignored) {
+                // not a property that Hibernate knows: sorted as given below, so Hibernate reports it
+            }
+        }
+        Class<?> associatedClass = null;
+        if (type instanceof EntityType) {
+            associatedClass = type.getReturnedClass();
+        }
+        else if (type instanceof CollectionType) {
+            Type elementType = ((CollectionType) type).getElementType(factory);
+            associatedClass = elementType.isEntityType() ? elementType.getReturnedClass() : null;
+        }
+        if (associatedClass != null) {
+            // a join of the association that the criteria already has, made by its block or by an earlier sort, is used
+            Criteria subCriteria = existingSubcriteria(c, sortHead);
+            if (subCriteria == null) {
+                subCriteria = c.createCriteria(sortHead, JoinType.INNER_JOIN);
+            }
+            addOrderPossiblyNested(null, subCriteria, associatedClass, sortTail, order, ignoreCase);
+        }
+        else {
+            addOrder(c, sort, order, ignoreCase);
+        }
+    }
+
+    private static Criteria existingSubcriteria(Criteria c, String associationPath) {
+        Criteria root = c;
+        while (root instanceof CriteriaImpl.Subcriteria) {
+            root = ((CriteriaImpl.Subcriteria) root).getParent();
+        }
+        if (root instanceof CriteriaImpl) {
+            for (Iterator<CriteriaImpl.Subcriteria> i = ((CriteriaImpl) root).iterateSubcriteria(); i.hasNext();) {
+                CriteriaImpl.Subcriteria subcriteria = i.next();
+                if (subcriteria.getParent() == c && associationPath.equals(subcriteria.getPath())) {
+                    return subcriteria;
+                }
+            }
+        }
+        return null;
+    }
+
+    private static SessionFactoryImplementor sessionFactoryOf(Criteria c) {
+        Criteria current = c;
+        while (current instanceof CriteriaImpl.Subcriteria) {
+            current = ((CriteriaImpl.Subcriteria) current).getParent();
+        }
+        if (current instanceof CriteriaImpl && ((CriteriaImpl) current).getSession() != null) {
+            return ((CriteriaImpl) current).getSession().getFactory();
+        }
+        return null;
     }
 
     /**

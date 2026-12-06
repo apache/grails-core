@@ -2055,10 +2055,15 @@ public abstract class AbstractHibernateCriteriaBuilder extends GroovyObjectSuppo
                     }
                     // GRAILS-7324 look if we already have association to sort by
                     Map argMap = listArguments;
+                    // a map of sort properties is applied with the other arguments, in populateArgumentsForCriteria;
+                    // a builder constructed without a datastore has no mapping to resolve the properties against, so it stays there
                     final Object sortArgument = argMap.get(HibernateQueryConstants.ARGUMENT_SORT);
-                    // a map of sort properties is applied with the other arguments
-                    if (sortArgument instanceof String) {
-                        final String sort = (String) sortArgument;
+                    if (sortArgument instanceof Map && datastore != null) {
+                        applyMapSort(argMap, (Map<?, ?>) sortArgument);
+                        argMap = withSortApplied(argMap);
+                    }
+                    final String sort = sortArgument instanceof Map ? null : (String) sortArgument;
+                    if (sort != null) {
                         boolean ignoreCase = true;
                         Object caseArg = argMap.get(HibernateQueryConstants.ARGUMENT_IGNORE_CASE);
                         if (caseArg instanceof Boolean) {
@@ -2067,16 +2072,10 @@ public abstract class AbstractHibernateCriteriaBuilder extends GroovyObjectSuppo
                         final String orderParam = (String) argMap.get(HibernateQueryConstants.ARGUMENT_ORDER);
                         final String order = HibernateQueryConstants.ORDER_DESC.equalsIgnoreCase(orderParam) ?
                                 HibernateQueryConstants.ORDER_DESC : HibernateQueryConstants.ORDER_ASC;
-                        int lastPropertyPos = sort.lastIndexOf('.');
-                        // the association path of the sort, also when the sort starts with an alias
-                        String associationForOrdering = lastPropertyPos >= 0 ? getWholeAssociationPath(sort.substring(0, lastPropertyPos)) : null;
-                        if (associationForOrdering != null && aliasMap.containsKey(associationForOrdering)) {
-                            addOrder(criteria, aliasMap.get(associationForOrdering) + "." + sort.substring(lastPropertyPos + 1),
-                                    order, ignoreCase);
-                            // remove sort from arguments map to exclude from default processing.
-                            @SuppressWarnings("unchecked") Map argMap2 = new HashMap(argMap);
-                            argMap2.remove(HibernateQueryConstants.ARGUMENT_SORT);
-                            argMap = argMap2;
+                        if (addOrderOnJoinedPath(datastore == null ? null :
+                                datastore.getMappingContext().getPersistentEntity(targetClass.getName()), sort, order, ignoreCase)) {
+                            // the sort is applied: it is not applied again, and the default sort of the mapping stays off
+                            argMap = withSortApplied(argMap);
                         }
                     }
                     result = createPagedResultList(argMap);
@@ -2362,6 +2361,102 @@ public abstract class AbstractHibernateCriteriaBuilder extends GroovyObjectSuppo
             criteria.add(c);
         }
         return c;
+    }
+
+    /**
+     * The arguments of a query whose sort the builder has applied. A sort that is absent lets the default sort of the
+     * mapping apply, which the sort the call gave replaces, so it is left in as a sort without properties.
+     */
+    @SuppressWarnings({"unchecked", "rawtypes"})
+    private static Map withSortApplied(Map argMap) {
+        Map applied = new HashMap(argMap);
+        applied.put(HibernateQueryConstants.ARGUMENT_SORT, new LinkedHashMap<>());
+        return applied;
+    }
+
+    /**
+     * Sorts by a property of an association that the query joined with an alias, on the join the query made. A path
+     * that needs a join the query does not have is left to the sort of the paged list, which makes or finds the join.
+     *
+     * @return whether the property was sorted by, which it is not when the query joined no part of its path
+     */
+    private boolean addOrderOnJoinedPath(PersistentEntity entity, String property, String order, boolean ignoreCase) {
+        int lastPropertyPos = property.lastIndexOf('.');
+        if (lastPropertyPos < 0) {
+            return false;
+        }
+        // the association path of the sort, also when the sort starts with an alias
+        String association = getWholeAssociationPath(property.substring(0, lastPropertyPos));
+        if (!aliasMap.containsKey(association)) {
+            String head = association.contains(".") ? association.substring(0, association.indexOf('.')) : association;
+            if (entity == null || !aliasMap.containsKey(head) || !(entity.getPropertyByName(head) instanceof Association)) {
+                return false;
+            }
+        }
+        String leaf = property.substring(lastPropertyPos + 1);
+        String joinedPart = association;
+        String embeddedPart = "";
+        String[] names = association.split("\\.");
+        PersistentEntity current = entity;
+        StringBuilder joined = new StringBuilder();
+        for (int i = 0; i < names.length; i++) {
+            PersistentProperty step = current == null ? null : current.getPropertyByName(names[i]);
+            if (step instanceof Embedded) {
+                // an embedded component is not joined: the rest of the path is read through the join before it
+                String rest = String.join(".", Arrays.copyOfRange(names, i, names.length));
+                if (joined.length() == 0 || !isEmbeddedPath(current, Arrays.copyOfRange(names, i, names.length))) {
+                    return false;
+                }
+                joinedPart = joined.toString();
+                embeddedPart = rest + ".";
+                break;
+            }
+            if (joined.length() > 0) {
+                joined.append('.');
+            }
+            joined.append(names[i]);
+            current = step instanceof Association ? ((Association) step).getAssociatedEntity() : null;
+        }
+        String joinedAlias = aliasMap.get(joinedPart);
+        if (joinedAlias == null) {
+            // a join that the query does not have yet is made, or found, as any other sort joins it
+            return false;
+        }
+        addOrder(criteria, joinedAlias + "." + embeddedPart + leaf, order, ignoreCase);
+        return true;
+    }
+
+    private static boolean isEmbeddedPath(PersistentEntity owner, String[] names) {
+        PersistentEntity current = owner;
+        for (String name : names) {
+            PersistentProperty property = current == null ? null : current.getPropertyByName(name);
+            if (!(property instanceof Embedded)) {
+                return false;
+            }
+            current = ((Embedded) property).getAssociatedEntity();
+        }
+        return true;
+    }
+
+    /**
+     * Applies a map of sort properties in the order it lists them. A property of an association the query's own blocks
+     * already joined is ordered through that join, as for a single sort property, so the association is not joined a
+     * second time; any other property is ordered as the paged list orders it.
+     */
+    private void applyMapSort(Map<?, ?> argMap, Map<?, ?> sortMap) {
+        boolean ignoreCase = true;
+        Object caseArg = argMap.get(HibernateQueryConstants.ARGUMENT_IGNORE_CASE);
+        if (caseArg instanceof Boolean) {
+            ignoreCase = (Boolean) caseArg;
+        }
+        PersistentEntity entity = datastore.getMappingContext().getPersistentEntity(targetClass.getName());
+        for (Map.Entry<?, ?> entry : sortMap.entrySet()) {
+            String property = (String) entry.getKey();
+            String order = GrailsHibernateQueryUtils.sortDirection(property, entry.getValue());
+            if (!addOrderOnJoinedPath(entity, property, order, ignoreCase)) {
+                GrailsHibernateUtil.addSortedOrder(datastore, criteria, targetClass, property, order, ignoreCase);
+            }
+        }
     }
 
     /**
