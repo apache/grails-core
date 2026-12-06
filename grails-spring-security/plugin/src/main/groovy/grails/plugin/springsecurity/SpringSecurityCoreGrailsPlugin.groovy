@@ -22,6 +22,10 @@ import groovy.util.logging.Slf4j
 
 import jakarta.servlet.DispatcherType
 
+import org.springframework.beans.BeanWrapper
+import org.springframework.beans.PropertyAccessorFactory
+import org.springframework.beans.SimpleTypeConverter
+import org.springframework.beans.factory.InitializingBean
 import org.springframework.boot.autoconfigure.security.SecurityProperties
 import org.springframework.boot.web.servlet.FilterRegistrationBean
 import org.springframework.boot.web.servlet.ServletListenerRegistrationBean
@@ -58,6 +62,7 @@ import org.springframework.security.crypto.password.Pbkdf2PasswordEncoder
 import org.springframework.security.crypto.password.StandardPasswordEncoder
 import org.springframework.security.crypto.scrypt.SCryptPasswordEncoder
 import org.springframework.security.web.FilterChainProxy
+import org.springframework.security.web.DefaultRedirectStrategy
 import org.springframework.security.web.PortMapperImpl
 import org.springframework.security.web.PortResolverImpl
 import org.springframework.security.web.access.AccessDeniedHandlerImpl
@@ -1075,6 +1080,13 @@ to default to 'Annotation'; setting value to 'Annotation'
         x509AuthenticationFailureHandler(NullAuthenticationFailureHandler)
         x509AuthenticationSuccessHandler(NullAuthenticationSuccessHandler)
 
+        // a value from application.properties or the command line is a string, and the filter has always been given it for
+        // Spring to convert to its primitive boolean property (true, on, yes and 1, with any letter case and surrounding space,
+        // are true; false, off, no and 0 are false, and anything else, a blank value included, is "Invalid boolean value"), so the
+        // entry point is decided by the same conversion to the primitive, not by Groovy truth or Boolean.parseBoolean
+        Object configuredContinue = conf.x509.continueFilterChainOnUnsuccessfulAuthentication
+        boolean continueFilterChain = configuredContinue == null ? true : (boolean) new SimpleTypeConverter().convertIfNecessary(configuredContinue, Boolean.TYPE)
+
         x509ProcessingFilter(classFor('x509ProcessingFilter', X509AuthenticationFilter)) {
             authenticationDetailsSource = ref('authenticationDetailsSource')
             authenticationFailureHandler = ref('x509AuthenticationFailureHandler')
@@ -1082,8 +1094,7 @@ to default to 'Annotation'; setting value to 'Annotation'
             authenticationSuccessHandler = ref('x509AuthenticationSuccessHandler')
             principalExtractor = ref('x509PrincipalExtractor')
             checkForPrincipalChanges = conf.x509.checkForPrincipalChanges // false
-            continueFilterChainOnUnsuccessfulAuthentication = conf.x509.continueFilterChainOnUnsuccessfulAuthentication
-            // true
+            continueFilterChainOnUnsuccessfulAuthentication = continueFilterChain // true
             invalidateSessionOnPrincipalChange = conf.x509.invalidateSessionOnPrincipalChange // true
         }
 
@@ -1101,7 +1112,47 @@ to default to 'Annotation'; setting value to 'Annotation'
             throwExceptionWhenTokenRejected = conf.x509.throwExceptionWhenTokenRejected // false
         }
 
-        authenticationEntryPoint(classFor('authenticationEntryPoint', Http403ForbiddenEntryPoint))
+        if (!continueFilterChain || !buildsLoginForm(classFor('authenticationEntryPoint', AjaxAwareAuthenticationEntryPoint), conf.auth)) {
+            // the flag only decides which entry point answers an unauthenticated request: with false it is a bare 403, otherwise the
+            // default entry point stays, which sends the request to the login form (or the Ajax equivalent). The form login,
+            // remember-me and basic filters stay in the chain, and a request without a certificate passes the X.509 filter whatever
+            // the flag says, as Spring consults it only when a certificate was presented and rejected. The default entry point also
+            // goes whenever the definition of the login form entry point cannot be built: it is built here once, with the values the
+            // definition gives it, and a constructor, a property or the initialization that throws, or a class that does not take the
+            // login URL and the properties of that definition, as Http403ForbiddenEntryPoint does not, leaves the default entry point.
+            // The bean is then built as it always was with X.509, without a constructor argument, so that an application that started
+            // with X.509 still starts
+            authenticationEntryPoint(classFor('authenticationEntryPoint', Http403ForbiddenEntryPoint))
+        }
+    }
+
+    /**
+     * Whether the definition of the entry point of the login form can be built. It is built once, as the default definition
+     * builds it: the constructor of the login URL, the Ajax login URL, the HTTPS and forward flags, a port mapper, a port resolver
+     * and a redirect strategy, then the initialization of the bean. Whatever that throws, in the constructor, a setter or the
+     * initialization, or a class that has no such constructor or property, is a definition that cannot be built.
+     */
+    private boolean buildsLoginForm(Class entryPointType, Map auth) {
+        try {
+            def constructor = entryPointType.getDeclaredConstructor(String)
+            constructor.accessible = true
+            Object entryPoint = constructor.newInstance(new SimpleTypeConverter().convertIfNecessary(auth.loginFormUrl, String))
+            BeanWrapper wrapper = PropertyAccessorFactory.forBeanPropertyAccess(entryPoint)
+            wrapper.setPropertyValue('ajaxLoginFormUrl', auth.ajaxLoginFormUrl)
+            wrapper.setPropertyValue('forceHttps', auth.forceHttps)
+            wrapper.setPropertyValue('useForward', auth.useForward)
+            wrapper.setPropertyValue('portMapper', new PortMapperImpl())
+            wrapper.setPropertyValue('portResolver', new PortResolverImpl())
+            wrapper.setPropertyValue('redirectStrategy', new DefaultRedirectStrategy())
+            if (entryPoint instanceof InitializingBean) {
+                ((InitializingBean) entryPoint).afterPropertiesSet()
+            }
+            true
+        }
+        catch (Exception | LinkageError e) {
+            log.warn 'The login form entry point {} cannot be built ({}), so X.509 keeps the default entry point', entryPointType.name, e.cause ?: e
+            false
+        }
     }
 
     private Class classFor(String beanName, Class defaultType) {
