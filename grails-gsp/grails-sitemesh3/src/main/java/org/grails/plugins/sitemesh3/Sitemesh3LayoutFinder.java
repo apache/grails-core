@@ -214,14 +214,16 @@ public class Sitemesh3LayoutFinder implements DecoratorSelector<SiteMeshContext>
      * {@code /layouts}, but not reach above the views directory. The segments are resolved one by one, as the file
      * system resolves them, a colon included: {@code GrailsResourceUtils.cleanPath} takes whatever precedes a colon
      * as a prefix it leaves as it is, so a name that steps up and then names a layout within the views directory
-     * would be refused, and one that steps up past a colon would not be resolved at all. A trailing slash is kept, as
-     * {@code cleanPath} keeps it, so {@code main/} does not name {@code main}. The resolved path, not the name, is
-     * what the locator looks up, so {@code theme%/../main} names {@code /layouts/main}, as it did before.
+     * would be refused, and one that steps up past a colon would not be resolved at all. The locator adds
+     * {@code .gsp} to a path before it resolves it, so the path is resolved with it and returned without it: a last
+     * segment of {@code ..} is then part of a file name, so {@code ../..} names {@code /...gsp} in the views directory,
+     * and {@code main/} names {@code main/.gsp}, not {@code main}. The resolved path, not the name, is what the
+     * locator looks up, so {@code theme%/../main} names {@code /layouts/main}, as it did before.
      */
     private static String pathWithinViews(String path) {
-        path = path.replace('\\', '/');
+        String lookedUp = path.replace('\\', '/') + VIEW_SUFFIX;
         List<String> segments = new ArrayList<>();
-        for (String segment : path.split("/")) {
+        for (String segment : lookedUp.split("/")) {
             if (segment.isEmpty() || ".".equals(segment)) {
                 continue;
             }
@@ -235,13 +237,10 @@ public class Sitemesh3LayoutFinder implements DecoratorSelector<SiteMeshContext>
             }
         }
         String resolved = "/" + String.join("/", segments);
-        if (path.endsWith("/") && !segments.isEmpty()) {
-            resolved += "/";
-        }
         if (resolved.indexOf('%') >= 0) {
             return null;
         }
-        return resolved;
+        return resolved.substring(0, resolved.length() - VIEW_SUFFIX.length());
     }
 
     /**
