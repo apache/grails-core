@@ -46,8 +46,9 @@ class RLikeHibernate7Spec extends HibernateGormDatastoreSpec {
     }
 
     /**
-     * The CockroachDB rows expect what PostgreSQL gives, and both declarations render ~, so they would pass if Hibernate had
-     * picked the PostgreSQL dialect for the container: check that the bootstrapped session factory selected CockroachDB.
+     * The CockroachDB rows render ~*, and PostgreSQL's render ~, so the rows that depend on case tell them apart, but the rows that do
+     * not would pass if Hibernate had picked the PostgreSQL dialect for the container: check that the bootstrapped session factory
+     * selected CockroachDB.
      */
     private void assertDialectOf(String db) {
         if (db == 'CockroachDB') {
@@ -132,7 +133,7 @@ class RLikeHibernate7Spec extends HibernateGormDatastoreSpec {
         manager.session.clear()
         List<String> names = RlikeFoo.findAllByNameRlike(pattern)*.name.sort()
 
-        then: 'whether case matters follows the database: PostgreSQL and CockroachDB match with ~, which is case-sensitive and treats % as a literal, and MySQL and MariaDB follow the collation (Hibernate 5 renders ~*, see #16882); SQL Server falls back to a like, so a regular expression matches nothing and a like pattern selects the rows'
+        then: 'whether case matters follows the database: PostgreSQL matches with ~, which is case-sensitive, CockroachDB with ~*, which is not, as Hibernate 5 does when it detects it as PostgreSQL, and both treat % as a literal, and MySQL and MariaDB follow the collation (Hibernate 5 renders ~*, see #16882); SQL Server falls back to a like, so a regular expression matches nothing and a like pattern selects the rows'
         names == expected
 
         where:
@@ -145,7 +146,7 @@ class RLikeHibernate7Spec extends HibernateGormDatastoreSpec {
         "DB2"        | db2       | '^al.*'  || ['alice']
         "SQL Server" | sqlServer | '^al.*'  || []
         "SQL Server" | sqlServer | 'al%'    || ['Alice', 'alice']
-        "CockroachDB"| cockroach | '^al.*'  || ['alice']
+        "CockroachDB"| cockroach | '^al.*'  || ['Alice', 'alice']
         "CockroachDB"| cockroach | 'al%'    || []
     }
 
