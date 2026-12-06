@@ -48,17 +48,25 @@ class GroovyPageLayoutFinderLocatorSpec extends Specification {
     Path tempDir
 
     String outside
+    Path views
+    List<String> resolved = []
     GenericWebApplicationContext applicationContext
     GroovyPageLayoutFinder layoutFinder
     HttpServletRequest request = new MockHttpServletRequest()
 
     def setup() {
         Path projectDir = tempDir.resolve('project')
-        Path views = projectDir.resolve('grails-app/views')
+        views = projectDir.resolve('grails-app/views')
         Files.createDirectories(views.resolve('layouts'))
         Files.createDirectories(views.resolve('shared'))
         Files.writeString(views.resolve('layouts/main.gsp'), 'main')
         Files.writeString(views.resolve('shared/main.gsp'), 'shared')
+        // A file named ...gsp, which the layout names ../.. and ../WEB-INF.. name once .gsp is added (and, for the
+        // second, /WEB-INF removed).
+        Files.writeString(views.resolve('...gsp'), 'dots')
+        // A file named .gsp in a directory named theme:, which theme:/. names: cleanPath leaves what precedes a colon.
+        Files.createDirectories(views.resolve('layouts/theme:'))
+        Files.writeString(views.resolve('layouts/theme:/.gsp'), 'theme')
         // Above the project directory, which grails-app/views/../../.. reaches.
         Files.writeString(tempDir.resolve('outside.gsp'), 'outside')
         outside = tempDir.toAbsolutePath().toString().replace('\\', '/')
@@ -76,7 +84,13 @@ class GroovyPageLayoutFinderLocatorSpec extends Specification {
         layoutFinder = new GroovyPageLayoutFinder()
         // Resolves a layout path to a view where the locator finds a page for it, as the GSP view resolver does.
         layoutFinder.viewResolver = Stub(GrailsViewResolver) {
-            resolveViewName(_, _) >> { String path, Locale locale -> locator.findViewByPath(path) != null ? Stub(View) : null }
+            resolveViewName(_, _) >> { String path, Locale locale ->
+                if (locator.findViewByPath(path) == null) {
+                    return null
+                }
+                resolved << path
+                Stub(View)
+            }
         }
     }
 
@@ -84,10 +98,39 @@ class GroovyPageLayoutFinderLocatorSpec extends Specification {
         applicationContext?.close()
     }
 
+    @Unroll('a layout name that stays in the views directory names its layout: #name')
     void 'a layout name that stays in the views directory names its layout'() {
         expect:
-        layoutFinder.getNamedDecorator(request, 'main', false) != null
-        layoutFinder.getNamedDecorator(request, '../shared/main', false) != null
+        layoutFinder.getNamedDecorator(request, name, false) != null
+        resolved == [path]
+
+        where:
+        name                | path
+        'main'              | '/layouts/main'
+        '../shared/main'    | '/shared/main'
+        '../WEB-INF..'      | '/WEB-INF..'
+        '../..'             | '/..'
+        '../shared/../..'   | '/..'
+        'main/.'            | '/layouts/main'
+        'main/sub/..'       | '/layouts/main'
+        '../layouts/main/.' | '/layouts/main'
+        '../../.'           | '/..'
+        'theme:/.'          | '/layouts/theme:/'
+        'theme:/child/..'   | '/layouts/theme:/'
+        'main\\\\..'        | '/layouts/main'
+    }
+
+    @Unroll('a layout name whose layout is missing names no other layout: #name')
+    void 'a layout name whose layout is missing names no other layout'() {
+        given: 'no layouts/main.gsp, and a layouts.gsp'
+        Files.delete(views.resolve('layouts/main.gsp'))
+        Files.writeString(views.resolve('layouts.gsp'), 'layouts')
+
+        expect: 'the empty segment between the backslashes is one the .. removes, so layouts.gsp is not used'
+        layoutFinder.getNamedDecorator(request, name, false) == null
+
+        where:
+        name << ['main\\\\..', 'x:y/../main\\\\..']
     }
 
     @Unroll('a layout name that reaches outside the views directory names no layout: #name')
