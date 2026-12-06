@@ -476,7 +476,7 @@ class GormEnhancer implements Closeable {
                 STATIC_APIS.get(q)?.remove(className)
                 INSTANCE_APIS.get(q)?.remove(className)
                 VALIDATION_APIS.get(q)?.remove(className)
-                DATASTORES.get(q)?.remove(datastore)
+                DATASTORES.get(q)?.remove(className, datastore)
             }
             registry.removeMetaClass(cls)
         }
