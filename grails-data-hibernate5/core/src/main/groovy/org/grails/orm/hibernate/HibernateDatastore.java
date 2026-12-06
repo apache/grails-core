@@ -22,11 +22,14 @@ import java.io.IOException;
 import java.io.Serializable;
 import java.sql.Connection;
 import java.sql.SQLException;
+import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Collections;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.Callable;
 
 import javax.sql.DataSource;
@@ -41,6 +44,7 @@ import org.hibernate.event.spi.EventType;
 import org.hibernate.integrator.spi.Integrator;
 import org.hibernate.integrator.spi.IntegratorService;
 import org.hibernate.service.ServiceRegistry;
+import org.hibernate.usertype.UserCollectionType;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -78,6 +82,7 @@ import org.grails.datastore.mapping.core.Session;
 import org.grails.datastore.mapping.core.connections.ConnectionSource;
 import org.grails.datastore.mapping.core.connections.ConnectionSources;
 import org.grails.datastore.mapping.core.connections.ConnectionSourcesInitializer;
+import org.grails.datastore.mapping.core.connections.ConnectionSourcesSupport;
 import org.grails.datastore.mapping.core.connections.DefaultConnectionSource;
 import org.grails.datastore.mapping.core.connections.SingletonConnectionSources;
 import org.grails.datastore.mapping.core.exceptions.ConfigurationException;
@@ -85,11 +90,18 @@ import org.grails.datastore.mapping.engine.event.DatastoreInitializedEvent;
 import org.grails.datastore.mapping.model.DatastoreConfigurationException;
 import org.grails.datastore.mapping.model.MappingContext;
 import org.grails.datastore.mapping.model.PersistentEntity;
+import org.grails.datastore.mapping.model.PersistentProperty;
+import org.grails.datastore.mapping.model.types.Association;
+import org.grails.datastore.mapping.model.types.Embedded;
+import org.grails.datastore.mapping.model.types.EmbeddedCollection;
+import org.grails.datastore.mapping.model.types.ToMany;
 import org.grails.datastore.mapping.multitenancy.AllTenantsResolver;
 import org.grails.datastore.mapping.multitenancy.MultiTenancySettings;
 import org.grails.datastore.mapping.validation.ValidatorRegistry;
 import org.grails.orm.hibernate.cfg.GrailsDomainBinder;
 import org.grails.orm.hibernate.cfg.HibernateMappingContext;
+import org.grails.orm.hibernate.cfg.Mapping;
+import org.grails.orm.hibernate.cfg.PropertyConfig;
 import org.grails.orm.hibernate.cfg.Settings;
 import org.grails.orm.hibernate.connections.HibernateConnectionSource;
 import org.grails.orm.hibernate.connections.HibernateConnectionSourceFactory;
@@ -181,19 +193,23 @@ public class HibernateDatastore extends AbstractHibernateDatastore implements Me
             });
 
             if (multiTenantMode == MultiTenancySettings.MultiTenancyMode.SCHEMA) {
+                Collection<String> tenantSchemaNames = new ArrayList<>();
                 if (this.tenantResolver instanceof AllTenantsResolver) {
-                    AllTenantsResolver allTenantsResolver = (AllTenantsResolver) tenantResolver;
-                    Iterable<Serializable> tenantIds = allTenantsResolver.resolveTenantIds();
-
-                    for (Serializable tenantId : tenantIds) {
-                        addTenantForSchemaInternal(tenantId.toString());
+                    for (Serializable tenantId : ((AllTenantsResolver) tenantResolver).resolveTenantIds()) {
+                        tenantSchemaNames.add(tenantId.toString());
                     }
                 }
                 else {
-                    Collection<String> allSchemas = schemaHandler.resolveSchemaNames(defaultConnectionSource.getDataSource());
-                    for (String schema : allSchemas) {
-                        addTenantForSchemaInternal(schema);
-                    }
+                    tenantSchemaNames.addAll(schemaHandler.resolveSchemaNames(defaultConnectionSource.getDataSource()));
+                }
+                List<String> unmapped = findAssociationsToEntitiesMissingFromTenantSchemas(mappingContext.getPersistentEntities(), tenantSchemaNames,
+                        HibernateXmlMappings.mappedClassNames(hibernateSettings));
+                if (!unmapped.isEmpty()) {
+                    throw new ConfigurationException("Multi-tenancy mode SCHEMA cannot map an association from a MultiTenant entity to an entity that a connection mapping the owner does not map: " +
+                            String.join(", ", unmapped) + ". Map the target on every connection that maps the owner: make it MultiTenant without excluding a tenant schema, or give it datasource 'ALL' or name each schema (the names are case-sensitive, and the default connection is DEFAULT). Or use the DISCRIMINATOR multi-tenancy mode.");
+                }
+                for (String tenantSchemaName : tenantSchemaNames) {
+                    addTenantForSchemaInternal(tenantSchemaName);
                 }
             }
         }
@@ -707,5 +723,194 @@ public class HibernateDatastore extends AbstractHibernateDatastore implements Me
                 }
         );
         return hibernateConnectionSourceFactory;
+    }
+
+    private static final String JPA_ENTITY_ANNOTATION = "jakarta.persistence.Entity";
+
+    /**
+     * Finds each association of a multi tenant entity to an entity that a tenant schema does not map. With SCHEMA
+     * multi-tenancy only multi tenant entities are mapped into a tenant schema. A target is mapped when it uses every connection
+     * source or lists each of the named tenant schemas, so a shared entity that names the default connection and
+     * the tenant schemas explicitly is accepted.
+     *
+     * @param entities The persistent entities of the application
+     * @param tenantSchemaNames The names of the tenant schemas (connection sources) that exist now
+     * @param xmlMappedClasses The names of the classes that Hibernate XML mapping resources map on every connection source, or
+     * {@code null} when they cannot be known, in which case every target is taken as mapped
+     * @return A description of each association of a multi tenant entity to an entity that at least one tenant
+     * schema does not map, in the form {@code Owner.property -> Target}; empty when there is none
+     */
+    private static List<String> findAssociationsToEntitiesMissingFromTenantSchemas(Iterable<? extends PersistentEntity> entities, Collection<String> tenantSchemaNames,
+                                                                                      Set<String> xmlMappedClasses) {
+        if (xmlMappedClasses == null) {
+            return new ArrayList<>();
+        }
+        List<String> found = new ArrayList<>();
+        for (PersistentEntity entity : entities) {
+            // an owner that an XML mapping resource maps has the associations that the resource names, not the ones of its GORM mapping
+            if (!entity.isMultiTenant() || xmlMappedClasses.contains(entity.getJavaClass().getName())) {
+                continue;
+            }
+            for (PersistentProperty<?> property : entity.getPersistentProperties()) {
+                if (!(property instanceof Association) || property instanceof Embedded || property instanceof EmbeddedCollection || isBoundAsBasicValue(property)) {
+                    continue;
+                }
+                PersistentEntity target = ((Association<?>) property).getAssociatedEntity();
+                if (target != null && !xmlMappedClasses.contains(target.getJavaClass().getName()) && !isMappedWhereOwnerIs(entity, target, tenantSchemaNames)) {
+                    found.add(entity.getJavaClass().getSimpleName() + '.' + property.getName() + " -> " + target.getJavaClass().getSimpleName());
+                }
+            }
+        }
+        return found;
+    }
+
+    /**
+     * Whether the target is mapped on every connection source the owner is mapped on: each tenant schema, and the default
+     * connection, which also maps a multi tenant entity. A target that lists the tenant schema but not the default connection
+     * leaves the default session factory with an association to an entity it does not map. A multi tenant target is mapped on
+     * each connection source except the ones it excludes, whatever else its mapping says, so the schemas are checked one by one.
+     * Without the names of the tenant schemas, as when an {@code AllTenantsResolver} returns no tenant at startup, a multi tenant
+     * target, which a schema added later maps too, an entity that uses every connection, an entity that uses the default connection and a
+     * named one, which can be the schema added later, and an entity of the hierarchy of the owner, which the binder maps through its root on
+     * each connection that maps the owner, are known to be mapped.
+     */
+    private static boolean isMappedWhereOwnerIs(PersistentEntity owner, PersistentEntity target, Collection<String> tenantSchemaNames) {
+        if (tenantSchemaNames == null || tenantSchemaNames.isEmpty()) {
+            return target.isMultiTenant() || ConnectionSourcesSupport.getConnectionSourceNames(target).contains(ConnectionSource.ALL) || isMappedByJpaAnnotation(target) ||
+                    isInHierarchyOf(owner, target) || isMappedOnDefaultAndOnANamedConnection(target) ||
+                    isMappedOnlyOnDefault(owner) && isMappedOn(target, ConnectionSource.DEFAULT);
+        }
+        Set<String> names = new LinkedHashSet<>(tenantSchemaNames);
+        names.add(ConnectionSource.DEFAULT);
+        for (String name : names) {
+            if (isMappedByMappingOn(owner, name) && !isMappedOn(target, name)) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    /**
+     * Whether the binder maps the entity only on the default connection: neither its root nor any class above it is multi tenant or lists a
+     * connection other than the default. A schema that is added later does not map it, so its associations need a target on the default
+     * connection only.
+     */
+    private static boolean isMappedOnlyOnDefault(PersistentEntity entity) {
+        PersistentEntity root = rootOf(entity);
+        if (root.isMultiTenant()) {
+            return false;
+        }
+        for (String name : ConnectionSourcesSupport.getConnectionSourceNames(root)) {
+            if (!ConnectionSource.DEFAULT.equals(name)) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    /**
+     * Whether the target is mapped on the default connection and lists a named connection too. With no tenant at startup, the
+     * named connection can be the schema of a tenant that is added later, and the owner is mapped on the default connection.
+     */
+    private static boolean isMappedOnDefaultAndOnANamedConnection(PersistentEntity target) {
+        if (!isMappedByMappingOn(target, ConnectionSource.DEFAULT)) {
+            return false;
+        }
+        for (String name : ConnectionSourcesSupport.getConnectionSourceNames(target)) {
+            if (!ConnectionSource.DEFAULT.equals(name) && !ConnectionSource.ALL.equals(name)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /**
+     * Whether the target belongs to the hierarchy of the owner. The binder maps a subclass only through its root, so every
+     * connection source that maps the owner maps the root and, with it, each class of the hierarchy.
+     */
+    private static boolean isInHierarchyOf(PersistentEntity owner, PersistentEntity target) {
+        return rootOf(owner).equals(rootOf(target));
+    }
+
+    private static PersistentEntity rootOf(PersistentEntity entity) {
+        PersistentEntity root = entity;
+        while (root.getParentEntity() != null) {
+            root = root.getParentEntity();
+        }
+        return root;
+    }
+
+    private static boolean isMappedOn(PersistentEntity target, String connectionSourceName) {
+        return isMappedByMappingOn(target, connectionSourceName) || isMappedByJpaAnnotation(target);
+    }
+
+    /**
+     * Whether the mapping of the entity reaches the connection source. The binder maps a subclass only through its root, and
+     * a {@code TenantDataSourceConfig} exclusion is not inherited, so every ancestor must use the connection source too.
+     */
+    private static boolean isMappedByMappingOn(PersistentEntity entity, String connectionSourceName) {
+        for (PersistentEntity current = entity; current != null; current = current.getParentEntity()) {
+            if (!ConnectionSourcesSupport.usesConnectionSource(current, connectionSourceName)) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    /**
+     * Whether the binder maps the property as a basic value, through a custom type or a serialized collection, so the target
+     * entity need not be mapped in the session factory.
+     */
+    private static boolean isBoundAsBasicValue(PersistentProperty<?> property) {
+        Object type = effectiveTypeOf(property);
+        if (type == null) {
+            return false;
+        }
+        Class<?> userType = null;
+        if (type instanceof Class<?>) {
+            userType = (Class<?>) type;
+        }
+        else {
+            try {
+                userType = Class.forName(type.toString(), true, Thread.currentThread().getContextClassLoader());
+            }
+            catch (ClassNotFoundException ignored) {
+                // not a class name: only "serializable" on a collection is a basic value
+            }
+        }
+        if (userType != null) {
+            return !UserCollectionType.class.isAssignableFrom(userType);
+        }
+        return property instanceof ToMany && "serializable".equals(type.toString());
+    }
+
+    /**
+     * The type that the binder gives the property: the one of its own mapping, or else the one that the mapping of its class
+     * registers for the class of the property, as {@code 'user-type'(class: Set, type: 'serializable')} does for each collection
+     * of that class, also when it comes from {@code grails.gorm.default.mapping}.
+     */
+    private static Object effectiveTypeOf(PersistentProperty<?> property) {
+        Object mappedForm = property.getMapping().getMappedForm();
+        Object type = mappedForm instanceof PropertyConfig ? ((PropertyConfig) mappedForm).getType() : null;
+        if (type == null) {
+            Object ownerMapping = property.getOwner().getMapping().getMappedForm();
+            if (ownerMapping instanceof Mapping) {
+                type = ((Mapping) ownerMapping).getTypeName(property.getType());
+            }
+        }
+        return type;
+    }
+
+    /**
+     * Whether the entity is a JPA entity by its annotation. The Hibernate binders add such a class to every session factory,
+     * whatever datasources its mapping lists or whether it is multi tenant, so it is mapped on each tenant schema.
+     */
+    private static boolean isMappedByJpaAnnotation(PersistentEntity entity) {
+        for (java.lang.annotation.Annotation annotation : entity.getJavaClass().getAnnotations()) {
+            if (JPA_ENTITY_ANNOTATION.equals(annotation.annotationType().getName())) {
+                return true;
+            }
+        }
+        return false;
     }
 }
