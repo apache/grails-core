@@ -47,6 +47,7 @@ import org.grails.orm.hibernate.cfg.HibernateCompositeIdentity;
 import org.grails.orm.hibernate.cfg.HibernateSimpleIdentity;
 import org.grails.orm.hibernate.cfg.Mapping;
 import org.grails.orm.hibernate.cfg.PersistentEntityNamingStrategy;
+import org.grails.orm.hibernate.cfg.PropertyConfig;
 import org.grails.orm.hibernate.cfg.domainbinding.util.ConfigureDerivedPropertiesConsumer;
 import org.grails.orm.hibernate.cfg.domainbinding.util.DefaultColumnNameFetcher;
 import org.grails.orm.hibernate.cfg.domainbinding.util.NamespaceNameExtractor;
@@ -307,8 +308,10 @@ public interface GrailsHibernatePersistentEntity extends PersistentEntity {
             }
         }
         // The column the mapping gives the tenant id, or else the default one, named as the binder's Column names it,
-        // so that a quoted name, such as [firm_id], is quoted for the dialect instead of sent as written
-        String columnName = bound.getColumnName(null);
+        // so that a quoted name, such as [firm_id], is quoted for the dialect instead of sent as written. A tenant id
+        // mapped to several columns has no one column to compare, so it keeps the default one instead of failing
+        PropertyConfig config = bound.getMappedForm();
+        String columnName = config != null && config.getColumns().size() > 1 ? null : bound.getColumnName(null);
         if (columnName == null) {
             columnName = fetcher.getDefaultColumnName(bound);
         }

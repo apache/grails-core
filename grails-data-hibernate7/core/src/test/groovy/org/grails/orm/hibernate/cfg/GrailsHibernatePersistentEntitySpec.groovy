@@ -181,6 +181,7 @@ class GrailsHibernatePersistentEntitySpec extends HibernateGormDatastoreSpec {
         def tenantIdProp = Stub(TenantId, additionalInterfaces: [HibernatePersistentProperty])
         tenantIdProp.getName() >> "tenantId"
         ((HibernatePersistentProperty) tenantIdProp).getColumnName(null) >> mappedColumn
+        ((HibernatePersistentProperty) tenantIdProp).getMappedForm() >> mappedForm
 
         entity.getTenantId() >> tenantIdProp
         def fetcher = Stub(DefaultColumnNameFetcher, constructorArgs: [Stub(org.grails.orm.hibernate.cfg.PersistentEntityNamingStrategy)])
@@ -193,12 +194,13 @@ class GrailsHibernatePersistentEntitySpec extends HibernateGormDatastoreSpec {
         condition == expected
 
         where:
-        mapping                                  | mappedColumn      || expected
-        "sets no column"                         | null              || ":tenantId = tenant_id_col"
-        "gives it a column"                      | "firm_column"     || ":tenantId = firm_column"
-        "gives it a column quoted with brackets" | "[firm_column]"   || ":tenantId = `firm_column`"
-        "gives it a column in double quotes"     | '"firm_column"'   || ":tenantId = `firm_column`"
-        "gives it a column in backticks"         | "`firm_column`"   || ":tenantId = `firm_column`"
+        mapping                                  | mappedColumn    | mappedForm   || expected
+        "sets no column"                         | null            | null         || ":tenantId = tenant_id_col"
+        "gives it a column"                      | "firm_column"   | null         || ":tenantId = firm_column"
+        "gives it a column quoted with brackets" | "[firm_column]" | null         || ":tenantId = `firm_column`"
+        "gives it a column in double quotes"     | '"firm_column"' | null         || ":tenantId = `firm_column`"
+        "gives it a column in backticks"         | "`firm_column`" | null         || ":tenantId = `firm_column`"
+        "gives it two columns"                   | "firm_a"        | twoColumns() || ":tenantId = tenant_id_col"
     }
 
     void "test getMultiTenantFilterCondition of a subclass when #declaring"() {
@@ -207,15 +209,18 @@ class GrailsHibernatePersistentEntitySpec extends HibernateGormDatastoreSpec {
         def tenantIdProp = Stub(TenantId, additionalInterfaces: [HibernatePersistentProperty])
         tenantIdProp.getName() >> "firmId"
         ((HibernatePersistentProperty) tenantIdProp).getColumnName(null) >> "sub_firm"
+        ((HibernatePersistentProperty) tenantIdProp).getMappedForm() >> null
         entity.getTenantId() >> tenantIdProp
 
         def rootProp = Stub(HibernatePersistentProperty)
         rootProp.getColumnName(null) >> "root_firm"
+        rootProp.getMappedForm() >> null
         def rootEntity = Stub(GrailsHibernatePersistentEntity)
         rootEntity.getHibernatePropertyByName("firmId") >> (rootHasIt ? rootProp : null)
         rootEntity.getParentEntity() >> null
         def middleProp = Stub(HibernatePersistentProperty)
         middleProp.getColumnName(null) >> "middle_firm"
+        middleProp.getMappedForm() >> null
         def middleEntity = Stub(GrailsHibernatePersistentEntity)
         middleEntity.getHibernatePropertyByName("firmId") >> (middleHasIt ? middleProp : null)
         middleEntity.getParentEntity() >> rootEntity
@@ -231,6 +236,10 @@ class GrailsHibernatePersistentEntitySpec extends HibernateGormDatastoreSpec {
         "its root declares the tenant id property" | true      | true        || ":tenantId = root_firm"
         "a class between declares it"              | false     | true        || ":tenantId = middle_firm"
         "no class above declares it"               | false     | false       || ":tenantId = sub_firm"
+    }
+
+    private static PropertyConfig twoColumns() {
+        new PropertyConfig(columns: [new ColumnConfig(name: "firm_a"), new ColumnConfig(name: "firm_b")])
     }
 
     void "test getSchema and getCatalog"() {
