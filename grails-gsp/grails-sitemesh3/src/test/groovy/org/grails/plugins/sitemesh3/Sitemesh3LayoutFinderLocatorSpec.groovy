@@ -1,0 +1,125 @@
+/*
+ *  Licensed to the Apache Software Foundation (ASF) under one
+ *  or more contributor license agreements.  See the NOTICE file
+ *  distributed with this work for additional information
+ *  regarding copyright ownership.  The ASF licenses this file
+ *  to you under the Apache License, Version 2.0 (the
+ *  "License"); you may not use this file except in compliance
+ *  with the License.  You may obtain a copy of the License at
+ *
+ *    https://www.apache.org/licenses/LICENSE-2.0
+ *
+ *  Unless required by applicable law or agreed to in writing,
+ *  software distributed under the License is distributed on an
+ *  "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY
+ *  KIND, either express or implied.  See the License for the
+ *  specific language governing permissions and limitations
+ *  under the License.
+ */
+package org.grails.plugins.sitemesh3
+
+import java.nio.file.Files
+import java.nio.file.Path
+
+import org.sitemesh.content.Content
+import org.sitemesh.content.memory.InMemoryContent
+import org.sitemesh.webapp.WebAppContext
+
+import org.grails.gsp.GroovyPageResourceLoader
+import org.grails.web.gsp.io.GrailsConventionGroovyPageLocator
+import org.grails.web.util.WebUtils
+import org.springframework.core.io.DefaultResourceLoader
+import org.springframework.core.io.FileSystemResource
+import org.springframework.mock.web.MockHttpServletRequest
+import org.springframework.mock.web.MockServletContext
+import org.springframework.web.context.support.GenericWebApplicationContext
+
+import spock.lang.Specification
+import spock.lang.TempDir
+import spock.lang.Unroll
+
+/**
+ * Selects layouts through a real locator, with the loaders a development application has: the GSP resource loader,
+ * whose base resource is the project directory, and the web application context. It asserts which layout is
+ * resolved, not only which path the locator is asked for.
+ */
+class Sitemesh3LayoutFinderLocatorSpec extends Specification {
+
+    @TempDir
+    Path tempDir
+
+    String outside
+    GenericWebApplicationContext applicationContext
+    Sitemesh3LayoutFinder finder
+    MockHttpServletRequest request = new MockHttpServletRequest()
+    WebAppContext context
+
+    def setup() {
+        Path projectDir = tempDir.resolve('project')
+        Path views = projectDir.resolve('grails-app/views')
+        Files.createDirectories(views.resolve('layouts'))
+        Files.createDirectories(views.resolve('shared'))
+        Files.writeString(views.resolve('layouts/main.gsp'), 'main')
+        Files.writeString(views.resolve('shared/main.gsp'), 'shared')
+        // Above the project directory, which grails-app/views/../../.. reaches.
+        Files.writeString(tempDir.resolve('outside.gsp'), 'outside')
+        outside = tempDir.toAbsolutePath().toString().replace('\\', '/')
+
+        String base = projectDir.toUri().toString()
+        applicationContext = new GenericWebApplicationContext(
+                new MockServletContext(base.substring(0, base.length() - 1), new DefaultResourceLoader()))
+        applicationContext.refresh()
+
+        GrailsConventionGroovyPageLocator locator = new GrailsConventionGroovyPageLocator()
+        locator.addResourceLoader(new GroovyPageResourceLoader(baseResource: new FileSystemResource(projectDir.toFile().absolutePath + '/')))
+        locator.addResourceLoader(applicationContext)
+
+        finder = new Sitemesh3LayoutFinder(locator)
+        finder.cacheEnabled = false
+        context = Stub(WebAppContext) {
+            getRequest() >> request
+        }
+    }
+
+    def cleanup() {
+        applicationContext?.close()
+    }
+
+    @Unroll('a layout name within the views directory is resolved: #layoutName')
+    void 'a layout name within the views directory is resolved'() {
+        given:
+        request.setAttribute(WebUtils.LAYOUT_ATTRIBUTE, layoutName)
+
+        expect:
+        finder.selectDecoratorPaths(emptyContent(), context) == [path] as String[]
+
+        where:
+        layoutName       | path
+        'main'           | '/layouts/main'
+        '../shared/main' | '/shared/main'
+    }
+
+    @Unroll('a layout name that names a file outside the views directory names no layout: #layoutName')
+    void 'a layout name that names a file outside the views directory names no layout'() {
+        given:
+        request.setAttribute(WebUtils.LAYOUT_ATTRIBUTE, layoutName.replace('OUTSIDE', outside))
+
+        expect:
+        finder.selectDecoratorPaths(emptyContent(), context).length == 0
+
+        where:
+        layoutName << ['../../../../outside', '../WEB-INF../outside', '%2e%2e/%2e%2e/%2e%2e/%2e%2e/outside',
+                       // Before the finder resolved a name's segments past a colon, cleanPath kept these as they
+                       // were, so they named no file; they check that a resolved path that names a location once the
+                       // locator removes its prefix is refused.
+                       '../WEB-INFfile:OUTSIDE/outside', '../WEB-INFgrails-app/views/file:OUTSIDE/outside',
+                       '../grails-app/views/grails-app/views/file:OUTSIDE/outside',
+                       '../WEB-INFclasspath:/org/grails/plugins/sitemesh3/outsideViews',
+                       '../grails-app/views/file:OUTSIDE/outside',
+                       '../grails-app/views/classpath:/org/grails/plugins/sitemesh3/outsideViews']
+    }
+
+    private static Content emptyContent() {
+        new InMemoryContent()
+    }
+}

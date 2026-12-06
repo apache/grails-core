@@ -19,12 +19,12 @@
 package org.grails.orm.hibernate.query;
 
 import java.sql.SQLException;
-import java.util.ArrayList;
-import java.util.List;
 
 import jakarta.persistence.criteria.CriteriaBuilder;
 import jakarta.persistence.criteria.CriteriaQuery;
+import jakarta.persistence.criteria.Expression;
 import jakarta.persistence.criteria.Fetch;
+import jakarta.persistence.criteria.FetchParent;
 import jakarta.persistence.criteria.From;
 import jakarta.persistence.criteria.Join;
 import jakarta.persistence.criteria.Root;
@@ -68,12 +68,19 @@ public class PagedResultList extends grails.gorm.PagedResultList {
         if (totalCount == Integer.MIN_VALUE) {
             totalCount = hibernateTemplate.execute(new GrailsHibernateTemplate.HibernateCallback<>() {
                 public Integer doInHibernate(Session session) throws HibernateException, SQLException {
-                    // the list fetched associations, and a count has no entity to fetch them into: Hibernate rejects a
-                    // fetch whose owner is not in the select list. Each fetch becomes a join of the same type, so an
-                    // inner join keeps out of the total the rows it kept out of the page.
-                    joinFetches(new ArrayList<>(queryRoot.getFetches()), queryRoot, new int[1]);
-                    queryRoot.getFetches().clear();
-                    final CriteriaQuery finalQuery = criteriaQuery.select(criteriaBuilder.count(queryRoot)).distinct(true).orderBy();
+                    // a count does not select the associations that the list fetched, and Hibernate rejects
+                    // a fetch of an association whose owner the query does not select. A sort through a fetched
+                    // association joins from the fetch, and the list pages through the rows of that join
+                    final boolean fetchesCollection = fetchesCollection(queryRoot);
+                    if (!queryRoot.getFetches().isEmpty()) {
+                        joinWhatIsJoinedFromFetches(queryRoot, queryRoot, "count");
+                        queryRoot.getFetches().clear();
+                    }
+                    // a list that fetches a collection returns each instance once, whatever a sort joins; any other
+                    // list, also one whose collection fetch is loaded after it, returns a row for each element of a
+                    // collection that it sorts by, and pages through those rows
+                    final Expression count = fetchesCollection ? criteriaBuilder.countDistinct(queryRoot) : criteriaBuilder.count(queryRoot);
+                    final CriteriaQuery finalQuery = criteriaQuery.select(count).orderBy();
                     final Query query = session.createQuery(finalQuery);
                     hibernateTemplate.applySettings(query);
                     return ((Number) query.uniqueResult()).intValue();
@@ -83,13 +90,61 @@ public class PagedResultList extends grails.gorm.PagedResultList {
         return totalCount;
     }
 
+    /**
+     * Whether the list fetches a collection, at any depth. Hibernate then returns each instance once and
+     * pages through the instances; a list whose collection fetch is loaded after it pages through rows.
+     */
+    @SuppressWarnings("rawtypes")
+    private static boolean fetchesCollection(FetchParent parent) {
+        for (Object existing : parent.getFetches()) {
+            Fetch fetch = (Fetch) existing;
+            if (fetch.getAttribute().isCollection() || fetchesCollection(fetch)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /**
+     * Joins, from the given target, the fetches of the given parent that have joins of their own, and
+     * those joins. Each join gets an alias from its path, since Hibernate would generate one that the
+     * root of the query already has from rendering the list.
+     */
     @SuppressWarnings({"rawtypes", "unchecked"})
-    private static void joinFetches(List<Fetch> fetches, From target, int[] count) {
-        for (Fetch fetch : fetches) {
-            Join join = target.join(fetch.getAttribute().getName(), fetch.getJoinType());
-            // the aliases of the list's query were fixed when it ran; a name of its own keeps the new joins from reusing one
-            join.alias("pagedFetch" + count[0]++);
-            joinFetches(new ArrayList<Fetch>(fetch.getFetches()), join, count);
+    private static void joinWhatIsJoinedFromFetches(From target, From parent, String aliasPrefix) {
+        for (Object existing : parent.getFetches()) {
+            if (existing instanceof From && hasJoins((From) existing)) {
+                From fetch = (From) existing;
+                String name = ((Fetch) fetch).getAttribute().getName();
+                String alias = aliasPrefix + '_' + name;
+                Join copy = target.join(name, ((Fetch) fetch).getJoinType());
+                copy.alias(alias);
+                copyJoins(copy, fetch, alias);
+                joinWhatIsJoinedFromFetches(copy, fetch, alias);
+            }
+        }
+    }
+
+    private static boolean hasJoins(From fetch) {
+        if (!fetch.getJoins().isEmpty()) {
+            return true;
+        }
+        for (Object nested : fetch.getFetches()) {
+            if (nested instanceof From && hasJoins((From) nested)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    @SuppressWarnings({"rawtypes", "unchecked"})
+    private static void copyJoins(From target, From source, String aliasPrefix) {
+        for (Object existing : source.getJoins()) {
+            Join join = (Join) existing;
+            String alias = aliasPrefix + '_' + join.getAttribute().getName();
+            Join copy = target.join(join.getAttribute().getName(), join.getJoinType());
+            copy.alias(alias);
+            copyJoins(copy, join, alias);
         }
     }
 
