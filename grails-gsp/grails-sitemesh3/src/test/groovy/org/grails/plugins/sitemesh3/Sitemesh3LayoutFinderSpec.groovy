@@ -135,6 +135,33 @@ class Sitemesh3LayoutFinderSpec extends Specification {
         paths.length == 0
     }
 
+    void 'a layout path never starts with two slashes'() {
+        given: 'a name whose empty segment, after the step up to the views directory, would start the path'
+        Content content = contentWithMetaLayout('..\\\\main')
+
+        when:
+        String[] paths = finder.selectDecoratorPaths(content, context)
+
+        then: 'it is looked up as /main, which //main names on Unix, not as a UNC path on Windows'
+        1 * locator.findViewByPath('/main') >> Mock(GroovyPageScriptSource)
+        0 * locator.findViewByPath(_)
+        paths == ['/main'] as String[]
+    }
+
+    void 'a layout name with a colon is never looked up by a path that starts with two slashes'() {
+        given:
+        Content content = contentWithMetaLayout('..\\\\host/x:y/../main')
+
+        when:
+        String[] paths = finder.selectDecoratorPaths(content, context)
+
+        then: 'the path cleanPath makes of it is looked up first, then the resolved one, with one leading slash'
+        1 * locator.findViewByPath('/layouts/..//host/x:main') >> null
+        1 * locator.findViewByPath('/host/main') >> Mock(GroovyPageScriptSource)
+        0 * locator.findViewByPath(_)
+        paths == ['/host/main'] as String[]
+    }
+
     @Unroll('a layout name that steps up past a colon and stays within the views directory is used: #layoutName')
     void 'a layout name that steps up past a colon and stays within the views directory is used'() {
         given:

@@ -199,8 +199,8 @@ public class Sitemesh3LayoutFinder implements DecoratorSelector<SiteMeshContext>
         // that steps up past a colon names the layout it reaches. A name without a colon is looked up only as
         // cleanPath makes it, as before.
         String appended = GrailsResourceUtils.appendPiecesForUri(LAYOUTS_PATH, name);
-        String cleaned = GrailsResourceUtils.cleanPath(appended);
-        String withinViews = name.indexOf(':') >= 0 ? pathWithinViews(appended) : null;
+        String cleaned = withOneLeadingSlash(GrailsResourceUtils.cleanPath(appended));
+        String withinViews = name.indexOf(':') >= 0 ? withOneLeadingSlash(pathWithinViews(appended)) : null;
         List<String> paths = new ArrayList<>(2);
         if (isLookedUpWithinViews(cleaned)) {
             paths.add(cleaned);
@@ -275,6 +275,22 @@ public class Sitemesh3LayoutFinder implements DecoratorSelector<SiteMeshContext>
             return null;
         }
         return resolved;
+    }
+
+    /**
+     * The path with the slashes it starts with reduced to one. Once its segments are resolved, a path such as
+     * {@code /layouts/..//x}, made of {@code ..\\x}, starts with {@code //}, which names the same file as {@code /x}
+     * on Unix but a network location on Windows, where {@code //host/share} is a UNC path.
+     */
+    private static String withOneLeadingSlash(String path) {
+        if (path == null || !path.startsWith("//")) {
+            return path;
+        }
+        int start = 0;
+        while (start < path.length() - 1 && path.charAt(start + 1) == '/') {
+            start++;
+        }
+        return path.substring(start);
     }
 
     private static boolean onlyCurrentSegmentsAfter(String[] parts, int index) {
