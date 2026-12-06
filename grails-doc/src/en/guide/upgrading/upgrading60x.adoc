@@ -1464,6 +1464,10 @@ As of Grails 7.0.18, the Spring Security plugin reads a role hierarchy line in w
 
 This widens what users can do: a user with the role on the left now also has the roles on the right of each such line, at startup and when the hierarchy is reloaded. Before upgrading, check every line and entry of your role hierarchy in which no `>` has a space on each side, and remove any assignment you do not want granted. A line that has a `>` with a space on each side is read as before, so a `>` inside a role name stays part of the name there.
 
+==== `length` on the id in `MappingBuilder.orm` sizes the id column
+
+As of Grails 7.0.18, with GORM for Hibernate 5, a `length` given to the identifier in `MappingBuilder.orm`, as in `id generator: 'assigned', length: 20`, sizes the id column, as it does in a `mapping` closure. Previously it was ignored, and the column was created with the default length of 255. A column that Grails creates now has the shorter length, which refuses a longer identifier. To keep the previous column, remove `length`.
+
 ==== A JSON number of more than 1,000 characters is parsed as a string
 
 `request.JSON`, `JSON.parse` and the `JSONObject` and `JSONArray` constructors that take a `String` no longer convert an

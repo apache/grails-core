@@ -97,6 +97,8 @@ class HibernateMappingBuilder implements MappingConfigurationBuilder<Mapping, Pr
         finally {
             mappingClosure.delegate = null
         }
+        // every declaration of the identifier is in, so its name is final: the length that id length: n asked for goes on that column
+        mapping.sizeIdentityColumn()
         mapping
     }
     /**
