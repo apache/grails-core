@@ -1320,6 +1320,58 @@ class GlobalGrailsClassInjectorTransformationSpec extends Specification {
             afterAppend.resources.resource*.text() == ['com.example.Book', 'com.example.Author']
     }
 
+    void "recompiling a plugin class keeps the attributes and namespace declarations of updated property elements"() {
+        given: 'a descriptor whose generated elements carry hand-added attributes and their own namespace declarations'
+            def pluginXml = new File(tempDir, 'attributed-plugin.xml')
+            pluginXml.text = '''
+                <plugin name="attributed" version="1.0">
+                    <p:type xmlns:p="urn:plugin" label="custom">OldAttributedGrailsPlugin</p:type>
+                    <loadAfter note="hand">[x]</loadAfter>
+                    <dependsOn xmlns:q="urn:q" old="1" />
+                    <author note="kept">Someone</author>
+                    <resources>
+                        <resource>com.example.Book</resource>
+                    </resources>
+                </plugin>
+            '''
+            def classNode = compilePlugin('''
+                class AttributedGrailsPlugin {
+                    def loadAfter = ['services']
+                    def dependsOn = [core: '1.0']
+                    def author = ''
+                }
+            ''')
+
+        when: 'the plugin class is recompiled'
+            transformation.generatePluginXml(classNode, '1.1', [] as Set, pluginXml)
+
+        then: 'text properties keep every attribute, and the map property keeps only its namespace declarations'
+            pluginXml.text.contains("<p:type xmlns:p='urn:plugin' label='custom'>AttributedGrailsPlugin</p:type>")
+            pluginXml.text.contains("<loadAfter note='hand'>[services]</loadAfter>")
+            pluginXml.text.contains("<dependsOn xmlns:q='urn:q' core='1.0' />")
+            pluginXml.text.contains("<author note='kept' />")
+
+        and: 'the descriptor is still namespace-well-formed'
+            def parsed = new XmlSlurper().parse(pluginXml)
+            parsed.type.text() == 'AttributedGrailsPlugin'
+            parsed.type[0].namespaceURI() == 'urn:plugin'
+            parsed.type.@label.text() == 'custom'
+            parsed.loadAfter.text() == '[services]'
+            parsed.loadAfter.@note.text() == 'hand'
+            parsed.dependsOn.@core.text() == '1.0'
+            parsed.dependsOn.@old.size() == 0
+            parsed.author.text() == ''
+            parsed.author.@note.text() == 'kept'
+            parsed.resources.resource*.text() == ['com.example.Book']
+
+        when: 'an artefact-only update follows'
+            transformation.generatePluginXml(null, null, ['com.example.Author'] as Set, pluginXml)
+
+        then: 'the descriptor is updated rather than discarded as unreadable'
+            pluginXml.exists()
+            new XmlSlurper().parse(pluginXml).resources.resource*.text() == ['com.example.Book', 'com.example.Author']
+    }
+
     void "a handleExcludes override can replace the default exclusion policy and retain excluded resources"() {
         given: 'an existing descriptor with a resource matching pluginExcludes'
             def pluginXml = new File(tempDir, 'override-retain-plugin.xml')

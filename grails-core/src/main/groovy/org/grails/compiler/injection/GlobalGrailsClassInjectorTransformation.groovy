@@ -834,13 +834,39 @@ class GlobalGrailsClassInjectorTransformation implements ASTTransformation, Comp
     }
 
     private static Node createPropertyNode(String name, @Nullable Object value) {
+        createPropertyNode(name, value, Collections.emptyMap())
+    }
+
+    /**
+     * Creates the element for a plugin property, keeping attributes of the element it replaces.
+     * A Map value owns the element's attributes, so only namespace declarations are kept for it;
+     * any other value keeps every existing attribute and replaces only the content.
+     *
+     * @param name the qualified element name
+     * @param value the property value
+     * @param existingAttributes the attributes of the element being replaced
+     * @return the property element
+     */
+    private static Node createPropertyNode(String name, @Nullable Object value, Map<?, ?> existingAttributes) {
+        Map<Object, Object> attributes = new LinkedHashMap<>()
+        for (Map.Entry<?, ?> entry : existingAttributes.entrySet()) {
+            if (!(value instanceof Map) || isNamespaceDeclaration(entry.key)) {
+                attributes.put(entry.key, entry.value)
+            }
+        }
         if (value instanceof Map) {
-            return new Node(null, name, new LinkedHashMap<Object, Object>((Map<?, ?>) value))
+            attributes.putAll((Map<?, ?>) value)
+            return new Node(null, name, attributes)
         }
         if (value == null || value == '') {
-            return new Node(null, name)
+            return new Node(null, name, attributes)
         }
-        new Node(null, name, value.toString())
+        new Node(null, name, attributes, value.toString())
+    }
+
+    private static boolean isNamespaceDeclaration(Object attributeName) {
+        String name = formatXmlName(attributeName)
+        name == 'xmlns' || name.startsWith('xmlns:')
     }
 
     private static void upsertChildElement(Node parent, String localName, @Nullable Object value, boolean insertFirst) {
@@ -851,7 +877,8 @@ class GlobalGrailsClassInjectorTransformation implements ASTTransformation, Comp
             if (child instanceof Node && localXmlName(((Node) child).name()) == localName) {
                 if (firstMatch < 0) {
                     firstMatch = i
-                    children.set(i, createPropertyNode(formatXmlName(((Node) child).name()), value))
+                    Node existing = (Node) child
+                    children.set(i, createPropertyNode(formatXmlName(existing.name()), value, existing.attributes()))
                 } else {
                     children.remove(i--)
                 }
