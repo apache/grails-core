@@ -18,11 +18,13 @@
  */
 package grails.gorm.tests
 
+import grails.gorm.DetachedCriteria
 import grails.gorm.annotation.Entity
 import jakarta.persistence.criteria.JoinType
 import org.hibernate.FetchMode
 import org.hibernate.Hibernate
 import org.hibernate.QueryException
+import org.hibernate.graph.RootGraph
 import org.hibernate.resource.jdbc.spi.StatementInspector
 import spock.lang.Shared
 import spock.lang.Unroll
@@ -226,6 +228,54 @@ class RequestedJoinAliasPlanSpec extends HibernateGormDatastoreSpec {
                 [false, true],
                 ['list', 'page']
         ].combinations()
+    }
+
+    /**
+     * A right join of the link next to an entity graph that names the members, in {@code findAllWhere} and
+     * {@code findWhere}: owner A has the link "linked" and the members a and b, owner B has no link, and the links
+     * "orphan one" and "orphan two" have no owner, so {@code [name: null]} selects only the two rows of the right join
+     * without an owner. Hibernate 5 applies no entity graph to {@code findAllWhere}, and lists one {@code null} for
+     * the two rows with and without a {@code jakarta.persistence.loadgraph} or {@code jakarta.persistence.fetchgraph}
+     * hint that names the members, also next to a left join of the members. Hibernate 7 lists the same {@code null}
+     * with the graph, and a {@code null} for each row without it, as the comments of the rows say.
+     * {@code findWhere} returns {@code null} in every form, and {@code findAllWhere} without criteria returns no list,
+     * as with Hibernate 7.
+     */
+    void 'findAllWhere and findWhere with a right join of the link #call read #expected'() {
+        expect:
+        query.call() == expected
+
+        where:
+        call | query || expected
+        'Owner.findAllWhere([name: null], [fetch: [link: RIGHT]])' | { owners(RequestedJoinAliasPlanOwner.findAllWhere([name: null], [fetch: [link: JoinType.RIGHT]])) } || 'null size=1' // Hibernate 7: 'null+null size=2'
+        'Owner.findAllWhere([name: null], [fetch: [link: RIGHT, members: LEFT]])' | { owners(RequestedJoinAliasPlanOwner.findAllWhere([name: null], [fetch: [link: JoinType.RIGHT, members: JoinType.LEFT]])) } || 'null size=1' // Hibernate 7: 'null+null size=2'
+        'Owner.findAllWhere([name: null], [fetch: [link: RIGHT]] + loadgraph(members))' | { owners(RequestedJoinAliasPlanOwner.findAllWhere([name: null], [fetch: [link: JoinType.RIGHT]] + membersGraph('jakarta.persistence.loadgraph'))) } || 'null size=1'
+        'Owner.findAllWhere([name: null], [fetch: [link: RIGHT]] + fetchgraph(members))' | { owners(RequestedJoinAliasPlanOwner.findAllWhere([name: null], [fetch: [link: JoinType.RIGHT]] + membersGraph('jakarta.persistence.fetchgraph'))) } || 'null size=1'
+        'Owner.findAllWhere([name: null], [fetch: [link: RIGHT, members: LEFT]] + loadgraph(members))' | { owners(RequestedJoinAliasPlanOwner.findAllWhere([name: null], [fetch: [link: JoinType.RIGHT, members: JoinType.LEFT]] + membersGraph('jakarta.persistence.loadgraph'))) } || 'null size=1'
+        'Owner.findAllWhere([name: null], [fetch: [link: RIGHT, members: LEFT]] + fetchgraph(members))' | { owners(RequestedJoinAliasPlanOwner.findAllWhere([name: null], [fetch: [link: JoinType.RIGHT, members: JoinType.LEFT]] + membersGraph('jakarta.persistence.fetchgraph'))) } || 'null size=1'
+        'Owner.findWhere([name: null], [fetch: [link: RIGHT]])' | { owners([RequestedJoinAliasPlanOwner.findWhere([name: null], [fetch: [link: JoinType.RIGHT]])]) } || 'null size=1'
+        'Owner.findWhere([name: null], [fetch: [link: RIGHT, members: LEFT]])' | { owners([RequestedJoinAliasPlanOwner.findWhere([name: null], [fetch: [link: JoinType.RIGHT, members: JoinType.LEFT]])]) } || 'null size=1'
+        'Owner.findWhere([name: null], [fetch: [link: RIGHT]] + loadgraph(members))' | { owners([RequestedJoinAliasPlanOwner.findWhere([name: null], [fetch: [link: JoinType.RIGHT]] + membersGraph('jakarta.persistence.loadgraph'))]) } || 'null size=1'
+        'Owner.findWhere([name: null], [fetch: [link: RIGHT]] + fetchgraph(members))' | { owners([RequestedJoinAliasPlanOwner.findWhere([name: null], [fetch: [link: JoinType.RIGHT]] + membersGraph('jakarta.persistence.fetchgraph'))]) } || 'null size=1'
+        'Owner.findAllWhere([:], [fetch: [link: RIGHT]])' | { owners(RequestedJoinAliasPlanOwner.findAllWhere([:], [fetch: [link: JoinType.RIGHT]])) } || 'no list'
+        'Owner.findAllWhere([:], [fetch: [link: RIGHT]] + loadgraph(members))' | { owners(RequestedJoinAliasPlanOwner.findAllWhere([:], [fetch: [link: JoinType.RIGHT]] + membersGraph('jakarta.persistence.loadgraph'))) } || 'no list'
+        'new DetachedCriteria(Owner).join(link, RIGHT).list()' | { owners(new DetachedCriteria(RequestedJoinAliasPlanOwner).join('link', JoinType.RIGHT).list()) } || 'A[lazy]+null+null size=3'
+    }
+
+    private Map membersGraph(String hint) {
+        RootGraph graph = manager.hibernateSession.createEntityGraph(RequestedJoinAliasPlanOwner)
+        graph.addAttributeNodes('members')
+        [(hint): graph]
+    }
+
+    private static String owners(Collection result) {
+        if (result == null) {
+            return 'no list'
+        }
+        String rows = result.collect { RequestedJoinAliasPlanOwner owner ->
+            owner == null ? 'null' : "${owner.name}[${Hibernate.isInitialized(owner.members) ? owner.members*.name.sort().join(',') : 'lazy'}]"
+        }.sort().join('+')
+        "${rows} size=${result.size()}"
     }
 
     /**
