@@ -1704,6 +1704,14 @@ An association block inside `or { }`, and a where query with `||` over an associ
 - Search the criteria closures for an association block inside `or`, and where queries for `||` over an association. If the application expects the instances without the association from them, set `grails.gorm.leftJoinAssociationInOr: true` in `application.yml`. With it, a block in a `not` that is not inside an `or` still requires the association, as does a criterion on a dotted property such as `eq('author.name', name)`, and a join type given to a block in an `or`, such as `author(1) { }`, is applied where it was ignored.
 - Explicitly setting it to `false` logs a startup warning naming Grails 9, which removes the setting. The planned default in Grails 8.1 is `true`.
 
+## GORM for Hibernate 7: an empty `or`, `and` or `not` block in a criteria
+
+As of 8.0.1, GORM for Hibernate 7 reads a junction without criteria, `or { }` or `and { }`, as true wherever it stands, as GORM for Hibernate 5 does for these criteria. Before, an empty `or { }` was false. With rows named `a`, `b` and `c`: `or { }; eq('name', 'a')` returned no rows and now returns `a`; `or { or { }; eq('name', 'a') }` returned `a` and now returns every row; `not { or { } }` returned every row and now none; `not { or { }; eq('name', 'a') }` returned `b` and `c` and now none; `not { not { or { } } }` returned none and now every row. `and { }` and `or { and { }; eq('name', 'a') }` return every row, as before. A detached criteria and `count` change in the same way, and so does an empty junction inside an association block.
+
+- A criteria builder (`createCriteria()`, `withCriteria`) refuses a `not { }` that holds no criteria, alone, inside `or` or `and`, and inside an association block, with an `IllegalArgumentException`. Before, it matched every row. A detached criteria does not throw: such a `not { }` returns no row, where it returned every row.
+- Search the criteria closures for `or { }`, `and { }` and `not { }` blocks that are empty, often left by code that builds a criteria from optional filters, and for blocks that hold only such a block. Replace each with the filter intended: leave the block out to match every row, or use a condition no row meets, such as `eq('id', -1L)` for a numeric id, to match none.
+- No setting restores the previous result.
+
 ## GORM for Hibernate 5: setting for a sort by an association
 
 A sort by a property of an association, such as `Book.list(sort: 'author.name')`, joins the association with an inner join, so it leaves out the instances whose association is `null`, and `count` and the `totalCount` of a paged list do not count them. That is unchanged by default. 8.0.1, and 7.0.18 on the 7.0.x line, add the `grails.gorm.leftJoinAssociationSort` setting, default `false`. Set to `true`, the association is joined with a left join and the sort keeps those instances.
