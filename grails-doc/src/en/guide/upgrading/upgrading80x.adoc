@@ -5398,3 +5398,22 @@ A JSON (`.gson`) or markup (`.gml`) view or template is resolved as a path in `g
 directory of a binary plugin. A name whose path reaches above that directory with `..` segments, such as the view
 `../../../main` given to `render`, now names no view, as a view that does not exist does. A name that uses `..` and
 stays within it, such as `../shared/_item`, works as before.
+
+==== A `-Dgrails.` property added to a Gradle command is passed on with the configuration cache
+
+The Grails Gradle plugin passes each `grails.` system property given to Gradle on to the JVMs it starts: to `bootRun`,
+`test`, `integrationTest` and the other test and `JavaExec` tasks without the `grails.` prefix, and to the tasks that
+run application commands and scripts as it is. With the configuration cache, a property added to a command that had
+been run without it was dropped, because Gradle reused the configuration stored by the earlier command. For example,
+`./gradlew bootRun -Dgrails.server.port=8081` after `./gradlew bootRun` started the application on its configured port
+instead of 8081. A changed value was passed on.
+
+As of Grails 8.0.1 a `grails.` property that is added, changed or removed makes Gradle calculate the configuration
+again, and the property is passed on as it is without the configuration cache. Gradle reports that
+`a build logic input of type 'GrailsSystemPropertiesValueSource' has changed`. The next command with the same
+`grails.` properties reuses the new entry.
+
+* A `-Dgrails.` option that was added to a command after a run without it, in a script or in an IDE's run
+configuration, now takes effect on the first run instead of when the configuration is next calculated.
+* No compatibility setting is needed: the properties are passed on as the plugin passes them without the configuration
+cache and as Grails 7 passes them. To keep the earlier result, leave the property out of the command.

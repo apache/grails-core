@@ -1850,6 +1850,14 @@ An enum, an interface, a trait or a nested class is no longer a domain class at 
 - A nested class that implements `GormEntity` or carries an entity annotation such as `jakarta.persistence.Entity`, and an interface or a trait that extends `GormEntity`, are still domain classes. Nothing changes for them.
 - No setting restores the getter.
 
+## Gradle: a `-Dgrails.` property added to a command is passed on with the configuration cache
+
+The Grails Gradle plugin passes each `grails.` system property given to Gradle on to `bootRun`, the test tasks and the other `JavaExec` tasks without the `grails.` prefix, and to the tasks that run application commands and scripts as it is. With the configuration cache, a property added to a command that had been run without it was dropped, because Gradle reused the stored configuration: `./gradlew bootRun -Dgrails.server.port=8081` after `./gradlew bootRun` did not use port 8081. As of 8.0.1 an added, changed or removed `grails.` property makes Gradle calculate the configuration again, and the property is passed on. The next command with the same properties reuses the new entry.
+
+- Search scripts and IDE run configurations for `-Dgrails.` options on Gradle commands. An option that seemed to have no effect until the configuration was calculated again now takes effect on the first run.
+- To keep the earlier result, leave the property out of the command.
+- No setting is needed: the properties are passed on as they are without the configuration cache.
+
 # After the Upgrade
 
 ## Verification Checklist
