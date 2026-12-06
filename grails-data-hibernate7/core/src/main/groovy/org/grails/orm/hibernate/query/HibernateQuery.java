@@ -129,6 +129,7 @@ public class HibernateQuery extends Query {
     protected ProxyHandler proxyHandler = new HibernateProxyHandler();
     private boolean sortedByUpperCase;
     private boolean comparedAsStatement;
+    private boolean joinTypeAppliedBeforeDot;
     private Integer fetchSize;
     private Integer timeout;
     private final Map<String, Object> hints = new LinkedHashMap<>();
@@ -682,6 +683,19 @@ public class HibernateQuery extends Query {
 
     boolean isComparedAsStatement() {
         return comparedAsStatement;
+    }
+
+    /**
+     * Sets whether a join type requested for a path that ends with a dot, as {@code author.}, joins the association
+     * before the dot with that join type, as the criteria that {@code findWhere} and {@code findAllWhere} of GORM for
+     * Hibernate 5 run do, and not with a left join, as its where queries, detached criteria and dynamic finders do.
+     */
+    public void setJoinTypeAppliedBeforeDot(boolean joinTypeAppliedBeforeDot) {
+        this.joinTypeAppliedBeforeDot = joinTypeAppliedBeforeDot;
+    }
+
+    boolean isJoinTypeAppliedBeforeDot() {
+        return joinTypeAppliedBeforeDot;
     }
 
     /**
