@@ -1356,6 +1356,43 @@ class GlobalGrailsClassInjectorTransformationSpec extends Specification {
             ]
     }
 
+    void "an artefact-only update keeps a default-namespace reset on a hand-added element"() {
+        given: 'a descriptor in a default namespace with an element that resets it'
+            def pluginXml = new File(tempDir, "${descriptorName}-plugin.xml")
+            pluginXml.text = '''
+                <plugin xmlns="urn:plugin" name="ns" version="1.0">
+                    <type>NsGrailsPlugin</type>
+                    <detail xmlns="">keep me</detail>
+                    <resources>
+                        <resource>AService</resource>
+                    </resources>
+                </plugin>
+            '''
+
+        when: 'an artefact is added'
+            updater.generatePluginXml(null, null, ['BService'] as Set, pluginXml)
+
+        then: 'detail is still outside the plugin namespace and both resources are listed'
+            pluginXml.text.contains(detailXml)
+            def parsed = new XmlSlurper().parse(pluginXml)
+            parsed.namespaceURI() == 'urn:plugin'
+            parsed.detail.size() == 1
+            parsed.detail[0].namespaceURI() == ''
+            parsed.detail.text() == 'keep me'
+            parsed.resources[0].namespaceURI() == 'urn:plugin'
+            parsed.resources.resource*.text() == ['AService', 'BService']
+
+        where: 'a handleExcludes override re-serialises through StreamingMarkupBuilder, which writes the default namespace as a generated prefix'
+            descriptorName      | detailXml                            | updater
+            'default-ns-reset'  | "<detail xmlns=''>keep me</detail>"  | new GlobalGrailsClassInjectorTransformation()
+            'override-ns-reset' | '<detail>keep me</detail>'           | new GlobalGrailsClassInjectorTransformation() {
+                @Override
+                protected void handleExcludes(GPathResult xml) {
+                    // Replace the default policy; keep every resource
+                }
+            }
+    }
+
     void "plugin xml update recreates a descriptor that declares a doctype"() {
         given:
             def logCapture = new LogCapture(GlobalGrailsClassInjectorTransformation, Level.WARN)

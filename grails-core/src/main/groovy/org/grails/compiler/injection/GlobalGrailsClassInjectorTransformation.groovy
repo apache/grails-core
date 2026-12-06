@@ -1186,8 +1186,12 @@ class GlobalGrailsClassInjectorTransformation implements ASTTransformation, Comp
 
         @Override
         void startPrefixMapping(String prefix, String uri) throws SAXException {
-            if (uri) {
-                pendingNamespaces.put(prefix ? 'xmlns:' + prefix : 'xmlns', uri)
+            if (!prefix) {
+                // A default-namespace reset (xmlns="") arrives with an empty URI and must be kept,
+                // or the element would move into the default namespace of its ancestor.
+                pendingNamespaces.put('xmlns', uri ?: '')
+            } else if (uri) {
+                pendingNamespaces.put('xmlns:' + prefix, uri)
             }
             super.startPrefixMapping(prefix, uri)
         }
