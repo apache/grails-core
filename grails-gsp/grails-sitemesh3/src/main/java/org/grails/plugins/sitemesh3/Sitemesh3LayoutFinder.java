@@ -349,7 +349,9 @@ public class Sitemesh3LayoutFinder implements DecoratorSelector<SiteMeshContext>
      * own, such as {@code file:/x} or {@code classpath:x}. A path that still starts with {@code /}, such as
      * {@code /layouts/a:b}, is looked up as it is. The locator adds {@code .gsp} to a path before it removes the
      * prefixes, so the path is checked with it: {@code /WEB-INF...gsp} is looked up as {@code ...gsp}, a file in the
-     * views directory, while {@code /WEB-INF../x.gsp} is looked up as {@code ../x.gsp}.
+     * views directory, while {@code /WEB-INF../x.gsp} is looked up as {@code ../x.gsp}. What is left of a path such
+     * as {@code /WEB-INF//host/x} starts with two slashes, which on Windows name a network location, so it leaves the
+     * views directory too.
      */
     private static boolean leavesViewsOnceLookedUp(String lookedUp) {
         if (lookedUp.startsWith(GrailsResourceUtils.WEB_INF)) {
@@ -361,12 +363,19 @@ public class Sitemesh3LayoutFinder implements DecoratorSelector<SiteMeshContext>
         if (lookedUp.startsWith(GrailsResourceUtils.VIEWS_DIR_PATH)) {
             lookedUp = lookedUp.substring(GrailsResourceUtils.VIEWS_DIR_PATH.length());
         }
+        if (lookedUp.length() > 1 && isSeparator(lookedUp.charAt(0)) && isSeparator(lookedUp.charAt(1))) {
+            return true;
+        }
         if (lookedUp.startsWith("/") || lookedUp.startsWith("\\")) {
             return false;
         }
         int separator = lookedUp.indexOf('/');
         String first = separator < 0 ? lookedUp : lookedUp.substring(0, separator);
         return "..".equals(first) || first.indexOf(':') >= 0;
+    }
+
+    private static boolean isSeparator(char c) {
+        return c == '/' || c == '\\';
     }
 
     private static String[] toArray(String value) {

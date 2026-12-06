@@ -231,7 +231,7 @@ class Sitemesh3LayoutFinderSpec extends Specification {
                        'x:/../../../main', '%2e%2e/%2e%2e/main', 'main%2f..',
                        '../WEB-INF../main', '../WEB-INFfile:/tmp/main', '../WEB-INF/grails-app/views/file:/tmp/main',
                        '../grails-app/views/classpath:main', '../../..', '../../',
-                       '../..\\', '../.././']
+                       '../..\\', '../.././', '../WEB-INF\\\\host/share']
     }
 
     void 'a meta layout that reaches above the views directory names no layout'() {
