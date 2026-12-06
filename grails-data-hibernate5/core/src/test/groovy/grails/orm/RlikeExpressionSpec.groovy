@@ -21,6 +21,8 @@ package grails.orm
 import org.hibernate.Criteria
 import org.hibernate.HibernateException
 import org.hibernate.criterion.CriteriaQuery
+import org.hibernate.dialect.CockroachDB192Dialect
+import org.hibernate.dialect.CockroachDB201Dialect
 import org.hibernate.dialect.DB2390Dialect
 import org.hibernate.dialect.DB2390V8Dialect
 import org.hibernate.dialect.DB2400Dialect
@@ -51,6 +53,8 @@ class RlikeExpressionSpec extends Specification {
         new MySQL8Dialect()        | 'name_col rlike ?'
         new Oracle12cDialect()     | ' REGEXP_LIKE (name_col, ?)'
         new PostgreSQL10Dialect()  | 'name_col ~* ?'
+        new CockroachDB192Dialect() | 'name_col ~* ?'
+        new CockroachDB201Dialect() | 'name_col ~* ?'
         new H2Dialect()            | 'name_col REGEXP ?'
         new DB2Dialect()           | ' REGEXP_LIKE (name_col, ?)'
         new DB297Dialect()         | ' REGEXP_LIKE (name_col, ?)'
