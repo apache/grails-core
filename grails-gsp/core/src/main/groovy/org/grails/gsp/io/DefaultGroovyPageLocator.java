@@ -337,23 +337,15 @@ public class DefaultGroovyPageLocator implements GroovyPageLocator, ResourceLoad
     }
 
     /**
-     * Removes a prefix from the start of a URI where a segment ends with it: where the prefix ends with {@code /},
-     * ends the URI, or is followed by {@code /} or {@code \}. So {@code /WEB-INF} is removed from
-     * {@code /WEB-INF/x}, but not from {@code /WEB-INFx}.
+     * Removes a prefix from the start of a URI. What is left of the URI, such as {@code ../x} of {@code /WEB-INF../x}
+     * or {@code file:/x} of {@code /WEB-INFfile:/x}, is checked by {@link #reachesAboveRoot(String)} as it is looked
+     * up, so a URI that is no longer a path in the application once the prefix is removed names no page.
      */
     protected String removePrefix(String uri, String prefix) {
-        if (uri.startsWith(prefix) && endsSegment(uri, prefix)) {
+        if (uri.startsWith(prefix)) {
             uri = uri.substring(prefix.length());
         }
         return uri;
-    }
-
-    private static boolean endsSegment(String uri, String prefix) {
-        if (uri.length() == prefix.length() || prefix.endsWith("/")) {
-            return true;
-        }
-        char next = uri.charAt(prefix.length());
-        return next == '/' || next == '\\';
     }
 
     /**

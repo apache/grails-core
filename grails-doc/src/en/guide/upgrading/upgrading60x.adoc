@@ -1529,9 +1529,9 @@ A view, template or layout is looked up as a path in `grails-app/views` and, whe
 the application (the project directory in development, the web application in a WAR). A name whose path reaches above
 that directory with `..` segments, such as the view `../../../main` given to `render`, or that contains `%`, now names
 no view, as a view that does not exist does. Nor does a name that a resource loader would read as a location of its own,
-such as `file:` or `classpath:` followed by a path, rather than as a path in the application, and `/WEB-INF` is removed
-from the start of a name only where a `/` or `\` follows it, or where it is the whole name. A name that uses `..` and
-stays within it, such as `../shared/main`, works as before.
+such as `file:` or `classpath:` followed by a path, rather than as a path in the application, also once `/WEB-INF` or
+`grails-app/views` is removed from its start. A name that uses `..` and stays within it, such as `../shared/main`, works
+as before.
 
 ==== A JSON or markup view name cannot reach above grails-app/views
 
