@@ -98,8 +98,8 @@ class Sitemesh3LayoutFinderSpec extends Specification {
         paths == ['/shared/main'] as String[]
     }
 
-    @Unroll('a layout name is looked up first by the path cleanPath makes of it: #layoutName')
-    void 'a layout name is looked up first by the path cleanPath makes of it'() {
+    @Unroll('a layout name is looked up by the path cleanPath makes of it: #layoutName')
+    void 'a layout name is looked up by the path cleanPath makes of it'() {
         given:
         Content content = contentWithMetaLayout(layoutName)
 
@@ -114,72 +114,51 @@ class Sitemesh3LayoutFinderSpec extends Specification {
         where:
         layoutName          | path
         'x:y/../main'       | '/layouts/x:main'
+        'a:b'               | '/layouts/a:b'
         'theme:/.'          | '/layouts/theme:/'
         'theme:/child/..'   | '/layouts/theme:/'
         'main\\\\..'        | '/layouts/main'
         // cleanPath keeps the colon's segment, so the steps up stay within the views directory.
         'x:y/../../../main' | '/layouts/x:../../main'
         '../x:y/../../main' | '/layouts/../x:../main'
+        // An empty segment that a step up leaves at the start is kept, as before; the locator looks //main up
+        // as /main within the views directory.
+        '..\\\\main'        | '//main'
     }
 
-    void 'a layout name without a colon is looked up only by the path cleanPath makes of it'() {
-        given:
-        Content content = contentWithMetaLayout('main\\\\..')
-
-        when:
-        String[] paths = finder.selectDecoratorPaths(content, context)
-
-        then:
-        1 * locator.findViewByPath('/layouts/main') >> null
-        0 * locator.findViewByPath(_)
-        paths.length == 0
-    }
-
-    void 'a layout path never starts with two slashes'() {
-        given: 'a name whose empty segment, after the step up to the views directory, would start the path'
-        Content content = contentWithMetaLayout('..\\\\main')
-
-        when:
-        String[] paths = finder.selectDecoratorPaths(content, context)
-
-        then: 'it is looked up as /main, which //main names on Unix, not as a UNC path on Windows'
-        1 * locator.findViewByPath('/main') >> Mock(GroovyPageScriptSource)
-        0 * locator.findViewByPath(_)
-        paths == ['/main'] as String[]
-    }
-
-    void 'a layout name with a colon is never looked up by a path that starts with two slashes'() {
-        given:
-        Content content = contentWithMetaLayout('..\\\\host/x:y/../main')
-
-        when:
-        String[] paths = finder.selectDecoratorPaths(content, context)
-
-        then: 'the path cleanPath makes of it is looked up first, then the resolved one, with one leading slash'
-        1 * locator.findViewByPath('/layouts/..//host/x:main') >> null
-        1 * locator.findViewByPath('/host/main') >> Mock(GroovyPageScriptSource)
-        0 * locator.findViewByPath(_)
-        paths == ['/host/main'] as String[]
-    }
-
-    @Unroll('a layout name that steps up past a colon and stays within the views directory is used: #layoutName')
-    void 'a layout name that steps up past a colon and stays within the views directory is used'() {
+    @Unroll('a layout name whose path names no layout names no other layout: #layoutName')
+    void 'a layout name whose path names no layout names no other layout'() {
         given:
         Content content = contentWithMetaLayout(layoutName)
 
         when:
         String[] paths = finder.selectDecoratorPaths(content, context)
 
-        then:
-        1 * locator.findViewByPath(path) >> Mock(GroovyPageScriptSource)
-        paths == [path] as String[]
+        then: 'only the path cleanPath makes of the name is looked up, a name with a colon included'
+        1 * locator.findViewByPath(path) >> null
+        0 * locator.findViewByPath(_)
+        paths.length == 0
 
         where:
-        layoutName                  | path
-        '../x:y/../layouts/main'    | '/layouts/main'
-        'x:y/../../shared/main'     | '/shared/main'
-        'x:y/../main'               | '/layouts/main'
-        'a:b'                       | '/layouts/a:b'
+        layoutName                | path
+        'x:y/../sub'              | '/layouts/x:sub'
+        'x:y/../../shared/main'   | '/layouts/x:../shared/main'
+        '../x:y/../layouts/main'  | '/layouts/../x:layouts/main'
+        '..\\\\host/x:y/../main'  | '/layouts/..//host/x:main'
+        'main\\\\..'              | '/layouts/main'
+    }
+
+    void 'what is left of a layout path once /WEB-INF is removed may start with two slashes, as before'() {
+        given:
+        Content content = contentWithMetaLayout('../WEB-INF\\\\layouts/main')
+
+        when:
+        String[] paths = finder.selectDecoratorPaths(content, context)
+
+        then: 'the locator looks //layouts/main up within the views directory'
+        1 * locator.findViewByPath('/WEB-INF//layouts/main') >> Mock(GroovyPageScriptSource)
+        0 * locator.findViewByPath(_)
+        paths == ['/WEB-INF//layouts/main'] as String[]
     }
 
     void 'a % that a .. removes is not in the layout path that is looked up'() {
@@ -231,7 +210,7 @@ class Sitemesh3LayoutFinderSpec extends Specification {
                        'x:/../../../main', '%2e%2e/%2e%2e/main', 'main%2f..',
                        '../WEB-INF../main', '../WEB-INFfile:/tmp/main', '../WEB-INF/grails-app/views/file:/tmp/main',
                        '../grails-app/views/classpath:main', '../../..', '../../',
-                       '../..\\', '../.././', '../WEB-INF\\\\host/share']
+                       '../..\\', '../.././']
     }
 
     void 'a meta layout that reaches above the views directory names no layout'() {

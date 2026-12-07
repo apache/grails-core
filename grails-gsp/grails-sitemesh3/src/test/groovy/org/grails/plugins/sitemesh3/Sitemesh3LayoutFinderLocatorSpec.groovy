@@ -29,7 +29,7 @@ import org.grails.gsp.GroovyPageResourceLoader
 import org.grails.web.gsp.io.GrailsConventionGroovyPageLocator
 import org.grails.web.util.WebUtils
 import org.springframework.core.io.DefaultResourceLoader
-import org.springframework.core.io.FileSystemResource
+import org.springframework.core.io.FileUrlResource
 import org.springframework.mock.web.MockHttpServletRequest
 import org.springframework.mock.web.MockServletContext
 import org.springframework.web.context.support.GenericWebApplicationContext
@@ -40,7 +40,7 @@ import spock.lang.Unroll
 
 /**
  * Selects layouts through a real locator, with the loaders a development application has: the GSP resource loader,
- * whose base resource is the project directory, and the web application context. It asserts which layout is
+ * whose base resource is the project directory as a {@code file:} URL, and the web application context. It asserts which layout is
  * resolved, not only which path the locator is asked for.
  */
 class Sitemesh3LayoutFinderLocatorSpec extends Specification {
@@ -78,7 +78,7 @@ class Sitemesh3LayoutFinderLocatorSpec extends Specification {
         applicationContext.refresh()
 
         GrailsConventionGroovyPageLocator locator = new GrailsConventionGroovyPageLocator()
-        locator.addResourceLoader(new GroovyPageResourceLoader(baseResource: new FileSystemResource(projectDir.toFile().absolutePath + '/')))
+        locator.addResourceLoader(new GroovyPageResourceLoader(baseResource: new FileUrlResource(projectDir.toUri().toURL())))
         locator.addResourceLoader(applicationContext)
 
         finder = new Sitemesh3LayoutFinder(locator)
@@ -114,6 +114,21 @@ class Sitemesh3LayoutFinderLocatorSpec extends Specification {
         'theme:/.'          | '/layouts/theme:/'
         'theme:/child/..'   | '/layouts/theme:/'
         'main\\\\..'        | '/layouts/main'
+        // What is left once the locator removes /WEB-INF starts with two slashes; it is looked up within the views
+        // directory, as before.
+        '../WEB-INF\\\\layouts/main' | '/WEB-INF//layouts/main'
+    }
+
+    @Unroll('a layout name that cleanPath keeps past a colon names no other layout: #layoutName')
+    void 'a layout name that cleanPath keeps past a colon names no other layout'() {
+        given: 'layouts/main.gsp and shared/main.gsp, and no directory named x: or x:..'
+        request.setAttribute(WebUtils.LAYOUT_ATTRIBUTE, layoutName)
+
+        expect: 'the path cleanPath makes of the name names no file, so no layout is used, as before'
+        finder.selectDecoratorPaths(emptyContent(), context).length == 0
+
+        where:
+        layoutName << ['x:y/../../shared/main', '../x:y/../layouts/main', 'x:y/../../layouts/main']
     }
 
     @Unroll('a layout name whose layout is missing names no other layout: #layoutName')
@@ -140,9 +155,9 @@ class Sitemesh3LayoutFinderLocatorSpec extends Specification {
 
         where:
         layoutName << ['../../../../outside', '../WEB-INF../outside', '%2e%2e/%2e%2e/%2e%2e/%2e%2e/outside',
-                       // Before the finder resolved a name's segments past a colon, cleanPath kept these as they
-                       // were, so they named no file; they check that a resolved path that names a location once the
-                       // locator removes its prefix is refused.
+                       // What is left of these once the locator removes /WEB-INF or grails-app/views names a
+                       // location, or starts with two slashes.
+                       '../WEB-INF/OUTSIDE/outside', '../WEB-INF\\\\OUTSIDE/outside',
                        '../WEB-INFfile:OUTSIDE/outside', '../WEB-INFgrails-app/views/file:OUTSIDE/outside',
                        '../grails-app/views/grails-app/views/file:OUTSIDE/outside',
                        '../WEB-INFclasspath:/org/grails/plugins/sitemesh3/outsideViews',
