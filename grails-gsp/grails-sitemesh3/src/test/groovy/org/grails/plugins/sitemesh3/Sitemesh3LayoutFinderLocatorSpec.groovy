@@ -34,6 +34,7 @@ import org.springframework.mock.web.MockHttpServletRequest
 import org.springframework.mock.web.MockServletContext
 import org.springframework.web.context.support.GenericWebApplicationContext
 
+import spock.lang.Requires
 import spock.lang.Specification
 import spock.lang.TempDir
 import spock.lang.Unroll
@@ -65,11 +66,6 @@ class Sitemesh3LayoutFinderLocatorSpec extends Specification {
         // A file named ...gsp, which the layout names ../.. and ../WEB-INF.. name once .gsp is added (and, for the
         // second, /WEB-INF removed).
         Files.writeString(views.resolve('...gsp'), 'dots')
-        // A file named .gsp in a directory named theme:, which theme:/. names: cleanPath leaves what precedes a colon.
-        Files.createDirectories(views.resolve('layouts/theme:'))
-        Files.writeString(views.resolve('layouts/theme:/.gsp'), 'theme')
-        // A view whose name starts with WEB-INF and has a colon, which ../WEB-INF2025:main names from /layouts.
-        Files.writeString(views.resolve('WEB-INF2025:main.gsp'), 'webinf2025')
         // Above the project directory, which grails-app/views/../../.. reaches.
         Files.writeString(tempDir.resolve('outside.gsp'), 'outside')
         outside = tempDir.toAbsolutePath().toString().replace('\\', '/')
@@ -113,14 +109,37 @@ class Sitemesh3LayoutFinderLocatorSpec extends Specification {
         'main/sub/..'       | '/layouts/main'
         '../layouts/main/.' | '/layouts/main'
         '../../.'           | '/..'
-        'theme:/.'          | '/layouts/theme:/'
-        'theme:/child/..'   | '/layouts/theme:/'
         'main\\\\..'        | '/layouts/main'
         // What is left once the locator removes /WEB-INF starts with two slashes; it is looked up within the views
         // directory, as before.
         '../WEB-INF\\\\layouts/main' | '/WEB-INF//layouts/main'
-        // The locator removes /WEB-INF only from the start of the path it is given, so this is looked up as it is.
-        '../WEB-INF2025:main' | '/layouts/../WEB-INF2025:main'
+    }
+
+    // Windows allows no colon in a file name, so the directory named theme: cannot be made there.
+    @Requires({ !os.windows })
+    @Unroll('a layout name that stays in a directory named theme: is resolved: #layoutName')
+    void 'a layout name that stays in a directory named theme: is resolved'() {
+        given: 'a file named .gsp in a directory named theme:, as cleanPath keeps what precedes the colon in each name'
+        Files.createDirectories(views.resolve('layouts/theme:'))
+        Files.writeString(views.resolve('layouts/theme:/.gsp'), 'theme')
+        request.setAttribute(WebUtils.LAYOUT_ATTRIBUTE, layoutName)
+
+        expect:
+        finder.selectDecoratorPaths(emptyContent(), context) == ['/layouts/theme:/'] as String[]
+
+        where:
+        layoutName << ['theme:/.', 'theme:/child/..']
+    }
+
+    // Windows allows no colon in a file name, so the view named WEB-INF2025:main.gsp cannot be made there.
+    @Requires({ !os.windows })
+    void 'a layout name that names a view whose name starts with WEB-INF and has a colon is resolved'() {
+        given: 'a view named WEB-INF2025:main.gsp, which ../WEB-INF2025:main names from /layouts'
+        Files.writeString(views.resolve('WEB-INF2025:main.gsp'), 'webinf2025')
+        request.setAttribute(WebUtils.LAYOUT_ATTRIBUTE, '../WEB-INF2025:main')
+
+        expect: 'the locator removes /WEB-INF only from the start of the path it is given, so it looks this up as it is'
+        finder.selectDecoratorPaths(emptyContent(), context) == ['/layouts/../WEB-INF2025:main'] as String[]
     }
 
     @Unroll('a layout name that cleanPath keeps past a colon names no other layout: #layoutName')
