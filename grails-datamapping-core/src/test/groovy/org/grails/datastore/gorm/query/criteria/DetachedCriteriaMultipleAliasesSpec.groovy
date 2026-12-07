@@ -113,6 +113,29 @@ class DetachedCriteriaMultipleAliasesSpec extends Specification {
         ]
     }
 
+    void "a second-level path declared from the first alias and from a later one keeps each alias once, and only the later one names its origin"() {
+        given:
+        ContextCriteria criteria = criteriaOn(new AliasKeepingContext())
+
+        when:
+        criteria.createAlias('children', 'c1')
+        criteria.createAlias('children', 'c2')
+        criteria.createAlias('c2.related', 'r2')
+        criteria.createAlias('c1.related', 'r1')
+        criteria.createAlias('c1.related', 'r1')
+        criteria.createAlias('c1.related', 'r1b')
+        criteria.createAlias('c1.related', 'r1b')
+
+        then:
+        declared(criteria) == [
+                ['children', 'c1', null],
+                ['children', 'c2', null],
+                ['children.related', 'r2', 'c2.related'],
+                ['children.related', 'r1', null],
+                ['children.related', 'r1b', null]
+        ]
+    }
+
     void "a datastore that does not opt in keeps the latest alias of a path, as it always has"() {
         given:
         ContextCriteria criteria = criteriaOn(new KeyValueMappingContext('test'))
