@@ -160,14 +160,16 @@ class GrailsConventionGroovyPageLocatorPathSpec extends Specification {
         page
     }
 
-    void '/WEB-INF is removed from the start of a view name only where a segment ends with it'() {
-        given: 'a page at the root of the project, in a directory whose name starts with WEB-INF'
-        Files.createDirectories(projectDir.resolve('WEB-INFx'))
-        Files.writeString(projectDir.resolve('WEB-INFx/page.gsp'), 'page')
+    void '/WEB-INF is removed from the start of a view name as before, and what is left is checked as it is looked up'() {
+        given: 'a page named ...gsp in the views directory'
+        Files.writeString(projectDir.resolve('grails-app/views/...gsp'), 'dots')
 
-        expect:
-        locator.findViewByPath('/WEB-INFx/page') != null
+        expect: 'what is left of /WEB-INF...gsp is ...gsp, a page in the views directory'
+        locator.findViewByPath('/WEB-INF..').scriptAsString == 'dots'
         locator.findViewByPath('/WEB-INF/grails-app/views/shared/main') != null
+
+        and: 'what is left of /WEB-INF../outside reaches above the views directory'
         locator.findViewByPath('/WEB-INF../outside') == null
+        locator.findViewByPath('/WEB-INF../../../outside') == null
     }
 }
