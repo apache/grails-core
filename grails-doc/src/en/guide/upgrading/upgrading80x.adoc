@@ -5043,12 +5043,15 @@ As of Grails 8.0.1, with `grails.plugin.springsecurity.rest.token.storage.jwt.us
 ==== A Subquery Compared With an Association of the Enclosing Root Alias Restricts the Rows
 
 On Hibernate 7, a subquery in a `where` query that compares a property with an association of the enclosing query's
-root alias, such as `exists(Club.where { id == t.club.id }.property('name'))` inside `Team.where { def t = Team ... }`
-or `id == t.club`, dropped that comparison on 8.0.0, so the enclosing query returned rows it should not have. It now
-restricts them, as on Grails 7. An association compared with its identifier (`t.club.id`) or with a value that is not
-an entity, which threw on 8.0.0, now runs. The old result
-contradicted the query, so there is nothing to keep it for; an application that relied on the extra rows adds them back
-with an explicit `or` in the enclosing query.
+root alias, written `id == t.club` inside `Team.where { def t = Team ... }`, dropped that comparison on 8.0.0, so the
+enclosing query returned rows it should not have. It now restricts them, as on Grails 7. The form that names the
+identifier of the association, `exists(Club.where { id == t.club.id }.property('name'))`, is a different case: it threw
+on 8.0.0, and it now runs and restricts. The old result of `id == t.club` contradicted the query, so there is nothing to
+keep it for; an application that relied on the extra rows adds them back with an explicit `or` in the enclosing query.
+
+A name that a `where` query declares as an alias for the queried class, `def t = Team`, is known to that query and to the
+subqueries inside it, and to no other. A variable of the same name in another method of the class, or in a sibling query,
+is a variable: `t.author.name` in it is the value of a map the method holds, and not a path through an alias.
 
 A detached criteria that declares an alias for the queried class, such as `new DetachedCriteria(Book, 'b')`, also
 resolves a property named through the alias outside a subquery, as in `eq('b.title', 'Example')`, a sort by `b.title`

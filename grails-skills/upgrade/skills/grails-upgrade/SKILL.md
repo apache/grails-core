@@ -1569,6 +1569,14 @@ protected void onPersistenceEvent(AbstractPersistenceEvent event) {
 
 Apply this part when the application is on Grails 7 or on Grails 8.0.0.
 
+## GORM for Hibernate 7: a subquery compared with an association of the enclosing root alias
+
+As of 8.0.1, a subquery in a `where` query that compares a property with an association of the enclosing query's root alias restricts the enclosing query's rows, as it does on Grails 7. On 8.0.0 the comparison `id == t.club`, inside `Team.where { def t = Team ... }`, was dropped, so the enclosing query returned rows it should not have. The form that names the identifier, `exists(Club.where { id == t.club.id }.property('name'))`, threw on 8.0.0 and now runs and restricts.
+
+- The old result of `id == t.club` contradicted the query, so there is no setting to keep it.
+- Search the `where` queries that declare an alias for the queried class, `def t = Team`, and use it inside `exists(...)` or another subquery. An application that relied on the extra rows adds them back with an explicit `or` in the enclosing query.
+- A name that a `where` query declares as an alias, `def t = Team`, is known to that query and to its subqueries only. A variable of the same name in another method or in a sibling query is a variable, so `t.author.name` there is the value of a map, not a path through an alias.
+
 ## GORM for Hibernate 7: Custom User Types
 
 - Custom `UserType` implementations must be rewritten for the Hibernate 7 contract (generic in the Java type, `getSqlType()`, position-based `nullSafeGet()` / `nullSafeSet()`). A type that spans several columns implements `CompositeUserType`; the columns of its `type` mapping are assigned to the embeddable's attributes in the alphabetical order of the attribute names, which is also the index `getPropertyValue()` and `instantiate()` use, where Hibernate 5 followed `getPropertyNames()`. Check the column-to-attribute assignment of every multi-column type when porting it.

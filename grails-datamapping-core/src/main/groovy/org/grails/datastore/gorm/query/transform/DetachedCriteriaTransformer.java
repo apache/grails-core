@@ -195,6 +195,8 @@ public class DetachedCriteriaTransformer extends ClassCodeVisitorSupport {
         } finally {
             currentClassNode = null;
             detachedCriteriaVariables.clear();
+            aliases.clear();
+            aliasExpressions.clear();
         }
     }
 
@@ -204,11 +206,24 @@ public class DetachedCriteriaTransformer extends ClassCodeVisitorSupport {
             super.visitMethod(node);
         } finally {
             detachedCriteriaVariables.clear();
+            // an alias belongs to the method that declares it: a later method may use the same name for a local variable
+            aliases.clear();
+            aliasExpressions.clear();
         }
     }
 
     @Override
     public void visitField(FieldNode node) {
+        try {
+            visitFieldNode(node);
+        } finally {
+            // an alias belongs to the field that declares it, as to the method: fields are visited before methods
+            aliases.clear();
+            aliasExpressions.clear();
+        }
+    }
+
+    private void visitFieldNode(FieldNode node) {
         ClassNode classNode = node.getOwner();
         if (node.isStatic() && AstUtils.isDomainClass(classNode)) {
             Expression initialExpression = node.getInitialExpression();
@@ -272,6 +287,10 @@ public class DetachedCriteriaTransformer extends ClassCodeVisitorSupport {
 
     @Override
     public void visitDeclarationExpression(DeclarationExpression expression) {
+        inAliasScope(() -> visitDeclarationExpressionInScope(expression));
+    }
+
+    private void visitDeclarationExpressionInScope(DeclarationExpression expression) {
         Expression initializationExpression = expression.getRightExpression();
         if (initializationExpression instanceof MethodCallExpression) {
             MethodCallExpression call = (MethodCallExpression) initializationExpression;
@@ -438,8 +457,30 @@ public class DetachedCriteriaTransformer extends ClassCodeVisitorSupport {
         return newClosureExpression;
     }
 
+    /**
+     * Runs the visit with the aliases the where queries inside it declare kept to it: an alias belongs to the query that
+     * declares it, and to the subqueries inside it, not to the next query or the next subquery, which may use the name
+     * for a local variable.
+     */
+    private void inAliasScope(Runnable visit) {
+        Map<String, Object> previousAliases = new HashMap<>(aliases);
+        Set<Expression> previousAliasExpressions = new HashSet<>(aliasExpressions);
+        try {
+            visit.run();
+        } finally {
+            aliases.clear();
+            aliases.putAll(previousAliases);
+            aliasExpressions.clear();
+            aliasExpressions.addAll(previousAliasExpressions);
+        }
+    }
+
     @Override
     public void visitMethodCallExpression(MethodCallExpression call) {
+        inAliasScope(() -> visitMethodCallExpressionInScope(call));
+    }
+
+    private void visitMethodCallExpressionInScope(MethodCallExpression call) {
         Expression objectExpression = call.getObjectExpression();
         Expression method = call.getMethod();
         Expression arguments = call.getArguments();
@@ -613,6 +654,10 @@ public class DetachedCriteriaTransformer extends ClassCodeVisitorSupport {
 
     @Override
     public void visitStaticMethodCallExpression(StaticMethodCallExpression call) {
+        inAliasScope(() -> visitStaticMethodCallExpressionInScope(call));
+    }
+
+    private void visitStaticMethodCallExpressionInScope(StaticMethodCallExpression call) {
         String method = call.getMethod();
         Expression arguments = call.getArguments();
         if (isCandidateWhereMethod(method, arguments)) {
