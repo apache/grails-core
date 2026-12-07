@@ -118,6 +118,18 @@ class GroovyPageLayoutFinderLocatorSpec extends Specification {
         'theme:/.'          | '/layouts/theme:/'
         'theme:/child/..'   | '/layouts/theme:/'
         'main\\\\..'        | '/layouts/main'
+        // What is left once the locator removes /WEB-INF starts with two slashes; it is looked up within the views
+        // directory, as before.
+        '../WEB-INF\\\\layouts/main' | '/WEB-INF//layouts/main'
+    }
+
+    @Unroll('a layout name that cleanPath keeps past a colon names no other layout: #name')
+    void 'a layout name that cleanPath keeps past a colon names no other layout'() {
+        expect: 'with layouts/main.gsp and shared/main.gsp, and no directory named x: or x:.., no layout is used, as before'
+        layoutFinder.getNamedDecorator(request, name, false) == null
+
+        where:
+        name << ['x:y/../../shared/main', '../x:y/../layouts/main', 'x:y/../../layouts/main']
     }
 
     @Unroll('a layout name whose layout is missing names no other layout: #name')
@@ -142,6 +154,8 @@ class GroovyPageLayoutFinderLocatorSpec extends Specification {
         name << ['../../../../outside', 'x\\y/../../../../outside', '../WEB-INF../outside',
                  '../WEB-INFfile:OUTSIDE/outside', '../WEB-INFgrails-app/views/file:OUTSIDE/outside',
                  '../grails-app/views/file:OUTSIDE/outside', '../grails-app/views/grails-app/views/file:OUTSIDE/outside',
-                 '../WEB-INF/grails-app/views/file:OUTSIDE/outside']
+                 '../WEB-INF/grails-app/views/file:OUTSIDE/outside',
+                 // What is left of these once the locator removes /WEB-INF starts with two slashes.
+                 '../WEB-INF/OUTSIDE/outside', '../WEB-INF\\\\OUTSIDE/outside']
     }
 }
