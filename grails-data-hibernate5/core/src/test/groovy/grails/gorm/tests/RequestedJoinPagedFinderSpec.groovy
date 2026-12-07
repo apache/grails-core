@@ -393,6 +393,7 @@ class RequestedJoinPagedFinderSpec extends GrailsDataTckSpec<GrailsDataHibernate
     private final Map<String, Closure> calls = [:]
 
     void setupSpec() {
+        manager.configuration['grails.gorm.leftJoinAssociationSort'] = false
         manager.configuration['grails.gorm.default.mapping'] = {
             id generator: 'identity'
         }
