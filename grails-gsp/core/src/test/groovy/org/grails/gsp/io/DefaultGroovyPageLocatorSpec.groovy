@@ -154,6 +154,44 @@ class DefaultGroovyPageLocatorSpec extends Specification {
         passingLocator.findPageInBinding('plugin', '/shared/plugin.gsp', null) != null
     }
 
+    @Requires({ !os.windows })
+    void 'a binary plugin\'s project directory reads a backslash as part of a file name, as Unix does'() {
+        given: 'a directory named ..\\..\\shared, which Unix reads as one name, inside a plugin views directory'
+        Path pluginDir = tempDir.resolve('plugin')
+        Files.createDirectories(pluginDir.resolve('grails-app/views/a/..\\..\\shared'))
+        Files.writeString(pluginDir.resolve('grails-app/views/a/..\\..\\shared/plugin.gsp'), 'plugin')
+        and: 'a directory named a\\b, from which ../.. reaches a file above the views directory'
+        Files.createDirectories(pluginDir.resolve('grails-app/views/a\\b'))
+        Files.writeString(pluginDir.resolve('grails-app/outside.gsp'), 'outside')
+        DefaultGroovyPageLocator locator = new DefaultGroovyPageLocator(pluginManager: pluginManagerWith(pluginDir))
+
+        expect: 'no segment is .., so the URI stays in the views directory and names the file'
+        locator.findPage('/a/..\\..\\shared/plugin.gsp') != null
+        locator.findPageInBinding('plugin', '/a/..\\..\\shared/plugin.gsp', null) != null
+
+        and: 'read with / alone, a .. still climbs out of it'
+        locator.findPage('/a\\b/../../outside.gsp') == null
+        locator.findPageInBinding('plugin', '/a\\b/../../outside.gsp', null) == null
+    }
+
+    @Requires({ os.windows })
+    void 'a binary plugin\'s project directory reads a backslash as a separator, as Windows does'() {
+        given:
+        Path pluginDir = tempDir.resolve('plugin')
+        Files.createDirectories(pluginDir.resolve('grails-app/views/book/chapter'))
+        Files.createDirectories(pluginDir.resolve('grails-app/views/shared'))
+        Files.writeString(pluginDir.resolve('grails-app/views/shared/plugin.gsp'), 'plugin')
+        DefaultGroovyPageLocator locator = new DefaultGroovyPageLocator(pluginManager: pluginManagerWith(pluginDir))
+
+        expect: 'book\\chapter is two directories, so the two .. return to the views directory'
+        locator.findPage('/book\\chapter/../../shared/plugin.gsp') != null
+        locator.findPageInBinding('plugin', '/book\\chapter/../../shared/plugin.gsp', null) != null
+
+        and: 'a third .. leaves it'
+        locator.findPage('/book\\chapter/../../../outside.gsp') == null
+        locator.findPageInBinding('plugin', '/book\\chapter/../../../outside.gsp', null) == null
+    }
+
     private GrailsPluginManager pluginManagerWith(Path projectDirectory) {
         BinaryGrailsPlugin plugin = Stub {
             getProjectDirectory() >> projectDirectory.toFile()
