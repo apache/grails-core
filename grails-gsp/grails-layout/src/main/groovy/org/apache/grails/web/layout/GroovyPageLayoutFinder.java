@@ -18,6 +18,8 @@
  */
 package org.apache.grails.web.layout;
 
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 
@@ -63,6 +65,7 @@ public class GroovyPageLayoutFinder implements ApplicationListener<ContextRefres
     private static final Logger LOG = LoggerFactory.getLogger(GrailsLayoutDecoratorMapper.class);
     private static final long LAYOUT_CACHE_EXPIRATION_MILLIS = Long.getLong("grails.gsp.reload.interval", 5000);
     private static final String LAYOUTS_PATH = "/layouts";
+    private static final String VIEW_SUFFIX = ".gsp";
 
     private static final int ORDER = Ordered.LOWEST_PRECEDENCE - 1;
 
@@ -197,10 +200,17 @@ public class GroovyPageLayoutFinder implements ApplicationListener<ContextRefres
             }
         }
 
+        // The layout is looked up by the path cleanPath makes of the name, the one it was looked up by before, and
+        // only when the locator looks that path up within the views directory.
+        String path = GrailsResourceUtils.cleanPath(GrailsResourceUtils.appendPiecesForUri(LAYOUTS_PATH, name));
+        if (!isLookedUpWithinViews(path)) {
+            LOG.debug("Layout name [{}] names no path within the views directory; no layout", name);
+            return null;
+        }
+
         View view;
         try {
-            view = viewResolver.resolveViewName(GrailsResourceUtils.cleanPath(GrailsResourceUtils.appendPiecesForUri(LAYOUTS_PATH, name)),
-                    request.getLocale());
+            view = viewResolver.resolveViewName(path, request.getLocale());
             // it's only possible to check that GroovyPageView exists
             if (viewMustExist && !(view instanceof AbstractGrailsView)) {
                 view = null;
@@ -218,6 +228,73 @@ public class GroovyPageLayoutFinder implements ApplicationListener<ContextRefres
             decoratorCache.put(name, new DecoratorCacheValue(d));
         }
         return d;
+    }
+
+    /**
+     * Whether the locator looks a layout path up within the views directory: the path has no {@code %}, which a
+     * resource loader that decodes it would read, as in {@code %2e%2e}, and neither the path with the {@code .gsp} the
+     * locator adds nor that path with its segments resolved, as a resource loader that resolves them reads it, leaves
+     * the views directory. {@code cleanPath} leaves a {@code ..} it has nothing to remove for, and the segments before
+     * a colon, as they are, so {@code /layouts/../WEB-INFfile:/x} is one such path: resolved, it is
+     * {@code /WEB-INFfile:/x}.
+     */
+    private static boolean isLookedUpWithinViews(String path) {
+        if (path.indexOf('%') >= 0) {
+            return false;
+        }
+        String lookedUp = path + VIEW_SUFFIX;
+        String resolved = resolvedWithinViews(lookedUp);
+        return resolved != null && !leavesViewsOnceLookedUp(lookedUp) && !leavesViewsOnceLookedUp(resolved);
+    }
+
+    /**
+     * The path with its {@code .} and {@code ..} segments resolved, as the file system resolves them, or {@code null}
+     * when it steps above the views directory.
+     */
+    private static String resolvedWithinViews(String path) {
+        List<String> segments = new ArrayList<>();
+        for (String segment : path.replace('\\', '/').split("/")) {
+            if (segment.isEmpty() || ".".equals(segment)) {
+                continue;
+            }
+            if ("..".equals(segment)) {
+                if (segments.isEmpty()) {
+                    return null;
+                }
+                segments.remove(segments.size() - 1);
+            } else {
+                segments.add(segment);
+            }
+        }
+        return "/" + String.join("/", segments);
+    }
+
+    /**
+     * Whether the locator would look a layout path up outside the views directory. The locator removes
+     * {@code /WEB-INF} and {@code grails-app/views/} from the start of a path before looking it up, so what is left
+     * of a path such as {@code /WEB-INF../x} or {@code /WEB-INFfile:/x} is no longer a path in the application: it
+     * starts with {@code ..}, or has a colon in its first segment, which a resource loader reads as a location of its
+     * own, such as {@code file:/x} or {@code classpath:x}. A path that still starts with {@code /}, such as
+     * {@code /layouts/a:b}, is looked up as it is. The locator adds {@code .gsp} to a path before it removes the
+     * prefixes, so the path is checked with it: {@code /WEB-INF...gsp} is looked up as {@code ...gsp}, a file in the
+     * views directory, while {@code /WEB-INF../x.gsp} is looked up as {@code ../x.gsp}.
+     */
+    private static boolean leavesViewsOnceLookedUp(String lookedUp) {
+        if (lookedUp.startsWith(GrailsResourceUtils.WEB_INF)) {
+            lookedUp = lookedUp.substring(GrailsResourceUtils.WEB_INF.length());
+        }
+        if (lookedUp.startsWith("/" + GrailsResourceUtils.VIEWS_DIR_PATH)) {
+            lookedUp = lookedUp.substring(GrailsResourceUtils.VIEWS_DIR_PATH.length() + 1);
+        }
+        if (lookedUp.startsWith(GrailsResourceUtils.VIEWS_DIR_PATH)) {
+            lookedUp = lookedUp.substring(GrailsResourceUtils.VIEWS_DIR_PATH.length());
+        }
+        if (lookedUp.startsWith("/") || lookedUp.startsWith("\\")) {
+            return false;
+        }
+        int separator = lookedUp.indexOf('/');
+        String first = separator < 0 ? lookedUp : lookedUp.substring(0, separator);
+        return "..".equals(first) || first.indexOf(':') >= 0;
     }
 
     private Decorator resolveDecorator(HttpServletRequest request, GroovyObject controller, String controllerName,
