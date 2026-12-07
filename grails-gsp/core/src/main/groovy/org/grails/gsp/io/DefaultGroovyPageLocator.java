@@ -30,6 +30,7 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.concurrent.ConcurrentMap;
 import java.util.concurrent.CopyOnWriteArraySet;
+import java.util.regex.Pattern;
 
 import org.apache.commons.logging.Log;
 import org.apache.commons.logging.LogFactory;
@@ -68,6 +69,9 @@ public class DefaultGroovyPageLocator implements GroovyPageLocator, ResourceLoad
     private static final String PLUGINS_PATH = "/plugins/";
     private static final String BLANK = "";
     protected Collection<ResourceLoader> resourceLoaders = new ConcurrentLinkedQueue<>();
+    /** The separators a resource loader and Windows read in a URI: {@code /} and {@code \}. */
+    private static final Pattern SEPARATORS = Pattern.compile("[/\\\\]");
+
     protected GrailsPluginManager pluginManager;
     private ConcurrentMap<String, String> precompiledGspMap;
     protected boolean warDeployed = Environment.isWarDeployed();
@@ -417,12 +421,12 @@ public class DefaultGroovyPageLocator implements GroovyPageLocator, ResourceLoad
      * empty or {@code .} segment is not a directory, so a {@code ..} after one climbs out of the directory before it.
      */
     private static boolean hasParentSegment(String uri) {
-        return climbsAboveStart(uri, "/") || climbsAboveStart(uri, "[/\\\\]");
+        return climbsAboveStart(uri.split("/")) || climbsAboveStart(SEPARATORS.split(uri));
     }
 
-    private static boolean climbsAboveStart(String uri, String separators) {
+    private static boolean climbsAboveStart(String[] segments) {
         int depth = 0;
-        for (String segment : uri.split(separators)) {
+        for (String segment : segments) {
             if ("..".equals(segment)) {
                 if (depth == 0) {
                     return true;
