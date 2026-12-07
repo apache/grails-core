@@ -136,7 +136,6 @@ sourceSets {
 
 apply {
     from rootProject.layout.projectDirectory.file('gradle/hibernate7-test-config.gradle')
-    from rootProject.layout.projectDirectory.file('gradle/postgres-test-config.gradle')
     from rootProject.layout.projectDirectory.file('gradle/grails-data-tck-config.gradle')
     from rootProject.layout.projectDirectory.file('gradle/docs-config.gradle')
 }
