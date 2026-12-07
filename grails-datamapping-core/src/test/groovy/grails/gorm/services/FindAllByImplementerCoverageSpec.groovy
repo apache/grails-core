@@ -113,6 +113,8 @@ interface FinderItemService {
             'List<FinderItem> findAllByCodeIsNotNullAndAge(Integer age)',
             'List<FinderItem> findAllByCodeIsNull(Map args)',
             'List<FinderItem> findAllByAgeBetweenAndCode(Integer low, Integer high, String code)',
+            'List<FinderItem> findAllByAgeNotBetweenAndCode(Integer low, Integer high, String code)',
+            'List<FinderItem> findAllByAgeNotBetweenAndCode(Integer low, Integer high, String code, Map args)',
             'List<FinderItem> findAllByCodeAndAgeBetween(String code, Integer low, Integer high, Map args)',
             'List<FinderItem> findAllByAgeInRange(Range<Integer> ages)',
             'List<FinderItem> findAllByAgeInRangeAndCode(IntRange ages, String code)'
@@ -160,6 +162,53 @@ interface FinderItemService {
         'List<FinderItem> findAllByAgeBetweenAndCode(Integer low, Integer high, Integer code)'            | 'code'   | 'java.lang.Integer'
         'List<FinderItem> findAllByCode(List<String> codes)'                                             | 'code'   | 'java.util.List'
         'List<FinderItem> findAllByCodeInListAndAge(List<String> codes, String age)'                      | 'age'    | 'java.lang.String'
+    }
+
+    @Issue('https://github.com/apache/grails-core/pull/17365#discussion_r4830780408')
+    void 'finder signature #signature reports missing predicate arguments without a compiler crash'() {
+        given:
+        def loader = new GroovyClassLoader()
+
+        when:
+        loader.parseClass("""
+import grails.gorm.annotation.Entity
+import grails.gorm.services.Service
+@Entity
+class FinderItem {
+    Integer age
+    Integer score
+}
+interface FinderItemView {
+    Integer getAge()
+}
+@Service(FinderItem)
+interface FinderItemService {
+    $signature
+}
+""")
+
+        then:
+        def exception = thrown(MultipleCompilationErrorsException)
+        exception.message.contains('Cannot implement dynamic finder')
+        exception.message.contains('Not enough arguments for property [score]')
+        !exception.message.contains('ArrayIndexOutOfBoundsException')
+
+        cleanup:
+        loader.close()
+
+        where:
+        signature << [
+            'List<FinderItem> findAllByAgeNotBetweenAndScore(Integer lower, Integer upper)',
+            'List<FinderItem> findAllByAgeNotBetweenOrScore(Integer lower, Integer upper)',
+            'List<FinderItem> listByAgeNotBetweenAndScore(Integer lower, Integer upper)',
+            'FinderItem findByAgeNotBetweenAndScore(Integer lower, Integer upper)',
+            'FinderItem getByAgeNotBetweenAndScore(Integer lower, Integer upper)',
+            'Long countByAgeNotBetweenAndScore(Integer lower, Integer upper)',
+            'FinderItem[] findAllByAgeNotBetweenAndScore(Integer lower, Integer upper)',
+            'List<FinderItemView> findAllByAgeNotBetweenAndScore(Integer lower, Integer upper)',
+            'FinderItemView findByAgeNotBetweenAndScore(Integer lower, Integer upper)',
+            'List<FinderItem> findAllByAgeNotBetweenAndScoreBetween(Integer lower, Integer upper, Integer scoreLower)'
+        ]
     }
 
     void "test dynamic finder with a parameter type incompatible with the matched property fails to compile with a clear message"() {
