@@ -98,7 +98,8 @@ public class DefaultGroovyPageLocator implements GroovyPageLocator, ResourceLoad
 
     public GroovyPageScriptSource findPage(final String uri) {
         if (reachesAboveRoot(uri)) {
-            return null;
+            // A binary plugin's project directory checks the URI as its file system reads it.
+            return findPageInPluginProjectDirectories(uri);
         }
         GroovyPageScriptSource scriptSource = findResourceScriptSource(uri);
         if (scriptSource == null) {
@@ -129,14 +130,15 @@ public class DefaultGroovyPageLocator implements GroovyPageLocator, ResourceLoad
         String contextPath = resolveContextPath(pluginName, uri, binding);
         String fullURI = GrailsResourceUtils.appendPiecesForUri(contextPath, uri);
 
-        if (pluginManager != null && !uriReachesAboveRoot) {
+        if (pluginManager != null) {
             GrailsPlugin grailsPlugin = pluginManager.getGrailsPlugin(pluginName);
             if (grailsPlugin instanceof BinaryGrailsPlugin) {
                 BinaryGrailsPlugin binaryGrailsPlugin = (BinaryGrailsPlugin) grailsPlugin;
                 if (binaryGrailsPlugin.getProjectDirectory() != null) {
+                    // The project directory checks the URI as its file system reads it.
                     scriptSource = resolveViewInPluginProjectDirectory(binaryGrailsPlugin, uri);
                 }
-                else {
+                else if (!uriReachesAboveRoot) {
                     scriptSource = resolveViewInBinaryPlugin(binaryGrailsPlugin, uri);
                 }
             }
@@ -272,6 +274,28 @@ public class DefaultGroovyPageLocator implements GroovyPageLocator, ResourceLoad
             }
         }
 
+        return null;
+    }
+
+    /**
+     * Looks a URI up as a file in the views directory of each binary plugin that has a project directory, for a URI
+     * that {@link #reachesAboveRoot(String)} refuses everywhere else: the project directory checks it as its file
+     * system reads it.
+     */
+    private GroovyPageScriptSource findPageInPluginProjectDirectories(String uri) {
+        if (pluginManager == null) {
+            return null;
+        }
+        List<GrailsPlugin> allPlugins = Arrays.asList(pluginManager.getAllPlugins());
+        Collections.reverse(allPlugins);
+        for (GrailsPlugin plugin : allPlugins) {
+            if (plugin instanceof BinaryGrailsPlugin && ((BinaryGrailsPlugin) plugin).getProjectDirectory() != null) {
+                GroovyPageScriptSource scriptSource = resolveViewInPluginProjectDirectory((BinaryGrailsPlugin) plugin, uri);
+                if (scriptSource != null) {
+                    return scriptSource;
+                }
+            }
+        }
         return null;
     }
 
