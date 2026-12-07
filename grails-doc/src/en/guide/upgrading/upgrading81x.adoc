@@ -105,7 +105,7 @@ Grails 8.1 turns the `grails.gorm.leftJoinAssociationSort` setting on by default
 
 * The instances whose association is `null` are now returned, and `count` and the `totalCount` of a paged list count them. Whether they come first or last depends on how the database sorts nulls. Where they come first, they are on the first page of a paged list, and one of them is what `first` or a `findBy` finder with such a sort returns.
 * A join type that a query requests for the association, such as `join('author', JoinType.INNER)` or `fetch: [author: JoinType.INNER]`, still applies, and so does an inner join that criteria on the association make. Such a query still leaves out the books without an author.
-* With GORM for Hibernate 5, a sort by a property of a collection, such as `Author.list(sort: 'books.title')`, now also keeps the instances whose collection is empty, and a query that asks for the sorted collection to be fetched fetches it. With GORM for Hibernate 7, the setting does not change a sort by a collection.
+* With GORM for Hibernate 5, a sort by a property of a collection, such as `Author.list(sort: 'books.title')`, now also keeps the instances whose collection is empty, and a query that asks for the sorted collection to be fetched fetches it. On a page, with `max` or `offset`, a `'join'` fetch of the sorted collection is filled from the rows of the page, so it holds only the elements on that page; request a left join for it instead, as in `fetch: [books: JoinType.LEFT]`, or leave the fetch out, to have the whole collection loaded when it is first read. With GORM for Hibernate 7, the setting does not change a sort by a collection.
 
 The notes of <<grails-8-0-1,Grails 8.0.1>> describe in detail what the setting changes in each module.
 
