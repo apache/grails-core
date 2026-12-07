@@ -18,6 +18,7 @@
  */
 package grails.gorm.tests
 
+import jakarta.persistence.criteria.JoinType
 import spock.lang.Unroll
 
 import grails.gorm.DetachedCriteria
@@ -29,13 +30,14 @@ import grails.gorm.annotation.Entity
  * its association with an inner join; the expected values of the queries that ran on 8.0.0 are the results of 8.0.0.
  *
  * The data: the club Arsenal with the team First and its player Bukayo, the club Chelsea with the team Second and its
- * player Cole, the team Unattached without a club, and the player Free without a team.
+ * player Cole, the team Unattached without a club, and the player Free without a team. Of the employees, boss manages
+ * worker, and orphan has no manager, as boss has none.
  */
 class CriteriaJunctionAliasBlockSpec extends HibernateGormDatastoreSpec {
 
     void setupSpec() {
         manager.registerDomainClasses(CriteriaJunctionAliasBlockClub, CriteriaJunctionAliasBlockTeam,
-                CriteriaJunctionAliasBlockPlayer)
+                CriteriaJunctionAliasBlockPlayer, CriteriaJunctionAliasBlockEmployee)
     }
 
     void setup() {
@@ -46,7 +48,10 @@ class CriteriaJunctionAliasBlockSpec extends HibernateGormDatastoreSpec {
         new CriteriaJunctionAliasBlockTeam(name: 'Unattached').save(failOnError: true)
         new CriteriaJunctionAliasBlockPlayer(name: 'Bukayo', team: first).save(failOnError: true)
         new CriteriaJunctionAliasBlockPlayer(name: 'Cole', team: second).save(failOnError: true)
-        new CriteriaJunctionAliasBlockPlayer(name: 'Free').save(failOnError: true, flush: true)
+        new CriteriaJunctionAliasBlockPlayer(name: 'Free').save(failOnError: true)
+        CriteriaJunctionAliasBlockEmployee boss = new CriteriaJunctionAliasBlockEmployee(name: 'boss').save(failOnError: true)
+        new CriteriaJunctionAliasBlockEmployee(name: 'worker', manager: boss).save(failOnError: true)
+        new CriteriaJunctionAliasBlockEmployee(name: 'orphan').save(failOnError: true, flush: true)
         manager.session.clear()
     }
 
@@ -69,7 +74,8 @@ class CriteriaJunctionAliasBlockSpec extends HibernateGormDatastoreSpec {
         'a plain block before or with an alias block'    | ['First', 'Second']
         'a plain block after or with an alias block'     | ['First', 'Second']
         'an alias block with a join type after the alias' | ['First']
-        'an alias given to or itself'                     | ['First', 'Second', 'Unattached']
+        'a requested left join and an alias block in or'  | ['First', 'Unattached']
+        'a requested inner join and an alias block in or' | ['First']
 
         query << [
                 { or { club('c') { eq('name', 'Arsenal') }; eq('name', 'Unattached') } },
@@ -84,7 +90,8 @@ class CriteriaJunctionAliasBlockSpec extends HibernateGormDatastoreSpec {
                 { club { isNotNull('name') }; or { club('c') { eq('name', 'Arsenal') }; eq('name', 'Second') } },
                 { or { club('c') { eq('name', 'Arsenal') }; eq('name', 'Second') }; club { isNotNull('name') } },
                 { or { club('c', 1) { eq('name', 'Arsenal') }; eq('name', 'Unattached') } },
-                { or('c') { eq('name', 'First') } }
+                { join('club', JoinType.LEFT); or { club('c') { eq('name', 'Arsenal') }; eq('name', 'Unattached') } },
+                { join('club', JoinType.INNER); or { club('c') { eq('name', 'Arsenal') }; eq('name', 'Unattached') } }
         ]
     }
 
@@ -105,6 +112,34 @@ class CriteriaJunctionAliasBlockSpec extends HibernateGormDatastoreSpec {
                 { or { team { club('c') { eq('name', 'Arsenal') } }; eq('name', 'Free') } },
                 { team { or { club('c') { eq('name', 'Arsenal') }; eq('name', 'Second') } } },
                 { and { team('t') { or { club('c') { eq('name', 'Chelsea') }; eq('name', 'First') } } } }
+        ]
+    }
+
+    /**
+     * An alias block of an association of the queried class itself is joined with an inner join inside a junction, as
+     * on 8.0.0 and as by a detached criteria, so the junction does not match the employees without a manager. A block
+     * that names no alias is joined with a left join there.
+     */
+    @Unroll
+    void 'the employees of a #kind with #description are #expected'() {
+        expect:
+        (kind == 'criteria query' ? CriteriaJunctionAliasBlockEmployee.createCriteria().list(query) :
+                new DetachedCriteria(CriteriaJunctionAliasBlockEmployee).build(query).list())*.name.sort() == expected
+
+        where:
+        kind                | description                                                | expected
+        'criteria query'    | 'a self-referencing alias block in or that tests for null' | []
+        'criteria query'    | 'a self-referencing alias block in or'                     | ['worker']
+        'detached criteria' | 'a self-referencing alias block in or that tests for null' | []
+        'detached criteria' | 'a self-referencing alias block in or'                     | ['worker']
+        'criteria query'    | 'a self-referencing block without an alias in or'          | ['orphan', 'worker']
+
+        query << [
+                { or { manager('m') { isNull('name') }; eq('name', 'nobody') } },
+                { or { manager('m') { eq('name', 'boss') }; eq('name', 'orphan') } },
+                { or { manager('m') { isNull('name') }; eq('name', 'nobody') } },
+                { or { manager('m') { eq('name', 'boss') }; eq('name', 'orphan') } },
+                { or { manager { eq('name', 'boss') }; eq('name', 'orphan') } }
         ]
     }
 
@@ -183,5 +218,15 @@ class CriteriaJunctionAliasBlockPlayer {
 
     static constraints = {
         team nullable: true
+    }
+}
+
+@Entity
+class CriteriaJunctionAliasBlockEmployee {
+    String name
+    CriteriaJunctionAliasBlockEmployee manager
+
+    static constraints = {
+        manager nullable: true
     }
 }

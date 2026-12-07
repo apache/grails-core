@@ -237,7 +237,9 @@ public class CriteriaMethodInvoker {
     protected Object tryAssociationOrJunction(String name, CriteriaMethods method, Object... args) {
         // inside and, or and not, a block may name an alias for its association before its closure, as it could
         // when the criteria that open the junction evaluated the closure of the junction themselves. Those criteria
-        // read nothing between the alias and the closure, so a join type given there is ignored
+        // read nothing between the alias and the closure, so a join type given there is ignored, and they give the
+        // association no join type of their own, so such a block keeps the join type that the query requests for
+        // its association, and otherwise the inner join of its criteria, also for a self-referencing association
         final String alias = method == null && isInJunction() && args.length > 1 &&
                 args[0] instanceof CharSequence && args[args.length - 1] instanceof Closure ? args[0].toString() : null;
         if (alias == null && !isAssociationQueryMethod(args) && !isAssociationQueryWithJoinSpecificationMethod(args)) {
@@ -302,8 +304,8 @@ public class CriteriaMethodInvoker {
                     // a block inside a junction inside another block is joined once the closure of the query has
                     // been evaluated, see joinBlocksInJunctions
                     boolean joinedLater = junctionDepth > 0 && oldDetachedCriteria instanceof DetachedAssociationCriteria<?>;
-                    if (!embedded) {
-                        if (hasMoreThanOneArg && alias == null) {
+                    if (!embedded && alias == null) {
+                        if (hasMoreThanOneArg) {
                             // a block inside a junction keeps the join type that the query already requests for its
                             // association, also over a join type of its own, so the junction can match the rows of
                             // that join
