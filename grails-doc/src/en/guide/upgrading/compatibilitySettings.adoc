@@ -23,10 +23,10 @@ This page lists every such setting. The upgrade notes of the release that adds a
 
 [cols="3,5,2,2,2,2,2", options="header"]
 |===
-| Setting | What it changes | Added in | Grails 7 default | Grails 8.0 default | Grails 8.1 default (planned) | Removed in
+| Setting | What it changes | Added in | Grails 7 default | Grails 8.0 default | Grails 8.1 default | Removed in
 
 | `grails.gorm.leftJoinAssociationSort`
-| With `true`, a sort by a property of an association, such as `Book.list(sort: 'author.name')`, joins the association with a left join, so the sort keeps the instances whose association is `null`. With `false`, it joins the association with an inner join, which leaves those instances out. Applies to GORM for Hibernate. Explicit `false` logs a startup warning naming Grails 9. See link:upgrading.html#grails-7-0-18[Grails 7.0.18].
+| With `true`, a sort by a property of an association, such as `Book.list(sort: 'author.name')`, joins the association with a left join, so the sort keeps the instances whose association is `null`. With `false`, it joins the association with an inner join, which leaves those instances out. Applies to GORM for Hibernate. Explicit `false` logs a startup warning naming Grails 9. See link:upgrading.html#grails-7-0-18[Grails 7.0.18] and link:upgrading.html#grails-8-1-0[Grails 8.1.0].
 | 7.0.18
 | `false`
 | `false`

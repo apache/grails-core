@@ -147,6 +147,7 @@ class RequestedJoinSubgraphFetchSpec extends GrailsDataTckSpec<GrailsDataHiberna
     ]
 
     void setupSpec() {
+        manager.configuration['grails.gorm.leftJoinAssociationSort'] = false
         manager.configuration['grails.gorm.default.mapping'] = { id generator: 'identity' }
         manager.registerDomainClasses(RequestedJoinSubgraphFetchSquad, RequestedJoinSubgraphFetchMember, RequestedJoinSubgraphFetchCoach, RequestedJoinSubgraphFetchLeague, RequestedJoinSubgraphFetchClub, RequestedJoinSubgraphFetchDivision, RequestedJoinSubgraphFetchProLeague, RequestedJoinSubgraphFetchSponsor, RequestedJoinSubgraphFetchProSquad, RequestedJoinSubgraphFetchScout)
     }

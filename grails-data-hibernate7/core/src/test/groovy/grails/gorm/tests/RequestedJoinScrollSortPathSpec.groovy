@@ -36,6 +36,7 @@ import grails.gorm.annotation.Entity
 class RequestedJoinScrollSortPathSpec extends HibernateGormDatastoreSpec {
 
     void setupSpec() {
+        manager.grailsConfig['grails.gorm.leftJoinAssociationSort'] = false
         manager.registerDomainClasses(RequestedJoinScrollSortPathTeam, RequestedJoinScrollSortPathMember,
                 RequestedJoinScrollSortPathBadge, RequestedJoinScrollSortPathContract)
     }

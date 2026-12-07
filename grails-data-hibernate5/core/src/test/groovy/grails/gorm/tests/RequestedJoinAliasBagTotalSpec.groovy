@@ -42,6 +42,7 @@ import grails.gorm.annotation.Entity
 class RequestedJoinAliasBagTotalSpec extends HibernateGormDatastoreSpec {
 
     void setupSpec() {
+        manager.configuration['grails.gorm.leftJoinAssociationSort'] = false
         manager.configuration['grails.gorm.default.mapping'] = { id generator: 'identity' }
         manager.registerDomainClasses(RequestedJoinAliasBagTotalTeam, RequestedJoinAliasBagTotalMember, RequestedJoinAliasBagTotalBadge)
     }

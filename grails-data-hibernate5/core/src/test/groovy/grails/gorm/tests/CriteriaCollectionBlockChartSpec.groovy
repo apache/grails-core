@@ -64,6 +64,7 @@ import java.util.regex.Pattern
 class CriteriaCollectionBlockChartSpec extends GrailsDataTckSpec<GrailsDataHibernate5TckManager> {
 
     void setupSpec() {
+        manager.configuration['grails.gorm.leftJoinAssociationSort'] = false
         manager.registerDomainClasses(RequestedJoinChartTeam, RequestedJoinChartPlayer, RequestedJoinChartSquad,
                                       RequestedJoinChartCoach, RequestedJoinChartMember, RequestedJoinChartLeague)
     }
