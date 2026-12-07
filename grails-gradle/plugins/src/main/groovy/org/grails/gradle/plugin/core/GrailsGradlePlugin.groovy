@@ -1024,6 +1024,10 @@ ${importStatements}
 
     protected <T extends JavaForkOptions & DefaultTask> void configureForkSettings(Project project, String grailsVersion) {
         def systemPropertyConfigurer = { String defaultGrailsEnv, T task ->
+            // Obtained only so that the configuration cache is not reused when a grails. property is added: Gradle
+            // tracks the properties read from System.properties below, not one that the next build adds. The values
+            // still come from System.properties.
+            project.providers.of(GrailsSystemPropertiesValueSource) {}.get()
             def map = System.properties.findAll { entry ->
                 entry.key?.toString()?.startsWith('grails.')
             }
