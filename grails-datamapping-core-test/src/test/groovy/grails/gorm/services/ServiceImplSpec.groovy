@@ -98,6 +98,21 @@ class ServiceImplSpec extends Specification {
         Product.findAllByTypeLike("Fruit").size() == 2
     }
 
+    @Issue('https://github.com/apache/grails-core/issues/17280')
+    void 'data service dynamic finders accept collections for scalar properties'() {
+        given:
+        new Product(name: 'Apple', type: 'Fruit').save(flush: true)
+        new Product(name: 'Orange', type: 'Fruit').save(flush: true)
+        new Product(name: 'Laptop', type: 'Device').save(flush: true)
+        ProductService productService = datastore.getService(ProductService)
+
+        expect:
+        productService.findAllByNameInList(['Apple', 'Laptop'])*.name.sort() == ['Apple', 'Laptop']
+        productService.findAllByNameNotInList(['Apple', 'Laptop'] as Set)*.name == ['Orange']
+        productService.findAllByTypeAndNameInList('Fruit', ['Apple', 'Laptop'])*.name == ['Apple']
+        productService.countByNameInList(['Apple', 'Orange']) == 2
+    }
+
     void "test delete by id implementation"() {
         given:
         Product p1 = new Product(name: "Apple", type: "Fruit").save(flush: true)
@@ -450,6 +465,14 @@ abstract class AnotherProductService implements AnotherProductInterface {
 
 @Service(Product)
 interface ProductService {
+
+    List<Product> findAllByNameInList(List<String> names)
+
+    List<Product> findAllByNameNotInList(Set<String> names)
+
+    List<Product> findAllByTypeAndNameInList(String type, Collection<String> names)
+
+    Long countByNameInList(Collection<String> names)
 
     List<ProductInfo> findProductInfos(String type)
 

@@ -74,6 +74,28 @@ results = Book.findAllByAuthorInList(["Douglas Adams", "Hunter S. Thompson"])
 ----
 
 
+=== GORM Data Services
+
+Dynamic finder methods declared on a GORM Data Service use the same operator-specific arguments as domain-class finders. For example, for the `Book` class above:
+
+[source,groovy]
+----
+import grails.gorm.services.Service
+
+@Service(Book)
+interface BookService {
+    List<Book> findAllByAuthorInList(List<String> authors)
+    List<Book> findAllByAuthorNotInList(Set<String> authors)
+    Book findByAuthorInList(Collection<String> authors)
+    Long countByAuthorInList(Collection<String> authors)
+    List<Book> findAllByReleaseDateIsNullAndAuthor(String author)
+    List<Book> findAllByReleaseDateBetweenAndAuthor(Date first, Date last, String author)
+}
+----
+
+`InList` and `NotInList` accept a `Collection` (including `List` and `Set`) even when the queried property is scalar. `InRange` accepts a Groovy `Range`. Operators such as `IsNull` and `IsNotNull` take no argument, while `Between` takes two bounds. Supply arguments in finder-expression order; an optional query-options `Map` follows the predicate arguments. Ordinary comparison arguments and both `Between` bounds must be compatible with the corresponding property type.
+
+
 === Description
 
 
