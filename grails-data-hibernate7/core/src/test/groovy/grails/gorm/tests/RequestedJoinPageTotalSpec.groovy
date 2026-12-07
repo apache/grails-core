@@ -37,6 +37,7 @@ import jakarta.persistence.criteria.JoinType
 class RequestedJoinPageTotalSpec extends GrailsDataTckSpec<GrailsDataHibernate7TckManager> {
 
     void setupSpec() {
+        manager.grailsConfig['grails.gorm.leftJoinAssociationSort'] = false
         manager.registerDomainClasses(RequestedJoinPageTotalTeam, RequestedJoinPageTotalMember, RequestedJoinPageTotalBadge,
                 RequestedJoinPageTotalClub, RequestedJoinPageTotalTrophy, RequestedJoinPageTotalParent, RequestedJoinPageTotalChild,
                 RequestedJoinPageTotalOrphanParent, RequestedJoinPageTotalOrphanChild)

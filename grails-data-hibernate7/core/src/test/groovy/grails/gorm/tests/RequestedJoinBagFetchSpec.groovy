@@ -228,6 +228,7 @@ class RequestedJoinBagFetchSpec extends GrailsDataTckSpec<GrailsDataHibernate7Tc
     ]
 
     void setupSpec() {
+        manager.grailsConfig['grails.gorm.leftJoinAssociationSort'] = false
         manager.registerDomainClasses(RequestedJoinBagFetchSquad, RequestedJoinBagFetchMember, RequestedJoinBagFetchBadge, RequestedJoinBagFetchCoach, RequestedJoinBagFetchTeam)
     }
 

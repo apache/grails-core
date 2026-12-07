@@ -46,6 +46,7 @@ import jakarta.persistence.criteria.JoinType
 class RequestedJoinJunctionSpec extends GrailsDataTckSpec<GrailsDataHibernate5TckManager> {
 
     void setupSpec() {
+        manager.configuration['grails.gorm.leftJoinAssociationSort'] = false
         manager.configuration['grails.gorm.default.mapping'] = { id generator: 'identity' }
         manager.registerDomainClasses(RequestedJoinJunctionTeam, RequestedJoinJunctionClub, RequestedJoinJunctionMember, RequestedJoinJunctionContract)
     }

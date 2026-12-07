@@ -98,3 +98,29 @@ A filter registered at exactly `Ordered.HIGHEST_PRECEDENCE` through a `FilterReg
 ===== Required Actions
 
 For most applications **no changes are required**. Check that packaged stylesheets and scripts with non-ASCII characters are in the charset their responses now declare: UTF-8, or the encoding `grails.filter.encoding` names. When `grails.filter.encoding` is not UTF-8, check that clients sending a PUT, PATCH or DELETE form without a charset encode it in that encoding, as a POST form already had to be. A filter that has to run before the encoding filter can be registered at `Ordered.HIGHEST_PRECEDENCE` through a `FilterRegistrationBean`; a filter that reads request parameters needs a later order than that. Check filters ordered at `GrailsFilters.CHARACTER_ENCODING_FILTER.order + 1`, which now run ahead of `FormContentFilter` and the security headers filter.
+
+==== 6. A Sort by an Association Keeps the Instances Without It
+
+Grails 8.1 turns the `grails.gorm.leftJoinAssociationSort` setting on by default, with GORM for Hibernate 5 and with GORM for Hibernate 7. A sort by a property of an association to a single instance, such as `Book.list(sort: 'author.name')`, now joins the association with a left join, so the query returns the books without an author. In Grails 8.0 the sort joined it with an inner join, which left those books out. This applies to `list`, to `findWhere` and `findAllWhere`, to dynamic finders, to criteria queries, including `order('author.name')`, and to where queries and detached criteria.
+
+* The instances whose association is `null` are now returned, and `count` and the `totalCount` of a paged list count them. Whether they come first or last depends on how the database sorts nulls. Where they come first, they are on the first page of a paged list, and one of them is what `first` or a `findBy` finder with such a sort returns.
+* A join type that a query requests for the association, such as `join('author', JoinType.INNER)` or `fetch: [author: JoinType.INNER]`, still applies, and so does an inner join that criteria on the association make. Such a query still leaves out the books without an author.
+* With GORM for Hibernate 5, a sort by a property of a collection, such as `Author.list(sort: 'books.title')`, now also keeps the instances whose collection is empty, and a query that asks for the sorted collection to be fetched fetches it. On a page, with `max` or `offset`, a `'join'` fetch of the sorted collection is filled from the rows of the page, so it holds only the elements on that page; request a left join for it instead, as in `fetch: [books: JoinType.LEFT]`, or leave the fetch out, to have the whole collection loaded when it is first read. With GORM for Hibernate 7, the setting does not change a sort by a collection.
+
+The notes of <<grails-8-0-1,Grails 8.0.1>> describe in detail what the setting changes in each module.
+
+===== Required Actions
+
+For most applications **no changes are required**: a sort no longer changes which instances a query returns. Search the application for `sort:` arguments, `.sort(` calls and `order(` calls whose property contains a `.`, such as `sort: 'author.name'`. Where a query has to leave out the instances without the association, add a criterion that the association is not `null`, such as `Book.where { author != null }.list(sort: 'author.name')`.
+
+To keep the Grails 8.0 results everywhere while the queries are reviewed, set the setting to `false`:
+
+[source,yaml]
+.grails-app/conf/application.yml
+----
+grails:
+    gorm:
+        leftJoinAssociationSort: false
+----
+
+An application that sets it to `false` logs a warning at startup, because Grails 9 removes the setting. See link:upgrading.html#compatibilitySettings[Compatibility Settings].
