@@ -68,6 +68,8 @@ class Sitemesh3LayoutFinderLocatorSpec extends Specification {
         // A file named .gsp in a directory named theme:, which theme:/. names: cleanPath leaves what precedes a colon.
         Files.createDirectories(views.resolve('layouts/theme:'))
         Files.writeString(views.resolve('layouts/theme:/.gsp'), 'theme')
+        // A view whose name starts with WEB-INF and has a colon, which ../WEB-INF2025:main names from /layouts.
+        Files.writeString(views.resolve('WEB-INF2025:main.gsp'), 'webinf2025')
         // Above the project directory, which grails-app/views/../../.. reaches.
         Files.writeString(tempDir.resolve('outside.gsp'), 'outside')
         outside = tempDir.toAbsolutePath().toString().replace('\\', '/')
@@ -117,6 +119,8 @@ class Sitemesh3LayoutFinderLocatorSpec extends Specification {
         // What is left once the locator removes /WEB-INF starts with two slashes; it is looked up within the views
         // directory, as before.
         '../WEB-INF\\\\layouts/main' | '/WEB-INF//layouts/main'
+        // The locator removes /WEB-INF only from the start of the path it is given, so this is looked up as it is.
+        '../WEB-INF2025:main' | '/layouts/../WEB-INF2025:main'
     }
 
     @Unroll('a layout name that cleanPath keeps past a colon names no other layout: #layoutName')
@@ -155,8 +159,9 @@ class Sitemesh3LayoutFinderLocatorSpec extends Specification {
 
         where:
         layoutName << ['../../../../outside', '../WEB-INF../outside', '%2e%2e/%2e%2e/%2e%2e/%2e%2e/outside',
-                       // What is left of these once the locator removes /WEB-INF or grails-app/views names a
-                       // location, or starts with two slashes.
+                       // Each of these is looked up as cleanPath leaves it, from /layouts, as before, or starts
+                       // with two slashes once the locator removes /WEB-INF; none names a file outside the views
+                       // directory.
                        '../WEB-INF/OUTSIDE/outside', '../WEB-INF\\\\OUTSIDE/outside',
                        '../WEB-INFfile:OUTSIDE/outside', '../WEB-INFgrails-app/views/file:OUTSIDE/outside',
                        '../grails-app/views/grails-app/views/file:OUTSIDE/outside',

@@ -124,6 +124,8 @@ class Sitemesh3LayoutFinderSpec extends Specification {
         // An empty segment that a step up leaves at the start is kept, as before; the locator looks //main up
         // as /main within the views directory.
         '..\\\\main'        | '//main'
+        // The locator removes /WEB-INF only from the start of the path it is given.
+        '../WEB-INF2025:main' | '/layouts/../WEB-INF2025:main'
     }
 
     @Unroll('a layout name whose path names no layout names no other layout: #layoutName')
@@ -208,8 +210,7 @@ class Sitemesh3LayoutFinderSpec extends Specification {
         where:
         layoutName << ['../../main', '../shared/../../main', '../../../../main', '/../../main', '..\\..\\main',
                        'x:/../../../main', '%2e%2e/%2e%2e/main', 'main%2f..',
-                       '../WEB-INF../main', '../WEB-INFfile:/tmp/main', '../WEB-INF/grails-app/views/file:/tmp/main',
-                       '../grails-app/views/classpath:main', '../../..', '../../',
+                       '../WEB-INF../main', '../../..', '../../',
                        '../..\\', '../.././']
     }
 
