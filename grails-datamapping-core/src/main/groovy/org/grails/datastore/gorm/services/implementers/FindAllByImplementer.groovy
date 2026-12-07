@@ -117,6 +117,10 @@ class FindAllByImplementer extends AbstractArrayOrIterableResultImplementer impl
             int parameterIndex = 0
             for (MethodExpression methodExpression in matchSpec.methodCallExpressions) {
                 String propertyName = methodExpression.propertyName
+                if (parameterIndex + methodExpression.argumentsRequired > parameterCount) {
+                    error(abstractMethodNode.declaringClass.module.context, abstractMethodNode, "Cannot implement dynamic finder [$methodName] for domain class [$domainClassNode.name]. Not enough arguments for property [$propertyName].")
+                    return
+                }
                 if (!hasProperty(domainClassNode, propertyName)) {
                     error(abstractMethodNode.declaringClass.module.context, abstractMethodNode, "Cannot implement finder for non-existent property [$propertyName] of class [$domainClassNode.name]")
                 }
