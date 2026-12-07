@@ -322,6 +322,11 @@ public class CriteriaMethodInvoker {
                         // a block that names an alias names no join type either
                         defaultBlockPaths.add(path);
                     }
+                    if (joinedByEarlierBlock && !(oldDetachedCriteria instanceof DetachedAssociationCriteria<?>)) {
+                        // the block names a join type, so the fetch argument does not replace the join of its
+                        // association, which is the join of the earlier block
+                        typedJoins.add(name);
+                    }
                     if (!embedded && alias == null && !joinedByEarlierBlock) {
                         if (hasMoreThanOneArg) {
                             // a block inside a junction keeps the join type that the query already requests for its
@@ -420,7 +425,8 @@ public class CriteriaMethodInvoker {
         try {
             for (BlockJoin join : blockJoinsInJunctions) {
                 if (!requestsJoinType(criteria, join.path()) && !requestsJoinType(join.container(), join.association()) &&
-                        !namesPropertyThrough(join.container().getCriteria(), join.association() + '.')) {
+                        !namesPropertyThrough(join.container().getCriteria(), join.association() + '.') &&
+                        !namesPropertyThrough(criteria.getCriteria(), join.path() + '.')) {
                     joinWithoutFetch(join.container(), join.association(), join.joinType());
                 }
             }
