@@ -156,6 +156,11 @@ public final class FunctionComparison {
         if (kind == null) {
             throw new UnsupportedComparisonException("Unsupported criterion in a function call: " + wrapped.getClass().getSimpleName());
         }
+        if ((wrapped instanceof Query.Like || wrapped instanceof Query.ILike || wrapped instanceof Query.RLike) &&
+                !FunctionCallingCriterion.returnsText(functionName)) {
+            throw new UnsupportedComparisonException("The function " + functionName + " returns a number, so its result cannot be matched " +
+                    "with a pattern of like, ilike or rlike; compare it with a number, or use lower, upper or trim on a text property");
+        }
         if (kind == Kind.COMPARE && raw instanceof QueryableCriteria<?> subquery) {
             return new FunctionComparison(functionName, property, Kind.COMPARE_SUBQUERY, operator, null, null, subquery);
         }

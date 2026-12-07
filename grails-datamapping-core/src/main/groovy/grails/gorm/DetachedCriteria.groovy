@@ -744,8 +744,11 @@ class DetachedCriteria<T> extends AbstractDetachedCriteria<T> implements GormOpe
         staticApi.withDatastoreSession { Session session ->
             DetachedCriteria<T> effective = materializeLazyCriteria()
             Query query
+            // the alias of the queried class, where the query is given one, so that a sort key can start with it
+            String rootAlias = null
             if (effective.alias && (session instanceof QueryAliasAwareSession)) {
                 query = session.createQuery(targetClass, effective.alias)
+                rootAlias = effective.alias
             }
             else {
                 query = session.createQuery(targetClass)
@@ -768,7 +771,7 @@ class DetachedCriteria<T> extends AbstractDetachedCriteria<T> implements GormOpe
                 DynamicFinder.applyDetachedCriteria(query, additionalDetached)
             }
 
-            DynamicFinder.populateArgumentsForCriteria(targetClass, query, args)
+            DynamicFinder.populateArgumentsForCriteria(targetClass, query, args, rootAlias)
 
             return callable.call(query)
         }

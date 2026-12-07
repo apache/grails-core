@@ -145,6 +145,48 @@ class FunctionComparisonSpec extends Specification {
         thrown(FunctionComparison.UnsupportedComparisonException)
     }
 
+    @Unroll
+    void "#criterion.simpleName of the text function #function is a #kind comparison"() {
+        when:
+        def comparison = of(function, criterion.newInstance('name', '%a%') as Query.PropertyCriterion)
+
+        then:
+        comparison.kind == kind
+
+        where:
+        [function, criterion] << [['lower', 'upper', 'trim'], [Query.Like, Query.ILike, Query.RLike]].combinations()
+        kind = criterion == Query.ILike ? Kind.ILIKE : criterion == Query.RLike ? Kind.RLIKE : Kind.COMPARE
+    }
+
+    @Unroll
+    void "#criterion.simpleName of the numeric function #function is rejected with a message that says what to use"() {
+        when:
+        of(function, criterion.newInstance('name', '201%') as Query.PropertyCriterion)
+
+        then:
+        FunctionComparison.UnsupportedComparisonException e = thrown()
+        e.message.contains("The function ${function} returns a number")
+        e.message.contains('lower, upper or trim')
+
+        where:
+        [function, criterion] << [['length', 'second', 'hour', 'minute', 'day', 'month', 'year'], [Query.Like, Query.ILike, Query.RLike]].combinations()
+    }
+
+    @Unroll
+    void "#function returns text: #expected"() {
+        expect:
+        FunctionCallingCriterion.returnsText(function) == expected
+
+        where:
+        function | expected
+        'lower'  | true
+        'upper'  | true
+        'trim'   | true
+        'length' | false
+        'year'   | false
+        'second' | false
+    }
+
     void "an unsupported function name is rejected before anything else"() {
         when:
         of('md5', new Query.Equals('name', 'x'))

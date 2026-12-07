@@ -134,7 +134,8 @@ class FunctionCallingCriterionHandler implements InternalCriterionHandler<Functi
             case "hour" -> criteriaBuilder.hour((Expression<? extends java.time.temporal.TemporalAccessor>) expression);
             case "minute" -> criteriaBuilder.minute((Expression<? extends java.time.temporal.TemporalAccessor>) expression);
             case "second" -> criteriaBuilder.second((Expression<? extends java.time.temporal.TemporalAccessor>) expression);
-            default -> criteriaBuilder.function(functionName, Integer.class, expression);
+            default -> throw new UnsupportedOperationException("Unsupported function [" + functionName + "]. The functions supported are " +
+                    FunctionCallingCriterion.SUPPORTED_FUNCTIONS);
         };
     }
 }

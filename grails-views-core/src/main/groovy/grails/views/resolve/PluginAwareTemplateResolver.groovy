@@ -70,13 +70,15 @@ class PluginAwareTemplateResolver extends GenericGroovyTemplateResolver implemen
     @Override
     URL resolveTemplate(String path) {
         URL applicationTemplate = super.resolveTemplate(path)
-        if (applicationTemplate == null && pluginManager != null) {
+        // The path within a plugin's views directory, checked as it is used
+        String pluginPath = path?.replaceFirst('/', '')
+        if (applicationTemplate == null && pluginManager != null && !reachesAboveBaseDir(pluginPath)) {
             for (plugin in pluginManager.allPlugins) {
                 if (plugin instanceof BinaryGrailsPlugin) {
                     BinaryGrailsPlugin binaryGrailsPlugin = (BinaryGrailsPlugin) plugin
                     File projectDirectory = binaryGrailsPlugin.getProjectDirectory()
                     if (projectDirectory != null) {
-                        File f = new File(projectDirectory, GrailsResourceUtils.VIEWS_DIR_PATH + path.replaceFirst('/', ''))
+                        File f = new File(projectDirectory, GrailsResourceUtils.VIEWS_DIR_PATH + pluginPath)
                         if (f.exists()) {
                             return f.toURI().toURL()
                         }

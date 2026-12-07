@@ -18,6 +18,8 @@
  */
 package org.apache.grails.web.layout;
 
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 
@@ -197,10 +199,15 @@ public class GroovyPageLayoutFinder implements ApplicationListener<ContextRefres
             }
         }
 
+        String path = pathWithinViews(GrailsResourceUtils.appendPiecesForUri(LAYOUTS_PATH, name));
+        if (path == null) {
+            LOG.debug("Layout name [{}] reaches above the views directory; no layout", name);
+            return null;
+        }
+
         View view;
         try {
-            view = viewResolver.resolveViewName(GrailsResourceUtils.cleanPath(GrailsResourceUtils.appendPiecesForUri(LAYOUTS_PATH, name)),
-                    request.getLocale());
+            view = viewResolver.resolveViewName(path, request.getLocale());
             // it's only possible to check that GroovyPageView exists
             if (viewMustExist && !(view instanceof AbstractGrailsView)) {
                 view = null;
@@ -218,6 +225,42 @@ public class GroovyPageLayoutFinder implements ApplicationListener<ContextRefres
             decoratorCache.put(name, new DecoratorCacheValue(d));
         }
         return d;
+    }
+
+    /**
+     * The layout path with its {@code .} and {@code ..} segments resolved, or {@code null} when it reaches above the
+     * views directory or, once resolved, contains {@code %}. A layout name may use {@code ..} to name a view outside
+     * {@code /layouts}, but not reach above the views directory. The segments are resolved one by one, as the file
+     * system resolves them, a colon included: {@code GrailsResourceUtils.cleanPath} takes whatever precedes a colon
+     * as a prefix it leaves as it is, so a name that steps up and then names a layout within the views directory
+     * would be refused, and one that steps up past a colon would not be resolved at all. A trailing slash is kept, as
+     * {@code cleanPath} keeps it, so {@code main/} does not name {@code main}. The resolved path, not the name, is
+     * what the view resolver looks up, so {@code theme%/../main} names {@code /layouts/main}, as it did before.
+     */
+    private static String pathWithinViews(String path) {
+        path = path.replace('\\', '/');
+        List<String> segments = new ArrayList<>();
+        for (String segment : path.split("/")) {
+            if (segment.isEmpty() || ".".equals(segment)) {
+                continue;
+            }
+            if ("..".equals(segment)) {
+                if (segments.isEmpty()) {
+                    return null;
+                }
+                segments.remove(segments.size() - 1);
+            } else {
+                segments.add(segment);
+            }
+        }
+        String resolved = "/" + String.join("/", segments);
+        if (path.endsWith("/") && !segments.isEmpty()) {
+            resolved += "/";
+        }
+        if (resolved.indexOf('%') >= 0) {
+            return null;
+        }
+        return resolved;
     }
 
     private Decorator resolveDecorator(HttpServletRequest request, GroovyObject controller, String controllerName,
