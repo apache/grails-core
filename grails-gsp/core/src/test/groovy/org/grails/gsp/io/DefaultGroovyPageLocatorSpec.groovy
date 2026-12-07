@@ -154,6 +154,45 @@ class DefaultGroovyPageLocatorSpec extends Specification {
         passingLocator.findPageInBinding('plugin', '/shared/plugin.gsp', null) != null
     }
 
+    @Requires({ !os.windows })
+    void 'a binary plugin\'s project directory reads a backslash as part of a file name, as Unix does'() {
+        given: 'a directory named ..\\..\\shared, which Unix reads as one name, inside a views directory'
+        Path pluginDir = tempDir.resolve('plugin')
+        Files.createDirectories(pluginDir.resolve('grails-app/views/a/..\\..\\shared'))
+        Files.writeString(pluginDir.resolve('grails-app/views/a/..\\..\\shared/plugin.gsp'), 'plugin')
+        DefaultGroovyPageLocator passingLocator = passingLocatorWith(pluginDir)
+
+        expect: 'no segment is .., so the URI stays in the views directory and names the file'
+        passingLocator.findPage('/a/..\\..\\shared/plugin.gsp') != null
+    }
+
+    @Requires({ os.windows })
+    void 'a binary plugin\'s project directory reads a backslash as a separator, as Windows does'() {
+        given:
+        Path pluginDir = tempDir.resolve('plugin')
+        Files.createDirectories(pluginDir.resolve('grails-app/views/book/chapter'))
+        Files.createDirectories(pluginDir.resolve('grails-app/views/shared'))
+        Files.writeString(pluginDir.resolve('grails-app/views/shared/plugin.gsp'), 'plugin')
+        DefaultGroovyPageLocator passingLocator = passingLocatorWith(pluginDir)
+
+        expect: 'book\\chapter is two directories, so the two .. return to the views directory'
+        passingLocator.findPage('/book\\chapter/../../shared/plugin.gsp') != null
+
+        and: 'a third .. leaves it'
+        passingLocator.findPage('/book\\chapter/../../../outside.gsp') == null
+    }
+
+    private DefaultGroovyPageLocator passingLocatorWith(Path pluginDir) {
+        DefaultGroovyPageLocator passingLocator = new DefaultGroovyPageLocator() {
+            @Override
+            protected boolean reachesAboveRoot(String uri) {
+                false
+            }
+        }
+        passingLocator.pluginManager = pluginManagerWith(pluginDir)
+        passingLocator
+    }
+
     private GrailsPluginManager pluginManagerWith(Path projectDirectory) {
         BinaryGrailsPlugin plugin = Stub {
             getProjectDirectory() >> projectDirectory.toFile()

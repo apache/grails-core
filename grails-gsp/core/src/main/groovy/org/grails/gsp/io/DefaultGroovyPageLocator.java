@@ -277,11 +277,13 @@ public class DefaultGroovyPageLocator implements GroovyPageLocator, ResourceLoad
 
     /**
      * Looks a URI up as a file in the views directory of a binary plugin's project directory. The file system reads
-     * the URI as given, with {@code /} as its only separator on Unix, so the URI is checked here as it reads it,
-     * whatever {@link #reachesAboveRoot(String)} checks for a subclass whose own search paths read the URI otherwise.
+     * the URI as given, with {@code /} as its only separator on Unix and with {@code /} and {@code \} on Windows, so
+     * the URI is checked here as it reads it, whatever {@link #reachesAboveRoot(String)} checks for a subclass whose
+     * own search paths read the URI otherwise.
      */
     private GroovyPageScriptSource resolveViewInPluginProjectDirectory(BinaryGrailsPlugin binaryPlugin, String uri) {
-        if (hasParentSegment(uri)) {
+        String[] segments = File.separatorChar == '\\' ? SEPARATORS.split(uri) : uri.split("/");
+        if (climbsAboveStart(segments)) {
             return null;
         }
         File projectDirectory = binaryPlugin.getProjectDirectory();
