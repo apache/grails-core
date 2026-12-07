@@ -32,9 +32,13 @@ import grails.gorm.annotation.Entity
  * block inside a junction was ignored, so the earlier block required the association there as well.
  *
  * <p>The rows hold the same queries as the Hibernate 5 specification of this name; a row whose value differs from
- * Hibernate 5 gives the Hibernate 5 value in a comment. Hibernate 5 does not resolve a dotted property of an
- * association in a criteria query. Outside a junction, a block that names a join type replaces the join of an earlier
- * block, where the first block decides with Hibernate 5.
+ * Hibernate 5 gives the Hibernate 5 value in a comment. Outside a junction, a block that names a join type replaces
+ * the join of an earlier block, where the first block decides with Hibernate 5.
+ *
+ * <p>A criterion on a dotted property through the association, such as {@code isNull('club.name')}, requires the
+ * association as well, before or after the junction, so the join type of a block inside a junction is not applied
+ * next to one, as on 8.0.0, unless the query requests a join type for the association. Hibernate 5 does not resolve
+ * such a property in a criteria query, other than the identifier of the association.
  *
  * <p>The data: the club Arsenal with the team First and its player Bukayo, the club Chelsea with the team Second and
  * its player Cole, the team Unattached without a club and its player Loose, and the player Free without a team.
@@ -79,8 +83,8 @@ class CriteriaJunctionBlockJoinTypeSpec extends HibernateGormDatastoreSpec {
         description | expected | query
         'default block, then or with left block'                          | []                       | { CriteriaJunctionBlockJoinTypeTeam.createCriteria().list { club { isNull('name') }; or { club(1) { eq('name', 'Arsenal') }; eq('name', 'Unattached') } } }
         'or with left block, then default block'                          | ['Unattached']           | { CriteriaJunctionBlockJoinTypeTeam.createCriteria().list { or { club(1) { eq('name', 'Arsenal') }; eq('name', 'Unattached') }; club { isNull('name') } } }
-        'dotted isNull, then or with left block'                          | ['Unattached']           | { CriteriaJunctionBlockJoinTypeTeam.createCriteria().list { isNull('club.name'); or { club(1) { eq('name', 'Arsenal') }; eq('name', 'Unattached') } } } // Hibernate 5: QueryException
-        'or with left block, then dotted isNull'                          | ['Unattached']           | { CriteriaJunctionBlockJoinTypeTeam.createCriteria().list { or { club(1) { eq('name', 'Arsenal') }; eq('name', 'Unattached') }; isNull('club.name') } } // Hibernate 5: QueryException
+        'dotted isNull, then or with left block'                          | []                       | { CriteriaJunctionBlockJoinTypeTeam.createCriteria().list { isNull('club.name'); or { club(1) { eq('name', 'Arsenal') }; eq('name', 'Unattached') } } } // Hibernate 5: QueryException
+        'or with left block, then dotted isNull'                          | []                       | { CriteriaJunctionBlockJoinTypeTeam.createCriteria().list { or { club(1) { eq('name', 'Arsenal') }; eq('name', 'Unattached') }; isNull('club.name') } } // Hibernate 5: QueryException
         'or with left block alone'                                        | ['First', 'Unattached']  | { CriteriaJunctionBlockJoinTypeTeam.createCriteria().list { or { club(1) { eq('name', 'Arsenal') }; eq('name', 'Unattached') } } }
         'default block, then or with default block'                       | []                       | { CriteriaJunctionBlockJoinTypeTeam.createCriteria().list { club { isNull('name') }; or { club { eq('name', 'Arsenal') }; eq('name', 'Unattached') } } }
         'default block alone'                                             | []                       | { CriteriaJunctionBlockJoinTypeTeam.createCriteria().list { club { isNull('name') } } }
@@ -110,6 +114,22 @@ class CriteriaJunctionBlockJoinTypeSpec extends HibernateGormDatastoreSpec {
         'the count of or with left block alone'                           | 2                        | { CriteriaJunctionBlockJoinTypeTeam.createCriteria().count { or { club(1) { eq('name', 'Arsenal') }; eq('name', 'Unattached') } } }
         'a detached criteria with default block, then or with left block' | []                       | { new DetachedCriteria(CriteriaJunctionBlockJoinTypeTeam).build { club { isNull('name') }; or { club(1) { eq('name', 'Arsenal') }; eq('name', 'Unattached') } }.list() }
         'a detached criteria with or with left block alone'               | ['First']                | { new DetachedCriteria(CriteriaJunctionBlockJoinTypeTeam).build { or { club(1) { eq('name', 'Arsenal') }; eq('name', 'Unattached') } }.list() }
+        'dotted isNull in the or with the left block'                     | ['First']                | { CriteriaJunctionBlockJoinTypeTeam.createCriteria().list { or { club(1) { eq('name', 'Arsenal') }; isNull('club.name'); eq('name', 'Unattached') } } } // Hibernate 5: QueryException
+        'dotted eq, then or with left block'                              | []                       | { CriteriaJunctionBlockJoinTypeTeam.createCriteria().list { eq('club.name', 'Chelsea'); or { club(1) { eq('name', 'Arsenal') }; eq('name', 'Unattached') } } } // Hibernate 5: QueryException
+        'dotted like in another or, then or with left block'              | ['First']                | { CriteriaJunctionBlockJoinTypeTeam.createCriteria().list { or { like('club.name', 'A%'); eq('name', 'Second') }; or { club(1) { eq('name', 'Arsenal') }; eq('name', 'Unattached') } } } // Hibernate 5: QueryException
+        'or with left block, join left, dotted isNull'                    | ['Unattached']           | { CriteriaJunctionBlockJoinTypeTeam.createCriteria().list { or { club(1) { eq('name', 'Arsenal') }; eq('name', 'Unattached') }; join('club', JoinType.LEFT); isNull('club.name') } } // Hibernate 5: QueryException
+        'join left, dotted isNull, or with left block'                    | ['Unattached']           | { CriteriaJunctionBlockJoinTypeTeam.createCriteria().list { join('club', JoinType.LEFT); isNull('club.name'); or { club(1) { eq('name', 'Arsenal') }; eq('name', 'Unattached') } } } // Hibernate 5: QueryException
+        'dotted isNull, then left block'                                  | ['Unattached']           | { CriteriaJunctionBlockJoinTypeTeam.createCriteria().list { isNull('club.name'); club(1) { isNull('name') } } } // Hibernate 5: QueryException
+        'isNull of the association, then or with left block'              | ['Unattached']           | { CriteriaJunctionBlockJoinTypeTeam.createCriteria().list { isNull('club'); or { club(1) { eq('name', 'Arsenal') }; eq('name', 'Unattached') } } }
+        'or with left block, then isNull of the association'              | ['Unattached']           | { CriteriaJunctionBlockJoinTypeTeam.createCriteria().list { or { club(1) { eq('name', 'Arsenal') }; eq('name', 'Unattached') }; isNull('club') } }
+        'dotted id eq, then or with left block'                           | ['First']                | { CriteriaJunctionBlockJoinTypeTeam.createCriteria().list { isNotNull('club.id'); or { club(1) { eq('name', 'Arsenal') }; eq('name', 'Unattached') } } }
+        'dotted isNull in block, with or with left block'                 | []                       | { CriteriaJunctionBlockJoinTypePlayer.createCriteria().list { team { isNull('club.name'); or { club(1) { eq('name', 'Arsenal') }; eq('name', 'Unattached') } } } } // Hibernate 5: QueryException
+        'or with left block in block, then dotted isNull'                 | []                       | { CriteriaJunctionBlockJoinTypePlayer.createCriteria().list { team { or { club(1) { eq('name', 'Arsenal') }; eq('name', 'Unattached') }; isNull('club.name') } } } // Hibernate 5: QueryException
+        'the count of dotted isNull, then or with left block'             | 0                        | { CriteriaJunctionBlockJoinTypeTeam.createCriteria().count { isNull('club.name'); or { club(1) { eq('name', 'Arsenal') }; eq('name', 'Unattached') } } } // Hibernate 5: QueryException
+        'dotted isNull alone'                                             | []                       | { CriteriaJunctionBlockJoinTypeTeam.createCriteria().list { isNull('club.name') } } // Hibernate 5: QueryException
+        'order by dotted, or with left block'                             | ['First', 'Unattached']  | { CriteriaJunctionBlockJoinTypeTeam.createCriteria().list { or { club(1) { eq('name', 'Arsenal') }; eq('name', 'Unattached') }; order('club.name') } }
+        'dotted isNull, then or with inner block'                         | []                       | { CriteriaJunctionBlockJoinTypeTeam.createCriteria().list { isNull('club.name'); or { club(0) { eq('name', 'Arsenal') }; eq('name', 'Unattached') } } } // Hibernate 5: QueryException
+        'a detached criteria with dotted isNull, then or with left block' | []                       | { new DetachedCriteria(CriteriaJunctionBlockJoinTypeTeam).build { isNull('club.name'); or { club(1) { eq('name', 'Arsenal') }; eq('name', 'Unattached') } }.list() } // Hibernate 5: QueryException
     }
 }
 

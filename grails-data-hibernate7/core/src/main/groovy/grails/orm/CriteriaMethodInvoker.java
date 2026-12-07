@@ -74,6 +74,10 @@ public class CriteriaMethodInvoker {
     // the joins of the association blocks inside a junction inside another block, see joinBlocksInJunctions
     private final List<BlockJoin> blockJoinsInJunctions = new ArrayList<>();
 
+    // the joins that the association blocks of the queried class inside a junction made with a join type of their own,
+    // see joinBlocksInJunctions
+    private final List<BlockJoin> typedBlockJoinsInJunctions = new ArrayList<>();
+
     /**
      * The join that an association block inside a junction inside another block makes, with the criteria of the
      * enclosing block, and the path of the association from the queried class.
@@ -126,6 +130,7 @@ public class CriteriaMethodInvoker {
         typedJoins.clear();
         defaultBlockPaths.clear();
         blockJoinsInJunctions.clear();
+        typedBlockJoinsInJunctions.clear();
     }
 
     private Object runCriteriaConstruction(CriteriaMethods method, Object... args) {
@@ -327,7 +332,9 @@ public class CriteriaMethodInvoker {
                                         builder.convertFromInt((Integer) args[0]), path));
                             } else if (junctionDepth == 0 || !requestedJoinType) {
                                 if (junctionDepth > 0) {
-                                    joinWithoutFetch(oldDetachedCriteria, name, builder.convertFromInt((Integer) args[0]));
+                                    JoinType joinType = builder.convertFromInt((Integer) args[0]);
+                                    joinWithoutFetch(oldDetachedCriteria, name, joinType);
+                                    typedBlockJoinsInJunctions.add(new BlockJoin(oldDetachedCriteria, name, joinType, path));
                                 } else {
                                     joinBlock(hibernateQuery, oldDetachedCriteria, name, builder.convertFromInt((Integer) args[0]));
                                 }
@@ -412,13 +419,47 @@ public class CriteriaMethodInvoker {
         DetachedCriteria<?> criteria = hibernateQuery.getDetachedCriteria();
         try {
             for (BlockJoin join : blockJoinsInJunctions) {
-                if (!requestsJoinType(criteria, join.path()) && !requestsJoinType(join.container(), join.association())) {
+                if (!requestsJoinType(criteria, join.path()) && !requestsJoinType(join.container(), join.association()) &&
+                        !namesPropertyThrough(join.container().getCriteria(), join.association() + '.')) {
                     joinWithoutFetch(join.container(), join.association(), join.joinType());
+                }
+            }
+            // a criterion on a dotted property through the association, such as isNull('club.name'), requires the
+            // association, before or after the junction, and it uses the join of the blocks. So the join type of a
+            // block inside a junction is not applied next to one, as on 8.0.0, unless the query has requested
+            // another join type for the association since
+            for (BlockJoin join : typedBlockJoinsInJunctions) {
+                if (join.joinType() != JoinType.INNER &&
+                        join.container().getSupersededJoinTypes().get(join.association()) == join.joinType() &&
+                        namesPropertyThrough(join.container().getCriteria(), join.association() + '.')) {
+                    joinWithoutFetch(join.container(), join.association(), JoinType.INNER);
                 }
             }
         } finally {
             blockJoinsInJunctions.clear();
+            typedBlockJoinsInJunctions.clear();
         }
+    }
+
+    /**
+     * Whether one of the criteria, or of the criteria of their junctions, names a property that starts with the
+     * prefix. The criteria of an association block name the properties of its association, so they are not looked at.
+     */
+    private static boolean namesPropertyThrough(List<Query.Criterion> criteria, String prefix) {
+        for (Query.Criterion criterion : criteria) {
+            if (criterion instanceof Query.Junction junction) {
+                if (namesPropertyThrough(junction.getCriteria(), prefix)) {
+                    return true;
+                }
+            } else if (criterion instanceof Query.PropertyNameCriterion named) {
+                String property = named.getProperty();
+                String other = criterion instanceof Query.PropertyComparisonCriterion comparison ? comparison.getOtherProperty() : null;
+                if (property != null && property.startsWith(prefix) || other != null && other.startsWith(prefix)) {
+                    return true;
+                }
+            }
+        }
+        return false;
     }
 
     /**
