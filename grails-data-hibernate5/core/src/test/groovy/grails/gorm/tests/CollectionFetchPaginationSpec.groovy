@@ -24,10 +24,7 @@ import org.apache.grails.data.testing.tck.base.GrailsDataTckSpec
 
 class CollectionFetchPaginationSpec extends GrailsDataTckSpec<GrailsDataHibernate5TckManager> {
 
-    protected boolean isLeftJoinSort() { false }
-
     void setupSpec() {
-        manager.configuration['grails.gorm.leftJoinAssociationSort'] = leftJoinSort
         manager.registerDomainClasses(FetchPageGroup, FetchPageMember, FetchPageAward)
     }
 
@@ -73,11 +70,6 @@ class CollectionFetchPaginationSpec extends GrailsDataTckSpec<GrailsDataHibernat
         twoRows.totalCount == 4
         twoRows.first().members*.name.sort() == ['Member A', 'Member B']
     }
-}
-
-class CollectionFetchPaginationLeftJoinSpec extends CollectionFetchPaginationSpec {
-    @Override
-    protected boolean isLeftJoinSort() { true }
 }
 
 @Entity

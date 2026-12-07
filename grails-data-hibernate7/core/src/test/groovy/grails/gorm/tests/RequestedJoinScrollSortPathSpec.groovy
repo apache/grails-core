@@ -53,16 +53,25 @@ class RequestedJoinScrollSortPathSpec extends HibernateGormDatastoreSpec {
     /**
      * A cursor that sorts through the contracts of the members leaves the members to be read when join requests them
      * without a join type or with an inner join, also through {@code members.badge}, so the team holds all of its
-     * members, as GORM for Hibernate 5 does; the inner join of the contract that the sort makes would leave a2 out of a
-     * collection that the query fetched. 8.0.x ignored the join of {@code members.badge} and left the members to be read
-     * as well, and fetched them for {@code join('members')}, holding a1 only. A left join still fetches the members with
-     * the query, and the team holds only the members that the sort joins, as with Hibernate 5; 8.0.x held a1 only for
-     * {@code join('members', LEFT)} too, and left them to be read for the left join of {@code members.badge}. The
-     * list of the same criteria loads the members after the query and holds a1 and a2, where Hibernate 5 holds a1 only
-     * after a left join and leaves them to be read otherwise, and 8.0.x leaves them to be read. Without a sort through
-     * the members, the left join of the cursor returns each team once with all of its members, where Hibernate 5
-     * returns A twice, each time with a1 only, and 8.0.x leaves the members to be read; Hibernate 5 cannot resolve
-     * {@code like('members.contract.name', '%')} ({@code QueryException}).
+     * members. GORM for Hibernate 5 does so for {@code join('members.badge')}, and fetches the members for the inner
+     * join of {@code members.badge} and for {@code join('members')}. Without a join type only the sort joins the
+     * members, and it joins them and their contracts with inner joins, as a sort by a collection does, so the cursor has
+     * no row for a2. The inner join of {@code members.badge} joins the members for the sort, which joins the contract
+     * with a left join that keeps the row of a2, so the cursor returns A once for each of its members, the second time
+     * with the members that the first row read. 8.0.x ignored the join of {@code members.badge} and left the members to
+     * be read as well, and fetched them for {@code join('members')}, holding a1 only. A left join still fetches the
+     * members with the query, and the team holds only the members of the first of its rows that the cursor reaches, as
+     * with Hibernate 5: the left join of the contract puts the row of a2, which has no contract, before the row of a1,
+     * so A holds a2 only, and the cursor returns the row of C as well; 8.0.x held a1 only for
+     * {@code join('members', LEFT)}, without the row of C, and left them to be read for the left join of
+     * {@code members.badge}. The list of the same criteria loads the members after the query and holds a1 and a2, and
+     * after a left join or a join without a join type of {@code members.badge} it lists C as well, whose row the left
+     * join of the contract keeps; Hibernate 5 lists A once for each of its members, holds a1 and a2 after a left or an
+     * inner join and leaves them to be read without a join type, and 8.0.x, whose sort joined the contract with an inner
+     * join, leaves them to be read and does not list C. Without a sort through the members, the left join of the cursor
+     * returns each team once with all of its members, where Hibernate 5 returns A twice, each time with a1 only, and
+     * 8.0.x leaves the members to be read; Hibernate 5 cannot resolve {@code like('members.contract.name', '%')}
+     * ({@code QueryException}).
      */
     @Unroll
     void '#api of #criteria reads #expected'() {
@@ -74,20 +83,20 @@ class RequestedJoinScrollSortPathSpec extends HibernateGormDatastoreSpec {
 
         where:
         api      | criteria                                                         || expected
-        'scroll' | "join('members.badge', LEFT); order('members.contract.name')"    || [A_ONE, B_ONE]
-        'scroll' | "join('members.badge', INNER); order('members.contract.name')"   || [A_TO_READ, B_TO_READ]
+        'scroll' | "join('members.badge', LEFT); order('members.contract.name')"    || [A_SECOND, C_NONE, A_SECOND, B_ONE]
+        'scroll' | "join('members.badge', INNER); order('members.contract.name')"   || [A_TO_READ, A_BOTH, B_TO_READ]
         'scroll' | "join('members.badge'); order('members.contract.name')"          || [A_TO_READ, B_TO_READ]
-        'list'   | "join('members.badge', LEFT); order('members.contract.name')"    || [A_BOTH, B_ONE]
+        'list'   | "join('members.badge', LEFT); order('members.contract.name')"    || [A_BOTH, C_NONE, B_ONE]
         'list'   | "join('members.badge', INNER); order('members.contract.name')"   || [A_BOTH, B_ONE]
-        'list'   | "join('members.badge'); order('members.contract.name')"          || [A_BOTH, B_ONE]
+        'list'   | "join('members.badge'); order('members.contract.name')"          || [A_BOTH, C_NONE, B_ONE]
         'scroll' | "join('members.badge', LEFT)"                                    || [A_BOTH, B_ONE, C_NONE]
         'scroll' | "join('members.badge', LEFT); order('name')"                     || [A_BOTH, B_ONE, C_NONE]
         'scroll' | "join('members.badge', LEFT); like('members.contract.name', '%')" || [A_BOTH, B_ONE]
         'scroll' | "join('members'); order('members.contract.name')"               || [A_TO_READ, B_TO_READ]
-        'scroll' | "join('members', LEFT); order('members.contract.name')"         || [A_ONE, B_ONE]
+        'scroll' | "join('members', LEFT); order('members.contract.name')"         || [A_SECOND, C_NONE, A_SECOND, B_ONE]
     }
 
-    private static final Map A_ONE = [team: 'A', initialized: true, members: ['a1']]
+    private static final Map A_SECOND = [team: 'A', initialized: true, members: ['a2']]
     private static final Map A_BOTH = [team: 'A', initialized: true, members: ['a1', 'a2']]
     private static final Map B_ONE = [team: 'B', initialized: true, members: ['b1']]
     private static final Map C_NONE = [team: 'C', initialized: true, members: []]

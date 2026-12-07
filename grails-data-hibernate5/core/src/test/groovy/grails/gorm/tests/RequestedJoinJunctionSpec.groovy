@@ -170,23 +170,23 @@ class RequestedJoinJunctionSpec extends GrailsDataTckSpec<GrailsDataHibernate5Tc
         when:
         final List<RequestedJoinJunctionTeam> teams = query.call()
 
-        then: 'the sort lists the team of the member with a contract, with the members that the rows of the sort fetched, or with both members loaded when they are read'
-        teams*.name == ['alpha First Team']
+        then: 'the sort joins the contract with a left join, which keeps the teams without a member with a contract, and the team of the member with a contract holds both of its members'
+        names(teams) == listed
         Hibernate.isInitialized(teams[0].members) == initialized
         teams[0].members*.name == members
 
         where:
-        description                                       | query                                                                                                                       || initialized | members
-        'static list with a left join in fetch'           | { RequestedJoinJunctionTeam.list(sort: 'members.contract.name', fetch: [members: JoinType.LEFT]) }                          || true        | ['m1'] // Hibernate 7: ['m1', 'm2']
-        'static page with a left join in fetch'           | { RequestedJoinJunctionTeam.list(max: 10, sort: 'members.contract.name', fetch: [members: JoinType.LEFT]) }                 || true        | ['m1'] // Hibernate 7: ['m1', 'm2']
-        'static list with an inner join in fetch'         | { RequestedJoinJunctionTeam.list(sort: 'members.contract.name', fetch: [members: JoinType.INNER]) }                         || true        | ['m1'] // Hibernate 7: ['m1', 'm2']
-        'criteria list with a fetch mode in fetch'        | { RequestedJoinJunctionTeam.createCriteria().list(sort: 'members.contract.name', fetch: [members: 'join']) { } }            || false       | ['m1', 'm2'] // Hibernate 7: initialized true
-        'criteria list with a left join in fetch'         | { RequestedJoinJunctionTeam.createCriteria().list(sort: 'members.contract.name', fetch: [members: JoinType.LEFT]) { } }     || true        | ['m1'] // Hibernate 7: ['m1', 'm2']
-        'criteria list with join'                         | { RequestedJoinJunctionTeam.createCriteria().list { join('members'); order('members.contract.name') } }                     || false       | ['m1', 'm2'] // Hibernate 7: initialized true
-        'criteria list with a left join'                  | { RequestedJoinJunctionTeam.createCriteria().list(sort: 'members.contract.name') { join('members', JoinType.LEFT) } }       || true        | ['m1'] // Hibernate 7: ['m1', 'm2']
-        'detached criteria with join'                     | { new DetachedCriteria(RequestedJoinJunctionTeam).join('members').sort('members.contract.name').list() }                    || false       | ['m1', 'm2'] // Hibernate 7: initialized true
-        'where query with join'                           | { RequestedJoinJunctionTeam.where { }.join('members').sort('members.contract.name').list() }                                || false       | ['m1', 'm2'] // Hibernate 7: initialized true
-        'dynamic finder with a fetch mode in fetch'       | { RequestedJoinJunctionTeam.findAllByNameLike('%', [fetch: [members: 'join'], sort: 'members.contract.name']) }             || false       | ['m1', 'm2'] // Hibernate 7: initialized true
+        description                                       | query                                                                                                                   || listed                              | initialized | members
+        'static list with a left join in fetch'           | { RequestedJoinJunctionTeam.list(sort: 'members.contract.name', fetch: [members: JoinType.LEFT]) }                      || 'alpha Beta Unattached gamma'       | true        | ['m1', 'm2']
+        'static page with a left join in fetch'           | { RequestedJoinJunctionTeam.list(max: 10, sort: 'members.contract.name', fetch: [members: JoinType.LEFT]) }             || 'alpha Beta Unattached gamma'       | true        | ['m1', 'm2']
+        'static list with an inner join in fetch'         | { RequestedJoinJunctionTeam.list(sort: 'members.contract.name', fetch: [members: JoinType.INNER]) }                     || 'alpha Beta Unattached'             | true        | ['m1', 'm2']
+        'criteria list with a fetch mode in fetch'        | { RequestedJoinJunctionTeam.createCriteria().list(sort: 'members.contract.name', fetch: [members: 'join']) { } }        || 'alpha Beta Unattached gamma alpha' | true        | ['m1', 'm2'] // Hibernate 7: 'alpha Beta Unattached gamma'
+        'criteria list with a left join in fetch'         | { RequestedJoinJunctionTeam.createCriteria().list(sort: 'members.contract.name', fetch: [members: JoinType.LEFT]) { } } || 'alpha Beta Unattached gamma alpha' | true        | ['m1', 'm2'] // Hibernate 7: 'alpha Beta Unattached gamma'
+        'criteria list with join'                         | { RequestedJoinJunctionTeam.createCriteria().list { join('members'); order('members.contract.name') } }                 || 'alpha Beta Unattached gamma alpha' | true        | ['m1', 'm2'] // Hibernate 7: 'alpha Beta Unattached gamma'
+        'criteria list with a left join'                  | { RequestedJoinJunctionTeam.createCriteria().list(sort: 'members.contract.name') { join('members', JoinType.LEFT) } }   || 'alpha Beta Unattached gamma alpha' | true        | ['m1', 'm2'] // Hibernate 7: 'alpha Beta Unattached gamma'
+        'detached criteria with join'                     | { new DetachedCriteria(RequestedJoinJunctionTeam).join('members').sort('members.contract.name').list() }                || 'alpha Beta Unattached gamma'       | true        | ['m1', 'm2']
+        'where query with join'                           | { RequestedJoinJunctionTeam.where { }.join('members').sort('members.contract.name').list() }                            || 'alpha Beta Unattached gamma'       | true        | ['m1', 'm2']
+        'dynamic finder with a fetch mode in fetch'       | { RequestedJoinJunctionTeam.findAllByNameLike('%', [fetch: [members: 'join'], sort: 'members.contract.name']) }         || 'alpha Beta Unattached gamma'       | true        | ['m1', 'm2']
     }
 }
 

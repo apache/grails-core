@@ -32,7 +32,6 @@ import org.grails.datastore.mapping.query.event.PostQueryEvent
 import org.grails.datastore.mapping.query.event.PreQueryEvent
 import org.springframework.context.ApplicationEvent
 import org.springframework.context.ApplicationListener
-import spock.lang.Requires
 import spock.lang.Shared
 
 import jakarta.persistence.criteria.JoinType
@@ -50,16 +49,7 @@ class AssociationSortSpec extends GrailsDataTckSpec<GrailsDataHibernate7TckManag
     @Shared
     final AssociationSortSqlCapture sqlCapture = new AssociationSortSqlCapture()
 
-    /**
-     * Whether the specification runs with the {@code grails.gorm.leftJoinAssociationSort} setting, with which
-     * a sort by a property of an association joins the association with a left join
-     */
-    protected boolean isLeftJoinSort() {
-        false
-    }
-
     void setupSpec() {
-        manager.grailsConfig.grails.gorm.leftJoinAssociationSort = leftJoinSort
         manager.grailsConfig.hibernate.session_factory.statement_inspector = sqlCapture
         manager.registerDomainClasses(Club, Team, Player, Contract, AssociationSortBook, AssociationSortAuthor,
                 AssociationSortOwner, AssociationSortScore, AssociationSortPet, AssociationSortEmployee, AssociationSortLeague,
@@ -90,7 +80,6 @@ class AssociationSortSpec extends GrailsDataTckSpec<GrailsDataHibernate7TckManag
         manager.session.clear()
     }
 
-    @Requires({ instance.leftJoinSort })
     void 'list sorted by #sort keeps a team without a club'() {
         when:
         final results = Team.list(sort: sort)
@@ -107,7 +96,6 @@ class AssociationSortSpec extends GrailsDataTckSpec<GrailsDataHibernate7TckManag
         'club.id'   || ['Manchester United First Team', 'Arsenal First Team', 'Chelsea First Team']
     }
 
-    @Requires({ instance.leftJoinSort })
     void 'list sorted by a nested association property keeps a player whose team has no club'() {
         when:
         final results = Player.list(sort: 'team.club.name', order: 'desc')
@@ -133,22 +121,22 @@ class AssociationSortSpec extends GrailsDataTckSpec<GrailsDataHibernate7TckManag
         final results = Team.list(sort: 'club.name', max: 10)
 
         then:
-        results.size() == (leftJoinSort ? 4 : 3)
-        results.totalCount == (leftJoinSort ? 4 : 3)
+        results.size() == 4
+        results.totalCount == 4
     }
 
-    void 'a criteria page counts the rows selected by its association sort in either setting mode'() {
+    void 'a criteria page counts the rows selected by its association sort'() {
         when:
         final page = Team.createCriteria().list(max: 2, sort: 'club.name') { like('name', '%First%') }
 
         then:
         page.size() == 2
-        page.totalCount == (leftJoinSort ? 4 : 3)
+        page.totalCount == 4
     }
 
     void '#api retains the association sort joins when counting'() {
         expect:
-        query.call() == (leftJoinSort ? 4 : 3)
+        query.call() == 4
 
         where:
         api              | query
@@ -157,7 +145,6 @@ class AssociationSortSpec extends GrailsDataTckSpec<GrailsDataHibernate7TckManag
         'nested path'    | { Player.where { name ==~ '%' }.sort('team.club.name').count() }
     }
 
-    @Requires({ instance.leftJoinSort })
     void 'a criteria query with pagination arguments sorted by an association property keeps a team without a club'() {
         when:
         final results = Team.createCriteria().list(sort: 'club.name', max: 10) {
@@ -170,7 +157,6 @@ class AssociationSortSpec extends GrailsDataTckSpec<GrailsDataHibernate7TckManag
         results.totalCount == 4
     }
 
-    @Requires({ instance.leftJoinSort })
     void 'a criteria query with pagination arguments sorted by a nested association property keeps a player whose team has no club'() {
         when:
         final results = Player.createCriteria().list(sort: 'team.club.name', max: 10) {
@@ -183,7 +169,6 @@ class AssociationSortSpec extends GrailsDataTckSpec<GrailsDataHibernate7TckManag
         results.totalCount == 4
     }
 
-    @Requires({ instance.leftJoinSort })
     void 'a criteria query with pagination arguments sorted by a nested association property reuses a join of the criteria'() {
         when:
         final results = Player.createCriteria().list(sort: 'team.club.name', order: 'desc', max: 10) {
@@ -198,7 +183,6 @@ class AssociationSortSpec extends GrailsDataTckSpec<GrailsDataHibernate7TckManag
         results.totalCount == 4
     }
 
-    @Requires({ instance.leftJoinSort })
     void 'an order by an association property in a criteria query keeps a team without a club'() {
         when:
         final results = Team.createCriteria().list {
@@ -494,7 +478,6 @@ class AssociationSortSpec extends GrailsDataTckSpec<GrailsDataHibernate7TckManag
         "cards { or { labels { ... }; eq('name', ..) } }" | { -> AssociationSortBoard.withCriteria { cards { or { labels { eq('name', 'urgent') }; eq('name', 'card2') } } } } || ['b1', 'b2']
     }
 
-    @Requires({ instance.leftJoinSort })
     void 'a #api sorted by #sort keeps a player without a contract'() {
         given: 'the contract of a player has the key, so the player has no column to sort by'
         new Player(name: 'Free Agent', team: Team.findByName('Arsenal First Team')).save(failOnError: true, flush: true)
@@ -525,11 +508,11 @@ class AssociationSortSpec extends GrailsDataTckSpec<GrailsDataHibernate7TckManag
             order('club.id', 'desc')
         }*.name == ['Chelsea First Team', 'Arsenal First Team', 'Manchester United First Team']
 
-        and: 'the setting decides the join of the intermediate association'
+        and: 'the intermediate association is joined with a left join'
         final players = Player.withCriteria {
             order('team.club.id')
         }*.name
-        players.contains('No team') == leftJoinSort
+        players.contains('No team')
         (players - 'No team').sort() == ['Bruno', 'Bukayo', 'Cole', 'Unattached Player']
     }
 
@@ -563,12 +546,12 @@ class AssociationSortSpec extends GrailsDataTckSpec<GrailsDataHibernate7TckManag
         Contract.findWhere([salary: 1G], [sort: 'player.name']).player.name == 'Bruno'
     }
 
-    void 'findAllWhere and findWhere sorted by an association property find a team without a club only with the setting'() {
-        expect: 'the join of the sort is the join of the setting, as with Hibernate 5'
+    void 'findAllWhere and findWhere sorted by an association property find a team without a club'() {
+        expect: 'the sort joins the club with a left join, as with Hibernate 5'
         Team.findAllWhere([name: 'Unattached First Team'], [sort: 'club.name'])*.name ==
-                (leftJoinSort ? ['Unattached First Team'] : [])
+                ['Unattached First Team']
         Team.findWhere([name: 'Unattached First Team'], [sort: 'club.name'])?.name ==
-                (leftJoinSort ? 'Unattached First Team' : null)
+                'Unattached First Team'
     }
 
     void 'findAllWhere with a sort and max returns a plain list'() {
@@ -725,8 +708,8 @@ class AssociationSortSpec extends GrailsDataTckSpec<GrailsDataHibernate7TckManag
 
     void 'the count of a where query with a projection is the number of rows that the query lists'() {
         expect: 'the join of the sort decides the rows of the count as it decides the rows of the list'
-        Team.where { name ==~ '%First%' }.projections { property('name') }.sort('club.name').list().size() == (leftJoinSort ? 4 : 3)
-        Team.where { name ==~ '%First%' }.projections { property('name') }.sort('club.name').count() == (leftJoinSort ? 4 : 3)
+        Team.where { name ==~ '%First%' }.projections { property('name') }.sort('club.name').list().size() == 4
+        Team.where { name ==~ '%First%' }.projections { property('name') }.sort('club.name').count() == 4
 
         and: 'so does a requested inner join'
         Team.where { name ==~ '%First%' }.join('club', JoinType.INNER).projections { property('name') }.list().size() == 3
@@ -801,7 +784,7 @@ class AssociationSortSpec extends GrailsDataTckSpec<GrailsDataHibernate7TckManag
         map.putAll(after)
 
         then: 'the total counts with the arguments that the list was read with'
-        page.size() == (argument == 'fetch' && !leftJoinSort ? 3 : 4)
+        page.size() == 4
         page.totalCount == page.size()
 
         where:
@@ -818,7 +801,7 @@ class AssociationSortSpec extends GrailsDataTckSpec<GrailsDataHibernate7TckManag
         when:
         final result = query.call()
 
-        then: 'as with Hibernate 5, also with the setting, max and offset page through the rows of the join, so the total counts them'
+        then: 'as with Hibernate 5, max and offset page through the rows of the join, so the total counts them'
         result == 4
 
         where:
@@ -853,7 +836,7 @@ class AssociationSortSpec extends GrailsDataTckSpec<GrailsDataHibernate7TckManag
         new AssociationSortOwner(name: 'Empty').save(failOnError: true, flush: true)
         manager.session.clear()
 
-        expect: 'as with Hibernate 5, also with the setting: the inner join of the collection leaves out the owner without a score'
+        expect: 'as with Hibernate 5, the inner join of the collection leaves out the owner without a score'
         query.call()*.name.sort() == ['Ann', 'Ann', 'Bob', 'Bob']
 
         where:
@@ -869,7 +852,7 @@ class AssociationSortSpec extends GrailsDataTckSpec<GrailsDataHibernate7TckManag
         new AssociationSortOwner(name: 'Empty').save(failOnError: true, flush: true)
         manager.session.clear()
 
-        expect: 'an instance once from the rows of the inner join, also with the setting, as with Hibernate 5'
+        expect: 'an instance once from the rows of the inner join, as with Hibernate 5'
         query.call()*.name.sort() == ['Ann', 'Bob']
 
         where:
@@ -1013,7 +996,7 @@ class AssociationSortSpec extends GrailsDataTckSpec<GrailsDataHibernate7TckManag
         when:
         final results = query.call()
 
-        then: 'as for a collection, also with the setting, the contract is joined with an inner join after the players'
+        then: 'as for a collection, the contract is joined with an inner join after the players'
         results*.name.sort() == ['Arsenal First Team', 'Arsenal First Team', 'Chelsea First Team',
                                  'Manchester United First Team', 'Unattached First Team']
         results.last().name == 'Arsenal First Team'
@@ -1030,7 +1013,7 @@ class AssociationSortSpec extends GrailsDataTckSpec<GrailsDataHibernate7TckManag
         given: 'a second player of a team, and a player without a contract'
         saveArsenalPlayers()
 
-        expect: 'a row for each player with a contract, as the list has, also with the setting'
+        expect: 'a row for each player with a contract, as the list has'
         query.call() == 5
 
         where:
@@ -1133,7 +1116,7 @@ class AssociationSortSpec extends GrailsDataTckSpec<GrailsDataHibernate7TckManag
         final List result = query.call()
 
         then: 'the sort reads the players through the left join of the fetch, and the contract with the join of the sort'
-        result[0].sort() == ((leftJoinSort ? ['No Contract Team', 'No Players Team'] : []) + ['Arsenal First Team',
+        result[0].sort() == (['No Contract Team', 'No Players Team'] + ['Arsenal First Team',
                 'Chelsea First Team', 'Manchester United First Team', 'Unattached First Team']).sort()
         result[1] == result[0].size()
 
@@ -1227,7 +1210,7 @@ class AssociationSortSpec extends GrailsDataTckSpec<GrailsDataHibernate7TckManag
         final page = query.list(max: 2, offset: offset)
 
         then:
-        page.totalCount == (leftJoinSort ? 4 : 3)
+        page.totalCount == 4
         page.size() == Math.max(0, Math.min(2, page.totalCount - offset))
 
         where:
@@ -1287,7 +1270,7 @@ class AssociationSortSpec extends GrailsDataTckSpec<GrailsDataHibernate7TckManag
         }*.name
 
         then:
-        results.contains('Worker Empty') == leftJoinSort
+        results.contains('Worker Empty')
         results - 'Worker Empty' == ['Worker Z', 'Worker A']
 
         where:
@@ -1314,11 +1297,10 @@ class AssociationSortSpec extends GrailsDataTckSpec<GrailsDataHibernate7TckManag
             order('t2.club.name')
         }
 
-        then: 'the club of the second alias is joined for the sort, with an inner join unless the setting asks for a left join'
-        results*.name == (leftJoinSort ? ['Unattached Player'] : []) + ['Bukayo', 'Cole', 'Bruno']
+        then: 'the club of the second alias is joined for the sort with a left join'
+        results*.name == ['Unattached Player'] + ['Bukayo', 'Cole', 'Bruno']
     }
 
-    @Requires({ instance.leftJoinSort })
     void 'a distinct list is ordered by a property of an association'() {
         when:
         final results = Team.createCriteria().listDistinct {
@@ -1460,7 +1442,7 @@ class AssociationSortSpec extends GrailsDataTckSpec<GrailsDataHibernate7TckManag
         when:
         final page = query.call()
 
-        then: 'the sort reads the club through the left join of the fetch, also without the setting, so it keeps the team without a club'
+        then: 'the sort reads the club through the left join of the fetch, so it keeps the team without a club'
         page*.name.sort() == ['Arsenal First Team', 'Chelsea First Team', 'Manchester United First Team', 'Unattached First Team']
         page.totalCount == 4
 
@@ -1474,7 +1456,7 @@ class AssociationSortSpec extends GrailsDataTckSpec<GrailsDataHibernate7TckManag
     }
 
     void 'a dynamic finder and the count of a where query that fetch the association they are sorted by keep a team without a club'() {
-        expect: 'the left join of the fetch keeps the team without a club, also without the setting'
+        expect: 'the left join of the fetch keeps the team without a club'
         Team.findAllByNameLike('%First%', [sort: 'club.name', fetch: [club: 'join']])*.name.contains('Unattached First Team')
         Team.where { name ==~ '%First%' }.join('club').sort('club.name').list().size() == 4
         Team.where { name ==~ '%First%' }.join('club').sort('club.name').count() == 4
@@ -1529,7 +1511,6 @@ class AssociationSortSpec extends GrailsDataTckSpec<GrailsDataHibernate7TckManag
         }
     }
 
-    @Requires({ instance.leftJoinSort })
     void 'a dynamic finder sorted by an association property keeps a team without a club'() {
         when:
         final results = Team.findAllByNameLike('%First%', [sort: 'club.name'])

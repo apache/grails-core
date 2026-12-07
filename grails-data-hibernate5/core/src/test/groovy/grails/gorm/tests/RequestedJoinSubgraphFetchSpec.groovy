@@ -251,9 +251,8 @@ class RequestedJoinSubgraphFetchSpec extends GrailsDataTckSpec<GrailsDataHiberna
      *
      * <p>Each club occurs once in every row: {@code findAllWhere} and {@code findWhere} apply no entity graph hint, so
      * the league and its clubs are left to be read. The members are loaded when {@code findAllWhere} fetches them with
-     * a left join, or with an inner join or the fetch mode {@code join} without the sort, and when {@code findWhere}
-     * fetches them with the fetch mode {@code join} without the sort, where its query, limited to one row, holds the
-     * first member only.
+     * a join type or the fetch mode {@code join}, with or without the sort, and when {@code findWhere} fetches them
+     * with the fetch mode {@code join}, where its query, limited to one row, holds the first member only.
      */
     void '#method with fetch #fetch, sort #sort and a #hint of the #graphed of the league loads #loaded and holds the clubs #clubs'() {
         given:
@@ -273,34 +272,34 @@ class RequestedJoinSubgraphFetchSpec extends GrailsDataTckSpec<GrailsDataHiberna
         method         | hint         | fetch                     | graphed     | sort           || loaded      | members        | clubs
         'findAllWhere' | 'loadgraph'  | [members: JoinType.LEFT]  | 'clubs'     | 'members.name' || ['members'] | [m1: 1, m2: 1] | [k1: 1, k2: 1]
         'findAllWhere' | 'loadgraph'  | [members: JoinType.LEFT]  | 'divisions' | 'members.name' || ['members'] | [m1: 1, m2: 1] | [k1: 1, k2: 1]
-        'findAllWhere' | 'loadgraph'  | [members: JoinType.INNER] | 'clubs'     | 'members.name' || []          | [m1: 1, m2: 1] | [k1: 1, k2: 1] // Hibernate 7: loaded ['members']
-        'findAllWhere' | 'loadgraph'  | [members: JoinType.INNER] | 'divisions' | 'members.name' || []          | [m1: 1, m2: 1] | [k1: 1, k2: 1] // Hibernate 7: loaded ['members']
-        'findAllWhere' | 'loadgraph'  | [members: 'join']         | 'clubs'     | 'members.name' || []          | [m1: 1, m2: 1] | [k1: 1, k2: 1] // Hibernate 7: loaded ['members']
-        'findAllWhere' | 'loadgraph'  | [members: 'join']         | 'divisions' | 'members.name' || []          | [m1: 1, m2: 1] | [k1: 1, k2: 1] // Hibernate 7: loaded ['members']
+        'findAllWhere' | 'loadgraph'  | [members: JoinType.INNER] | 'clubs'     | 'members.name' || ['members'] | [m1: 1, m2: 1] | [k1: 1, k2: 1]
+        'findAllWhere' | 'loadgraph'  | [members: JoinType.INNER] | 'divisions' | 'members.name' || ['members'] | [m1: 1, m2: 1] | [k1: 1, k2: 1]
+        'findAllWhere' | 'loadgraph'  | [members: 'join']         | 'clubs'     | 'members.name' || ['members'] | [m1: 1, m2: 1] | [k1: 1, k2: 1]
+        'findAllWhere' | 'loadgraph'  | [members: 'join']         | 'divisions' | 'members.name' || ['members'] | [m1: 1, m2: 1] | [k1: 1, k2: 1]
         'findAllWhere' | 'loadgraph'  | [:]                       | 'clubs'     | 'members.name' || []          | [m1: 1, m2: 1] | [k1: 1, k2: 1]
         'findAllWhere' | 'loadgraph'  | [:]                       | 'divisions' | 'members.name' || []          | [m1: 1, m2: 1] | [k1: 1, k2: 1]
         'findAllWhere' | 'fetchgraph' | [members: JoinType.LEFT]  | 'clubs'     | 'members.name' || ['members'] | [m1: 1, m2: 1] | [k1: 1, k2: 1]
         'findAllWhere' | 'fetchgraph' | [members: JoinType.LEFT]  | 'divisions' | 'members.name' || ['members'] | [m1: 1, m2: 1] | [k1: 1, k2: 1]
-        'findAllWhere' | 'fetchgraph' | [members: JoinType.INNER] | 'clubs'     | 'members.name' || []          | [m1: 1, m2: 1] | [k1: 1, k2: 1] // Hibernate 7: loaded ['members']
-        'findAllWhere' | 'fetchgraph' | [members: JoinType.INNER] | 'divisions' | 'members.name' || []          | [m1: 1, m2: 1] | [k1: 1, k2: 1] // Hibernate 7: loaded ['members']
-        'findAllWhere' | 'fetchgraph' | [members: 'join']         | 'clubs'     | 'members.name' || []          | [m1: 1, m2: 1] | [k1: 1, k2: 1] // Hibernate 7: loaded ['members']
-        'findAllWhere' | 'fetchgraph' | [members: 'join']         | 'divisions' | 'members.name' || []          | [m1: 1, m2: 1] | [k1: 1, k2: 1] // Hibernate 7: loaded ['members']
+        'findAllWhere' | 'fetchgraph' | [members: JoinType.INNER] | 'clubs'     | 'members.name' || ['members'] | [m1: 1, m2: 1] | [k1: 1, k2: 1]
+        'findAllWhere' | 'fetchgraph' | [members: JoinType.INNER] | 'divisions' | 'members.name' || ['members'] | [m1: 1, m2: 1] | [k1: 1, k2: 1]
+        'findAllWhere' | 'fetchgraph' | [members: 'join']         | 'clubs'     | 'members.name' || ['members'] | [m1: 1, m2: 1] | [k1: 1, k2: 1]
+        'findAllWhere' | 'fetchgraph' | [members: 'join']         | 'divisions' | 'members.name' || ['members'] | [m1: 1, m2: 1] | [k1: 1, k2: 1]
         'findAllWhere' | 'fetchgraph' | [:]                       | 'clubs'     | 'members.name' || []          | [m1: 1, m2: 1] | [k1: 1, k2: 1]
         'findAllWhere' | 'fetchgraph' | [:]                       | 'divisions' | 'members.name' || []          | [m1: 1, m2: 1] | [k1: 1, k2: 1]
         'findWhere'    | 'loadgraph'  | [members: JoinType.LEFT]  | 'clubs'     | 'members.name' || []          | [m1: 1, m2: 1] | [k1: 1, k2: 1] // Hibernate 7: loaded ['members']
         'findWhere'    | 'loadgraph'  | [members: JoinType.LEFT]  | 'divisions' | 'members.name' || []          | [m1: 1, m2: 1] | [k1: 1, k2: 1] // Hibernate 7: loaded ['members']
         'findWhere'    | 'loadgraph'  | [members: JoinType.INNER] | 'clubs'     | 'members.name' || []          | [m1: 1, m2: 1] | [k1: 1, k2: 1] // Hibernate 7: loaded ['members']
         'findWhere'    | 'loadgraph'  | [members: JoinType.INNER] | 'divisions' | 'members.name' || []          | [m1: 1, m2: 1] | [k1: 1, k2: 1] // Hibernate 7: loaded ['members']
-        'findWhere'    | 'loadgraph'  | [members: 'join']         | 'clubs'     | 'members.name' || []          | [m1: 1, m2: 1] | [k1: 1, k2: 1] // Hibernate 7: loaded ['members']
-        'findWhere'    | 'loadgraph'  | [members: 'join']         | 'divisions' | 'members.name' || []          | [m1: 1, m2: 1] | [k1: 1, k2: 1] // Hibernate 7: loaded ['members']
+        'findWhere'    | 'loadgraph'  | [members: 'join']         | 'clubs'     | 'members.name' || ['members'] | [m1: 1]        | [k1: 1, k2: 1] // Hibernate 7: members [m1: 1, m2: 1]
+        'findWhere'    | 'loadgraph'  | [members: 'join']         | 'divisions' | 'members.name' || ['members'] | [m1: 1]        | [k1: 1, k2: 1] // Hibernate 7: members [m1: 1, m2: 1]
         'findWhere'    | 'loadgraph'  | [:]                       | 'clubs'     | 'members.name' || []          | [m1: 1, m2: 1] | [k1: 1, k2: 1]
         'findWhere'    | 'loadgraph'  | [:]                       | 'divisions' | 'members.name' || []          | [m1: 1, m2: 1] | [k1: 1, k2: 1]
         'findWhere'    | 'fetchgraph' | [members: JoinType.LEFT]  | 'clubs'     | 'members.name' || []          | [m1: 1, m2: 1] | [k1: 1, k2: 1] // Hibernate 7: loaded ['members']
         'findWhere'    | 'fetchgraph' | [members: JoinType.LEFT]  | 'divisions' | 'members.name' || []          | [m1: 1, m2: 1] | [k1: 1, k2: 1] // Hibernate 7: loaded ['members']
         'findWhere'    | 'fetchgraph' | [members: JoinType.INNER] | 'clubs'     | 'members.name' || []          | [m1: 1, m2: 1] | [k1: 1, k2: 1] // Hibernate 7: loaded ['members']
         'findWhere'    | 'fetchgraph' | [members: JoinType.INNER] | 'divisions' | 'members.name' || []          | [m1: 1, m2: 1] | [k1: 1, k2: 1] // Hibernate 7: loaded ['members']
-        'findWhere'    | 'fetchgraph' | [members: 'join']         | 'clubs'     | 'members.name' || []          | [m1: 1, m2: 1] | [k1: 1, k2: 1] // Hibernate 7: loaded ['members']
-        'findWhere'    | 'fetchgraph' | [members: 'join']         | 'divisions' | 'members.name' || []          | [m1: 1, m2: 1] | [k1: 1, k2: 1] // Hibernate 7: loaded ['members']
+        'findWhere'    | 'fetchgraph' | [members: 'join']         | 'clubs'     | 'members.name' || ['members'] | [m1: 1]        | [k1: 1, k2: 1] // Hibernate 7: members [m1: 1, m2: 1]
+        'findWhere'    | 'fetchgraph' | [members: 'join']         | 'divisions' | 'members.name' || ['members'] | [m1: 1]        | [k1: 1, k2: 1] // Hibernate 7: members [m1: 1, m2: 1]
         'findWhere'    | 'fetchgraph' | [:]                       | 'clubs'     | 'members.name' || []          | [m1: 1, m2: 1] | [k1: 1, k2: 1]
         'findWhere'    | 'fetchgraph' | [:]                       | 'divisions' | 'members.name' || []          | [m1: 1, m2: 1] | [k1: 1, k2: 1]
         'findAllWhere' | 'loadgraph'  | [members: JoinType.LEFT]  | 'clubs'     | null           || ['members'] | [m1: 1, m2: 1] | [k1: 1, k2: 1] // Hibernate 7: loaded ['members', 'league', 'clubs']
@@ -347,7 +346,7 @@ class RequestedJoinSubgraphFetchSpec extends GrailsDataTckSpec<GrailsDataHiberna
      *
      * <p>Each member and each sponsor occurs once in every row: {@code findAllWhere} and {@code findWhere} apply no
      * entity graph hint, so the league and its sponsors are left to be read. The members are loaded when
-     * {@code findAllWhere} fetches them with a left join, or with an inner join without the sort.
+     * {@code findAllWhere} fetches them with a left or an inner join, with or without the sort.
      */
     void '#method with fetch #fetch, sort #sort and a #hint whose subgraph #form names the sponsors of the pro league loads #loaded and holds the sponsors #sponsors'() {
         given:
@@ -362,9 +361,9 @@ class RequestedJoinSubgraphFetchSpec extends GrailsDataTckSpec<GrailsDataHiberna
         where:
         form                                       | method         | hint         | fetch                     | sort           || loaded      | sponsors
         "addSubgraph('league', ProLeague)"         | 'findAllWhere' | 'loadgraph'  | [members: JoinType.LEFT]  | 'members.name' || ['members'] | [q1: 1, q2: 1]
-        "addSubgraph('league', ProLeague)"         | 'findAllWhere' | 'loadgraph'  | [members: JoinType.INNER] | 'members.name' || []          | [q1: 1, q2: 1] // Hibernate 7: loaded ['members']
+        "addSubgraph('league', ProLeague)"         | 'findAllWhere' | 'loadgraph'  | [members: JoinType.INNER] | 'members.name' || ['members'] | [q1: 1, q2: 1]
         "addSubgraph('league', ProLeague)"         | 'findAllWhere' | 'fetchgraph' | [members: JoinType.LEFT]  | 'members.name' || ['members'] | [q1: 1, q2: 1]
-        "addSubgraph('league', ProLeague)"         | 'findAllWhere' | 'fetchgraph' | [members: JoinType.INNER] | 'members.name' || []          | [q1: 1, q2: 1] // Hibernate 7: loaded ['members']
+        "addSubgraph('league', ProLeague)"         | 'findAllWhere' | 'fetchgraph' | [members: JoinType.INNER] | 'members.name' || ['members'] | [q1: 1, q2: 1]
         "addSubgraph('league', ProLeague)"         | 'findWhere'    | 'loadgraph'  | [members: JoinType.LEFT]  | 'members.name' || []          | [q1: 1, q2: 1] // Hibernate 7: loaded ['members']
         "addSubgraph('league', ProLeague)"         | 'findWhere'    | 'loadgraph'  | [members: JoinType.INNER] | 'members.name' || []          | [q1: 1, q2: 1] // Hibernate 7: loaded ['members']
         "addSubgraph('league', ProLeague)"         | 'findWhere'    | 'fetchgraph' | [members: JoinType.LEFT]  | 'members.name' || []          | [q1: 1, q2: 1] // Hibernate 7: loaded ['members']
@@ -378,9 +377,9 @@ class RequestedJoinSubgraphFetchSpec extends GrailsDataTckSpec<GrailsDataHiberna
         "addSubgraph('league', ProLeague)"         | 'findWhere'    | 'fetchgraph' | [members: JoinType.LEFT]  | null           || []          | [q1: 1, q2: 1] // Hibernate 7: loaded ['members', 'league', 'sponsors']
         "addSubgraph('league', ProLeague)"         | 'findWhere'    | 'fetchgraph' | [members: JoinType.INNER] | null           || []          | [q1: 1, q2: 1] // Hibernate 7: loaded ['members', 'league', 'sponsors']
         "addSubgraph(league attribute, ProLeague)" | 'findAllWhere' | 'loadgraph'  | [members: JoinType.LEFT]  | 'members.name' || ['members'] | [q1: 1, q2: 1]
-        "addSubgraph(league attribute, ProLeague)" | 'findAllWhere' | 'loadgraph'  | [members: JoinType.INNER] | 'members.name' || []          | [q1: 1, q2: 1] // Hibernate 7: loaded ['members']
+        "addSubgraph(league attribute, ProLeague)" | 'findAllWhere' | 'loadgraph'  | [members: JoinType.INNER] | 'members.name' || ['members'] | [q1: 1, q2: 1]
         "addSubgraph(league attribute, ProLeague)" | 'findAllWhere' | 'fetchgraph' | [members: JoinType.LEFT]  | 'members.name' || ['members'] | [q1: 1, q2: 1]
-        "addSubgraph(league attribute, ProLeague)" | 'findAllWhere' | 'fetchgraph' | [members: JoinType.INNER] | 'members.name' || []          | [q1: 1, q2: 1] // Hibernate 7: loaded ['members']
+        "addSubgraph(league attribute, ProLeague)" | 'findAllWhere' | 'fetchgraph' | [members: JoinType.INNER] | 'members.name' || ['members'] | [q1: 1, q2: 1]
         "addSubgraph(league attribute, ProLeague)" | 'findWhere'    | 'loadgraph'  | [members: JoinType.LEFT]  | 'members.name' || []          | [q1: 1, q2: 1] // Hibernate 7: loaded ['members']
         "addSubgraph(league attribute, ProLeague)" | 'findWhere'    | 'loadgraph'  | [members: JoinType.INNER] | 'members.name' || []          | [q1: 1, q2: 1] // Hibernate 7: loaded ['members']
         "addSubgraph(league attribute, ProLeague)" | 'findWhere'    | 'fetchgraph' | [members: JoinType.LEFT]  | 'members.name' || []          | [q1: 1, q2: 1] // Hibernate 7: loaded ['members']

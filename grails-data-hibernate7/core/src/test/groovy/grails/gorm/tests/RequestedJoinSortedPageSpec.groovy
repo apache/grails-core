@@ -72,16 +72,16 @@ class RequestedJoinSortedPageSpec extends GrailsDataTckSpec<GrailsDataHibernate7
             '1 ListTeam criteria list max2 offset2 sort trophies.name fetchArg=[:]': 'B[lazy] T=3',
             '1 ListTeam static list sort trophies.name fetch=[:]': 'A[lazy]+A[lazy]+B[lazy]',
             '1 ListTeam criteria list max2 sort trophies.name join(members)': 'A[a1,a2]+B[b1] T=2',
-            '2 BagTeam static list max1 offset0 sort members.badge.name fetch=[members:LEFT]': 'A[a1,a2] T=2',
-            '2 BagTeam criteria list max1 offset0 sort members.badge.name fetchArg=[members:LEFT]': 'A[a1,a2] T=2',
+            '2 BagTeam static list max1 offset0 sort members.badge.name fetch=[members:LEFT]': 'C[] T=3',
+            '2 BagTeam criteria list max1 offset0 sort members.badge.name fetchArg=[members:LEFT]': 'C[] T=3',
             '2 BagTeam static list max1 offset0 sort members.name fetch=[members:LEFT]': 'C[] T=3',
-            '2 BagTeam static list max1 offset1 sort members.badge.name fetch=[members:LEFT]': 'B[b1] T=2',
-            '2 BagTeam criteria list max1 offset1 sort members.badge.name fetchArg=[members:LEFT]': 'B[b1] T=2',
+            '2 BagTeam static list max1 offset1 sort members.badge.name fetch=[members:LEFT]': 'A[a1,a2] T=3',
+            '2 BagTeam criteria list max1 offset1 sort members.badge.name fetchArg=[members:LEFT]': 'A[a1,a2] T=3',
             '2 BagTeam static list max1 offset1 sort members.name fetch=[members:LEFT]': 'A[a1,a2] T=3',
-            '2 BagTeam static list max1 offset2 sort members.badge.name fetch=[members:LEFT]': ' T=2',
-            '2 BagTeam criteria list max1 offset2 sort members.badge.name fetchArg=[members:LEFT]': ' T=2',
+            '2 BagTeam static list max1 offset2 sort members.badge.name fetch=[members:LEFT]': 'B[b1] T=3',
+            '2 BagTeam criteria list max1 offset2 sort members.badge.name fetchArg=[members:LEFT]': 'B[b1] T=3',
             '2 BagTeam static list max1 offset2 sort members.name fetch=[members:LEFT]': 'B[b1] T=3',
-            '2 BagTeam static list sort members.badge.name fetch=[members:LEFT]': 'A[a1,a2]+B[b1]',
+            '2 BagTeam static list sort members.badge.name fetch=[members:LEFT]': 'C[]+A[a1,a2]+B[b1]',
             '2 BagTeam static list max1 offset0 sort members.badge.name fetch=[members:INNER]': 'A[a1,a2] T=2',
             '2 BagTeam criteria list max1 offset0 sort members.badge.name fetchArg=[members:INNER]': 'A[a1,a2] T=2',
             '2 BagTeam static list max1 offset0 sort members.name fetch=[members:INNER]': 'A[a1,a2] T=2',
@@ -92,16 +92,16 @@ class RequestedJoinSortedPageSpec extends GrailsDataTckSpec<GrailsDataHibernate7
             '2 BagTeam criteria list max1 offset2 sort members.badge.name fetchArg=[members:INNER]': ' T=2',
             '2 BagTeam static list max1 offset2 sort members.name fetch=[members:INNER]': ' T=2',
             '2 BagTeam static list sort members.badge.name fetch=[members:INNER]': 'A[a1,a2]+B[b1]',
-            '2 BagTeam static list max1 offset0 sort members.badge.name fetch=[members:join]': 'A[a1,a2] T=2',
-            '2 BagTeam criteria list max1 offset0 sort members.badge.name fetchArg=[members:join]': 'A[a1,a2] T=2',
+            '2 BagTeam static list max1 offset0 sort members.badge.name fetch=[members:join]': 'C[] T=3',
+            '2 BagTeam criteria list max1 offset0 sort members.badge.name fetchArg=[members:join]': 'C[] T=3',
             '2 BagTeam static list max1 offset0 sort members.name fetch=[members:join]': 'C[] T=3',
-            '2 BagTeam static list max1 offset1 sort members.badge.name fetch=[members:join]': 'B[b1] T=2',
-            '2 BagTeam criteria list max1 offset1 sort members.badge.name fetchArg=[members:join]': 'B[b1] T=2',
+            '2 BagTeam static list max1 offset1 sort members.badge.name fetch=[members:join]': 'A[a1,a2] T=3',
+            '2 BagTeam criteria list max1 offset1 sort members.badge.name fetchArg=[members:join]': 'A[a1,a2] T=3',
             '2 BagTeam static list max1 offset1 sort members.name fetch=[members:join]': 'A[a1,a2] T=3',
-            '2 BagTeam static list max1 offset2 sort members.badge.name fetch=[members:join]': ' T=2',
-            '2 BagTeam criteria list max1 offset2 sort members.badge.name fetchArg=[members:join]': ' T=2',
+            '2 BagTeam static list max1 offset2 sort members.badge.name fetch=[members:join]': 'B[b1] T=3',
+            '2 BagTeam criteria list max1 offset2 sort members.badge.name fetchArg=[members:join]': 'B[b1] T=3',
             '2 BagTeam static list max1 offset2 sort members.name fetch=[members:join]': 'B[b1] T=3',
-            '2 BagTeam static list sort members.badge.name fetch=[members:join]': 'A[a1,a2]+B[b1]',
+            '2 BagTeam static list sort members.badge.name fetch=[members:join]': 'C[]+A[a1,a2]+B[b1]',
             '2 BagTeam static list max1 offset0 sort members.badge.name fetch=[:]': 'A[lazy] T=3',
             '2 BagTeam criteria list max1 offset0 sort members.badge.name fetchArg=[:]': 'A[lazy] T=3',
             '2 BagTeam static list max1 offset0 sort members.name fetch=[:]': 'A[lazy] T=3',
@@ -112,20 +112,20 @@ class RequestedJoinSortedPageSpec extends GrailsDataTckSpec<GrailsDataHibernate7
             '2 BagTeam criteria list max1 offset2 sort members.badge.name fetchArg=[:]': 'B[lazy] T=3',
             '2 BagTeam static list max1 offset2 sort members.name fetch=[:]': 'B[lazy] T=3',
             '2 BagTeam static list sort members.badge.name fetch=[:]': 'A[lazy]+A[lazy]+B[lazy]',
-            '2 BagTeam criteria list max1 offset0 {join members LEFT; order members.badge.name}': 'A[a1,a2] T=2',
-            '2 BagTeam criteria list max1 offset1 {join members LEFT; order members.badge.name}': 'B[b1] T=2',
-            '2 BagTeam criteria list max1 offset2 {join members LEFT; order members.badge.name}': ' T=2',
-            '2 BagTeam criteria count {join members LEFT; order members.badge.name}': '2',
-            '2 ListTeam static list max1 offset0 sort members.badge.name fetch=[members:LEFT]': 'A[a1,a2] T=2',
-            '2 ListTeam criteria list max1 offset0 sort members.badge.name fetchArg=[members:LEFT]': 'A[a1,a2] T=2',
+            '2 BagTeam criteria list max1 offset0 {join members LEFT; order members.badge.name}': 'C[] T=3',
+            '2 BagTeam criteria list max1 offset1 {join members LEFT; order members.badge.name}': 'A[a1,a2] T=3',
+            '2 BagTeam criteria list max1 offset2 {join members LEFT; order members.badge.name}': 'B[b1] T=3',
+            '2 BagTeam criteria count {join members LEFT; order members.badge.name}': '3',
+            '2 ListTeam static list max1 offset0 sort members.badge.name fetch=[members:LEFT]': 'C[] T=3',
+            '2 ListTeam criteria list max1 offset0 sort members.badge.name fetchArg=[members:LEFT]': 'C[] T=3',
             '2 ListTeam static list max1 offset0 sort members.name fetch=[members:LEFT]': 'C[] T=3',
-            '2 ListTeam static list max1 offset1 sort members.badge.name fetch=[members:LEFT]': 'B[b1] T=2',
-            '2 ListTeam criteria list max1 offset1 sort members.badge.name fetchArg=[members:LEFT]': 'B[b1] T=2',
+            '2 ListTeam static list max1 offset1 sort members.badge.name fetch=[members:LEFT]': 'A[a1,a2] T=3',
+            '2 ListTeam criteria list max1 offset1 sort members.badge.name fetchArg=[members:LEFT]': 'A[a1,a2] T=3',
             '2 ListTeam static list max1 offset1 sort members.name fetch=[members:LEFT]': 'A[a1,a2] T=3',
-            '2 ListTeam static list max1 offset2 sort members.badge.name fetch=[members:LEFT]': ' T=2',
-            '2 ListTeam criteria list max1 offset2 sort members.badge.name fetchArg=[members:LEFT]': ' T=2',
+            '2 ListTeam static list max1 offset2 sort members.badge.name fetch=[members:LEFT]': 'B[b1] T=3',
+            '2 ListTeam criteria list max1 offset2 sort members.badge.name fetchArg=[members:LEFT]': 'B[b1] T=3',
             '2 ListTeam static list max1 offset2 sort members.name fetch=[members:LEFT]': 'B[b1] T=3',
-            '2 ListTeam static list sort members.badge.name fetch=[members:LEFT]': 'A[a1,a2]+B[b1]',
+            '2 ListTeam static list sort members.badge.name fetch=[members:LEFT]': 'C[]+A[a1,a2]+B[b1]',
             '2 ListTeam static list max1 offset0 sort members.badge.name fetch=[members:INNER]': 'A[a1,a2] T=2',
             '2 ListTeam criteria list max1 offset0 sort members.badge.name fetchArg=[members:INNER]': 'A[a1,a2] T=2',
             '2 ListTeam static list max1 offset0 sort members.name fetch=[members:INNER]': 'A[a1,a2] T=2',
@@ -136,16 +136,16 @@ class RequestedJoinSortedPageSpec extends GrailsDataTckSpec<GrailsDataHibernate7
             '2 ListTeam criteria list max1 offset2 sort members.badge.name fetchArg=[members:INNER]': ' T=2',
             '2 ListTeam static list max1 offset2 sort members.name fetch=[members:INNER]': ' T=2',
             '2 ListTeam static list sort members.badge.name fetch=[members:INNER]': 'A[a1,a2]+B[b1]',
-            '2 ListTeam static list max1 offset0 sort members.badge.name fetch=[members:join]': 'A[a1,a2] T=2',
-            '2 ListTeam criteria list max1 offset0 sort members.badge.name fetchArg=[members:join]': 'A[a1,a2] T=2',
+            '2 ListTeam static list max1 offset0 sort members.badge.name fetch=[members:join]': 'C[] T=3',
+            '2 ListTeam criteria list max1 offset0 sort members.badge.name fetchArg=[members:join]': 'C[] T=3',
             '2 ListTeam static list max1 offset0 sort members.name fetch=[members:join]': 'C[] T=3',
-            '2 ListTeam static list max1 offset1 sort members.badge.name fetch=[members:join]': 'B[b1] T=2',
-            '2 ListTeam criteria list max1 offset1 sort members.badge.name fetchArg=[members:join]': 'B[b1] T=2',
+            '2 ListTeam static list max1 offset1 sort members.badge.name fetch=[members:join]': 'A[a1,a2] T=3',
+            '2 ListTeam criteria list max1 offset1 sort members.badge.name fetchArg=[members:join]': 'A[a1,a2] T=3',
             '2 ListTeam static list max1 offset1 sort members.name fetch=[members:join]': 'A[a1,a2] T=3',
-            '2 ListTeam static list max1 offset2 sort members.badge.name fetch=[members:join]': ' T=2',
-            '2 ListTeam criteria list max1 offset2 sort members.badge.name fetchArg=[members:join]': ' T=2',
+            '2 ListTeam static list max1 offset2 sort members.badge.name fetch=[members:join]': 'B[b1] T=3',
+            '2 ListTeam criteria list max1 offset2 sort members.badge.name fetchArg=[members:join]': 'B[b1] T=3',
             '2 ListTeam static list max1 offset2 sort members.name fetch=[members:join]': 'B[b1] T=3',
-            '2 ListTeam static list sort members.badge.name fetch=[members:join]': 'A[a1,a2]+B[b1]',
+            '2 ListTeam static list sort members.badge.name fetch=[members:join]': 'C[]+A[a1,a2]+B[b1]',
             '2 ListTeam static list max1 offset0 sort members.badge.name fetch=[:]': 'A[lazy] T=3',
             '2 ListTeam criteria list max1 offset0 sort members.badge.name fetchArg=[:]': 'A[lazy] T=3',
             '2 ListTeam static list max1 offset0 sort members.name fetch=[:]': 'A[lazy] T=3',
@@ -156,65 +156,65 @@ class RequestedJoinSortedPageSpec extends GrailsDataTckSpec<GrailsDataHibernate7
             '2 ListTeam criteria list max1 offset2 sort members.badge.name fetchArg=[:]': 'B[lazy] T=3',
             '2 ListTeam static list max1 offset2 sort members.name fetch=[:]': 'B[lazy] T=3',
             '2 ListTeam static list sort members.badge.name fetch=[:]': 'A[lazy]+A[lazy]+B[lazy]',
-            '2 ListTeam criteria list max1 offset0 {join members LEFT; order members.badge.name}': 'A[a1,a2] T=2',
-            '2 ListTeam criteria list max1 offset1 {join members LEFT; order members.badge.name}': 'B[b1] T=2',
-            '2 ListTeam criteria list max1 offset2 {join members LEFT; order members.badge.name}': ' T=2',
-            '2 ListTeam criteria count {join members LEFT; order members.badge.name}': '2',
-            '3 BagTeam static list sort members.contract.name fetch=[members.badge:LEFT]': 'A[a1,a2]+B[b1]',
-            '3 BagTeam static page10 sort members.contract.name fetch=[members.badge:LEFT]': 'A[a1,a2]+B[b1] T=2',
-            '3 BagTeam criteria list sort members.contract.name fetchArg=[members.badge:LEFT]': 'A[a1,a2]+B[b1] T=2',
-            '3 BagTeam finder sort members.contract.name fetch=[members.badge:LEFT]': 'A[a1,a2]+B[b1]',
+            '2 ListTeam criteria list max1 offset0 {join members LEFT; order members.badge.name}': 'C[] T=3',
+            '2 ListTeam criteria list max1 offset1 {join members LEFT; order members.badge.name}': 'A[a1,a2] T=3',
+            '2 ListTeam criteria list max1 offset2 {join members LEFT; order members.badge.name}': 'B[b1] T=3',
+            '2 ListTeam criteria count {join members LEFT; order members.badge.name}': '3',
+            '3 BagTeam static list sort members.contract.name fetch=[members.badge:LEFT]': 'A[a1,a2]+C[]+B[b1]',
+            '3 BagTeam static page10 sort members.contract.name fetch=[members.badge:LEFT]': 'A[a1,a2]+C[]+B[b1] T=3',
+            '3 BagTeam criteria list sort members.contract.name fetchArg=[members.badge:LEFT]': 'A[a1,a2]+C[]+B[b1] T=3',
+            '3 BagTeam finder sort members.contract.name fetch=[members.badge:LEFT]': 'A[a1,a2]+C[]+B[b1]',
             '3 BagTeam static list sort members.contract.name fetch=[members.badge:INNER]': 'A[a1,a2]+B[b1]',
             '3 BagTeam static page10 sort members.contract.name fetch=[members.badge:INNER]': 'A[a1,a2]+B[b1] T=2',
             '3 BagTeam criteria list sort members.contract.name fetchArg=[members.badge:INNER]': 'A[a1,a2]+B[b1] T=2',
             '3 BagTeam finder sort members.contract.name fetch=[members.badge:INNER]': 'A[a1,a2]+B[b1]',
-            '3 BagTeam static list sort members.contract.name fetch=[members.badge:join]': 'A[a1,a2]+B[b1]',
-            '3 BagTeam static page10 sort members.contract.name fetch=[members.badge:join]': 'A[a1,a2]+B[b1] T=2',
-            '3 BagTeam criteria list sort members.contract.name fetchArg=[members.badge:join]': 'A[a1,a2]+B[b1] T=2',
-            '3 BagTeam finder sort members.contract.name fetch=[members.badge:join]': 'A[a1,a2]+B[b1]',
-            '3 BagTeam static list sort members.contract.name fetch=[members:LEFT, members.badge:LEFT]': 'A[a1,a2]+B[b1]',
-            '3 BagTeam static page10 sort members.contract.name fetch=[members:LEFT, members.badge:LEFT]': 'A[a1,a2]+B[b1] T=2',
-            '3 BagTeam criteria list sort members.contract.name fetchArg=[members:LEFT, members.badge:LEFT]': 'A[a1,a2]+B[b1] T=2',
-            '3 BagTeam finder sort members.contract.name fetch=[members:LEFT, members.badge:LEFT]': 'A[a1,a2]+B[b1]',
-            '3 BagTeam static list sort members.contract.name fetch=[members:LEFT]': 'A[a1,a2]+B[b1]',
-            '3 BagTeam static page10 sort members.contract.name fetch=[members:LEFT]': 'A[a1,a2]+B[b1] T=2',
-            '3 BagTeam criteria list sort members.contract.name fetchArg=[members:LEFT]': 'A[a1,a2]+B[b1] T=2',
-            '3 BagTeam finder sort members.contract.name fetch=[members:LEFT]': 'A[a1,a2]+B[b1]',
+            '3 BagTeam static list sort members.contract.name fetch=[members.badge:join]': 'A[a1,a2]+C[]+B[b1]',
+            '3 BagTeam static page10 sort members.contract.name fetch=[members.badge:join]': 'A[a1,a2]+C[]+B[b1] T=3',
+            '3 BagTeam criteria list sort members.contract.name fetchArg=[members.badge:join]': 'A[a1,a2]+C[]+B[b1] T=3',
+            '3 BagTeam finder sort members.contract.name fetch=[members.badge:join]': 'A[a1,a2]+C[]+B[b1]',
+            '3 BagTeam static list sort members.contract.name fetch=[members:LEFT, members.badge:LEFT]': 'A[a1,a2]+C[]+B[b1]',
+            '3 BagTeam static page10 sort members.contract.name fetch=[members:LEFT, members.badge:LEFT]': 'A[a1,a2]+C[]+B[b1] T=3',
+            '3 BagTeam criteria list sort members.contract.name fetchArg=[members:LEFT, members.badge:LEFT]': 'A[a1,a2]+C[]+B[b1] T=3',
+            '3 BagTeam finder sort members.contract.name fetch=[members:LEFT, members.badge:LEFT]': 'A[a1,a2]+C[]+B[b1]',
+            '3 BagTeam static list sort members.contract.name fetch=[members:LEFT]': 'A[a1,a2]+C[]+B[b1]',
+            '3 BagTeam static page10 sort members.contract.name fetch=[members:LEFT]': 'A[a1,a2]+C[]+B[b1] T=3',
+            '3 BagTeam criteria list sort members.contract.name fetchArg=[members:LEFT]': 'A[a1,a2]+C[]+B[b1] T=3',
+            '3 BagTeam finder sort members.contract.name fetch=[members:LEFT]': 'A[a1,a2]+C[]+B[b1]',
             '3 BagTeam static list sort members.contract.name fetch=[:]': 'A[lazy]+B[lazy]',
             '3 BagTeam static page10 sort members.contract.name fetch=[:]': 'A[lazy]+B[lazy] T=2',
             '3 BagTeam criteria list sort members.contract.name fetchArg=[:]': 'A[lazy]+B[lazy] T=2',
             '3 BagTeam finder sort members.contract.name fetch=[:]': 'A[lazy]+B[lazy]',
-            '3 BagTeam criteria {join members.badge LEFT; order members.contract.name}': 'A[a1,a2]+B[b1]',
-            '3 BagTeam criteria {join members.badge; order members.contract.name}': 'A[a1,a2]+B[b1]',
-            '3 BagTeam detached join members.badge LEFT sort members.contract.name': 'A[a1,a2]+B[b1]',
+            '3 BagTeam criteria {join members.badge LEFT; order members.contract.name}': 'A[a1,a2]+C[]+B[b1]',
+            '3 BagTeam criteria {join members.badge; order members.contract.name}': 'A[a1,a2]+C[]+B[b1]',
+            '3 BagTeam detached join members.badge LEFT sort members.contract.name': 'A[a1,a2]+C[]+B[b1]',
             '3 BagTeam static list sort name fetch=[members.badge:LEFT]': 'A[a1,a2]+B[b1]+C[]',
-            '3 ListTeam static list sort members.contract.name fetch=[members.badge:LEFT]': 'A[a1,a2]+B[b1]',
-            '3 ListTeam static page10 sort members.contract.name fetch=[members.badge:LEFT]': 'A[a1,a2]+B[b1] T=2',
-            '3 ListTeam criteria list sort members.contract.name fetchArg=[members.badge:LEFT]': 'A[a1,a2]+B[b1] T=2',
-            '3 ListTeam finder sort members.contract.name fetch=[members.badge:LEFT]': 'A[a1,a2]+B[b1]',
+            '3 ListTeam static list sort members.contract.name fetch=[members.badge:LEFT]': 'A[a1,a2]+C[]+B[b1]',
+            '3 ListTeam static page10 sort members.contract.name fetch=[members.badge:LEFT]': 'A[a1,a2]+C[]+B[b1] T=3',
+            '3 ListTeam criteria list sort members.contract.name fetchArg=[members.badge:LEFT]': 'A[a1,a2]+C[]+B[b1] T=3',
+            '3 ListTeam finder sort members.contract.name fetch=[members.badge:LEFT]': 'A[a1,a2]+C[]+B[b1]',
             '3 ListTeam static list sort members.contract.name fetch=[members.badge:INNER]': 'A[a1,a2]+B[b1]',
             '3 ListTeam static page10 sort members.contract.name fetch=[members.badge:INNER]': 'A[a1,a2]+B[b1] T=2',
             '3 ListTeam criteria list sort members.contract.name fetchArg=[members.badge:INNER]': 'A[a1,a2]+B[b1] T=2',
             '3 ListTeam finder sort members.contract.name fetch=[members.badge:INNER]': 'A[a1,a2]+B[b1]',
-            '3 ListTeam static list sort members.contract.name fetch=[members.badge:join]': 'A[a1,a2]+B[b1]',
-            '3 ListTeam static page10 sort members.contract.name fetch=[members.badge:join]': 'A[a1,a2]+B[b1] T=2',
-            '3 ListTeam criteria list sort members.contract.name fetchArg=[members.badge:join]': 'A[a1,a2]+B[b1] T=2',
-            '3 ListTeam finder sort members.contract.name fetch=[members.badge:join]': 'A[a1,a2]+B[b1]',
-            '3 ListTeam static list sort members.contract.name fetch=[members:LEFT, members.badge:LEFT]': 'A[a1,a2]+B[b1]',
-            '3 ListTeam static page10 sort members.contract.name fetch=[members:LEFT, members.badge:LEFT]': 'A[a1,a2]+B[b1] T=2',
-            '3 ListTeam criteria list sort members.contract.name fetchArg=[members:LEFT, members.badge:LEFT]': 'A[a1,a2]+B[b1] T=2',
-            '3 ListTeam finder sort members.contract.name fetch=[members:LEFT, members.badge:LEFT]': 'A[a1,a2]+B[b1]',
-            '3 ListTeam static list sort members.contract.name fetch=[members:LEFT]': 'A[a1,a2]+B[b1]',
-            '3 ListTeam static page10 sort members.contract.name fetch=[members:LEFT]': 'A[a1,a2]+B[b1] T=2',
-            '3 ListTeam criteria list sort members.contract.name fetchArg=[members:LEFT]': 'A[a1,a2]+B[b1] T=2',
-            '3 ListTeam finder sort members.contract.name fetch=[members:LEFT]': 'A[a1,a2]+B[b1]',
+            '3 ListTeam static list sort members.contract.name fetch=[members.badge:join]': 'A[a1,a2]+C[]+B[b1]',
+            '3 ListTeam static page10 sort members.contract.name fetch=[members.badge:join]': 'A[a1,a2]+C[]+B[b1] T=3',
+            '3 ListTeam criteria list sort members.contract.name fetchArg=[members.badge:join]': 'A[a1,a2]+C[]+B[b1] T=3',
+            '3 ListTeam finder sort members.contract.name fetch=[members.badge:join]': 'A[a1,a2]+C[]+B[b1]',
+            '3 ListTeam static list sort members.contract.name fetch=[members:LEFT, members.badge:LEFT]': 'A[a1,a2]+C[]+B[b1]',
+            '3 ListTeam static page10 sort members.contract.name fetch=[members:LEFT, members.badge:LEFT]': 'A[a1,a2]+C[]+B[b1] T=3',
+            '3 ListTeam criteria list sort members.contract.name fetchArg=[members:LEFT, members.badge:LEFT]': 'A[a1,a2]+C[]+B[b1] T=3',
+            '3 ListTeam finder sort members.contract.name fetch=[members:LEFT, members.badge:LEFT]': 'A[a1,a2]+C[]+B[b1]',
+            '3 ListTeam static list sort members.contract.name fetch=[members:LEFT]': 'A[a1,a2]+C[]+B[b1]',
+            '3 ListTeam static page10 sort members.contract.name fetch=[members:LEFT]': 'A[a1,a2]+C[]+B[b1] T=3',
+            '3 ListTeam criteria list sort members.contract.name fetchArg=[members:LEFT]': 'A[a1,a2]+C[]+B[b1] T=3',
+            '3 ListTeam finder sort members.contract.name fetch=[members:LEFT]': 'A[a1,a2]+C[]+B[b1]',
             '3 ListTeam static list sort members.contract.name fetch=[:]': 'A[lazy]+B[lazy]',
             '3 ListTeam static page10 sort members.contract.name fetch=[:]': 'A[lazy]+B[lazy] T=2',
             '3 ListTeam criteria list sort members.contract.name fetchArg=[:]': 'A[lazy]+B[lazy] T=2',
             '3 ListTeam finder sort members.contract.name fetch=[:]': 'A[lazy]+B[lazy]',
-            '3 ListTeam criteria {join members.badge LEFT; order members.contract.name}': 'A[a1,a2]+B[b1]',
-            '3 ListTeam criteria {join members.badge; order members.contract.name}': 'A[a1,a2]+B[b1]',
-            '3 ListTeam detached join members.badge LEFT sort members.contract.name': 'A[a1,a2]+B[b1]',
+            '3 ListTeam criteria {join members.badge LEFT; order members.contract.name}': 'A[a1,a2]+C[]+B[b1]',
+            '3 ListTeam criteria {join members.badge; order members.contract.name}': 'A[a1,a2]+C[]+B[b1]',
+            '3 ListTeam detached join members.badge LEFT sort members.contract.name': 'A[a1,a2]+C[]+B[b1]',
             '3 ListTeam static list sort name fetch=[members.badge:LEFT]': 'A[a1,a2]+B[b1]+C[]',
             '5 {and {join club INNER; eq active}}': 'p1[club:lazy]+p5[club:lazy]',
             '5 {and {join club INNER; eq active}; team {fetchMode club SELECT}}': 'p1[club:lazy]+p5[club:lazy]',
@@ -538,19 +538,22 @@ class RequestedJoinSortedPageSpec extends GrailsDataTckSpec<GrailsDataHibernate7
     /**
      * The static {@code list} of the review, without an offset: team A has two trophies and team B one, so the first
      * page of two rows of the sort by the names of the trophies holds team A once, with both of its members, and the
-     * total counts the three rows, as with GORM for Hibernate 5, which lists each team of those rows once (the
-     * specification of the same name of its module), and as the rows of the same list with {@code offset: 0} above.
-     * 8.0.x (847e06d5f92) listed team A once
-     * for each row and left its members to be read for the join type, {@code A[lazy]+A[lazy] T=3}, and held each member
-     * once for each trophy for the fetch mode, {@code A[a1,a1,a2,a2]+B[b1] T=2}.
+     * total counts the three rows, as the rows of the same list with {@code offset: 0} above. GORM for Hibernate 5 lists
+     * each team of those rows once as well (the specification of the same name of its module), but its sort joins the
+     * trophies with a left join, which keeps team C, a team without trophies, so its first page holds team C and team
+     * A, and its total counts four rows. 8.0.x (847e06d5f92) listed team A once for each row and left its members to be
+     * read for the join type, {@code A[lazy]+A[lazy] T=3}, and held each member once for each trophy for the fetch
+     * mode, {@code A[a1,a1,a2,a2]+B[b1] T=2}.
      *
      * <p>A join type for a path that names something else than associations, as {@code members.bogus} or
      * {@code members.name}, fetches nothing, and the list is the list without it: the pages go through the rows of the
      * sort, A and A, then B, with a total of 3, and the list without {@code max} holds A, A and B, with the members left
      * to be read, also when the list sorts by the names of the members, whose inner join leaves team C out. That is the
-     * list of 8.0.x (847e06d5f92) and of GORM for Hibernate 5. At 8019e003ff0 such a path counted as a fetch of the
-     * members, so that the list held each team once, A, then B, and with the sort by the names of the members its join
-     * type made the join of the sort a left join, which listed team C and counted 4.
+     * list of 8.0.x (847e06d5f92). GORM for Hibernate 5 joins the trophies or the members of such a sort with a left
+     * join, which keeps team C, so its pages count 4 and its list without {@code max} holds C, A, A and B. At
+     * 8019e003ff0 such a path counted as a fetch of the members, so that the list held each team once, A, then B, and
+     * with the sort by the names of the members its join type made the join of the sort a left join, which listed team
+     * C and counted 4.
      */
     void 'the static list #arguments of the teams with the members as a bag reads #expected'() {
         expect:
@@ -580,14 +583,12 @@ class RequestedJoinSortedPageSpec extends GrailsDataTckSpec<GrailsDataHibernate7
     /**
      * A join type for {@code author.name}, a property of the author and no association, next to a sort by the name of
      * the author. The book It has the author King, Emma the author Austen, and Anonymous none; the author Orphan has no
-     * book. A detached criteria and a where query list the books of the list without the join type, for each join
-     * type: the sort joins the author with an inner join, which leaves Anonymous out, as GORM for Hibernate 5 does,
-     * whose detached criteria and where queries only count a left join that is requested for an association below the
-     * association that a sort joins. A criteria query with an inner or a right join lists the same books, and with a
-     * left join it keeps Anonymous: the criteria query of Hibernate 5 makes the join of a sort through an association a
-     * left join for a left join requested for any path below the association, also for a property. The rows of
-     * {@code join('author', ...)} join the association itself and fetch the author: a left join keeps Anonymous, and a
-     * right join lists {@code null} for Orphan, as on 8.0.x and with Hibernate 5.
+     * book. A detached criteria, a where query and a criteria query list the books of the list without the join type,
+     * for each join type, as GORM for Hibernate 5 does: an association that only the sort joins is joined with a left
+     * join, which keeps Anonymous, and a join type for a property of the author changes nothing. The rows of
+     * {@code join('author', ...)} join the association itself, which the sort uses, and fetch the author: a left join
+     * keeps Anonymous, an inner join leaves it out, and a right join lists {@code null} for Orphan, as on 8.0.x and with
+     * Hibernate 5.
      *
      * <p>8.0.x (847e06d5f92) failed each call with {@code join('author.name', ...)} with a {@code SemanticException},
      * as the name of the author is not joinable. At 1bc7c2f1068 the join type of the path decided the join of the sort
@@ -602,18 +603,18 @@ class RequestedJoinSortedPageSpec extends GrailsDataTckSpec<GrailsDataHibernate7
 
         where:
         call                                                                          | query                                                                                                                  || expected
-        'new DetachedCriteria(Book).join(author.name, LEFT).sort(author.name)'        | { new DetachedCriteria(RequestedJoinSortedPageBook).join('author.name', JoinType.LEFT).sort('author.name').list() }    || 'Emma[lazy]+It[lazy]'
-        'Book.where { }.join(author.name, LEFT).sort(author.name)'                    | { RequestedJoinSortedPageBook.where { title ==~ '%' }.join('author.name', JoinType.LEFT).sort('author.name').list() }  || 'Emma[lazy]+It[lazy]'
+        'new DetachedCriteria(Book).join(author.name, LEFT).sort(author.name)'        | { new DetachedCriteria(RequestedJoinSortedPageBook).join('author.name', JoinType.LEFT).sort('author.name').list() }    || 'Anonymous[none]+Emma[lazy]+It[lazy]'
+        'Book.where { }.join(author.name, LEFT).sort(author.name)'                    | { RequestedJoinSortedPageBook.where { title ==~ '%' }.join('author.name', JoinType.LEFT).sort('author.name').list() }  || 'Anonymous[none]+Emma[lazy]+It[lazy]'
         'Book.createCriteria().list { join(author.name, LEFT); order(author.name) }'  | { RequestedJoinSortedPageBook.createCriteria().list { join('author.name', JoinType.LEFT); order('author.name') } }     || 'Anonymous[none]+Emma[lazy]+It[lazy]'
-        'new DetachedCriteria(Book).join(author.name, INNER).sort(author.name)'       | { new DetachedCriteria(RequestedJoinSortedPageBook).join('author.name', JoinType.INNER).sort('author.name').list() }   || 'Emma[lazy]+It[lazy]'
-        'Book.where { }.join(author.name, INNER).sort(author.name)'                   | { RequestedJoinSortedPageBook.where { title ==~ '%' }.join('author.name', JoinType.INNER).sort('author.name').list() } || 'Emma[lazy]+It[lazy]'
-        'Book.createCriteria().list { join(author.name, INNER); order(author.name) }' | { RequestedJoinSortedPageBook.createCriteria().list { join('author.name', JoinType.INNER); order('author.name') } }    || 'Emma[lazy]+It[lazy]'
-        'new DetachedCriteria(Book).join(author.name, RIGHT).sort(author.name)'       | { new DetachedCriteria(RequestedJoinSortedPageBook).join('author.name', JoinType.RIGHT).sort('author.name').list() }   || 'Emma[lazy]+It[lazy]'
-        'Book.where { }.join(author.name, RIGHT).sort(author.name)'                   | { RequestedJoinSortedPageBook.where { title ==~ '%' }.join('author.name', JoinType.RIGHT).sort('author.name').list() } || 'Emma[lazy]+It[lazy]'
-        'Book.createCriteria().list { join(author.name, RIGHT); order(author.name) }' | { RequestedJoinSortedPageBook.createCriteria().list { join('author.name', JoinType.RIGHT); order('author.name') } }    || 'Emma[lazy]+It[lazy]'
-        'new DetachedCriteria(Book).sort(author.name)'                                | { new DetachedCriteria(RequestedJoinSortedPageBook).sort('author.name').list() }                                       || 'Emma[lazy]+It[lazy]'
-        'Book.where { }.sort(author.name)'                                            | { RequestedJoinSortedPageBook.where { title ==~ '%' }.sort('author.name').list() }                                     || 'Emma[lazy]+It[lazy]'
-        'Book.createCriteria().list { order(author.name) }'                           | { RequestedJoinSortedPageBook.createCriteria().list { order('author.name') } }                                         || 'Emma[lazy]+It[lazy]'
+        'new DetachedCriteria(Book).join(author.name, INNER).sort(author.name)'       | { new DetachedCriteria(RequestedJoinSortedPageBook).join('author.name', JoinType.INNER).sort('author.name').list() }   || 'Anonymous[none]+Emma[lazy]+It[lazy]'
+        'Book.where { }.join(author.name, INNER).sort(author.name)'                   | { RequestedJoinSortedPageBook.where { title ==~ '%' }.join('author.name', JoinType.INNER).sort('author.name').list() } || 'Anonymous[none]+Emma[lazy]+It[lazy]'
+        'Book.createCriteria().list { join(author.name, INNER); order(author.name) }' | { RequestedJoinSortedPageBook.createCriteria().list { join('author.name', JoinType.INNER); order('author.name') } }    || 'Anonymous[none]+Emma[lazy]+It[lazy]'
+        'new DetachedCriteria(Book).join(author.name, RIGHT).sort(author.name)'       | { new DetachedCriteria(RequestedJoinSortedPageBook).join('author.name', JoinType.RIGHT).sort('author.name').list() }   || 'Anonymous[none]+Emma[lazy]+It[lazy]'
+        'Book.where { }.join(author.name, RIGHT).sort(author.name)'                   | { RequestedJoinSortedPageBook.where { title ==~ '%' }.join('author.name', JoinType.RIGHT).sort('author.name').list() } || 'Anonymous[none]+Emma[lazy]+It[lazy]'
+        'Book.createCriteria().list { join(author.name, RIGHT); order(author.name) }' | { RequestedJoinSortedPageBook.createCriteria().list { join('author.name', JoinType.RIGHT); order('author.name') } }    || 'Anonymous[none]+Emma[lazy]+It[lazy]'
+        'new DetachedCriteria(Book).sort(author.name)'                                | { new DetachedCriteria(RequestedJoinSortedPageBook).sort('author.name').list() }                                       || 'Anonymous[none]+Emma[lazy]+It[lazy]'
+        'Book.where { }.sort(author.name)'                                            | { RequestedJoinSortedPageBook.where { title ==~ '%' }.sort('author.name').list() }                                     || 'Anonymous[none]+Emma[lazy]+It[lazy]'
+        'Book.createCriteria().list { order(author.name) }'                           | { RequestedJoinSortedPageBook.createCriteria().list { order('author.name') } }                                         || 'Anonymous[none]+Emma[lazy]+It[lazy]'
         'new DetachedCriteria(Book).join(author, LEFT).sort(author.name)'             | { new DetachedCriteria(RequestedJoinSortedPageBook).join('author', JoinType.LEFT).sort('author.name').list() }         || 'Anonymous[none]+Emma[Austen]+It[King]'
         'new DetachedCriteria(Book).join(author, INNER).sort(author.name)'            | { new DetachedCriteria(RequestedJoinSortedPageBook).join('author', JoinType.INNER).sort('author.name').list() }        || 'Emma[Austen]+It[King]'
         'new DetachedCriteria(Book).join(author, RIGHT).sort(author.name)'            | { new DetachedCriteria(RequestedJoinSortedPageBook).join('author', JoinType.RIGHT).sort('author.name').list() }        || 'Emma[Austen]+It[King]+null'
@@ -622,15 +623,12 @@ class RequestedJoinSortedPageSpec extends GrailsDataTckSpec<GrailsDataHibernate7
     /**
      * A join type for {@code author.name} in the {@code fetch} argument of a list, next to a sort by the name of the
      * author, with the books and the authors of the feature above. A detached criteria, a where query, a dynamic
-     * finder and {@code findAllWhere} list the books of the list without the join type, for each join type, as GORM
-     * for Hibernate 5 does: the sort joins the author with an inner join, which leaves Anonymous out, and a right join
-     * adds no row for Orphan. The criterion of {@code findAllWhere([author: null])} keeps Anonymous alone, so the list
-     * is empty, and it would show a join type that decided the join of the sort: a left join would list Anonymous, and
-     * a right join {@code null} for the row of Orphan, whose book columns are empty and so match the criterion as
-     * well. The {@code list} of a criteria query lists the same books for an inner and a right join, and keeps
-     * Anonymous for a left join, as Hibernate 5 does, whose criteria query makes the join of a sort through an
-     * association a left join for a left join requested for any path below the association, also for a property, as
-     * with {@code join('author.name', JoinType.LEFT)} above.
+     * finder, {@code findAllWhere} and the {@code list} of a criteria query list the books of the list without the join
+     * type, for each join type, as GORM for Hibernate 5 does: an association that only the sort joins is joined with a
+     * left join, which keeps Anonymous, and a right join adds no row for Orphan. The criterion of
+     * {@code findAllWhere([author: null])} keeps Anonymous alone, so the list holds Anonymous, and it would show a join
+     * type that decided the join of the sort: an inner join would list nothing, and a right join {@code null} for the
+     * row of Orphan, whose book columns are empty and so match the criterion, in place of Anonymous.
      *
      * <p>8.0.x (847e06d5f92) failed each call with a join type with a {@code SemanticException}, as the name of the
      * author is not joinable, except the {@code list} of a criteria query, which ignored its {@code fetch} argument and
@@ -646,26 +644,26 @@ class RequestedJoinSortedPageSpec extends GrailsDataTckSpec<GrailsDataHibernate7
 
         where:
         call                                                                                  | query                                                                                                                       || expected
-        'new DetachedCriteria(Book).list(fetch: [author.name: LEFT], sort: author.name)'      | { new DetachedCriteria(RequestedJoinSortedPageBook).list(fetch: ['author.name': JoinType.LEFT], sort: 'author.name') }      || 'Emma[lazy]+It[lazy]'
-        'Book.where { }.list(fetch: [author.name: LEFT], sort: author.name)'                  | { RequestedJoinSortedPageBook.where { title ==~ '%' }.list(fetch: ['author.name': JoinType.LEFT], sort: 'author.name') }    || 'Emma[lazy]+It[lazy]'
-        'Book.findAllByTitleLike(%, [fetch: [author.name: LEFT], sort: author.name])'         | { RequestedJoinSortedPageBook.findAllByTitleLike('%', [fetch: ['author.name': JoinType.LEFT], sort: 'author.name']) }       || 'Emma[lazy]+It[lazy]'
-        'Book.findAllWhere([author: null], [fetch: [author.name: LEFT], sort: author.name])'  | { RequestedJoinSortedPageBook.findAllWhere([author: null], [fetch: ['author.name': JoinType.LEFT], sort: 'author.name']) }  || ''
+        'new DetachedCriteria(Book).list(fetch: [author.name: LEFT], sort: author.name)'      | { new DetachedCriteria(RequestedJoinSortedPageBook).list(fetch: ['author.name': JoinType.LEFT], sort: 'author.name') }      || 'Anonymous[none]+Emma[lazy]+It[lazy]'
+        'Book.where { }.list(fetch: [author.name: LEFT], sort: author.name)'                  | { RequestedJoinSortedPageBook.where { title ==~ '%' }.list(fetch: ['author.name': JoinType.LEFT], sort: 'author.name') }    || 'Anonymous[none]+Emma[lazy]+It[lazy]'
+        'Book.findAllByTitleLike(%, [fetch: [author.name: LEFT], sort: author.name])'         | { RequestedJoinSortedPageBook.findAllByTitleLike('%', [fetch: ['author.name': JoinType.LEFT], sort: 'author.name']) }       || 'Anonymous[none]+Emma[lazy]+It[lazy]'
+        'Book.findAllWhere([author: null], [fetch: [author.name: LEFT], sort: author.name])'  | { RequestedJoinSortedPageBook.findAllWhere([author: null], [fetch: ['author.name': JoinType.LEFT], sort: 'author.name']) }  || 'Anonymous[none]'
         'Book.createCriteria().list(fetch: [author.name: LEFT], sort: author.name) { }'       | { RequestedJoinSortedPageBook.createCriteria().list(fetch: ['author.name': JoinType.LEFT], sort: 'author.name') { } }       || 'Anonymous[none]+Emma[lazy]+It[lazy]'
-        'new DetachedCriteria(Book).list(fetch: [author.name: INNER], sort: author.name)'     | { new DetachedCriteria(RequestedJoinSortedPageBook).list(fetch: ['author.name': JoinType.INNER], sort: 'author.name') }     || 'Emma[lazy]+It[lazy]'
-        'Book.where { }.list(fetch: [author.name: INNER], sort: author.name)'                 | { RequestedJoinSortedPageBook.where { title ==~ '%' }.list(fetch: ['author.name': JoinType.INNER], sort: 'author.name') }   || 'Emma[lazy]+It[lazy]'
-        'Book.findAllByTitleLike(%, [fetch: [author.name: INNER], sort: author.name])'        | { RequestedJoinSortedPageBook.findAllByTitleLike('%', [fetch: ['author.name': JoinType.INNER], sort: 'author.name']) }      || 'Emma[lazy]+It[lazy]'
-        'Book.findAllWhere([author: null], [fetch: [author.name: INNER], sort: author.name])' | { RequestedJoinSortedPageBook.findAllWhere([author: null], [fetch: ['author.name': JoinType.INNER], sort: 'author.name']) } || ''
-        'Book.createCriteria().list(fetch: [author.name: INNER], sort: author.name) { }'      | { RequestedJoinSortedPageBook.createCriteria().list(fetch: ['author.name': JoinType.INNER], sort: 'author.name') { } }      || 'Emma[lazy]+It[lazy]'
-        'new DetachedCriteria(Book).list(fetch: [author.name: RIGHT], sort: author.name)'     | { new DetachedCriteria(RequestedJoinSortedPageBook).list(fetch: ['author.name': JoinType.RIGHT], sort: 'author.name') }     || 'Emma[lazy]+It[lazy]'
-        'Book.where { }.list(fetch: [author.name: RIGHT], sort: author.name)'                 | { RequestedJoinSortedPageBook.where { title ==~ '%' }.list(fetch: ['author.name': JoinType.RIGHT], sort: 'author.name') }   || 'Emma[lazy]+It[lazy]'
-        'Book.findAllByTitleLike(%, [fetch: [author.name: RIGHT], sort: author.name])'        | { RequestedJoinSortedPageBook.findAllByTitleLike('%', [fetch: ['author.name': JoinType.RIGHT], sort: 'author.name']) }      || 'Emma[lazy]+It[lazy]'
-        'Book.findAllWhere([author: null], [fetch: [author.name: RIGHT], sort: author.name])' | { RequestedJoinSortedPageBook.findAllWhere([author: null], [fetch: ['author.name': JoinType.RIGHT], sort: 'author.name']) } || ''
-        'Book.createCriteria().list(fetch: [author.name: RIGHT], sort: author.name) { }'      | { RequestedJoinSortedPageBook.createCriteria().list(fetch: ['author.name': JoinType.RIGHT], sort: 'author.name') { } }      || 'Emma[lazy]+It[lazy]'
-        'new DetachedCriteria(Book).list(sort: author.name)'                                  | { new DetachedCriteria(RequestedJoinSortedPageBook).list(sort: 'author.name') }                                             || 'Emma[lazy]+It[lazy]'
-        'Book.where { }.list(sort: author.name)'                                              | { RequestedJoinSortedPageBook.where { title ==~ '%' }.list(sort: 'author.name') }                                           || 'Emma[lazy]+It[lazy]'
-        'Book.findAllByTitleLike(%, [sort: author.name])'                                     | { RequestedJoinSortedPageBook.findAllByTitleLike('%', [sort: 'author.name']) }                                              || 'Emma[lazy]+It[lazy]'
-        'Book.findAllWhere([author: null], [sort: author.name])'                              | { RequestedJoinSortedPageBook.findAllWhere([author: null], [sort: 'author.name']) }                                         || ''
-        'Book.createCriteria().list(sort: author.name) { }'                                   | { RequestedJoinSortedPageBook.createCriteria().list(sort: 'author.name') { } }                                              || 'Emma[lazy]+It[lazy]'
+        'new DetachedCriteria(Book).list(fetch: [author.name: INNER], sort: author.name)'     | { new DetachedCriteria(RequestedJoinSortedPageBook).list(fetch: ['author.name': JoinType.INNER], sort: 'author.name') }     || 'Anonymous[none]+Emma[lazy]+It[lazy]'
+        'Book.where { }.list(fetch: [author.name: INNER], sort: author.name)'                 | { RequestedJoinSortedPageBook.where { title ==~ '%' }.list(fetch: ['author.name': JoinType.INNER], sort: 'author.name') }   || 'Anonymous[none]+Emma[lazy]+It[lazy]'
+        'Book.findAllByTitleLike(%, [fetch: [author.name: INNER], sort: author.name])'        | { RequestedJoinSortedPageBook.findAllByTitleLike('%', [fetch: ['author.name': JoinType.INNER], sort: 'author.name']) }      || 'Anonymous[none]+Emma[lazy]+It[lazy]'
+        'Book.findAllWhere([author: null], [fetch: [author.name: INNER], sort: author.name])' | { RequestedJoinSortedPageBook.findAllWhere([author: null], [fetch: ['author.name': JoinType.INNER], sort: 'author.name']) } || 'Anonymous[none]'
+        'Book.createCriteria().list(fetch: [author.name: INNER], sort: author.name) { }'      | { RequestedJoinSortedPageBook.createCriteria().list(fetch: ['author.name': JoinType.INNER], sort: 'author.name') { } }      || 'Anonymous[none]+Emma[lazy]+It[lazy]'
+        'new DetachedCriteria(Book).list(fetch: [author.name: RIGHT], sort: author.name)'     | { new DetachedCriteria(RequestedJoinSortedPageBook).list(fetch: ['author.name': JoinType.RIGHT], sort: 'author.name') }     || 'Anonymous[none]+Emma[lazy]+It[lazy]'
+        'Book.where { }.list(fetch: [author.name: RIGHT], sort: author.name)'                 | { RequestedJoinSortedPageBook.where { title ==~ '%' }.list(fetch: ['author.name': JoinType.RIGHT], sort: 'author.name') }   || 'Anonymous[none]+Emma[lazy]+It[lazy]'
+        'Book.findAllByTitleLike(%, [fetch: [author.name: RIGHT], sort: author.name])'        | { RequestedJoinSortedPageBook.findAllByTitleLike('%', [fetch: ['author.name': JoinType.RIGHT], sort: 'author.name']) }      || 'Anonymous[none]+Emma[lazy]+It[lazy]'
+        'Book.findAllWhere([author: null], [fetch: [author.name: RIGHT], sort: author.name])' | { RequestedJoinSortedPageBook.findAllWhere([author: null], [fetch: ['author.name': JoinType.RIGHT], sort: 'author.name']) } || 'Anonymous[none]'
+        'Book.createCriteria().list(fetch: [author.name: RIGHT], sort: author.name) { }'      | { RequestedJoinSortedPageBook.createCriteria().list(fetch: ['author.name': JoinType.RIGHT], sort: 'author.name') { } }      || 'Anonymous[none]+Emma[lazy]+It[lazy]'
+        'new DetachedCriteria(Book).list(sort: author.name)'                                  | { new DetachedCriteria(RequestedJoinSortedPageBook).list(sort: 'author.name') }                                             || 'Anonymous[none]+Emma[lazy]+It[lazy]'
+        'Book.where { }.list(sort: author.name)'                                              | { RequestedJoinSortedPageBook.where { title ==~ '%' }.list(sort: 'author.name') }                                           || 'Anonymous[none]+Emma[lazy]+It[lazy]'
+        'Book.findAllByTitleLike(%, [sort: author.name])'                                     | { RequestedJoinSortedPageBook.findAllByTitleLike('%', [sort: 'author.name']) }                                              || 'Anonymous[none]+Emma[lazy]+It[lazy]'
+        'Book.findAllWhere([author: null], [sort: author.name])'                              | { RequestedJoinSortedPageBook.findAllWhere([author: null], [sort: 'author.name']) }                                         || 'Anonymous[none]'
+        'Book.createCriteria().list(sort: author.name) { }'                                   | { RequestedJoinSortedPageBook.createCriteria().list(sort: 'author.name') { } }                                              || 'Anonymous[none]+Emma[lazy]+It[lazy]'
     }
 
     /**
@@ -679,10 +677,9 @@ class RequestedJoinSortedPageSpec extends GrailsDataTckSpec<GrailsDataHibernate7
      * these values, as it does from 8.0.x, in the detached criteria and the where queries: they keep Anonymous for each
      * join type, as it joins the author for such a path, looks the join type up under the name of the author, which has
      * none, and so joins the author with a left join, which the sort uses. Its criteria query joins the author with the
-     * join type, as here. {@code .author} and {@code author..name} name no association, so the sort joins the author
-     * with an inner join for each join type, as with Hibernate 5, except that a left join for {@code author..name} in a
-     * criteria query keeps Anonymous, as for {@code author.name} above. {@code join('author', ...)} joins and fetches
-     * the author itself.
+     * join type, as here. {@code .author} and {@code author..name} name no association, so each form lists the books of
+     * the sort alone for each join type, as with Hibernate 5, which joins the author with a left join and so keeps
+     * Anonymous. {@code join('author', ...)} joins and fetches the author itself.
      *
      * <p>8.0.x read {@code author..name} as the author: a left join kept Anonymous in each form, and a right join
      * listed {@code null} for Orphan except in the where query with a criterion on the title. The author is left to be
@@ -706,30 +703,30 @@ class RequestedJoinSortedPageSpec extends GrailsDataTckSpec<GrailsDataHibernate7
         'Book.where { title ==~ % }.join(author., RIGHT).sort(author.name)'            | { RequestedJoinSortedPageBook.where { title ==~ '%' }.join('author.', JoinType.RIGHT).sort('author.name').list() }      || 'Emma[lazy]+It[lazy]'
         'Book.where {}.join(author., RIGHT).sort(author.name)'                         | { RequestedJoinSortedPageBook.where {}.join('author.', JoinType.RIGHT).sort('author.name').list() }                     || 'Emma[lazy]+It[lazy]+null'
         'Book.createCriteria().list { join(author., RIGHT); order(author.name) }'      | { RequestedJoinSortedPageBook.createCriteria().list { join('author.', JoinType.RIGHT); order('author.name') } }         || 'Emma[lazy]+It[lazy]+null'
-        'new DetachedCriteria(Book).join(.author, LEFT).sort(author.name)'             | { new DetachedCriteria(RequestedJoinSortedPageBook).join('.author', JoinType.LEFT).sort('author.name').list() }         || 'Emma[lazy]+It[lazy]'
-        'Book.where { title ==~ % }.join(.author, LEFT).sort(author.name)'             | { RequestedJoinSortedPageBook.where { title ==~ '%' }.join('.author', JoinType.LEFT).sort('author.name').list() }       || 'Emma[lazy]+It[lazy]'
-        'Book.where {}.join(.author, LEFT).sort(author.name)'                          | { RequestedJoinSortedPageBook.where {}.join('.author', JoinType.LEFT).sort('author.name').list() }                      || 'Emma[lazy]+It[lazy]'
-        'Book.createCriteria().list { join(.author, LEFT); order(author.name) }'       | { RequestedJoinSortedPageBook.createCriteria().list { join('.author', JoinType.LEFT); order('author.name') } }          || 'Emma[lazy]+It[lazy]'
-        'new DetachedCriteria(Book).join(.author, INNER).sort(author.name)'            | { new DetachedCriteria(RequestedJoinSortedPageBook).join('.author', JoinType.INNER).sort('author.name').list() }        || 'Emma[lazy]+It[lazy]'
-        'Book.where { title ==~ % }.join(.author, INNER).sort(author.name)'            | { RequestedJoinSortedPageBook.where { title ==~ '%' }.join('.author', JoinType.INNER).sort('author.name').list() }      || 'Emma[lazy]+It[lazy]'
-        'Book.where {}.join(.author, INNER).sort(author.name)'                         | { RequestedJoinSortedPageBook.where {}.join('.author', JoinType.INNER).sort('author.name').list() }                     || 'Emma[lazy]+It[lazy]'
-        'Book.createCriteria().list { join(.author, INNER); order(author.name) }'      | { RequestedJoinSortedPageBook.createCriteria().list { join('.author', JoinType.INNER); order('author.name') } }         || 'Emma[lazy]+It[lazy]'
-        'new DetachedCriteria(Book).join(.author, RIGHT).sort(author.name)'            | { new DetachedCriteria(RequestedJoinSortedPageBook).join('.author', JoinType.RIGHT).sort('author.name').list() }        || 'Emma[lazy]+It[lazy]'
-        'Book.where { title ==~ % }.join(.author, RIGHT).sort(author.name)'            | { RequestedJoinSortedPageBook.where { title ==~ '%' }.join('.author', JoinType.RIGHT).sort('author.name').list() }      || 'Emma[lazy]+It[lazy]'
-        'Book.where {}.join(.author, RIGHT).sort(author.name)'                         | { RequestedJoinSortedPageBook.where {}.join('.author', JoinType.RIGHT).sort('author.name').list() }                     || 'Emma[lazy]+It[lazy]'
-        'Book.createCriteria().list { join(.author, RIGHT); order(author.name) }'      | { RequestedJoinSortedPageBook.createCriteria().list { join('.author', JoinType.RIGHT); order('author.name') } }         || 'Emma[lazy]+It[lazy]'
-        'new DetachedCriteria(Book).join(author..name, LEFT).sort(author.name)'        | { new DetachedCriteria(RequestedJoinSortedPageBook).join('author..name', JoinType.LEFT).sort('author.name').list() }    || 'Emma[lazy]+It[lazy]'
-        'Book.where { title ==~ % }.join(author..name, LEFT).sort(author.name)'        | { RequestedJoinSortedPageBook.where { title ==~ '%' }.join('author..name', JoinType.LEFT).sort('author.name').list() }  || 'Emma[lazy]+It[lazy]'
-        'Book.where {}.join(author..name, LEFT).sort(author.name)'                     | { RequestedJoinSortedPageBook.where {}.join('author..name', JoinType.LEFT).sort('author.name').list() }                 || 'Emma[lazy]+It[lazy]'
+        'new DetachedCriteria(Book).join(.author, LEFT).sort(author.name)'             | { new DetachedCriteria(RequestedJoinSortedPageBook).join('.author', JoinType.LEFT).sort('author.name').list() }         || 'Anonymous[none]+Emma[lazy]+It[lazy]'
+        'Book.where { title ==~ % }.join(.author, LEFT).sort(author.name)'             | { RequestedJoinSortedPageBook.where { title ==~ '%' }.join('.author', JoinType.LEFT).sort('author.name').list() }       || 'Anonymous[none]+Emma[lazy]+It[lazy]'
+        'Book.where {}.join(.author, LEFT).sort(author.name)'                          | { RequestedJoinSortedPageBook.where {}.join('.author', JoinType.LEFT).sort('author.name').list() }                      || 'Anonymous[none]+Emma[lazy]+It[lazy]'
+        'Book.createCriteria().list { join(.author, LEFT); order(author.name) }'       | { RequestedJoinSortedPageBook.createCriteria().list { join('.author', JoinType.LEFT); order('author.name') } }          || 'Anonymous[none]+Emma[lazy]+It[lazy]'
+        'new DetachedCriteria(Book).join(.author, INNER).sort(author.name)'            | { new DetachedCriteria(RequestedJoinSortedPageBook).join('.author', JoinType.INNER).sort('author.name').list() }        || 'Anonymous[none]+Emma[lazy]+It[lazy]'
+        'Book.where { title ==~ % }.join(.author, INNER).sort(author.name)'            | { RequestedJoinSortedPageBook.where { title ==~ '%' }.join('.author', JoinType.INNER).sort('author.name').list() }      || 'Anonymous[none]+Emma[lazy]+It[lazy]'
+        'Book.where {}.join(.author, INNER).sort(author.name)'                         | { RequestedJoinSortedPageBook.where {}.join('.author', JoinType.INNER).sort('author.name').list() }                     || 'Anonymous[none]+Emma[lazy]+It[lazy]'
+        'Book.createCriteria().list { join(.author, INNER); order(author.name) }'      | { RequestedJoinSortedPageBook.createCriteria().list { join('.author', JoinType.INNER); order('author.name') } }         || 'Anonymous[none]+Emma[lazy]+It[lazy]'
+        'new DetachedCriteria(Book).join(.author, RIGHT).sort(author.name)'            | { new DetachedCriteria(RequestedJoinSortedPageBook).join('.author', JoinType.RIGHT).sort('author.name').list() }        || 'Anonymous[none]+Emma[lazy]+It[lazy]'
+        'Book.where { title ==~ % }.join(.author, RIGHT).sort(author.name)'            | { RequestedJoinSortedPageBook.where { title ==~ '%' }.join('.author', JoinType.RIGHT).sort('author.name').list() }      || 'Anonymous[none]+Emma[lazy]+It[lazy]'
+        'Book.where {}.join(.author, RIGHT).sort(author.name)'                         | { RequestedJoinSortedPageBook.where {}.join('.author', JoinType.RIGHT).sort('author.name').list() }                     || 'Anonymous[none]+Emma[lazy]+It[lazy]'
+        'Book.createCriteria().list { join(.author, RIGHT); order(author.name) }'      | { RequestedJoinSortedPageBook.createCriteria().list { join('.author', JoinType.RIGHT); order('author.name') } }         || 'Anonymous[none]+Emma[lazy]+It[lazy]'
+        'new DetachedCriteria(Book).join(author..name, LEFT).sort(author.name)'        | { new DetachedCriteria(RequestedJoinSortedPageBook).join('author..name', JoinType.LEFT).sort('author.name').list() }    || 'Anonymous[none]+Emma[lazy]+It[lazy]'
+        'Book.where { title ==~ % }.join(author..name, LEFT).sort(author.name)'        | { RequestedJoinSortedPageBook.where { title ==~ '%' }.join('author..name', JoinType.LEFT).sort('author.name').list() }  || 'Anonymous[none]+Emma[lazy]+It[lazy]'
+        'Book.where {}.join(author..name, LEFT).sort(author.name)'                     | { RequestedJoinSortedPageBook.where {}.join('author..name', JoinType.LEFT).sort('author.name').list() }                 || 'Anonymous[none]+Emma[lazy]+It[lazy]'
         'Book.createCriteria().list { join(author..name, LEFT); order(author.name) }'  | { RequestedJoinSortedPageBook.createCriteria().list { join('author..name', JoinType.LEFT); order('author.name') } }     || 'Anonymous[none]+Emma[lazy]+It[lazy]'
-        'new DetachedCriteria(Book).join(author..name, INNER).sort(author.name)'       | { new DetachedCriteria(RequestedJoinSortedPageBook).join('author..name', JoinType.INNER).sort('author.name').list() }   || 'Emma[lazy]+It[lazy]'
-        'Book.where { title ==~ % }.join(author..name, INNER).sort(author.name)'       | { RequestedJoinSortedPageBook.where { title ==~ '%' }.join('author..name', JoinType.INNER).sort('author.name').list() } || 'Emma[lazy]+It[lazy]'
-        'Book.where {}.join(author..name, INNER).sort(author.name)'                    | { RequestedJoinSortedPageBook.where {}.join('author..name', JoinType.INNER).sort('author.name').list() }                || 'Emma[lazy]+It[lazy]'
-        'Book.createCriteria().list { join(author..name, INNER); order(author.name) }' | { RequestedJoinSortedPageBook.createCriteria().list { join('author..name', JoinType.INNER); order('author.name') } }    || 'Emma[lazy]+It[lazy]'
-        'new DetachedCriteria(Book).join(author..name, RIGHT).sort(author.name)'       | { new DetachedCriteria(RequestedJoinSortedPageBook).join('author..name', JoinType.RIGHT).sort('author.name').list() }   || 'Emma[lazy]+It[lazy]'
-        'Book.where { title ==~ % }.join(author..name, RIGHT).sort(author.name)'       | { RequestedJoinSortedPageBook.where { title ==~ '%' }.join('author..name', JoinType.RIGHT).sort('author.name').list() } || 'Emma[lazy]+It[lazy]'
-        'Book.where {}.join(author..name, RIGHT).sort(author.name)'                    | { RequestedJoinSortedPageBook.where {}.join('author..name', JoinType.RIGHT).sort('author.name').list() }                || 'Emma[lazy]+It[lazy]'
-        'Book.createCriteria().list { join(author..name, RIGHT); order(author.name) }' | { RequestedJoinSortedPageBook.createCriteria().list { join('author..name', JoinType.RIGHT); order('author.name') } }    || 'Emma[lazy]+It[lazy]'
+        'new DetachedCriteria(Book).join(author..name, INNER).sort(author.name)'       | { new DetachedCriteria(RequestedJoinSortedPageBook).join('author..name', JoinType.INNER).sort('author.name').list() }   || 'Anonymous[none]+Emma[lazy]+It[lazy]'
+        'Book.where { title ==~ % }.join(author..name, INNER).sort(author.name)'       | { RequestedJoinSortedPageBook.where { title ==~ '%' }.join('author..name', JoinType.INNER).sort('author.name').list() } || 'Anonymous[none]+Emma[lazy]+It[lazy]'
+        'Book.where {}.join(author..name, INNER).sort(author.name)'                    | { RequestedJoinSortedPageBook.where {}.join('author..name', JoinType.INNER).sort('author.name').list() }                || 'Anonymous[none]+Emma[lazy]+It[lazy]'
+        'Book.createCriteria().list { join(author..name, INNER); order(author.name) }' | { RequestedJoinSortedPageBook.createCriteria().list { join('author..name', JoinType.INNER); order('author.name') } }    || 'Anonymous[none]+Emma[lazy]+It[lazy]'
+        'new DetachedCriteria(Book).join(author..name, RIGHT).sort(author.name)'       | { new DetachedCriteria(RequestedJoinSortedPageBook).join('author..name', JoinType.RIGHT).sort('author.name').list() }   || 'Anonymous[none]+Emma[lazy]+It[lazy]'
+        'Book.where { title ==~ % }.join(author..name, RIGHT).sort(author.name)'       | { RequestedJoinSortedPageBook.where { title ==~ '%' }.join('author..name', JoinType.RIGHT).sort('author.name').list() } || 'Anonymous[none]+Emma[lazy]+It[lazy]'
+        'Book.where {}.join(author..name, RIGHT).sort(author.name)'                    | { RequestedJoinSortedPageBook.where {}.join('author..name', JoinType.RIGHT).sort('author.name').list() }                || 'Anonymous[none]+Emma[lazy]+It[lazy]'
+        'Book.createCriteria().list { join(author..name, RIGHT); order(author.name) }' | { RequestedJoinSortedPageBook.createCriteria().list { join('author..name', JoinType.RIGHT); order('author.name') } }    || 'Anonymous[none]+Emma[lazy]+It[lazy]'
         'Book.where { title ==~ % }.join(author, LEFT).sort(author.name)'              | { RequestedJoinSortedPageBook.where { title ==~ '%' }.join('author', JoinType.LEFT).sort('author.name').list() }        || 'Anonymous[none]+Emma[Austen]+It[King]'
         'Book.where {}.join(author, LEFT).sort(author.name)'                           | { RequestedJoinSortedPageBook.where {}.join('author', JoinType.LEFT).sort('author.name').list() }                       || 'Anonymous[none]+Emma[Austen]+It[King]'
         'Book.createCriteria().list { join(author, LEFT); order(author.name) }'        | { RequestedJoinSortedPageBook.createCriteria().list { join('author', JoinType.LEFT); order('author.name') } }           || 'Anonymous[none]+Emma[Austen]+It[King]'
@@ -739,7 +736,7 @@ class RequestedJoinSortedPageSpec extends GrailsDataTckSpec<GrailsDataHibernate7
         'Book.where { title ==~ % }.join(author, RIGHT).sort(author.name)'             | { RequestedJoinSortedPageBook.where { title ==~ '%' }.join('author', JoinType.RIGHT).sort('author.name').list() }       || 'Emma[Austen]+It[King]'
         'Book.where {}.join(author, RIGHT).sort(author.name)'                          | { RequestedJoinSortedPageBook.where {}.join('author', JoinType.RIGHT).sort('author.name').list() }                      || 'Emma[Austen]+It[King]+null'
         'Book.createCriteria().list { join(author, RIGHT); order(author.name) }'       | { RequestedJoinSortedPageBook.createCriteria().list { join('author', JoinType.RIGHT); order('author.name') } }          || 'Emma[Austen]+It[King]+null'
-        'Book.where {}.sort(author.name)'                                              | { RequestedJoinSortedPageBook.where {}.sort('author.name').list() }                                                     || 'Emma[lazy]+It[lazy]'
+        'Book.where {}.sort(author.name)'                                              | { RequestedJoinSortedPageBook.where {}.sort('author.name').list() }                                                     || 'Anonymous[none]+Emma[lazy]+It[lazy]'
     }
 
     /**
@@ -757,15 +754,15 @@ class RequestedJoinSortedPageSpec extends GrailsDataTckSpec<GrailsDataHibernate7
      * book of that query, as on 8.0.x and with Hibernate 5: Anonymous for {@code [author: null]} and a left join, and
      * {@code null} for an inner and a right join, Emma for {@code [title: 'Emma']} and an inner join, with the author
      * left to be read, where Hibernate 5 fetches it, and {@code null} for {@code [title: 'Anonymous']} and an inner or
-     * a right join. A static {@code list} leaves a path that ends with a dot out, as a path that names no
-     * association, and lists Emma and It for each join type; Hibernate 5 joins the author with the join type there,
-     * so it keeps Anonymous for a left join. {@code .author} and
-     * {@code author..name} name no association: each form lists the books of the list without the join type, as with
-     * Hibernate 5, except that a left join for {@code author..name} in the list of a criteria query keeps Anonymous, as
-     * for {@code author.name} above. With {@code author}, a right join lists {@code null} for Orphan in the detached
-     * criteria, the list of a criteria query and the static {@code list}, where the static {@code list} of Hibernate 5
-     * lists Emma and It, as in {@code RequestedJoinPageTotalSpec}, and {@code findAllWhere} lists nothing, where
-     * Hibernate 5 lists {@code null} for the row of Orphan.
+     * a right join. A static {@code list} leaves a path that ends with a dot out, as a path that names no association,
+     * and lists the books of the list without the join type, Anonymous, Emma and It, for each join type; Hibernate 5
+     * joins the author with the join type there, so it leaves Anonymous out for an inner and a right join.
+     * {@code .author} and {@code author..name} name no association: each form lists the books of the list without the
+     * join type, as with Hibernate 5, whose sort joins the author with a left join and so keeps Anonymous. With
+     * {@code author}, a right join lists {@code null} for Orphan in the detached criteria, the list of a criteria query
+     * and the static {@code list}, where the static {@code list} of Hibernate 5 lists Emma and It, as in
+     * {@code RequestedJoinPageTotalSpec}, and {@code findAllWhere} lists nothing, where Hibernate 5 lists {@code null}
+     * for the row of Orphan.
      *
      * <p>8.0.x (847e06d5f92) read {@code author..name} as the author: a left join kept Anonymous in the detached
      * criteria, the where query and the dynamic finder, and {@code findAllWhere} listed it, and a right join listed
@@ -784,61 +781,61 @@ class RequestedJoinSortedPageSpec extends GrailsDataTckSpec<GrailsDataHibernate7
         'Book.findAllByTitleLike(%, [fetch: [author.: LEFT], sort: author.name])'              | { RequestedJoinSortedPageBook.findAllByTitleLike('%', [fetch: ['author.': JoinType.LEFT], sort: 'author.name']) }            || 'Anonymous[none]+Emma[lazy]+It[lazy]'
         'Book.findAllWhere([author: null], [fetch: [author.: LEFT], sort: author.name])'       | { RequestedJoinSortedPageBook.findAllWhere([author: null], [fetch: ['author.': JoinType.LEFT], sort: 'author.name']) }       || 'Anonymous[none]'
         'Book.createCriteria().list(fetch: [author.: LEFT], sort: author.name) { }'            | { RequestedJoinSortedPageBook.createCriteria().list(fetch: ['author.': JoinType.LEFT], sort: 'author.name') { } }            || 'Anonymous[none]+Emma[lazy]+It[lazy]'
-        'Book.list(fetch: [author.: LEFT], sort: author.name)'                                 | { RequestedJoinSortedPageBook.list(fetch: ['author.': JoinType.LEFT], sort: 'author.name') }                                 || 'Emma[lazy]+It[lazy]'
+        'Book.list(fetch: [author.: LEFT], sort: author.name)'                                 | { RequestedJoinSortedPageBook.list(fetch: ['author.': JoinType.LEFT], sort: 'author.name') }                                 || 'Anonymous[none]+Emma[lazy]+It[lazy]'
         'new DetachedCriteria(Book).list(fetch: [author.: INNER], sort: author.name)'          | { new DetachedCriteria(RequestedJoinSortedPageBook).list(fetch: ['author.': JoinType.INNER], sort: 'author.name') }          || 'Emma[lazy]+It[lazy]'
         'Book.where { title ==~ % }.list(fetch: [author.: INNER], sort: author.name)'          | { RequestedJoinSortedPageBook.where { title ==~ '%' }.list(fetch: ['author.': JoinType.INNER], sort: 'author.name') }        || 'Emma[lazy]+It[lazy]'
         'Book.findAllByTitleLike(%, [fetch: [author.: INNER], sort: author.name])'             | { RequestedJoinSortedPageBook.findAllByTitleLike('%', [fetch: ['author.': JoinType.INNER], sort: 'author.name']) }           || 'Emma[lazy]+It[lazy]'
         'Book.findAllWhere([author: null], [fetch: [author.: INNER], sort: author.name])'      | { RequestedJoinSortedPageBook.findAllWhere([author: null], [fetch: ['author.': JoinType.INNER], sort: 'author.name']) }      || ''
         'Book.createCriteria().list(fetch: [author.: INNER], sort: author.name) { }'           | { RequestedJoinSortedPageBook.createCriteria().list(fetch: ['author.': JoinType.INNER], sort: 'author.name') { } }           || 'Emma[lazy]+It[lazy]'
-        'Book.list(fetch: [author.: INNER], sort: author.name)'                                | { RequestedJoinSortedPageBook.list(fetch: ['author.': JoinType.INNER], sort: 'author.name') }                                || 'Emma[lazy]+It[lazy]'
+        'Book.list(fetch: [author.: INNER], sort: author.name)'                                | { RequestedJoinSortedPageBook.list(fetch: ['author.': JoinType.INNER], sort: 'author.name') }                                || 'Anonymous[none]+Emma[lazy]+It[lazy]'
         'new DetachedCriteria(Book).list(fetch: [author.: RIGHT], sort: author.name)'          | { new DetachedCriteria(RequestedJoinSortedPageBook).list(fetch: ['author.': JoinType.RIGHT], sort: 'author.name') }          || 'Emma[lazy]+It[lazy]+null'
         'Book.where { title ==~ % }.list(fetch: [author.: RIGHT], sort: author.name)'          | { RequestedJoinSortedPageBook.where { title ==~ '%' }.list(fetch: ['author.': JoinType.RIGHT], sort: 'author.name') }        || 'Emma[lazy]+It[lazy]'
         'Book.findAllByTitleLike(%, [fetch: [author.: RIGHT], sort: author.name])'             | { RequestedJoinSortedPageBook.findAllByTitleLike('%', [fetch: ['author.': JoinType.RIGHT], sort: 'author.name']) }           || 'Emma[lazy]+It[lazy]'
         'Book.findAllWhere([author: null], [fetch: [author.: RIGHT], sort: author.name])'      | { RequestedJoinSortedPageBook.findAllWhere([author: null], [fetch: ['author.': JoinType.RIGHT], sort: 'author.name']) }      || 'null'
         'Book.createCriteria().list(fetch: [author.: RIGHT], sort: author.name) { }'           | { RequestedJoinSortedPageBook.createCriteria().list(fetch: ['author.': JoinType.RIGHT], sort: 'author.name') { } }           || 'Emma[lazy]+It[lazy]+null'
-        'Book.list(fetch: [author.: RIGHT], sort: author.name)'                                | { RequestedJoinSortedPageBook.list(fetch: ['author.': JoinType.RIGHT], sort: 'author.name') }                                || 'Emma[lazy]+It[lazy]'
+        'Book.list(fetch: [author.: RIGHT], sort: author.name)'                                | { RequestedJoinSortedPageBook.list(fetch: ['author.': JoinType.RIGHT], sort: 'author.name') }                                || 'Anonymous[none]+Emma[lazy]+It[lazy]'
         'Book.findWhere([author: null], [fetch: [author.: LEFT], sort: author.name])' | { [RequestedJoinSortedPageBook.findWhere([author: null], [fetch: ['author.': JoinType.LEFT], sort: 'author.name'])] } || 'Anonymous[none]'
         'Book.findWhere([author: null], [fetch: [author.: INNER], sort: author.name])' | { [RequestedJoinSortedPageBook.findWhere([author: null], [fetch: ['author.': JoinType.INNER], sort: 'author.name'])] } || 'null'
         'Book.findWhere([author: null], [fetch: [author.: RIGHT], sort: author.name])' | { [RequestedJoinSortedPageBook.findWhere([author: null], [fetch: ['author.': JoinType.RIGHT], sort: 'author.name'])] } || 'null'
         'Book.findWhere([title: Emma], [fetch: [author.: INNER], sort: author.name])' | { [RequestedJoinSortedPageBook.findWhere([title: 'Emma'], [fetch: ['author.': JoinType.INNER], sort: 'author.name'])] } || 'Emma[lazy]'
         'Book.findWhere([title: Anonymous], [fetch: [author.: INNER], sort: author.name])' | { [RequestedJoinSortedPageBook.findWhere([title: 'Anonymous'], [fetch: ['author.': JoinType.INNER], sort: 'author.name'])] } || 'null'
         'Book.findWhere([title: Anonymous], [fetch: [author.: RIGHT], sort: author.name])' | { [RequestedJoinSortedPageBook.findWhere([title: 'Anonymous'], [fetch: ['author.': JoinType.RIGHT], sort: 'author.name'])] } || 'null'
-        'new DetachedCriteria(Book).list(fetch: [.author: LEFT], sort: author.name)'           | { new DetachedCriteria(RequestedJoinSortedPageBook).list(fetch: ['.author': JoinType.LEFT], sort: 'author.name') }           || 'Emma[lazy]+It[lazy]'
-        'Book.where { title ==~ % }.list(fetch: [.author: LEFT], sort: author.name)'           | { RequestedJoinSortedPageBook.where { title ==~ '%' }.list(fetch: ['.author': JoinType.LEFT], sort: 'author.name') }         || 'Emma[lazy]+It[lazy]'
-        'Book.findAllByTitleLike(%, [fetch: [.author: LEFT], sort: author.name])'              | { RequestedJoinSortedPageBook.findAllByTitleLike('%', [fetch: ['.author': JoinType.LEFT], sort: 'author.name']) }            || 'Emma[lazy]+It[lazy]'
-        'Book.findAllWhere([author: null], [fetch: [.author: LEFT], sort: author.name])'       | { RequestedJoinSortedPageBook.findAllWhere([author: null], [fetch: ['.author': JoinType.LEFT], sort: 'author.name']) }       || ''
-        'Book.createCriteria().list(fetch: [.author: LEFT], sort: author.name) { }'            | { RequestedJoinSortedPageBook.createCriteria().list(fetch: ['.author': JoinType.LEFT], sort: 'author.name') { } }            || 'Emma[lazy]+It[lazy]'
-        'Book.list(fetch: [.author: LEFT], sort: author.name)'                                 | { RequestedJoinSortedPageBook.list(fetch: ['.author': JoinType.LEFT], sort: 'author.name') }                                 || 'Emma[lazy]+It[lazy]'
-        'new DetachedCriteria(Book).list(fetch: [.author: INNER], sort: author.name)'          | { new DetachedCriteria(RequestedJoinSortedPageBook).list(fetch: ['.author': JoinType.INNER], sort: 'author.name') }          || 'Emma[lazy]+It[lazy]'
-        'Book.where { title ==~ % }.list(fetch: [.author: INNER], sort: author.name)'          | { RequestedJoinSortedPageBook.where { title ==~ '%' }.list(fetch: ['.author': JoinType.INNER], sort: 'author.name') }        || 'Emma[lazy]+It[lazy]'
-        'Book.findAllByTitleLike(%, [fetch: [.author: INNER], sort: author.name])'             | { RequestedJoinSortedPageBook.findAllByTitleLike('%', [fetch: ['.author': JoinType.INNER], sort: 'author.name']) }           || 'Emma[lazy]+It[lazy]'
-        'Book.findAllWhere([author: null], [fetch: [.author: INNER], sort: author.name])'      | { RequestedJoinSortedPageBook.findAllWhere([author: null], [fetch: ['.author': JoinType.INNER], sort: 'author.name']) }      || ''
-        'Book.createCriteria().list(fetch: [.author: INNER], sort: author.name) { }'           | { RequestedJoinSortedPageBook.createCriteria().list(fetch: ['.author': JoinType.INNER], sort: 'author.name') { } }           || 'Emma[lazy]+It[lazy]'
-        'Book.list(fetch: [.author: INNER], sort: author.name)'                                | { RequestedJoinSortedPageBook.list(fetch: ['.author': JoinType.INNER], sort: 'author.name') }                                || 'Emma[lazy]+It[lazy]'
-        'new DetachedCriteria(Book).list(fetch: [.author: RIGHT], sort: author.name)'          | { new DetachedCriteria(RequestedJoinSortedPageBook).list(fetch: ['.author': JoinType.RIGHT], sort: 'author.name') }          || 'Emma[lazy]+It[lazy]'
-        'Book.where { title ==~ % }.list(fetch: [.author: RIGHT], sort: author.name)'          | { RequestedJoinSortedPageBook.where { title ==~ '%' }.list(fetch: ['.author': JoinType.RIGHT], sort: 'author.name') }        || 'Emma[lazy]+It[lazy]'
-        'Book.findAllByTitleLike(%, [fetch: [.author: RIGHT], sort: author.name])'             | { RequestedJoinSortedPageBook.findAllByTitleLike('%', [fetch: ['.author': JoinType.RIGHT], sort: 'author.name']) }           || 'Emma[lazy]+It[lazy]'
-        'Book.findAllWhere([author: null], [fetch: [.author: RIGHT], sort: author.name])'      | { RequestedJoinSortedPageBook.findAllWhere([author: null], [fetch: ['.author': JoinType.RIGHT], sort: 'author.name']) }      || ''
-        'Book.createCriteria().list(fetch: [.author: RIGHT], sort: author.name) { }'           | { RequestedJoinSortedPageBook.createCriteria().list(fetch: ['.author': JoinType.RIGHT], sort: 'author.name') { } }           || 'Emma[lazy]+It[lazy]'
-        'Book.list(fetch: [.author: RIGHT], sort: author.name)'                                | { RequestedJoinSortedPageBook.list(fetch: ['.author': JoinType.RIGHT], sort: 'author.name') }                                || 'Emma[lazy]+It[lazy]'
-        'new DetachedCriteria(Book).list(fetch: [author..name: LEFT], sort: author.name)'      | { new DetachedCriteria(RequestedJoinSortedPageBook).list(fetch: ['author..name': JoinType.LEFT], sort: 'author.name') }      || 'Emma[lazy]+It[lazy]'
-        'Book.where { title ==~ % }.list(fetch: [author..name: LEFT], sort: author.name)'      | { RequestedJoinSortedPageBook.where { title ==~ '%' }.list(fetch: ['author..name': JoinType.LEFT], sort: 'author.name') }    || 'Emma[lazy]+It[lazy]'
-        'Book.findAllByTitleLike(%, [fetch: [author..name: LEFT], sort: author.name])'         | { RequestedJoinSortedPageBook.findAllByTitleLike('%', [fetch: ['author..name': JoinType.LEFT], sort: 'author.name']) }       || 'Emma[lazy]+It[lazy]'
-        'Book.findAllWhere([author: null], [fetch: [author..name: LEFT], sort: author.name])'  | { RequestedJoinSortedPageBook.findAllWhere([author: null], [fetch: ['author..name': JoinType.LEFT], sort: 'author.name']) }  || ''
+        'new DetachedCriteria(Book).list(fetch: [.author: LEFT], sort: author.name)'           | { new DetachedCriteria(RequestedJoinSortedPageBook).list(fetch: ['.author': JoinType.LEFT], sort: 'author.name') }           || 'Anonymous[none]+Emma[lazy]+It[lazy]'
+        'Book.where { title ==~ % }.list(fetch: [.author: LEFT], sort: author.name)'           | { RequestedJoinSortedPageBook.where { title ==~ '%' }.list(fetch: ['.author': JoinType.LEFT], sort: 'author.name') }         || 'Anonymous[none]+Emma[lazy]+It[lazy]'
+        'Book.findAllByTitleLike(%, [fetch: [.author: LEFT], sort: author.name])'              | { RequestedJoinSortedPageBook.findAllByTitleLike('%', [fetch: ['.author': JoinType.LEFT], sort: 'author.name']) }            || 'Anonymous[none]+Emma[lazy]+It[lazy]'
+        'Book.findAllWhere([author: null], [fetch: [.author: LEFT], sort: author.name])'       | { RequestedJoinSortedPageBook.findAllWhere([author: null], [fetch: ['.author': JoinType.LEFT], sort: 'author.name']) }       || 'Anonymous[none]'
+        'Book.createCriteria().list(fetch: [.author: LEFT], sort: author.name) { }'            | { RequestedJoinSortedPageBook.createCriteria().list(fetch: ['.author': JoinType.LEFT], sort: 'author.name') { } }            || 'Anonymous[none]+Emma[lazy]+It[lazy]'
+        'Book.list(fetch: [.author: LEFT], sort: author.name)'                                 | { RequestedJoinSortedPageBook.list(fetch: ['.author': JoinType.LEFT], sort: 'author.name') }                                 || 'Anonymous[none]+Emma[lazy]+It[lazy]'
+        'new DetachedCriteria(Book).list(fetch: [.author: INNER], sort: author.name)'          | { new DetachedCriteria(RequestedJoinSortedPageBook).list(fetch: ['.author': JoinType.INNER], sort: 'author.name') }          || 'Anonymous[none]+Emma[lazy]+It[lazy]'
+        'Book.where { title ==~ % }.list(fetch: [.author: INNER], sort: author.name)'          | { RequestedJoinSortedPageBook.where { title ==~ '%' }.list(fetch: ['.author': JoinType.INNER], sort: 'author.name') }        || 'Anonymous[none]+Emma[lazy]+It[lazy]'
+        'Book.findAllByTitleLike(%, [fetch: [.author: INNER], sort: author.name])'             | { RequestedJoinSortedPageBook.findAllByTitleLike('%', [fetch: ['.author': JoinType.INNER], sort: 'author.name']) }           || 'Anonymous[none]+Emma[lazy]+It[lazy]'
+        'Book.findAllWhere([author: null], [fetch: [.author: INNER], sort: author.name])'      | { RequestedJoinSortedPageBook.findAllWhere([author: null], [fetch: ['.author': JoinType.INNER], sort: 'author.name']) }      || 'Anonymous[none]'
+        'Book.createCriteria().list(fetch: [.author: INNER], sort: author.name) { }'           | { RequestedJoinSortedPageBook.createCriteria().list(fetch: ['.author': JoinType.INNER], sort: 'author.name') { } }           || 'Anonymous[none]+Emma[lazy]+It[lazy]'
+        'Book.list(fetch: [.author: INNER], sort: author.name)'                                | { RequestedJoinSortedPageBook.list(fetch: ['.author': JoinType.INNER], sort: 'author.name') }                                || 'Anonymous[none]+Emma[lazy]+It[lazy]'
+        'new DetachedCriteria(Book).list(fetch: [.author: RIGHT], sort: author.name)'          | { new DetachedCriteria(RequestedJoinSortedPageBook).list(fetch: ['.author': JoinType.RIGHT], sort: 'author.name') }          || 'Anonymous[none]+Emma[lazy]+It[lazy]'
+        'Book.where { title ==~ % }.list(fetch: [.author: RIGHT], sort: author.name)'          | { RequestedJoinSortedPageBook.where { title ==~ '%' }.list(fetch: ['.author': JoinType.RIGHT], sort: 'author.name') }        || 'Anonymous[none]+Emma[lazy]+It[lazy]'
+        'Book.findAllByTitleLike(%, [fetch: [.author: RIGHT], sort: author.name])'             | { RequestedJoinSortedPageBook.findAllByTitleLike('%', [fetch: ['.author': JoinType.RIGHT], sort: 'author.name']) }           || 'Anonymous[none]+Emma[lazy]+It[lazy]'
+        'Book.findAllWhere([author: null], [fetch: [.author: RIGHT], sort: author.name])'      | { RequestedJoinSortedPageBook.findAllWhere([author: null], [fetch: ['.author': JoinType.RIGHT], sort: 'author.name']) }      || 'Anonymous[none]'
+        'Book.createCriteria().list(fetch: [.author: RIGHT], sort: author.name) { }'           | { RequestedJoinSortedPageBook.createCriteria().list(fetch: ['.author': JoinType.RIGHT], sort: 'author.name') { } }           || 'Anonymous[none]+Emma[lazy]+It[lazy]'
+        'Book.list(fetch: [.author: RIGHT], sort: author.name)'                                | { RequestedJoinSortedPageBook.list(fetch: ['.author': JoinType.RIGHT], sort: 'author.name') }                                || 'Anonymous[none]+Emma[lazy]+It[lazy]'
+        'new DetachedCriteria(Book).list(fetch: [author..name: LEFT], sort: author.name)'      | { new DetachedCriteria(RequestedJoinSortedPageBook).list(fetch: ['author..name': JoinType.LEFT], sort: 'author.name') }      || 'Anonymous[none]+Emma[lazy]+It[lazy]'
+        'Book.where { title ==~ % }.list(fetch: [author..name: LEFT], sort: author.name)'      | { RequestedJoinSortedPageBook.where { title ==~ '%' }.list(fetch: ['author..name': JoinType.LEFT], sort: 'author.name') }    || 'Anonymous[none]+Emma[lazy]+It[lazy]'
+        'Book.findAllByTitleLike(%, [fetch: [author..name: LEFT], sort: author.name])'         | { RequestedJoinSortedPageBook.findAllByTitleLike('%', [fetch: ['author..name': JoinType.LEFT], sort: 'author.name']) }       || 'Anonymous[none]+Emma[lazy]+It[lazy]'
+        'Book.findAllWhere([author: null], [fetch: [author..name: LEFT], sort: author.name])'  | { RequestedJoinSortedPageBook.findAllWhere([author: null], [fetch: ['author..name': JoinType.LEFT], sort: 'author.name']) }  || 'Anonymous[none]'
         'Book.createCriteria().list(fetch: [author..name: LEFT], sort: author.name) { }'       | { RequestedJoinSortedPageBook.createCriteria().list(fetch: ['author..name': JoinType.LEFT], sort: 'author.name') { } }       || 'Anonymous[none]+Emma[lazy]+It[lazy]'
-        'Book.list(fetch: [author..name: LEFT], sort: author.name)'                            | { RequestedJoinSortedPageBook.list(fetch: ['author..name': JoinType.LEFT], sort: 'author.name') }                            || 'Emma[lazy]+It[lazy]'
-        'new DetachedCriteria(Book).list(fetch: [author..name: INNER], sort: author.name)'     | { new DetachedCriteria(RequestedJoinSortedPageBook).list(fetch: ['author..name': JoinType.INNER], sort: 'author.name') }     || 'Emma[lazy]+It[lazy]'
-        'Book.where { title ==~ % }.list(fetch: [author..name: INNER], sort: author.name)'     | { RequestedJoinSortedPageBook.where { title ==~ '%' }.list(fetch: ['author..name': JoinType.INNER], sort: 'author.name') }   || 'Emma[lazy]+It[lazy]'
-        'Book.findAllByTitleLike(%, [fetch: [author..name: INNER], sort: author.name])'        | { RequestedJoinSortedPageBook.findAllByTitleLike('%', [fetch: ['author..name': JoinType.INNER], sort: 'author.name']) }      || 'Emma[lazy]+It[lazy]'
-        'Book.findAllWhere([author: null], [fetch: [author..name: INNER], sort: author.name])' | { RequestedJoinSortedPageBook.findAllWhere([author: null], [fetch: ['author..name': JoinType.INNER], sort: 'author.name']) } || ''
-        'Book.createCriteria().list(fetch: [author..name: INNER], sort: author.name) { }'      | { RequestedJoinSortedPageBook.createCriteria().list(fetch: ['author..name': JoinType.INNER], sort: 'author.name') { } }      || 'Emma[lazy]+It[lazy]'
-        'Book.list(fetch: [author..name: INNER], sort: author.name)'                           | { RequestedJoinSortedPageBook.list(fetch: ['author..name': JoinType.INNER], sort: 'author.name') }                           || 'Emma[lazy]+It[lazy]'
-        'new DetachedCriteria(Book).list(fetch: [author..name: RIGHT], sort: author.name)'     | { new DetachedCriteria(RequestedJoinSortedPageBook).list(fetch: ['author..name': JoinType.RIGHT], sort: 'author.name') }     || 'Emma[lazy]+It[lazy]'
-        'Book.where { title ==~ % }.list(fetch: [author..name: RIGHT], sort: author.name)'     | { RequestedJoinSortedPageBook.where { title ==~ '%' }.list(fetch: ['author..name': JoinType.RIGHT], sort: 'author.name') }   || 'Emma[lazy]+It[lazy]'
-        'Book.findAllByTitleLike(%, [fetch: [author..name: RIGHT], sort: author.name])'        | { RequestedJoinSortedPageBook.findAllByTitleLike('%', [fetch: ['author..name': JoinType.RIGHT], sort: 'author.name']) }      || 'Emma[lazy]+It[lazy]'
-        'Book.findAllWhere([author: null], [fetch: [author..name: RIGHT], sort: author.name])' | { RequestedJoinSortedPageBook.findAllWhere([author: null], [fetch: ['author..name': JoinType.RIGHT], sort: 'author.name']) } || ''
-        'Book.createCriteria().list(fetch: [author..name: RIGHT], sort: author.name) { }'      | { RequestedJoinSortedPageBook.createCriteria().list(fetch: ['author..name': JoinType.RIGHT], sort: 'author.name') { } }      || 'Emma[lazy]+It[lazy]'
-        'Book.list(fetch: [author..name: RIGHT], sort: author.name)'                           | { RequestedJoinSortedPageBook.list(fetch: ['author..name': JoinType.RIGHT], sort: 'author.name') }                           || 'Emma[lazy]+It[lazy]'
+        'Book.list(fetch: [author..name: LEFT], sort: author.name)'                            | { RequestedJoinSortedPageBook.list(fetch: ['author..name': JoinType.LEFT], sort: 'author.name') }                            || 'Anonymous[none]+Emma[lazy]+It[lazy]'
+        'new DetachedCriteria(Book).list(fetch: [author..name: INNER], sort: author.name)'     | { new DetachedCriteria(RequestedJoinSortedPageBook).list(fetch: ['author..name': JoinType.INNER], sort: 'author.name') }     || 'Anonymous[none]+Emma[lazy]+It[lazy]'
+        'Book.where { title ==~ % }.list(fetch: [author..name: INNER], sort: author.name)'     | { RequestedJoinSortedPageBook.where { title ==~ '%' }.list(fetch: ['author..name': JoinType.INNER], sort: 'author.name') }   || 'Anonymous[none]+Emma[lazy]+It[lazy]'
+        'Book.findAllByTitleLike(%, [fetch: [author..name: INNER], sort: author.name])'        | { RequestedJoinSortedPageBook.findAllByTitleLike('%', [fetch: ['author..name': JoinType.INNER], sort: 'author.name']) }      || 'Anonymous[none]+Emma[lazy]+It[lazy]'
+        'Book.findAllWhere([author: null], [fetch: [author..name: INNER], sort: author.name])' | { RequestedJoinSortedPageBook.findAllWhere([author: null], [fetch: ['author..name': JoinType.INNER], sort: 'author.name']) } || 'Anonymous[none]'
+        'Book.createCriteria().list(fetch: [author..name: INNER], sort: author.name) { }'      | { RequestedJoinSortedPageBook.createCriteria().list(fetch: ['author..name': JoinType.INNER], sort: 'author.name') { } }      || 'Anonymous[none]+Emma[lazy]+It[lazy]'
+        'Book.list(fetch: [author..name: INNER], sort: author.name)'                           | { RequestedJoinSortedPageBook.list(fetch: ['author..name': JoinType.INNER], sort: 'author.name') }                           || 'Anonymous[none]+Emma[lazy]+It[lazy]'
+        'new DetachedCriteria(Book).list(fetch: [author..name: RIGHT], sort: author.name)'     | { new DetachedCriteria(RequestedJoinSortedPageBook).list(fetch: ['author..name': JoinType.RIGHT], sort: 'author.name') }     || 'Anonymous[none]+Emma[lazy]+It[lazy]'
+        'Book.where { title ==~ % }.list(fetch: [author..name: RIGHT], sort: author.name)'     | { RequestedJoinSortedPageBook.where { title ==~ '%' }.list(fetch: ['author..name': JoinType.RIGHT], sort: 'author.name') }   || 'Anonymous[none]+Emma[lazy]+It[lazy]'
+        'Book.findAllByTitleLike(%, [fetch: [author..name: RIGHT], sort: author.name])'        | { RequestedJoinSortedPageBook.findAllByTitleLike('%', [fetch: ['author..name': JoinType.RIGHT], sort: 'author.name']) }      || 'Anonymous[none]+Emma[lazy]+It[lazy]'
+        'Book.findAllWhere([author: null], [fetch: [author..name: RIGHT], sort: author.name])' | { RequestedJoinSortedPageBook.findAllWhere([author: null], [fetch: ['author..name': JoinType.RIGHT], sort: 'author.name']) } || 'Anonymous[none]'
+        'Book.createCriteria().list(fetch: [author..name: RIGHT], sort: author.name) { }'      | { RequestedJoinSortedPageBook.createCriteria().list(fetch: ['author..name': JoinType.RIGHT], sort: 'author.name') { } }      || 'Anonymous[none]+Emma[lazy]+It[lazy]'
+        'Book.list(fetch: [author..name: RIGHT], sort: author.name)'                           | { RequestedJoinSortedPageBook.list(fetch: ['author..name': JoinType.RIGHT], sort: 'author.name') }                           || 'Anonymous[none]+Emma[lazy]+It[lazy]'
         'new DetachedCriteria(Book).list(fetch: [author: LEFT], sort: author.name)'            | { new DetachedCriteria(RequestedJoinSortedPageBook).list(fetch: ['author': JoinType.LEFT], sort: 'author.name') }            || 'Anonymous[none]+Emma[Austen]+It[King]'
         'Book.where { title ==~ % }.list(fetch: [author: LEFT], sort: author.name)'            | { RequestedJoinSortedPageBook.where { title ==~ '%' }.list(fetch: ['author': JoinType.LEFT], sort: 'author.name') }          || 'Anonymous[none]+Emma[Austen]+It[King]'
         'Book.findAllByTitleLike(%, [fetch: [author: LEFT], sort: author.name])'               | { RequestedJoinSortedPageBook.findAllByTitleLike('%', [fetch: ['author': JoinType.LEFT], sort: 'author.name']) }             || 'Anonymous[none]+Emma[Austen]+It[King]'
@@ -857,7 +854,7 @@ class RequestedJoinSortedPageSpec extends GrailsDataTckSpec<GrailsDataHibernate7
         'Book.findAllWhere([author: null], [fetch: [author: RIGHT], sort: author.name])'       | { RequestedJoinSortedPageBook.findAllWhere([author: null], [fetch: ['author': JoinType.RIGHT], sort: 'author.name']) }       || ''
         'Book.createCriteria().list(fetch: [author: RIGHT], sort: author.name) { }'            | { RequestedJoinSortedPageBook.createCriteria().list(fetch: ['author': JoinType.RIGHT], sort: 'author.name') { } }            || 'Emma[Austen]+It[King]+null'
         'Book.list(fetch: [author: RIGHT], sort: author.name)'                                 | { RequestedJoinSortedPageBook.list(fetch: ['author': JoinType.RIGHT], sort: 'author.name') }                                 || 'Emma[Austen]+It[King]+null'
-        'Book.list(sort: author.name)'                                                         | { RequestedJoinSortedPageBook.list(sort: 'author.name') }                                                                    || 'Emma[lazy]+It[lazy]'
+        'Book.list(sort: author.name)'                                                         | { RequestedJoinSortedPageBook.list(sort: 'author.name') }                                                                    || 'Anonymous[none]+Emma[lazy]+It[lazy]'
     }
 
     /**
@@ -1032,9 +1029,9 @@ class RequestedJoinSortedPageSpec extends GrailsDataTckSpec<GrailsDataHibernate7
      * player. With {@code team.} the join type decides the join of the sort, as on 8.0.x (847e06d5f92), which this
      * change leaves as it is: an inner and a right join leave p3 out, and a left join keeps it. GORM for Hibernate 5
      * differs from these values, as it does from 8.0.x: it lists every player for each join type, as it joins the team
-     * with a left join for such a path, see 'the books of the join #call read #expected'. An inner join of the team, a
-     * right join of the team, which adds no row, and the sort alone leave p3 out; a left join of the team keeps it, as
-     * with Hibernate 5.
+     * with a left join for such a path, see 'the books of the join #call read #expected'. An inner join of the team and
+     * a right join of the team, which adds no row, leave p3 out; a left join of the team keeps it, and so does the sort
+     * alone, which joins the team with a left join, as with Hibernate 5.
      */
     void 'the players of #call read #expected'() {
         expect:
@@ -1048,7 +1045,7 @@ class RequestedJoinSortedPageSpec extends GrailsDataTckSpec<GrailsDataHibernate7
         'Player.where {}.join(team, LEFT).sort(team.name)'   | { RequestedJoinSortedPagePlayer.where {}.join('team', JoinType.LEFT).sort('team.name').list() }   || 'p1[club:lazy]+p2[club:none]+p3[club:none]+p4[club:lazy]+p5[club:lazy]'
         'Player.where {}.join(team, INNER).sort(team.name)'  | { RequestedJoinSortedPagePlayer.where {}.join('team', JoinType.INNER).sort('team.name').list() }  || 'p1[club:lazy]+p2[club:none]+p4[club:lazy]+p5[club:lazy]'
         'Player.where {}.join(team, RIGHT).sort(team.name)'  | { RequestedJoinSortedPagePlayer.where {}.join('team', JoinType.RIGHT).sort('team.name').list() }  || 'p1[club:lazy]+p2[club:none]+p4[club:lazy]+p5[club:lazy]'
-        'Player.where {}.sort(team.name)'                    | { RequestedJoinSortedPagePlayer.where {}.sort('team.name').list() }                               || 'p1[club:lazy]+p2[club:none]+p4[club:lazy]+p5[club:lazy]'
+        'Player.where {}.sort(team.name)'                    | { RequestedJoinSortedPagePlayer.where {}.sort('team.name').list() }                               || 'p1[club:lazy]+p2[club:none]+p3[club:none]+p4[club:lazy]+p5[club:lazy]'
     }
 
     /**
@@ -1109,7 +1106,7 @@ class RequestedJoinSortedPageSpec extends GrailsDataTckSpec<GrailsDataHibernate7
         given:
         calls2()
 
-        expect: 'as on 8.0.x for a fetch mode and for join; a join type and the fetch argument of a criteria list fetched nothing there, so its pages went through the members'
+        expect: 'as on 8.0.x for a fetch mode and for join, except that the sort by the names of the badges left team C, which has no members, out; a join type and the fetch argument of a criteria list fetched nothing there, so its pages went through the members'
         attempt(calls[key]) == EXPECTED[key]
 
         where:
@@ -1121,7 +1118,7 @@ class RequestedJoinSortedPageSpec extends GrailsDataTckSpec<GrailsDataHibernate7
         calls3()
         calls5()
 
-        expect: 'on 8.0.x a join type and the fetch argument of a criteria list fetched nothing, so the members were read complete'
+        expect: 'on 8.0.x the sort by the names of the contracts left team C, which has no members, out, and a join type and the fetch argument of a criteria list fetched nothing, so the members were read complete'
         attempt(calls[key]) == EXPECTED[key]
 
         where:

@@ -26,6 +26,7 @@ import org.apache.grails.data.testing.tck.base.GrailsDataTckSpec
 import org.hibernate.Hibernate
 
 import jakarta.persistence.criteria.JoinType
+import java.util.regex.Pattern
 
 /**
  * What a finder and a list return, with what they fetched and the total of a page, when they fetch a collection and
@@ -51,215 +52,216 @@ import jakarta.persistence.criteria.JoinType
  */
 class RequestedJoinPagedFinderSpec extends GrailsDataTckSpec<GrailsDataHibernate5TckManager> {
 
-    private static final Map<String, String> EXPECTED = [
-            '1 BagTeam findWhere offset0 sort members.contract.name fetch=[members:join]': 'A[lazy]', // Hibernate 7: 'A[a1,a2,a3]'
-            '1 BagTeam findAllWhere max1 offset0 sort members.contract.name fetch=[members:join]': 'A[lazy]', // Hibernate 7: 'A[a1,a2,a3]'
-            '1 BagTeam findByKind offset0 sort members.contract.name fetch=[members:join]': 'A[lazy]', // Hibernate 7: 'A[a1,a2,a3]'
-            '1 BagTeam findAllByKind max1 offset0 sort members.contract.name fetch=[members:join]': 'A[lazy]', // Hibernate 7: 'A[a1,a2,a3]'
-            '1 BagTeam findWhere offset1 sort members.contract.name fetch=[members:join]': 'A[lazy]', // Hibernate 7: 'B[b1]'
-            '1 BagTeam findAllWhere max1 offset1 sort members.contract.name fetch=[members:join]': 'A[lazy]', // Hibernate 7: 'B[b1]'
-            '1 BagTeam findByKind offset1 sort members.contract.name fetch=[members:join]': 'A[lazy]', // Hibernate 7: 'B[b1]'
-            '1 BagTeam findAllByKind max1 offset1 sort members.contract.name fetch=[members:join]': 'A[lazy]', // Hibernate 7: 'B[b1]'
-            '1 BagTeam findWhere offset2 sort members.contract.name fetch=[members:join]': 'B[lazy]', // Hibernate 7: 'null'
-            '1 BagTeam findAllWhere max1 offset2 sort members.contract.name fetch=[members:join]': 'B[lazy]', // Hibernate 7: ''
-            '1 BagTeam findByKind offset2 sort members.contract.name fetch=[members:join]': 'B[lazy]', // Hibernate 7: 'null'
-            '1 BagTeam findAllByKind max1 offset2 sort members.contract.name fetch=[members:join]': 'B[lazy]', // Hibernate 7: ''
-            '1 BagTeam findWhere offset3 sort members.contract.name fetch=[members:join]': 'null',
-            '1 BagTeam findAllWhere max1 offset3 sort members.contract.name fetch=[members:join]': '',
-            '1 BagTeam findByKind offset3 sort members.contract.name fetch=[members:join]': 'null',
-            '1 BagTeam findAllByKind max1 offset3 sort members.contract.name fetch=[members:join]': '',
-            '1 BagTeam findAllWhere sort members.contract.name fetch=[members:join]': 'A[lazy]+B[lazy]', // Hibernate 7: 'A[a1,a2,a3]+B[b1]'
+    private static final Map<String, Object> EXPECTED = [
+            '1 BagTeam findWhere offset0 sort members.contract.name fetch=[members:join]': 'A[a3]', // Hibernate 7: 'A[a1,a2,a3]'
+            '1 BagTeam findAllWhere max1 offset0 sort members.contract.name fetch=[members:join]': 'A[a3]', // Hibernate 7: 'A[a1,a2,a3]'
+            '1 BagTeam findByKind offset0 sort members.contract.name fetch=[members:join]': 'A[a1,a2,a3]',
+            '1 BagTeam findAllByKind max1 offset0 sort members.contract.name fetch=[members:join]': 'A[a3]', // Hibernate 7: 'A[a1,a2,a3]'
+            // A row with a pattern reads from offset 1 with a row limit: the rows of the member a3 of A and of C tie on a null contract name, and H2 sorts such a page around a random pivot, so either of them can be the first row of the page
+            '1 BagTeam findWhere offset1 sort members.contract.name fetch=[members:join]': ~/A\[a3\]|C\[\]/, // Hibernate 7: 'C[]', one of the alternatives
+            '1 BagTeam findAllWhere max1 offset1 sort members.contract.name fetch=[members:join]': ~/A\[a3\]|C\[\]/, // Hibernate 7: 'C[]', one of the alternatives
+            '1 BagTeam findByKind offset1 sort members.contract.name fetch=[members:join]': ~/A\[a1,a2\]|C\[\]/, // Hibernate 7: 'C[]', one of the alternatives
+            '1 BagTeam findAllByKind max1 offset1 sort members.contract.name fetch=[members:join]': ~/A\[a3\]|C\[\]/, // Hibernate 7: 'C[]', one of the alternatives
+            '1 BagTeam findWhere offset2 sort members.contract.name fetch=[members:join]': 'A[a1]', // Hibernate 7: 'B[b1]'
+            '1 BagTeam findAllWhere max1 offset2 sort members.contract.name fetch=[members:join]': 'A[a1]', // Hibernate 7: 'B[b1]'
+            '1 BagTeam findByKind offset2 sort members.contract.name fetch=[members:join]': 'A[a1,a2]', // Hibernate 7: 'B[b1]'
+            '1 BagTeam findAllByKind max1 offset2 sort members.contract.name fetch=[members:join]': 'A[a1]', // Hibernate 7: 'B[b1]'
+            '1 BagTeam findWhere offset3 sort members.contract.name fetch=[members:join]': 'A[a2]', // Hibernate 7: 'null'
+            '1 BagTeam findAllWhere max1 offset3 sort members.contract.name fetch=[members:join]': 'A[a2]', // Hibernate 7: ''
+            '1 BagTeam findByKind offset3 sort members.contract.name fetch=[members:join]': 'A[a2]', // Hibernate 7: 'null'
+            '1 BagTeam findAllByKind max1 offset3 sort members.contract.name fetch=[members:join]': 'A[a2]', // Hibernate 7: ''
+            '1 BagTeam findAllWhere sort members.contract.name fetch=[members:join]': 'A[a1,a2,a3]+C[]+B[b1]',
             '1 BagTeam findWhere offset0 sort members.contract.name fetch=[members:LEFT]': 'A[lazy]', // Hibernate 7: 'A[a1,a2,a3]'
             '1 BagTeam findAllWhere max1 offset0 sort members.contract.name fetch=[members:LEFT]': 'A[lazy]', // Hibernate 7: 'A[a1,a2,a3]'
-            '1 BagTeam findByKind offset0 sort members.contract.name fetch=[members:LEFT]': 'A[lazy]', // Hibernate 7: 'A[a1,a2,a3]'
+            '1 BagTeam findByKind offset0 sort members.contract.name fetch=[members:LEFT]': 'A[a1,a2,a3]',
             '1 BagTeam findAllByKind max1 offset0 sort members.contract.name fetch=[members:LEFT]': 'A[lazy]', // Hibernate 7: 'A[a1,a2,a3]'
-            '1 BagTeam findWhere offset1 sort members.contract.name fetch=[members:LEFT]': 'A[lazy]', // Hibernate 7: 'B[b1]'
-            '1 BagTeam findAllWhere max1 offset1 sort members.contract.name fetch=[members:LEFT]': 'A[lazy]', // Hibernate 7: 'B[b1]'
-            '1 BagTeam findByKind offset1 sort members.contract.name fetch=[members:LEFT]': 'A[lazy]', // Hibernate 7: 'B[b1]'
-            '1 BagTeam findAllByKind max1 offset1 sort members.contract.name fetch=[members:LEFT]': 'A[lazy]', // Hibernate 7: 'B[b1]'
-            '1 BagTeam findWhere offset2 sort members.contract.name fetch=[members:LEFT]': 'B[lazy]', // Hibernate 7: 'null'
-            '1 BagTeam findAllWhere max1 offset2 sort members.contract.name fetch=[members:LEFT]': 'B[lazy]', // Hibernate 7: ''
-            '1 BagTeam findByKind offset2 sort members.contract.name fetch=[members:LEFT]': 'B[lazy]', // Hibernate 7: 'null'
-            '1 BagTeam findAllByKind max1 offset2 sort members.contract.name fetch=[members:LEFT]': 'B[lazy]', // Hibernate 7: ''
-            '1 BagTeam findWhere offset3 sort members.contract.name fetch=[members:LEFT]': 'null',
-            '1 BagTeam findAllWhere max1 offset3 sort members.contract.name fetch=[members:LEFT]': '',
-            '1 BagTeam findByKind offset3 sort members.contract.name fetch=[members:LEFT]': 'null',
-            '1 BagTeam findAllByKind max1 offset3 sort members.contract.name fetch=[members:LEFT]': '',
-            '1 BagTeam findAllWhere sort members.contract.name fetch=[members:LEFT]': 'A[a1,a2]+B[b1]', // Hibernate 7: 'A[a1,a2,a3]+B[b1]'
+            '1 BagTeam findWhere offset1 sort members.contract.name fetch=[members:LEFT]': ~/[AC]\[lazy\]/, // Hibernate 7: 'C[]'
+            '1 BagTeam findAllWhere max1 offset1 sort members.contract.name fetch=[members:LEFT]': ~/[AC]\[lazy\]/, // Hibernate 7: 'C[]'
+            '1 BagTeam findByKind offset1 sort members.contract.name fetch=[members:LEFT]': ~/[AC]\[lazy\]/, // Hibernate 7: 'C[]'
+            '1 BagTeam findAllByKind max1 offset1 sort members.contract.name fetch=[members:LEFT]': ~/[AC]\[lazy\]/, // Hibernate 7: 'C[]'
+            '1 BagTeam findWhere offset2 sort members.contract.name fetch=[members:LEFT]': 'A[lazy]', // Hibernate 7: 'B[b1]'
+            '1 BagTeam findAllWhere max1 offset2 sort members.contract.name fetch=[members:LEFT]': 'A[lazy]', // Hibernate 7: 'B[b1]'
+            '1 BagTeam findByKind offset2 sort members.contract.name fetch=[members:LEFT]': 'A[lazy]', // Hibernate 7: 'B[b1]'
+            '1 BagTeam findAllByKind max1 offset2 sort members.contract.name fetch=[members:LEFT]': 'A[lazy]', // Hibernate 7: 'B[b1]'
+            '1 BagTeam findWhere offset3 sort members.contract.name fetch=[members:LEFT]': 'A[lazy]', // Hibernate 7: 'null'
+            '1 BagTeam findAllWhere max1 offset3 sort members.contract.name fetch=[members:LEFT]': 'A[lazy]', // Hibernate 7: ''
+            '1 BagTeam findByKind offset3 sort members.contract.name fetch=[members:LEFT]': 'A[lazy]', // Hibernate 7: 'null'
+            '1 BagTeam findAllByKind max1 offset3 sort members.contract.name fetch=[members:LEFT]': 'A[lazy]', // Hibernate 7: ''
+            '1 BagTeam findAllWhere sort members.contract.name fetch=[members:LEFT]': 'A[a1,a2,a3]+C[]+B[b1]',
             '1 BagTeam findWhere offset0 sort members.contract.name fetch=[members:INNER]': 'A[lazy]', // Hibernate 7: 'A[a1,a2,a3]'
             '1 BagTeam findAllWhere max1 offset0 sort members.contract.name fetch=[members:INNER]': 'A[lazy]', // Hibernate 7: 'A[a1,a2,a3]'
-            '1 BagTeam findByKind offset0 sort members.contract.name fetch=[members:INNER]': 'A[lazy]', // Hibernate 7: 'A[a1,a2,a3]'
+            '1 BagTeam findByKind offset0 sort members.contract.name fetch=[members:INNER]': 'A[a1,a2,a3]',
             '1 BagTeam findAllByKind max1 offset0 sort members.contract.name fetch=[members:INNER]': 'A[lazy]', // Hibernate 7: 'A[a1,a2,a3]'
             '1 BagTeam findWhere offset1 sort members.contract.name fetch=[members:INNER]': 'A[lazy]', // Hibernate 7: 'B[b1]'
             '1 BagTeam findAllWhere max1 offset1 sort members.contract.name fetch=[members:INNER]': 'A[lazy]', // Hibernate 7: 'B[b1]'
             '1 BagTeam findByKind offset1 sort members.contract.name fetch=[members:INNER]': 'A[lazy]', // Hibernate 7: 'B[b1]'
             '1 BagTeam findAllByKind max1 offset1 sort members.contract.name fetch=[members:INNER]': 'A[lazy]', // Hibernate 7: 'B[b1]'
-            '1 BagTeam findWhere offset2 sort members.contract.name fetch=[members:INNER]': 'B[lazy]', // Hibernate 7: 'null'
-            '1 BagTeam findAllWhere max1 offset2 sort members.contract.name fetch=[members:INNER]': 'B[lazy]', // Hibernate 7: ''
-            '1 BagTeam findByKind offset2 sort members.contract.name fetch=[members:INNER]': 'B[lazy]', // Hibernate 7: 'null'
-            '1 BagTeam findAllByKind max1 offset2 sort members.contract.name fetch=[members:INNER]': 'B[lazy]', // Hibernate 7: ''
-            '1 BagTeam findWhere offset3 sort members.contract.name fetch=[members:INNER]': 'null',
-            '1 BagTeam findAllWhere max1 offset3 sort members.contract.name fetch=[members:INNER]': '',
-            '1 BagTeam findByKind offset3 sort members.contract.name fetch=[members:INNER]': 'null',
-            '1 BagTeam findAllByKind max1 offset3 sort members.contract.name fetch=[members:INNER]': '',
-            '1 BagTeam findAllWhere sort members.contract.name fetch=[members:INNER]': 'A[lazy]+B[lazy]', // Hibernate 7: 'A[a1,a2,a3]+B[b1]'
+            '1 BagTeam findWhere offset2 sort members.contract.name fetch=[members:INNER]': 'A[lazy]', // Hibernate 7: 'null'
+            '1 BagTeam findAllWhere max1 offset2 sort members.contract.name fetch=[members:INNER]': 'A[lazy]', // Hibernate 7: ''
+            '1 BagTeam findByKind offset2 sort members.contract.name fetch=[members:INNER]': 'A[lazy]', // Hibernate 7: 'null'
+            '1 BagTeam findAllByKind max1 offset2 sort members.contract.name fetch=[members:INNER]': 'A[lazy]', // Hibernate 7: ''
+            '1 BagTeam findWhere offset3 sort members.contract.name fetch=[members:INNER]': 'B[lazy]', // Hibernate 7: 'null'
+            '1 BagTeam findAllWhere max1 offset3 sort members.contract.name fetch=[members:INNER]': 'B[lazy]', // Hibernate 7: ''
+            '1 BagTeam findByKind offset3 sort members.contract.name fetch=[members:INNER]': 'B[lazy]', // Hibernate 7: 'null'
+            '1 BagTeam findAllByKind max1 offset3 sort members.contract.name fetch=[members:INNER]': 'B[lazy]', // Hibernate 7: ''
+            '1 BagTeam findAllWhere sort members.contract.name fetch=[members:INNER]': 'A[a1,a2,a3]+B[b1]',
             '1 BagTeam findWhere offset0 sort members.contract.name fetch=[:]': 'A[lazy]',
             '1 BagTeam findAllWhere max1 offset0 sort members.contract.name fetch=[:]': 'A[lazy]',
             '1 BagTeam findByKind offset0 sort members.contract.name fetch=[:]': 'A[lazy]',
             '1 BagTeam findAllByKind max1 offset0 sort members.contract.name fetch=[:]': 'A[lazy]',
-            '1 BagTeam findWhere offset1 sort members.contract.name fetch=[:]': 'A[lazy]',
-            '1 BagTeam findAllWhere max1 offset1 sort members.contract.name fetch=[:]': 'A[lazy]',
-            '1 BagTeam findByKind offset1 sort members.contract.name fetch=[:]': 'A[lazy]',
-            '1 BagTeam findAllByKind max1 offset1 sort members.contract.name fetch=[:]': 'A[lazy]',
-            '1 BagTeam findWhere offset2 sort members.contract.name fetch=[:]': 'B[lazy]',
-            '1 BagTeam findAllWhere max1 offset2 sort members.contract.name fetch=[:]': 'B[lazy]',
-            '1 BagTeam findByKind offset2 sort members.contract.name fetch=[:]': 'B[lazy]',
-            '1 BagTeam findAllByKind max1 offset2 sort members.contract.name fetch=[:]': 'B[lazy]',
-            '1 BagTeam findWhere offset3 sort members.contract.name fetch=[:]': 'null',
-            '1 BagTeam findAllWhere max1 offset3 sort members.contract.name fetch=[:]': '',
-            '1 BagTeam findByKind offset3 sort members.contract.name fetch=[:]': 'null',
-            '1 BagTeam findAllByKind max1 offset3 sort members.contract.name fetch=[:]': '',
-            '1 BagTeam findAllWhere sort members.contract.name fetch=[:]': 'A[lazy]+B[lazy]',
-            '1 BagTeam criteria get offset0 {join members; order members.contract.name}': 'A[lazy]', // Hibernate 7: 'A[a1,a2,a3]'
-            '1 BagTeam detached find offset0 join members sort': 'A[lazy] T=3', // Hibernate 7: 'A[a1,a2,a3] T=2'
-            '1 BagTeam criteria get offset1 {join members; order members.contract.name}': 'A[lazy]', // Hibernate 7: 'B[b1]'
-            '1 BagTeam detached find offset1 join members sort': 'A[lazy] T=3', // Hibernate 7: 'B[b1] T=2'
-            '1 BagTeam criteria get offset2 {join members; order members.contract.name}': 'B[lazy]', // Hibernate 7: 'null'
-            '1 BagTeam detached find offset2 join members sort': 'B[lazy] T=3', // Hibernate 7: ' T=2'
-            '1 ListTeam findWhere offset0 sort members.contract.name fetch=[members:join]': 'A[lazy]', // Hibernate 7: 'A[a1,a2,a3]'
-            '1 ListTeam findAllWhere max1 offset0 sort members.contract.name fetch=[members:join]': 'A[lazy]', // Hibernate 7: 'A[a1,a2,a3]'
-            '1 ListTeam findByKind offset0 sort members.contract.name fetch=[members:join]': 'A[lazy]', // Hibernate 7: 'A[a1,a2,a3]'
-            '1 ListTeam findAllByKind max1 offset0 sort members.contract.name fetch=[members:join]': 'A[lazy]', // Hibernate 7: 'A[a1,a2,a3]'
-            '1 ListTeam findWhere offset1 sort members.contract.name fetch=[members:join]': 'A[lazy]', // Hibernate 7: 'B[b1]'
-            '1 ListTeam findAllWhere max1 offset1 sort members.contract.name fetch=[members:join]': 'A[lazy]', // Hibernate 7: 'B[b1]'
-            '1 ListTeam findByKind offset1 sort members.contract.name fetch=[members:join]': 'A[lazy]', // Hibernate 7: 'B[b1]'
-            '1 ListTeam findAllByKind max1 offset1 sort members.contract.name fetch=[members:join]': 'A[lazy]', // Hibernate 7: 'B[b1]'
-            '1 ListTeam findWhere offset2 sort members.contract.name fetch=[members:join]': 'B[lazy]', // Hibernate 7: 'null'
-            '1 ListTeam findAllWhere max1 offset2 sort members.contract.name fetch=[members:join]': 'B[lazy]', // Hibernate 7: ''
-            '1 ListTeam findByKind offset2 sort members.contract.name fetch=[members:join]': 'B[lazy]', // Hibernate 7: 'null'
-            '1 ListTeam findAllByKind max1 offset2 sort members.contract.name fetch=[members:join]': 'B[lazy]', // Hibernate 7: ''
-            '1 ListTeam findWhere offset3 sort members.contract.name fetch=[members:join]': 'null',
-            '1 ListTeam findAllWhere max1 offset3 sort members.contract.name fetch=[members:join]': '',
-            '1 ListTeam findByKind offset3 sort members.contract.name fetch=[members:join]': 'null',
-            '1 ListTeam findAllByKind max1 offset3 sort members.contract.name fetch=[members:join]': '',
-            '1 ListTeam findAllWhere sort members.contract.name fetch=[members:join]': 'A[lazy]+B[lazy]', // Hibernate 7: 'A[a1,a2,a3]+B[b1]'
+            '1 BagTeam findWhere offset1 sort members.contract.name fetch=[:]': ~/[AC]\[lazy\]/, // Hibernate 7: 'A[lazy]', one of the alternatives
+            '1 BagTeam findAllWhere max1 offset1 sort members.contract.name fetch=[:]': ~/[AC]\[lazy\]/, // Hibernate 7: 'A[lazy]', one of the alternatives
+            '1 BagTeam findByKind offset1 sort members.contract.name fetch=[:]': ~/[AC]\[lazy\]/, // Hibernate 7: 'A[lazy]', one of the alternatives
+            '1 BagTeam findAllByKind max1 offset1 sort members.contract.name fetch=[:]': ~/[AC]\[lazy\]/, // Hibernate 7: 'A[lazy]', one of the alternatives
+            '1 BagTeam findWhere offset2 sort members.contract.name fetch=[:]': 'A[lazy]', // Hibernate 7: 'B[lazy]'
+            '1 BagTeam findAllWhere max1 offset2 sort members.contract.name fetch=[:]': 'A[lazy]', // Hibernate 7: 'B[lazy]'
+            '1 BagTeam findByKind offset2 sort members.contract.name fetch=[:]': 'A[lazy]', // Hibernate 7: 'B[lazy]'
+            '1 BagTeam findAllByKind max1 offset2 sort members.contract.name fetch=[:]': 'A[lazy]', // Hibernate 7: 'B[lazy]'
+            '1 BagTeam findWhere offset3 sort members.contract.name fetch=[:]': 'A[lazy]', // Hibernate 7: 'null'
+            '1 BagTeam findAllWhere max1 offset3 sort members.contract.name fetch=[:]': 'A[lazy]', // Hibernate 7: ''
+            '1 BagTeam findByKind offset3 sort members.contract.name fetch=[:]': 'A[lazy]', // Hibernate 7: 'null'
+            '1 BagTeam findAllByKind max1 offset3 sort members.contract.name fetch=[:]': 'A[lazy]', // Hibernate 7: ''
+            '1 BagTeam findAllWhere sort members.contract.name fetch=[:]': 'A[lazy]+C[lazy]+B[lazy]', // Hibernate 7: 'A[lazy]+B[lazy]'
+            '1 BagTeam criteria get offset0 {join members; order members.contract.name}': 'A[a3]', // Hibernate 7: 'A[a1,a2,a3]'
+            '1 BagTeam detached find offset0 join members sort': 'A[a3] T=5', // Hibernate 7: 'A[a1,a2,a3] T=3'
+            '1 BagTeam criteria get offset1 {join members; order members.contract.name}': ~/A\[a3\]|C\[\]/, // Hibernate 7: 'C[]', one of the alternatives
+            '1 BagTeam detached find offset1 join members sort': ~/(A\[a3\]|C\[\]) T=5/, // Hibernate 7: 'C[] T=3'
+            '1 BagTeam criteria get offset2 {join members; order members.contract.name}': 'A[a1]', // Hibernate 7: 'B[b1]'
+            '1 BagTeam detached find offset2 join members sort': 'A[a1] T=5', // Hibernate 7: 'B[b1] T=3'
+            '1 ListTeam findWhere offset0 sort members.contract.name fetch=[members:join]': 'A[null,null,a3]', // Hibernate 7: 'A[a1,a2,a3]'
+            '1 ListTeam findAllWhere max1 offset0 sort members.contract.name fetch=[members:join]': 'A[null,null,a3]', // Hibernate 7: 'A[a1,a2,a3]'
+            '1 ListTeam findByKind offset0 sort members.contract.name fetch=[members:join]': 'A[a1,a2,a3]',
+            '1 ListTeam findAllByKind max1 offset0 sort members.contract.name fetch=[members:join]': 'A[null,null,a3]', // Hibernate 7: 'A[a1,a2,a3]'
+            '1 ListTeam findWhere offset1 sort members.contract.name fetch=[members:join]': ~/A\[null,null,a3\]|C\[\]/, // Hibernate 7: 'C[]', one of the alternatives
+            '1 ListTeam findAllWhere max1 offset1 sort members.contract.name fetch=[members:join]': ~/A\[null,null,a3\]|C\[\]/, // Hibernate 7: 'C[]', one of the alternatives
+            '1 ListTeam findByKind offset1 sort members.contract.name fetch=[members:join]': ~/A\[a1,a2\]|C\[\]/, // Hibernate 7: 'C[]', one of the alternatives
+            '1 ListTeam findAllByKind max1 offset1 sort members.contract.name fetch=[members:join]': ~/A\[null,null,a3\]|C\[\]/, // Hibernate 7: 'C[]', one of the alternatives
+            '1 ListTeam findWhere offset2 sort members.contract.name fetch=[members:join]': 'A[a1]', // Hibernate 7: 'B[b1]'
+            '1 ListTeam findAllWhere max1 offset2 sort members.contract.name fetch=[members:join]': 'A[a1]', // Hibernate 7: 'B[b1]'
+            '1 ListTeam findByKind offset2 sort members.contract.name fetch=[members:join]': 'A[a1,a2]', // Hibernate 7: 'B[b1]'
+            '1 ListTeam findAllByKind max1 offset2 sort members.contract.name fetch=[members:join]': 'A[a1]', // Hibernate 7: 'B[b1]'
+            '1 ListTeam findWhere offset3 sort members.contract.name fetch=[members:join]': 'A[null,a2]', // Hibernate 7: 'null'
+            '1 ListTeam findAllWhere max1 offset3 sort members.contract.name fetch=[members:join]': 'A[null,a2]', // Hibernate 7: ''
+            '1 ListTeam findByKind offset3 sort members.contract.name fetch=[members:join]': 'A[null,a2]', // Hibernate 7: 'null'
+            '1 ListTeam findAllByKind max1 offset3 sort members.contract.name fetch=[members:join]': 'A[null,a2]', // Hibernate 7: ''
+            '1 ListTeam findAllWhere sort members.contract.name fetch=[members:join]': 'A[a1,a2,a3]+C[]+B[b1]',
             '1 ListTeam findWhere offset0 sort members.contract.name fetch=[members:LEFT]': 'A[lazy]', // Hibernate 7: 'A[a1,a2,a3]'
             '1 ListTeam findAllWhere max1 offset0 sort members.contract.name fetch=[members:LEFT]': 'A[lazy]', // Hibernate 7: 'A[a1,a2,a3]'
-            '1 ListTeam findByKind offset0 sort members.contract.name fetch=[members:LEFT]': 'A[lazy]', // Hibernate 7: 'A[a1,a2,a3]'
+            '1 ListTeam findByKind offset0 sort members.contract.name fetch=[members:LEFT]': 'A[a1,a2,a3]',
             '1 ListTeam findAllByKind max1 offset0 sort members.contract.name fetch=[members:LEFT]': 'A[lazy]', // Hibernate 7: 'A[a1,a2,a3]'
-            '1 ListTeam findWhere offset1 sort members.contract.name fetch=[members:LEFT]': 'A[lazy]', // Hibernate 7: 'B[b1]'
-            '1 ListTeam findAllWhere max1 offset1 sort members.contract.name fetch=[members:LEFT]': 'A[lazy]', // Hibernate 7: 'B[b1]'
-            '1 ListTeam findByKind offset1 sort members.contract.name fetch=[members:LEFT]': 'A[lazy]', // Hibernate 7: 'B[b1]'
-            '1 ListTeam findAllByKind max1 offset1 sort members.contract.name fetch=[members:LEFT]': 'A[lazy]', // Hibernate 7: 'B[b1]'
-            '1 ListTeam findWhere offset2 sort members.contract.name fetch=[members:LEFT]': 'B[lazy]', // Hibernate 7: 'null'
-            '1 ListTeam findAllWhere max1 offset2 sort members.contract.name fetch=[members:LEFT]': 'B[lazy]', // Hibernate 7: ''
-            '1 ListTeam findByKind offset2 sort members.contract.name fetch=[members:LEFT]': 'B[lazy]', // Hibernate 7: 'null'
-            '1 ListTeam findAllByKind max1 offset2 sort members.contract.name fetch=[members:LEFT]': 'B[lazy]', // Hibernate 7: ''
-            '1 ListTeam findWhere offset3 sort members.contract.name fetch=[members:LEFT]': 'null',
-            '1 ListTeam findAllWhere max1 offset3 sort members.contract.name fetch=[members:LEFT]': '',
-            '1 ListTeam findByKind offset3 sort members.contract.name fetch=[members:LEFT]': 'null',
-            '1 ListTeam findAllByKind max1 offset3 sort members.contract.name fetch=[members:LEFT]': '',
-            '1 ListTeam findAllWhere sort members.contract.name fetch=[members:LEFT]': 'A[a1,a2]+B[b1]', // Hibernate 7: 'A[a1,a2,a3]+B[b1]'
+            '1 ListTeam findWhere offset1 sort members.contract.name fetch=[members:LEFT]': ~/[AC]\[lazy\]/, // Hibernate 7: 'C[]'
+            '1 ListTeam findAllWhere max1 offset1 sort members.contract.name fetch=[members:LEFT]': ~/[AC]\[lazy\]/, // Hibernate 7: 'C[]'
+            '1 ListTeam findByKind offset1 sort members.contract.name fetch=[members:LEFT]': ~/[AC]\[lazy\]/, // Hibernate 7: 'C[]'
+            '1 ListTeam findAllByKind max1 offset1 sort members.contract.name fetch=[members:LEFT]': ~/[AC]\[lazy\]/, // Hibernate 7: 'C[]'
+            '1 ListTeam findWhere offset2 sort members.contract.name fetch=[members:LEFT]': 'A[lazy]', // Hibernate 7: 'B[b1]'
+            '1 ListTeam findAllWhere max1 offset2 sort members.contract.name fetch=[members:LEFT]': 'A[lazy]', // Hibernate 7: 'B[b1]'
+            '1 ListTeam findByKind offset2 sort members.contract.name fetch=[members:LEFT]': 'A[lazy]', // Hibernate 7: 'B[b1]'
+            '1 ListTeam findAllByKind max1 offset2 sort members.contract.name fetch=[members:LEFT]': 'A[lazy]', // Hibernate 7: 'B[b1]'
+            '1 ListTeam findWhere offset3 sort members.contract.name fetch=[members:LEFT]': 'A[lazy]', // Hibernate 7: 'null'
+            '1 ListTeam findAllWhere max1 offset3 sort members.contract.name fetch=[members:LEFT]': 'A[lazy]', // Hibernate 7: ''
+            '1 ListTeam findByKind offset3 sort members.contract.name fetch=[members:LEFT]': 'A[lazy]', // Hibernate 7: 'null'
+            '1 ListTeam findAllByKind max1 offset3 sort members.contract.name fetch=[members:LEFT]': 'A[lazy]', // Hibernate 7: ''
+            '1 ListTeam findAllWhere sort members.contract.name fetch=[members:LEFT]': 'A[a1,a2,a3]+C[]+B[b1]',
             '1 ListTeam findWhere offset0 sort members.contract.name fetch=[members:INNER]': 'A[lazy]', // Hibernate 7: 'A[a1,a2,a3]'
             '1 ListTeam findAllWhere max1 offset0 sort members.contract.name fetch=[members:INNER]': 'A[lazy]', // Hibernate 7: 'A[a1,a2,a3]'
-            '1 ListTeam findByKind offset0 sort members.contract.name fetch=[members:INNER]': 'A[lazy]', // Hibernate 7: 'A[a1,a2,a3]'
+            '1 ListTeam findByKind offset0 sort members.contract.name fetch=[members:INNER]': 'A[a1,a2,a3]',
             '1 ListTeam findAllByKind max1 offset0 sort members.contract.name fetch=[members:INNER]': 'A[lazy]', // Hibernate 7: 'A[a1,a2,a3]'
             '1 ListTeam findWhere offset1 sort members.contract.name fetch=[members:INNER]': 'A[lazy]', // Hibernate 7: 'B[b1]'
             '1 ListTeam findAllWhere max1 offset1 sort members.contract.name fetch=[members:INNER]': 'A[lazy]', // Hibernate 7: 'B[b1]'
             '1 ListTeam findByKind offset1 sort members.contract.name fetch=[members:INNER]': 'A[lazy]', // Hibernate 7: 'B[b1]'
             '1 ListTeam findAllByKind max1 offset1 sort members.contract.name fetch=[members:INNER]': 'A[lazy]', // Hibernate 7: 'B[b1]'
-            '1 ListTeam findWhere offset2 sort members.contract.name fetch=[members:INNER]': 'B[lazy]', // Hibernate 7: 'null'
-            '1 ListTeam findAllWhere max1 offset2 sort members.contract.name fetch=[members:INNER]': 'B[lazy]', // Hibernate 7: ''
-            '1 ListTeam findByKind offset2 sort members.contract.name fetch=[members:INNER]': 'B[lazy]', // Hibernate 7: 'null'
-            '1 ListTeam findAllByKind max1 offset2 sort members.contract.name fetch=[members:INNER]': 'B[lazy]', // Hibernate 7: ''
-            '1 ListTeam findWhere offset3 sort members.contract.name fetch=[members:INNER]': 'null',
-            '1 ListTeam findAllWhere max1 offset3 sort members.contract.name fetch=[members:INNER]': '',
-            '1 ListTeam findByKind offset3 sort members.contract.name fetch=[members:INNER]': 'null',
-            '1 ListTeam findAllByKind max1 offset3 sort members.contract.name fetch=[members:INNER]': '',
-            '1 ListTeam findAllWhere sort members.contract.name fetch=[members:INNER]': 'A[lazy]+B[lazy]', // Hibernate 7: 'A[a1,a2,a3]+B[b1]'
+            '1 ListTeam findWhere offset2 sort members.contract.name fetch=[members:INNER]': 'A[lazy]', // Hibernate 7: 'null'
+            '1 ListTeam findAllWhere max1 offset2 sort members.contract.name fetch=[members:INNER]': 'A[lazy]', // Hibernate 7: ''
+            '1 ListTeam findByKind offset2 sort members.contract.name fetch=[members:INNER]': 'A[lazy]', // Hibernate 7: 'null'
+            '1 ListTeam findAllByKind max1 offset2 sort members.contract.name fetch=[members:INNER]': 'A[lazy]', // Hibernate 7: ''
+            '1 ListTeam findWhere offset3 sort members.contract.name fetch=[members:INNER]': 'B[lazy]', // Hibernate 7: 'null'
+            '1 ListTeam findAllWhere max1 offset3 sort members.contract.name fetch=[members:INNER]': 'B[lazy]', // Hibernate 7: ''
+            '1 ListTeam findByKind offset3 sort members.contract.name fetch=[members:INNER]': 'B[lazy]', // Hibernate 7: 'null'
+            '1 ListTeam findAllByKind max1 offset3 sort members.contract.name fetch=[members:INNER]': 'B[lazy]', // Hibernate 7: ''
+            '1 ListTeam findAllWhere sort members.contract.name fetch=[members:INNER]': 'A[a1,a2,a3]+B[b1]',
             '1 ListTeam findWhere offset0 sort members.contract.name fetch=[:]': 'A[lazy]',
             '1 ListTeam findAllWhere max1 offset0 sort members.contract.name fetch=[:]': 'A[lazy]',
             '1 ListTeam findByKind offset0 sort members.contract.name fetch=[:]': 'A[lazy]',
             '1 ListTeam findAllByKind max1 offset0 sort members.contract.name fetch=[:]': 'A[lazy]',
-            '1 ListTeam findWhere offset1 sort members.contract.name fetch=[:]': 'A[lazy]',
-            '1 ListTeam findAllWhere max1 offset1 sort members.contract.name fetch=[:]': 'A[lazy]',
-            '1 ListTeam findByKind offset1 sort members.contract.name fetch=[:]': 'A[lazy]',
-            '1 ListTeam findAllByKind max1 offset1 sort members.contract.name fetch=[:]': 'A[lazy]',
-            '1 ListTeam findWhere offset2 sort members.contract.name fetch=[:]': 'B[lazy]',
-            '1 ListTeam findAllWhere max1 offset2 sort members.contract.name fetch=[:]': 'B[lazy]',
-            '1 ListTeam findByKind offset2 sort members.contract.name fetch=[:]': 'B[lazy]',
-            '1 ListTeam findAllByKind max1 offset2 sort members.contract.name fetch=[:]': 'B[lazy]',
-            '1 ListTeam findWhere offset3 sort members.contract.name fetch=[:]': 'null',
-            '1 ListTeam findAllWhere max1 offset3 sort members.contract.name fetch=[:]': '',
-            '1 ListTeam findByKind offset3 sort members.contract.name fetch=[:]': 'null',
-            '1 ListTeam findAllByKind max1 offset3 sort members.contract.name fetch=[:]': '',
-            '1 ListTeam findAllWhere sort members.contract.name fetch=[:]': 'A[lazy]+B[lazy]',
-            '1 ListTeam criteria get offset0 {join members; order members.contract.name}': 'A[lazy]', // Hibernate 7: 'A[a1,a2,a3]'
-            '1 ListTeam detached find offset0 join members sort': 'A[lazy] T=3', // Hibernate 7: 'A[a1,a2,a3] T=2'
-            '1 ListTeam criteria get offset1 {join members; order members.contract.name}': 'A[lazy]', // Hibernate 7: 'B[b1]'
-            '1 ListTeam detached find offset1 join members sort': 'A[lazy] T=3', // Hibernate 7: 'B[b1] T=2'
-            '1 ListTeam criteria get offset2 {join members; order members.contract.name}': 'B[lazy]', // Hibernate 7: 'null'
-            '1 ListTeam detached find offset2 join members sort': 'B[lazy] T=3', // Hibernate 7: ' T=2'
-            '2 BagTeam static list offset0 max MAX sort members.contract.name fetch=[members:join]': 'A[a1,a2]+B[b1] T=2', // Hibernate 7: 'A[a1,a2,a3]+B[b1] T=2'
-            '2 BagTeam criteria list offset0 max MAX sort members.contract.name fetchArg=[members:join]': 'A[lazy]+A[lazy]+B[lazy] T=3', // Hibernate 7: 'A[a1,a2,a3]+B[b1] T=2'
-            '2 BagTeam static list offset1 max MAX sort members.contract.name fetch=[members:join]': 'B[b1] T=2',
-            '2 BagTeam criteria list offset1 max MAX sort members.contract.name fetchArg=[members:join]': 'A[lazy]+B[lazy] T=3', // Hibernate 7: 'B[b1] T=2'
-            '2 BagTeam static list offset2 max MAX sort members.contract.name fetch=[members:join]': ' T=2',
-            '2 BagTeam criteria list offset2 max MAX sort members.contract.name fetchArg=[members:join]': 'B[lazy] T=3', // Hibernate 7: ' T=2'
-            '2 BagTeam static list offset MAX max1 sort members.contract.name fetch=[members:join]': ' T=2',
-            '2 BagTeam static list offset1 no max sort members.contract.name fetch=[members:join]': 'A[a2]+B[b1]', // Hibernate 7: 'B[b1]'
-            '2 BagTeam static list max0 sort members.contract.name fetch=[members:join]': ' T=2',
-            '2 BagTeam static list max -1 sort members.contract.name fetch=[members:join]': 'A[a1,a2]+B[b1] T=2', // Hibernate 7: 'ERR:IllegalArgumentException/IllegalArgumentException'
-            '2 BagTeam static list offset0 max MAX sort members.contract.name fetch=[members:LEFT]': 'A[a1,a2]+B[b1] T=2', // Hibernate 7: 'A[a1,a2,a3]+B[b1] T=2'
-            '2 BagTeam criteria list offset0 max MAX sort members.contract.name fetchArg=[members:LEFT]': 'A[lazy]+A[lazy]+B[lazy] T=3', // Hibernate 7: 'A[a1,a2,a3]+B[b1] T=2'
-            '2 BagTeam static list offset1 max MAX sort members.contract.name fetch=[members:LEFT]': 'B[b1] T=2',
-            '2 BagTeam criteria list offset1 max MAX sort members.contract.name fetchArg=[members:LEFT]': 'A[lazy]+B[lazy] T=3', // Hibernate 7: 'B[b1] T=2'
-            '2 BagTeam static list offset2 max MAX sort members.contract.name fetch=[members:LEFT]': ' T=2',
-            '2 BagTeam criteria list offset2 max MAX sort members.contract.name fetchArg=[members:LEFT]': 'B[lazy] T=3', // Hibernate 7: ' T=2'
-            '2 BagTeam static list offset MAX max1 sort members.contract.name fetch=[members:LEFT]': ' T=2',
-            '2 BagTeam static list offset1 no max sort members.contract.name fetch=[members:LEFT]': 'A[a2]+B[b1]', // Hibernate 7: 'B[b1]'
-            '2 BagTeam static list max0 sort members.contract.name fetch=[members:LEFT]': ' T=2',
-            '2 BagTeam static list max -1 sort members.contract.name fetch=[members:LEFT]': 'A[a1,a2]+B[b1] T=2', // Hibernate 7: 'ERR:IllegalArgumentException/IllegalArgumentException'
-            '2 BagTeam static list offset0 max MAX sort members.contract.name fetch=[:]': 'A[lazy]+A[lazy]+B[lazy] T=3',
-            '2 BagTeam criteria list offset0 max MAX sort members.contract.name fetchArg=[:]': 'A[lazy]+A[lazy]+B[lazy] T=3',
-            '2 BagTeam static list offset1 max MAX sort members.contract.name fetch=[:]': 'A[lazy]+B[lazy] T=3',
-            '2 BagTeam criteria list offset1 max MAX sort members.contract.name fetchArg=[:]': 'A[lazy]+B[lazy] T=3',
-            '2 BagTeam static list offset2 max MAX sort members.contract.name fetch=[:]': 'B[lazy] T=3',
-            '2 BagTeam criteria list offset2 max MAX sort members.contract.name fetchArg=[:]': 'B[lazy] T=3',
-            '2 BagTeam static list offset MAX max1 sort members.contract.name fetch=[:]': ' T=3',
-            '2 BagTeam static list offset1 no max sort members.contract.name fetch=[:]': 'A[lazy]+B[lazy]',
-            '2 BagTeam static list max0 sort members.contract.name fetch=[:]': ' T=3',
-            '2 BagTeam static list max -1 sort members.contract.name fetch=[:]': 'A[lazy]+A[lazy]+B[lazy] T=3', // Hibernate 7: 'ERR:IllegalArgumentException/IllegalArgumentException'
-            '2 ListTeam static list offset0 max MAX sort members.contract.name fetch=[members:join]': 'A[a1,a2]+B[b1] T=2',
-            '2 ListTeam criteria list offset0 max MAX sort members.contract.name fetchArg=[members:join]': 'A[lazy]+A[lazy]+B[lazy] T=3', // Hibernate 7: 'A[a1,a2,a3]+B[b1] T=2'
-            '2 ListTeam static list offset1 max MAX sort members.contract.name fetch=[members:join]': 'B[b1] T=2', // Hibernate 7: 'ERR:IllegalArgumentException/IllegalArgumentException'
-            '2 ListTeam criteria list offset1 max MAX sort members.contract.name fetchArg=[members:join]': 'A[lazy]+B[lazy] T=3', // Hibernate 7: 'B[b1] T=2'
-            '2 ListTeam static list offset2 max MAX sort members.contract.name fetch=[members:join]': ' T=2', // Hibernate 7: 'ERR:IllegalArgumentException/IllegalArgumentException'
-            '2 ListTeam criteria list offset2 max MAX sort members.contract.name fetchArg=[members:join]': 'B[lazy] T=3', // Hibernate 7: ' T=2'
-            '2 ListTeam static list offset MAX max1 sort members.contract.name fetch=[members:join]': ' T=2',
-            '2 ListTeam static list offset1 no max sort members.contract.name fetch=[members:join]': 'A[null,a2]+B[b1]', // Hibernate 7: 'B[b1]'
-            '2 ListTeam static list max0 sort members.contract.name fetch=[members:join]': ' T=2',
-            '2 ListTeam static list max -1 sort members.contract.name fetch=[members:join]': 'A[a1,a2]+B[b1] T=2', // Hibernate 7: 'ERR:IllegalArgumentException/IllegalArgumentException'
-            '2 ListTeam static list offset0 max MAX sort members.contract.name fetch=[members:LEFT]': 'A[a1,a2]+B[b1] T=2', // Hibernate 7: 'A[a1,a2,a3]+B[b1] T=2'
-            '2 ListTeam criteria list offset0 max MAX sort members.contract.name fetchArg=[members:LEFT]': 'A[lazy]+A[lazy]+B[lazy] T=3', // Hibernate 7: 'A[a1,a2,a3]+B[b1] T=2'
-            '2 ListTeam static list offset1 max MAX sort members.contract.name fetch=[members:LEFT]': 'B[b1] T=2',
-            '2 ListTeam criteria list offset1 max MAX sort members.contract.name fetchArg=[members:LEFT]': 'A[lazy]+B[lazy] T=3', // Hibernate 7: 'B[b1] T=2'
-            '2 ListTeam static list offset2 max MAX sort members.contract.name fetch=[members:LEFT]': ' T=2',
-            '2 ListTeam criteria list offset2 max MAX sort members.contract.name fetchArg=[members:LEFT]': 'B[lazy] T=3', // Hibernate 7: ' T=2'
-            '2 ListTeam static list offset MAX max1 sort members.contract.name fetch=[members:LEFT]': ' T=2',
-            '2 ListTeam static list offset1 no max sort members.contract.name fetch=[members:LEFT]': 'A[null,a2]+B[b1]', // Hibernate 7: 'B[b1]'
-            '2 ListTeam static list max0 sort members.contract.name fetch=[members:LEFT]': ' T=2',
-            '2 ListTeam static list max -1 sort members.contract.name fetch=[members:LEFT]': 'A[a1,a2]+B[b1] T=2', // Hibernate 7: 'ERR:IllegalArgumentException/IllegalArgumentException'
-            '2 ListTeam static list offset0 max MAX sort members.contract.name fetch=[:]': 'A[lazy]+A[lazy]+B[lazy] T=3',
-            '2 ListTeam criteria list offset0 max MAX sort members.contract.name fetchArg=[:]': 'A[lazy]+A[lazy]+B[lazy] T=3',
-            '2 ListTeam static list offset1 max MAX sort members.contract.name fetch=[:]': 'A[lazy]+B[lazy] T=3',
-            '2 ListTeam criteria list offset1 max MAX sort members.contract.name fetchArg=[:]': 'A[lazy]+B[lazy] T=3',
-            '2 ListTeam static list offset2 max MAX sort members.contract.name fetch=[:]': 'B[lazy] T=3',
-            '2 ListTeam criteria list offset2 max MAX sort members.contract.name fetchArg=[:]': 'B[lazy] T=3',
-            '2 ListTeam static list offset MAX max1 sort members.contract.name fetch=[:]': ' T=3',
-            '2 ListTeam static list offset1 no max sort members.contract.name fetch=[:]': 'A[lazy]+B[lazy]',
-            '2 ListTeam static list max0 sort members.contract.name fetch=[:]': ' T=3',
-            '2 ListTeam static list max -1 sort members.contract.name fetch=[:]': 'A[lazy]+A[lazy]+B[lazy] T=3', // Hibernate 7: 'ERR:IllegalArgumentException/IllegalArgumentException'
+            '1 ListTeam findWhere offset1 sort members.contract.name fetch=[:]': ~/[AC]\[lazy\]/, // Hibernate 7: 'A[lazy]', one of the alternatives
+            '1 ListTeam findAllWhere max1 offset1 sort members.contract.name fetch=[:]': ~/[AC]\[lazy\]/, // Hibernate 7: 'A[lazy]', one of the alternatives
+            '1 ListTeam findByKind offset1 sort members.contract.name fetch=[:]': ~/[AC]\[lazy\]/, // Hibernate 7: 'A[lazy]', one of the alternatives
+            '1 ListTeam findAllByKind max1 offset1 sort members.contract.name fetch=[:]': ~/[AC]\[lazy\]/, // Hibernate 7: 'A[lazy]', one of the alternatives
+            '1 ListTeam findWhere offset2 sort members.contract.name fetch=[:]': 'A[lazy]', // Hibernate 7: 'B[lazy]'
+            '1 ListTeam findAllWhere max1 offset2 sort members.contract.name fetch=[:]': 'A[lazy]', // Hibernate 7: 'B[lazy]'
+            '1 ListTeam findByKind offset2 sort members.contract.name fetch=[:]': 'A[lazy]', // Hibernate 7: 'B[lazy]'
+            '1 ListTeam findAllByKind max1 offset2 sort members.contract.name fetch=[:]': 'A[lazy]', // Hibernate 7: 'B[lazy]'
+            '1 ListTeam findWhere offset3 sort members.contract.name fetch=[:]': 'A[lazy]', // Hibernate 7: 'null'
+            '1 ListTeam findAllWhere max1 offset3 sort members.contract.name fetch=[:]': 'A[lazy]', // Hibernate 7: ''
+            '1 ListTeam findByKind offset3 sort members.contract.name fetch=[:]': 'A[lazy]', // Hibernate 7: 'null'
+            '1 ListTeam findAllByKind max1 offset3 sort members.contract.name fetch=[:]': 'A[lazy]', // Hibernate 7: ''
+            '1 ListTeam findAllWhere sort members.contract.name fetch=[:]': 'A[lazy]+C[lazy]+B[lazy]', // Hibernate 7: 'A[lazy]+B[lazy]'
+            '1 ListTeam criteria get offset0 {join members; order members.contract.name}': 'A[null,null,a3]', // Hibernate 7: 'A[a1,a2,a3]'
+            '1 ListTeam detached find offset0 join members sort': 'A[null,null,a3] T=5', // Hibernate 7: 'A[a1,a2,a3] T=3'
+            '1 ListTeam criteria get offset1 {join members; order members.contract.name}': ~/A\[null,null,a3\]|C\[\]/, // Hibernate 7: 'C[]', one of the alternatives
+            '1 ListTeam detached find offset1 join members sort': ~/(A\[null,null,a3\]|C\[\]) T=5/, // Hibernate 7: 'C[] T=3'
+            '1 ListTeam criteria get offset2 {join members; order members.contract.name}': 'A[a1]', // Hibernate 7: 'B[b1]'
+            '1 ListTeam detached find offset2 join members sort': 'A[a1] T=5', // Hibernate 7: 'B[b1] T=3'
+            '2 BagTeam static list offset0 max MAX sort members.contract.name fetch=[members:join]': 'A[a1,a2,a3]+C[]+B[b1] T=3',
+            '2 BagTeam criteria list offset0 max MAX sort members.contract.name fetchArg=[members:join]': 'A[a1,a2,a3]+C[]+A[a1,a2,a3]+A[a1,a2,a3]+B[b1] T=5', // Hibernate 7: 'A[a1,a2,a3]+C[]+B[b1] T=3'
+            '2 BagTeam static list offset1 max MAX sort members.contract.name fetch=[members:join]': 'C[]+B[b1] T=3',
+            '2 BagTeam criteria list offset1 max MAX sort members.contract.name fetchArg=[members:join]': ~/(A\[a1,a2,a3\]\+A\[a1,a2,a3\]\+A\[a1,a2,a3\]|C\[\]\+A\[a1,a2\]\+A\[a1,a2\])\+B\[b1\] T=5/, // Hibernate 7: 'C[]+B[b1] T=3'
+            '2 BagTeam static list offset2 max MAX sort members.contract.name fetch=[members:join]': 'B[b1] T=3',
+            '2 BagTeam criteria list offset2 max MAX sort members.contract.name fetchArg=[members:join]': 'A[a1,a2]+A[a1,a2]+B[b1] T=5', // Hibernate 7: 'B[b1] T=3'
+            '2 BagTeam static list offset MAX max1 sort members.contract.name fetch=[members:join]': ' T=3',
+            '2 BagTeam static list offset1 no max sort members.contract.name fetch=[members:join]': 'C[]+A[a1,a2]+B[b1]', // Hibernate 7: 'C[]+B[b1]'
+            '2 BagTeam static list max0 sort members.contract.name fetch=[members:join]': ' T=3',
+            '2 BagTeam static list max -1 sort members.contract.name fetch=[members:join]': 'A[a1,a2,a3]+C[]+B[b1] T=3', // Hibernate 7: 'ERR:IllegalArgumentException/IllegalArgumentException'
+            '2 BagTeam static list offset0 max MAX sort members.contract.name fetch=[members:LEFT]': 'A[a1,a2,a3]+C[]+B[b1] T=3',
+            '2 BagTeam criteria list offset0 max MAX sort members.contract.name fetchArg=[members:LEFT]': 'C[lazy]+A[lazy]+A[lazy]+A[lazy]+B[lazy] T=5', // Hibernate 7: 'A[a1,a2,a3]+C[]+B[b1] T=3'
+            '2 BagTeam static list offset1 max MAX sort members.contract.name fetch=[members:LEFT]': 'C[]+B[b1] T=3',
+            '2 BagTeam criteria list offset1 max MAX sort members.contract.name fetchArg=[members:LEFT]': ~/[AC]\[lazy\]\+A\[lazy\]\+A\[lazy\]\+B\[lazy\] T=5/, // Hibernate 7: 'C[]+B[b1] T=3'
+            '2 BagTeam static list offset2 max MAX sort members.contract.name fetch=[members:LEFT]': 'B[b1] T=3',
+            '2 BagTeam criteria list offset2 max MAX sort members.contract.name fetchArg=[members:LEFT]': 'A[lazy]+A[lazy]+B[lazy] T=5', // Hibernate 7: 'B[b1] T=3'
+            '2 BagTeam static list offset MAX max1 sort members.contract.name fetch=[members:LEFT]': ' T=3',
+            '2 BagTeam static list offset1 no max sort members.contract.name fetch=[members:LEFT]': 'C[]+A[a1,a2]+B[b1]', // Hibernate 7: 'C[]+B[b1]'
+            '2 BagTeam static list max0 sort members.contract.name fetch=[members:LEFT]': ' T=3',
+            '2 BagTeam static list max -1 sort members.contract.name fetch=[members:LEFT]': 'A[a1,a2,a3]+C[]+B[b1] T=3', // Hibernate 7: 'ERR:IllegalArgumentException/IllegalArgumentException'
+            '2 BagTeam static list offset0 max MAX sort members.contract.name fetch=[:]': 'A[lazy]+C[lazy]+A[lazy]+A[lazy]+B[lazy] T=5', // Hibernate 7: 'A[lazy]+A[lazy]+B[lazy] T=3'
+            '2 BagTeam criteria list offset0 max MAX sort members.contract.name fetchArg=[:]': 'A[lazy]+C[lazy]+A[lazy]+A[lazy]+B[lazy] T=5', // Hibernate 7: 'A[lazy]+A[lazy]+B[lazy] T=3'
+            '2 BagTeam static list offset1 max MAX sort members.contract.name fetch=[:]': ~/[AC]\[lazy\]\+A\[lazy\]\+A\[lazy\]\+B\[lazy\] T=5/, // Hibernate 7: 'A[lazy]+B[lazy] T=3'
+            '2 BagTeam criteria list offset1 max MAX sort members.contract.name fetchArg=[:]': ~/[AC]\[lazy\]\+A\[lazy\]\+A\[lazy\]\+B\[lazy\] T=5/, // Hibernate 7: 'A[lazy]+B[lazy] T=3'
+            '2 BagTeam static list offset2 max MAX sort members.contract.name fetch=[:]': 'A[lazy]+A[lazy]+B[lazy] T=5', // Hibernate 7: 'B[lazy] T=3'
+            '2 BagTeam criteria list offset2 max MAX sort members.contract.name fetchArg=[:]': 'A[lazy]+A[lazy]+B[lazy] T=5', // Hibernate 7: 'B[lazy] T=3'
+            '2 BagTeam static list offset MAX max1 sort members.contract.name fetch=[:]': ' T=5', // Hibernate 7: ' T=3'
+            '2 BagTeam static list offset1 no max sort members.contract.name fetch=[:]': 'C[lazy]+A[lazy]+A[lazy]+B[lazy]', // Hibernate 7: 'A[lazy]+B[lazy]'
+            '2 BagTeam static list max0 sort members.contract.name fetch=[:]': ' T=5', // Hibernate 7: ' T=3'
+            '2 BagTeam static list max -1 sort members.contract.name fetch=[:]': 'A[lazy]+C[lazy]+A[lazy]+A[lazy]+B[lazy] T=5', // Hibernate 7: 'ERR:IllegalArgumentException/IllegalArgumentException'
+            '2 ListTeam static list offset0 max MAX sort members.contract.name fetch=[members:join]': 'A[a1,a2,a3]+C[]+B[b1] T=3',
+            '2 ListTeam criteria list offset0 max MAX sort members.contract.name fetchArg=[members:join]': 'A[a1,a2,a3]+C[]+A[a1,a2,a3]+A[a1,a2,a3]+B[b1] T=5', // Hibernate 7: 'A[a1,a2,a3]+C[]+B[b1] T=3'
+            '2 ListTeam static list offset1 max MAX sort members.contract.name fetch=[members:join]': 'C[]+B[b1] T=3', // Hibernate 7: 'ERR:IllegalArgumentException/IllegalArgumentException'
+            '2 ListTeam criteria list offset1 max MAX sort members.contract.name fetchArg=[members:join]': ~/(A\[a1,a2,a3\]\+A\[a1,a2,a3\]\+A\[a1,a2,a3\]|C\[\]\+A\[a1,a2\]\+A\[a1,a2\])\+B\[b1\] T=5/, // Hibernate 7: 'C[]+B[b1] T=3'
+            '2 ListTeam static list offset2 max MAX sort members.contract.name fetch=[members:join]': 'B[b1] T=3', // Hibernate 7: 'ERR:IllegalArgumentException/IllegalArgumentException'
+            '2 ListTeam criteria list offset2 max MAX sort members.contract.name fetchArg=[members:join]': 'A[a1,a2]+A[a1,a2]+B[b1] T=5', // Hibernate 7: 'B[b1] T=3'
+            '2 ListTeam static list offset MAX max1 sort members.contract.name fetch=[members:join]': ' T=3',
+            '2 ListTeam static list offset1 no max sort members.contract.name fetch=[members:join]': 'C[]+A[a1,a2]+B[b1]', // Hibernate 7: 'C[]+B[b1]'
+            '2 ListTeam static list max0 sort members.contract.name fetch=[members:join]': ' T=3',
+            '2 ListTeam static list max -1 sort members.contract.name fetch=[members:join]': 'A[a1,a2,a3]+C[]+B[b1] T=3', // Hibernate 7: 'ERR:IllegalArgumentException/IllegalArgumentException'
+            '2 ListTeam static list offset0 max MAX sort members.contract.name fetch=[members:LEFT]': 'A[a1,a2,a3]+C[]+B[b1] T=3',
+            '2 ListTeam criteria list offset0 max MAX sort members.contract.name fetchArg=[members:LEFT]': 'C[lazy]+A[lazy]+A[lazy]+A[lazy]+B[lazy] T=5', // Hibernate 7: 'A[a1,a2,a3]+C[]+B[b1] T=3'
+            '2 ListTeam static list offset1 max MAX sort members.contract.name fetch=[members:LEFT]': 'C[]+B[b1] T=3',
+            '2 ListTeam criteria list offset1 max MAX sort members.contract.name fetchArg=[members:LEFT]': ~/[AC]\[lazy\]\+A\[lazy\]\+A\[lazy\]\+B\[lazy\] T=5/, // Hibernate 7: 'C[]+B[b1] T=3'
+            '2 ListTeam static list offset2 max MAX sort members.contract.name fetch=[members:LEFT]': 'B[b1] T=3',
+            '2 ListTeam criteria list offset2 max MAX sort members.contract.name fetchArg=[members:LEFT]': 'A[lazy]+A[lazy]+B[lazy] T=5', // Hibernate 7: 'B[b1] T=3'
+            '2 ListTeam static list offset MAX max1 sort members.contract.name fetch=[members:LEFT]': ' T=3',
+            '2 ListTeam static list offset1 no max sort members.contract.name fetch=[members:LEFT]': 'C[]+A[a1,a2]+B[b1]', // Hibernate 7: 'C[]+B[b1]'
+            '2 ListTeam static list max0 sort members.contract.name fetch=[members:LEFT]': ' T=3',
+            '2 ListTeam static list max -1 sort members.contract.name fetch=[members:LEFT]': 'A[a1,a2,a3]+C[]+B[b1] T=3', // Hibernate 7: 'ERR:IllegalArgumentException/IllegalArgumentException'
+            '2 ListTeam static list offset0 max MAX sort members.contract.name fetch=[:]': 'A[lazy]+C[lazy]+A[lazy]+A[lazy]+B[lazy] T=5', // Hibernate 7: 'A[lazy]+A[lazy]+B[lazy] T=3'
+            '2 ListTeam criteria list offset0 max MAX sort members.contract.name fetchArg=[:]': 'A[lazy]+C[lazy]+A[lazy]+A[lazy]+B[lazy] T=5', // Hibernate 7: 'A[lazy]+A[lazy]+B[lazy] T=3'
+            '2 ListTeam static list offset1 max MAX sort members.contract.name fetch=[:]': ~/[AC]\[lazy\]\+A\[lazy\]\+A\[lazy\]\+B\[lazy\] T=5/, // Hibernate 7: 'A[lazy]+B[lazy] T=3'
+            '2 ListTeam criteria list offset1 max MAX sort members.contract.name fetchArg=[:]': ~/[AC]\[lazy\]\+A\[lazy\]\+A\[lazy\]\+B\[lazy\] T=5/, // Hibernate 7: 'A[lazy]+B[lazy] T=3'
+            '2 ListTeam static list offset2 max MAX sort members.contract.name fetch=[:]': 'A[lazy]+A[lazy]+B[lazy] T=5', // Hibernate 7: 'B[lazy] T=3'
+            '2 ListTeam criteria list offset2 max MAX sort members.contract.name fetchArg=[:]': 'A[lazy]+A[lazy]+B[lazy] T=5', // Hibernate 7: 'B[lazy] T=3'
+            '2 ListTeam static list offset MAX max1 sort members.contract.name fetch=[:]': ' T=5', // Hibernate 7: ' T=3'
+            '2 ListTeam static list offset1 no max sort members.contract.name fetch=[:]': 'C[lazy]+A[lazy]+A[lazy]+B[lazy]', // Hibernate 7: 'A[lazy]+B[lazy]'
+            '2 ListTeam static list max0 sort members.contract.name fetch=[:]': ' T=5', // Hibernate 7: ' T=3'
+            '2 ListTeam static list max -1 sort members.contract.name fetch=[:]': 'A[lazy]+C[lazy]+A[lazy]+A[lazy]+B[lazy] T=5', // Hibernate 7: 'ERR:IllegalArgumentException/IllegalArgumentException'
             '3 BagTeam static list sort GString name fetch=[members:join]': 'ERR:ClassCastException/ClassCastException:class org.codehaus.groovy.runtime.GStringImpl cannot be cast to class java.lang.String (or', // Hibernate 7: 'C[]+B[b1]+A[a1,a2,a3]'
             '3 BagTeam static list sort String name fetch=[members:join]': 'A[a1,a2,a3]+B[b1]+C[]',
             '3 BagTeam static page2 sort GString name fetch=[members:join]': 'ERR:ClassCastException/ClassCastException:class org.codehaus.groovy.runtime.GStringImpl cannot be cast to class java.lang.String (or', // Hibernate 7: 'C[]+B[b1] T=3'
@@ -313,7 +315,7 @@ class RequestedJoinPagedFinderSpec extends GrailsDataTckSpec<GrailsDataHibernate
             '3 BagTeam static page2 sort GString missing fetch=[:]': 'ERR:ClassCastException/ClassCastException:class org.codehaus.groovy.runtime.GStringImpl cannot be cast to class java.lang.String (or', // Hibernate 7: 'C[lazy]+B[lazy] T=3'
             '3 BagTeam static list sort GString missing order asc fetch=[:]': 'ERR:ClassCastException/ClassCastException:class org.codehaus.groovy.runtime.GStringImpl cannot be cast to class java.lang.String (or', // Hibernate 7: 'C[lazy]+B[lazy]+A[lazy]'
             '3 BagTeam static list sort GString members.name fetch=[:]': 'ERR:ClassCastException/ClassCastException:class org.codehaus.groovy.runtime.GStringImpl cannot be cast to class java.lang.String (or', // Hibernate 7: 'C[lazy]+B[lazy]+A[lazy]'
-            '3 BagTeam static list sort String members.name fetch=[:]': 'A[lazy]+A[lazy]+A[lazy]+B[lazy]',
+            '3 BagTeam static list sort String members.name fetch=[:]': 'C[lazy]+A[lazy]+A[lazy]+A[lazy]+B[lazy]', // Hibernate 7: 'A[lazy]+A[lazy]+A[lazy]+B[lazy]'
             '3 BagTeam static page2 sort GString members.name fetch=[:]': 'ERR:ClassCastException/ClassCastException:class org.codehaus.groovy.runtime.GStringImpl cannot be cast to class java.lang.String (or', // Hibernate 7: 'C[lazy]+B[lazy] T=3'
             '3 BagTeam static list sort GString members.name order asc fetch=[:]': 'ERR:ClassCastException/ClassCastException:class org.codehaus.groovy.runtime.GStringImpl cannot be cast to class java.lang.String (or', // Hibernate 7: 'C[lazy]+B[lazy]+A[lazy]'
             '3 BagTeam static list no sort fetch=[:]': 'C[lazy]+B[lazy]+A[lazy]',
@@ -377,7 +379,7 @@ class RequestedJoinPagedFinderSpec extends GrailsDataTckSpec<GrailsDataHibernate
             '3 ListTeam static page2 sort GString missing fetch=[:]': 'ERR:ClassCastException/ClassCastException:class org.codehaus.groovy.runtime.GStringImpl cannot be cast to class java.lang.String (or', // Hibernate 7: 'C[lazy]+B[lazy] T=3'
             '3 ListTeam static list sort GString missing order asc fetch=[:]': 'ERR:ClassCastException/ClassCastException:class org.codehaus.groovy.runtime.GStringImpl cannot be cast to class java.lang.String (or', // Hibernate 7: 'C[lazy]+B[lazy]+A[lazy]'
             '3 ListTeam static list sort GString members.name fetch=[:]': 'ERR:ClassCastException/ClassCastException:class org.codehaus.groovy.runtime.GStringImpl cannot be cast to class java.lang.String (or', // Hibernate 7: 'C[lazy]+B[lazy]+A[lazy]'
-            '3 ListTeam static list sort String members.name fetch=[:]': 'A[lazy]+A[lazy]+A[lazy]+B[lazy]',
+            '3 ListTeam static list sort String members.name fetch=[:]': 'C[lazy]+A[lazy]+A[lazy]+A[lazy]+B[lazy]', // Hibernate 7: 'A[lazy]+A[lazy]+A[lazy]+B[lazy]'
             '3 ListTeam static page2 sort GString members.name fetch=[:]': 'ERR:ClassCastException/ClassCastException:class org.codehaus.groovy.runtime.GStringImpl cannot be cast to class java.lang.String (or', // Hibernate 7: 'C[lazy]+B[lazy] T=3'
             '3 ListTeam static list sort GString members.name order asc fetch=[:]': 'ERR:ClassCastException/ClassCastException:class org.codehaus.groovy.runtime.GStringImpl cannot be cast to class java.lang.String (or', // Hibernate 7: 'C[lazy]+B[lazy]+A[lazy]'
             '3 ListTeam static list no sort fetch=[:]': 'C[lazy]+B[lazy]+A[lazy]',
@@ -516,8 +518,8 @@ class RequestedJoinPagedFinderSpec extends GrailsDataTckSpec<GrailsDataHibernate
         given:
         calls1()
 
-        expect: 'as on 8.0.x, where the fetched members lacked the member without a contract'
-        attempt(calls[key]) == EXPECTED[key]
+        expect: 'the sort joins the members and their contract with left joins, which keep the member without a contract and, unless the members are joined with an inner join, the team without members, and a page, with max or offset, that fetches the members with the join fetch mode fills them from the rows of the page only; on 8.0.x, where the sort joined the contract with an inner join, that team was left out and the fetched members lacked the member without a contract'
+        EXPECTED[key] instanceof Pattern ? attempt(calls[key]) ==~ EXPECTED[key] : attempt(calls[key]) == EXPECTED[key]
 
         where:
         key << keysOf('1 ')
@@ -527,8 +529,8 @@ class RequestedJoinPagedFinderSpec extends GrailsDataTckSpec<GrailsDataHibernate
         given:
         calls2()
 
-        expect: 'on 8.0.x a join type and the fetch argument of a criteria list fetched nothing, so the page went through the members, and the static list with a fetch mode and an offset failed'
-        attempt(calls[key]) == EXPECTED[key]
+        expect: 'the sort joins the members and their contract with left joins, which keep the member without a contract and the team without members, and the totals count them, and a page, with max or offset, that fetches the members with the join fetch mode fills them from the rows of the page only; on 8.0.x, where the sort joined the contract with an inner join, they were left out, a join type and the fetch argument of a criteria list fetched nothing, so the page went through the members, and the static list with a fetch mode and an offset failed'
+        EXPECTED[key] instanceof Pattern ? attempt(calls[key]) ==~ EXPECTED[key] : attempt(calls[key]) == EXPECTED[key]
 
         where:
         key << keysOf('2 ')

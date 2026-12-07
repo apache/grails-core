@@ -190,9 +190,10 @@ class RequestedJoinScalarCollectionSpec extends GrailsDataTckSpec<GrailsDataHibe
      * A join type or a fetch mode for {@code labels}, a hasMany of a basic type mapped to a column with
      * {@code type: 'serializable'}, in the {@code fetch} argument of a static {@code list}. Team A has the players Ann
      * and Bob and the labels x and y, team B the player Cid and no label, team C the label z and no player. The sort by
-     * the names of the players joins them with an inner join, which leaves team C out, and the list holds a team once
-     * for each of its players, A, A, B, as the HQL of {@code list} does; a page goes through those rows and its total
-     * counts them.
+     * the names of the players joins them with a left join, which keeps team C, and the list holds a team once for each
+     * row of the join, C, A, A, B, where the row of team C, without a player, sorts first; a page goes through those
+     * rows and its total counts them. Hibernate 7 joins the players for the sort with an inner join, which leaves team
+     * C out, and the list holds a team once for each of its players, A, A, B, as the HQL of {@code list} does.
      *
      * <p>The labels are a column of the team, so a join type for them fetches nothing, and the list is the list
      * without it, for each join type, as on 8.0.x (847e06d5f92), which ignored a join type in the {@code fetch} argument
@@ -211,10 +212,10 @@ class RequestedJoinScalarCollectionSpec extends GrailsDataTckSpec<GrailsDataHibe
 
         where:
         arguments                                                                         || expected
-        [sort: 'players.name']                                                            || 'A+A+B'
-        [sort: 'players.name', max: 2]                                                    || 'A+A T=3'
-        [sort: 'players.name', max: 2, offset: 2]                                         || 'B T=3'
-        [sort: 'players.name', max: 10]                                                   || 'A+A+B T=3'
+        [sort: 'players.name']                                                            || 'C+A+A+B' // Hibernate 7: 'A+A+B'
+        [sort: 'players.name', max: 2]                                                    || 'C+A T=4' // Hibernate 7: 'A+A T=3'
+        [sort: 'players.name', max: 2, offset: 2]                                         || 'A+B T=4' // Hibernate 7: 'B T=3'
+        [sort: 'players.name', max: 10]                                                   || 'C+A+A+B T=4' // Hibernate 7: 'A+A+B T=3'
         [sort: 'players.name', fetch: [labels: JoinType.LEFT]]                            || 'BasicPathUsageException' // Hibernate 7: 'A+A+B'
         [sort: 'players.name', max: 2, fetch: [labels: JoinType.LEFT]]                    || 'BasicPathUsageException' // Hibernate 7: 'A+A T=3'
         [sort: 'players.name', max: 2, offset: 2, fetch: [labels: JoinType.LEFT]]         || 'BasicPathUsageException' // Hibernate 7: 'B T=3'

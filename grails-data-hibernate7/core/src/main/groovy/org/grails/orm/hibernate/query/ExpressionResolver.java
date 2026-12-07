@@ -45,23 +45,12 @@ import grails.orm.HibernateCriteriaBuilder;
 public class ExpressionResolver {
     private final AliasRegistry aliasRegistry;
     private final JoinTracker joinTracker;
-    // whether an association that only a sort uses is joined with a left join: the leftJoinAssociationSort setting
-    private boolean leftJoinSort;
-
     // the joins that a count made for collections that only a sort uses, which the list reads through their path
     private final Set<From<?, ?>> sortCollectionJoins = Collections.newSetFromMap(new IdentityHashMap<>());
 
     public ExpressionResolver(AliasRegistry aliasRegistry, JoinTracker joinTracker) {
         this.aliasRegistry = aliasRegistry;
         this.joinTracker = joinTracker;
-    }
-
-    /**
-     * @param leftJoinSort whether an association that is joined only for a sort is joined with a left join, which
-     *     keeps the rows where the association is {@code null}, and not with an inner join
-     */
-    void setLeftJoinSort(boolean leftJoinSort) {
-        this.leftJoinSort = leftJoinSort;
     }
 
     public Expression<?> resolve(String path) {
@@ -148,15 +137,15 @@ public class ExpressionResolver {
      * path, because Hibernate joins such a path with an implicit inner join, which leaves out the rows where an
      * association is {@code null}. Each association on the path is joined explicitly instead: a join that the
      * query already has for the association is reused, and any other is joined for the sort, unless a join type
-     * was requested for the association: with a left join when the {@code grails.gorm.leftJoinAssociationSort}
-     * setting is enabled, and with an inner join otherwise.
+     * was requested for the association: with a left join, which keeps the rows where the association is
+     * {@code null}.
      * <p>
      * A path that ends with a foreign key, the identifier of an association whose key is a column of the table
      * before it, needs no join for that association: Hibernate reads the column, which keeps the rows where the
      * association is {@code null} as it is. The JPA metamodel does not tell which side of an association has the
      * key, so the caller says whether the path ends with one.
      * <p>
-     * A collection that only the sort uses is read through its path, as with Hibernate 5, also with the setting:
+     * A collection that only the sort uses is read through its path, as with Hibernate 5:
      * Hibernate joins the path with an inner join and returns a row for each element, and it joins the rest of the
      * path, read through the elements, with inner joins as well. A count selects no instance and orders nothing, so
      * the path would not join the collection at all; it asks for the join, to count those rows, and joins the
@@ -223,8 +212,8 @@ public class ExpressionResolver {
                     sortCollectionJoins.add(join);
                     afterCollection = true;
                 } else {
-                    // with the setting, a left join keeps the instances whose association is null
-                    join = from.join(tokens[i], leftJoinSort && !afterCollection ? JoinType.LEFT : JoinType.INNER);
+                    // a left join keeps the instances whose association is null
+                    join = from.join(tokens[i], afterCollection ? JoinType.INNER : JoinType.LEFT);
                 }
             }
             from = join;

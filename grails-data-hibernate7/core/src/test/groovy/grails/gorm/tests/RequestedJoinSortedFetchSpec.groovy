@@ -78,24 +78,24 @@ class RequestedJoinSortedFetchSpec extends GrailsDataTckSpec<GrailsDataHibernate
             '2 criteria list {join members LEFT; order members.name}': 't3[m:|p:lazy|sp:false]+t1[m:m1,m2|p:lazy|sp:false]+t2[m:m3|p:lazy|sp:false]',
             '2 criteria count {join members LEFT; order members.name}': '3',
             '2 criteria page10 {join members LEFT; order members.name}': 't3[m:|p:lazy|sp:false]+t1[m:m1,m2|p:lazy|sp:false]+t2[m:m3|p:lazy|sp:false] T=3',
-            '3 static list sort players.contract.name fetch=[players:join]': 't1[m:lazy|p:p1|sp:false]',
-            '3 static page10 sort players.contract.name fetch=[players:join]': 't1[m:lazy|p:p1|sp:false] T=1',
-            '3 criteria list sort players.contract.name fetchArg=[players:join]': 't1[m:lazy|p:p1,p2|sp:false] T=1',
-            '3 static list sort players.contract.name fetch=[players:LEFT]': 't1[m:lazy|p:p1,p2|sp:false]',
-            '3 static page10 sort players.contract.name fetch=[players:LEFT]': 't1[m:lazy|p:p1,p2|sp:false] T=1',
-            '3 criteria list sort players.contract.name fetchArg=[players:LEFT]': 't1[m:lazy|p:p1,p2|sp:false] T=1',
-            '3 static list sort players.contract.name fetch=[players:INNER]': 't1[m:lazy|p:p1,p2|sp:false]',
-            '3 static page10 sort players.contract.name fetch=[players:INNER]': 't1[m:lazy|p:p1,p2|sp:false] T=1',
-            '3 criteria list sort players.contract.name fetchArg=[players:INNER]': 't1[m:lazy|p:p1,p2|sp:false] T=1',
+            '3 static list sort players.contract.name fetch=[players:join]': 't1[m:lazy|p:p1,p2|sp:false]+t2[m:lazy|p:p3|sp:false]+t3[m:lazy|p:|sp:false]',
+            '3 static page10 sort players.contract.name fetch=[players:join]': 't1[m:lazy|p:p1,p2|sp:false]+t2[m:lazy|p:p3|sp:false]+t3[m:lazy|p:|sp:false] T=3',
+            '3 criteria list sort players.contract.name fetchArg=[players:join]': 't1[m:lazy|p:p1,p2|sp:false]+t2[m:lazy|p:p3|sp:false]+t3[m:lazy|p:|sp:false] T=3',
+            '3 static list sort players.contract.name fetch=[players:LEFT]': 't1[m:lazy|p:p1,p2|sp:false]+t2[m:lazy|p:p3|sp:false]+t3[m:lazy|p:|sp:false]',
+            '3 static page10 sort players.contract.name fetch=[players:LEFT]': 't1[m:lazy|p:p1,p2|sp:false]+t2[m:lazy|p:p3|sp:false]+t3[m:lazy|p:|sp:false] T=3',
+            '3 criteria list sort players.contract.name fetchArg=[players:LEFT]': 't1[m:lazy|p:p1,p2|sp:false]+t2[m:lazy|p:p3|sp:false]+t3[m:lazy|p:|sp:false] T=3',
+            '3 static list sort players.contract.name fetch=[players:INNER]': 't1[m:lazy|p:p1,p2|sp:false]+t2[m:lazy|p:p3|sp:false]',
+            '3 static page10 sort players.contract.name fetch=[players:INNER]': 't1[m:lazy|p:p1,p2|sp:false]+t2[m:lazy|p:p3|sp:false] T=2',
+            '3 criteria list sort players.contract.name fetchArg=[players:INNER]': 't1[m:lazy|p:p1,p2|sp:false]+t2[m:lazy|p:p3|sp:false] T=2',
             '3 static list sort players.contract.name fetch=[:]': 't1[m:lazy|p:lazy|sp:false]',
             '3 static page10 sort players.contract.name fetch=[:]': 't1[m:lazy|p:lazy|sp:false] T=1',
             '3 criteria list sort players.contract.name fetchArg=[:]': 't1[m:lazy|p:lazy|sp:false] T=1',
-            '3 criteria list {join players; order players.contract.name}': 't1[m:lazy|p:p1,p2|sp:false]',
-            '3 criteria list sort arg {join players}': 't1[m:lazy|p:p1,p2|sp:false] T=1',
-            '3 criteria list sort arg {join players LEFT}': 't1[m:lazy|p:p1,p2|sp:false] T=1',
-            '3 detached list join players sort players.contract.name': 't1[m:lazy|p:p1,p2|sp:false]',
-            '3 where list join players sort players.contract.name': 't1[m:lazy|p:p1,p2|sp:false]',
-            '3 findAllByNameLike fetch players sort players.contract.name': 't1[m:lazy|p:p1,p2|sp:false]',
+            '3 criteria list {join players; order players.contract.name}': 't1[m:lazy|p:p1,p2|sp:false]+t2[m:lazy|p:p3|sp:false]+t3[m:lazy|p:|sp:false]',
+            '3 criteria list sort arg {join players}': 't1[m:lazy|p:p1,p2|sp:false]+t2[m:lazy|p:p3|sp:false]+t3[m:lazy|p:|sp:false] T=3',
+            '3 criteria list sort arg {join players LEFT}': 't1[m:lazy|p:p1,p2|sp:false]+t2[m:lazy|p:p3|sp:false]+t3[m:lazy|p:|sp:false] T=3',
+            '3 detached list join players sort players.contract.name': 't1[m:lazy|p:p1,p2|sp:false]+t2[m:lazy|p:p3|sp:false]+t3[m:lazy|p:|sp:false]',
+            '3 where list join players sort players.contract.name': 't1[m:lazy|p:p1,p2|sp:false]+t2[m:lazy|p:p3|sp:false]+t3[m:lazy|p:|sp:false]',
+            '3 findAllByNameLike fetch players sort players.contract.name': 't1[m:lazy|p:p1,p2|sp:false]+t2[m:lazy|p:p3|sp:false]+t3[m:lazy|p:|sp:false]',
             '3 static list sort players.contract.name fetch players+players.contract': 't1[m:lazy|p:p1,p2|sp:false]+t2[m:lazy|p:p3|sp:false]+t3[m:lazy|p:|sp:false]',
             '5 static list loadgraph fetch=[members:join] [:]': 't1[m:m1,m2|p:lazy|sp:false]+t2[m:m3|p:lazy|sp:false]+t3[m:|p:lazy|sp:false]',
             '5 static list loadgraph fetch=[members:join] [sort:name]': 't1[m:m1,m2|p:lazy|sp:false]+t2[m:m3|p:lazy|sp:false]+t3[m:|p:lazy|sp:false]',
@@ -276,7 +276,7 @@ class RequestedJoinSortedFetchSpec extends GrailsDataTckSpec<GrailsDataHibernate
         given:
         calls3()
 
-        expect: 'the static list with a fetch mode runs as HQL and holds only the player with a contract, as on 8.0.x, where the other lists that fetch did as well'
+        expect: 'a list that fetches the players joins their contract for the sort with a left join, which keeps the players without a contract, and the teams without players unless the players are joined with an inner join; on 8.0.x, where the sort joined the contract with an inner join, the lists that fetch held only the player with a contract'
         attempt(calls[key]) == EXPECTED[key]
 
         where:

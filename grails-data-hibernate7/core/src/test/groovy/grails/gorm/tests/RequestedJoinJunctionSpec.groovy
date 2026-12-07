@@ -153,23 +153,23 @@ class RequestedJoinJunctionSpec extends GrailsDataTckSpec<GrailsDataHibernate7Tc
         when:
         final List<RequestedJoinJunctionTeam> teams = query.call()
 
-        then: 'the sort lists the team of the member with a contract, with both of its members'
-        teams*.name == ['alpha First Team']
+        then: 'the sort joins the contract with a left join, which keeps the teams without a member with a contract, and the team of the member with a contract holds both of its members'
+        names(teams) == listed
         Hibernate.isInitialized(teams[0].members)
         teams[0].members*.name == ['m1', 'm2']
 
         where:
-        description                                       | query
-        'static list with a left join in fetch'           | { RequestedJoinJunctionTeam.list(sort: 'members.contract.name', fetch: [members: JoinType.LEFT]) }
-        'static page with a left join in fetch'           | { RequestedJoinJunctionTeam.list(max: 10, sort: 'members.contract.name', fetch: [members: JoinType.LEFT]) }
-        'static list with an inner join in fetch'         | { RequestedJoinJunctionTeam.list(sort: 'members.contract.name', fetch: [members: JoinType.INNER]) }
-        'criteria list with a fetch mode in fetch'        | { RequestedJoinJunctionTeam.createCriteria().list(sort: 'members.contract.name', fetch: [members: 'join']) { } }
-        'criteria list with a left join in fetch'         | { RequestedJoinJunctionTeam.createCriteria().list(sort: 'members.contract.name', fetch: [members: JoinType.LEFT]) { } }
-        'criteria list with join'                         | { RequestedJoinJunctionTeam.createCriteria().list { join('members'); order('members.contract.name') } }
-        'criteria list with a left join'                  | { RequestedJoinJunctionTeam.createCriteria().list(sort: 'members.contract.name') { join('members', JoinType.LEFT) } }
-        'detached criteria with join'                     | { new DetachedCriteria(RequestedJoinJunctionTeam).join('members').sort('members.contract.name').list() }
-        'where query with join'                           | { RequestedJoinJunctionTeam.where { }.join('members').sort('members.contract.name').list() }
-        'dynamic finder with a fetch mode in fetch'       | { RequestedJoinJunctionTeam.findAllByNameLike('%', [fetch: [members: 'join'], sort: 'members.contract.name']) }
+        description                                       | query                                                                                                                   || listed
+        'static list with a left join in fetch'           | { RequestedJoinJunctionTeam.list(sort: 'members.contract.name', fetch: [members: JoinType.LEFT]) }                      || 'alpha Beta Unattached gamma'
+        'static page with a left join in fetch'           | { RequestedJoinJunctionTeam.list(max: 10, sort: 'members.contract.name', fetch: [members: JoinType.LEFT]) }             || 'alpha Beta Unattached gamma'
+        'static list with an inner join in fetch'         | { RequestedJoinJunctionTeam.list(sort: 'members.contract.name', fetch: [members: JoinType.INNER]) }                     || 'alpha Beta Unattached'
+        'criteria list with a fetch mode in fetch'        | { RequestedJoinJunctionTeam.createCriteria().list(sort: 'members.contract.name', fetch: [members: 'join']) { } }        || 'alpha Beta Unattached gamma'
+        'criteria list with a left join in fetch'         | { RequestedJoinJunctionTeam.createCriteria().list(sort: 'members.contract.name', fetch: [members: JoinType.LEFT]) { } } || 'alpha Beta Unattached gamma'
+        'criteria list with join'                         | { RequestedJoinJunctionTeam.createCriteria().list { join('members'); order('members.contract.name') } }                 || 'alpha Beta Unattached gamma'
+        'criteria list with a left join'                  | { RequestedJoinJunctionTeam.createCriteria().list(sort: 'members.contract.name') { join('members', JoinType.LEFT) } }   || 'alpha Beta Unattached gamma'
+        'detached criteria with join'                     | { new DetachedCriteria(RequestedJoinJunctionTeam).join('members').sort('members.contract.name').list() }                || 'alpha Beta Unattached gamma'
+        'where query with join'                           | { RequestedJoinJunctionTeam.where { }.join('members').sort('members.contract.name').list() }                            || 'alpha Beta Unattached gamma'
+        'dynamic finder with a fetch mode in fetch'       | { RequestedJoinJunctionTeam.findAllByNameLike('%', [fetch: [members: 'join'], sort: 'members.contract.name']) }         || 'alpha Beta Unattached gamma'
     }
 }
 
