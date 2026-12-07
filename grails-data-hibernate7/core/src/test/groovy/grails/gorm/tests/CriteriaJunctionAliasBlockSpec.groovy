@@ -27,7 +27,9 @@ import grails.gorm.annotation.Entity
 /**
  * An association block that names an alias, such as {@code club('c') { ... }}, inside {@code and}, {@code or} or
  * {@code not} of a criteria query. Grails 8.0.0 accepted such a block inside a junction, and only there, and joined
- * its association with an inner join; the expected values of the queries that ran on 8.0.0 are the results of 8.0.0.
+ * its association with an inner join; the expected values of the queries that ran on 8.0.0 are the results of 8.0.0,
+ * except after a block that names a left join, whose join an alias block of the same association then uses, as a
+ * block without an alias does: 8.0.0 ignored the join type of a block inside a junction.
  *
  * The data: the club Arsenal with the team First and its player Bukayo, the club Chelsea with the team Second and its
  * player Cole, the team Unattached without a club, and the player Free without a team. Of the employees, boss manages
@@ -76,6 +78,11 @@ class CriteriaJunctionAliasBlockSpec extends HibernateGormDatastoreSpec {
         'an alias block with a join type after the alias' | ['First']
         'a requested left join and an alias block in or'  | ['First', 'Unattached']
         'a requested inner join and an alias block in or' | ['First']
+        'an alias block in and before or with a left block' | []
+        'an alias block in and after or with a left block' | ['Unattached']
+        'an alias block and then a left block in or'      | ['Second']
+        'a left block and then an alias block in or'      | ['Second', 'Unattached']
+        'a plain block before or with an alias block only' | []
 
         query << [
                 { or { club('c') { eq('name', 'Arsenal') }; eq('name', 'Unattached') } },
@@ -91,7 +98,12 @@ class CriteriaJunctionAliasBlockSpec extends HibernateGormDatastoreSpec {
                 { or { club('c') { eq('name', 'Arsenal') }; eq('name', 'Second') }; club { isNotNull('name') } },
                 { or { club('c', 1) { eq('name', 'Arsenal') }; eq('name', 'Unattached') } },
                 { join('club', JoinType.LEFT); or { club('c') { eq('name', 'Arsenal') }; eq('name', 'Unattached') } },
-                { join('club', JoinType.INNER); or { club('c') { eq('name', 'Arsenal') }; eq('name', 'Unattached') } }
+                { join('club', JoinType.INNER); or { club('c') { eq('name', 'Arsenal') }; eq('name', 'Unattached') } },
+                { and { club('c') { isNull('name') } }; or { club(1) { eq('name', 'Arsenal') }; eq('name', 'Unattached') } },
+                { or { club(1) { eq('name', 'Arsenal') }; eq('name', 'Unattached') }; and { club('c') { isNull('name') } } },
+                { or { club('c') { eq('name', 'Chelsea') }; club(1) { isNull('name') } } },
+                { or { club(1) { isNull('name') }; club('c') { eq('name', 'Chelsea') } } },
+                { club { isNull('name') }; or { club('c') { eq('name', 'Arsenal') }; eq('name', 'Unattached') } }
         ]
     }
 

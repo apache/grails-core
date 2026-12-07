@@ -313,6 +313,10 @@ public class CriteriaMethodInvoker {
                     // that named no join type with a join type of its own, as with Hibernate 5: every block of an
                     // association uses one join, so the earlier block would no longer require the association
                     boolean joinedByEarlierBlock = hasMoreThanOneArg && junctionDepth > 0 && defaultBlockPaths.contains(path);
+                    if (alias != null && !requestedJoinType) {
+                        // a block that names an alias names no join type either
+                        defaultBlockPaths.add(path);
+                    }
                     if (!embedded && alias == null && !joinedByEarlierBlock) {
                         if (hasMoreThanOneArg) {
                             // a block inside a junction keeps the join type that the query already requests for its
