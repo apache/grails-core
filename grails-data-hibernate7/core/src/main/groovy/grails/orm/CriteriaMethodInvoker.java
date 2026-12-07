@@ -235,12 +235,17 @@ public class CriteriaMethodInvoker {
 
     @SuppressWarnings("PMD.DataflowAnomalyAnalysis")
     protected Object tryAssociationOrJunction(String name, CriteriaMethods method, Object... args) {
-        if (!isAssociationQueryMethod(args) && !isAssociationQueryWithJoinSpecificationMethod(args)) {
+        // inside and, or and not, a block may name an alias for its association before its closure, as it could
+        // when the criteria that open the junction evaluated the closure of the junction themselves. Those criteria
+        // read nothing between the alias and the closure, so a join type given there is ignored
+        final String alias = method == null && isInJunction() && args.length > 1 &&
+                args[0] instanceof CharSequence && args[args.length - 1] instanceof Closure ? args[0].toString() : null;
+        if (alias == null && !isAssociationQueryMethod(args) && !isAssociationQueryWithJoinSpecificationMethod(args)) {
             return UNHANDLED;
         }
 
         final boolean hasMoreThanOneArg = args.length > 1;
-        final Closure<?> callable = hasMoreThanOneArg ? (Closure<?>) args[1] : (Closure<?>) args[0];
+        final Closure<?> callable = (Closure<?>) args[args.length - 1];
         final HibernateQuery hibernateQuery = builder.getHibernateQuery();
 
         if (method != null) {
@@ -298,7 +303,7 @@ public class CriteriaMethodInvoker {
                     // been evaluated, see joinBlocksInJunctions
                     boolean joinedLater = junctionDepth > 0 && oldDetachedCriteria instanceof DetachedAssociationCriteria<?>;
                     if (!embedded) {
-                        if (hasMoreThanOneArg) {
+                        if (hasMoreThanOneArg && alias == null) {
                             // a block inside a junction keeps the join type that the query already requests for its
                             // association, also over a join type of its own, so the junction can match the rows of
                             // that join
@@ -340,8 +345,9 @@ public class CriteriaMethodInvoker {
                             hibernateQuery.getSession().getMappingContext().getPersistentEntity(oldTargetClass.getName());
                     PersistentProperty<?> property = parentEntity.getPropertyByName(name);
                     if (property instanceof Association<?> association) {
-                        DetachedAssociationCriteria<?> associationCriteria =
-                                new DetachedAssociationCriteria<>(associationClass, association);
+                        DetachedAssociationCriteria<?> associationCriteria = alias == null ?
+                                new DetachedAssociationCriteria<>(associationClass, association) :
+                                new DetachedAssociationCriteria<>(associationClass, association, alias);
                         hibernateQuery.setDetachedCriteria(associationCriteria);
                         blockPath = path;
                         try {
