@@ -135,6 +135,17 @@ class GroovyPageLayoutFinderLocatorSpec extends Specification {
         name << ['theme:/.', 'theme:/child/..']
     }
 
+    // Windows allows no colon in a file name, so the view named WEB-INF2025:main.gsp cannot be made there.
+    @Requires({ !os.windows })
+    void 'a layout name that names a view whose name starts with WEB-INF and has a colon names it'() {
+        given: 'a view named WEB-INF2025:main.gsp, which ../WEB-INF2025:main names from /layouts'
+        Files.writeString(views.resolve('WEB-INF2025:main.gsp'), 'webinf2025')
+
+        expect: 'the locator removes /WEB-INF only from the start of the path it is given, so it looks this up as it is'
+        layoutFinder.getNamedDecorator(request, '../WEB-INF2025:main', false) != null
+        resolved == ['/layouts/../WEB-INF2025:main']
+    }
+
     @Unroll('a layout name that cleanPath keeps past a colon names no other layout: #name')
     void 'a layout name that cleanPath keeps past a colon names no other layout'() {
         expect: 'with layouts/main.gsp and shared/main.gsp, and no directory named x: or x:.., no layout is used, as before'

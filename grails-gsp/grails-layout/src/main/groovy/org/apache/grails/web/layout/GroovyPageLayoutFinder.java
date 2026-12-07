@@ -232,19 +232,19 @@ public class GroovyPageLayoutFinder implements ApplicationListener<ContextRefres
 
     /**
      * Whether the locator looks a layout path up within the views directory: the path has no {@code %}, which a
-     * resource loader that decodes it would read, as in {@code %2e%2e}, and neither the path with the {@code .gsp} the
-     * locator adds nor that path with its segments resolved, as a resource loader that resolves them reads it, leaves
-     * the views directory. {@code cleanPath} leaves a {@code ..} it has nothing to remove for, and the segments before
-     * a colon, as they are, so {@code /layouts/../WEB-INFfile:/x} is one such path: resolved, it is
-     * {@code /WEB-INFfile:/x}.
+     * resource loader that decodes it would read, as in {@code %2e%2e}, the path with the {@code .gsp} the locator adds
+     * does not step above the views directory once its segments are resolved, as a resource loader resolves them, and
+     * what the locator looks up of that path, which is the path itself unless it starts with a view location prefix,
+     * does not leave the views directory. The locator removes a prefix only from the start of the path it is given, so
+     * {@code /layouts/../WEB-INF2025:main} is looked up as it is, and names {@code WEB-INF2025:main.gsp} in the views
+     * directory.
      */
     private static boolean isLookedUpWithinViews(String path) {
         if (path.indexOf('%') >= 0) {
             return false;
         }
         String lookedUp = path + VIEW_SUFFIX;
-        String resolved = resolvedWithinViews(lookedUp);
-        return resolved != null && !leavesViewsOnceLookedUp(lookedUp) && !leavesViewsOnceLookedUp(resolved);
+        return resolvedWithinViews(lookedUp) != null && !leavesViewsOnceLookedUp(lookedUp);
     }
 
     /**
