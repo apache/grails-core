@@ -27,8 +27,17 @@ import spock.lang.Issue
 @Issue('https://github.com/apache/grails-core/issues/14343')
 class FetchJoinToOneSpec extends HibernateGormDatastoreSpec {
 
+    /**
+     * Whether the specification runs with the {@code grails.gorm.leftJoinAssociationSort} setting, with which a sort by a property
+     * of an association joins the association with a left join
+     */
+    protected boolean isLeftJoinSort() {
+        false
+    }
+
     void setupSpec() {
-        manager.registerDomainClasses(FjFlight, FjLocation)
+        manager.grailsConfig.grails.gorm.leftJoinAssociationSort = leftJoinSort
+        manager.registerDomainClasses(FjFlight, FjLocation, FjTrip)
     }
 
     private long statements() {
@@ -149,6 +158,49 @@ class FetchJoinToOneSpec extends HibernateGormDatastoreSpec {
         state = loaded ? 'it loaded' : 'it left to load'
     }
 
+    void "a sort by a join-mapped association keeps the rows and the first page that the sort has without the mapped fetch: #request"() {
+        given: 'a trip whose destination is missing, and two with one'
+        new FjTrip(label: 'first', destination: new FjLocation(city: 'A').save()).save()
+        new FjTrip(label: 'second', destination: new FjLocation(city: 'B').save()).save()
+        new FjTrip(label: 'missing').save()
+        session.flush()
+        session.clear()
+
+        when:
+        List<String> labels = call(request)*.label
+
+        then: 'the sort joins the association as it does without the mapped fetch: with the setting the trip without a destination stays, without it the trip is left out'
+        leftJoinSort ? labels.sort(false) == ['first', 'missing', 'second'] : labels == ['first', 'second']
+
+        where:
+        request << ['list', 'criteria builder', 'dynamic finder']
+    }
+
+    void "the first page and the total of a sort by a join-mapped association are those of the sort without the mapped fetch"() {
+        given:
+        new FjTrip(label: 'first', destination: new FjLocation(city: 'A').save()).save()
+        new FjTrip(label: 'second', destination: new FjLocation(city: 'B').save()).save()
+        new FjTrip(label: 'missing').save()
+        session.flush()
+        session.clear()
+
+        when:
+        def page = FjTrip.list(sort: 'destination.city', max: 1)
+
+        then:
+        page.size() == 1
+        page.totalCount == (leftJoinSort ? 3 : 2)
+        leftJoinSort || page*.label == ['first']
+    }
+
+    private List<FjTrip> call(String request) {
+        switch (request) {
+            case 'list': return FjTrip.list(sort: 'destination.city')
+            case 'criteria builder': return FjTrip.createCriteria().list(sort: 'destination.city') { }
+            default: return FjTrip.findAllByLabelNotEqual('none', [sort: 'destination.city'])
+        }
+    }
+
     void "an association without fetch join stays lazy"() {
         when:
         long before = statements()
@@ -173,5 +225,19 @@ class FjFlight {
 
     static mapping = {
         destination fetch: 'join'
+    }
+}
+
+@Entity
+class FjTrip {
+    String label
+    FjLocation destination
+
+    static mapping = {
+        destination fetch: 'join'
+    }
+
+    static constraints = {
+        destination nullable: true
     }
 }

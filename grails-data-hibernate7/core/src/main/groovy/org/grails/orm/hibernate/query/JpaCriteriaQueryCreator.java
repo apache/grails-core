@@ -147,7 +147,7 @@ public class JpaCriteriaQueryCreator<T> {
         context.setLeftJoinSort(entity.getMappingContext() instanceof HibernateMappingContext mappingContext &&
                 mappingContext.isLeftJoinAssociationSort());
 
-        applyRequestedJoins(root, projectionList);
+        List<String> mappedFetches = applyRequestedJoins(root, projectionList);
 
         new JpaProjectionAdapter(criteriaBuilder, context, entity).adapt(projections, (AbstractQuery<?>) cq);
         assignGroupBy(cq, context);
@@ -155,6 +155,11 @@ public class JpaCriteriaQueryCreator<T> {
         // the criteria come first, so that an order reuses the join the criteria have for an association
         assignCriteria(cq, root, context, entity);
         assignOrderBy(cq, context, isCountOnly());
+        // after the orders, so that a sort never goes through this left fetch: the sort joins the association as it does without the
+        // mapped fetch, with the join policy of the sort, and the fetch is a join of its own, which keeps no row that the sort leaves out
+        for (String association : mappedFetches) {
+            root.fetch(association, JoinType.LEFT);
+        }
         return cq;
     }
 
@@ -171,9 +176,10 @@ public class JpaCriteriaQueryCreator<T> {
      * projection query has no fetch join, so the association is joined with a plain join there, and a paged list
      * counts the rows that it returns.
      */
-    private void applyRequestedJoins(Root<?> root, List<Query.Projection> projectionList) {
+    private List<String> applyRequestedJoins(Root<?> root, List<Query.Projection> projectionList) {
         Map<String, JoinType> joinTypes = detachedCriteria.getJoinTypes();
         Set<String> fetched = new HashSet<>();
+        List<String> mappedFetches = new ArrayList<>();
         boolean entitySelect = projectionList.stream().noneMatch(p -> !(p instanceof Query.DistinctProjection));
         if (entitySelect && hibernateQuery != null) {
             Set<String> requestedFetches = new HashSet<>(hibernateQuery.getFetchJoinPaths());
@@ -185,8 +191,15 @@ public class JpaCriteriaQueryCreator<T> {
                         property instanceof HibernatePersistentProperty hibernateProperty &&
                         hibernateProperty.getHibernateMappedForm() != null &&
                         hibernateProperty.getHibernateMappedForm().getFetchMode() == FetchMode.JOIN) {
-                    JoinType mappedJoinType = joinTypes.getOrDefault(property.getName(), JoinType.LEFT);
-                    root.fetch(property.getName(), mappedJoinType);
+                    JoinType requestedJoinType = joinTypes.get(property.getName());
+                    if (requestedJoinType != null) {
+                        // a join type that the query asks for decides the rows, so the fetch is that join
+                        root.fetch(property.getName(), requestedJoinType);
+                    }
+                    else {
+                        // the mapping alone asks for no join type: the fetch is made once the orders are, see createQuery
+                        mappedFetches.add(property.getName());
+                    }
                     fetched.add(property.getName());
                 }
             }
@@ -205,6 +218,7 @@ public class JpaCriteriaQueryCreator<T> {
             }
         }
         applyRequestedInnerJoins(fetched);
+        return mappedFetches;
     }
 
     /**

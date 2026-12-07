@@ -250,10 +250,6 @@ public class GrailsHibernateQueryUtils {
                 }
             }
         }
-        if (useDefaultMapping && entity.getJavaClass().equals(query.getResultType())) {
-            fetchJoinMappedToOneAssociations(entity, queryRoot, fetchObj instanceof Map ? ((Map) fetchObj).keySet() : Collections.emptySet());
-        }
-
         addSortArguments(entity, query, queryRoot, criteriaBuilder, argMap, useDefaultMapping, Collections.emptyMap());
         Map<String, JoinType> fetchJoinTypes = new HashMap<>();
         collectFetchJoinTypes(queryRoot, "", fetchJoinTypes);
@@ -267,6 +263,11 @@ public class GrailsHibernateQueryUtils {
             clearSortJoins(queryRoot);
             query.orderBy(Collections.emptyList());
             addSortArguments(entity, query, queryRoot, criteriaBuilder, argMap, useDefaultMapping, fetchJoinTypes);
+        }
+        // after the sort, so that a sort never goes through this left fetch: the sort joins the association as it does without the
+        // mapped fetch, with the join policy of the sort, and the fetch is a join of its own, which keeps no row that the sort leaves out
+        if (useDefaultMapping && entity.getJavaClass().equals(query.getResultType())) {
+            fetchJoinMappedToOneAssociations(entity, queryRoot, fetchObj instanceof Map ? ((Map) fetchObj).keySet() : Collections.emptySet());
         }
         return deferred;
     }
