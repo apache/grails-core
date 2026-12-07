@@ -340,6 +340,7 @@ class RequestedJoinSortedPageSpec extends GrailsDataTckSpec<GrailsDataHibernate7
     private final Map<String, Closure> calls = [:]
 
     void setupSpec() {
+        manager.grailsConfig['grails.gorm.leftJoinAssociationSort'] = false
         manager.registerDomainClasses(RequestedJoinSortedPageBagTeam, RequestedJoinSortedPageBagMember, RequestedJoinSortedPageBagTrophy, RequestedJoinSortedPageListTeam, RequestedJoinSortedPageListMember, RequestedJoinSortedPageListTrophy, RequestedJoinSortedPageBadge, RequestedJoinSortedPageContract,
                 RequestedJoinSortedPagePlayer, RequestedJoinSortedPageSide, RequestedJoinSortedPageClub, RequestedJoinSortedPageBook, RequestedJoinSortedPageAuthor)
     }

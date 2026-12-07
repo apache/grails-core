@@ -145,6 +145,7 @@ class RequestedJoinSortedFetchSpec extends GrailsDataTckSpec<GrailsDataHibernate
     ]
 
     void setupSpec() {
+        manager.configuration['grails.gorm.leftJoinAssociationSort'] = false
         manager.configuration['grails.gorm.default.mapping'] = {
             id generator: 'identity'
         }
