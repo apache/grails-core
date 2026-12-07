@@ -1372,6 +1372,50 @@ class GlobalGrailsClassInjectorTransformationSpec extends Specification {
             new XmlSlurper().parse(pluginXml).resources.resource*.text() == ['com.example.Book', 'com.example.Author']
     }
 
+    void "recompiling a plugin class updates every element with a property's name and keeps each one"() {
+        given: 'a descriptor with a description per language and repeated type and dependsOn elements'
+            def pluginXml = new File(tempDir, 'repeated-elements-plugin.xml')
+            pluginXml.text = '''
+                <plugin name="repeated" version="1.0">
+                    <type>OldRepeatedGrailsPlugin</type>
+                    <description xml:lang="en">Old</description>
+                    <description xml:lang="de">Alt</description>
+                    <p:type xmlns:p="urn:plugin">StaleRepeatedGrailsPlugin</p:type>
+                    <dependsOn old="1" />
+                    <dependsOn xmlns:q="urn:q" />
+                    <resources>
+                        <resource>com.example.Book</resource>
+                    </resources>
+                </plugin>
+            '''
+            def classNode = compilePlugin('''
+                class RepeatedGrailsPlugin {
+                    def description = 'New text'
+                    def dependsOn = [core: '1.0']
+                }
+            ''')
+
+        when: 'the plugin class is recompiled'
+            transformation.generatePluginXml(classNode, '1.1', [] as Set, pluginXml)
+
+        then: 'each element stays in place with its own attributes and gets the new value'
+            pluginXml.text.contains("<description xml:lang='en'>New text</description>")
+            pluginXml.text.contains("<description xml:lang='de'>New text</description>")
+            pluginXml.text.contains('<type>RepeatedGrailsPlugin</type>')
+            pluginXml.text.contains("<p:type xmlns:p='urn:plugin'>RepeatedGrailsPlugin</p:type>")
+            pluginXml.text.contains("<dependsOn core='1.0' />")
+            pluginXml.text.contains("<dependsOn xmlns:q='urn:q' core='1.0' />")
+            def parsed = new XmlSlurper().parse(pluginXml)
+            parsed.description.size() == 2
+            parsed.description*.text() == ['New text', 'New text']
+            parsed.description.collect { it.'@xml:lang'.text() } == ['en', 'de']
+            parsed.type*.text() == ['RepeatedGrailsPlugin', 'RepeatedGrailsPlugin']
+            parsed.dependsOn.size() == 2
+            parsed.resources.resource*.text() == ['com.example.Book']
+            parsed.children()*.name().findAll { it in ['type', 'description', 'dependsOn', 'resources'] } ==
+                    ['type', 'description', 'description', 'type', 'dependsOn', 'dependsOn', 'resources']
+    }
+
     void "a handleExcludes override can replace the default exclusion policy and retain excluded resources"() {
         given: 'an existing descriptor with a resource matching pluginExcludes'
             def pluginXml = new File(tempDir, 'override-retain-plugin.xml')

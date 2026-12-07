@@ -871,20 +871,18 @@ class GlobalGrailsClassInjectorTransformation implements ASTTransformation, Comp
 
     private static void upsertChildElement(Node parent, String localName, @Nullable Object value, boolean insertFirst) {
         List<Object> children = parent.children()
-        int firstMatch = -1
+        boolean matched = false
         for (int i = 0; i < children.size(); i++) {
             Object child = children.get(i)
             if (child instanceof Node && localXmlName(((Node) child).name()) == localName) {
-                if (firstMatch < 0) {
-                    firstMatch = i
-                    Node existing = (Node) child
-                    children.set(i, createPropertyNode(formatXmlName(existing.name()), value, existing.attributes()))
-                } else {
-                    children.remove(i--)
-                }
+                // Every element with the property's name is updated, as a GPath assignment does,
+                // so a second element (such as one per xml:lang) is kept rather than left stale.
+                Node existing = (Node) child
+                children.set(i, createPropertyNode(formatXmlName(existing.name()), value, existing.attributes()))
+                matched = true
             }
         }
-        if (firstMatch >= 0) {
+        if (matched) {
             return
         }
         Node created = createPropertyNode(localName, value)
