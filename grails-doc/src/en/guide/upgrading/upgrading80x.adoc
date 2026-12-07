@@ -4968,6 +4968,14 @@ As of Grails 8.0.1, a `"500"` mapping that names an exception is matched against
 To keep sending it to `database`, map `DataAccessException` there as well, declared after the mapping for `RuntimeException`: where several mappings match an exception, the one declared last answers. That sends every `DataAccessException` there, not only one caused by a `SQLException`.
 * For an exception that Groovy or Grails wrapped, the `cause` of `request.exception` in the error handler is now the exception the action threw rather than its root cause.
 
+==== A Restriction in a Deferred Subquery Is No Longer Dropped
+
+A `where` or `buildLazy` criteria that is used as a subquery, for example `inList('organisation', Organisation.whereLazy { name == 'A' })` or inside `exists`, `notExists`, `gtAll` or `notIn`, was translated without running its deferred closure, so the restrictions the closure adds were left out and the subquery matched more rows than it was written to (issue https://github.com/apache/grails-core/issues/16814[#16814]). From Grails 8.0.1 the closure runs before the subquery is translated, on Hibernate 5 and Hibernate 7, so the subquery restricts as written. A query that returned too many rows because of this now returns the rows its criteria describe.
+
+The same issue fixes a race: a deferred criteria that two threads used for the first time at once could run its closure twice, and add its restrictions and projections twice. The closure now runs once, under a lock.
+
+The time at which the closure runs does not change. It runs on the first `add`, dynamic finder or query, and a criteria derived before that with `max`, `offset`, `withConnection` or `clone` carries the closure and runs it on its own first use. A value the closure reads is read when it first runs, and a change to that value after the first execution does not reach the criteria.
+
 [[java25-memory-upgrade]]
 
 ==== Metaspace and Compressed Class Pointers on Java 25

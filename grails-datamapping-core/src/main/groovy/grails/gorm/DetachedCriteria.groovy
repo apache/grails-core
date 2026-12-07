@@ -20,6 +20,7 @@
 package grails.gorm
 
 import groovy.transform.CompileStatic
+import groovy.transform.Internal
 import groovy.util.logging.Slf4j
 
 import jakarta.persistence.criteria.JoinType
@@ -718,6 +719,7 @@ class DetachedCriteria<T> extends AbstractDetachedCriteria<T> implements GormOpe
     }
 
     @Override
+    @Internal
     DetachedCriteria<T> materializeLazyCriteria() {
         return (DetachedCriteria<T>) super.materializeLazyCriteria()
     }

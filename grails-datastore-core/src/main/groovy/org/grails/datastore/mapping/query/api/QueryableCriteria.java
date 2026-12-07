@@ -20,6 +20,8 @@ package org.grails.datastore.mapping.query.api;
 
 import java.util.List;
 
+import groovy.transform.Internal;
+
 import org.grails.datastore.mapping.model.PersistentEntity;
 import org.grails.datastore.mapping.query.Query;
 
@@ -63,11 +65,12 @@ public interface QueryableCriteria<T> extends Criteria {
      * query returns a copy of its lists, junctions and association nodes, so that a query implementation can add to it
      * without changing the criteria it was given. The other criteria are shared: a query implementation that sets the
      * value of one in place sets it in the original as well. A query implementation calls this before it translates a criteria that appears as a
-     * subquery. Implementations without deferred criteria return themselves. This is for query implementations;
-     * an application has no reason to call it.
+     * subquery. Implementations without deferred criteria return themselves. This is internal, for query implementations;
+     * it is not part of the public API, and an application has no reason to call it.
      *
      * @return The criteria to read the query from
      */
+    @Internal
     default QueryableCriteria<T> materializeLazyCriteria() {
         return this;
     }

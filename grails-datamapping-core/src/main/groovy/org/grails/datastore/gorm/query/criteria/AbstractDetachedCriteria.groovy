@@ -1272,6 +1272,7 @@ abstract class AbstractDetachedCriteria<T> implements Criteria, Cloneable {
      * query. The other criteria are shared: a query that changes one in place changes it in this criteria too. A
      * criteria without a deferred query returns itself.
      */
+    @Internal
     AbstractDetachedCriteria<T> materializeLazyCriteria() {
         if (lazyQuery == null && !lazyApplied) {
             return this

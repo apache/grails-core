@@ -1569,6 +1569,12 @@ protected void onPersistenceEvent(AbstractPersistenceEvent event) {
 
 Apply this part when the application is on Grails 7 or on Grails 8.0.0.
 
+## GORM: A Restriction in a Deferred Subquery Is No Longer Dropped
+
+- A `where` or `buildLazy` criteria used as a subquery (`inList`, `exists`, `notExists`, `gtAll`, `notIn`) used to be translated without running its deferred closure, so the restrictions the closure adds were left out. From Grails 8.0.1 the closure runs before translation, on Hibernate 5 and Hibernate 7, so the subquery returns only the rows its criteria describe. A query that returned too many rows because of this now returns fewer.
+- A deferred criteria that two threads used for the first time at once could run its closure twice. It now runs once, under a lock.
+- The time at which the closure runs is unchanged: on the first `add`, dynamic finder or query. A criteria derived before that (`max`, `offset`, `withConnection`, `clone`) carries the closure and runs it on its own first use, and a value the closure reads is read when it first runs.
+
 ## GORM for Hibernate 7: Custom User Types
 
 - Custom `UserType` implementations must be rewritten for the Hibernate 7 contract (generic in the Java type, `getSqlType()`, position-based `nullSafeGet()` / `nullSafeSet()`). A type that spans several columns implements `CompositeUserType`; the columns of its `type` mapping are assigned to the embeddable's attributes in the alphabetical order of the attribute names, which is also the index `getPropertyValue()` and `instantiate()` use, where Hibernate 5 followed `getPropertyNames()`. Check the column-to-attribute assignment of every multi-column type when porting it.
