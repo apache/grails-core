@@ -47,18 +47,27 @@ class DetachedCriteriaCloneSpec extends Specification {
         cloned.@connectionName == 'secondary'
     }
 
-    void "clone carries the result of the deferred query and no query"() {
+    void "clone carries a deferred query that has not run, and the result of one that has"() {
         given:
         def criteria = new DetachedCriteria(TestEntity).buildLazy {
             add(new Query.Equals('name', 'A'))
         }
 
-        when:
-        def cloned = criteria.clone()
+        when: 'the clone is made before the deferred query has run'
+        def before = criteria.clone()
 
-        then:
-        cloned.@lazyQuery == null
-        cloned.@criteria*.property == ['name']
+        then: 'it carries the query, which runs on its own first use, and the original still has its own'
+        before.@lazyQuery.is(criteria.@lazyQuery)
+        before.@criteria.isEmpty()
+        criteria.@lazyQuery != null
+
+        when: 'the original runs the query, then is cloned'
+        criteria.materializeLazyCriteria()
+        def after = criteria.clone()
+
+        then: 'the clone carries the result and no query'
+        after.@lazyQuery == null
+        after.@criteria*.property == ['name']
         criteria.@lazyQuery == null
     }
 
