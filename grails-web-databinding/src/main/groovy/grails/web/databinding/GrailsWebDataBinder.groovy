@@ -113,9 +113,10 @@ class GrailsWebDataBinder extends SimpleDataBinder {
         if (listener != null && !(listener instanceof DataBindingEventMulticastListener)) {
             allListeners << listener
         }
-        allListeners.addAll(listeners.findAll { DataBindingListener l -> l.supports(object.getClass()) })
 
-        def listenerWrapper = new DataBindingEventMulticastListener(allListeners)
+        // the registered listeners are asked about an event when they support the class of the object it is about, which is the
+        // object that is bound, or a map or list that it holds and that a name with several indexers writes into
+        def listenerWrapper = new DataBindingEventMulticastListener(allListeners, listeners)
 
         boolean bind = listenerWrapper.beforeBinding(object, bindingResult)
 

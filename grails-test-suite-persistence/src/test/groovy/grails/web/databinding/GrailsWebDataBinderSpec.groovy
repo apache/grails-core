@@ -23,6 +23,7 @@ import grails.databinding.BindingFormat
 import grails.databinding.DataBindingSource
 import grails.databinding.SimpleMapDataBindingSource
 import grails.databinding.errors.BindingError
+import grails.databinding.events.DataBindingListener
 import grails.databinding.events.DataBindingListenerAdapter
 import grails.persistence.Entity
 import grails.testing.gorm.DataTest
@@ -606,6 +607,62 @@ class GrailsWebDataBinderSpec extends Specification implements DataTest {
         kind  | property           | columns                                              | rows                                          || expectedColumns      | expectedRows
         'map'  | 'columns[0][data]' | [Collections.unmodifiableMap([data: 'old'])]         | null                                          || [[data: 'old']]      | null
         'list' | 'rows[0][0]'       | null                                                 | [Collections.unmodifiableList(['old'])]       || null                 | [['old']]
+    }
+
+    void 'A listener registered for Map is asked about a write into a held map that a name with two indexers makes, and can veto it'() {
+        given:
+        def asked = []
+        def listener = new DataBindingListenerAdapter() {
+            boolean supports(Class<?> clazz) {
+                Map.isAssignableFrom(clazz)
+            }
+
+            Boolean beforeBinding(Object target, String propertyName, Object value, Object errors) {
+                asked << propertyName
+                propertyName != 'data'
+            }
+        }
+        binder.setDataBindingListeners([listener] as DataBindingListener[])
+        def holder = new IndexerHeldHolder(columns: [[data: 'old', other: 'old']], name: 'n')
+
+        when:
+        binder.bind(holder, new SimpleMapDataBindingSource(['columns[0][data]': 'new', 'columns[0][other]': 'new', name: 'changed']))
+
+        then: 'the key the listener vetoes is as it was, the other key and the field of the object are written'
+        holder.columns == [[data: 'old', other: 'new']]
+        holder.name == 'changed'
+        asked == ['data', 'other']
+
+        cleanup:
+        binder.listeners.remove(listener)
+    }
+
+    void 'A listener registered for the class of the object is not asked about a write into a map the object holds'() {
+        given:
+        def targets = []
+        def listener = new DataBindingListenerAdapter() {
+            boolean supports(Class<?> clazz) {
+                IndexerHeldHolder.isAssignableFrom(clazz)
+            }
+
+            Boolean beforeBinding(Object target, String propertyName, Object value, Object errors) {
+                targets << target
+                true
+            }
+        }
+        binder.setDataBindingListeners([listener] as DataBindingListener[])
+        def holder = new IndexerHeldHolder(columns: [[data: 'old']], name: 'n')
+
+        when:
+        binder.bind(holder, new SimpleMapDataBindingSource(['columns[0][data]': 'new', name: 'changed']))
+
+        then: 'the write was made, and the listener was asked about the object only, never with the map as the target'
+        holder.columns == [[data: 'new']]
+        !targets.isEmpty()
+        targets.every { it.is(holder) }
+
+        cleanup:
+        binder.listeners.remove(listener)
     }
 
     @Issue('https://github.com/apache/grails-core/issues/15064')

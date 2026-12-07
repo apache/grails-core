@@ -33,10 +33,46 @@ import grails.databinding.events.DataBindingListener
 @Slf4j
 class DataBindingEventMulticastListener implements DataBindingListener {
 
+    /** The listeners that are asked about every event. */
     protected final List<DataBindingListener> listeners
 
+    /** The registered listeners, each asked about an event when it supports the class of the object the event is about. */
+    protected final List<DataBindingListener> registered
+
+    private final Map<Class<?>, List<DataBindingListener>> askedFor = new HashMap<Class<?>, List<DataBindingListener>>()
+
     DataBindingEventMulticastListener(List<DataBindingListener> listeners) {
+        this(listeners, [])
+    }
+
+    DataBindingEventMulticastListener(List<DataBindingListener> listeners, List<DataBindingListener> registered) {
         this.listeners = listeners
+        this.registered = registered
+    }
+
+    /**
+     * The listeners to ask about an event on the target: the ones asked about every event, then the registered ones that
+     * support the class of the target. An event is about the object that is bound, or about a map or list that it holds and
+     * that a name with several indexers writes into, so a listener registered for {@code Map} is asked about the second and
+     * one registered for the class of the object is not.
+     */
+    private List<DataBindingListener> listenersFor(Object target) {
+        if (registered.isEmpty() || target == null) {
+            return listeners
+        }
+        Class<?> type = target.getClass()
+        // each registered listener is asked once for each class in one bind, not for each event
+        List<DataBindingListener> found = askedFor.get(type)
+        if (found == null) {
+            found = new ArrayList<DataBindingListener>(listeners)
+            for (DataBindingListener candidate : registered) {
+                if (candidate.supports(type)) {
+                    found.add(candidate)
+                }
+            }
+            askedFor.put(type, found)
+        }
+        found
     }
 
     boolean supports(Class<?> clazz) {
@@ -45,7 +81,7 @@ class DataBindingEventMulticastListener implements DataBindingListener {
 
     Boolean beforeBinding(target, errors) {
         boolean bind = true
-        for (DataBindingListener listener in listeners) {
+        for (DataBindingListener listener in listenersFor(target)) {
             try {
                 if (!listener.beforeBinding(target, errors)) {
                     bind = false
@@ -60,7 +96,7 @@ class DataBindingEventMulticastListener implements DataBindingListener {
     @Override
     Boolean beforeBinding(obj, String propertyName, value, errors) {
         boolean bind = true
-        for (DataBindingListener listener in listeners) {
+        for (DataBindingListener listener in listenersFor(obj)) {
             try {
                 if (!listener.beforeBinding(obj, propertyName, value, errors)) {
                     bind = false
@@ -74,8 +110,8 @@ class DataBindingEventMulticastListener implements DataBindingListener {
 
     @Override
     void afterBinding(obj, String propertyName, errors) {
-        if (listeners) {
-            for (DataBindingListener listener : listeners) {
+        if (listeners || registered) {
+            for (DataBindingListener listener : listenersFor(obj)) {
                 try {
                     listener.afterBinding(obj, propertyName, errors)
                 } catch (Exception e) {
@@ -87,8 +123,8 @@ class DataBindingEventMulticastListener implements DataBindingListener {
 
     @Override
     void afterBinding(target, errors) {
-        if (listeners) {
-            for (DataBindingListener listener : listeners) {
+        if (listeners || registered) {
+            for (DataBindingListener listener : listenersFor(target)) {
                 try {
                     listener.afterBinding(target, errors)
                 } catch (Exception e) {
@@ -100,8 +136,8 @@ class DataBindingEventMulticastListener implements DataBindingListener {
 
     @Override
     void bindingError(BindingError error, errors) {
-        if (listeners) {
-            for (DataBindingListener listener : listeners) {
+        if (listeners || registered) {
+            for (DataBindingListener listener : listenersFor(error.object)) {
                 try {
                     listener.bindingError(error, errors)
                 } catch (Exception e) {

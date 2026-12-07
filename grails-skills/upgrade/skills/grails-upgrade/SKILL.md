@@ -829,7 +829,7 @@ As of 7.0.18, a request parameter or map key with two indexers, such as `columns
 
 - A map that the object already holds at the first index takes the entries and keeps its other entries; a list takes them by position. A supplied object is bound property by property, with the include list and binding constraints of its own class.
 - The include and exclude lists and `bindable: false` apply to the property that holds the element.
-- A held map or list that refuses the write, such as an unmodifiable one, is a binding error of the supplied name, is left as it was, and the other fields still bind.
+- A held map or list that refuses the write, such as an unmodifiable one, is a binding error of that name, is left as it was, and the other fields still bind. A binding listener is asked about each write with the map or list as the target; with the web data binder, the listeners registered for the class of that map or list are asked, not the ones registered for the class of the object.
 - Search the application for forms and API clients that send names with two indexers: their values were ignored and are now written. No setting restores the previous result, because that result was that the value had no effect. Keep a property out with the include list, the exclude list or `bindable: false`.
 
 ## OAuth `callback` parameter of the Spring Security REST plugin

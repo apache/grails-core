@@ -1549,7 +1549,7 @@ Names that share the first indexer are gathered into one element, and a name wit
 * When the object already holds a map at that index, the entries are written into that map and its other entries stay. When it holds a list, the second indexer is a position.
 * When the request supplies an object for the element, the entries are bound as that object's properties, with the include list and the binding constraints of its own class.
 * The include and exclude lists and `bindable: false` apply to the property that holds the element: a name that the bind may not change is not written.
-* A map or list that the object holds and that refuses the write, such as an unmodifiable one, is reported as a binding error of the name that was supplied. It is left as it was, and the other fields still bind.
+* A map or list that the object holds and that refuses the write, such as an unmodifiable one, is reported as a binding error of that name, and is left as it was, and the other fields still bind. A binding listener is asked about each write, with the map or list as the target, and with the web data binder the listeners registered for the class of that map or list are the ones asked.
 
 Search the application for forms or API clients that send names with two indexers, whose values were ignored until now and are written now. No setting restores the previous result, because that result was that the value had no effect. To keep a property out of this binding, leave it out of the include list, put it in the exclude list, or give it `bindable: false`.
 

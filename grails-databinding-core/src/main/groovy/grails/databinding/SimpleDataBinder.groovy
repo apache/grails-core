@@ -553,12 +553,21 @@ class SimpleDataBinder implements DataBinder {
                 if (listener == null || listener.beforeBinding(held, key, value, errors) != false) {
                     // a list that refuses the write, such as an unmodifiable one, is reported as a binding error of the name
                     // that was supplied and is left as it was, so that the other entries and fields still bind
+                    int sizeBefore = held.size()
                     try {
                         while (held.size() <= position) {
                             held.add(null)
                         }
                         held.set(position, value)
                     } catch (Exception e) {
+                        // a list that took the positions it grew by but refused the value is cut back to its size
+                        try {
+                            while (held.size() > sizeBefore) {
+                                held.remove(held.size() - 1)
+                            }
+                        } catch (Exception ignored) {
+                            // a list that cannot be cut back is reported below with the refused write
+                        }
                         addBindingError(obj, elementName + '[' + key + ']', value, e, listener, errors)
                     }
                 }

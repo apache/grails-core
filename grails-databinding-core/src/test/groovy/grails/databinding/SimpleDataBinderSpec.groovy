@@ -823,6 +823,49 @@ class SimpleDataBinderSpec extends Specification {
         bindingErrors[0].cause instanceof UnsupportedOperationException
     }
 
+    void 'A name with two indexers whose write the held list refuses after it grew leaves the list as it was'() {
+        given:
+        def bindingErrors = []
+        def listener = new DataBindingListenerAdapter() {
+            void bindingError(BindingError error, errors) {
+                bindingErrors << error
+            }
+        }
+        List<Object> inner = Collections.checkedList(new ArrayList<Object>(), Integer)
+        def table = new IndexedTable(rows: [inner], other: 'before')
+
+        when: 'the list takes the positions it grows by, and refuses the value at the last one'
+        new SimpleDataBinder().bind(table, new SimpleMapDataBindingSource(['rows[0][3]': 'x', other: 'ok']), listener)
+
+        then:
+        inner.isEmpty()
+        table.other == 'ok'
+        bindingErrors*.propertyName == ['rows[0][3]']
+    }
+
+    void 'A name with two indexers asks the listener before each write into a held map, and a veto leaves that key as it was'() {
+        given:
+        def asked = []
+        def listener = new DataBindingListenerAdapter() {
+            Boolean beforeBinding(Object target, String propertyName, Object value, Object errors) {
+                asked << ('before ' + propertyName)
+                propertyName != 'data'
+            }
+
+            void afterBinding(Object target, String propertyName, Object errors) {
+                asked << ('after ' + propertyName)
+            }
+        }
+        def table = new IndexedTable(columns: [[data: 'old', name: 'old']])
+
+        when:
+        new SimpleDataBinder().bind(table, new SimpleMapDataBindingSource(['columns[0][data]': 'new', 'columns[0][name]': 'new']), listener)
+
+        then: 'the vetoed key is as it was, the other is written, and each key is announced before and after'
+        table.columns == [[data: 'old', name: 'new']]
+        asked == ['before data', 'after data', 'before name', 'after name']
+    }
+
     void 'A name with two indexers writes the entries a held map takes even when it refuses one of them'() {
         given:
         def bindingErrors = []
