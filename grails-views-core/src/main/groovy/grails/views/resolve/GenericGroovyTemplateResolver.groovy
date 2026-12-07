@@ -19,6 +19,8 @@
 
 package grails.views.resolve
 
+import java.util.regex.Pattern
+
 import groovy.text.Template
 import groovy.transform.CompileStatic
 import groovy.util.logging.Slf4j
@@ -42,6 +44,9 @@ class GenericGroovyTemplateResolver implements TemplateResolver {
     public static final char SLASH_CHAR = '/' as char
     public static final char DOT_CHAR = '.' as char
     public static final char UNDERSCORE_CHAR = '_' as char
+
+    /** The separators a resource loader and Windows read in a path: {@code /} and {@code \}. */
+    private static final Pattern SEPARATORS = Pattern.compile('[/\\\\]')
 
     File baseDir = BuildSettings.BASE_DIR ? new File(BuildSettings.BASE_DIR, GrailsResourceUtils.VIEWS_DIR_PATH) : null
 
@@ -90,12 +95,12 @@ class GenericGroovyTemplateResolver implements TemplateResolver {
         if (path == null) {
             return false
         }
-        return climbsAboveStart(path, '/') || climbsAboveStart(path, '[/\\\\]')
+        return climbsAboveStart(path.split('/')) || climbsAboveStart(SEPARATORS.split(path))
     }
 
-    private static boolean climbsAboveStart(String path, String separators) {
+    private static boolean climbsAboveStart(String[] segments) {
         int depth = 0
-        for (String segment : path.split(separators)) {
+        for (String segment : segments) {
             if (segment == '..') {
                 if (depth == 0) {
                     return true
