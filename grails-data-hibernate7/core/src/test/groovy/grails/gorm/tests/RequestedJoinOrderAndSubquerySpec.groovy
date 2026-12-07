@@ -36,6 +36,7 @@ import jakarta.persistence.criteria.JoinType
 class RequestedJoinOrderAndSubquerySpec extends GrailsDataTckSpec<GrailsDataHibernate7TckManager> {
 
     void setupSpec() {
+        manager.grailsConfig['grails.gorm.leftJoinAssociationSort'] = false
         manager.registerDomainClasses(RequestedJoinOrderAndSubqueryTrophy, RequestedJoinOrderAndSubqueryItem, RequestedJoinOrderAndSubqueryOrder, RequestedJoinOrderAndSubqueryPlain, RequestedJoinOrderAndSubqueryTeam, RequestedJoinOrderAndSubquerySorted, RequestedJoinOrderAndSubqueryTeamMember, RequestedJoinOrderAndSubquerySortedMember, RequestedJoinOrderAndSubqueryClub, RequestedJoinOrderAndSubquerySquad, RequestedJoinOrderAndSubqueryMember, RequestedJoinOrderAndSubqueryBadge, RequestedJoinOrderAndSubqueryContract)
     }
 

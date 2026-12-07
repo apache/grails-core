@@ -51,6 +51,7 @@ import grails.gorm.annotation.Entity
 class RequestedJoinScrollSortPathSpec extends HibernateGormDatastoreSpec {
 
     void setupSpec() {
+        manager.configuration['grails.gorm.leftJoinAssociationSort'] = false
         manager.configuration['grails.gorm.default.mapping'] = {
             id generator: 'identity'
         }

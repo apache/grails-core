@@ -379,6 +379,7 @@ class RequestedJoinPagedFinderSpec extends GrailsDataTckSpec<GrailsDataHibernate
     private final Map<String, Closure> calls = [:]
 
     void setupSpec() {
+        manager.grailsConfig['grails.gorm.leftJoinAssociationSort'] = false
         manager.registerDomainClasses(RequestedJoinPagedFinderBagTeam, RequestedJoinPagedFinderBagMember, RequestedJoinPagedFinderListTeam, RequestedJoinPagedFinderListMember, RequestedJoinPagedFinderContract)
     }
 

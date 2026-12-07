@@ -52,6 +52,7 @@ import jakarta.persistence.criteria.JoinType
 class RequestedJoinCaseAndPageSpec extends GrailsDataTckSpec<GrailsDataHibernate5TckManager> {
 
     void setupSpec() {
+        manager.configuration['grails.gorm.leftJoinAssociationSort'] = false
         manager.configuration['grails.gorm.default.mapping'] = {
             id generator: 'identity'
         }

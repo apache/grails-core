@@ -46,6 +46,7 @@ class PreQueryListenerAssociationCriteriaSpec extends Specification {
                 'dataSource.url'        : 'jdbc:h2:mem:preQueryListenerAssociationCriteria;LOCK_TIMEOUT=10000',
                 'dataSource.dialect'    : H2Dialect.name,
                 'hibernate.hbm2ddl.auto': 'create',
+                'grails.gorm.leftJoinAssociationSort': false,
         ]
         datastore = new HibernateDatastore(DatastoreUtils.createPropertyResolver(config), ListenerClub, ListenerTeam)
         ((ConfigurableApplicationEventPublisher) datastore.applicationEventPublisher).addApplicationListener(listener)

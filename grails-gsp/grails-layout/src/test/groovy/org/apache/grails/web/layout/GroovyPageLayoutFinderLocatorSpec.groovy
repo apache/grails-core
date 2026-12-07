@@ -30,6 +30,7 @@ import org.springframework.mock.web.MockHttpServletRequest
 import org.springframework.mock.web.MockServletContext
 import org.springframework.web.context.support.GenericWebApplicationContext
 import org.springframework.web.servlet.View
+import spock.lang.Requires
 import spock.lang.Specification
 import spock.lang.TempDir
 import spock.lang.Unroll
@@ -64,9 +65,6 @@ class GroovyPageLayoutFinderLocatorSpec extends Specification {
         // A file named ...gsp, which the layout names ../.. and ../WEB-INF.. name once .gsp is added (and, for the
         // second, /WEB-INF removed).
         Files.writeString(views.resolve('...gsp'), 'dots')
-        // A file named .gsp in a directory named theme:, which theme:/. names: cleanPath leaves what precedes a colon.
-        Files.createDirectories(views.resolve('layouts/theme:'))
-        Files.writeString(views.resolve('layouts/theme:/.gsp'), 'theme')
         // Above the project directory, which grails-app/views/../../.. reaches.
         Files.writeString(tempDir.resolve('outside.gsp'), 'outside')
         outside = tempDir.toAbsolutePath().toString().replace('\\', '/')
@@ -115,12 +113,26 @@ class GroovyPageLayoutFinderLocatorSpec extends Specification {
         'main/sub/..'       | '/layouts/main'
         '../layouts/main/.' | '/layouts/main'
         '../../.'           | '/..'
-        'theme:/.'          | '/layouts/theme:/'
-        'theme:/child/..'   | '/layouts/theme:/'
         'main\\\\..'        | '/layouts/main'
         // What is left once the locator removes /WEB-INF starts with two slashes; it is looked up within the views
         // directory, as before.
         '../WEB-INF\\\\layouts/main' | '/WEB-INF//layouts/main'
+    }
+
+    // Windows allows no colon in a file name, so the directory named theme: cannot be made there.
+    @Requires({ !os.windows })
+    @Unroll('a layout name that stays in a directory named theme: names its layout: #name')
+    void 'a layout name that stays in a directory named theme: names its layout'() {
+        given: 'a file named .gsp in a directory named theme:, as cleanPath keeps what precedes the colon in each name'
+        Files.createDirectories(views.resolve('layouts/theme:'))
+        Files.writeString(views.resolve('layouts/theme:/.gsp'), 'theme')
+
+        expect:
+        layoutFinder.getNamedDecorator(request, name, false) != null
+        resolved == ['/layouts/theme:/']
+
+        where:
+        name << ['theme:/.', 'theme:/child/..']
     }
 
     @Unroll('a layout name that cleanPath keeps past a colon names no other layout: #name')
