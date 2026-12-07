@@ -1580,3 +1580,23 @@ name or version of the project or the Grails version changes. Before, `processRe
 the old values in `application.yml`.
 
 No setting keeps the tokens: a test that expects them gets the values of the application instead.
+
+[[grails-7-0-19]]
+=== Grails 7.0.19
+
+==== A Sort Through a Right Join That a Fetch Mode Replaced Keeps Its Null Rows
+
+A query can request a right join for an association and then replace it with a fetch mode, with `select`, with `join` without a join type or with `fetchMode`. Criteria on the association still join it with the right join, so the query lists a `null` row for each instance of the associated class that no queried instance refers to. As of Grails 7.0.19, an order or a sort by a property of the association joins it with the right join too, with GORM for Hibernate:
+
+* A criteria query that orders by the association, as in `Team.createCriteria().list { join('club', JoinType.RIGHT); select('club'); order('club.name') }`, lists a `null` row for a club without a team, and leaves out the teams without a club. It joined the association for the order with an inner join, which left out both, or, with the `grails.gorm.leftJoinAssociationSort` setting, with a left join, which kept the teams without a club and left out the `null` rows.
+* With the `grails.gorm.leftJoinAssociationSort` setting, a where query or a detached criteria sorted by the association, as in `new DetachedCriteria(Team).join('club', JoinType.RIGHT).select('club').list(sort: 'club.name')`, lists the `null` rows and leaves out the teams without a club, as it does without the setting. It joined the association for the sort with a left join.
+
+`count` and the `totalCount` of a paged list count the rows that the list returns.
+
+===== Required Actions
+
+A query that needs the earlier rows requests the join type it wants for the association, such as `join('club', JoinType.LEFT)`, instead of the right join.
+
+==== A Scroll Sorted Through a Collection Leaves the Collection to Be Read
+
+With the `grails.gorm.leftJoinAssociationSort` setting, a criteria query that is scrolled with `scroll` and orders by a property through a collection, as in `Team.createCriteria().scroll { join('members.badge', JoinType.INNER); order('members.contract.name') }`, leaves the collection to be read, as it does without the setting, so the collection holds all of its elements when it is read. It fetched the collection through the left join of the order, and a cursor builds a collection from the rows that it reaches, so the collection held only the elements of the first row of its instance. A scroll still fetches the collection when a left join is requested for it, or for a path through it, as in `join('members', JoinType.LEFT)`.

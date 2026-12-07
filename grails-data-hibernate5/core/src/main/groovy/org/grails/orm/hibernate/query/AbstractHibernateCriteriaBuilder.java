@@ -1699,15 +1699,23 @@ public abstract class AbstractHibernateCriteriaBuilder extends GroovyObjectSuppo
                 aliasMap.put(associationPath, alias);
                 String joinPath = parentAlias != null ? parentAlias + '.' + tokens[i] : associationPath;
                 boolean requestedLeftJoin = isRequestedLeftSortJoin(associationPath);
-                boolean leftJoin = requestedLeftJoin || GrailsHibernateUtil.isLeftJoinAssociationSort(property.getOwner());
+                // a right join that a fetch mode replaced is still the join of an order, as it is of criteria on the
+                // association, so that the order keeps its null rows
+                boolean replacedRightJoin = !(property instanceof ToMany) && supersededJoinTypes.get(associationPath) == JoinType.RIGHT;
+                boolean leftJoin = !replacedRightJoin &&
+                        (requestedLeftJoin || GrailsHibernateUtil.isLeftJoinAssociationSort(property.getOwner()));
                 CriteriaImpl root = criteria instanceof CriteriaImpl ? (CriteriaImpl) criteria : null;
                 boolean pagedCollection = requestedLeftJoin && property instanceof ToMany && root != null &&
                         (root.getMaxResults() != null || root.getFirstResult() != null && root.getFirstResult() > 0);
+                org.hibernate.sql.JoinType joinType = replacedRightJoin ? org.hibernate.sql.JoinType.RIGHT_OUTER_JOIN :
+                        leftJoin ? org.hibernate.sql.JoinType.LEFT_OUTER_JOIN : org.hibernate.sql.JoinType.INNER_JOIN;
                 // Hibernate fetches an unrestricted left collection join even with FetchMode.SELECT.
                 // A neutral with-clause keeps it a sort join and leaves the collection to load separately.
-                criteria.createAlias(joinPath, alias, leftJoin ? org.hibernate.sql.JoinType.LEFT_OUTER_JOIN : org.hibernate.sql.JoinType.INNER_JOIN,
-                        pagedCollection ? Restrictions.sqlRestriction("1=1") : null);
-                if (leftJoin && property instanceof ToMany && GrailsHibernateUtil.keepsSortedCollectionUnfetched(criteria, associationPath)) {
+                criteria.createAlias(joinPath, alias, joinType, pagedCollection ? Restrictions.sqlRestriction("1=1") : null);
+                // a cursor builds a collection from the rows that it reaches, so it fetches the collection through
+                // the left join of an order only when a left join is requested for it
+                if (leftJoin && property instanceof ToMany &&
+                        (GrailsHibernateUtil.keepsSortedCollectionUnfetched(criteria, associationPath) || scroll && !requestedLeftJoin)) {
                     GrailsHibernateUtil.keepCollectionUnfetched(criteria, alias);
                 }
             }

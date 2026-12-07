@@ -996,6 +996,19 @@ Grails 7.0.18 manages Log4j 2.25.6, which changes the Java serialized form of `L
 - `processResources` and `processIntegrationTestResources` run again when the name or version of the project or the Grails version changes. Before, `processResources` could stay up to date and keep the old values.
 - No setting keeps the tokens.
 
+# Grails 7.0.19
+
+## A sort through a right join that a fetch mode replaced
+
+With GORM for Hibernate, an order or a sort by a property of an association whose right join a fetch mode replaced (`join('club', JoinType.RIGHT)` followed by `select('club')`, `join('club')` or `fetchMode('club', ...)`) joins the association with that right join, as criteria on the association do, so the query lists a `null` row for each associated instance that no queried instance refers to and leaves out the instances without the association.
+
+- A criteria query that orders that way joined the association with an inner join (or with a left join under `grails.gorm.leftJoinAssociationSort: true`); a where query or a detached criteria sorted that way joined it with a left join under the setting. Search for `JoinType.RIGHT` followed by `select`, `join` or `fetchMode` of the same association, and an order or a sort through it.
+- To get the earlier rows, request the join type that the query needs, such as `JoinType.LEFT`, instead of the right join.
+
+## A scroll sorted through a collection
+
+With `grails.gorm.leftJoinAssociationSort: true`, a criteria `scroll` that orders by a property through a collection leaves the collection to be read, so it holds all of its elements, as without the setting. It fetched the collection through the left join of the order and held only the elements of the first row of each instance. A left join requested for the collection, or for a path through it, still fetches it with the cursor.
+
 # After the Upgrade
 
 ## Verification Checklist
