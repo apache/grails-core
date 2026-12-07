@@ -133,6 +133,8 @@ Here we find all accounts that have either performed transactions in the last 10
 
 Inside an association block, name the properties of that association plainly, as `date` above. A dotted path such as `likes { eq('tag.name', 'a') }`, which goes through another association of the block, is rejected with a `QueryException`: declare an alias for that association inside the block instead, as in `likes { createAlias('tag', 't'); eq('t.name', 'a') }`. Hibernate 7 accepts the dotted form. When a name in such a path is also an alias declared outside the block with `createAlias`, the path starts at that outer alias in Hibernate 7, so write the local alias form for code that has to run on both.
 
+A `createAlias` inside an association block takes a path relative to that association: in `owner { createAlias('club', 'c'); eq('c.name', 'K1') }` the alias `c` is the club of the owner. A path that starts with `this.`, as in `createAlias('this.club', 'c')`, is written from the queried class, so it is the club of the queried class. A path may go through an embedded component to an association inside it, as in `createAlias('address.country', 'c')`. Hibernate 5 joins an association path once, so declaring two aliases for the same path still fails with `duplicate association path`.
+
 
 ==== Querying with Projections
 

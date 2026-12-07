@@ -134,9 +134,10 @@ abstract class AbstractDetachedCriteria<T> implements Criteria, Cloneable {
         DetachedAssociationCriteria startingAlias = declaredAliasStarting(associationPath)
         associationPath = pathFromDeclaredAlias(associationPath)
         // the first alias of an association names the path itself, so a path that starts with it is that path; a
-        // later alias is a join of its own, and a path that starts with it has to continue from that join
-        String pathFromAlias = startingAlias != null && !startingAlias.is(associationCriteriaMap[startingAlias.associationPath]) ?
-                writtenPath : null
+        // later alias is a join of its own, and a path that starts with it has to continue from that join, as does a
+        // path that starts with an alias that was itself declared from a later alias
+        String pathFromAlias = startingAlias != null && (startingAlias.pathFromAlias != null ||
+                !startingAlias.is(associationCriteriaMap[startingAlias.associationPath])) ? writtenPath : null
         PersistentProperty prop = null
         if (associationPath.contains('.')) {
             def tokens = associationPath.split(/\./)
@@ -171,7 +172,12 @@ abstract class AbstractDetachedCriteria<T> implements Criteria, Cloneable {
         }
         else if (keepsEveryAlias()) {
             // A second alias of a path that already has one is another declaration, not a rename of the first: it
-            // is kept next to it, so both aliases reach the datastore, which decides whether they share a join.
+            // is kept next to it, so both aliases reach the datastore, which decides whether they share a join. An
+            // alias that is declared again for the same path is the declaration that is already there.
+            DetachedAssociationCriteria declared = declaredAliasOf(associationPath, alias)
+            if (declared != null) {
+                return declared
+            }
             associationCriteria = new DetachedAssociationCriteria(a.associatedEntity.javaClass, a, associationPath, alias)
             associationCriteria.pathFromAlias = pathFromAlias
             add(associationCriteria)
@@ -190,6 +196,18 @@ abstract class AbstractDetachedCriteria<T> implements Criteria, Cloneable {
     private String pathFromDeclaredAlias(String associationPath) {
         DetachedAssociationCriteria starting = declaredAliasStarting(associationPath)
         starting == null ? associationPath : starting.associationPath + associationPath.substring(associationPath.indexOf('.'))
+    }
+
+    private DetachedAssociationCriteria declaredAliasOf(String associationPath, String alias) {
+        for (Query.Criterion criterion in criteria) {
+            if (criterion instanceof DetachedAssociationCriteria) {
+                DetachedAssociationCriteria declared = (DetachedAssociationCriteria) criterion
+                if (declared.associationPath == associationPath && declared.alias == alias) {
+                    return declared
+                }
+            }
+        }
+        null
     }
 
     private DetachedAssociationCriteria declaredAliasStarting(String associationPath) {

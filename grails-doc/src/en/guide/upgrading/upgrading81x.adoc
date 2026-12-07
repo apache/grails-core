@@ -98,3 +98,25 @@ A filter registered at exactly `Ordered.HIGHEST_PRECEDENCE` through a `FilterReg
 ===== Required Actions
 
 For most applications **no changes are required**. Check that packaged stylesheets and scripts with non-ASCII characters are in the charset their responses now declare: UTF-8, or the encoding `grails.filter.encoding` names. When `grails.filter.encoding` is not UTF-8, check that clients sending a PUT, PATCH or DELETE form without a charset encode it in that encoding, as a POST form already had to be. A filter that has to run before the encoding filter can be registered at `Ordered.HIGHEST_PRECEDENCE` through a `FilterRegistrationBean`; a filter that reads request parameters needs a later order than that. Check filters ordered at `GrailsFilters.CHARACTER_ENCODING_FILTER.order + 1`, which now run ahead of `FormContentFilter` and the security headers filter.
+
+==== 6. `createAlias` Inside an Association Block on Hibernate 5
+
+On Hibernate 5, `createAlias` inside an association block of a criteria query now works. The path is relative to the association of the block, as it is on Hibernate 7, and a path that starts with `this.` is written from the queried class:
+
+[source,groovy]
+----
+Pet.withCriteria {
+    owner {
+        createAlias('club', 'c')
+        eq('c.name', 'K1')
+    }
+}
+----
+
+On 8.0 this threw a `QueryException` (`could not resolve property: owner_alias1`), as did `createAlias('address.country', 'c')` for an association inside an embedded component, so no query that ran changes its result. A second alias declared for a path that already has one is still refused with `duplicate association path`.
+
+A `DetachedCriteria` also accepts an alias path that starts with an alias it declared earlier: after `createAlias('children', 'c')` the path `'c.related'` is `children.related`. It failed with `Argument [c.related] is not an association` before.
+
+===== Required Actions
+
+None. If a criteria query inside a block used a path written from the queried class, write it with the `this.` prefix.
