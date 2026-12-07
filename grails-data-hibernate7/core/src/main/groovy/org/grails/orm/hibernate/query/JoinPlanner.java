@@ -49,6 +49,7 @@ final class JoinPlanner {
     private final Map<String, String> aliasPaths = new HashMap<>();
     private final Map<String, String> pathOwners = new HashMap<>();
     private final Map<String, JoinType> lastAliasTypes = new HashMap<>();
+    private final Set<String> replacedByFetchMode = new HashSet<>();
     private final Set<String> createdAliases = new HashSet<>();
     private JoinPlan target;
     private int disjunctions;
@@ -75,11 +76,17 @@ final class JoinPlanner {
             if (hibernateQuery != null) {
                 hibernateQuery.getAliases().forEach(alias -> declareAlias(alias, ""));
             }
-            scan(criteria.getCriteria(), "", criteria.getJoinTypes());
+            scan(criteria.getCriteria(), "", requestedJoinTypes(criteria));
         }
         // createAlias configures the join type of its path as well, so a join type that is the type of the last
         // alias of the path is that alias again, and any other one was configured after the aliases
         plan.configuredTypes().forEach((path, joinType) -> {
+            if (replacedByFetchMode.contains(path) && !plan.names(path)) {
+                // a join type that a fetch mode replaced is kept for the join that criteria or a sort make of the
+                // association itself: without criteria on it, it decides nothing for the paths above it
+                plan.overrideOnly(path, joinType);
+                return;
+            }
             if (lastAliasTypes.get(path) != joinType) {
                 plan.override(path, joinType);
             }
@@ -87,12 +94,52 @@ final class JoinPlanner {
         return plan;
     }
 
-    private static void configure(JoinPlan plan, String scope, DetachedCriteria<?> owner) {
-        owner.getJoinTypes().forEach((path, joinType) -> {
-            if (!path.contains(HibernateCriteriaBuilder.ALIAS_SEPARATOR)) {
+    /**
+     * The join types that criteria request for their associations. A fetch mode that was requested for an
+     * association after a join type replaces the join type for what the query fetches, but the join that criteria
+     * on the association make keeps it.
+     */
+    private static Map<String, JoinType> requestedJoinTypes(DetachedCriteria<?> owner) {
+        Map<String, JoinType> superseded = owner.getSupersededJoinTypes();
+        if (superseded.isEmpty()) {
+            return owner.getJoinTypes();
+        }
+        Map<String, JoinType> joinTypes = new HashMap<>(superseded);
+        joinTypes.putAll(owner.getJoinTypes());
+        return joinTypes;
+    }
+
+    private void configure(JoinPlan plan, String scope, DetachedCriteria<?> owner) {
+        requestedJoinTypes(owner).forEach((path, joinType) -> {
+            if (!path.contains(HibernateCriteriaBuilder.ALIAS_SEPARATOR) && (!scope.isEmpty() || decidesJoins(path, joinType))) {
                 plan.configure(join(scope, path), joinType);
+                if (!owner.getJoinTypes().containsKey(path)) {
+                    replacedByFetchMode.add(join(scope, path));
+                }
             }
         });
+    }
+
+    /**
+     * Whether a join type requested for a path of the queried class decides the joins of the query. A path whose
+     * names are not all associations, as {@code author.name}, has nothing to join, so its join type decides nothing
+     * and the join that a sort makes through the association, as {@code sort('author.name')}, is the join without
+     * it, as with Hibernate 5, whose where queries and detached criteria only count a left join requested for an
+     * association below the association that a sort joins. A criteria query of Hibernate 5 counts a left join
+     * requested for any path below it, so a left join that a criteria query requests still decides that join.
+     */
+    private boolean decidesJoins(String path, JoinType joinType) {
+        if (joinType == JoinType.LEFT && hibernateQuery != null && hibernateQuery.isRowForEachElement()) {
+            return true;
+        }
+        PersistentEntity current = criteria.getPersistentEntity();
+        for (String name : path.split("\\.")) {
+            if (!((current != null ? current.getPropertyByName(name) : null) instanceof Association<?> association)) {
+                return false;
+            }
+            current = association.getAssociatedEntity();
+        }
+        return true;
     }
 
     private void scan(List<Query.Criterion> criteria, String scope, Map<String, JoinType> ownerJoinTypes) {
@@ -163,7 +210,7 @@ final class JoinPlanner {
         if (block.getAlias() != null) {
             aliasPaths.put(block.getAlias(), path);
         }
-        scan(block.getCriteria(), path, block.getJoinTypes());
+        scan(block.getCriteria(), path, requestedJoinTypes(block));
     }
 
     /**

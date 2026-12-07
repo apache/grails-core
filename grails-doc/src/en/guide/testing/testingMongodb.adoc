@@ -86,6 +86,8 @@ For integration tests, Spock global extensions start a single MongoDB container 
 
 The extension stops a container it started when the test run ends. It does not stop an existing MongoDB server.
 
+Since Grails 7.0.18, if MongoDB is not listening on port `27017` and the container cannot be started, for example because Docker is not available, every specification annotated with `@Integration` fails with the reason, and the other specifications still run.
+
 == MongoDB Container Version
 
 The MongoDB image version defaults to `7.0.19`. Override it with the `mongodbContainerVersion` system property:
