@@ -892,7 +892,9 @@ public class DetachedCriteriaTransformer extends ClassCodeVisitorSupport {
                         type = associationTypeFromGenerics;
                         associationPropertyNames = getPropertyNamesForAssociation(associationTypeFromGenerics);
                     } else {
-                        embeddedBlock = true;
+                        // embedded only when the class that owns the property says so: a class that is no entity at compile time may be
+                        // one that is registered and enhanced as an entity at runtime
+                        embeddedBlock = isDeclaredEmbedded(currentClassNode, methodName);
                     }
                 }
                 if (associationPropertyNames == null) {
@@ -904,7 +906,7 @@ public class DetachedCriteriaTransformer extends ClassCodeVisitorSupport {
                 // the block of an entity inside the block of an embedded value, or of a collection of entities, is built over the entity, so
                 // an aggregate in it is built over an entity as it is anywhere else: the embedded properties it is inside of are set aside
                 // until it ends. The block of a collection of another class, one that is no entity, keeps them
-                java.util.ArrayDeque<String> outerEmbedded = setAsideEmbedded(type);
+                java.util.ArrayDeque<String> outerEmbedded = setAsideEmbedded(type, existing, methodName);
                 try {
                     if (type != null) {
                         if (enteredEmbedded) {
@@ -1086,17 +1088,36 @@ public class DetachedCriteriaTransformer extends ClassCodeVisitorSupport {
     /**
      * Sets the embedded properties that the query is inside of aside when it enters an entity, however it gets there: the block of
      * the entity, or a dotted path to it. What follows is built over the entity, so an aggregate in it is built over an entity as it
-     * is anywhere else. The class that is no entity, one of a collection of another class or an embedded value, keeps them.
+     * is anywhere else. A property that the class which owns it declares embedded keeps them; any other property is an association,
+     * also when its class is no entity at compile time, as it may be registered as one when the application runs.
      *
+     * @param owner the class that has the property
      * @return what to give back to {@link #restoreEmbedded}, or null when nothing was set aside
      */
-    private java.util.ArrayDeque<String> setAsideEmbedded(ClassNode type) {
-        if (type == null || embeddedPath.isEmpty() || !AstUtils.isDomainClass(type)) {
+    private java.util.ArrayDeque<String> setAsideEmbedded(ClassNode type, ClassNode owner, String propertyName) {
+        if (type == null || embeddedPath.isEmpty() || isDeclaredEmbedded(owner, propertyName)) {
             return null;
         }
         java.util.ArrayDeque<String> outer = new java.util.ArrayDeque<>(embeddedPath);
         embeddedPath.clear();
         return outer;
+    }
+
+    /**
+     * Whether the class, or one it extends, lists the property in its {@code static embedded}, as {@code static embedded = ['stats']} does.
+     */
+    private static boolean isDeclaredEmbedded(ClassNode owner, String propertyName) {
+        for (ClassNode node = owner; node != null && !node.equals(ClassHelper.OBJECT_TYPE); node = node.getSuperClass()) {
+            org.codehaus.groovy.ast.FieldNode field = node.getDeclaredField("embedded");
+            if (field != null && field.isStatic() && field.getInitialExpression() instanceof org.codehaus.groovy.ast.expr.ListExpression) {
+                for (Expression element : ((org.codehaus.groovy.ast.expr.ListExpression) field.getInitialExpression()).getExpressions()) {
+                    if (element instanceof ConstantExpression && propertyName.equals(((ConstantExpression) element).getValue())) {
+                        return true;
+                    }
+                }
+            }
+        }
+        return false;
     }
 
     private void restoreEmbedded(java.util.ArrayDeque<String> outer) {
@@ -1176,6 +1197,7 @@ public class DetachedCriteriaTransformer extends ClassCodeVisitorSupport {
                     ClosureAndArguments closureAndArguments = new ClosureAndArguments(variableScope);
 
                     ArgumentListExpression arguments = closureAndArguments.getArguments();
+                    ClassNode ownerType = currentType;
                     ClassNode type = getPropertyTypeFromGenerics(associationMethodCall, currentType);
 
                     if (type == null) break;
@@ -1190,7 +1212,7 @@ public class DetachedCriteriaTransformer extends ClassCodeVisitorSupport {
                         String associationProperty = pe.getPropertyAsString();
                         List<String> associationPropertyNames = getPropertyNamesForAssociation(type);
                         ClassNode existing = this.currentClassNode;
-                        java.util.ArrayDeque<String> outerEmbedded = setAsideEmbedded(type);
+                        java.util.ArrayDeque<String> outerEmbedded = setAsideEmbedded(type, ownerType, associationMethodCall);
                         try {
 
                             this.currentClassNode = type;
@@ -1235,6 +1257,8 @@ public class DetachedCriteriaTransformer extends ClassCodeVisitorSupport {
                         ArgumentListExpression arguments = closureAndArguments.getArguments();
 
                         ClassNode existing = this.currentClassNode;
+                        // a class that is no entity at compile time is embedded only when the owner declares it so
+                        java.util.ArrayDeque<String> outerEmbedded = setAsideEmbedded(type, classNode, actualPropertyName);
                         try {
                             this.currentClassNode = type;
                             if (functionName != null) {
@@ -1244,6 +1268,7 @@ public class DetachedCriteriaTransformer extends ClassCodeVisitorSupport {
                             }
                         } finally {
                             this.currentClassNode = existing;
+                            restoreEmbedded(outerEmbedded);
                         }
 
                         MethodCallExpression embeddedDelegateCall = new MethodCallExpression(new VariableExpression("delegate"), actualPropertyName, arguments);
@@ -1251,7 +1276,13 @@ public class DetachedCriteriaTransformer extends ClassCodeVisitorSupport {
                         newCode.addStatement(new ExpressionStatement(embeddedDelegateCall));
                     }
                     else {
-                        addCriteriaCallMethodExpression(newCode, operator, pe, oppositeSide, associationProperty, Collections.<String>emptyList(), false, variableScope);
+                        // a class of the application that is no entity at compile time: embedded only when the owner declares it so
+                        java.util.ArrayDeque<String> outerEmbedded = setAsideEmbedded(type, classNode, actualPropertyName);
+                        try {
+                            addCriteriaCallMethodExpression(newCode, operator, pe, oppositeSide, associationProperty, Collections.<String>emptyList(), false, variableScope);
+                        } finally {
+                            restoreEmbedded(outerEmbedded);
+                        }
                     }
                 }
                 else {
@@ -1270,7 +1301,7 @@ public class DetachedCriteriaTransformer extends ClassCodeVisitorSupport {
                         sourceUnit.getErrorCollector().addError(new LocatedMessage("Cannot query property \"" + associationProperty + "\" - no such property on class " + type.getName() + " exists.", Token.newString(propertyName, pe.getLineNumber(), pe.getColumnNumber()), sourceUnit));
                     }
                     ClassNode existing = this.currentClassNode;
-                    java.util.ArrayDeque<String> outerEmbedded = setAsideEmbedded(type);
+                    java.util.ArrayDeque<String> outerEmbedded = setAsideEmbedded(type, classNode, actualPropertyName);
                     try {
                         this.currentClassNode = type;
                         if (functionName != null) {

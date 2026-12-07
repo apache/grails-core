@@ -123,6 +123,8 @@ class ${name}Category {
 }
 
 class ${name}Tag {
+    Long id
+    Long version
     Integer qty
 }
 
@@ -130,7 +132,9 @@ class ${name}Middle {
     Integer qty
     ${name}Category category
     List<${name}Tag> tags
+    ${name}Tag plain
     List<${name}Category> categories
+    static embedded = ['tags']
 }
 
 @ApplyDetachedCriteriaTransform
@@ -159,7 +163,8 @@ class ${name} {
             'an embedded value in an entity in one'          : 'stats { category { inner { QUERY } } }',
             'an entity outside any embedded value'           : 'direct { QUERY }',
             'an embedded value in an entity'                 : 'direct { inner { QUERY } }',
-            'a collection of a class that is no entity in an embedded value': 'stats { tags { QUERY } }',
+            'a collection that the class declares embedded, in an embedded value': 'stats { tags { QUERY } }',
+            'a class that is no entity at compile time and is not declared embedded, in an embedded value': 'stats { plain { QUERY } }',
             'a collection of entities in an embedded value'  : 'stats { categories { QUERY } }',
     ].asImmutable()
 
@@ -172,7 +177,8 @@ class ${name} {
             'an entity outside any embedded value'                        : ['direct.qty > QUERY', false],
             'an entity of an entity outside any embedded value'           : ['direct.other.qty > QUERY', false],
             'an embedded value of an entity in an embedded value'         : ['stats { category.inner.qty > QUERY }', true],
-            'a collection of a class that is no entity in an embedded value': ['stats { tags.qty > QUERY }', true],
+            'a collection that the class declares embedded, in an embedded value': ['stats { tags.qty > QUERY }', true],
+            'a class that is no entity at compile time and is not declared embedded, in an embedded value': ['stats { plain.qty > QUERY }', false],
     ].asImmutable()
 
     void "the call #receiver#function(#arguments) compared with the property of #path as a dotted path is #outcome"() {
@@ -217,9 +223,45 @@ class ${name} {
         where:
         [path, function, receiver, arguments] << [BLOCK_PATHS.keySet().toList(), ['avg', 'max', 'sum', 'count'], ['', 'helpers.'], ['qty', '']].combinations()
         refused = path in ['an embedded value', 'an embedded value in an entity in one', 'an embedded value in an entity',
-                           'a collection of a class that is no entity in an embedded value'] && receiver == '' && arguments == 'qty'
-        innermostEmbedded = path in ['an embedded value', 'a collection of a class that is no entity in an embedded value'] ? 'stats' : 'inner'
+                           'a collection that the class declares embedded, in an embedded value'] && receiver == '' && arguments == 'qty'
+        innermostEmbedded = path in ['an embedded value', 'a collection that the class declares embedded, in an embedded value'] ? 'stats' : 'inner'
         outcome = refused ? 'refused' : 'compiled'
+    }
+
+    void "a class that is no entity at compile time and has no static embedded takes the aggregate in its block, as it is registered as an entity when the application runs"() {
+        given:
+        String name = nextName()
+
+        when:
+        new GroovyClassLoader().parseClass("""
+import grails.gorm.annotation.Entity
+import org.grails.datastore.gorm.query.transform.ApplyDetachedCriteriaTransform
+
+class ${name}Category {
+    Long id
+    Long version
+    Integer qty
+}
+
+@ApplyDetachedCriteriaTransform
+@Entity
+class ${name} {
+    Integer qty
+    ${name}Category category
+
+    static query() {
+        ${name}.where {
+            category { ${query} }
+        }
+    }
+}
+""")
+
+        then:
+        noExceptionThrown()
+
+        where:
+        query << ['qty > avg(qty)', 'qty > max(qty)', 'qty > sum(qty)', 'qty > count(qty)']
     }
 
     void "a name the query declares or reads is not taken for the parameter of the generated closure: #kind #variable #position #function"() {
