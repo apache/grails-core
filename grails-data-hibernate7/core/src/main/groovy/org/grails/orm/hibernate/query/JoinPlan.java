@@ -60,6 +60,14 @@ final class JoinPlan {
         forEachAncestor(path, ancestor -> merge(inherited, ancestor, joinType));
     }
 
+    /**
+     * Replaces the join type declared for a path, as {@link #override(String, JoinType)} does, without deciding
+     * anything for the paths above it.
+     */
+    void overrideOnly(String path, JoinType joinType) {
+        declared.put(path, joinType);
+    }
+
     Map<String, JoinType> configuredTypes() {
         return configured;
     }
@@ -69,6 +77,13 @@ final class JoinPlan {
      */
     JoinType configured(String path) {
         return configured.get(path);
+    }
+
+    /**
+     * Whether an alias, an association block or a dotted property names exactly this path.
+     */
+    boolean names(String path) {
+        return declared.containsKey(path) || mentioned.contains(path);
     }
 
     /**
