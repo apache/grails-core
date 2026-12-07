@@ -167,13 +167,19 @@ class FetchJoinToOneSpec extends HibernateGormDatastoreSpec {
         session.clear()
 
         when:
-        List<String> labels = call(request)*.label
+        long before = statements()
+        List<FjTrip> trips = call(request)
+        List<String> labels = trips*.label
 
         then: 'the sort joins the association as it does without the mapped fetch: with the setting the trip without a destination stays, without it the trip is left out'
         leftJoinSort ? labels.sort(false) == ['first', 'missing', 'second'] : labels == ['first', 'second']
 
+        and: 'the mapped fetch still loads the destination of each sorted trip, in the same statement'
+        statements() - before <= 2
+        trips.findAll { it.destination != null }.every { Hibernate.isInitialized(it.destination) }
+
         where:
-        request << ['list', 'criteria builder', 'dynamic finder']
+        request << ['list', 'criteria builder', 'dynamic finder', 'where query', 'detached criteria', 'map sort']
     }
 
     void "the first page and the total of a sort by a join-mapped association are those of the sort without the mapped fetch"() {
@@ -190,6 +196,7 @@ class FetchJoinToOneSpec extends HibernateGormDatastoreSpec {
         then:
         page.size() == 1
         page.totalCount == (leftJoinSort ? 3 : 2)
+        page*.label.every { it in ['first', 'second', 'missing'] }
         leftJoinSort || page*.label == ['first']
     }
 
@@ -197,6 +204,9 @@ class FetchJoinToOneSpec extends HibernateGormDatastoreSpec {
         switch (request) {
             case 'list': return FjTrip.list(sort: 'destination.city')
             case 'criteria builder': return FjTrip.createCriteria().list(sort: 'destination.city') { }
+            case 'where query': return FjTrip.where { label != 'none' }.list(sort: 'destination.city')
+            case 'detached criteria': return new DetachedCriteria(FjTrip).build { ne('label', 'none') }.list(sort: 'destination.city')
+            case 'map sort': return FjTrip.list(sort: 'destination.city', order: 'asc')
             default: return FjTrip.findAllByLabelNotEqual('none', [sort: 'destination.city'])
         }
     }
