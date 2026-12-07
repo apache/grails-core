@@ -159,6 +159,34 @@ class PruneGeneratedFactoriesSpec extends Specification {
         generated.text == sourceText
     }
 
+    void 'forwarded action falls back to the registering task destination when the running AbstractCompile task has none'() {
+        given:
+        compiled('example.KeepHandler')
+        write(generated, 'grails.core.ArtefactHandler=example.GoneHandler,example.KeepHandler\n')
+        GroovyCompile unset = project.tasks.register('compileUnsetGroovy', GroovyCompile).get()
+        assert !unset.destinationDirectory.present
+
+        when: 'the action registered on compileGroovy is forwarded to a GroovyCompile task with no destination'
+        PruneGeneratedFactories.register(project, compileGroovy, PruneGeneratedFactories.GRAILS_FACTORIES_LOCATION, [HAND_AUTHORED])
+        compileGroovy.actions.last().execute(unset)
+
+        then:
+        load(generated) == ['grails.core.ArtefactHandler': 'example.KeepHandler']
+    }
+
+    void 'two-argument constructor leaves an AbstractCompile task with no destination alone'() {
+        given:
+        GroovyCompile unset = project.tasks.register('compileUnsetGroovy', GroovyCompile).get()
+        Action<Task> action = new PruneGeneratedFactories(PruneGeneratedFactories.GRAILS_FACTORIES_LOCATION,
+                [new File(projectDir, HAND_AUTHORED)])
+
+        when:
+        action.execute(unset)
+
+        then:
+        noExceptionThrown()
+    }
+
     void 'an explicitly supplied destination is used when an AbstractCompile task runs the action'() {
         given: 'a stale entry in compileGroovy destination that must be left alone'
         String compileGroovyText = 'grails.core.ArtefactHandler=example.SourceGoneHandler\n'

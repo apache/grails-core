@@ -85,7 +85,8 @@ class PruneGeneratedFactories implements Action<Task> {
 
     /**
      * @param registeringTaskDirectory the destination directory of the task the action was registered
-     *        on, used only when neither a directory was given nor the running task is a compile task
+     *        on, used only when no directory was given and the running task is not a compile task or has
+     *        no destination
      */
     private PruneGeneratedFactories(String factoriesLocation, List<File> handAuthoredFiles,
                                     Provider<Directory> destinationDirectory, Provider<Directory> registeringTaskDirectory) {
@@ -113,11 +114,11 @@ class PruneGeneratedFactories implements Action<Task> {
     @Override
     void execute(Task task) {
         File classesDirectory = destinationDirectory?.getOrNull()?.asFile
+        if (classesDirectory == null && task instanceof AbstractCompile) {
+            classesDirectory = ((AbstractCompile) task).destinationDirectory.getOrNull()?.asFile
+        }
         if (classesDirectory == null) {
-            Provider<Directory> runningDirectory = task instanceof AbstractCompile
-                    ? ((AbstractCompile) task).destinationDirectory
-                    : registeringTaskDirectory
-            classesDirectory = runningDirectory?.getOrNull()?.asFile
+            classesDirectory = registeringTaskDirectory?.getOrNull()?.asFile
         }
         if (classesDirectory == null) {
             return
