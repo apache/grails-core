@@ -1593,7 +1593,8 @@ As of 8.0.1, an aggregate on the right of a comparison, such as `stats { qty > a
 
 - A block is taken for an embedded property only when the class that owns the property lists it in its `static embedded`. A property whose class is no entity at compile time but is registered as one when the application runs is not refused.
 - An aggregate on a property of an entity that the block reaches is not refused, whether by its own block, `stats { category { qty > avg(qty) } }`, or by a dotted path, `stats { category.qty > avg('qty') }`.
-- Only the plain form, a call that takes the one property it is computed over, such as `avg(qty)`, is refused. A call of the same name with no argument or with several, or on another receiver, is a value and compiles as before.
+- The check sees `static embedded` only when it is written in the source that is compiled with the query, as a list of strings, on the class or on a class it extends. An owner that comes from a compiled library, a list that is built in another way, or an embedded class that is itself an entity at compile time is not seen: the aggregate is not refused and fails when the query runs, as before.
+- Only the plain form, a call that takes the one property it is computed over, such as `avg(qty)`, is refused. A call of the same name with no argument or with several, or on another receiver, is a value and compiles as before. The form `avg(qty).of { ... }` is not checked and fails when the query runs, as before.
 - Search the `where` queries and `@Where` closures for an aggregate inside the block of an embedded property. Compare with a value computed before the query, or write the aggregate on a property of the entity itself.
 
 ## Map Entries Named `properties` or `metaClass`
