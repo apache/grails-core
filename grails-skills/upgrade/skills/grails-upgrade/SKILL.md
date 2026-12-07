@@ -1245,6 +1245,19 @@ Stack trace filtering emits to the `StackTrace` logger under a setting.
 - The two settings interact. With both enabled, a request exception with N causes produces N+1 `StackTrace` records: one from the resolver and one for each throwable the filter visits.
 - Search the logging configuration for the `StackTrace` logger and for tooling that counts or parses its records. The "Logging Full Stack Traces" section of the guide has a matrix of the four combinations.
 
+# Grails 7.1.8
+
+The sections of this part come from the guide chapter "Upgrading from Grails 7.0 to Grails 7.1".
+
+## `@info.app.*@` tokens in the resources of the test phases
+
+The resources task of every test phase, such as `processIntegrationTestResources` or that of a `functionalTest` phase declared in `build.gradle`, now replaces the `@info.app.name@`, `@info.app.version@` and `@info.app.grailsVersion@` tokens, as `processResources` does in the main resources. Before, the tests of a phase read the `application.yml` of `grails-app/conf` with the tokens: `info.app.name`, `info.app.version` and `info.app.grailsVersion`, and the name, version and Grails version of `grailsApplication.metadata`, were the tokens, and every plugin was logged as possibly not compatible with the Grails version `@info.app.grailsVersion@`. As of 7.1.8 they are the values of the application.
+
+- Search the tests of every test phase for `@info.app.` and for assertions on the name, version or Grails version of `grailsApplication.metadata`, and expect the values of the application instead of the tokens.
+- Only the `*.groovy`, `*.yml` and `*.xml` files that contain a token are filtered; the other files are copied unchanged. `grails-app/conf` stays a resource directory of the test phases, so they still get the `spring/resources.groovy` of a plugin.
+- `processResources` and the resources tasks of the test phases run again when the name or version of the project or the Grails version changes. Before, `processResources` could stay up to date and keep the old values.
+- No setting keeps the tokens.
+
 # After the Upgrade
 
 ## Verification Checklist

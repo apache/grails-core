@@ -34,6 +34,7 @@ import org.apache.tools.ant.filters.ReplaceTokens
 import org.gradle.api.DefaultTask
 import org.gradle.api.GradleException
 import org.gradle.api.JavaVersion
+import org.gradle.api.NamedDomainObjectContainer
 import org.gradle.api.NamedDomainObjectProvider
 import org.gradle.api.Plugin
 import org.gradle.api.Project
@@ -143,7 +144,7 @@ class GrailsGradlePlugin extends GroovyPlugin {
 
         enableNative2Ascii(project, grailsVersion)
 
-        configureIntegrationTestResources(project, grailsVersion)
+        configureTestPhaseResources(project, grailsVersion)
 
         configureAssetCompilation(project)
 
@@ -974,23 +975,26 @@ ${importStatements}
     }
 
     /**
-     * The integration tests have {@code grails-app/conf} as a resource directory of their own, which comes before the
-     * main resources on their classpath, so replace the tokens in their resources as {@code processResources} does in
-     * the main resources. Otherwise, they read the tokens of {@code application.yml} instead of the name, version and
-     * Grails version of the application. Only the files that contain a token are filtered, so that the others are
-     * copied unchanged, whatever their encoding.
+     * The test phases, such as the integration tests, have {@code grails-app/conf} as a resource directory of their
+     * own, which comes before the main resources on their classpath, so replace the tokens in their resources as
+     * {@code processResources} does in the main resources. Otherwise, they read the tokens of {@code application.yml}
+     * instead of the name, version and Grails version of the application. Only the files that contain a token are
+     * filtered, so that the others are copied unchanged, whatever their encoding.
      */
-    protected void configureIntegrationTestResources(Project project, String grailsVersion) {
-        SourceSet integrationTest = SourceSets.findSourceSet(project, IntegrationTestGradlePlugin.INTEGRATION_TEST_SOURCE_SET_NAME)
-        if (integrationTest == null) {
+    protected void configureTestPhaseResources(Project project, String grailsVersion) {
+        NamedDomainObjectContainer<TestPhase> testPhases = project.extensions.findByName(TestPhasesGradlePlugin.EXTENSION_NAME) as NamedDomainObjectContainer<TestPhase>
+        if (testPhases == null) {
             return
         }
-        project.tasks.named(integrationTest.processResourcesTaskName, ProcessResources).configure { ProcessResources task ->
-            Map<String, String> replaceTokens = resolveReplaceTokens(project, grailsVersion)
-            task.inputs.property('replaceTokens', replaceTokens)
-            task.filesMatching(['**/*.groovy', '**/*.yml', '**/*.xml']) { FileCopyDetails details ->
-                if (shouldReplaceTokens(details, task.filteringCharset, replaceTokens)) {
-                    details.filter([tokens: replaceTokens], ReplaceTokens)
+        testPhases.configureEach { TestPhase phase ->
+            SourceSet phaseSourceSet = SourceSets.findSourceSet(project, phase.name)
+            project.tasks.named(phaseSourceSet.processResourcesTaskName, ProcessResources).configure { ProcessResources task ->
+                Map<String, String> replaceTokens = resolveReplaceTokens(project, grailsVersion)
+                task.inputs.property('replaceTokens', replaceTokens)
+                task.filesMatching(['**/*.groovy', '**/*.yml', '**/*.xml']) { FileCopyDetails details ->
+                    if (shouldReplaceTokens(details, task.filteringCharset, replaceTokens)) {
+                        details.filter([tokens: replaceTokens], ReplaceTokens)
+                    }
                 }
             }
         }
