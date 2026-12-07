@@ -929,7 +929,8 @@ abstract class AbstractDetachedCriteria<T> implements Criteria, Cloneable {
     @CompileStatic
     AbstractDetachedCriteria<T> clone() {
         // a copy made before the deferred query has run carries the query, as the criteria it copies does; the lock makes the
-        // copy wait for a run on another thread, so that a copy is never half built
+        // copy wait for a run on another thread, so that a copy is never half built. A copy that overlaps the first run on
+        // another thread therefore carries the result of that run and not the query
         synchronized (this) {
             AbstractDetachedCriteria criteria = newInstance()
             Map<DetachedAssociationCriteria, DetachedAssociationCriteria> associationCopies = new IdentityHashMap<>()
@@ -1010,9 +1011,8 @@ abstract class AbstractDetachedCriteria<T> implements Criteria, Cloneable {
     }
 
     /**
-     * The projection list over the given list, owned by this criteria: its methods run the deferred query of this
-     * criteria first. A copy must build its own through this method, because an inner class belongs to the
-     * criteria whose code creates it.
+     * The projection list over the given list, owned by this criteria. A copy must build its own through this method,
+     * because an inner class belongs to the criteria whose code creates it, and a subclass can return its own kind.
      */
     protected ProjectionList newProjectionList(List<Query.Projection> projections) {
         new DetachedProjections(projections)

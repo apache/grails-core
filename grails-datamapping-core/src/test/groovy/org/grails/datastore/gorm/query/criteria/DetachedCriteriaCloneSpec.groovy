@@ -71,6 +71,25 @@ class DetachedCriteriaCloneSpec extends Specification {
         criteria.@lazyQuery == null
     }
 
+    void "a clone made while a junction is open adds to the open junction of the original"() {
+        given:
+        def criteria = new DetachedCriteria(TestEntity)
+        def derived = null
+
+        when:
+        criteria.or {
+            eq('name', 'A')
+            derived = criteria.clone()
+            derived.add(new Query.Equals('first', 'B'))
+        }
+
+        then: 'the open junction is not part of the criteria tree, so the clone shares it with the original, as it always did'
+        criteria.@criteria.size() == 1
+        criteria.@criteria[0] instanceof Query.Disjunction
+        criteria.@criteria[0].criteria*.property == ['name', 'first']
+        derived.@criteria.isEmpty()
+    }
+
     void "a clone owns its projection list"() {
         given:
         def criteria = new DetachedCriteria(TestEntity)
