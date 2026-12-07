@@ -45,7 +45,7 @@ class GenericGroovyTemplateResolver implements TemplateResolver {
     public static final char DOT_CHAR = '.' as char
     public static final char UNDERSCORE_CHAR = '_' as char
 
-    /** The separators a resource loader and Windows read in a path: {@code /} and {@code \}. */
+    /** The separators Windows reads in a path: {@code /} and {@code \}. */
     private static final Pattern SEPARATORS = Pattern.compile('[/\\\\]')
 
     File baseDir = BuildSettings.BASE_DIR ? new File(BuildSettings.BASE_DIR, GrailsResourceUtils.VIEWS_DIR_PATH) : null
@@ -83,10 +83,10 @@ class GenericGroovyTemplateResolver implements TemplateResolver {
 
     /**
      * Whether a template path reaches above the directory it is resolved in: whether a {@code ..} segment climbs
-     * above its start, with its segments separated by {@code /}, as a file is looked up on Unix, or by {@code /} and
-     * {@code \}, as on Windows. A {@code \} is part of a file name on Unix, so a directory named {@code a\b} is one
-     * directory there, not two. An empty or {@code .} segment is not a directory, so a {@code ..} after one climbs
-     * out of the directory before it.
+     * above its start, with its segments separated as the file system that opens the template separates them: by
+     * {@code /} on Unix, and by {@code /} and {@code \} on Windows. A {@code \} is part of a file name on Unix, so a
+     * directory named {@code a\b} is one directory there, not two. An empty or {@code .} segment is not a directory,
+     * so a {@code ..} after one climbs out of the directory before it.
      *
      * @param path the path of a template
      * @return true if the path names no template because it reaches above the directory it is resolved in
@@ -95,7 +95,7 @@ class GenericGroovyTemplateResolver implements TemplateResolver {
         if (path == null) {
             return false
         }
-        return climbsAboveStart(path.split('/')) || climbsAboveStart(SEPARATORS.split(path))
+        return climbsAboveStart(File.separatorChar == ('\\' as char) ? SEPARATORS.split(path) : path.split('/'))
     }
 
     private static boolean climbsAboveStart(String[] segments) {
