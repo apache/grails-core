@@ -126,6 +126,34 @@ class DefaultGroovyPageLocatorSpec extends Specification {
         locator.findPage('/shared/plugin.gsp') != null
     }
 
+    @Requires({ !os.windows })
+    void 'a binary plugin\'s project directory checks a URI as the file system reads it, whatever the locator checks'() {
+        given: 'a binary plugin whose views directory has a directory named w\\x, which Unix reads as one name'
+        Path pluginDir = tempDir.resolve('plugin')
+        Files.createDirectories(pluginDir.resolve('grails-app/views/w\\x'))
+        Files.createDirectories(pluginDir.resolve('grails-app/views/shared'))
+        Files.writeString(pluginDir.resolve('grails-app/views/shared/plugin.gsp'), 'plugin')
+        Files.writeString(pluginDir.resolve('grails-app/outside.gsp'), 'outside')
+
+        and: 'a locator whose own check passes every URI, as a subclass that checks a URI as its search paths read it'
+        DefaultGroovyPageLocator passingLocator = new DefaultGroovyPageLocator() {
+            @Override
+            protected boolean reachesAboveRoot(String uri) {
+                false
+            }
+        }
+        passingLocator.pluginManager = pluginManagerWith(pluginDir)
+
+        expect: 'the second .. climbs from w\\x out of the views directory, so the project directory finds nothing'
+        passingLocator.findPage('/w\\x/../../outside.gsp') == null
+        passingLocator.findPageInBinding('/w\\x/../../outside.gsp', null) == null
+        passingLocator.findPageInBinding('plugin', '/w\\x/../../outside.gsp', null) == null
+
+        and: 'a URI that stays in the views directory is found there'
+        passingLocator.findPage('/shared/plugin.gsp') != null
+        passingLocator.findPageInBinding('plugin', '/shared/plugin.gsp', null) != null
+    }
+
     private GrailsPluginManager pluginManagerWith(Path projectDirectory) {
         BinaryGrailsPlugin plugin = Stub {
             getProjectDirectory() >> projectDirectory.toFile()
@@ -133,6 +161,7 @@ class DefaultGroovyPageLocatorSpec extends Specification {
         }
         Stub(GrailsPluginManager) {
             getAllPlugins() >> ([plugin] as grails.plugins.GrailsPlugin[])
+            getGrailsPlugin('plugin') >> plugin
         }
     }
 }
