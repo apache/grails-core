@@ -21,6 +21,7 @@ package grails.gsp.boot
 import java.nio.file.Files
 import java.nio.file.Path
 
+import spock.lang.Requires
 import spock.lang.Specification
 import spock.lang.TempDir
 
@@ -28,6 +29,7 @@ import org.springframework.core.io.DefaultResourceLoader
 
 import grails.plugins.GrailsPlugin
 import grails.plugins.GrailsPluginManager
+import org.grails.plugins.BinaryGrailsPlugin
 import org.grails.web.gsp.io.GrailsConventionGroovyPageLocator
 
 class GspTemplateRootLocatorSpec extends Specification {
@@ -76,17 +78,42 @@ class GspTemplateRootLocatorSpec extends Specification {
         locator.findPage('/%2e%2e/outside.gsp') == null
     }
 
-    void 'with a plugin manager, a template URI is also checked as given, where a \\ is part of a file name on Unix'() {
-        given: 'a plugin manager, which adds lookups of the URI as given'
+    void 'with a plugin manager, a template URI is still checked as it is looked up under the template root'() {
+        given: 'a plugin manager without plugins'
         locator.pluginManager = Stub(GrailsPluginManager) {
             getAllPlugins() >> new GrailsPlugin[0]
         }
 
-        expect: 'read with / only, book\\chapter is one directory, and the second .. climbs above the root'
-        locator.findPage('/book\\chapter/../../grails-app/shared/_main.gsp') == null
-        locator.findPage('/book\\chapter/../../../outside.gsp') == null
-
-        and: 'a URI that stays below the root either way is found'
+        expect: 'book\\chapter is two directories under the template root, so the two .. return to the root'
+        locator.findPage('/book\\chapter/../../grails-app/shared/_main.gsp') != null
         locator.findPage('/grails-app/views/../shared/_main.gsp') != null
+
+        and: 'a URI that climbs above the template root names no page'
+        locator.findPage('/book\\chapter/../../../outside.gsp') == null
+    }
+
+    @Requires({ !os.windows })
+    void 'a binary plugin\'s project directory is looked up with the URI as given, as the file system reads it'() {
+        given: 'a binary plugin whose views directory has a directory named book\\chapter, which Unix reads as one name'
+        Path pluginDir = tempDir.resolve('plugin')
+        Files.createDirectories(pluginDir.resolve('grails-app/views/book\\chapter'))
+        Files.writeString(pluginDir.resolve('grails-app/views/plugin.gsp'), 'plugin')
+        Files.writeString(pluginDir.resolve('grails-app/outside.gsp'), 'outside')
+        BinaryGrailsPlugin plugin = Stub {
+            getProjectDirectory() >> pluginDir.toFile()
+            resolveView(_) >> null
+        }
+        locator.pluginManager = Stub(GrailsPluginManager) {
+            getAllPlugins() >> ([plugin] as GrailsPlugin[])
+        }
+
+        expect: 'under the template root the URI names outside.gsp, which is not there, and the project directory reads book\\chapter as one directory, so the second .. leaves its views directory'
+        locator.findPage('/book\\chapter/../../outside.gsp') == null
+
+        and: 'a URI that stays under the template root is still found there with a binary plugin present'
+        locator.findPage('/book\\chapter/../../grails-app/shared/_main.gsp') != null
+
+        and: 'a URI that stays in the plugin\'s views directory is found there'
+        locator.findPage('/plugin.gsp') != null
     }
 }

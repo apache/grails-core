@@ -149,13 +149,10 @@ public class GspAutoConfiguration {
                 @Override
                 protected boolean reachesAboveRoot(String uri) {
                     // A URI is looked up under a template root once cleanPath has read each \ in it as a /, so it is
-                    // checked as it is looked up. A plugin manager adds lookups of the URI as given, as a file path
-                    // in which a \ is part of a file name on Unix, so with one the URI is checked as given as well.
+                    // checked as it is looked up. A plugin's project directory, where a plugin manager adds a lookup
+                    // of the URI as given, checks the URI as the file system reads it.
                     if (uri == null) {
                         return false;
-                    }
-                    if (pluginManager != null && super.reachesAboveRoot(uri)) {
-                        return true;
                     }
                     return super.reachesAboveRoot(cleanUri(uri));
                 }

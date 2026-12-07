@@ -129,12 +129,8 @@ public class DefaultGroovyPageLocator implements GroovyPageLocator, ResourceLoad
             GrailsPlugin grailsPlugin = pluginManager.getGrailsPlugin(pluginName);
             if (grailsPlugin instanceof BinaryGrailsPlugin) {
                 BinaryGrailsPlugin binaryGrailsPlugin = (BinaryGrailsPlugin) grailsPlugin;
-                File projectDirectory = binaryGrailsPlugin.getProjectDirectory();
-                if (projectDirectory != null) {
-                    File f = new File(projectDirectory, GrailsResourceUtils.VIEWS_DIR_PATH + uri);
-                    if (f.exists()) {
-                        scriptSource = new GroovyPageResourceScriptSource(uri, new FileSystemResource(f));
-                    }
+                if (binaryGrailsPlugin.getProjectDirectory() != null) {
+                    scriptSource = resolveViewInPluginProjectDirectory(binaryGrailsPlugin, uri);
                 }
                 else {
                     scriptSource = resolveViewInBinaryPlugin(binaryGrailsPlugin, uri);
@@ -275,7 +271,15 @@ public class DefaultGroovyPageLocator implements GroovyPageLocator, ResourceLoad
         return null;
     }
 
+    /**
+     * Looks a URI up as a file in the views directory of a binary plugin's project directory. The file system reads
+     * the URI as given, with {@code /} as its only separator on Unix, so the URI is checked here as it reads it,
+     * whatever {@link #reachesAboveRoot(String)} checks for a subclass whose own search paths read the URI otherwise.
+     */
     private GroovyPageScriptSource resolveViewInPluginProjectDirectory(BinaryGrailsPlugin binaryPlugin, String uri) {
+        if (hasParentSegment(uri)) {
+            return null;
+        }
         File projectDirectory = binaryPlugin.getProjectDirectory();
         // VIEWS_DIR_PATH ends with a slash, so a URI that does not start with one is still looked up in the views
         // directory, as findPageInBinding looks it up, rather than in a directory whose name starts with "views".
