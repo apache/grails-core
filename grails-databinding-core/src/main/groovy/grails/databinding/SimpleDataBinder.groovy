@@ -337,7 +337,7 @@ class SimpleDataBinder implements DataBinder {
      *
      * @return the source itself when no name has more than one indexer, else a copy where those names are grouped
      */
-    protected DataBindingSource groupMultipleIndexers(obj, DataBindingSource source, String filter, List whiteList, List blackList, List<DeferredElement> deferred, DataBindingListener listener, errors) {
+    private DataBindingSource groupMultipleIndexers(obj, DataBindingSource source, String filter, List whiteList, List blackList, List<DeferredElement> deferred, DataBindingListener listener, errors) {
         Set<String> names = source.getPropertyNames()
         String prefix = filter ? filter + '.' : ''
         // the indexers are counted in the name that is left once the filter is taken off, a filter such as
@@ -551,10 +551,16 @@ class SimpleDataBinder implements DataBinder {
             // the list grows only as far as it does for an index of its own: below the growth limit, or inside the list
             if (position < autoGrowCollectionLimit || position < held.size()) {
                 if (listener == null || listener.beforeBinding(held, key, value, errors) != false) {
-                    while (held.size() <= position) {
-                        held.add(null)
+                    // a list that refuses the write, such as an unmodifiable one, is reported as a binding error of the name
+                    // that was supplied and is left as it was, so that the other entries and fields still bind
+                    try {
+                        while (held.size() <= position) {
+                            held.add(null)
+                        }
+                        held.set(position, value)
+                    } catch (Exception e) {
+                        addBindingError(obj, elementName + '[' + key + ']', value, e, listener, errors)
                     }
-                    held.set(position, value)
                 }
                 listener?.afterBinding(held, key, errors)
             }
@@ -575,7 +581,13 @@ class SimpleDataBinder implements DataBinder {
             }
             if (held.containsKey(key) || held.size() < autoGrowCollectionLimit) {
                 if (listener == null || listener.beforeBinding(held, key, value, errors) != false) {
-                    held.put(key, value)
+                    // a map that refuses the write, such as an unmodifiable one, is reported as a binding error of the name that
+                    // was supplied and is left as it was, so that the other keys and fields still bind
+                    try {
+                        held.put(key, value)
+                    } catch (Exception e) {
+                        addBindingError(obj, elementName + '[' + key + ']', value, e, listener, errors)
+                    }
                 }
                 listener?.afterBinding(held, key, errors)
             }

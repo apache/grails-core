@@ -775,6 +775,73 @@ class SimpleDataBinderSpec extends Specification {
         ['columns']       | ['columns']   || 'old'
     }
 
+    void 'A name with two indexers whose write the held map refuses is a binding error, and the other field still binds'() {
+        given:
+        def bindingErrors = []
+        def listener = new DataBindingListenerAdapter() {
+            void bindingError(BindingError error, errors) {
+                bindingErrors << error
+            }
+        }
+        def table = new IndexedTable(columns: [Collections.unmodifiableMap([data: 'old'])], other: 'before')
+
+        when:
+        new SimpleDataBinder().bind(table, new SimpleMapDataBindingSource(['columns[0][data]': 'new', other: 'ok']), listener)
+
+        then: 'the map the object holds is as it was, and the field next to it was bound'
+        table.columns == [[data: 'old']]
+        table.other == 'ok'
+
+        and: 'the refused write is reported with the name that was supplied'
+        bindingErrors.size() == 1
+        bindingErrors[0].propertyName == 'columns[0][data]'
+        bindingErrors[0].rejectedValue == 'new'
+        bindingErrors[0].cause instanceof UnsupportedOperationException
+    }
+
+    void 'A name with two indexers whose write the held list refuses is a binding error, and the other field still binds'() {
+        given:
+        def bindingErrors = []
+        def listener = new DataBindingListenerAdapter() {
+            void bindingError(BindingError error, errors) {
+                bindingErrors << error
+            }
+        }
+        def table = new IndexedTable(rows: [Collections.unmodifiableList(['old'])], other: 'before')
+
+        when:
+        new SimpleDataBinder().bind(table, new SimpleMapDataBindingSource(['rows[0][0]': 'new', other: 'ok']), listener)
+
+        then:
+        table.rows == [['old']]
+        table.other == 'ok'
+
+        and:
+        bindingErrors.size() == 1
+        bindingErrors[0].propertyName == 'rows[0][0]'
+        bindingErrors[0].rejectedValue == 'new'
+        bindingErrors[0].cause instanceof UnsupportedOperationException
+    }
+
+    void 'A name with two indexers writes the entries a held map takes even when it refuses one of them'() {
+        given:
+        def bindingErrors = []
+        def listener = new DataBindingListenerAdapter() {
+            void bindingError(BindingError error, errors) {
+                bindingErrors << error
+            }
+        }
+        def refusing = new RefusingKeyMap(refused: 'locked', initial: [locked: 'old', free: 'old'])
+        def table = new IndexedTable(columns: [refusing])
+
+        when:
+        new SimpleDataBinder().bind(table, new SimpleMapDataBindingSource(['columns[0][locked]': 'new', 'columns[0][free]': 'new']), listener)
+
+        then: 'the key the map refuses is reported and left as it was, and the other key is written'
+        refusing.getBacking() == [locked: 'old', free: 'new']
+        bindingErrors*.propertyName == ['columns[0][locked]']
+    }
+
     @Issue('https://github.com/apache/grails-core/issues/15064')
     void 'A filter that has an indexer of its own does not stop the held map from being written'() {
         given:
@@ -1598,6 +1665,7 @@ class MapOfHashtables {
 }
 
 class IndexedTable {
+    String other
     List<Map> columns
     Map<String, Map> cells
     List<Factory> factories
@@ -1644,4 +1712,27 @@ class AbstractB {
 
 class FromAbstractB extends AbstractB {
 
+}
+
+/** A map that refuses to put one key, as a map that guards some of its entries does. */
+class RefusingKeyMap extends AbstractMap<String, Object> {
+    String refused
+    Map<String, Object> backing = new LinkedHashMap<String, Object>()
+
+    void setInitial(Map<String, Object> initial) {
+        backing.putAll(initial)
+    }
+
+    @Override
+    Object put(String key, Object value) {
+        if (key == refused) {
+            throw new UnsupportedOperationException("The key ${key} is read only")
+        }
+        backing.put(key, value)
+    }
+
+    @Override
+    Set<Map.Entry<String, Object>> entrySet() {
+        backing.entrySet()
+    }
 }

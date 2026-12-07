@@ -586,6 +586,28 @@ class GrailsWebDataBinderSpec extends Specification implements DataTest {
         holder.name == 'changed'
     }
 
+    void 'A name with two indexers whose write the held #kind refuses is an error of the object, and the other field still binds'() {
+        given:
+        def holder = new IndexerHeldHolder(columns: columns, rows: rows, name: 'n')
+
+        when:
+        binder.bind(holder, new SimpleMapDataBindingSource([(property): 'new', name: 'changed']))
+
+        then: 'what the object holds is as it was, and the field next to it was bound'
+        holder.columns == expectedColumns
+        holder.rows == expectedRows
+        holder.name == 'changed'
+
+        and: 'the refused write is an error of the object, with the value that was supplied'
+        holder.errors.fieldErrorCount == 1
+        holder.errors.getFieldError(property).rejectedValue == 'new'
+
+        where:
+        kind  | property           | columns                                              | rows                                          || expectedColumns      | expectedRows
+        'map'  | 'columns[0][data]' | [Collections.unmodifiableMap([data: 'old'])]         | null                                          || [[data: 'old']]      | null
+        'list' | 'rows[0][0]'       | null                                                 | [Collections.unmodifiableList(['old'])]       || null                 | [['old']]
+    }
+
     @Issue('https://github.com/apache/grails-core/issues/15064')
     void 'A supplied object keeps the binding constraints of its own class when its entries are bound'() {
         given:
@@ -2226,6 +2248,17 @@ class IndexerColumnsHolder implements Validateable {
 
     static constraints = {
         columns(nullable: true, bindable: false)
+    }
+}
+
+class IndexerHeldHolder implements Validateable {
+    List<Map> columns
+    List<List> rows
+    String name
+
+    static constraints = {
+        columns(nullable: true)
+        rows(nullable: true)
     }
 }
 
