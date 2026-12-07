@@ -65,6 +65,8 @@ class GroovyPageLayoutFinderLocatorSpec extends Specification {
         // A file named ...gsp, which the layout names ../.. and ../WEB-INF.. name once .gsp is added (and, for the
         // second, /WEB-INF removed).
         Files.writeString(views.resolve('...gsp'), 'dots')
+        // A view whose name starts with WEB-INF and has a colon, which ../WEB-INF2025:main names from /layouts.
+        Files.writeString(views.resolve('WEB-INF2025:main.gsp'), 'webinf2025')
         // Above the project directory, which grails-app/views/../../.. reaches.
         Files.writeString(tempDir.resolve('outside.gsp'), 'outside')
         outside = tempDir.toAbsolutePath().toString().replace('\\', '/')
@@ -117,6 +119,8 @@ class GroovyPageLayoutFinderLocatorSpec extends Specification {
         // What is left once the locator removes /WEB-INF starts with two slashes; it is looked up within the views
         // directory, as before.
         '../WEB-INF\\\\layouts/main' | '/WEB-INF//layouts/main'
+        // The locator removes /WEB-INF only from the start of the path it is given, so this is looked up as it is.
+        '../WEB-INF2025:main' | '/layouts/../WEB-INF2025:main'
     }
 
     // Windows allows no colon in a file name, so the directory named theme: cannot be made there.
