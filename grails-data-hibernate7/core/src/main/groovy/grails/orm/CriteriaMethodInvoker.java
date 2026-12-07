@@ -67,6 +67,10 @@ public class CriteriaMethodInvoker {
     // the path from the queried class of the association block that the builder is evaluating
     private String blockPath = "";
 
+    // the paths from the queried class of the association blocks that named no join type while the query requested
+    // none for their association, which a later block inside a junction does not replace with a join type of its own
+    private final Set<String> defaultBlockPaths = new HashSet<>();
+
     // the joins of the association blocks inside a junction inside another block, see joinBlocksInJunctions
     private final List<BlockJoin> blockJoinsInJunctions = new ArrayList<>();
 
@@ -120,6 +124,7 @@ public class CriteriaMethodInvoker {
      */
     void resetQueryState() {
         typedJoins.clear();
+        defaultBlockPaths.clear();
         blockJoinsInJunctions.clear();
     }
 
@@ -304,7 +309,11 @@ public class CriteriaMethodInvoker {
                     // a block inside a junction inside another block is joined once the closure of the query has
                     // been evaluated, see joinBlocksInJunctions
                     boolean joinedLater = junctionDepth > 0 && oldDetachedCriteria instanceof DetachedAssociationCriteria<?>;
-                    if (!embedded && alias == null) {
+                    // a block inside a junction does not replace the join of an earlier block of its association
+                    // that named no join type with a join type of its own, as with Hibernate 5: every block of an
+                    // association uses one join, so the earlier block would no longer require the association
+                    boolean joinedByEarlierBlock = hasMoreThanOneArg && junctionDepth > 0 && defaultBlockPaths.contains(path);
+                    if (!embedded && alias == null && !joinedByEarlierBlock) {
                         if (hasMoreThanOneArg) {
                             // a block inside a junction keeps the join type that the query already requests for its
                             // association, also over a join type of its own, so the junction can match the rows of
@@ -327,6 +336,7 @@ public class CriteriaMethodInvoker {
                                 typedJoins.add(name);
                             }
                         } else if (!requestedJoinType) {
+                            defaultBlockPaths.add(path);
                             if (associationClass.equals(oldTargetClass) && joinedLater) {
                                 blockJoinsInJunctions.add(new BlockJoin(oldDetachedCriteria, name, JoinType.LEFT, path));
                             } else if (associationClass.equals(oldTargetClass) && junctionDepth > 0) {

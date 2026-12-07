@@ -1,0 +1,135 @@
+/*
+ *  Licensed to the Apache Software Foundation (ASF) under one
+ *  or more contributor license agreements.  See the NOTICE file
+ *  distributed with this work for additional information
+ *  regarding copyright ownership.  The ASF licenses this file
+ *  to you under the Apache License, Version 2.0 (the
+ *  "License"); you may not use this file except in compliance
+ *  with the License.  You may obtain a copy of the License at
+ *
+ *    https://www.apache.org/licenses/LICENSE-2.0
+ *
+ *  Unless required by applicable law or agreed to in writing,
+ *  software distributed under the License is distributed on an
+ *  "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY
+ *  KIND, either express or implied.  See the License for the
+ *  specific language governing permissions and limitations
+ *  under the License.
+ */
+package grails.gorm.tests
+
+import jakarta.persistence.criteria.JoinType
+import spock.lang.Unroll
+
+import grails.gorm.DetachedCriteria
+import grails.gorm.annotation.Entity
+
+/**
+ * An association block that names a join type inside {@code and}, {@code or} or {@code not} of a criteria query, next
+ * to another block of the same association. Every block of an association uses one join, and the first block of the
+ * association decides its join type.
+ *
+ * <p>The rows hold the same queries as the Hibernate 7 specification of this name; a row whose value differs from
+ * Hibernate 7 gives the Hibernate 7 value in a comment.
+ *
+ * <p>The data: the club Arsenal with the team First and its player Bukayo, the club Chelsea with the team Second and
+ * its player Cole, the team Unattached without a club and its player Loose, and the player Free without a team.
+ */
+class CriteriaJunctionBlockJoinTypeSpec extends HibernateGormDatastoreSpec {
+
+    void setupSpec() {
+        manager.registerDomainClasses(CriteriaJunctionBlockJoinTypeClub, CriteriaJunctionBlockJoinTypeTeam, CriteriaJunctionBlockJoinTypePlayer)
+    }
+
+    void setup() {
+        CriteriaJunctionBlockJoinTypeClub arsenal = new CriteriaJunctionBlockJoinTypeClub(name: 'Arsenal').save(failOnError: true)
+        CriteriaJunctionBlockJoinTypeClub chelsea = new CriteriaJunctionBlockJoinTypeClub(name: 'Chelsea').save(failOnError: true)
+        CriteriaJunctionBlockJoinTypeTeam first = new CriteriaJunctionBlockJoinTypeTeam(name: 'First', club: arsenal).save(failOnError: true)
+        CriteriaJunctionBlockJoinTypeTeam second = new CriteriaJunctionBlockJoinTypeTeam(name: 'Second', club: chelsea).save(failOnError: true)
+        CriteriaJunctionBlockJoinTypeTeam unattached = new CriteriaJunctionBlockJoinTypeTeam(name: 'Unattached').save(failOnError: true)
+        new CriteriaJunctionBlockJoinTypePlayer(name: 'Bukayo', team: first).save(failOnError: true)
+        new CriteriaJunctionBlockJoinTypePlayer(name: 'Cole', team: second).save(failOnError: true)
+        new CriteriaJunctionBlockJoinTypePlayer(name: 'Loose', team: unattached).save(failOnError: true)
+        new CriteriaJunctionBlockJoinTypePlayer(name: 'Free').save(failOnError: true, flush: true)
+        manager.session.clear()
+    }
+
+    /**
+     * The names that a query lists, sorted, the number that it counts, or the name of the exception that it throws.
+     */
+    private static Object resultOf(Closure<?> query) {
+        try {
+            Object value = query.call()
+            return value instanceof Number ? value : (value as List)*.name.sort()
+        } catch (Exception e) {
+            return e.class.simpleName
+        }
+    }
+
+    @Unroll
+    void '#description: #expected'() {
+        expect:
+        resultOf(query) == expected
+
+        where:
+        description | expected | query
+        'default block, then or with left block'                          | []                       | { CriteriaJunctionBlockJoinTypeTeam.createCriteria().list { club { isNull('name') }; or { club(1) { eq('name', 'Arsenal') }; eq('name', 'Unattached') } } }
+        'or with left block, then default block'                          | ['Unattached']           | { CriteriaJunctionBlockJoinTypeTeam.createCriteria().list { or { club(1) { eq('name', 'Arsenal') }; eq('name', 'Unattached') }; club { isNull('name') } } }
+        'dotted isNull, then or with left block'                          | 'QueryException'         | { CriteriaJunctionBlockJoinTypeTeam.createCriteria().list { isNull('club.name'); or { club(1) { eq('name', 'Arsenal') }; eq('name', 'Unattached') } } } // Hibernate 7: [Unattached]
+        'or with left block, then dotted isNull'                          | 'QueryException'         | { CriteriaJunctionBlockJoinTypeTeam.createCriteria().list { or { club(1) { eq('name', 'Arsenal') }; eq('name', 'Unattached') }; isNull('club.name') } } // Hibernate 7: [Unattached]
+        'or with left block alone'                                        | ['First', 'Unattached']  | { CriteriaJunctionBlockJoinTypeTeam.createCriteria().list { or { club(1) { eq('name', 'Arsenal') }; eq('name', 'Unattached') } } }
+        'default block, then or with default block'                       | []                       | { CriteriaJunctionBlockJoinTypeTeam.createCriteria().list { club { isNull('name') }; or { club { eq('name', 'Arsenal') }; eq('name', 'Unattached') } } }
+        'default block alone'                                             | []                       | { CriteriaJunctionBlockJoinTypeTeam.createCriteria().list { club { isNull('name') } } }
+        'default block matching, then or with left block'                 | ['First']                | { CriteriaJunctionBlockJoinTypeTeam.createCriteria().list { club { like('name', '%') }; or { club(1) { eq('name', 'Arsenal') }; eq('name', 'Unattached') } } }
+        'or with left block, then default block matching'                 | ['First']                | { CriteriaJunctionBlockJoinTypeTeam.createCriteria().list { or { club(1) { eq('name', 'Arsenal') }; eq('name', 'Unattached') }; club { like('name', '%') } } }
+        'default block and left block in one or'                          | ['Second']               | { CriteriaJunctionBlockJoinTypeTeam.createCriteria().list { or { club { eq('name', 'Chelsea') }; club(1) { isNull('name') } } } }
+        'left block and default block in one or'                          | ['Second', 'Unattached'] | { CriteriaJunctionBlockJoinTypeTeam.createCriteria().list { or { club(1) { isNull('name') }; club { eq('name', 'Chelsea') } } } }
+        'default block in or, then or with left block'                    | ['Second']               | { CriteriaJunctionBlockJoinTypeTeam.createCriteria().list { or { club { eq('name', 'Chelsea') }; eq('name', 'nobody') }; or { club(1) { isNull('name') }; eq('name', 'Second') } } }
+        'default block, then and with left block'                         | []                       | { CriteriaJunctionBlockJoinTypeTeam.createCriteria().list { club { isNull('name') }; and { club(1) { isNull('name') } } } }
+        'and with left block, then default block'                         | ['Unattached']           | { CriteriaJunctionBlockJoinTypeTeam.createCriteria().list { and { club(1) { isNull('name') } }; club { isNull('name') } } }
+        'and with left block alone'                                       | ['Unattached']           | { CriteriaJunctionBlockJoinTypeTeam.createCriteria().list { and { club(1) { isNull('name') } } } }
+        'default block, then not with left block'                         | []                       | { CriteriaJunctionBlockJoinTypeTeam.createCriteria().list { club { isNull('name') }; not { club(1) { eq('name', 'Arsenal') } } } }
+        'not with left block alone'                                       | ['Second']               | { CriteriaJunctionBlockJoinTypeTeam.createCriteria().list { not { club(1) { eq('name', 'Arsenal') } } } }
+        'default block, then left block'                                  | []                       | { CriteriaJunctionBlockJoinTypeTeam.createCriteria().list { club { isNull('name') }; club(1) { isNull('name') } } } // Hibernate 7: [Unattached]
+        'left block, then default block'                                  | ['Unattached']           | { CriteriaJunctionBlockJoinTypeTeam.createCriteria().list { club(1) { isNull('name') }; club { isNull('name') } } }
+        'left block alone'                                                | ['Unattached']           | { CriteriaJunctionBlockJoinTypeTeam.createCriteria().list { club(1) { isNull('name') } } }
+        'join left, then default block'                                   | ['Unattached']           | { CriteriaJunctionBlockJoinTypeTeam.createCriteria().list { join('club', JoinType.LEFT); club { isNull('name') } } }
+        'join left, default block, or with inner block'                   | ['Unattached']           | { CriteriaJunctionBlockJoinTypeTeam.createCriteria().list { join('club', JoinType.LEFT); club { isNull('name') }; or { club(0) { eq('name', 'Arsenal') }; eq('name', 'Unattached') } } }
+        'left block, then or with inner block'                            | ['Unattached']           | { CriteriaJunctionBlockJoinTypeTeam.createCriteria().list { club(1) { isNull('name') }; or { club(0) { eq('name', 'Arsenal') }; eq('name', 'Unattached') } } }
+        'or with inner block, then left block'                            | []                       | { CriteriaJunctionBlockJoinTypeTeam.createCriteria().list { or { club(0) { eq('name', 'Arsenal') }; eq('name', 'Unattached') }; club(1) { isNull('name') } } } // Hibernate 7: [Unattached]
+        'nested default blocks, then or with nested left block'           | []                       | { CriteriaJunctionBlockJoinTypePlayer.createCriteria().list { team { club { isNull('name') } }; or { team { club(1) { eq('name', 'Arsenal') } }; eq('name', 'Loose') } } }
+        'or with nested left block, then nested default blocks'           | ['Loose']                | { CriteriaJunctionBlockJoinTypePlayer.createCriteria().list { or { team { club(1) { eq('name', 'Arsenal') } }; eq('name', 'Loose') }; team { club { isNull('name') } } } }
+        'or with nested left block alone'                                 | ['Bukayo', 'Loose']      | { CriteriaJunctionBlockJoinTypePlayer.createCriteria().list { or { team { club(1) { eq('name', 'Arsenal') } }; eq('name', 'Loose') } } }
+        'default block with or with left block inside'                    | []                       | { CriteriaJunctionBlockJoinTypePlayer.createCriteria().list { team { club { isNull('name') }; or { club(1) { eq('name', 'Arsenal') }; eq('name', 'Unattached') } } } }
+        'block with or with left block inside alone'                      | ['Bukayo', 'Loose']      | { CriteriaJunctionBlockJoinTypePlayer.createCriteria().list { team { or { club(1) { eq('name', 'Arsenal') }; eq('name', 'Unattached') } } } }
+        'the count of default block, then or with left block'             | 0                        | { CriteriaJunctionBlockJoinTypeTeam.createCriteria().count { club { isNull('name') }; or { club(1) { eq('name', 'Arsenal') }; eq('name', 'Unattached') } } }
+        'the count of or with left block alone'                           | 2                        | { CriteriaJunctionBlockJoinTypeTeam.createCriteria().count { or { club(1) { eq('name', 'Arsenal') }; eq('name', 'Unattached') } } }
+        'a detached criteria with default block, then or with left block' | []                       | { new DetachedCriteria(CriteriaJunctionBlockJoinTypeTeam).build { club { isNull('name') }; or { club(1) { eq('name', 'Arsenal') }; eq('name', 'Unattached') } }.list() }
+        'a detached criteria with or with left block alone'               | ['First']                | { new DetachedCriteria(CriteriaJunctionBlockJoinTypeTeam).build { or { club(1) { eq('name', 'Arsenal') }; eq('name', 'Unattached') } }.list() }
+    }
+}
+
+@Entity
+class CriteriaJunctionBlockJoinTypeClub {
+    String name
+}
+
+@Entity
+class CriteriaJunctionBlockJoinTypeTeam {
+    String name
+    CriteriaJunctionBlockJoinTypeClub club
+
+    static constraints = {
+        club nullable: true
+    }
+}
+
+@Entity
+class CriteriaJunctionBlockJoinTypePlayer {
+    String name
+    CriteriaJunctionBlockJoinTypeTeam team
+
+    static constraints = {
+        team nullable: true
+    }
+}
