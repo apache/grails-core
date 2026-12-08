@@ -5236,6 +5236,33 @@ keeps the columns it has, and `hbm2ddl.auto: update` does not change an existing
 The one difference from a `String` property is a `maxSize` shorter than the longest constant name: `maxSize` does not validate an
 enum, so the column is made as long as the longest name, and no value of the enum fails at the database.
 
+==== An enum stored as a string takes the length of its maxSize constraint with Hibernate 7
+
+With Hibernate 7, an enum property stored as a string ignored a `maxSize` constraint too, so its column had the default
+length of a `VARCHAR` while a `String` property honoured the constraint. For a scalar enum property with the `default` or the
+`string` `enumType`, the generated column now takes the length of its `maxSize`, as a `String` property does. For example, on PostgreSQL
+an enum whose constant names are shorter than 100 characters, with `maxSize: 100` and no column length of its own, is now created as
+`VARCHAR(100)` and not `VARCHAR(255)`.
+
+* A `maxSize` shorter than the longest constant name does not validate an enum, so the column is made as long as the longest name,
+  and no value of the enum fails at the database. That floor applies when a `maxSize` is set: an `inList` of enum constants alone does
+  not size the column, so an enum that has only an `inList` keeps the default length (`VARCHAR(255)` on PostgreSQL), as the
+  constraint binder ignores the values of an enum.
+* A column length that the property sets itself in its `column` mapping is not replaced: it applies as it did.
+* An enum with the `ordinal` or `identity` `enumType`, or with a `type` of its own, is not changed.
+* The `maxSize` of a collection of enum values is the number of its values, and an `inList` of a collection lists whole collections, so
+  neither sets the length of the column of one value, as before.
+* The length only shows in a schema that Hibernate creates or updates, and only where the dialect declares the column with a `VARCHAR`: a
+  database whose dialect declares the column with a native `enum` type has no length to show. An application that manages its schema by
+  hand or with a migration tool keeps the columns it has.
+* With `hbm2ddl.auto: update`, the schema update of Hibernate compares the length of an existing column with the one the mapping asks
+  for and alters the column: on PostgreSQL an existing `VARCHAR(255)` becomes `VARCHAR(20)` for an enum that now has `maxSize: 20`, and
+  the alteration fails when the column holds a value that is longer. An application that recreates its schema, compares the generated DDL
+  with its migrations, or runs the update sees the shorter column.
+
+To keep the width an enum column has, give the column the length in the `column` mapping of the property, which is not replaced, or
+leave the `maxSize` out of the constraints of the enum.
+
 ==== An Escaped GSP Expression in Long Text Is Written Without Its Backslash
 
 `\${` in the text of a page is written as `${`. In Grails 8.0.0 an escaped expression was written with its backslash, as `\${`, when it came 63,998 or 63,999 characters, or that many and a multiple of 64,000 more, after the start of the page or after the last expression, scriptlet or GSP tag in front of it: the text is handed on in pieces of 64,000 characters, and the piece was cut inside the escape. The text is no longer cut there, so such an expression is written as `${`, as it is anywhere else. No setting keeps the old output, since it depended on where in the text the escape fell, and no page could rely on it. For a page to write `\${`, write `\\${` in it.
