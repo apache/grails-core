@@ -499,8 +499,8 @@ class HibernateGormStaticApi<D> extends GormStaticApi<D> {
 
     /**
      * Whether the arguments sort the query. The HQL of {@code findWhere} and {@code findAllWhere} has no order, so
-     * a sorted query is run as a criteria query, which sorts it and joins the associations of the sort as the
-     * {@code grails.gorm.leftJoinAssociationSort} setting says, as GORM for Hibernate 5 does.
+     * a sorted query is run as a criteria query, which sorts it and joins the associations of the sort with left
+     * joins, as GORM for Hibernate 5 does.
      */
     private static boolean requestsSort(Map args) {
         args?.get(DynamicFinder.ARGUMENT_SORT) != null

@@ -34,7 +34,6 @@ import grails.gorm.annotation.Entity
 class RequestedJoinAliasBagTotalSpec extends HibernateGormDatastoreSpec {
 
     void setupSpec() {
-        manager.grailsConfig['grails.gorm.leftJoinAssociationSort'] = false
         manager.registerDomainClasses(RequestedJoinAliasBagTotalTeam, RequestedJoinAliasBagTotalMember, RequestedJoinAliasBagTotalBadge)
     }
 
@@ -50,16 +49,17 @@ class RequestedJoinAliasBagTotalSpec extends HibernateGormDatastoreSpec {
 
     /**
      * The pages go through the rows of the alias, A for each of its members, and the {@code totalCount} and the
-     * {@code count} count those rows: 3 for a sort by the badges, which the inner join of the badge of the alias
-     * makes for a1, a2 and b1, and 4 for a sort by the names of the members, which keeps the row of C without members.
-     * The {@code totalCount} is that of GORM for Hibernate 5 in every row; Hibernate 5 cannot run the {@code count} of a
-     * criteria that sorts through the alias (an {@code SQLGrammarException}, the order is kept in the count), and counts
-     * 3 with {@code like} in place of the sort. Next to {@code join} of the members, 8.0.x counted 2 for the sort by the
-     * badges and 3 for the sort by the names, the instances, where its pages went through the rows; without the join and
-     * with {@code like} it counted 3, as here. The pages of Hibernate 5 differ where it does not list an instance once:
-     * the first page of two rows is {@code [A, A]} for the sort by the badges and with {@code like}, and after an untyped
-     * {@code join} and with {@code like} a page of one row holds only the member of that row ({@code [a1]}, then
-     * {@code [a2]}); here, the first page of two rows with {@code like} holds each member of A twice, as on 8.0.x.
+     * {@code count} count those rows: 4 for a sort by the badges, as the sort joins the badge of the alias with a left
+     * join, which keeps the row of C without members, and 4 for a sort by the names of the members, which keeps that row
+     * as well. The {@code totalCount} is that of GORM for Hibernate 5 in every row; Hibernate 5 cannot run the
+     * {@code count} of a criteria that sorts through the alias (an {@code SQLGrammarException}, the order is kept in the
+     * count), and counts 3 with {@code like} in place of the sort. Next to {@code join} of the members, 8.0.x counted 2
+     * for the sort by the badges and 3 for the sort by the names, the instances, where its pages went through the rows;
+     * without the join it counted 3 for the sort by the badges, which it joined with an inner join that left out the row
+     * of C, and 3 with {@code like}, as here. The pages of Hibernate 5 differ where it does not list an instance once:
+     * the first page of two rows with {@code like} is {@code [A, A]}, and after an untyped {@code join} and with
+     * {@code like} a page holds only the members of A that are in its rows ({@code [a1]}, then {@code [a2]}); here, the
+     * first page of two rows with {@code like} holds each member of A twice, as on 8.0.x.
      */
     @Unroll
     void 'max #max and offset #offset of #criteria read #expected'() {
@@ -71,27 +71,27 @@ class RequestedJoinAliasBagTotalSpec extends HibernateGormDatastoreSpec {
 
         where:
         criteria                                                                        | max | offset || expected
-        "join('members', LEFT); createAlias('members', 'm', 1); order('m.badge.name')"  | 2   | 0      || [page: ['A'], members: [[a1: 1, a2: 1]], totalCount: 3, count: 3]
-        "join('members', LEFT); createAlias('members', 'm', 1); order('m.badge.name')"  | 2   | 2      || [page: ['B'], members: [[b1: 1]], totalCount: 3, count: 3]
-        "join('members', LEFT); createAlias('members', 'm', 1); order('m.badge.name')"  | 2   | 4      || [page: [], members: [], totalCount: 3, count: 3]
-        "join('members', LEFT); createAlias('members', 'm', 1); order('m.badge.name')"  | 1   | 0      || [page: ['A'], members: [[a1: 1, a2: 1]], totalCount: 3, count: 3]
-        "join('members', LEFT); createAlias('members', 'm', 1); order('m.badge.name')"  | 1   | 1      || [page: ['A'], members: [[a1: 1, a2: 1]], totalCount: 3, count: 3]
-        "join('members', LEFT); createAlias('members', 'm', 1); order('m.badge.name')"  | 1   | 2      || [page: ['B'], members: [[b1: 1]], totalCount: 3, count: 3]
-        "join('members', LEFT); createAlias('members', 'm', 1); order('m.badge.name')"  | 1   | 3      || [page: [], members: [], totalCount: 3, count: 3]
-        "join('members'); createAlias('members', 'm', 1); order('m.badge.name')"        | 2   | 0      || [page: ['A'], members: [[a1: 1, a2: 1]], totalCount: 3, count: 3]
-        "join('members'); createAlias('members', 'm', 1); order('m.badge.name')"        | 2   | 2      || [page: ['B'], members: [[b1: 1]], totalCount: 3, count: 3]
-        "join('members'); createAlias('members', 'm', 1); order('m.badge.name')"        | 2   | 4      || [page: [], members: [], totalCount: 3, count: 3]
-        "join('members'); createAlias('members', 'm', 1); order('m.badge.name')"        | 1   | 0      || [page: ['A'], members: [[a1: 1, a2: 1]], totalCount: 3, count: 3]
-        "join('members'); createAlias('members', 'm', 1); order('m.badge.name')"        | 1   | 1      || [page: ['A'], members: [[a1: 1, a2: 1]], totalCount: 3, count: 3]
-        "join('members'); createAlias('members', 'm', 1); order('m.badge.name')"        | 1   | 2      || [page: ['B'], members: [[b1: 1]], totalCount: 3, count: 3]
-        "join('members'); createAlias('members', 'm', 1); order('m.badge.name')"        | 1   | 3      || [page: [], members: [], totalCount: 3, count: 3]
-        "join('members', LEFT); createAlias('members', 'm'); order('m.badge.name')"     | 2   | 0      || [page: ['A'], members: [[a1: 1, a2: 1]], totalCount: 3, count: 3]
-        "join('members', LEFT); createAlias('members', 'm'); order('m.badge.name')"     | 2   | 2      || [page: ['B'], members: [[b1: 1]], totalCount: 3, count: 3]
-        "join('members', LEFT); createAlias('members', 'm'); order('m.badge.name')"     | 2   | 4      || [page: [], members: [], totalCount: 3, count: 3]
-        "join('members', LEFT); createAlias('members', 'm'); order('m.badge.name')"     | 1   | 0      || [page: ['A'], members: [[a1: 1, a2: 1]], totalCount: 3, count: 3]
-        "join('members', LEFT); createAlias('members', 'm'); order('m.badge.name')"     | 1   | 1      || [page: ['A'], members: [[a1: 1, a2: 1]], totalCount: 3, count: 3]
-        "join('members', LEFT); createAlias('members', 'm'); order('m.badge.name')"     | 1   | 2      || [page: ['B'], members: [[b1: 1]], totalCount: 3, count: 3]
-        "join('members', LEFT); createAlias('members', 'm'); order('m.badge.name')"     | 1   | 3      || [page: [], members: [], totalCount: 3, count: 3]
+        "join('members', LEFT); createAlias('members', 'm', 1); order('m.badge.name')"  | 2   | 0      || [page: ['C', 'A'], members: [[:], [a1: 1, a2: 1]], totalCount: 4, count: 4]
+        "join('members', LEFT); createAlias('members', 'm', 1); order('m.badge.name')"  | 2   | 2      || [page: ['A', 'B'], members: [[a1: 1, a2: 1], [b1: 1]], totalCount: 4, count: 4]
+        "join('members', LEFT); createAlias('members', 'm', 1); order('m.badge.name')"  | 2   | 4      || [page: [], members: [], totalCount: 4, count: 4]
+        "join('members', LEFT); createAlias('members', 'm', 1); order('m.badge.name')"  | 1   | 0      || [page: ['C'], members: [[:]], totalCount: 4, count: 4]
+        "join('members', LEFT); createAlias('members', 'm', 1); order('m.badge.name')"  | 1   | 1      || [page: ['A'], members: [[a1: 1, a2: 1]], totalCount: 4, count: 4]
+        "join('members', LEFT); createAlias('members', 'm', 1); order('m.badge.name')"  | 1   | 2      || [page: ['A'], members: [[a1: 1, a2: 1]], totalCount: 4, count: 4]
+        "join('members', LEFT); createAlias('members', 'm', 1); order('m.badge.name')"  | 1   | 3      || [page: ['B'], members: [[b1: 1]], totalCount: 4, count: 4]
+        "join('members'); createAlias('members', 'm', 1); order('m.badge.name')"        | 2   | 0      || [page: ['C', 'A'], members: [[:], [a1: 1, a2: 1]], totalCount: 4, count: 4]
+        "join('members'); createAlias('members', 'm', 1); order('m.badge.name')"        | 2   | 2      || [page: ['A', 'B'], members: [[a1: 1, a2: 1], [b1: 1]], totalCount: 4, count: 4]
+        "join('members'); createAlias('members', 'm', 1); order('m.badge.name')"        | 2   | 4      || [page: [], members: [], totalCount: 4, count: 4]
+        "join('members'); createAlias('members', 'm', 1); order('m.badge.name')"        | 1   | 0      || [page: ['C'], members: [[:]], totalCount: 4, count: 4]
+        "join('members'); createAlias('members', 'm', 1); order('m.badge.name')"        | 1   | 1      || [page: ['A'], members: [[a1: 1, a2: 1]], totalCount: 4, count: 4]
+        "join('members'); createAlias('members', 'm', 1); order('m.badge.name')"        | 1   | 2      || [page: ['A'], members: [[a1: 1, a2: 1]], totalCount: 4, count: 4]
+        "join('members'); createAlias('members', 'm', 1); order('m.badge.name')"        | 1   | 3      || [page: ['B'], members: [[b1: 1]], totalCount: 4, count: 4]
+        "join('members', LEFT); createAlias('members', 'm'); order('m.badge.name')"     | 2   | 0      || [page: ['C', 'A'], members: [[:], [a1: 1, a2: 1]], totalCount: 4, count: 4]
+        "join('members', LEFT); createAlias('members', 'm'); order('m.badge.name')"     | 2   | 2      || [page: ['A', 'B'], members: [[a1: 1, a2: 1], [b1: 1]], totalCount: 4, count: 4]
+        "join('members', LEFT); createAlias('members', 'm'); order('m.badge.name')"     | 2   | 4      || [page: [], members: [], totalCount: 4, count: 4]
+        "join('members', LEFT); createAlias('members', 'm'); order('m.badge.name')"     | 1   | 0      || [page: ['C'], members: [[:]], totalCount: 4, count: 4]
+        "join('members', LEFT); createAlias('members', 'm'); order('m.badge.name')"     | 1   | 1      || [page: ['A'], members: [[a1: 1, a2: 1]], totalCount: 4, count: 4]
+        "join('members', LEFT); createAlias('members', 'm'); order('m.badge.name')"     | 1   | 2      || [page: ['A'], members: [[a1: 1, a2: 1]], totalCount: 4, count: 4]
+        "join('members', LEFT); createAlias('members', 'm'); order('m.badge.name')"     | 1   | 3      || [page: ['B'], members: [[b1: 1]], totalCount: 4, count: 4]
         "join('members', LEFT); createAlias('members', 'm', 1); order('m.name')"        | 2   | 0      || [page: ['C', 'A'], members: [[:], [a1: 1, a2: 1]], totalCount: 4, count: 4]
         "join('members', LEFT); createAlias('members', 'm', 1); order('m.name')"        | 2   | 2      || [page: ['A', 'B'], members: [[a1: 1, a2: 1], [b1: 1]], totalCount: 4, count: 4]
         "join('members', LEFT); createAlias('members', 'm', 1); order('m.name')"        | 2   | 4      || [page: [], members: [], totalCount: 4, count: 4]
@@ -99,13 +99,13 @@ class RequestedJoinAliasBagTotalSpec extends HibernateGormDatastoreSpec {
         "join('members', LEFT); createAlias('members', 'm', 1); order('m.name')"        | 1   | 1      || [page: ['A'], members: [[a1: 1, a2: 1]], totalCount: 4, count: 4]
         "join('members', LEFT); createAlias('members', 'm', 1); order('m.name')"        | 1   | 2      || [page: ['A'], members: [[a1: 1, a2: 1]], totalCount: 4, count: 4]
         "join('members', LEFT); createAlias('members', 'm', 1); order('m.name')"        | 1   | 3      || [page: ['B'], members: [[b1: 1]], totalCount: 4, count: 4]
-        "createAlias('members', 'm', 1); order('m.badge.name')"                         | 2   | 0      || [page: ['A'], members: [[a1: 1, a2: 1]], totalCount: 3, count: 3]
-        "createAlias('members', 'm', 1); order('m.badge.name')"                         | 2   | 2      || [page: ['B'], members: [[b1: 1]], totalCount: 3, count: 3]
-        "createAlias('members', 'm', 1); order('m.badge.name')"                         | 2   | 4      || [page: [], members: [], totalCount: 3, count: 3]
-        "createAlias('members', 'm', 1); order('m.badge.name')"                         | 1   | 0      || [page: ['A'], members: [[a1: 1, a2: 1]], totalCount: 3, count: 3]
-        "createAlias('members', 'm', 1); order('m.badge.name')"                         | 1   | 1      || [page: ['A'], members: [[a1: 1, a2: 1]], totalCount: 3, count: 3]
-        "createAlias('members', 'm', 1); order('m.badge.name')"                         | 1   | 2      || [page: ['B'], members: [[b1: 1]], totalCount: 3, count: 3]
-        "createAlias('members', 'm', 1); order('m.badge.name')"                         | 1   | 3      || [page: [], members: [], totalCount: 3, count: 3]
+        "createAlias('members', 'm', 1); order('m.badge.name')"                         | 2   | 0      || [page: ['C', 'A'], members: [[:], [a1: 1, a2: 1]], totalCount: 4, count: 4]
+        "createAlias('members', 'm', 1); order('m.badge.name')"                         | 2   | 2      || [page: ['A', 'B'], members: [[a1: 1, a2: 1], [b1: 1]], totalCount: 4, count: 4]
+        "createAlias('members', 'm', 1); order('m.badge.name')"                         | 2   | 4      || [page: [], members: [], totalCount: 4, count: 4]
+        "createAlias('members', 'm', 1); order('m.badge.name')"                         | 1   | 0      || [page: ['C'], members: [[:]], totalCount: 4, count: 4]
+        "createAlias('members', 'm', 1); order('m.badge.name')"                         | 1   | 1      || [page: ['A'], members: [[a1: 1, a2: 1]], totalCount: 4, count: 4]
+        "createAlias('members', 'm', 1); order('m.badge.name')"                         | 1   | 2      || [page: ['A'], members: [[a1: 1, a2: 1]], totalCount: 4, count: 4]
+        "createAlias('members', 'm', 1); order('m.badge.name')"                         | 1   | 3      || [page: ['B'], members: [[b1: 1]], totalCount: 4, count: 4]
         "join('members', LEFT); createAlias('members', 'm', 1); like('m.name', '%')"    | 2   | 0      || [page: ['A'], members: [[a1: 2, a2: 2]], totalCount: 3, count: 3]
         "join('members', LEFT); createAlias('members', 'm', 1); like('m.name', '%')"    | 2   | 2      || [page: ['B'], members: [[b1: 1]], totalCount: 3, count: 3]
         "join('members', LEFT); createAlias('members', 'm', 1); like('m.name', '%')"    | 2   | 4      || [page: [], members: [], totalCount: 3, count: 3]
