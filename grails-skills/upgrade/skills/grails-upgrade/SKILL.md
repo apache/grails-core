@@ -987,6 +987,15 @@ Grails 7.0.18 manages Log4j 2.25.6, which changes the Java serialized form of `L
 - Before the upgrade, let the applications that deserialize them process the events and messages still queued, or delete those. Read stored ones that are still needed with Log4j 2.25.5 or earlier, for example to write them out with a text or JSON layout.
 - No Grails setting keeps the previous form.
 
+## `@info.app.*@` tokens in the integration test resources
+
+`processIntegrationTestResources` now replaces the `@info.app.name@`, `@info.app.version@` and `@info.app.grailsVersion@` tokens in the integration test resources, as `processResources` does in the main resources. Before, the integration tests read the `application.yml` of `grails-app/conf` with the tokens: `info.app.name`, `info.app.version` and `info.app.grailsVersion`, and the name, version and Grails version of `grailsApplication.metadata`, were the tokens, and every plugin was logged as possibly not compatible with the Grails version `@info.app.grailsVersion@`. As of 7.0.18 they are the values of the application.
+
+- Search the integration tests for `@info.app.` and for assertions on the name, version or Grails version of `grailsApplication.metadata`, and expect the values of the application instead of the tokens.
+- Only the `*.groovy`, `*.yml` and `*.xml` files that contain a token are filtered; the other files are copied unchanged. `grails-app/conf` stays a resource directory of the integration tests, so they still get the `spring/resources.groovy` of a plugin.
+- `processResources` and `processIntegrationTestResources` run again when the name or version of the project or the Grails version changes. Before, `processResources` could stay up to date and keep the old values.
+- No setting keeps the tokens.
+
 ## Database cleanup settings given to Gradle
 
 `-Dgrails.testing.cleanup.validate=true` and `-Dgrails.testing.cleanup.debug=true` given to Gradle, as in `./gradlew integrationTest -Dgrails.testing.cleanup.validate=true`, now reach the database cleanup of `@DatabaseCleanup`. The Grails Gradle plugin passes them to the tests without the `grails.` prefix, and the cleanup read only the full names, so the command checked nothing and printed no report. As of 7.0.18 the cleanup also reads the names without the prefix, when the tests do not get the property under its full name.
