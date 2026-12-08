@@ -360,7 +360,7 @@ public class HibernateDatastore extends AbstractDatastore
                 }
                 Boolean checkWithoutTenantSchemas = connectionSources.getBaseConfiguration()
                         .getProperty("grails.gorm.multiTenancy.checkAssociationsWithoutTenantSchemas", Boolean.class);
-                if (Boolean.FALSE.equals(checkWithoutTenantSchemas)) {
+                if (tenantSchemaNames.isEmpty() && Boolean.FALSE.equals(checkWithoutTenantSchemas)) {
                     LOG.warn("grails.gorm.multiTenancy.checkAssociationsWithoutTenantSchemas is explicitly false. Grails 9 changes its default to true " +
                             "and Grails 10 removes this compatibility setting; enable it and map the associations of MultiTenant entities before upgrading.");
                 }
