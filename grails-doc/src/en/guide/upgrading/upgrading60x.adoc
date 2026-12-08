@@ -1581,6 +1581,19 @@ the old values in `application.yml`.
 
 No setting keeps the tokens: a test that expects them gets the values of the application instead.
 
+==== The `@info.app.*@` tokens get the version that the build script sets, however early their task is realized
+
+`processResources` read the name and version of the project for the `@info.app.*@` tokens when the task was configured,
+which is when the build first realizes it. A build script that realized the task before it set `version`, for example
+with `tasks.withType(ProcessResources) { ... }` or `tasks.named('processResources').get()` above
+`version = '1.2.3'`, got `unspecified` as `info.app.version` in `application.yml`, and so as the version of
+`grailsApplication.metadata`.
+
+`processResources` now reads the tokens when it runs, so it gets the version that the build script sets, however early
+the build realizes it. `processIntegrationTestResources`, which replaces the tokens as of 7.0.18 (see above), reads
+them in the same way. A build that sets `version` in `gradle.properties`, as a generated application does, or before it
+realizes `processResources`, gets the same values as before. No setting keeps the old value.
+
 ==== The database cleanup settings given to Gradle reach the tests
 
 The guide turns on the cleanup report and the placement check of `@DatabaseCleanup` with
