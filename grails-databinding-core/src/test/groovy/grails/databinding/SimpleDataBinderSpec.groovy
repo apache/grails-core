@@ -864,6 +864,85 @@ class SimpleDataBinderSpec extends Specification {
         table.columns == [[data: 'new']]
     }
 
+    void 'A name with two indexers next to the whole property and the element itself binds each key once, as without the whole property'() {
+        given:
+        def writes = []
+        def listener = new DataBindingListenerAdapter() {
+            Boolean beforeBinding(Object target, String propertyName, Object value, Object errors) {
+                if (propertyName == 'data') {
+                    writes << value
+                }
+                true
+            }
+        }
+        def withWhole = new IndexedTable(columns: [[data: 'old']])
+        def without = new IndexedTable(columns: [[data: 'old']])
+
+        when:
+        new SimpleDataBinder().bind(withWhole, new SimpleMapDataBindingSource(['columns': [[data: 'r']], 'columns[0]': [data: 's'], 'columns[0][data]': 'n']), listener)
+        int writesWithWhole = writes.size()
+        writes.clear()
+        new SimpleDataBinder().bind(without, new SimpleMapDataBindingSource(['columns[0]': [data: 's'], 'columns[0][data]': 'n']), listener)
+
+        then: 'the key is written once in both, and the whole value changes nothing about the element the request names'
+        writesWithWhole == 1
+        writes.size() == 1
+        withWhole.columns == without.columns
+    }
+
+    void 'A name with two indexers does not change the value that the request supplied for the whole property'() {
+        given:
+        def replacement = [data: 'replacement']
+        def supplied = ['columns': [replacement], 'columns[0][data]': 'new']
+        def first = new IndexedTable(columns: [[data: 'old']])
+        def second = new IndexedTable(columns: [[data: 'old']])
+
+        when: 'the same request is bound to two objects'
+        new SimpleDataBinder().bind(first, new SimpleMapDataBindingSource(supplied))
+        new SimpleDataBinder().bind(second, new SimpleMapDataBindingSource(supplied))
+
+        then: 'the value the request holds is as it was, and both objects got the same result'
+        replacement == [data: 'replacement']
+        first.columns == [[data: 'new']]
+        second.columns == [[data: 'new']]
+    }
+
+    void 'A whole property that cannot be converted is a binding error, and the list is rebuilt from a name with two indexers next to it'() {
+        given:
+        def bindingErrors = []
+        def listener = new DataBindingListenerAdapter() {
+            void bindingError(BindingError error, errors) {
+                bindingErrors << error
+            }
+        }
+        def old = [data: 'old']
+        def table = new IndexedTable(columns: [old])
+
+        when:
+        new SimpleDataBinder().bind(table, new SimpleMapDataBindingSource(['columns': 'abc', 'columns[0][data]': 'new']), listener)
+
+        then: 'the binder empties the list before it converts the value, so the entry makes a new element and the old element is as it was'
+        table.columns == [[data: 'new']]
+        old == [data: 'old']
+        bindingErrors*.propertyName == ['columns']
+    }
+
+    void 'A name with two indexers does not change the inner list or the sorted map that the request supplied for the whole property'() {
+        given:
+        def innerList = [1, 2]
+        def innerMap = new TreeMap([b: 'x'])
+        def table = new IndexedTable()
+
+        when:
+        new SimpleDataBinder().bind(table, new SimpleMapDataBindingSource(['rows': [innerList], 'rows[0][1]': 'x', 'cells': [a: innerMap], 'cells[a][c]': 'y']))
+
+        then: 'the request keeps its own list and map, and the object got the entries'
+        innerList == [1, 2]
+        innerMap == new TreeMap([b: 'x'])
+        table.rows == [[1, 'x']]
+        table.cells == [a: [b: 'x', c: 'y']]
+    }
+
     void 'A name with two indexers whose write the held list refuses is a binding error, and the other field still binds'() {
         given:
         def bindingErrors = []

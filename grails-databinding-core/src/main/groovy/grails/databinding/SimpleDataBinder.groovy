@@ -408,6 +408,11 @@ class SimpleDataBinder implements DataBinder {
             if (okToBind && grouped.containsKey(prefix + owner.name)) {
                 // the whole value of the property is supplied too: it is bound first, and these entries are written into the element
                 // that the property holds then, not into the element it held before, which the supplied value replaces
+                // the element the property holds then is the one the request supplied, so the request gets a copy of that element to
+                // bind, and its own value is not written into
+                String wholeKey = prefix + owner.name
+                grouped.put(wholeKey, withCopiedElement(grouped.get(wholeKey), getIndexedPropertyReferenceDescriptor(elementPath(element, filter))?.index))
+                grouped.remove(element)
                 deferredHeld.add(new DeferredHeldWrite(owner, element, entries))
                 return
             }
@@ -635,6 +640,47 @@ class SimpleDataBinder implements DataBinder {
                 listener?.afterBinding(held, key, errors)
             }
         }
+    }
+
+    /**
+     * A copy of the whole value a request supplied for a list or map property, in which the element at the index is a copy too, so
+     * that entries written into that element do not reach the request. A copy keeps the type of the element where it can be
+     * cloned, and is a {@code LinkedHashMap} or an {@code ArrayList} otherwise. Any other value is returned as it is.
+     */
+    private Object withCopiedElement(Object whole, Object index) {
+        if (index == null) {
+            return whole
+        }
+        if (whole instanceof List) {
+            List copy = new ArrayList((List) whole)
+            Integer position = positionOf(index.toString())
+            if (position != null && position < copy.size()) {
+                copy.set(position, copyElement(copy.get(position)))
+            }
+            return copy
+        }
+        if (whole instanceof Map) {
+            Map copy = new LinkedHashMap((Map) whole)
+            if (copy.containsKey(index.toString())) {
+                copy.put(index.toString(), copyElement(copy.get(index.toString())))
+            }
+            return copy
+        }
+        whole
+    }
+
+    private static Object copyElement(Object element) {
+        if (!(element instanceof Map || element instanceof List)) {
+            return element
+        }
+        if (element instanceof Cloneable) {
+            try {
+                return element.getClass().getMethod('clone').invoke(element)
+            } catch (Exception ignored) {
+                // a type without a public clone is copied as a LinkedHashMap or an ArrayList
+            }
+        }
+        element instanceof Map ? new LinkedHashMap((Map) element) : new ArrayList((List) element)
     }
 
     /**
