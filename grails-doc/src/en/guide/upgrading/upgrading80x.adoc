@@ -5417,3 +5417,13 @@ again, and the property is passed on as it is without the configuration cache. G
 configuration, now takes effect on the first run instead of when the configuration is next calculated.
 * No compatibility setting is needed: the properties are passed on as the plugin passes them without the configuration
 cache and as Grails 7 passes them. To keep the earlier result, leave the property out of the command.
+
+==== Work That Outlives Its Request Runs Outside a Request Once the Request Has Completed
+
+Since Grails 8.0.0, work started during a request, such as a `task { }`, a subscriber of the default event bus or an `@Async` method, has a web request of its own for that request, which Grails 7 gave only to the tasks of `WebPromises`. Work that outlived the request kept it after the container had recycled the request, so code in it that finds the request through `GrailsWebRequest.lookup()` failed, with Tomcat with `IllegalStateException: The request object has been recycled and is no longer associated with this facade`. Binding a `Map` to a domain class, as `new Book(title: 'Grails')` does, recorded that exception as a binding error.
+
+As of Grails 8.0.1, once the container is done with the request, `GrailsWebRequest.lookup()` returns `null` in such work, as in Grails 7, so data binding and other code that finds the request through it behave as they do outside a request. Work that only starts after that runs without a web request.
+
+* Work that runs while the request is live, or while its asynchronous processing is in progress, still has the request.
+* The request and the response themselves, and what the work took from them, can still not be used once the request has completed. Neither can the web request that `RequestContextHolder` holds, which stays bound until the work ends.
+* No setting keeps the earlier result: the web request that `lookup()` returned could no longer reach its request.

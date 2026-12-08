@@ -18,6 +18,12 @@
  */
 package org.grails.plugins.web.async
 
+import java.util.concurrent.CompletableFuture
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+
+import jakarta.servlet.AsyncEvent
+import jakarta.servlet.ServletRequestEvent
 import jakarta.servlet.http.HttpServletRequest
 import jakarta.servlet.http.HttpServletRequestWrapper
 
@@ -25,10 +31,13 @@ import org.springframework.mock.web.MockHttpServletRequest
 import org.springframework.mock.web.MockHttpServletResponse
 import org.springframework.mock.web.MockServletContext
 import org.springframework.web.context.request.RequestContextHolder
+import org.springframework.web.context.request.async.StandardServletAsyncWebRequest
 
+import grails.async.web.AsyncGrailsWebRequest
 import grails.util.GrailsWebMockUtil
 import org.grails.web.servlet.mvc.GrailsWebRequest
 import org.grails.web.util.GrailsApplicationAttributes
+import spock.lang.Issue
 import spock.lang.Specification
 
 class GrailsWebRequestTaskDecoratorSpec extends Specification {
@@ -166,6 +175,177 @@ class GrailsWebRequestTaskDecoratorSpec extends Specification {
         GrailsWebRequest.lookup().is(previous)
     }
 
+    @Issue('https://github.com/apache/grails-core/issues/15851')
+    void 'a task that outlives its request runs outside a request once the container is done with the request'() {
+        given: 'a task that runs on while its request completes'
+        RecyclableRequest request = bindRecyclableWebRequest()
+        CountDownLatch started = new CountDownLatch(1)
+        CountDownLatch completed = new CountDownLatch(1)
+        Map seen = [:]
+        CompletableFuture<Void> running = CompletableFuture.runAsync(new GrailsWebRequestTaskDecorator().decorate {
+            seen.live = GrailsWebRequest.lookup()?.currentRequest
+            started.countDown()
+            completed.await(10, TimeUnit.SECONDS)
+            seen.detached = GrailsWebRequest.lookup()
+        })
+        started.await(10, TimeUnit.SECONDS)
+
+        when: 'the container is done with the request and recycles it'
+        destroy(request)
+        completed.countDown()
+        running.get(10, TimeUnit.SECONDS)
+
+        then: 'the task had the request while it was live, and finds no web request once it has completed'
+        seen.live.is(request)
+        seen.detached == null
+    }
+
+    @Issue('https://github.com/apache/grails-core/issues/15851')
+    void 'a task that starts once its request has completed runs without a web request'() {
+        given:
+        RecyclableRequest request = bindRecyclableWebRequest()
+        Map seen = [:]
+        Runnable decorated = new GrailsWebRequestTaskDecorator().decorate {
+            seen.webRequest = GrailsWebRequest.lookup()
+            seen.attributes = RequestContextHolder.requestAttributes
+        }
+
+        when: 'the task starts after the container has recycled the request'
+        destroy(request)
+        runOnAnotherThread(decorated)
+
+        then: 'it runs as outside a request, without reading the recycled request'
+        seen.webRequest == null
+        seen.attributes == null
+    }
+
+    @Issue('https://github.com/apache/grails-core/issues/15851')
+    void 'a task started from a task of a request runs outside a request once the request has completed'() {
+        given: 'a task started from a task while the request is live'
+        RecyclableRequest request = bindRecyclableWebRequest()
+        GrailsWebRequestTaskDecorator decorator = new GrailsWebRequestTaskDecorator()
+        Map seen = [:]
+        Runnable[] inner = new Runnable[1]
+        runOnAnotherThread(decorator.decorate {
+            inner[0] = decorator.decorate { seen.webRequest = GrailsWebRequest.lookup() }
+        })
+
+        when:
+        destroy(request)
+        runOnAnotherThread(inner[0])
+
+        then:
+        seen.webRequest == null
+    }
+
+    @Issue('https://github.com/apache/grails-core/issues/15851')
+    void 'a task keeps its request while the asynchronous processing of the request is in progress'() {
+        given: 'a request whose asynchronous processing has started'
+        RecyclableRequest request = bindRecyclableWebRequest()
+        request.asyncSupported = true
+        request.startAsync()
+        Map seen = [:]
+        Runnable decorated = new GrailsWebRequestTaskDecorator().decorate {
+            seen.request = GrailsWebRequest.lookup()?.currentRequest
+        }
+
+        when: 'the container ends the dispatch that started the processing, as Jetty does'
+        new TaskRequestListener().requestDestroyed(new ServletRequestEvent(request.servletContext, request))
+        runOnAnotherThread(decorated)
+
+        then: 'the task still has the request'
+        seen.request.is(request)
+
+        when: 'the container ends the request once the processing has completed'
+        request.asyncStarted = false
+        destroy(request)
+        runOnAnotherThread(decorated)
+
+        then:
+        seen.request == null
+    }
+
+    @Issue('https://github.com/apache/grails-core/issues/15851')
+    void 'a task runs outside a request once the processing of a promise has completed, while the container reports it as started'() {
+        given: 'a request whose asynchronous processing Grails started for a promise'
+        RecyclableRequest request = bindRecyclableWebRequest()
+        request.asyncSupported = true
+        StandardServletAsyncWebRequest asyncWebRequest = AsyncRequestSupport.create(GrailsWebRequest.lookup())
+        asyncWebRequest.startAsync()
+        Map seen = [:]
+        Runnable decorated = new GrailsWebRequestTaskDecorator().decorate {
+            seen.webRequest = GrailsWebRequest.lookup()
+        }
+
+        when: 'the processing completes before the dispatch that started it returns, and Tomcat then ends the request'
+        asyncWebRequest.onComplete(new AsyncEvent(request.asyncContext))
+        destroy(request)
+        runOnAnotherThread(decorated)
+
+        then:
+        request.asyncStarted
+        seen.webRequest == null
+    }
+
+    @Issue('https://github.com/apache/grails-core/issues/15851')
+    void 'a task runs outside a request once the processing a controller started has completed, while the container reports it as started'() {
+        given: 'a request whose asynchronous processing a controller started'
+        RecyclableRequest request = bindRecyclableWebRequest()
+        request.asyncSupported = true
+        AsyncGrailsWebRequest asyncWebRequest = new AsyncGrailsWebRequest(request, new MockHttpServletResponse(), request.servletContext)
+        asyncWebRequest.startAsync()
+        Map seen = [:]
+        Runnable decorated = new GrailsWebRequestTaskDecorator().decorate {
+            seen.webRequest = GrailsWebRequest.lookup()
+        }
+
+        when: 'the processing completes before the dispatch that started it returns, and Tomcat then ends the request'
+        asyncWebRequest.onComplete(new AsyncEvent(request.asyncContext))
+        destroy(request)
+        runOnAnotherThread(decorated)
+
+        then:
+        request.asyncStarted
+        seen.webRequest == null
+    }
+
+    @Issue('https://github.com/apache/grails-core/issues/15851')
+    void 'a task runs outside a request once the container ends it after an error ended its asynchronous processing'() {
+        given: 'a request whose asynchronous processing has started'
+        RecyclableRequest request = bindRecyclableWebRequest()
+        request.asyncSupported = true
+        request.startAsync()
+        Map seen = [:]
+        Runnable decorated = new GrailsWebRequestTaskDecorator().decorate {
+            seen.webRequest = GrailsWebRequest.lookup()
+        }
+
+        when: 'an error ended the processing, and the container no longer tells whether it has started, as Tomcat after a timeout'
+        request.asyncStateUnavailable = true
+        new TaskRequestListener().requestDestroyed(new ServletRequestEvent(request.servletContext, request))
+
+        and: 'it ends the request a second time, as Tomcat does once the error dispatch has answered'
+        destroy(request)
+        runOnAnotherThread(decorated)
+
+        then:
+        noExceptionThrown()
+        seen.webRequest == null
+    }
+
+    // Binds a web request of a request that, like Tomcat's, can no longer be used once it is recycled
+    private static RecyclableRequest bindRecyclableWebRequest() {
+        RecyclableRequest request = new RecyclableRequest(new MockServletContext())
+        GrailsWebMockUtil.bindMockWebRequest(request.servletContext, request, new MockHttpServletResponse())
+        return request
+    }
+
+    // Ends the request as the container does: the listener is told, then the request is recycled
+    private static void destroy(RecyclableRequest request) {
+        new TaskRequestListener().requestDestroyed(new ServletRequestEvent(request.servletContext, request))
+        request.recycled = true
+    }
+
     private static void runOnAnotherThread(Runnable task) {
         Throwable[] failure = new Throwable[1]
         Thread thread = new Thread({
@@ -180,6 +360,42 @@ class GrailsWebRequestTaskDecoratorSpec extends Specification {
         thread.join()
         if (failure[0] != null) {
             throw failure[0]
+        }
+    }
+
+    static class RecyclableRequest extends MockHttpServletRequest {
+
+        boolean recycled
+        boolean asyncStateUnavailable
+
+        RecyclableRequest(MockServletContext servletContext) {
+            super(servletContext)
+        }
+
+        @Override
+        boolean isAsyncStarted() {
+            if (asyncStateUnavailable) {
+                throw new IllegalStateException('A non-container (application) thread attempted to use the AsyncContext after an error had occurred')
+            }
+            return super.isAsyncStarted()
+        }
+
+        @Override
+        Object getAttribute(String name) {
+            checkNotRecycled()
+            return super.getAttribute(name)
+        }
+
+        @Override
+        void setAttribute(String name, Object value) {
+            checkNotRecycled()
+            super.setAttribute(name, value)
+        }
+
+        private void checkNotRecycled() {
+            if (recycled) {
+                throw new IllegalStateException('The request object has been recycled and is no longer associated with this facade')
+            }
         }
     }
 }

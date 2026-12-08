@@ -34,6 +34,10 @@ import org.grails.web.servlet.mvc.GrailsWebRequest
  * {@link GrailsWebRequest#lookup(jakarta.servlet.http.HttpServletRequest)} finds the request thread's own web
  * request there and the task's in the task.</p>
  *
+ * <p>Once the container is done with the request, the task's web request is detached: {@link GrailsWebRequest#lookup()}
+ * returns {@code null} in the task, so code that finds the request through it, such as data binding, behaves as it
+ * does outside a request. A task that starts after that runs without a web request.</p>
+ *
  * @since 8.0
  */
 @CompileStatic
@@ -49,16 +53,18 @@ class GrailsWebRequestTaskDecorator implements TaskDecorator {
             return task
         }
 
+        TaskRequestCompletion completion = TaskRequestCompletion.of(captured)
         return () -> {
             RequestAttributes previous = RequestContextHolder.getRequestAttributes()
-            GrailsWebRequest taskRequest = new GrailsWebRequest(
-                    captured.currentRequest,
-                    captured.currentResponse,
-                    captured.attributes)
-            // Bound to the task's thread only: the request is still shared with the request thread, which
-            // would find the task's web request on it from then on, and a task that outlives the response,
-            // such as a fire-and-forget task, would write it to a request the container may have recycled
-            RequestContextHolder.setRequestAttributes(taskRequest)
+            if (completion.completed) {
+                RequestContextHolder.resetRequestAttributes()
+            }
+            else {
+                // Bound to the task's thread only: the request is still shared with the request thread, which
+                // would find the task's web request on it from then on, and a task that outlives the response,
+                // such as a fire-and-forget task, would write it to a request the container may have recycled
+                RequestContextHolder.setRequestAttributes(new TaskWebRequest(captured, completion))
+            }
             try {
                 task.run()
             }

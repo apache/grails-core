@@ -1858,6 +1858,14 @@ The Grails Gradle plugin passes each `grails.` system property given to Gradle o
 - To keep the earlier result, leave the property out of the command.
 - No setting is needed: the properties are passed on as they are without the configuration cache.
 
+## Work That Outlives Its Request
+
+Since 8.0.0, work started during a request, such as `task { }`, a subscriber of the default event bus or an `@Async` method, has a web request of its own for that request. Once the container had recycled the request, code in such work that finds the request through `GrailsWebRequest.lookup()` failed, and binding a `Map` to a domain class recorded `The request object has been recycled and is no longer associated with this facade` as a binding error. As of 8.0.1, `GrailsWebRequest.lookup()` returns `null` there once the request has completed, as in Grails 7, and work that only starts after that runs without a web request.
+
+- Search background work for workarounds that drop the request, such as `RequestContextHolder.resetRequestAttributes()` at the start of a task or a subscriber, or a `GrailsWebRequestTaskDecorator` bean replaced with one that does nothing. Code that finds the request through `GrailsWebRequest.lookup()`, such as data binding, no longer needs them.
+- Work that keeps the request, the response or the web request of `RequestContextHolder` after the request has completed still fails. Take what it needs from them while the request is live.
+- No setting restores the earlier result.
+
 # After the Upgrade
 
 ## Verification Checklist
