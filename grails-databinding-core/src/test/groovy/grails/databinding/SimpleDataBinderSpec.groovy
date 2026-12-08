@@ -970,6 +970,37 @@ class SimpleDataBinderSpec extends Specification {
         table.cells.values().first() == [b: 'x', c: 'y']
     }
 
+    void 'A name with two indexers takes the element of the exact key when a whole map has a number and a text with the same text'() {
+        given:
+        def number = [b: 'A']
+        def text = [b: 'B']
+        def whole = new LinkedHashMap()
+        whole.put(1, number)
+        whole.put('1', text)
+        def table = new IndexedTable()
+
+        when:
+        new SimpleDataBinder().bind(table, new SimpleMapDataBindingSource(['cells': whole, 'cells[1][c]': 'y']))
+
+        then: 'the element of the text key is the one that is copied, and the request keeps both of its own'
+        number == [b: 'A']
+        text == [b: 'B']
+    }
+
+    void 'A name with two indexers writes into the element that the object holds under a key that is not text, without a whole value'() {
+        given:
+        def table = new IndexedTable()
+        table.cells = [:]
+        table.cells.put(1, [b: 'x'])
+
+        when:
+        new SimpleDataBinder().bind(table, new SimpleMapDataBindingSource(['cells[1][c]': 'y']))
+
+        then: 'the index is matched to the key by its text: one element with both entries, not a second one'
+        table.cells.size() == 1
+        table.cells.values().first() == [b: 'x', c: 'y']
+    }
+
     void 'A name with two indexers whose write the held list refuses is a binding error, and the other field still binds'() {
         given:
         def bindingErrors = []

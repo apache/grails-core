@@ -670,7 +670,7 @@ class SimpleDataBinder implements DataBinder {
         if (whole instanceof Map) {
             Map copy = new LinkedHashMap((Map) whole)
             String indexText = index.toString()
-            Object key = copy.keySet().find { it != null && it.toString() == indexText }
+            Object key = copy.containsKey(indexText) ? indexText : copy.keySet().find { it != null && it.toString() == indexText }
             if (key != null) {
                 copy.put(key, copyElement(copy.get(key)))
             }
