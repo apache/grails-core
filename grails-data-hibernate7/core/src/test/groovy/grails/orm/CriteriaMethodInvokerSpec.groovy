@@ -45,6 +45,31 @@ class CriteriaMethodInvokerSpec extends Specification {
         query.getSession() >> session
         session.getMappingContext() >> mappingContext
         _ * builder.isPaginationEnabledList() >> false
+        query.getDetachedCriteria() >> Stub(DetachedCriteria) { getCriteria() >> [] }
+    }
+
+    void "a list asks the builder to refuse an empty negation before it runs the query"() {
+        when:
+        new CriteriaMethodInvoker(builder).invokeMethod("list", [{ } ] as Object[])
+
+        then:
+        1 * builder.rejectEmptyNegation()
+    }
+
+    void "an empty negation is found #shape"() {
+        expect:
+        CriteriaMethodInvoker.hasEmptyNegation(criteria) == found
+
+        where:
+        shape                            | criteria                                                                                              || found
+        'directly'                       | [new Query.Negation()]                                                                                || true
+        'in a disjunction'               | [new Query.Disjunction([new Query.Negation()])]                                                      || true
+        'in a conjunction'               | [new Query.Conjunction([new Query.Negation()])]                                                      || true
+        'in a negation'                  | [new Query.Negation().add(new Query.Negation())]                                                     || true
+        'beside a condition'             | [new Query.Equals('title', 'x'), new Query.Negation()]                                               || true
+        'not when it holds a condition'  | [new Query.Negation().add(new Query.Equals('title', 'x'))]                                           || false
+        'not in an empty disjunction'    | [new Query.Disjunction()]                                                                            || false
+        'not in nothing'                 | []                                                                                                   || false
     }
 
     void "test invokeMethod handles list call"() {

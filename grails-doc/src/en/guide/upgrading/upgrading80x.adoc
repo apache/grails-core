@@ -4796,6 +4796,56 @@ Removing one element of a unidirectional `hasMany` set or bag, with `removeFrom*
 
 Under Hibernate 7, calling a collection criterion such as `isNotEmpty('pets')`, `isEmpty('pets')`, or `sizeEq('pets', n)` next to an association block for the same collection (`pets { ... }`) threw a `ClassCastException` because the path resolved to the join rather than the collection attribute (issue https://github.com/apache/grails-core/issues/16633[#16633]). Collection criteria now resolve to the collection property on the parent whether they appear before or after an association block of the same name.
 
+==== An Empty `or`, `and` or `not` Block in a Criteria
+
+As of Grails 8.0.1, GORM for Hibernate 7 reads a junction without criteria, `or { }` or `and { }`, as true wherever it stands: beside other criteria it adds no restriction, and an `or` that holds one is true. This is the result GORM for Hibernate 5 gives for the criteria below. Before, Hibernate 7 rendered an empty `or { }` as false, so such a criteria returned other rows. The same holds for a criteria builder (`createCriteria()`, `withCriteria`), a detached criteria, and `count` and `get`.
+
+With three rows named `a`, `b` and `c`, `createCriteria().list { ... }` returned:
+
+[cols="3,1,1",options="header"]
+|===
+|Criteria |Before |Now
+
+|`or { }`
+|none
+|`a`, `b`, `c`
+
+|`or { }; eq('name', 'a')`
+|none
+|`a`
+
+|`and { or { }; eq('name', 'a') }`
+|none
+|`a`
+
+|`or { or { }; eq('name', 'a') }`
+|`a`
+|`a`, `b`, `c`
+
+|`not { or { } }`
+|`a`, `b`, `c`
+|none
+
+|`not { or { }; eq('name', 'a') }`
+|`b`, `c`
+|none
+
+|`not { not { or { } } }`
+|none
+|`a`, `b`, `c`
+|===
+
+`and { }` returns every row, and so does `or { and { }; eq('name', 'a') }`, as before; `not { and { } }` returns none, as before. A detached criteria and `count` change in the same way: a detached `or { }` returned none and now returns every row, a detached `not { or { } }` returned every row and now none, and `count { or { } }` was 0 and is now the number of rows.
+
+An empty `not { }` changes in a way that depends on where it is written:
+
+* A criteria builder refuses a `not { }` that holds no criteria at all with an `IllegalArgumentException`, alone, inside `or` or `and`, and inside an association block. Before, it matched every row.
+* A detached criteria does not throw: a `not { }` that holds no criteria returns no row, where it returned every row.
+
+An association block that holds an empty junction follows the same rule. With a row that has an association and a row that has none, `child { or { } }` returned no row and now returns the row that has a `child`, and `child { not { or { } } }` returned the row that has a `child` and now returns none. A block that is negated still requires the associated entity.
+
+Search the application for `or { }`, `and { }` and `not { }` blocks that are empty, often left behind by code that builds a criteria from optional filters, and for blocks that hold only such a block. State the filter you mean: to match every row, leave the block out, and to match no row, put a condition that no row meets in its place, such as `eq('id', -1L)` for a numeric id. There is no setting that restores the previous result.
+
 ==== Map entries named `properties` or `metaClass`
 
 The accessor-first resolution described above applies to every `Map`, not only to a class that declares an accessor of its own, because every Groovy object has the `properties` and `metaClass` properties.
