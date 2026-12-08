@@ -30,7 +30,6 @@ import org.grails.orm.hibernate.cfg.PropertyConfig;
 import org.grails.orm.hibernate.cfg.domainbinding.binder.ColumnConfigToColumnBinder;
 import org.grails.orm.hibernate.cfg.domainbinding.binder.EnumTypeBinder;
 import org.grails.orm.hibernate.cfg.domainbinding.binder.SimpleValueColumnBinder;
-import org.grails.orm.hibernate.cfg.domainbinding.binder.StringColumnConstraintsBinder;
 import org.grails.orm.hibernate.cfg.domainbinding.hibernate.HibernateBasicProperty;
 import org.grails.orm.hibernate.cfg.domainbinding.hibernate.HibernateEnumProperty;
 import org.grails.orm.hibernate.cfg.domainbinding.util.SimpleValueColumnFetcher;
@@ -46,7 +45,6 @@ public class BasicCollectionElementBinder {
     private final SimpleValueColumnBinder simpleValueColumnBinder;
     private final SimpleValueColumnFetcher simpleValueColumnFetcher;
     private final ColumnConfigToColumnBinder columnConfigToColumnBinder;
-    private final StringColumnConstraintsBinder stringColumnConstraintsBinder = new StringColumnConstraintsBinder();
 
     /** Creates a new {@link BasicCollectionElementBinder} instance. */
     public BasicCollectionElementBinder(
@@ -79,7 +77,7 @@ public class BasicCollectionElementBinder {
             if (elementConfig != null) {
                 Column elementColumn = simpleValueColumnFetcher.getColumnForSimpleValue(element);
                 if (elementColumn != null) {
-                    stringColumnConstraintsBinder.bindTextType(elementColumn, typeName);
+                    TextElementColumn.bind(elementColumn, typeName);
                 }
             }
             property.getColumnConfigOptional().ifPresent(columnConfig -> {

@@ -32,7 +32,6 @@ import org.grails.orm.hibernate.cfg.PersistentEntityNamingStrategy;
 import org.grails.orm.hibernate.cfg.PropertyConfig;
 import org.grails.orm.hibernate.cfg.domainbinding.binder.ColumnConfigToColumnBinder;
 import org.grails.orm.hibernate.cfg.domainbinding.binder.SimpleValueColumnBinder;
-import org.grails.orm.hibernate.cfg.domainbinding.binder.StringColumnConstraintsBinder;
 import org.grails.orm.hibernate.cfg.domainbinding.hibernate.HibernateToManyCollectionProperty;
 import org.grails.orm.hibernate.cfg.domainbinding.hibernate.HibernateToManyProperty;
 import org.grails.orm.hibernate.cfg.domainbinding.util.SimpleValueColumnFetcher;
@@ -47,7 +46,6 @@ public class MapSecondPassBinder {
     private final SimpleValueColumnBinder simpleValueColumnBinder;
     private final ColumnConfigToColumnBinder columnConfigToColumnBinder;
     private final SimpleValueColumnFetcher simpleValueColumnFetcher;
-    private final StringColumnConstraintsBinder stringColumnConstraintsBinder = new StringColumnConstraintsBinder();
 
     public MapSecondPassBinder(
             MetadataBuildingContext metadataBuildingContext,
@@ -111,7 +109,7 @@ public class MapSecondPassBinder {
         if (column == null) {
             return;
         }
-        stringColumnConstraintsBinder.bindTextType(column, typeName);
+        TextElementColumn.bind(column, typeName);
     }
 
     ColumnConfig getSingleColumnConfig(PropertyConfig propertyConfig) {

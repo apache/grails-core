@@ -19,6 +19,7 @@
 package org.grails.orm.hibernate.cfg.domainbinding.collectionType;
 
 import org.hibernate.MappingException;
+import org.hibernate.boot.registry.classloading.spi.ClassLoadingException;
 import org.hibernate.boot.spi.MetadataBuildingContext;
 import org.hibernate.mapping.Collection;
 import org.hibernate.mapping.PersistentClass;
@@ -72,7 +73,7 @@ public abstract class CollectionType {
      */
     public String getTypeName(HibernateToManyProperty property) {
         String typeName = property.getTypeName();
-        if (property instanceof HibernateToManyCollectionProperty && !namesUserCollectionType(property, typeName)) {
+        if (property instanceof HibernateToManyCollectionProperty && !namesUserCollectionType(typeName)) {
             return null;
         }
         return typeName;
@@ -81,18 +82,21 @@ public abstract class CollectionType {
     /**
      * Whether the type of the property is a user collection type: the {@code type} of its own mapping, or the {@code user-type} that
      * the mapping of its owner, or {@code grails.gorm.default.mapping}, registers for its class, which is the name the property
-     * resolves for its type.
+     * resolves for its type. The class is the one the bootstrap context of the metadata resolves for that name, which is how
+     * Hibernate resolves the custom collection type when it builds the collection, whether the mapping holds the name or the class,
+     * so that a type is kept exactly when Hibernate will load it, and the loader of the thread does not decide it.
      */
-    private static boolean namesUserCollectionType(HibernateToManyProperty property, String typeName) {
-        Class<?> userType = property.getUserType();
-        if (userType == null && typeName != null) {
-            try {
-                userType = Class.forName(typeName, true, Thread.currentThread().getContextClassLoader());
-            }
-            catch (ClassNotFoundException | LinkageError ignored) {
-                // not a class name, as the text type of the elements is not
-            }
+    private boolean namesUserCollectionType(String typeName) {
+        if (typeName == null) {
+            return false;
         }
-        return userType != null && UserCollectionType.class.isAssignableFrom(userType);
+        try {
+            return UserCollectionType.class.isAssignableFrom(
+                    buildingContext.getBootstrapContext().getClassLoaderService().classForName(typeName));
+        }
+        catch (ClassLoadingException | LinkageError ignored) {
+            // not a class name, as the text type of the elements is not
+            return false;
+        }
     }
 }

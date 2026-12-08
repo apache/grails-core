@@ -88,6 +88,60 @@ class MapElementColumnSpec extends HibernateGormDatastoreSpec {
         elementColumn(ListEltInList, 'body').length == null
     }
 
+    void "a list of text keeps its order and stores a value longer than 255 characters"() {
+        given:
+        String long300 = 'x' * 300
+        ListEltText saved = new ListEltText(body: ['b', long300, 'a']).save(flush: true, failOnError: true)
+        ListEltText.withSession { it.clear() }
+
+        expect:
+        ListEltText.get(saved.id).body as List<String> == ['b', long300, 'a']
+    }
+
+    void "maxSize of a list bounds the number of its elements, not their length"() {
+        given:
+        ListEltMaxSize tooMany = new ListEltMaxSize(body: ['a', 'b', 'c'])
+
+        expect:
+        new ListEltMaxSize(body: ['abcdef', 'ghijkl']).validate()
+        !tooMany.validate()
+        tooMany.errors.getFieldError('body') != null
+    }
+
+    void "inList lists whole lists, and a list is valid when it is one of them"() {
+        expect:
+        new ListEltInList(body: ['a']).validate()
+        new ListEltInList(body: ['b']).validate()
+        !new ListEltInList(body: ['c']).validate()
+        !new ListEltInList(body: ['a', 'b']).validate()
+    }
+
+    private static final String DYNAMIC_SET_TYPE = 'org.grails.orm.hibernate.DynSetCollectionType'
+
+    /** a class that only the loader that defines it can see, as a type of another module is */
+    private static ClassLoader dynamicTypeLoader() {
+        GroovyClassLoader loader = new GroovyClassLoader(MapElementColumnSpec.classLoader)
+        loader.parseClass("package org.grails.orm.hibernate\nclass DynSetCollectionType extends SetEltUserType { }\n")
+        loader
+    }
+
+    @Unroll
+    void "a user collection type registered on the owner is #outcome when its class is #where"() {
+        given: 'the loader the datastore is given reaches the bootstrap context of Hibernate, and the loader of the thread is the application loader'
+        HibernateDatastore other = new HibernateDatastore(configLoader == 'dynamic' ? ['hibernate.classLoaders': dynamicTypeLoader()] : [:], DynSetTypeOwner)
+
+        expect: 'the type is the collection type when Hibernate can load its class from the bootstrap context, whatever the loader of the thread sees'
+        other.metadata.getCollectionBinding(DynSetTypeOwner.name + '.tags').typeName == expectedTypeName
+
+        cleanup:
+        other?.close()
+
+        where:
+        configLoader | where                                                         | outcome                      | expectedTypeName
+        'app'        | 'visible to no loader that Hibernate uses'                    | 'read as the element type'   | null
+        'dynamic'    | 'visible to the bootstrap context and not to the thread'      | 'kept as the collection type' | DYNAMIC_SET_TYPE
+    }
+
     void "a user collection type registered with a user-type mapping is the collection type of a map and a set, and text still applies to the elements only"() {
         expect: 'the type registered for the class of the property is the collection type, not the text type of the elements'
         datastore.getMetadata().getCollectionBinding(MapEltUserTypeMapping.name + '.body').typeName == MapEltUserType.name
@@ -142,6 +196,7 @@ class MapEltJoinColumn implements HibernateEntity<MapEltJoinColumn> {
 
 @Entity
 class ListEltText implements HibernateEntity<ListEltText> {
+    List<String> body
     static hasMany = [body: String]
 
     static mapping = {
@@ -151,6 +206,7 @@ class ListEltText implements HibernateEntity<ListEltText> {
 
 @Entity
 class ListEltMaxSize implements HibernateEntity<ListEltMaxSize> {
+    List<String> body
     static hasMany = [body: String]
 
     static constraints = {
@@ -160,6 +216,7 @@ class ListEltMaxSize implements HibernateEntity<ListEltMaxSize> {
 
 @Entity
 class ListEltInList implements HibernateEntity<ListEltInList> {
+    List<String> body
     static hasMany = [body: String]
 
     static constraints = {
@@ -183,6 +240,16 @@ class SetEltUserTypeMapping implements HibernateEntity<SetEltUserTypeMapping> {
 
     static mapping = {
         'user-type'(type: SetEltUserType, class: Set)
+    }
+}
+
+@Entity
+class DynSetTypeOwner implements HibernateEntity<DynSetTypeOwner> {
+    Set<String> tags
+    static hasMany = [tags: String]
+
+    static mapping = {
+        'user-type'(type: 'org.grails.orm.hibernate.DynSetCollectionType', class: Set)
     }
 }
 
