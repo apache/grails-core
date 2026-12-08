@@ -51,7 +51,7 @@ class LoginFormOrFallbackEntryPointFactoryBean implements FactoryBean<Authentica
             return beanFactory.getBean(loginFormBeanName, AuthenticationEntryPoint)
         }
         catch (BeansException e) {
-            log.warn 'The login form entry point {} cannot be created ({}), so X.509 keeps the default entry point', loginFormBeanName, e.mostSpecificCause.message
+            log.warn 'The login form entry point {} cannot be created ({}), so X.509 keeps the default entry point', loginFormBeanName, (e.mostSpecificCause.message ?: e.mostSpecificCause.class.name)
             return ((AutowireCapableBeanFactory) beanFactory).createBean(fallbackType)
         }
     }

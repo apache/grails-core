@@ -204,6 +204,38 @@ class X509EntryPointSpec extends Specification implements GrailsWebUnitTest {
         [configured, failsAt, flag, url, ajaxUrl, keeps] << failurePointRows()
     }
 
+    void 'the login form definition is created on demand and is not a candidate for injection by type, so injection by type finds one entry point'() {
+        when:
+        Object bean = entryPoint(true)
+
+        then: 'the login form bean is the one the entry point is made from, and there is no second entry point to choose from'
+        applicationContext.getBeanDefinition('loginFormAuthenticationEntryPoint').lazyInit
+        !applicationContext.getBeanDefinition('loginFormAuthenticationEntryPoint').autowireCandidate
+        applicationContext.getBean(AuthenticationEntryPoint).is(bean)
+        bean.is(applicationContext.getBean('loginFormAuthenticationEntryPoint'))
+    }
+
+    void 'with false the entry point is the 403 one'() {
+        when:
+        Object bean = entryPoint(false)
+
+        then:
+        bean.class == Http403ForbiddenEntryPoint
+    }
+
+    void 'an application that defines authenticationEntryPoint itself keeps its definition'() {
+        given:
+        entryPoint(true)
+
+        when: 'the application redefines the bean after the plugin, as resources.groovy does'
+        defineBeans {
+            authenticationEntryPoint(Http403ForbiddenEntryPoint)
+        }
+
+        then:
+        applicationContext.getBean('authenticationEntryPoint').class == Http403ForbiddenEntryPoint
+    }
+
     void 'the filter is told the setting as one boolean, also when it is the string #value'() {
         when:
         entryPoint(value)
