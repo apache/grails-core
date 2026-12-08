@@ -1593,3 +1593,28 @@ with `tasks.withType(ProcessResources) { ... }` or `tasks.named('processResource
 the build realizes it. `processIntegrationTestResources`, which replaces the tokens as of 7.0.18 (see above), reads
 them in the same way. A build that sets `version` in `gradle.properties`, as a generated application does, or before it
 realizes `processResources`, gets the same values as before. No setting keeps the old value.
+
+==== The database cleanup settings given to Gradle reach the tests
+
+The guide turns on the cleanup report and the placement check of `@DatabaseCleanup` with
+`./gradlew integrationTest -Dgrails.testing.cleanup.debug=true -Dgrails.testing.cleanup.validate=true`. The Grails
+Gradle plugin passes a `grails.` system property given to Gradle on to the tests without that prefix, here as
+`testing.cleanup.debug` and `testing.cleanup.validate`, but the cleanup read only the full names, so the command printed
+no report and checked nothing. As of Grails 7.0.18 the cleanup also reads the names without the prefix, when the tests
+do not get the property under its full name.
+
+* With `-Dgrails.testing.cleanup.validate=true` given to Gradle, a specification that has `@DatabaseCleanup` on a method
+that is not a feature method, such as `setup()` or `cleanupSpec()`, and not on its class, now fails with an
+`IllegalStateException` that names the method. Previously it ran, and the annotation on that method had no effect.
+Move the annotation to the feature methods that need the cleanup, or to the class.
+* With `-Dgrails.testing.cleanup.debug=true` given to Gradle, the tests now print the cleanup report after each cleanup.
+* A property that the tests get under its full name decides, as before, whatever is given to Gradle: one that a test
+task sets with `systemProperty('grails.testing.cleanup.validate', 'false')`, or one given to an IDE's test runner as a
+JVM option. To keep the earlier result, leave the property out of the Gradle command, or set it to `false` on the test
+task.
+* With the validation on, a feature method annotated with `@DatabaseCleanup` is now accepted. The check compared the
+names of the features with the names of the methods that Spock generates for them, so it rejected every annotated
+feature method, also when the validation was turned on under the full name.
+
+No compatibility setting is needed to keep the earlier result: the two properties already turn the report and the check
+on and off, and a test task that sets one to `false` under its full name keeps it off.
