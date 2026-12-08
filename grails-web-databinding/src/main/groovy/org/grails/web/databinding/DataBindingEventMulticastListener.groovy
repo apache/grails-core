@@ -37,7 +37,7 @@ class DataBindingEventMulticastListener implements DataBindingListener {
     protected final List<DataBindingListener> listeners
 
     /** The registered listeners, each asked about an event when it supports the class of the object the event is about. */
-    protected final List<DataBindingListener> registered
+    private final List<DataBindingListener> registered
 
     private final Map<Class<?>, List<DataBindingListener>> askedFor = new HashMap<Class<?>, List<DataBindingListener>>()
 
