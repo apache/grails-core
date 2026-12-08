@@ -199,7 +199,7 @@ class Mapping extends Entity<PropertyConfig> {
             Map config = new LinkedHashMap(identityConfig)
             Object length = config.remove('length')
             Identity.configureExisting((Identity) identity, config)
-            if (length instanceof Number) {
+            if (length instanceof Number && ((Number) length).intValue() > 0) {
                 // kept until the mapping closure ends, when the name of the identifier is final: its declarations come in any order
                 identityLength = ((Number) length).intValue()
             }
@@ -646,6 +646,12 @@ class Mapping extends Entity<PropertyConfig> {
     protected PropertyConfig getOrInitializePropertyConfig(String name) {
         PropertyConfig pc = columns[name]
         if (pc != null) {
+            if (pc.is(sizedIdentity)) {
+                // the property that the length made is not one the application declared: its declaration starts from the wildcard defaults,
+                // as that of any other property does, so the SQL type of the wildcard is kept
+                columns.remove(name)
+                pc = null
+            }
             declared(name)
         }
         if (pc == null && columns.containsKey('*')) {

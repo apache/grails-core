@@ -199,4 +199,27 @@ class IdentityLengthMappingSpec extends Specification {
         id.columns[0].name == 'ident'
         id.columns[0].length == 50
     }
+
+    void 'a wildcard SQL type stays on the identifier column when a mapping built on another names that column'() {
+        when:
+        Mapping mapping = buildOn({ '*'(property { column { sqlType 'char(30)' } }); id generator: 'assigned', length: 20 },
+                { property('id') { column { name 'ident' } } })
+        PropertyConfig id = mapping.columns['id']
+
+        then: 'the one column has the length that was given and the SQL type of the wildcard; the name of a declaration that follows a wildcard is dropped by MappingBuilder.define on 7.0.x as well (#17392), so it is not asserted'
+        id.columns.size() == 1
+        id.columns[0].length == 20
+        id.columns[0].sqlType == 'char(30)'
+    }
+
+    void 'a length that is not positive is no length for the identifier, as before'() {
+        when:
+        Mapping mapping = define { id generator: 'assigned', length: value }.build()
+
+        then: 'the identifier keeps the default column: no column is made for it'
+        mapping.columns['id'] == null
+
+        where:
+        value << [0, -5]
+    }
 }
