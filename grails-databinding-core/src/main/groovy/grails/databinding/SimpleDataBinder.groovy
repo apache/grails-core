@@ -355,7 +355,7 @@ class SimpleDataBinder implements DataBinder {
                 if (key.size() > 2 && ((key.startsWith("'") && key.endsWith("'")) || (key.startsWith('"') && key.endsWith('"')))) {
                     key = key[1..-2]
                 }
-                String elementKey = prefix + matcher.group(1)
+                String elementKey = prefix + unquotedLastIndex(matcher.group(1))
                 def target = indexedTarget(obj, elementKey, filter)
                 if (target != null) {
                     // a list names its elements by position, so 1 and 01 are one element; a map by the text of the key
@@ -405,6 +405,16 @@ class SimpleDataBinder implements DataBinder {
         SimpleMapDataBindingSource result = new SimpleMapDataBindingSource(grouped)
         result.dataSourceAware = source.dataSourceAware
         result
+    }
+
+    /**
+     * The element name with the last index written without the quotes around it, so that {@code cols['a'][x]} and {@code cols[a][y]},
+     * two spellings of the same map index, are entries of one element. Only a key of word characters, {@code -} and {@code $} is
+     * unquoted: any other key is read from the text as it is written.
+     */
+    private static String unquotedLastIndex(String element) {
+        def quoted = element =~ /^(.*)\[(['"])([A-Za-z0-9_$\-]+)\2\]$/
+        quoted.matches() ? quoted.group(1) + '[' + quoted.group(3) + ']' : element
     }
 
     /**

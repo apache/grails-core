@@ -637,6 +637,28 @@ class SimpleDataBinderSpec extends Specification {
     }
 
     @Issue('https://github.com/apache/grails-core/issues/15064')
+    @Unroll
+    void 'The quoted and the unquoted spelling of one map index are entries of one element: #names'() {
+        given:
+        def binder = new SimpleDataBinder()
+        def table = new IndexedTable()
+
+        when:
+        binder.bind table, new SimpleMapDataBindingSource(source)
+
+        then:
+        table.cells == [a: [x: '1', y: '2']]
+
+        where:
+        names                                       | source
+        'quoted then unquoted'                      | ["cells['a'][x]": '1', 'cells[a][y]': '2']
+        'unquoted then quoted'                      | ['cells[a][x]': '1', "cells['a'][y]": '2']
+        'double quoted then unquoted'               | ['cells["a"][x]': '1', 'cells[a][y]': '2']
+        'both quoted'                               | ["cells['a'][x]": '1', "cells['a'][y]": '2']
+        'an element given as a map and a quoted key' | ['cells[a]': [x: '1'], "cells['a'][y]": '2']
+    }
+
+    @Issue('https://github.com/apache/grails-core/issues/15064')
     void 'A name with two indexers writes into a map the object already holds'() {
         given:
         def binder = new SimpleDataBinder()
