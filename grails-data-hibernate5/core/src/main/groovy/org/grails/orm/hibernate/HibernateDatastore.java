@@ -163,6 +163,10 @@ public class HibernateDatastore extends AbstractHibernateDatastore implements Me
                 LOG.warn("grails.gorm.leftJoinAssociationSort is explicitly false. Grails 9 removes this compatibility setting; " +
                         "enable it and review association-sort results before upgrading.");
             }
+            if (Boolean.FALSE.equals(connectionSources.getBaseConfiguration().getProperty("grails.gorm.joinedHierarchyBelowAbstractRoot", Boolean.class))) {
+                LOG.warn("grails.gorm.joinedHierarchyBelowAbstractRoot is explicitly false. Grails 9 changes its default to true and " +
+                        "Grails 10 removes this compatibility setting; enable it and move the rows of an affected hierarchy before upgrading.");
+            }
 
             final HibernateDatastore parent = this;
             Iterable<ConnectionSource<SessionFactory, HibernateConnectionSourceSettings>> allConnectionSources = connectionSources.getAllConnectionSources();

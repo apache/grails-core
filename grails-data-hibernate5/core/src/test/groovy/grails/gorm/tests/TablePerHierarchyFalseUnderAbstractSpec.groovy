@@ -26,6 +26,7 @@ import spock.lang.Issue
 class TablePerHierarchyFalseUnderAbstractSpec extends HibernateGormDatastoreSpec {
 
     void setupSpec() {
+        manager.grailsConfig['grails.gorm.joinedHierarchyBelowAbstractRoot'] = true
         manager.registerDomainClasses(TphAbstractBase, TphPerson, TphMan, TphTeam)
     }
 

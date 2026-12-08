@@ -30,6 +30,7 @@ import spock.lang.Issue
 class DeclaredRootStrategySpec extends HibernateGormDatastoreSpec {
 
     void setupSpec() {
+        manager.grailsConfig['grails.gorm.joinedHierarchyBelowAbstractRoot'] = true
         manager.registerDomainClasses(DeclaredRootTph, DeclaredRootTphChild, DeclaredRootSingle, DeclaredRootSingleChild,
                 SilentRoot, SilentRootChild)
     }

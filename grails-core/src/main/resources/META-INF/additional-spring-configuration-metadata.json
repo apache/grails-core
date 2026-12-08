@@ -177,6 +177,12 @@
             "defaultValue": true
         },
         {
+            "name": "grails.gorm.joinedHierarchyBelowAbstractRoot",
+            "type": "java.lang.Boolean",
+            "description": "GORM for Hibernate 5 only. Whether an abstract base class that does not declare its strategy is stored in joined tables when a direct subclass sets tablePerHierarchy false. When false, the base class keeps the single table with a discriminator column. Grails 9 changes the default to true and Grails 10 removes the setting; an explicit false logs a startup warning.",
+            "defaultValue": false
+        },
+        {
             "name": "grails.gorm.autoFlush",
             "type": "java.lang.Boolean",
             "description": "Whether to automatically flush the Hibernate session between queries.",

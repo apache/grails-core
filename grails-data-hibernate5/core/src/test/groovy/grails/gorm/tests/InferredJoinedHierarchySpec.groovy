@@ -30,6 +30,7 @@ import spock.lang.Issue
 class InferredJoinedHierarchySpec extends HibernateGormDatastoreSpec {
 
     void setupSpec() {
+        manager.grailsConfig['grails.gorm.joinedHierarchyBelowAbstractRoot'] = true
         manager.registerDomainClasses(InferredRoot, InferredJoinedChild, InferredPlainChild, InferredGrandChild,
                 InferredFormulaRoot, InferredFormulaChild, UnionFormulaRoot, UnionFormulaChild)
     }

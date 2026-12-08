@@ -26,6 +26,7 @@ import spock.lang.Issue
 class JoinedUnderPlainParentSpec extends HibernateGormDatastoreSpec {
 
     void setupSpec() {
+        manager.grailsConfig['grails.gorm.joinedHierarchyBelowAbstractRoot'] = true
         manager.registerDomainClasses(PlainParentRoot, PlainParentPerson, PlainParentMan, PlainParentTeam)
     }
 

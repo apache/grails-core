@@ -31,6 +31,7 @@ import spock.lang.Issue
 class InferredStrategyPerDataSourceSpec extends HibernateGormDatastoreSpec {
 
     void setupSpec() {
+        manager.grailsConfig['grails.gorm.joinedHierarchyBelowAbstractRoot'] = true
         manager.grailsConfig.dataSources.archive = [url: 'jdbc:h2:mem:inferredStrategyArchive;LOCK_TIMEOUT=10000']
         manager.registerDomainClasses(PerDsRoot, PerDsDefaultJoinedChild, PerDsArchiveChild)
     }

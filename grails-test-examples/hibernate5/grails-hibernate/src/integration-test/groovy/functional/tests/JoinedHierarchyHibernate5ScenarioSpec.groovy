@@ -24,8 +24,8 @@ import spock.lang.Specification
 import grails.testing.mixin.integration.Integration
 
 /**
- * A subclass that sets tablePerHierarchy false under an abstract base class is joined, so the association to a
- * deeper subclass loads (#14423).
+ * With {@code grails.gorm.joinedHierarchyBelowAbstractRoot}, a subclass that sets tablePerHierarchy false under an
+ * abstract base class is joined, so the association to a deeper subclass loads (#14423).
  */
 @Integration(applicationClass = Application)
 class JoinedHierarchyHibernate5ScenarioSpec extends Specification {

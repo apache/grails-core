@@ -1890,6 +1890,11 @@ Apply this part when the application is on Grails 7 or on a Grails 8.0 release.
   - A join type the query requests for the association, such as `join('author', JoinType.INNER)` or `fetch: [author: JoinType.INNER]`, still applies, and so does the inner join that criteria on the association make.
   - With GORM for Hibernate 5, a sort by a property of a collection, such as `sort: 'books.title'`, now also keeps the instances whose collection is empty, and fetches the sorted collection when the query asks for it. On a page, with `max` or `offset`, a `'join'` fetch of the sorted collection holds only the elements on that page; request `JoinType.LEFT` for it, or leave the fetch out, to load the whole collection when it is first read. With GORM for Hibernate 7 the setting does not change a sort by a collection.
   - To keep the Grails 8.0 results, set `grails.gorm.leftJoinAssociationSort: false`. That logs a startup warning, because Grails 9 removes the setting.
+- **Hibernate 5 places joined subclass tables by their mapping and reads formulas of subclasses.** Applies to GORM for Hibernate 5.
+  - A joined subclass is created in the schema and catalog of its `table` mapping, and the mapping of its base class is inherited: a `table schema:` declared only on the base class now places the subclass table too. Check joined subclasses whose base class declares a `schema:` or `catalog:` and that declare none of their own.
+  - A `formula` property of a joined or union subclass, an enum property with a `formula` included, is read from the formula and has no column. An enum property with a `formula` in a root class changes the same way.
+  - `grails.gorm.joinedHierarchyBelowAbstractRoot` is `false` by default in Grails 8.1, which keeps the single table with a `class` column for an abstract base class that does not declare `tablePerHierarchy`, even when a direct subclass sets `tablePerHierarchy false`. With `true` the hierarchy is joined: the subclass needs a table and its rows have to be moved. A base class that declares `tablePerHierarchy true` keeps its table with either value.
+  - Grails 9 changes the default of `grails.gorm.joinedHierarchyBelowAbstractRoot` to `true` and Grails 10 removes it. An explicit `false` logs a startup warning.
 
 ## Grails 8.1: The Character Encoding Filter Runs First
 

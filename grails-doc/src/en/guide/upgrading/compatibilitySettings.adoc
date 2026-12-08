@@ -33,6 +33,14 @@ This page lists every such setting. The upgrade notes of the release that adds a
 | `true`
 | 9.0.0
 
+| `grails.gorm.joinedHierarchyBelowAbstractRoot`
+| GORM for Hibernate 5 only. With `true`, an abstract base class that does not declare `tablePerHierarchy` is stored in joined tables when a direct subclass sets `tablePerHierarchy false`, so no `class` column is created. With `false`, the base class keeps the single table that its own mapping selects.
+| 8.1.0
+| not available
+| not available
+| `false`
+| 10.0.0 (the default becomes `true` in 9.0.0)
+
 | `grails.converters.json.enum.format` and `grails.converters.xml.enum.format`
 | With `simple`, an enum is rendered as its name, as in `"stage": "SUBMIT"`, which is the form that data binding accepts. Without it, an enum is rendered as an object with its type and its name. See link:upgrading.html#grails-7-0-2[Grails 7.0.2].
 | 7.0.2

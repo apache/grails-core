@@ -1524,7 +1524,8 @@ public class GrailsDomainBinder implements MetadataContributor {
         bindClass(entity, root, mappings);
 
         Mapping m = getMapping(entity);
-        if (m != null && entity.isAbstract() && m.getTablePerHierarchy() && !m.isTablePerHierarchyDeclared() &&
+        if (hibernateMappingContext.isJoinedHierarchyBelowAbstractRoot() &&
+                m != null && entity.isAbstract() && m.getTablePerHierarchy() && !m.isTablePerHierarchyDeclared() &&
                 hasTablePerSubclassChild(children)) {
             // an abstract base class that does not declare its strategy follows a subclass that sets
             // tablePerHierarchy false: the hierarchy is joined on this datasource, as the subclass would be unable to be

@@ -96,6 +96,16 @@ class ConnectionSourceSettings implements Settings {
     boolean leftJoinAssociationSort = true
 
     /**
+     * Whether GORM for Hibernate 5 stores a hierarchy below an abstract base class in joined tables when a direct
+     * subclass sets {@code tablePerHierarchy false} and the base class does not declare its strategy. When false,
+     * the base class keeps the single table with a discriminator column that its own mapping selects. Defaults to
+     * false in Grails 8.1; Grails 9 changes the default to true and Grails 10 removes the setting.
+     *
+     * @since 8.1.0
+     */
+    boolean joinedHierarchyBelowAbstractRoot = false
+
+    /**
      * Package names that should fail on error
      */
     List<String> failOnErrorPackages = Collections.emptyList()
