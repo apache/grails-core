@@ -26,6 +26,7 @@ import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 
 import groovy.lang.Closure;
+import groovy.transform.Internal;
 
 import jakarta.annotation.PreDestroy;
 import jakarta.persistence.FlushModeType;
@@ -619,8 +620,10 @@ public class MongoDatastore extends AbstractDatastore implements MappingContext.
     }
 
     /**
-     * @return The instances with an assigned identifier that were loaded or inserted, which tells a detached instance from a new one
+     * @return The instances with an assigned identifier that were loaded or inserted, which tells a detached instance from a new one.
+     * Internal to the Mongo datastore, which reads it from the codec and the persister, which are in other packages: it is not API.
      */
+    @Internal
     public PersistedInstances getPersistedInstances() {
         return persistedInstances;
     }

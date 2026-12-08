@@ -98,6 +98,34 @@ class AssignedIdentifierSpec extends GrailsDataTckSpec<GrailsDataMongoTckManager
     }
 
     @Issue('https://github.com/apache/grails-core/issues/14511')
+    void "Test that an instance whose insert was rejected is not a detached instance that a later save updates"() {
+        given: "a row with the identifier, and a new instance with the same identifier and another value"
+        new River(name: "Amazon", country: "Brazil").save flush: true
+        manager.session.clear()
+        River rejected = new River(name: "Amazon", country: "Peru")
+
+        when: "the new instance is inserted, and the database rejects the duplicate"
+        rejected.save flush: true
+
+        then:
+        thrown MongoBulkWriteException
+
+        when: "the same rejected instance is saved in a new session"
+        River.withNewSession {
+            rejected.save flush: true
+        }
+
+        then: "it is still an insert, and it fails the same way"
+        thrown MongoBulkWriteException
+
+        when: "the row is read in a new session"
+        String country = River.withNewSession { River.get("Amazon").country }
+
+        then: "the original row is unchanged"
+        country == "Brazil"
+    }
+
+    @Issue('https://github.com/apache/grails-core/issues/14511')
     void "Test that an instance loaded in one session and saved after that session was cleared is updated"() {
         given:
         new River(name: "Amazon", country: "Brazil").save flush: true

@@ -23,14 +23,18 @@ import java.lang.ref.WeakReference
 import java.util.concurrent.ConcurrentHashMap
 
 import groovy.transform.CompileStatic
+import groovy.transform.Internal
 
 /**
  * The instances that were loaded from, or inserted into, the database and have an assigned identifier. An instance with an
  * assigned identifier gets its identifier before it is saved, so nothing on the instance tells a detached instance that is
  * updated from a new instance that is inserted. The instances are held weakly and compared by identity, not with equals.
  *
+ * <p>Internal to the Mongo datastore: it is not API of the patch line.</p>
+ *
  * @since 7.0.18
  */
+@Internal
 @CompileStatic
 final class PersistedInstances {
 

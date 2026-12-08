@@ -245,13 +245,14 @@ class MongoCodecEntityPersister extends ThirdPartyCacheEntityPersister<Object> {
                     @Override
                     void run() {
                         if (!cancelInsert(entity, entityAccess)) {
-                            if (isAssigned) {
-                                mongoDatastore.persistedInstances.add(obj)
-                            }
                             updateCaches(entity, obj, id)
                             addCascadeOperation(new PendingOperationAdapter(entity, id, obj) {
                                 @Override
                                 void run() {
+                                    // this runs after the write succeeded: an instance whose insert was rejected was never persisted
+                                    if (isAssigned) {
+                                        mongoDatastore.persistedInstances.add(obj)
+                                    }
                                     self.firePostInsertEvent(entity, entityAccess)
                                 }
                             })
