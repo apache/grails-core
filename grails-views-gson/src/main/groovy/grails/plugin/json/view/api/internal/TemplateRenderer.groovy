@@ -33,7 +33,10 @@ import grails.util.GrailsNameUtils
 @CompileStatic
 class TemplateRenderer {
 
-    final @Delegate GrailsJsonViewHelper jsonViewHelper
+    // parameterAnnotations keeps the @DelegatesTo of the customizer closures, so a statically
+    // compiled view checks a closure passed to tmpl.render(...) against the JSON delegate
+    @Delegate(parameterAnnotations = true)
+    final GrailsJsonViewHelper jsonViewHelper
 
     TemplateRenderer(GrailsJsonViewHelper jsonViewHelper) {
         this.jsonViewHelper = jsonViewHelper
