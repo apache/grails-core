@@ -197,7 +197,8 @@ class X509EntryPointSpec extends Specification implements GrailsWebUnitTest {
 
         then: 'the application starts, and the entry point goes to the login form only when its whole definition was built'
         bean.class == configured
-        (applicationContext.getBeanDefinition('authenticationEntryPoint').constructorArgumentValues.argumentCount == 1) == keeps
+        // the bean that Spring created from the login form definition is given the port mapper of the application; the fallback is not
+        bean.portMapper.is(applicationContext.getBean('portMapper')) == keeps
 
         where:
         [configured, failsAt, flag, url, ajaxUrl, keeps] << failurePointRows()

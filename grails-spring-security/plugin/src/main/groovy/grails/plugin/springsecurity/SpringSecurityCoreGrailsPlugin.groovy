@@ -22,10 +22,7 @@ import groovy.util.logging.Slf4j
 
 import jakarta.servlet.DispatcherType
 
-import org.springframework.beans.BeanWrapper
-import org.springframework.beans.PropertyAccessorFactory
 import org.springframework.beans.SimpleTypeConverter
-import org.springframework.beans.factory.InitializingBean
 import org.springframework.boot.autoconfigure.security.SecurityProperties
 import org.springframework.boot.web.servlet.FilterRegistrationBean
 import org.springframework.boot.web.servlet.ServletListenerRegistrationBean
@@ -62,7 +59,6 @@ import org.springframework.security.crypto.password.Pbkdf2PasswordEncoder
 import org.springframework.security.crypto.password.StandardPasswordEncoder
 import org.springframework.security.crypto.scrypt.SCryptPasswordEncoder
 import org.springframework.security.web.FilterChainProxy
-import org.springframework.security.web.DefaultRedirectStrategy
 import org.springframework.security.web.PortMapperImpl
 import org.springframework.security.web.PortResolverImpl
 import org.springframework.security.web.access.AccessDeniedHandlerImpl
@@ -129,6 +125,7 @@ import grails.plugin.springsecurity.web.authentication.AjaxAwareAuthenticationFa
 import grails.plugin.springsecurity.web.authentication.AjaxAwareAuthenticationSuccessHandler
 import grails.plugin.springsecurity.web.authentication.FilterProcessUrlRequestMatcher
 import grails.plugin.springsecurity.web.authentication.GrailsUsernamePasswordAuthenticationFilter
+import grails.plugin.springsecurity.web.authentication.LoginFormOrFallbackEntryPointFactoryBean
 import grails.plugin.springsecurity.web.authentication.logout.MutableLogoutFilter
 import grails.plugin.springsecurity.web.authentication.preauth.x509.ClosureX509PrincipalExtractor
 import grails.plugin.springsecurity.web.authentication.preauth.x509.NullAuthenticationFailureHandler
@@ -150,6 +147,7 @@ import org.grails.web.mime.HttpServletResponseExtension
 class SpringSecurityCoreGrailsPlugin extends Plugin {
 
     public static final String ENCODING_ID_BCRYPT = 'bcrypt'
+    private static final String LOGIN_FORM_ENTRY_POINT_BEAN = 'loginFormAuthenticationEntryPoint'
     public static final String ENCODING_ID_LDAP = 'ldap'
     public static final String ENCODING_ID_MD4 = 'MD4'
     public static final String ENCODING_ID_MD5 = 'MD5'
@@ -394,15 +392,8 @@ class SpringSecurityCoreGrailsPlugin extends Plugin {
             }
 
             // default 'authenticationEntryPoint'
-            authenticationEntryPoint(classFor('authenticationEntryPoint', AjaxAwareAuthenticationEntryPoint), conf.auth.loginFormUrl) {
-                // '/login/auth'
-                ajaxLoginFormUrl = conf.auth.ajaxLoginFormUrl // '/login/authAjax'
-                forceHttps = conf.auth.forceHttps // false
-                useForward = conf.auth.useForward // false
-                portMapper = ref('portMapper')
-                portResolver = ref('portResolver')
-                redirectStrategy = ref('redirectStrategy')
-            }
+            configureLoginFormEntryPoint.delegate = delegate
+            configureLoginFormEntryPoint 'authenticationEntryPoint', conf
 
             /** filterInvocationInterceptor */
 
@@ -1112,46 +1103,45 @@ to default to 'Annotation'; setting value to 'Annotation'
             throwExceptionWhenTokenRejected = conf.x509.throwExceptionWhenTokenRejected // false
         }
 
-        if (!continueFilterChain || !buildsLoginForm(classFor('authenticationEntryPoint', AjaxAwareAuthenticationEntryPoint), conf.auth)) {
-            // the flag only decides which entry point answers an unauthenticated request: with false it is a bare 403, otherwise the
-            // default entry point stays, which sends the request to the login form (or the Ajax equivalent). The form login,
-            // remember-me and basic filters stay in the chain, and a request without a certificate passes the X.509 filter whatever
-            // the flag says, as Spring consults it only when a certificate was presented and rejected. The default entry point also
-            // goes whenever the definition of the login form entry point cannot be built: it is built here once, with the values the
-            // definition gives it, and a constructor, a property or the initialization that throws, or a class that does not take the
-            // login URL and the properties of that definition, as Http403ForbiddenEntryPoint does not, leaves the default entry point.
-            // The bean is then built as it always was with X.509, without a constructor argument, so that an application that started
-            // with X.509 still starts
+        // the flag only decides which entry point answers an unauthenticated request: with false it is a bare 403, otherwise the
+        // default entry point stays, which sends the request to the login form (or the Ajax equivalent). The form login,
+        // remember-me and basic filters stay in the chain, and a request without a certificate passes the X.509 filter whatever
+        // the flag says, as Spring consults it only when a certificate was presented and rejected
+        if (continueFilterChain) {
+            // the login form entry point is defined as the default one is, under its own name, and Spring creates it when the entry
+            // point is first needed. If it cannot be created (a class of the application that does not take the login URL, a setter
+            // or the initialization that throws) the entry point is the class that is configured, or Http403ForbiddenEntryPoint,
+            // built without a constructor argument as it always was with X.509, so that an application that started with X.509
+            // still starts
+            String loginFormBean = LOGIN_FORM_ENTRY_POINT_BEAN
+            Class fallback = classFor('authenticationEntryPoint', Http403ForbiddenEntryPoint)
+            configureLoginFormEntryPoint.delegate = delegate
+            configureLoginFormEntryPoint loginFormBean, conf
+            authenticationEntryPoint(LoginFormOrFallbackEntryPointFactoryBean) {
+                loginFormBeanName = loginFormBean
+                fallbackType = fallback
+            }
+        } else {
             authenticationEntryPoint(classFor('authenticationEntryPoint', Http403ForbiddenEntryPoint))
         }
     }
 
-    /**
-     * Whether the definition of the entry point of the login form can be built. It is built once, as the default definition
-     * builds it: the constructor of the login URL, the Ajax login URL, the HTTPS and forward flags, a port mapper, a port resolver
-     * and a redirect strategy, then the initialization of the bean. Whatever that throws, in the constructor, a setter or the
-     * initialization, or a class that has no such constructor or property, is a definition that cannot be built.
-     */
-    private boolean buildsLoginForm(Class entryPointType, Map auth) {
-        try {
-            def constructor = entryPointType.getDeclaredConstructor(String)
-            constructor.accessible = true
-            Object entryPoint = constructor.newInstance(new SimpleTypeConverter().convertIfNecessary(auth.loginFormUrl, String))
-            BeanWrapper wrapper = PropertyAccessorFactory.forBeanPropertyAccess(entryPoint)
-            wrapper.setPropertyValue('ajaxLoginFormUrl', auth.ajaxLoginFormUrl)
-            wrapper.setPropertyValue('forceHttps', auth.forceHttps)
-            wrapper.setPropertyValue('useForward', auth.useForward)
-            wrapper.setPropertyValue('portMapper', new PortMapperImpl())
-            wrapper.setPropertyValue('portResolver', new PortResolverImpl())
-            wrapper.setPropertyValue('redirectStrategy', new DefaultRedirectStrategy())
-            if (entryPoint instanceof InitializingBean) {
-                ((InitializingBean) entryPoint).afterPropertiesSet()
+    private configureLoginFormEntryPoint = { String beanName, conf ->
+        Class entryPointType = classFor('authenticationEntryPoint', AjaxAwareAuthenticationEntryPoint)
+        boolean lazyLoginForm = beanName == LOGIN_FORM_ENTRY_POINT_BEAN
+        "$beanName"(entryPointType, conf.auth.loginFormUrl) { bean ->
+            // '/login/auth'
+            ajaxLoginFormUrl = conf.auth.ajaxLoginFormUrl // '/login/authAjax'
+            forceHttps = conf.auth.forceHttps // false
+            useForward = conf.auth.useForward // false
+            portMapper = ref('portMapper')
+            portResolver = ref('portResolver')
+            redirectStrategy = ref('redirectStrategy')
+            if (lazyLoginForm) {
+                // created when the entry point asks for it, and never chosen by type next to it
+                bean.lazyInit = true
+                bean.autowireCandidate = false
             }
-            true
-        }
-        catch (Exception | LinkageError e) {
-            log.warn 'The login form entry point {} cannot be built ({}), so X.509 keeps the default entry point', entryPointType.name, e.cause ?: e
-            false
         }
     }
 
