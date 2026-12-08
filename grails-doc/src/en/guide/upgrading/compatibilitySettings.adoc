@@ -33,6 +33,14 @@ This page lists every such setting. The upgrade notes of the release that adds a
 | `true`
 | 9.0.0
 
+| `grails.gorm.multiTenancy.checkAssociationsWithoutTenantSchemas`
+| With SCHEMA multi-tenancy, `true` checks the associations of `MultiTenant` entities at startup also when the tenant resolver knows no tenant schema at startup (an `AllTenantsResolver` that returns no tenant, or no schema in the database), and fails with a `ConfigurationException` that names the association. With `false`, such an application starts and fails when the first tenant schema is added.
+| 8.0.1
+| not available
+| `false`
+| `false`
+| 10.0.0 (the default becomes `true` in 9.0.0)
+
 | `grails.converters.json.enum.format` and `grails.converters.xml.enum.format`
 | With `simple`, an enum is rendered as its name, as in `"stage": "SUBMIT"`, which is the form that data binding accepts. Without it, an enum is rendered as an object with its type and its name. See link:upgrading.html#grails-7-0-2[Grails 7.0.2].
 | 7.0.2

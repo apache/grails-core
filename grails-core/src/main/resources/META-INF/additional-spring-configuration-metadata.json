@@ -249,6 +249,12 @@
             "defaultValue": "NONE"
         },
         {
+            "name": "grails.gorm.multiTenancy.checkAssociationsWithoutTenantSchemas",
+            "type": "java.lang.Boolean",
+            "description": "With SCHEMA multi-tenancy, whether startup also checks the associations of MultiTenant entities when the tenant resolver knows no tenant schema yet. When false, such an application starts as in Grails 8.0.0 and fails when the first tenant schema is added; when true, it fails at startup with a ConfigurationException that names the association. Grails 9 changes the default to true and Grails 10 removes the setting; an explicit false logs a startup warning.",
+            "defaultValue": false
+        },
+        {
             "name": "grails.gorm.multiTenancy.tenantResolverClass",
             "type": "java.lang.String",
             "description": "Fully qualified class name of the TenantResolver implementation.",

@@ -5417,3 +5417,22 @@ again, and the property is passed on as it is without the configuration cache. G
 configuration, now takes effect on the first run instead of when the configuration is next calculated.
 * No compatibility setting is needed: the properties are passed on as the plugin passes them without the configuration
 cache and as Grails 7 passes them. To keep the earlier result, leave the property out of the command.
+
+==== Schema Multi-Tenancy Reports an Association to an Entity That a Tenant Schema Does Not Map
+
+With `grails.gorm.multiTenancy.mode: SCHEMA`, each tenant schema gets its own session factory. It maps the entities that implement `MultiTenant` and the entities that declare `datasource 'ALL'` or name the schema. An association from a `MultiTenant` entity to any other entity cannot be mapped there. Grails 8.0.0 failed at startup with a Hibernate error, `An association from the table ... refers to an unmapped class`, that named neither the property nor the way out.
+
+As of Grails 8.0.1, GORM for Hibernate 5 and 7 fails at startup with a `ConfigurationException` that names each `Owner.property -> Target` and says to make the target `MultiTenant`, map it on every tenant schema, or use the `DISCRIMINATOR` mode. A property that the binder stores as a basic value, such as a collection with `type: 'serializable'` on Hibernate 5, is not an association and is not reported. An application that failed before fails now, with a clearer message.
+
+One application starts differently. An application whose tenant resolver knows no tenant schema at startup, such as an `AllTenantsResolver` that returns no tenant, or a `SystemPropertyTenantResolver` on a database that has no tenant schema yet, started in Grails 8.0.0, and failed with the same Hibernate error when the first tenant schema was added. That startup keeps working in Grails 8.0.1 and 8.1: the associations are checked without tenants only when `grails.gorm.multiTenancy.checkAssociationsWithoutTenantSchemas` is `true`. Grails 9 changes its default to `true`, and Grails 10 removes the setting. An explicit `false` logs a warning at startup. See link:upgrading.html#compatibilitySettings[Compatibility Settings].
+
+[source,yaml]
+.grails-app/conf/application.yml
+----
+grails:
+    gorm:
+        multiTenancy:
+            checkAssociationsWithoutTenantSchemas: true
+----
+
+To fix a reported association, make the target `MultiTenant`, declare `datasource 'ALL'` on it, or list each tenant schema in its `datasources`.
