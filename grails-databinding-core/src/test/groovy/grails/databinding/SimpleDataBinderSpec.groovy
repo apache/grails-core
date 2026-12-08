@@ -1019,6 +1019,37 @@ class SimpleDataBinderSpec extends Specification {
         table.sortedCells.values().first() == [b: 'A', c: 'y']
     }
 
+    void 'A name with two indexers next to a sorted map of numbers as the whole value matches the key by its text'() {
+        given:
+        def inner = [b: 'A']
+        def sorted = new TreeMap()
+        sorted.put(1, inner)
+        def table = new IndexedTable()
+
+        when:
+        new SimpleDataBinder().bind(table, new SimpleMapDataBindingSource(['cells': sorted, 'cells[1][c]': 'y']))
+
+        then: 'the key is found without the sorted map comparing it to the text, and the request keeps its own element'
+        inner == [b: 'A']
+        table.cells.size() == 1
+        table.cells.values().first() == [b: 'A', c: 'y']
+    }
+
+    void 'A name with two indexers does not write into a whole map whose clone is the map itself'() {
+        given:
+        def inner = [b: 'A']
+        def whole = new SharingMap()
+        whole.put('1', inner)
+        def table = new IndexedTable()
+
+        when:
+        new SimpleDataBinder().bind(table, new SimpleMapDataBindingSource(['cells': whole, 'cells[1][c]': 'y']))
+
+        then: 'a clone that returns the map itself is no copy, so the request keeps both its map and its element'
+        whole == ['1': [b: 'A']]
+        inner == [b: 'A']
+    }
+
     void 'A name with two indexers whose write the held list refuses is a binding error, and the other field still binds'() {
         given:
         def bindingErrors = []
@@ -1925,6 +1956,12 @@ class MapOfTreeMaps {
 
 class MapOfHashtables {
     Map<String, Hashtable> values
+}
+
+class SharingMap extends HashMap implements Cloneable {
+    Object clone() {
+        this
+    }
 }
 
 class IndexedTable {

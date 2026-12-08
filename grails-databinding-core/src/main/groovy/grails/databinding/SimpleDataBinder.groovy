@@ -560,12 +560,8 @@ class SimpleDataBinder implements DataBinder {
         def index = descriptor.index
         def selected = null
         if (held instanceof Map) {
-            selected = ((Map) held).get(index)
-            if (selected == null) {
-                // a map whose keys are not text is indexed by the text of its key, as the name gives it
-                Object key = ((Map) held).keySet().find { it != null && it.toString() == index }
-                selected = key == null ? null : ((Map) held).get(key)
-            }
+            Object key = keyOf((Map) held, index)
+            selected = key == null ? null : ((Map) held).get(key)
         } else if (held instanceof List && positionOf(index) != null && positionOf(index) < ((List) held).size()) {
             selected = ((List) held).get(positionOf(index))
         }
@@ -670,7 +666,7 @@ class SimpleDataBinder implements DataBinder {
         if (whole instanceof Map) {
             Map copy = (Map) copyElement(whole)
             String indexText = index.toString()
-            Object key = copy.containsKey(indexText) ? indexText : copy.keySet().find { it != null && it.toString() == indexText }
+            Object key = keyOf((Map) whole, indexText)
             if (key != null) {
                 copy.put(key, copyElement(copy.get(key)))
             }
@@ -679,15 +675,34 @@ class SimpleDataBinder implements DataBinder {
         whole
     }
 
+    /**
+     * The key of the map that the index of a name stands for: the index itself where the map has it, as its own lookup finds it, and
+     * otherwise the key whose text is the index, so that a map with number keys is indexed as the name gives the index. A sorted map
+     * that cannot compare the text to its keys has none of the first kind.
+     */
+    private static Object keyOf(Map map, String index) {
+        try {
+            if (map.containsKey(index)) {
+                return index
+            }
+        } catch (ClassCastException | NullPointerException ignored) {
+            // a sorted map whose comparator does not take the text: the keys are searched by their text below
+        }
+        map.keySet().find { it != null && it.toString() == index }
+    }
+
     private static Object copyElement(Object element) {
         if (!(element instanceof Map || element instanceof List)) {
             return element
         }
         if (element instanceof Cloneable) {
             try {
-                return element.getClass().getMethod('clone').invoke(element)
+                Object cloned = element.getClass().getMethod('clone').invoke(element)
+                if (!cloned.is(element)) {
+                    return cloned
+                }
             } catch (Exception ignored) {
-                // a type without a public clone is copied as a LinkedHashMap or an ArrayList
+                // a type without a public clone, or one whose clone is the element itself, is copied as a LinkedHashMap or an ArrayList
             }
         }
         element instanceof Map ? new LinkedHashMap((Map) element) : new ArrayList((List) element)
