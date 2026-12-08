@@ -39,7 +39,6 @@ class RequestedJoinAliasPlanSpec extends HibernateGormDatastoreSpec {
     RequestedJoinAliasPlanSqlCapture sqlCapture = new RequestedJoinAliasPlanSqlCapture()
 
     void setupSpec() {
-        manager.grailsConfig['grails.gorm.leftJoinAssociationSort'] = false
         manager.grailsConfig.hibernate.session_factory.statement_inspector = sqlCapture
         manager.registerDomainClasses(RequestedJoinAliasPlanOwner, RequestedJoinAliasPlanLink, RequestedJoinAliasPlanTag, RequestedJoinAliasPlanMember)
     }
@@ -78,9 +77,9 @@ class RequestedJoinAliasPlanSpec extends HibernateGormDatastoreSpec {
                 RequestedJoinAliasPlanOwner.createCriteria().list(criteria)
         Map observation = observe(rows, operation)
         Map actual = observation.subMap(['names', 'total'])
-        Map expected = [names: ['A'], total: operation == 'page' ? 1 : null]
+        Map expected = [names: ['B', 'A'], total: operation == 'page' ? 2 : null]
 
-        then: 'sorting a parent cannot revive the unused descendant RIGHT request or add orphan-link rows'
+        then: 'sorting a parent cannot revive the unused descendant RIGHT request or add orphan-link rows, and its left join keeps the owner without a link'
         assert actual == expected : observation.toString()
 
         where:

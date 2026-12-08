@@ -28,12 +28,7 @@ import grails.gorm.annotation.Entity
 
 class NestedRequestedLeftJoinSpec extends GrailsDataTckSpec<GrailsDataHibernate5TckManager> {
 
-    protected boolean isLeftJoinSort() {
-        false
-    }
-
     void setupSpec() {
-        manager.configuration['grails.gorm.leftJoinAssociationSort'] = leftJoinSort
         manager.registerDomainClasses(NestedLeftSortRoot, NestedLeftSortChild, NestedLeftSortLink)
     }
 
@@ -134,7 +129,7 @@ class NestedRequestedLeftJoinSpec extends GrailsDataTckSpec<GrailsDataHibernate5
 
         then:
         !results.empty
-        ('Empty' in results*.name) == leftJoinSort
+        'Empty' in results*.name
 
         where:
         request << ['similar prefix', 'selected intermediate', 'join replacement', 'select replacement']
@@ -151,13 +146,6 @@ class NestedRequestedLeftJoinSpec extends GrailsDataTckSpec<GrailsDataHibernate5
         }
         final criteria = api == 'where' ? NestedLeftSortRoot.where { name ==~ pattern } : new DetachedCriteria(NestedLeftSortRoot).like('name', pattern)
         (sortForm == 'stored' ? criteria.sort(sortProperty) : criteria).list(arguments)
-    }
-}
-
-class NestedRequestedLeftJoinEnabledSpec extends NestedRequestedLeftJoinSpec {
-    @Override
-    protected boolean isLeftJoinSort() {
-        true
     }
 }
 
