@@ -956,6 +956,20 @@ class SimpleDataBinderSpec extends Specification {
         table.columns == [[other: 1, data: 'new']]
     }
 
+    void 'A name with two indexers writes into the element of a whole map whose key is not text, and does not add a second one'() {
+        given:
+        def inner = [b: 'x']
+        def table = new IndexedTable()
+
+        when:
+        new SimpleDataBinder().bind(table, new SimpleMapDataBindingSource(['cells': [(1): inner], 'cells[1][c]': 'y']))
+
+        then: 'the index is matched to the key by its text: one element, with the entries, and the request keeps its own'
+        inner == [b: 'x']
+        table.cells.size() == 1
+        table.cells.values().first() == [b: 'x', c: 'y']
+    }
+
     void 'A name with two indexers whose write the held list refuses is a binding error, and the other field still binds'() {
         given:
         def bindingErrors = []

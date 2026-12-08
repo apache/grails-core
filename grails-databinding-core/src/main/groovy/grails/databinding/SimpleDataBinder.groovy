@@ -561,6 +561,11 @@ class SimpleDataBinder implements DataBinder {
         def selected = null
         if (held instanceof Map) {
             selected = ((Map) held).get(index)
+            if (selected == null) {
+                // a map whose keys are not text is indexed by the text of its key, as the name gives it
+                Object key = ((Map) held).keySet().find { it != null && it.toString() == index }
+                selected = key == null ? null : ((Map) held).get(key)
+            }
         } else if (held instanceof List && positionOf(index) != null && positionOf(index) < ((List) held).size()) {
             selected = ((List) held).get(positionOf(index))
         }
@@ -645,7 +650,7 @@ class SimpleDataBinder implements DataBinder {
     /**
      * A copy of the whole value a request supplied for a list or map property, in which the element at the index is a copy too, so
      * that entries written into that element do not reach the request. A copy keeps the type of the element where it can be
-     * cloned, and is a {@code LinkedHashMap} or an {@code ArrayList} otherwise. An array is taken as a list. Any other value is returned as it is.
+     * cloned, and is a {@code LinkedHashMap} or an {@code ArrayList} otherwise. An array is taken as a list, and the key of a map is matched by its text, as the index is. Any other value is returned as it is.
      */
     private Object withCopiedElement(Object whole, Object index) {
         if (index == null) {
@@ -664,8 +669,10 @@ class SimpleDataBinder implements DataBinder {
         }
         if (whole instanceof Map) {
             Map copy = new LinkedHashMap((Map) whole)
-            if (copy.containsKey(index.toString())) {
-                copy.put(index.toString(), copyElement(copy.get(index.toString())))
+            String indexText = index.toString()
+            Object key = copy.keySet().find { it != null && it.toString() == indexText }
+            if (key != null) {
+                copy.put(key, copyElement(copy.get(key)))
             }
             return copy
         }
