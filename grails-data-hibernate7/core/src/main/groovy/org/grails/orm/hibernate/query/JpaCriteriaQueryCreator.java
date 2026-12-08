@@ -47,6 +47,7 @@ import jakarta.persistence.criteria.Root;
 import jakarta.persistence.criteria.Subquery;
 import jakarta.persistence.metamodel.Attribute;
 
+import org.hibernate.FetchMode;
 import org.hibernate.query.criteria.HibernateCriteriaBuilder;
 import org.hibernate.query.criteria.JpaCriteriaQuery;
 import org.hibernate.query.criteria.JpaSubQuery;
@@ -56,6 +57,7 @@ import org.springframework.core.convert.ConversionService;
 import grails.gorm.DetachedCriteria;
 import org.grails.datastore.gorm.query.criteria.DetachedAssociationCriteria;
 import org.grails.datastore.mapping.model.PersistentEntity;
+import org.grails.datastore.mapping.model.PersistentProperty;
 import org.grails.datastore.mapping.model.types.Association;
 import org.grails.datastore.mapping.model.types.Basic;
 import org.grails.datastore.mapping.model.types.Embedded;
@@ -214,6 +216,11 @@ public class JpaCriteriaQueryCreator<T> {
         // the criteria come first, so that an order reuses the join the criteria have for an association
         assignCriteria(cq, root, context, entity);
         assignOrderBy(cq, context, isCountOnly());
+        // after the orders, so that a sort never goes through this left fetch: the sort joins the association as it does without the
+        // mapped fetch, with the join policy of the sort, and the fetch is a join of its own, which keeps no row that the sort leaves out
+        if (projectionList.stream().noneMatch(p -> !(p instanceof Query.DistinctProjection))) {
+            applyMappedToOneFetches(root);
+        }
         if (isEntityCount() && !listsInstancesOnce && JpaProjectionTranslator.hasRightJoin(root)) {
             // the criteria or the orders made the right join, as an alias inside an association block does, after the
             // count was selected; the count of the root would leave out the rows of the associated instances it has no
@@ -223,6 +230,29 @@ public class JpaCriteriaQueryCreator<T> {
             count.select(criteriaBuilder.count(criteriaBuilder.literal(1)));
         }
         return cq;
+    }
+
+    /**
+     * Fetches, with a left join, each to-one association that is mapped with {@code fetch: 'join'} and that the query neither
+     * fetches nor names with an explicit select or a lazy fetch strategy. It is applied to a query of whole instances only: a
+     * fetch join in a count or another projection is invalid.
+     */
+    private void applyMappedToOneFetches(Root<?> root) {
+        if (hibernateQuery == null) {
+            return;
+        }
+        Set<String> requestedFetches = new HashSet<>(hibernateQuery.getFetchJoinPaths());
+        root.getFetches().forEach(fetch -> requestedFetches.add(fetch.getAttribute().getName()));
+        for (PersistentProperty<?> property : entity.getPersistentProperties()) {
+            if (property instanceof ToOne && !(property instanceof Embedded) && !requestedFetches.contains(property.getName()) &&
+                    !detachedCriteria.getJoinTypes().containsKey(property.getName()) &&
+                    detachedCriteria.getFetchStrategies().get(property.getName()) != FetchType.LAZY &&
+                    property instanceof HibernatePersistentProperty hibernateProperty &&
+                    hibernateProperty.getHibernateMappedForm() != null &&
+                    hibernateProperty.getHibernateMappedForm().getFetchMode() == FetchMode.JOIN) {
+                root.fetch(property.getName(), JoinType.LEFT);
+            }
+        }
     }
 
     /**
