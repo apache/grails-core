@@ -1713,15 +1713,42 @@ public abstract class AbstractHibernateCriteriaBuilder extends GroovyObjectSuppo
                 // A neutral with-clause keeps it a sort join and leaves the collection to load separately.
                 criteria.createAlias(joinPath, alias, joinType, pagedCollection ? Restrictions.sqlRestriction("1=1") : null);
                 // a cursor builds a collection from the rows that it reaches, so it fetches the collection through
-                // the left join of an order only when a left join is requested for it
+                // the left join of an order only when a left join is requested for it, or when the query fetches
+                // another collection of the same class, which Hibernate would otherwise fill from this join
                 if (leftJoin && property instanceof ToMany &&
-                        (GrailsHibernateUtil.keepsSortedCollectionUnfetched(criteria, associationPath) || scroll && !requestedLeftJoin)) {
+                        (GrailsHibernateUtil.keepsSortedCollectionUnfetched(criteria, associationPath) ||
+                                scroll && !requestedLeftJoin && !fetchesCollectionOfSameClass(associationPath, (Association<?>) property))) {
                     GrailsHibernateUtil.keepCollectionUnfetched(criteria, alias);
                 }
             }
             entity = ((Association) property).getAssociatedEntity();
         }
         return alias + '.' + tokens[tokens.length - 1];
+    }
+
+    /**
+     * Whether the query fetches a collection, other than the one at the given path, whose elements are of the
+     * class of the elements of that collection. Hibernate reads the elements of such a collection from the
+     * columns of a left join of the collection at the given path that it does not fetch.
+     */
+    private boolean fetchesCollectionOfSameClass(String associationPath, Association<?> collection) {
+        PersistentEntity elements = collection.getAssociatedEntity();
+        PersistentEntity root = datastore.getMappingContext().getPersistentEntity(targetClass.getName());
+        for (String fetched : GrailsHibernateUtil.findFetchedCollections(criteria)) {
+            if (fetched.equals(associationPath)) {
+                continue;
+            }
+            PersistentEntity entity = root;
+            PersistentProperty property = null;
+            for (String token : fetched.split("\\.")) {
+                property = entity != null ? entity.getPropertyByName(token) : null;
+                entity = property instanceof Association ? ((Association<?>) property).getAssociatedEntity() : null;
+            }
+            if (property instanceof ToMany && elements != null && entity != null && elements.getName().equals(entity.getName())) {
+                return true;
+            }
+        }
+        return false;
     }
 
     /**

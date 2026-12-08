@@ -41,12 +41,13 @@ class AssociationSortReplacedJoinSpec extends Specification {
     HibernateDatastore datastore
 
     void 'with the setting #leftJoinSort, #query sorted through a right join that a fetch mode replaced keeps its null row'() {
-        given: 'two clubs with a team, a club without a team, and a team without a club'
+        given: 'two clubs with a team, two clubs without a team, and a team without a club'
         startDatastore(leftJoinSort)
         ReplacedJoinSortTeam.withTransaction {
             new ReplacedJoinSortTeam(name: 'Arsenal First Team', club: new ReplacedJoinSortClub(name: 'Arsenal').save(failOnError: true)).save(failOnError: true)
             new ReplacedJoinSortTeam(name: 'Chelsea First Team', club: new ReplacedJoinSortClub(name: 'Chelsea').save(failOnError: true)).save(failOnError: true)
             new ReplacedJoinSortClub(name: 'Teamless Club').save(failOnError: true)
+            new ReplacedJoinSortClub(name: 'Another Teamless Club').save(failOnError: true)
             new ReplacedJoinSortTeam(name: 'Unattached First Team').save(failOnError: true, flush: true)
         }
 
@@ -54,9 +55,9 @@ class AssociationSortReplacedJoinSpec extends Specification {
         final rows = ReplacedJoinSortTeam.withNewSession { list.call()*.name }
         final total = ReplacedJoinSortTeam.withNewSession { page.call().totalCount }
 
-        then: 'the right join keeps the club without a team as a null row and leaves out the team without a club'
-        rows.sort { it ?: '' } == [null, 'Arsenal First Team', 'Chelsea First Team']
-        total == 3
+        then: 'the right join keeps each club without a team as a null row and leaves out the team without a club, which a left join would count'
+        rows.sort { it ?: '' } == [null, null, 'Arsenal First Team', 'Chelsea First Team']
+        total == 4
 
         where:
         [leftJoinSort, query] << [[false, true], ['a detached criteria with select', 'a detached criteria with join', 'a criteria query with select', 'a criteria query with fetchMode']].combinations()
@@ -64,17 +65,28 @@ class AssociationSortReplacedJoinSpec extends Specification {
         page = replacedRightJoin(query, [max: 10])
     }
 
+    void 'with the setting #leftJoinSort, #query sorted through a collection whose right join a fetch mode replaced joins the collection as without the right join'() {
+        given: 'a squad with two members, a squad with one member, and a squad without members'
+        startDatastore(leftJoinSort)
+        saveSquads()
+
+        expect: 'the squad without members is listed with the setting only, as when no join type is requested for the members'
+        ReplacedJoinSortSquad.withNewSession { list.call()*.name } == expected
+
+        where:
+        leftJoinSort | query                             | list                                                                                                                          || expected
+        false        | 'a detached criteria with select' | { new DetachedCriteria(ReplacedJoinSortSquad).join('members', JoinType.RIGHT).select('members').list(sort: 'members.name') }  || ['A', 'B']
+        true         | 'a detached criteria with select' | { new DetachedCriteria(ReplacedJoinSortSquad).join('members', JoinType.RIGHT).select('members').list(sort: 'members.name') }  || ['C', 'A', 'B']
+        false        | 'a detached criteria with join'   | { new DetachedCriteria(ReplacedJoinSortSquad).join('members', JoinType.RIGHT).join('members').list(sort: 'members.name') }    || ['A', 'B']
+        true         | 'a detached criteria with join'   | { new DetachedCriteria(ReplacedJoinSortSquad).join('members', JoinType.RIGHT).join('members').list(sort: 'members.name') }    || ['C', 'A', 'B']
+        false        | 'a criteria query with select'    | { ReplacedJoinSortSquad.createCriteria().list { join('members', JoinType.RIGHT); select('members'); order('members.name') } } || ['A', 'A', 'B']
+        true         | 'a criteria query with select'    | { ReplacedJoinSortSquad.createCriteria().list { join('members', JoinType.RIGHT); select('members'); order('members.name') } } || ['C', 'A', 'A', 'B']
+    }
+
     void 'with the setting #leftJoinSort, a scroll with #join sorted through the members leaves the members to be read'() {
         given: 'a team with a member with a contract and one without, a team with a member with a contract, and a team without members'
         startDatastore(leftJoinSort)
-        ReplacedJoinSortSquad.withTransaction {
-            final a = new ReplacedJoinSortSquad(name: 'A')
-            a.addToMembers(member('a1', true))
-            a.addToMembers(member('a2', false))
-            a.save(failOnError: true)
-            new ReplacedJoinSortSquad(name: 'B').addToMembers(member('b1', true)).save(failOnError: true)
-            new ReplacedJoinSortSquad(name: 'C').save(failOnError: true, flush: true)
-        }
+        saveSquads()
 
         when: 'the squads are scrolled, sorted by the contracts of their members'
         final rows = ReplacedJoinSortSquad.withNewSession {
@@ -104,6 +116,47 @@ class AssociationSortReplacedJoinSpec extends Specification {
         true         | "join('members')"              | { join('members'); order('members.contract.name') }                                               || [A_TO_READ, C_TO_READ, A_READ, B_TO_READ]
     }
 
+    void 'with the setting #leftJoinSort, a scroll with #join sorted through the players fills the reserves with the reserves'() {
+        given: 'two rosters with a player and a reserve each, and a roster with a reserve only'
+        startDatastore(leftJoinSort)
+        ReplacedJoinSortRoster.withTransaction {
+            new ReplacedJoinSortRoster(name: 'A').addToPlayers(name: 'a-player').addToReserves(name: 'a-reserve').save(failOnError: true)
+            new ReplacedJoinSortRoster(name: 'B').addToPlayers(name: 'b-player').addToReserves(name: 'b-reserve').save(failOnError: true)
+            new ReplacedJoinSortRoster(name: 'C').addToReserves(name: 'c-reserve').save(failOnError: true, flush: true)
+        }
+
+        when: 'the rosters are scrolled, sorted by the names of their players'
+        final rows = ReplacedJoinSortRoster.withNewSession {
+            final List<Map> scrolled = []
+            final cursor = ReplacedJoinSortRoster.createCriteria().scroll(criteria)
+            try {
+                while (cursor.next()) {
+                    final roster = (ReplacedJoinSortRoster) cursor.get(0)
+                    scrolled << [roster: roster.name, players: roster.players*.name, reserves: roster.reserves*.name]
+                }
+            }
+            finally {
+                cursor.close()
+            }
+            scrolled
+        }
+
+        then: 'the reserves of each roster hold its reserves, not its players'
+        rows == expected
+
+        where:
+        leftJoinSort | join                                   | criteria                                                         || expected
+        false        | "join('reserves')"                     | { join('reserves'); order('players.name') }                      || [A_ROSTER, B_ROSTER]
+        true         | "join('reserves')"                     | { join('reserves'); order('players.name') }                      || [C_ROSTER, A_ROSTER, B_ROSTER]
+        false        | "fetchMode('reserves', JOIN)"          | { fetchMode('reserves', FetchMode.JOIN); order('players.name') } || [A_ROSTER, B_ROSTER]
+        true         | "fetchMode('reserves', JOIN)"          | { fetchMode('reserves', FetchMode.JOIN); order('players.name') } || [C_ROSTER, A_ROSTER, B_ROSTER]
+        false        | "join('players') and join('reserves')" | { join('players'); join('reserves'); order('players.name') }     || [A_ROSTER, B_ROSTER]
+        true         | "join('players') and join('reserves')" | { join('players'); join('reserves'); order('players.name') }     || [C_ROSTER, A_ROSTER, B_ROSTER]
+    }
+
+    private static final Map A_ROSTER = [roster: 'A', players: ['a-player'], reserves: ['a-reserve']]
+    private static final Map B_ROSTER = [roster: 'B', players: ['b-player'], reserves: ['b-reserve']]
+    private static final Map C_ROSTER = [roster: 'C', players: [], reserves: ['c-reserve']]
     private static final Map A_TO_READ = [squad: 'A', initialized: false, members: ['a1', 'a2']]
     private static final Map A_READ = [squad: 'A', initialized: true, members: ['a1', 'a2']]
     private static final Map B_TO_READ = [squad: 'B', initialized: false, members: ['b1']]
@@ -111,7 +164,19 @@ class AssociationSortReplacedJoinSpec extends Specification {
 
     private void startDatastore(boolean leftJoinSort) {
         datastore = new HibernateDatastore([(Settings.SETTING_DB_CREATE): 'create-drop', 'grails.gorm.leftJoinAssociationSort': leftJoinSort],
-                ReplacedJoinSortClub, ReplacedJoinSortTeam, ReplacedJoinSortSquad, ReplacedJoinSortMember, ReplacedJoinSortBadge, ReplacedJoinSortContract)
+                ReplacedJoinSortClub, ReplacedJoinSortTeam, ReplacedJoinSortSquad, ReplacedJoinSortMember, ReplacedJoinSortBadge, ReplacedJoinSortContract,
+                ReplacedJoinSortRoster, ReplacedJoinSortPlayer)
+    }
+
+    private static void saveSquads() {
+        ReplacedJoinSortSquad.withTransaction {
+            final a = new ReplacedJoinSortSquad(name: 'A')
+            a.addToMembers(member('a1', true))
+            a.addToMembers(member('a2', false))
+            a.save(failOnError: true)
+            new ReplacedJoinSortSquad(name: 'B').addToMembers(member('b1', true)).save(failOnError: true)
+            new ReplacedJoinSortSquad(name: 'C').save(failOnError: true, flush: true)
+        }
     }
 
     private static Closure replacedRightJoin(String query, Map arguments) {
@@ -172,6 +237,28 @@ class ReplacedJoinSortMember {
 
     static constraints = {
         contract(nullable: true)
+    }
+}
+
+@Entity
+class ReplacedJoinSortRoster {
+
+    String name
+
+    static hasMany = [players: ReplacedJoinSortPlayer, reserves: ReplacedJoinSortPlayer]
+    static mappedBy = [players: 'roster', reserves: 'reserveRoster']
+}
+
+@Entity
+class ReplacedJoinSortPlayer {
+
+    String name
+    ReplacedJoinSortRoster roster
+    ReplacedJoinSortRoster reserveRoster
+
+    static constraints = {
+        roster(nullable: true)
+        reserveRoster(nullable: true)
     }
 }
 

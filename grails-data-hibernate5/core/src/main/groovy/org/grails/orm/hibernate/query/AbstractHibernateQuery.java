@@ -920,10 +920,12 @@ public abstract class AbstractHibernateQuery extends Query {
             }
             boolean joined = joinsByPath.containsKey(path);
             CriteriaAndAlias join = getOrRegisterJoinAt(path, token);
-            if (!joined && (!leftJoin || supersededJoinTypes.get(path) == JoinType.RIGHT) && !hasRequestedLeftJoinBelow(path)) {
+            boolean replacedRightJoin = supersededJoinTypes.get(path) == JoinType.RIGHT && !(association instanceof ToMany);
+            if (!joined && (!leftJoin || replacedRightJoin) && !hasRequestedLeftJoinBelow(path)) {
                 // without the leftJoinAssociationSort setting, an association is joined for a sort as it is
                 // for criteria, with an inner join; with it, a right join that a fetch mode replaced is still
-                // the join of the sort, so that the sort keeps its null rows, as criteria on the association do
+                // the join of the sort, so that the sort keeps its null rows, as criteria on the association do,
+                // except for a collection, whose right join returns the instances of an inner join
                 join.usedByCriteria = true;
             }
             currentAlias = join.alias;
