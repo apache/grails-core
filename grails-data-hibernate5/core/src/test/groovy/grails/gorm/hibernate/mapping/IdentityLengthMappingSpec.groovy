@@ -145,4 +145,58 @@ class IdentityLengthMappingSpec extends Specification {
         length = row.length
         column = row.column
     }
+
+    void 'a length given in a later mapping replaces the length that an earlier one added to the declared column of the identifier'() {
+        when:
+        Mapping mapping = buildOn({ property('id') { column 'ident' }; id generator: 'assigned', length: 20 }, { id length: 40 })
+        PropertyConfig id = mapping.columns['id']
+
+        then: 'the identifier keeps its one column, named as declared, and sized by the last length'
+        id.columns.size() == 1
+        id.columns[0].name == 'ident'
+        id.columns[0].length == 40
+        mapping.columns.keySet().findAll { it != '*' } == ['id'] as Set
+    }
+
+    void 'a wildcard SQL type stays on the identifier column, with its length, when a later declaration names that column'() {
+        when:
+        Mapping mapping = define {
+            '*'(property { column { sqlType 'char(30)' } })
+            id generator: 'assigned', length: 20
+            property('id') { column { name 'ident' } }
+        }.build()
+        PropertyConfig id = mapping.columns['id']
+
+        then: 'one column keeps the SQL type of the wildcard and the length that was given; a declaration written after a wildcard is dropped on 7.0.x as well, so its name is not asserted'
+        id.columns.size() == 1
+        id.columns[0].length == 20
+        id.columns[0].sqlType == 'char(30)'
+    }
+
+    void 'the last length given to the identifier stands through three mappings, over the column of the identifier that was declared'() {
+        when:
+        Mapping mapping = buildOn({ property('id') { column { name 'ident' } }; id generator: 'assigned', length: 20 }, { id length: 40 })
+        mapping = define({ id length: 60 }).configure(mapping)
+        PropertyConfig id = mapping.columns['id']
+
+        then:
+        id.columns.size() == 1
+        id.columns[0].name == 'ident'
+        id.columns[0].length == 60
+    }
+
+    void 'a length given to the identifier twice in one mapping, with its column declared between, ends with the second length'() {
+        when:
+        Mapping mapping = define {
+            id generator: 'assigned', length: 20
+            property('id') { column { name 'ident' } }
+            id length: 50
+        }.build()
+        PropertyConfig id = mapping.columns['id']
+
+        then:
+        id.columns.size() == 1
+        id.columns[0].name == 'ident'
+        id.columns[0].length == 50
+    }
 }

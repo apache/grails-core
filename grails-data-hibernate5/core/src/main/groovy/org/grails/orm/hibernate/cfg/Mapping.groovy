@@ -248,9 +248,15 @@ class Mapping extends Entity<PropertyConfig> {
             // the column this method made, sized again: a length given since is the one that stands
             pc.columns[0].length = identityLength
         }
-        else if (pc.columns[0].length <= 0) {
-            // a length that the declaration of the column sets itself stays (a column length that is not set is -1)
-            pc.columns[0].length = identityLength
+        else {
+            ColumnConfig column = pc.columns[0]
+            if (column.length <= 0 || (column.is(lengthedColumn) && column.length == lengthedValue)) {
+                // a length that the declaration of the column sets itself stays (a column length that is not set is -1), and the length
+                // this method gave it is not one the declaration set: the last length given to the identifier replaces it
+                column.length = identityLength
+                lengthedColumn = column
+                lengthedValue = identityLength
+            }
         }
     }
 
@@ -260,6 +266,13 @@ class Mapping extends Entity<PropertyConfig> {
      */
     private PropertyConfig sizedIdentity
     private String sizedIdentityName
+
+    /**
+     * The column of a declaration of the identifier that {@link #sizeIdentityColumn()} gave a length, and that length: while the column
+     * still has it, the application has not set a length of its own, so a later {@code id length: n} replaces it.
+     */
+    private ColumnConfig lengthedColumn
+    private int lengthedValue
 
     /** A property the application declares is its own, whatever {@link #sizeIdentityColumn()} made under that name. */
     private void declared(String name) {
