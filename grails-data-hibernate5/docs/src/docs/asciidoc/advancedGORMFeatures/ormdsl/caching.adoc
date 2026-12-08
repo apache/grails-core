@@ -155,6 +155,20 @@ def people = Person.withCriteria {
 }
 ----
 
+A query is put in the query cache when the mapping of its entity enables the cache, when `cache: true` is given or `cache true` is called in a criteria, or when `hibernate.cache.queries` is `true`. Dynamic finders, `list`, `where` queries and criteria queries are all cached on that rule. An explicit `false` takes precedence over the mapping, in either direction: `cache false` (or `cache: false`) keeps one query out of the query cache, and `cache true` puts one in it.
+
+[source,java]
+----
+def people = Person.createCriteria().list(max: 10) {
+    like('firstName', 'Fr%')
+    cache false
+}
+----
+
+When both the argument and the call are given, the call wins, because the closure runs last and says it for this query alone: `list(max: 2, cache: true) { cache(false) }` is not cached, and `list(max: 2, cache: false) { cache(true) }` is. Calling `setCacheable` on the criteria is the same as `cache`.
+
+With `hibernate.cache.queries` set to `true`, every query is cached, and `cache: false` or `cache(false)` keeps a criteria query out of the cache; a static `list(cache: false)` and the query that counts the rows of a paged list, which `totalCount` runs, are still put in the cache. When only the mapping of the entity enables the cache, the query that counts the rows of a paged list is not put in it.
+
 
 ===== Cache usages
 

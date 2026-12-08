@@ -37,6 +37,7 @@ import org.hibernate.criterion.Criterion;
 import org.hibernate.criterion.Projection;
 import org.hibernate.criterion.ProjectionList;
 import org.hibernate.criterion.Projections;
+import org.hibernate.internal.CriteriaImpl;
 import org.hibernate.sql.JoinType;
 import org.hibernate.type.StandardBasicTypes;
 import org.hibernate.type.Type;
@@ -175,6 +176,9 @@ public class HibernateCriteriaBuilder extends AbstractHibernateCriteriaBuilder {
         return type.getJavaType();
     }
 
+    /** What the mapping made of the criteria when it was created, to tell what a closure changed afterwards. */
+    private boolean cacheableAtCreation;
+
     @Override
     protected List createPagedResultList(Map args) {
         // the Hibernate settings of the arguments are read as the arguments of any other query are, with the same message
@@ -187,7 +191,15 @@ public class HibernateCriteriaBuilder extends AbstractHibernateCriteriaBuilder {
         // accepts, such as a timeout of '9.0' or a flushMode of ' MANUAL ', is not parsed a second time and refused there
         Map pageArguments = new HashMap(args);
         pageArguments.keySet().removeAll(QUERY_SETTINGS);
-        GrailsHibernateUtil.populateArgumentsForCriteria(datastore, targetClass, criteria, pageArguments, conversionService);
+        Map populateArgs = pageArguments;
+        boolean closureDecided = cacheAsked || ((CriteriaImpl) criteria).getCacheable() != cacheableAtCreation;
+        if (closureDecided || !args.containsKey(GrailsHibernateUtil.ARGUMENT_CACHE)) {
+            // The criteria holds the setting that is to apply: the mapping's default, set when it was created, or what the
+            // closure asked for with cache(boolean) or setCacheable. The closure speaks last and most specifically, so what it
+            // asked for wins over the cache argument; without a cache argument the mapping would be applied again over it.
+            populateArgs.put(GrailsHibernateUtil.ARGUMENT_CACHE, ((CriteriaImpl) criteria).getCacheable());
+        }
+        GrailsHibernateUtil.populateArgumentsForCriteria(datastore, targetClass, criteria, populateArgs, conversionService);
         GrailsHibernateTemplate ght = new GrailsHibernateTemplate(sessionFactory, (HibernateDatastore) datastore, getDefaultFlushMode());
         // the page is read when the list is made, so the fetches are deferred before it. A builder made from a session factory
         // alone has no entity to walk the deferred collections with, so it defers none
@@ -237,6 +249,7 @@ public class HibernateCriteriaBuilder extends AbstractHibernateCriteriaBuilder {
 
             criteria = hibernateSession.createCriteria(targetClass);
             cacheCriteriaMapping();
+            cacheableAtCreation = ((CriteriaImpl) criteria).getCacheable();
             criteriaMetaClass = GroovySystem.getMetaClassRegistry().getMetaClass(criteria.getClass());
         }
     }

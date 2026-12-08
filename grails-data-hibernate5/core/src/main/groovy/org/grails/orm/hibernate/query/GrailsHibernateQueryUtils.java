@@ -466,6 +466,8 @@ public class GrailsHibernateQueryUtils {
                 // a join that the query already has for the association, such as the one of a requested join type
                 Criteria subCriteria = findJoinCriteria(c, sortPath);
                 if (subCriteria == null) {
+                    // the mapping of the sorted-through entity does not decide the cache setting of the query, whose sub-criteria
+                    // share the setting of their root
                     boolean requestedLeftJoin = isLeftJoinRequested(fetch, sortPath, a);
                     boolean leftJoin = requestedLeftJoin || GrailsHibernateUtil.isLeftJoinAssociationSort(entity);
                     CriteriaImpl root = getRootCriteria(c);
@@ -479,7 +481,6 @@ public class GrailsHibernateQueryUtils {
                     if (leftJoin && a instanceof ToMany && GrailsHibernateUtil.keepsSortedCollectionUnfetched(c, sortPath)) {
                         GrailsHibernateUtil.keepCollectionUnfetched(subCriteria);
                     }
-                    cacheCriteriaByMapping(associatedEntity.getJavaClass(), subCriteria);
                 }
                 addOrderPossiblyNested(subCriteria, sortPath, associatedEntity, sortTail, order, ignoreCase, fetch); // Recurse on nested sort
             }
