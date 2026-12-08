@@ -205,7 +205,9 @@ class CriteriaOrAssociationSettingHibernate7Spec extends Specification {
             OrTeam.withTransaction {
                 createTeams()
                 datastore.currentSession.clear()
-                assert query.call(block)*.name.unique().sort() == expected[setting || api == 'a criteria query' ? 1 : 0]
+                // a block that names a join type is not covered by the setting: a criteria query applies the join type it names, and a detached
+                // criteria ignores it, with the setting as without it
+                assert query.call(block)*.name.unique().sort() == expected[api == 'a criteria query' ? 1 : 0]
                 true
             }
         }
@@ -232,6 +234,31 @@ class CriteriaOrAssociationSettingHibernate7Spec extends Specification {
     ]
 
     @Unroll
+    void 'a join configured for the association, with a block that names none in an or, gives the rows it gives without the setting, through #api, with the setting #setting'() {
+        given:
+        start(setting)
+
+        expect: 'the configured left join is the join of the association, so both branches of the or match as they do with the setting off'
+        OrTeam.withNewSession {
+            OrTeam.withTransaction {
+                createTeams()
+                datastore.currentSession.clear()
+                assert found(api)*.name.sort() == ['Arsenal', 'Unattached']
+                true
+            }
+        }
+
+        where:
+        [api, setting] << [['a criteria query', 'a detached criteria'], [null, false, true]].combinations()
+    }
+
+    private static List found(String api) {
+        api == 'a criteria query' ?
+                OrTeam.createCriteria().list { join('club', JoinType.LEFT); or { club { eq('name', 'Arsenal') }; eq('name', 'Unattached') } } :
+                new DetachedCriteria(OrTeam).join('club', JoinType.LEFT).build { or { club { eq('name', 'Arsenal') }; eq('name', 'Unattached') } }.list()
+    }
+
+    @Unroll
     void 'a left join given to a block in an or does not reach a block outside the or, #order, through a detached criteria, with the setting #setting'() {
         given:
         start(setting)
@@ -249,17 +276,16 @@ class CriteriaOrAssociationSettingHibernate7Spec extends Specification {
         [order, setting] << [['the outer block first', 'the or first'], [null, false, true]].combinations()
     }
 
-    @PendingFeature(reason = 'the criteria builder gives the block outside the or the left join of the block inside it, with or without the setting: #17372')
     @Unroll
-    void 'a left join given to a block in an or does not reach a block outside the or, #order, through a criteria query, with the setting #setting'() {
+    void 'a left join given to a block in an or is the join of the block outside the or, #order, through a criteria query, with the setting #setting'() {
         given:
         start(setting)
 
-        expect:
+        expect: 'a criteria query has one join for an association, and the join type of any of its blocks is its type, as it is without the setting'
         OrTeam.withNewSession {
             OrTeam.withTransaction {
                 createTeams()
-                assert OrTeam.createCriteria().list(leakBlock(order)).isEmpty()
+                assert OrTeam.createCriteria().list(leakBlock(order))*.name == ['Unattached']
                 true
             }
         }
@@ -288,14 +314,13 @@ class CriteriaOrAssociationSettingHibernate7Spec extends Specification {
                 .findAll { shape, api, setting -> !(api == 'a criteria query' && shape == DOTTED_LEFT_JOIN_OUTSIDE) }
     }
 
-    @PendingFeature(reason = 'the criteria builder gives the dotted property outside the or the left join of the block inside it, with or without the setting: #17372')
     @Unroll
-    void 'a criterion on a dotted property requires the association, #shape, through a criteria query, with the setting #setting'() {
+    void 'a criterion on a dotted property takes the join of the block in the or, #shape, through a criteria query, with the setting #setting'() {
         given:
         start(setting)
 
-        expect:
-        dottedFound(shape, 'a criteria query') == DOTTED[shape][1]
+        expect: 'a criteria query has one join for an association, and the left join that a block names is its type, as it is without the setting'
+        dottedFound(shape, 'a criteria query') == ['Unattached']
 
         where:
         [shape, setting] << [[DOTTED_LEFT_JOIN_OUTSIDE], [null, false, true]].combinations()

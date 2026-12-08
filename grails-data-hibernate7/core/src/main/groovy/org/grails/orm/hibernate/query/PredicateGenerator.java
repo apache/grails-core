@@ -450,7 +450,8 @@ public class PredicateGenerator {
             return null;
         }
         Predicate block = criteriaBuilder.and(getPredicates(criteriaQuery, associationRoot, criteriaList, nestedContext, associatedEntity));
-        // a block that names a left join asks to keep the entities without the association, in this block too
+        // a block that names a left join is not covered by the setting: it does not require the association, as it does not without the
+        // setting, also when a block beside it that names no join type does
         return associationCriteria.getRequestedJoinType() == JoinType.LEFT ? block :
                 requireAssociated(fromsByProvider, associationName, associationRoot, associatedEntity, block);
     }

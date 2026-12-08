@@ -216,10 +216,11 @@ final class JoinPlanner {
     /**
      * Declares the join a block asks for: the join type configured for its path, then the one its container
      * configured for it, and otherwise an inner join. With {@code grails.gorm.leftJoinAssociationInOr}, a block that
-     * is a branch of a disjunction takes the join type it names, and is a left join when it names none and has
-     * criteria: the instances without the association are then still found by the other branches. A block without
-     * criteria asks only for the join, so it keeps the inner join. So does a block that names an alias, as in
-     * {@code club('c') { }}: a criterion anywhere in the query can use the alias, and expects the association.
+     * is a branch of a disjunction and names no join type is a left join when it has criteria: the instances without
+     * the association are then still found by the other branches. A block without criteria asks only for the join, so
+     * it keeps the inner join. So does a block that names an alias, as in {@code club('c') { }}: a criterion anywhere
+     * in the query can use the alias, and expects the association. A block that names a join type is not covered by the
+     * setting: the join type it names is the one its query gives it, as it is without the setting.
      */
     private void declareBlock(String path, String associationPath, Map<String, JoinType> ownerJoinTypes,
                               JoinType requested, boolean restricts, boolean aliased) {
@@ -229,15 +230,13 @@ final class JoinPlanner {
         }
         if (configured != null) {
             target.declare(path, configured);
-        } else if (disjunctions == 0 || aliased || !keepsAlternatives()) {
+        } else if (disjunctions == 0 || aliased || requested != null || !keepsAlternatives()) {
             target.declare(path, JoinType.INNER);
-        } else if (requested == JoinType.LEFT) {
-            target.declareLeftInOr(path);
-        } else if (requested == null && restricts) {
+        } else if (restricts) {
             target.alternative(path);
             target.declareLeftInOr(path);
         } else {
-            target.declare(path, requested != null ? requested : JoinType.INNER);
+            target.declare(path, JoinType.INNER);
         }
     }
 
