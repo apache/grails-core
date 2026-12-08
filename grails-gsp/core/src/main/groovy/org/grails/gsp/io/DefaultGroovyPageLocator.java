@@ -307,9 +307,6 @@ public class DefaultGroovyPageLocator implements GroovyPageLocator, ResourceLoad
      * own search paths read the URI otherwise.
      */
     private GroovyPageScriptSource resolveViewInPluginProjectDirectory(BinaryGrailsPlugin binaryPlugin, String uri) {
-        if (uri == null) {
-            return null;
-        }
         String[] segments = File.separatorChar == '\\' ? SEPARATORS.split(uri) : uri.split("/");
         if (climbsAboveStart(segments)) {
             return null;
