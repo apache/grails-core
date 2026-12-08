@@ -943,6 +943,19 @@ class SimpleDataBinderSpec extends Specification {
         table.cells == [a: [b: 'x', c: 'y']]
     }
 
+    void 'A name with two indexers does not change the element of a whole property that the request supplied as an array'() {
+        given:
+        def inner = [other: 1]
+        def table = new IndexedTable()
+
+        when:
+        new SimpleDataBinder().bind(table, new SimpleMapDataBindingSource(['columns': [inner] as Object[], 'columns[0][data]': 'new']))
+
+        then: 'the request keeps its own element, and the object got the entries'
+        inner == [other: 1]
+        table.columns == [[other: 1, data: 'new']]
+    }
+
     void 'A name with two indexers whose write the held list refuses is a binding error, and the other field still binds'() {
         given:
         def bindingErrors = []
