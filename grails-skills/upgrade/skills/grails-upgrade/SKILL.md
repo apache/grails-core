@@ -1858,6 +1858,12 @@ The Grails Gradle plugin passes each `grails.` system property given to Gradle o
 - To keep the earlier result, leave the property out of the command.
 - No setting is needed: the properties are passed on as they are without the configuration cache.
 
+## GORM for Hibernate 7: an enum stored as a string takes the length of its maxSize
+
+- A scalar enum property with the `default` or `string` `enumType` ignored `maxSize`, so its column was the default `VARCHAR(255)`. It now takes the length of the `maxSize`, as a `String` property does: on PostgreSQL an enum with `maxSize: 100` is `VARCHAR(100)`. A `maxSize` shorter than the longest constant name is raised to that name, because `maxSize` does not validate an enum. An enum that has only an `inList` keeps the default length. A native `enum` column (H2, MySQL, MariaDB) has no length.
+- With `hbm2ddl.auto: update` the schema update alters an existing column to the new length: on PostgreSQL an existing `VARCHAR(255)` becomes `VARCHAR(20)` for `maxSize: 20`, and the alteration fails when a stored value is longer. An application with a managed schema keeps the columns it has.
+- Search for enum properties with a `maxSize` constraint. To keep the width, give the column a `length` in the `column` mapping of the property, or remove the `maxSize`.
+
 # After the Upgrade
 
 ## Verification Checklist
