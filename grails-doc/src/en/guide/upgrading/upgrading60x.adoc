@@ -1468,6 +1468,8 @@ Now only a GET that is not an Ajax call and not the request for the login form i
 * a remember-me login on the request for the login form (`auth.loginFormUrl`, compared by its path) reaches the login controller;
 * the success handler is still called after `onSuccessfulAuthentication`, once, for the requests that are redirected, so a subclass of `GrailsRememberMeAuthenticationFilter` that overrides `onSuccessfulAuthentication`, with or without calling `super`, behaves as it did.
 
+Nothing is saved in the request cache for a request that is not redirected, as before the first request of such a login was a redirect. A request that changes data and carries only the remember-me cookie now runs its action on that first request, as it already did on every later request of the session, so it needs the same protection against cross-site requests (the token of a form, `SameSite` on the cookie) as the requests that follow it.
+
 A custom `authenticationSuccessHandler` that handled the remember-me login of a POST, a PUT, a PATCH, a DELETE, a HEAD or an Ajax request is not called for it now: that request reaches its action, which a redirect would have replaced. An application that needs its handler for such a request calls it from a filter or an interceptor that runs after the remember-me login.
 
 ==== A role hierarchy line written without spaces around `>` now grants its roles
