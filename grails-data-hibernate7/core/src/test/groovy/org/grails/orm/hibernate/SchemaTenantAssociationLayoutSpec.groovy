@@ -142,6 +142,84 @@ class SchemaTenantAssociationLayoutSpec extends Specification {
         cleanup:
         datastore?.close()
     }
+
+    private static String startWithoutTenants(Object setting, List<String> logged, Class... classes) {
+        PrintStream previousErrorStream = System.err
+        ByteArrayOutputStream output = new ByteArrayOutputStream()
+        PrintStream errorStream = new PrintStream(output, true, 'UTF-8')
+        System.setErr(errorStream)
+        HibernateDatastore datastore = null
+        try {
+            Map extra = ['grails.gorm.multiTenancy.tenantResolverClass': NoTenantsYetResolver.name]
+            if (setting != null) {
+                extra['grails.gorm.multiTenancy.checkAssociationsWithoutTenantSchemas'] = setting
+            }
+            datastore = startWith(extra, classes)
+            return 'starts'
+        }
+        catch (ConfigurationException e) {
+            return 'refused: ' + e.message
+        }
+        finally {
+            System.setErr(previousErrorStream)
+            errorStream.close()
+            logged << output.toString('UTF-8')
+            datastore?.close()
+        }
+    }
+
+    @Unroll
+    void "with the setting #description and a resolver that returns no tenant, an owner pointing at a default-only target #outcome"() {
+        given:
+        List<String> logged = []
+
+        when:
+        String result = startWithoutTenants(setting, logged, NoTenantsOwner, NoTenantsTarget)
+
+        then:
+        result.startsWith(expected)
+        logged[0].contains('checkAssociationsWithoutTenantSchemas is explicitly false') == warns
+
+        where:
+        setting | description | expected  | outcome                      | warns
+        null    | 'unset'     | 'starts'  | 'starts'                     | false
+        false   | 'false'     | 'starts'  | 'starts, with a warning'     | true
+        true    | 'true'      | 'refused' | 'is refused at startup'      | false
+    }
+
+    void "with the setting true, a resolver that returns no tenant starts when the target is mapped on every connection"() {
+        given:
+        List<String> logged = []
+
+        expect:
+        startWithoutTenants(true, logged, NoTenantsOwnerAll, NoTenantsTargetAll) == 'starts'
+    }
+
+    @Unroll
+    void "with the tenant schemas known, an owner whose collection of a default-only entity is stored #binding is refused at startup"() {
+        when:
+        startWithTenants(*classes)
+
+        then:
+        ConfigurationException e = thrown()
+        e.message.contains(classes[0].simpleName + '.items -> SerialH7Target')
+
+        where:
+        binding                                | classes
+        'with type serializable by its mapping' | [SerialH7Owner, SerialH7Target]
+        'with a serializable class mapping'     | [SerialH7ClassOwner, SerialH7Target]
+    }
+
+    void "with the tenant schemas known, an owner whose collection of strings is stored with type serializable starts"() {
+        when:
+        HibernateDatastore datastore = startWithTenants(SerialH7TagsOwner)
+
+        then:
+        noExceptionThrown()
+
+        cleanup:
+        datastore?.close()
+    }
 }
 
 @Entity
@@ -322,4 +400,80 @@ class KnownTargetOtherTenant {
 class KnownOwnerOtherTenant implements MultiTenant<KnownOwnerOtherTenant> {
     String name
     KnownTargetOtherTenant target
+}
+
+class NoTenantsYetResolver implements AllTenantsResolver {
+    @Override
+    Serializable resolveTenantIdentifier() {
+        'tenant1'
+    }
+
+    @Override
+    Iterable<Serializable> resolveTenantIds() {
+        []
+    }
+}
+
+@Entity
+class NoTenantsTarget {
+    String name
+}
+
+@Entity
+class NoTenantsOwner implements MultiTenant<NoTenantsOwner> {
+    String name
+    Set<NoTenantsTarget> items
+    static hasMany = [items: NoTenantsTarget]
+}
+
+@Entity
+class NoTenantsTargetAll {
+    String name
+    static mapping = {
+        datasource 'ALL'
+    }
+}
+
+@Entity
+class NoTenantsOwnerAll implements MultiTenant<NoTenantsOwnerAll> {
+    String name
+    NoTenantsTargetAll target
+}
+
+@Entity
+class SerialH7Target implements Serializable {
+    String name
+    static mapping = {
+        datasources(['default'])
+    }
+}
+
+@Entity
+class SerialH7Owner implements MultiTenant<SerialH7Owner> {
+    String name
+    Set<SerialH7Target> items
+    static hasMany = [items: SerialH7Target]
+    static mapping = {
+        items type: 'serializable'
+    }
+}
+
+@Entity
+class SerialH7ClassOwner implements MultiTenant<SerialH7ClassOwner> {
+    String name
+    Set<SerialH7Target> items
+    static hasMany = [items: SerialH7Target]
+    static mapping = {
+        'user-type'(class: Set, type: 'serializable')
+    }
+}
+
+@Entity
+class SerialH7TagsOwner implements MultiTenant<SerialH7TagsOwner> {
+    String name
+    Set<String> tags
+    static hasMany = [tags: String]
+    static mapping = {
+        tags type: 'serializable'
+    }
 }

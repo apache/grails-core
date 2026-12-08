@@ -1858,6 +1858,14 @@ The Grails Gradle plugin passes each `grails.` system property given to Gradle o
 - To keep the earlier result, leave the property out of the command.
 - No setting is needed: the properties are passed on as they are without the configuration cache.
 
+## Schema multi-tenancy: an association to an entity that a tenant schema does not map
+
+With `grails.gorm.multiTenancy.mode: SCHEMA`, a tenant schema maps the `MultiTenant` entities and the entities that declare `datasource 'ALL'` or name the schema. An association from a `MultiTenant` entity to any other entity cannot be mapped there.
+
+- Grails 8.0.0 failed at startup with `An association from the table ... refers to an unmapped class`; Grails 8.0.1 fails with a `ConfigurationException` that names each `Owner.property -> Target`. Make the target `MultiTenant`, declare `datasource 'ALL'` on it, list each tenant schema in its `datasources`, or use `DISCRIMINATOR`.
+- A property stored as a basic value, such as a collection with `type: 'serializable'` on Hibernate 5, is not reported.
+- A tenant resolver that implements `AllTenantsResolver` and returns no tenant at startup still starts: `grails.gorm.multiTenancy.checkAssociationsWithoutTenantSchemas` is `false` by default in 8.0.1 and 8.1, and the association then fails when the first tenant schema is added. Set it to `true` to fail at startup instead. Grails 9 changes the default to `true` and Grails 10 removes it; an explicit `false` logs a startup warning.
+
 # After the Upgrade
 
 ## Verification Checklist

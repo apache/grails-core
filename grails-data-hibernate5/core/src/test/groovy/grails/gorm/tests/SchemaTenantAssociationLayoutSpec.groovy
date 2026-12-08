@@ -169,6 +169,58 @@ class SchemaTenantAssociationLayoutSpec extends Specification {
         cleanup:
         datastore?.close()
     }
+
+    private static String startWithoutTenants(Object setting, List<String> logged, Class... classes) {
+        PrintStream previousErrorStream = System.err
+        ByteArrayOutputStream output = new ByteArrayOutputStream()
+        PrintStream errorStream = new PrintStream(output, true, 'UTF-8')
+        System.setErr(errorStream)
+        HibernateDatastore datastore = null
+        try {
+            Map extra = ['grails.gorm.multiTenancy.tenantResolverClass': NoTenantsYetResolver.name]
+            if (setting != null) {
+                extra['grails.gorm.multiTenancy.checkAssociationsWithoutTenantSchemas'] = setting
+            }
+            datastore = startWith(extra, classes)
+            return 'starts'
+        }
+        catch (ConfigurationException e) {
+            return 'refused: ' + e.message
+        }
+        finally {
+            System.setErr(previousErrorStream)
+            errorStream.close()
+            logged << output.toString('UTF-8')
+            datastore?.close()
+        }
+    }
+
+    @Unroll
+    void "with the setting #description and a resolver that returns no tenant, an owner pointing at a default-only target #outcome"() {
+        given:
+        List<String> logged = []
+
+        when:
+        String result = startWithoutTenants(setting, logged, NoTenantsOwner, NoTenantsTarget)
+
+        then:
+        result.startsWith(expected)
+        logged[0].contains('checkAssociationsWithoutTenantSchemas is explicitly false') == warns
+
+        where:
+        setting | description | expected  | outcome                      | warns
+        null    | 'unset'     | 'starts'  | 'starts'                     | false
+        false   | 'false'     | 'starts'  | 'starts, with a warning'     | true
+        true    | 'true'      | 'refused' | 'is refused at startup'      | false
+    }
+
+    void "with the setting true, a resolver that returns no tenant starts when the target is mapped on every connection"() {
+        given:
+        List<String> logged = []
+
+        expect:
+        startWithoutTenants(true, logged, NoTenantsOwnerAll, NoTenantsTargetAll) == 'starts'
+    }
 }
 
 @Entity
@@ -384,4 +436,42 @@ class KnownTargetOtherTenant {
 class KnownOwnerOtherTenant implements MultiTenant<KnownOwnerOtherTenant> {
     String name
     KnownTargetOtherTenant target
+}
+
+class NoTenantsYetResolver implements AllTenantsResolver {
+    @Override
+    Serializable resolveTenantIdentifier() {
+        'tenant1'
+    }
+
+    @Override
+    Iterable<Serializable> resolveTenantIds() {
+        []
+    }
+}
+
+@Entity
+class NoTenantsTarget {
+    String name
+}
+
+@Entity
+class NoTenantsOwner implements MultiTenant<NoTenantsOwner> {
+    String name
+    Set<NoTenantsTarget> items
+    static hasMany = [items: NoTenantsTarget]
+}
+
+@Entity
+class NoTenantsTargetAll {
+    String name
+    static mapping = {
+        datasource 'ALL'
+    }
+}
+
+@Entity
+class NoTenantsOwnerAll implements MultiTenant<NoTenantsOwnerAll> {
+    String name
+    NoTenantsTargetAll target
 }

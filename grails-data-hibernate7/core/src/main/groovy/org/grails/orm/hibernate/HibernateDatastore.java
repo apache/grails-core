@@ -358,7 +358,17 @@ public class HibernateDatastore extends AbstractDatastore
                 else {
                     tenantSchemaNames.addAll(schemaHandler.resolveSchemaNames(defaultConnectionSource.getDataSource()));
                 }
-                List<String> unmapped = findAssociationsToEntitiesMissingFromTenantSchemas(mappingContext.getPersistentEntities(), tenantSchemaNames);
+                Boolean checkWithoutTenantSchemas = connectionSources.getBaseConfiguration()
+                        .getProperty("grails.gorm.multiTenancy.checkAssociationsWithoutTenantSchemas", Boolean.class);
+                if (Boolean.FALSE.equals(checkWithoutTenantSchemas)) {
+                    LOG.warn("grails.gorm.multiTenancy.checkAssociationsWithoutTenantSchemas is explicitly false. Grails 9 changes its default to true " +
+                            "and Grails 10 removes this compatibility setting; enable it and map the associations of MultiTenant entities before upgrading.");
+                }
+                // a resolver that knows no tenant at startup keeps starting, as it did in 8.0.0, unless the setting asks for the check
+                boolean checkAssociations = !tenantSchemaNames.isEmpty() || Boolean.TRUE.equals(checkWithoutTenantSchemas);
+                List<String> unmapped = checkAssociations
+                        ? findAssociationsToEntitiesMissingFromTenantSchemas(mappingContext.getPersistentEntities(), tenantSchemaNames)
+                        : java.util.Collections.emptyList();
                 if (!unmapped.isEmpty()) {
                     throw new ConfigurationException("Multi-tenancy mode SCHEMA cannot map an association from a MultiTenant entity to an entity that is not MultiTenant and that a tenant schema does not map: " +
                             String.join(", ", unmapped) + ". Make the target MultiTenant, map it on every tenant schema (datasource 'ALL', or name each schema), or use the DISCRIMINATOR multi-tenancy mode.");
