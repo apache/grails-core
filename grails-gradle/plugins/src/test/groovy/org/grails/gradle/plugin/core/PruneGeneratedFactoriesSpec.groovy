@@ -21,6 +21,8 @@ package org.grails.gradle.plugin.core
 import org.gradle.api.Action
 import org.gradle.api.Project
 import org.gradle.api.Task
+import org.gradle.api.file.DirectoryProperty
+import org.gradle.api.tasks.compile.AbstractCompile
 import org.gradle.api.tasks.compile.GroovyCompile
 import org.gradle.testfixtures.ProjectBuilder
 import spock.lang.Specification
@@ -174,9 +176,38 @@ class PruneGeneratedFactoriesSpec extends Specification {
         load(generated) == ['grails.core.ArtefactHandler': 'example.KeepHandler']
     }
 
+    void 'forwarded action falls back to the registering task destination when the running AbstractCompile task gives no destination property'() {
+        given:
+        compiled('example.KeepHandler')
+        write(generated, 'grails.core.ArtefactHandler=example.GoneHandler,example.KeepHandler\n')
+        AbstractCompile noProperty = project.tasks.register('compileNoPropertyGroovy', NoDestinationPropertyCompile).get()
+        assert noProperty.destinationDirectory == null
+
+        when: 'the action registered on compileGroovy is forwarded to a compile task whose destination property is null'
+        PruneGeneratedFactories.register(project, compileGroovy, PruneGeneratedFactories.GRAILS_FACTORIES_LOCATION, [HAND_AUTHORED])
+        compileGroovy.actions.last().execute(noProperty)
+
+        then:
+        load(generated) == ['grails.core.ArtefactHandler': 'example.KeepHandler']
+    }
+
+    void 'an action registered on a compile task with no destination property leaves it alone'() {
+        given:
+        AbstractCompile noProperty = project.tasks.register('compileNoPropertyGroovy', NoDestinationPropertyCompile).get()
+        assert noProperty.destinationDirectory == null
+
+        when:
+        PruneGeneratedFactories.register(project, noProperty, PruneGeneratedFactories.GRAILS_FACTORIES_LOCATION, [HAND_AUTHORED])
+        noProperty.actions.last().execute(noProperty)
+
+        then:
+        noExceptionThrown()
+    }
+
     void 'two-argument constructor leaves an AbstractCompile task with no destination alone'() {
         given:
         GroovyCompile unset = project.tasks.register('compileUnsetGroovy', GroovyCompile).get()
+        assert !unset.destinationDirectory.present
         Action<Task> action = new PruneGeneratedFactories(PruneGeneratedFactories.GRAILS_FACTORIES_LOCATION,
                 [new File(projectDir, HAND_AUTHORED)])
 
@@ -265,6 +296,16 @@ class PruneGeneratedFactoriesSpec extends Specification {
 
         then:
         noExceptionThrown()
+    }
+
+    /** A compile task whose destination property is null, as a subclass or test double can make it */
+    static abstract class NoDestinationPropertyCompile extends GroovyCompile {
+
+        @Override
+        DirectoryProperty getDestinationDirectory() {
+            null
+        }
+
     }
 
     private void prune() {

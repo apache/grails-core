@@ -115,7 +115,7 @@ class PruneGeneratedFactories implements Action<Task> {
     void execute(Task task) {
         File classesDirectory = destinationDirectory?.getOrNull()?.asFile
         if (classesDirectory == null && task instanceof AbstractCompile) {
-            classesDirectory = ((AbstractCompile) task).destinationDirectory.getOrNull()?.asFile
+            classesDirectory = ((AbstractCompile) task).destinationDirectory?.getOrNull()?.asFile
         }
         if (classesDirectory == null) {
             classesDirectory = registeringTaskDirectory?.getOrNull()?.asFile
