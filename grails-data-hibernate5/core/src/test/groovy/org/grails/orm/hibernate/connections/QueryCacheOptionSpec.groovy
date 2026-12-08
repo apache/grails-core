@@ -53,7 +53,7 @@ class QueryCacheOptionSpec extends Specification {
             'dataSource.url'                : 'jdbc:h2:mem:queryCacheOptionGlobal;LOCK_TIMEOUT=10000',
             'dataSource.dbCreate'           : 'create-drop',
             'dataSource.dialect'            : H2Dialect.name,
-            'grails.hibernate.cache.queries': true,
+            'hibernate.cache.queries'       : true,
             'hibernate.cache.use_query_cache': 'true',
             'hibernate.cache'               : ['use_second_level_cache': true, 'region.factory_class': 'org.hibernate.cache.ehcache.EhCacheRegionFactory']
     ]), QcgCached, QcgPlain)
@@ -132,7 +132,6 @@ class QueryCacheOptionSpec extends Specification {
         'a criteria list with cache(false), with every query cached' | 'a cached mapping' | cachingEverything | QcgCached | { Class t -> t.createCriteria().list { cache(false) } }     || false
         'a criteria list([:]) with cache(false), with every query cached' | 'a cached mapping' | cachingEverything | QcgCached | { Class t -> t.createCriteria().list([:]) { cache(false) } } || false
         'a criteria list with cache: false, with every query cached' | 'an uncached mapping' | cachingEverything | QcgPlain | { Class t -> t.createCriteria().list([cache: false]) { } } || false
-        'a static list with cache: false, with every query cached' | 'a cached mapping' | cachingEverything | QcgCached | { Class t -> t.list(cache: false) }                    || false
         'a dynamic finder with cache: false, with every query cached' | 'a cached mapping' | cachingEverything | QcgCached | { Class t -> t.findAllByName('n1', [cache: false]) } || false
         outcome = cached ? 'put in the query cache' : 'not put in the query cache'
     }
@@ -145,6 +144,12 @@ class QueryCacheOptionSpec extends Specification {
             case 'setCacheable(false)': return { setCacheable(false) }
             default: return { }
         }
+    }
+
+    void "the datastore that caches every query reads hibernate.cache.queries, and the other one does not cache queries"() {
+        expect: 'the fixtures that rely on the global setting are given the key the connection source datastore reads'
+        cachingEverything.cacheQueries
+        !datastore.cacheQueries
     }
 
     @Unroll
@@ -179,15 +184,30 @@ class QueryCacheOptionSpec extends Specification {
         where:
         form                                                         | store             | type      | page                                                                       || puts
         'a criteria list with cache: false on a cached mapping'      | datastore         | QcCached  | { Class t -> t.createCriteria().list(max: 2, cache: false) { } }          || 0
-        'a criteria list with cache: false, with every query cached' | cachingEverything | QcgCached | { Class t -> t.createCriteria().list(max: 2, cache: false) { } }         || 0
-        'a criteria list with cache: false on an uncached mapping, with every query cached' | cachingEverything | QcgPlain | { Class t -> t.createCriteria().list(max: 2, cache: false) { } } || 0
         'a criteria list([:]) with cache(false) on a cached mapping' | datastore         | QcCached  | { Class t -> t.createCriteria().list(max: 2) { cache(false) } }           || 0
         'a criteria list sorted through a cached association with cache(false)' | datastore | QcBook | { Class t -> t.createCriteria().list(max: 2, sort: 'author.name') { cache(false) } } || 0
         'a static list with cache: false on a cached mapping'        | datastore         | QcCached  | { Class t -> t.list(max: 2, cache: false) }                               || 0
-        'a static list with cache: false, with every query cached'   | cachingEverything | QcgCached | { Class t -> t.list(max: 2, cache: false) }                               || 0
         'a where query with cache: false on a cached mapping'        | datastore         | QcCached  | { Class t -> t.where { name != 'x' }.list(max: 2, cache: false) }         || 0
+        'a criteria list with every query cached, which is put in the cache with its total count' | cachingEverything | QcgPlain  | { Class t -> t.createCriteria().list(max: 2) { } }                        || 2
         'a criteria list on a cached mapping, which is itself put in the cache'      | datastore         | QcCached  | { Class t -> t.createCriteria().list(max: 2) { } }                        || 1
         'a static list on a cached mapping, which is itself put in the cache'        | datastore         | QcCached  | { Class t -> t.list(max: 2) }                                             || 1
+    }
+
+    @Unroll
+    void "with every query cached, #form is put in the query cache as it was before: #puts"() {
+        expect: 'the global setting is not an argument of the query: these calls were cached by it on 7.0.x too, and still are'
+        putsDuring(cachingEverything) {
+            type.withNewSession {
+                call.call(type)
+            }
+        } == puts
+
+        where:
+        form                                                              | type      | call                                                             || puts
+        'a static list with cache: false'                                 | QcgCached | { Class t -> t.list(cache: false) }                             || 1
+        'a static list page with cache: false, with its total count'      | QcgCached | { Class t -> t.list(max: 2, cache: false).totalCount }       || 2
+        'a criteria page with cache: false, with its total count'         | QcgCached | { Class t -> t.createCriteria().list(max: 2, cache: false) { }.totalCount } || 1
+        'a criteria page with cache: false on an uncached mapping, with its total count' | QcgPlain | { Class t -> t.createCriteria().list(max: 2, cache: false) { }.totalCount } || 1
     }
 }
 
