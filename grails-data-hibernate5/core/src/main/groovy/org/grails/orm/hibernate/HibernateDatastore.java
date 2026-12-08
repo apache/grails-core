@@ -214,9 +214,10 @@ public class HibernateDatastore extends AbstractHibernateDatastore implements Me
                 }
                 // a resolver that knows no tenant at startup keeps starting, as it did in 8.0.0, unless the setting asks for the check
                 boolean checkAssociations = !tenantSchemaNames.isEmpty() || Boolean.TRUE.equals(checkWithoutTenantSchemas);
-                List<String> unmapped = checkAssociations
-                        ? findAssociationsToEntitiesMissingFromTenantSchemas(mappingContext.getPersistentEntities(), tenantSchemaNames)
-                        : java.util.Collections.emptyList();
+                List<String> unmapped = java.util.Collections.emptyList();
+                if (checkAssociations) {
+                    unmapped = findAssociationsToEntitiesMissingFromTenantSchemas(mappingContext.getPersistentEntities(), tenantSchemaNames);
+                }
                 if (!unmapped.isEmpty()) {
                     throw new ConfigurationException("Multi-tenancy mode SCHEMA cannot map an association from a MultiTenant entity to an entity that is not MultiTenant and that a tenant schema does not map: " +
                             String.join(", ", unmapped) + ". Make the target MultiTenant, map it on every tenant schema (datasource 'ALL', or name each schema), or use the DISCRIMINATOR multi-tenancy mode.");
