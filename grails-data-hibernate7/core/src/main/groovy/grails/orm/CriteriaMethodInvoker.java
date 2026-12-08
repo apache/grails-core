@@ -322,9 +322,10 @@ public class CriteriaMethodInvoker {
                         // a block that names an alias names no join type either
                         defaultBlockPaths.add(path);
                     }
-                    if (joinedByEarlierBlock && !(oldDetachedCriteria instanceof DetachedAssociationCriteria<?>)) {
+                    if (joinedByEarlierBlock && alias == null && !(oldDetachedCriteria instanceof DetachedAssociationCriteria<?>)) {
                         // the block names a join type, so the fetch argument does not replace the join of its
-                        // association, which is the join of the earlier block
+                        // association, which is the join of the earlier block. A block that names an alias names no
+                        // join type
                         typedJoins.add(name);
                     }
                     if (!embedded && alias == null && !joinedByEarlierBlock) {

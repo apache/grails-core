@@ -155,6 +155,33 @@ class CriteriaJunctionAliasBlockSpec extends HibernateGormDatastoreSpec {
         ]
     }
 
+    /**
+     * A block that names an alias names no join type, so a join type in the fetch argument replaces its join, as it
+     * replaces the join of a block that names neither, also next to such a block. A block that names a join type
+     * keeps the join of the association from being replaced.
+     */
+    @Unroll
+    void 'the teams of a criteria query with a left join in the fetch argument and #description are #expected'() {
+        expect:
+        CriteriaJunctionAliasBlockTeam.createCriteria().list(fetch: [club: JoinType.LEFT], query)*.name.sort() == expected
+
+        where:
+        description                                   | expected
+        'an alias block in or'                        | ['Unattached']
+        'an alias block in and'                       | ['Unattached']
+        'a plain block, then an alias block in or'    | ['Unattached']
+        'an alias block in or, then a plain block'    | ['Unattached']
+        'an alias block in or, then an inner block'   | []
+
+        query << [
+                { or { club('c') { isNull('name') }; eq('name', 'Unattached') } },
+                { and { club('c') { isNull('name') } } },
+                { club { isNull('name') }; or { club('c') { isNull('name') }; eq('name', 'Unattached') } },
+                { or { club('c') { isNull('name') }; eq('name', 'Unattached') }; club { isNull('name') } },
+                { or { club('c') { isNull('name') }; eq('name', 'Unattached') }; or { club(0) { isNull('name') }; eq('name', 'Unattached') } },
+        ]
+    }
+
     void 'get and count take an alias block in or'() {
         expect:
         CriteriaJunctionAliasBlockTeam.createCriteria().get {
