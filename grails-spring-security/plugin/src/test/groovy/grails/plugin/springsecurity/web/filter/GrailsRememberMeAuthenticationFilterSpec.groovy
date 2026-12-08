@@ -18,11 +18,15 @@
  */
 package grails.plugin.springsecurity.web.filter
 
+import jakarta.servlet.http.HttpServletRequest
+import jakarta.servlet.http.HttpServletResponse
+
 import org.springframework.mock.web.MockFilterChain
 import org.springframework.mock.web.MockHttpServletRequest
 import org.springframework.mock.web.MockHttpServletResponse
 import org.springframework.security.authentication.AuthenticationManager
 import org.springframework.security.authentication.RememberMeAuthenticationToken
+import org.springframework.security.authentication.TestingAuthenticationToken
 import org.springframework.security.core.Authentication
 import org.springframework.security.core.authority.AuthorityUtils
 import org.springframework.security.core.context.SecurityContextHolder
@@ -82,6 +86,53 @@ class GrailsRememberMeAuthenticationFilterSpec extends AbstractUnitSpec {
 
         and: 'the request is saved so that the handler can redirect to it'
         requestCache.getRequest(request, response)?.redirectUrl?.contains('/secure/page')
+    }
+
+    void 'a subclass that overrides onSuccessfulAuthentication without calling super still has the success handler called for a GET'() {
+        given: 'the override of a subclass, as an application may have written it before the success handler was kept in the filter'
+        AuthenticationSuccessHandler handler = Mock(AuthenticationSuccessHandler)
+        RememberMeServices rememberMeServices = Stub(RememberMeServices) {
+            autoLogin(_, _) >> rememberMe
+        }
+        AuthenticationManager authenticationManager = Stub(AuthenticationManager) {
+            authenticate(_) >> rememberMe
+        }
+        int overrideCalls = 0
+        GrailsRememberMeAuthenticationFilter filter = new GrailsRememberMeAuthenticationFilter(authenticationManager, rememberMeServices, requestCache) {
+            @Override
+            protected void onSuccessfulAuthentication(HttpServletRequest request, HttpServletResponse response, Authentication authResult) {
+                overrideCalls++
+            }
+        }
+        filter.authenticationSuccessHandler = handler
+        filter.afterPropertiesSet()
+        MockHttpServletRequest request = new MockHttpServletRequest('GET', '/secure/page')
+        MockHttpServletResponse response = new MockHttpServletResponse()
+        MockFilterChain chain = new MockFilterChain()
+
+        when:
+        filter.doFilter(request, response, chain)
+
+        then: 'the override ran, and the success handler was called for the login, as it was when Spring Security called it'
+        overrideCalls == 1
+        1 * handler.onAuthenticationSuccess(request, response, rememberMe)
+        chain.request == null
+    }
+
+    void 'a request that is authenticated before the filter runs is not redirected, and reaches the chain'() {
+        given:
+        SecurityContextHolder.context.authentication = new TestingAuthenticationToken('other', 'secret', 'ROLE_USER')
+        AuthenticationSuccessHandler handler = Mock(AuthenticationSuccessHandler)
+        MockHttpServletRequest request = new MockHttpServletRequest('GET', '/secure/page')
+        MockHttpServletResponse response = new MockHttpServletResponse()
+        MockFilterChain chain = new MockFilterChain()
+
+        when:
+        filterWith(handler).doFilter(request, response, chain)
+
+        then:
+        0 * handler.onAuthenticationSuccess(*_)
+        chain.request != null
     }
 
     @Issue('#15877')

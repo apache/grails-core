@@ -29,6 +29,7 @@ import jakarta.servlet.http.HttpServletResponse
 
 import org.springframework.security.authentication.AuthenticationManager
 import org.springframework.security.core.Authentication
+import org.springframework.security.core.context.SecurityContextHolder
 import org.springframework.security.web.authentication.AuthenticationSuccessHandler
 import org.springframework.security.web.authentication.RememberMeServices
 import org.springframework.security.web.authentication.rememberme.RememberMeAuthenticationFilter
@@ -49,9 +50,6 @@ import grails.plugin.springsecurity.SpringSecurityUtils
  */
 @CompileStatic
 class GrailsRememberMeAuthenticationFilter extends RememberMeAuthenticationFilter {
-
-    /** The request attribute that holds the authentication of a request that is to be redirected. */
-    private static final String REDIRECT_AUTHENTICATION = GrailsRememberMeAuthenticationFilter.name + '.REDIRECT_AUTHENTICATION'
 
     protected RequestCache requestCache
 
@@ -79,11 +77,13 @@ class GrailsRememberMeAuthenticationFilter extends RememberMeAuthenticationFilte
 
     @Override
     void doFilter(ServletRequest request, ServletResponse response, FilterChain chain) throws IOException, ServletException {
+        // a request that is not authenticated yet is logged in by the remember-me cookie inside the call below, which runs
+        // onSuccessfulAuthentication (and so the override of a subclass) and then the chain it is given
+        boolean authenticatedBefore = SecurityContextHolder.context.authentication != null
         super.doFilter(request, response, { ServletRequest filteredRequest, ServletResponse filteredResponse ->
-            Authentication redirectAuthentication = (Authentication) filteredRequest.getAttribute(REDIRECT_AUTHENTICATION)
-            if (redirectAuthentication) {
-                filteredRequest.removeAttribute(REDIRECT_AUTHENTICATION)
-                redirectHandler.onAuthenticationSuccess((HttpServletRequest) filteredRequest, (HttpServletResponse) filteredResponse, redirectAuthentication)
+            Authentication loggedIn = authenticatedBefore ? null : SecurityContextHolder.context.authentication
+            if (loggedIn && redirectHandler && redirects((HttpServletRequest) filteredRequest)) {
+                redirectHandler.onAuthenticationSuccess((HttpServletRequest) filteredRequest, (HttpServletResponse) filteredResponse, loggedIn)
             }
             else {
                 chain.doFilter(filteredRequest, filteredResponse)
@@ -97,7 +97,6 @@ class GrailsRememberMeAuthenticationFilter extends RememberMeAuthenticationFilte
             if (!requestCache.getRequest(request, response)) {
                 requestCache.saveRequest request, response
             }
-            request.setAttribute REDIRECT_AUTHENTICATION, authResult
         }
 
         try {
@@ -114,7 +113,7 @@ class GrailsRememberMeAuthenticationFilter extends RememberMeAuthenticationFilte
      * call and not the request for the login form. A page that needs a full login sends a remembered user to the login form,
      * where the cookie logs in again; redirecting back to the page from there would bounce between the two.
      */
-    protected boolean redirects(HttpServletRequest request) {
+    private boolean redirects(HttpServletRequest request) {
         'GET' == request.method && !SpringSecurityUtils.isAjax(request) && !isLoginForm(request)
     }
 
@@ -125,7 +124,7 @@ class GrailsRememberMeAuthenticationFilter extends RememberMeAuthenticationFilte
      * are not, as behind a proxy that does not forward them they differ from the public url. The path of an absolute url
      * includes the context path.
      */
-    protected boolean isLoginForm(HttpServletRequest request) {
+    private boolean isLoginForm(HttpServletRequest request) {
         if (!loginFormUrl) {
             return false
         }
