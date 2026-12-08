@@ -3722,7 +3722,7 @@ public class GrailsDomainBinder implements MetadataContributor {
             String typeName = binder.getTypeName(property, config, mapping);
             if (property instanceof Basic && typeName != null &&
                     mappings.getTypeConfiguration().getBasicTypeRegistry().getRegisteredType(typeName) != null &&
-                    !namesUserCollectionType(property, config, mapping, typeName)) {
+                    !namesUserCollectionType(typeName)) {
                 return null;
             }
             return typeName;
@@ -3730,23 +3730,20 @@ public class GrailsDomainBinder implements MetadataContributor {
 
         /**
          * Whether the type of the property is a user collection type, which is the collection type of the property even when
-         * the same name is registered as the type of an element. The class is the one the mapping holds when it names a class, and
-         * else the class that Hibernate loads for the name: the lookup is the one Hibernate makes when it builds the collection type
-         * ({@code ReflectHelper.classForName}, the loader of the thread and then its own), so that a name is kept as the collection
-         * type exactly when Hibernate will find its class, and no other loader decides it.
+         * the same name is registered as the type of an element. The class is the one Hibernate resolves for the name, whether the
+         * mapping holds the name or the class: the lookup is the one Hibernate makes when it builds the collection type
+         * ({@code ReflectHelper.classForName}, the loader of the thread and then its own), so that a type is kept as the
+         * collection type exactly when Hibernate will find its class, and neither the class the mapping holds nor any other loader
+         * decides it.
          */
-        private static boolean namesUserCollectionType(ToMany property, PropertyConfig config, Mapping mapping, String typeName) {
-            Object mapped = config != null && config.getType() != null ? config.getType() : (mapping != null ? mapping.getUserTypes().get(property.getType()) : null);
-            Class<?> userType = mapped instanceof Class<?> ? (Class<?>) mapped : null;
-            if (userType == null) {
-                try {
-                    userType = ReflectHelper.classForName(typeName);
-                }
-                catch (ClassNotFoundException | LinkageError ignored) {
-                    // not a class name, as the text type of the elements is not
-                }
+        private static boolean namesUserCollectionType(String typeName) {
+            try {
+                return UserCollectionType.class.isAssignableFrom(ReflectHelper.classForName(typeName));
             }
-            return userType != null && UserCollectionType.class.isAssignableFrom(userType);
+            catch (ClassNotFoundException | LinkageError ignored) {
+                // not a class name, as the text type of the elements is not
+                return false;
+            }
         }
 
     }

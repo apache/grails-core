@@ -236,6 +236,41 @@ class MapElementColumnSpec extends Specification {
         'the class is visible only to the loader the datastore is given' | 'app'        | 'dynamic'    | false
     }
 
+    @Unroll
+    void "a collection type given as a class is kept exactly when Hibernate loads its class: #where"() {
+        given: 'the mapping holds the class itself, which the loader of the datastore may not be able to resolve by its name'
+        ClassLoader original = Thread.currentThread().contextClassLoader
+        ClassLoader dynamic = dynamicTypeLoader()
+        DynRegMapClass.collectionType = dynamic.loadClass(DYNAMIC_TYPE)
+        Thread.currentThread().contextClassLoader = threadLoader == 'dynamic' ? dynamic : original
+        Map config = configLoader == 'dynamic' ? ['hibernate.classLoaders': dynamic] : [:]
+
+        when: 'the oracle is the lookup that Hibernate itself makes when it builds the collection type'
+        boolean hibernateLoadsIt
+        try {
+            hibernateLoadsIt = UserCollectionType.isAssignableFrom(ReflectHelper.classForName(DYNAMIC_TYPE))
+        }
+        catch (ClassNotFoundException ignored) {
+            hibernateLoadsIt = false
+        }
+        HibernateDatastore other = new HibernateDatastore(config, DynRegMapClass)
+
+        then: 'a class that Hibernate cannot load is the type of the elements, and the session factory is built'
+        hibernateLoadsIt == expectedLoaded
+        other.metadata.getCollectionBinding(DynRegMapClass.name + '.body').typeName == (hibernateLoadsIt ? DYNAMIC_TYPE : null)
+
+        cleanup:
+        Thread.currentThread().contextClassLoader = original
+        DynRegMapClass.collectionType = null
+        other?.close()
+
+        where:
+        where                                                           | threadLoader | configLoader | expectedLoaded
+        'the class is visible to no loader that Hibernate uses'          | 'app'        | 'app'        | false
+        'the class is visible to the loader of the thread'              | 'dynamic'    | 'app'        | true
+        'the class is visible only to the loader the datastore is given' | 'app'        | 'dynamic'    | false
+    }
+
     private static List userCollectionTypeRows() {
         List rows = []
         [
@@ -623,6 +658,17 @@ class RegListUserTypeMapping {
 
     static mapping = {
         'user-type'(type: RegListUserType, class: List)
+    }
+}
+
+@Entity
+class DynRegMapClass {
+    static Class collectionType
+
+    Map<String, String> body
+
+    static mapping = {
+        body type: collectionType
     }
 }
 
