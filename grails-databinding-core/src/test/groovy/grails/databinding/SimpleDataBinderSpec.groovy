@@ -1096,6 +1096,22 @@ class SimpleDataBinderSpec extends Specification {
         table.cells == ['1': [a: 1, c: 'y']]
     }
 
+    void 'A name with two indexers next to a sorted map whose comparator fails on the text binds, and leaves the request as it was'() {
+        given:
+        def inner = [b: 1]
+        def whole = new TreeMap({ a, b -> Integer.parseInt(a.toString()) <=> Integer.parseInt(b.toString()) } as Comparator)
+        whole.put('7', inner)
+        def table = new IndexedTable()
+
+        when:
+        new SimpleDataBinder().bind(table, new SimpleMapDataBindingSource(['cells': whole, 'cells[abc][c]': 'y']))
+
+        then: 'a comparator that cannot take the text is no reason to fail the bind: the entry is added to the element the property holds'
+        whole.size() == 1
+        inner == [b: 1]
+        table.cells['abc'] == [c: 'y']
+    }
+
     void 'A name with two indexers whose write the held list refuses is a binding error, and the other field still binds'() {
         given:
         def bindingErrors = []

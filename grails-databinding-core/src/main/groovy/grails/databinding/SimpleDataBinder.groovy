@@ -692,8 +692,8 @@ class SimpleDataBinder implements DataBinder {
             if (map.containsKey(index)) {
                 return index
             }
-        } catch (ClassCastException | NullPointerException ignored) {
-            // a sorted map whose comparator does not take the text: the keys are searched by their text below
+        } catch (RuntimeException ignored) {
+            // a sorted map whose comparator does not take the text, whatever it throws: the keys are searched by their text below
         }
         map.keySet().find { it != null && it.toString() == index }
     }
@@ -702,7 +702,7 @@ class SimpleDataBinder implements DataBinder {
         try {
             map.containsKey(index)
             return true
-        } catch (ClassCastException | NullPointerException ignored) {
+        } catch (RuntimeException ignored) {
             // a sorted map whose comparator does not take the text
             return false
         }
