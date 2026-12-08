@@ -2059,8 +2059,7 @@ public abstract class AbstractHibernateCriteriaBuilder extends GroovyObjectSuppo
                     // a builder constructed without a datastore has no mapping to resolve the properties against, so it stays there
                     final Object sortArgument = argMap.get(HibernateQueryConstants.ARGUMENT_SORT);
                     if (sortArgument instanceof Map && datastore != null) {
-                        applyMapSort(argMap, (Map<?, ?>) sortArgument);
-                        argMap = withSortApplied(argMap);
+                        argMap = applyMapSort(argMap, (Map<?, ?>) sortArgument);
                     }
                     final String sort = sortArgument instanceof Map ? null : (String) sortArgument;
                     if (sort != null) {
@@ -2439,24 +2438,33 @@ public abstract class AbstractHibernateCriteriaBuilder extends GroovyObjectSuppo
     }
 
     /**
-     * Applies a map of sort properties in the order it lists them. A property of an association the query's own blocks
-     * already joined is ordered through that join, as for a single sort property, so the association is not joined a
-     * second time; any other property is ordered as the paged list orders it.
+     * Applies the properties of a map of sort properties that the query's own blocks joined, in the order the map lists them,
+     * on the join the query made, so that the association is not joined a second time. The first property that is not on such a
+     * join, and every property after it, stays in the sort of the arguments, which orders them as the paged list orders them,
+     * after the ones applied here, so the order of the map is kept.
+     *
+     * @return the arguments with the sort that is left to apply, which is a sort without properties when none is left, so that
+     * the default sort of the mapping stays off
      */
-    private void applyMapSort(Map<?, ?> argMap, Map<?, ?> sortMap) {
+    @SuppressWarnings({"unchecked", "rawtypes"})
+    private Map applyMapSort(Map<?, ?> argMap, Map<?, ?> sortMap) {
         boolean ignoreCase = true;
         Object caseArg = argMap.get(HibernateQueryConstants.ARGUMENT_IGNORE_CASE);
         if (caseArg instanceof Boolean) {
             ignoreCase = (Boolean) caseArg;
         }
         PersistentEntity entity = datastore.getMappingContext().getPersistentEntity(targetClass.getName());
+        Map remaining = new LinkedHashMap();
         for (Map.Entry<?, ?> entry : sortMap.entrySet()) {
             String property = (String) entry.getKey();
-            String order = GrailsHibernateQueryUtils.sortDirection(property, entry.getValue());
-            if (!addOrderOnJoinedPath(entity, property, order, ignoreCase)) {
-                GrailsHibernateUtil.addSortedOrder(datastore, criteria, targetClass, property, order, ignoreCase);
+            if (remaining.isEmpty() && addOrderOnJoinedPath(entity, property, GrailsHibernateQueryUtils.sortDirection(property, entry.getValue()), ignoreCase)) {
+                continue;
             }
+            remaining.put(entry.getKey(), entry.getValue());
         }
+        Map applied = new HashMap(argMap);
+        applied.put(HibernateQueryConstants.ARGUMENT_SORT, remaining);
+        return applied;
     }
 
     /**

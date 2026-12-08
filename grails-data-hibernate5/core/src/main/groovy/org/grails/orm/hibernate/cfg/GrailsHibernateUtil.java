@@ -255,14 +255,6 @@ public class GrailsHibernateUtil extends HibernateRuntimeUtils {
     }
 
     /**
-     * Sorts a criteria by a property, which can be a path through associations, joining them as the sort argument of a
-     * list does: a join that the criteria already have is used.
-     */
-    public static void addSortedOrder(AbstractHibernateDatastore datastore, Criteria c, Class<?> targetClass, String sort, String order, boolean ignoreCase) {
-        addOrderPossiblyNested(datastore, c, targetClass, sort, order, ignoreCase);
-    }
-
-    /**
      * Add order to criteria, creating necessary subCriteria if nested sort property (ie. sort:'nested.property').
      */
     private static void addOrderPossiblyNested(AbstractHibernateDatastore datastore, Criteria c, Class<?> targetClass, String sort, String order, boolean ignoreCase) {
