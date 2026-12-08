@@ -4810,6 +4810,17 @@ def ids = Person.where { age > 18 }.max(2).property('id').list()
 Person.where { id in ids }.deleteAll()
 ----
 
+==== The totalCount of a Grouped Criteria Counts the Groups
+
+The `totalCount` of a paged criteria query that uses `groupProperty` projections was a count of every row, not of the groups the page lists, so it disagreed with the page it belonged to: `Order.createCriteria().list(max: 10) { projections { groupProperty('status') } }` listed 3 groups of 6 rows and reported a `totalCount` of 6, and a page navigation built on it showed pages that were empty.
+
+As of Grails 8.0.1 the `totalCount` is the number of groups, with Hibernate 5 and with Hibernate 7. With Hibernate 7 the database counts the groups, and they are not read into memory. A criteria without a group projection counts as before.
+
+* Code that read the `totalCount` of a grouped page as the number of rows now gets the number of groups. To get the rows, count them with a criteria that has no group projection, such as `Order.createCriteria().count { eq('status', 'OPEN') }`, or with `Order.count()`.
+* Code that builds a page navigation from the `totalCount` needs no change: it now matches the pages of the grouped list.
+
+No compatibility setting is needed: the earlier total did not match the list that it came with, so no application could use it to page through the groups.
+
 ==== Map entries named `properties` or `metaClass`
 
 The accessor-first resolution described above applies to every `Map`, not only to a class that declares an accessor of its own, because every Groovy object has the `properties` and `metaClass` properties.
