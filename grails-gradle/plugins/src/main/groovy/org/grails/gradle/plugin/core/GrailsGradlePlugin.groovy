@@ -48,6 +48,7 @@ import org.gradle.api.file.CopySpec
 import org.gradle.api.file.Directory
 import org.gradle.api.file.DuplicatesStrategy
 import org.gradle.api.file.FileCollection
+import org.gradle.api.file.FileCopyDetails
 import org.gradle.api.file.RegularFile
 import org.gradle.api.file.RegularFileProperty
 import org.gradle.api.plugins.BasePlugin
@@ -1680,33 +1681,45 @@ ${importStatements}
                 }
             }
 
-            Map<String, String> replaceTokens = [
-                    'info.app.name': project.name,
-                    'info.app.version': project.version?.toString(),
-                    'info.app.grailsVersion': grailsVersion
-            ]
+            // Read when the task runs, not when it is configured, so that the tokens get the version that the
+            // build script sets, even if the build realized the task before it set the version.
+            Provider<Map<String, String>> replaceTokens = project.provider {
+                [
+                        'info.app.name': project.name,
+                        'info.app.version': project.version?.toString(),
+                        'info.app.grailsVersion': grailsVersion
+                ] as Map<String, String>
+            }
 
             // Filter parameters are not part of Gradle's up-to-date checks (gradle/gradle#1191),
             // so the token values must be declared as inputs — otherwise bumping grailsVersion or
             // the app version leaves processResources UP-TO-DATE and stale substituted values
             // (e.g. info.app.grailsVersion in application.yml) are repackaged into every build.
-            task.inputs.properties(replaceTokens)
+            ['info.app.name', 'info.app.version', 'info.app.grailsVersion'].each { String token ->
+                task.inputs.property(token, replaceTokens.map { Map<String, String> tokens -> tokens[token] })
+            }
 
             if (!native2ascii) {
                 task.from(sourceSet.resources) { spec ->
                     spec.include('**/*.properties')
-                    spec.filter(ReplaceTokens, tokens: replaceTokens)
+                    spec.eachFile { FileCopyDetails details ->
+                        details.filter([tokens: replaceTokens.get()], ReplaceTokens)
+                    }
                 }
             } else if (!grailsExt.native2asciiAnt) {
                 task.from(sourceSet.resources) { spec ->
                     spec.include('**/*.properties')
-                    spec.filter(ReplaceTokens, tokens: replaceTokens)
+                    spec.eachFile { FileCopyDetails details ->
+                        details.filter([tokens: replaceTokens.get()], ReplaceTokens)
+                    }
                     spec.filter(EscapeUnicode)
                 }
             }
 
             task.from(sourceSet.resources) { spec ->
-                spec.filter(ReplaceTokens, tokens: replaceTokens)
+                spec.eachFile { FileCopyDetails details ->
+                    details.filter([tokens: replaceTokens.get()], ReplaceTokens)
+                }
                 spec.include('**/*.groovy')
                 spec.include('**/*.yml')
                 spec.include('**/*.xml')

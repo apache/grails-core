@@ -5417,3 +5417,21 @@ again, and the property is passed on as it is without the configuration cache. G
 configuration, now takes effect on the first run instead of when the configuration is next calculated.
 * No compatibility setting is needed: the properties are passed on as the plugin passes them without the configuration
 cache and as Grails 7 passes them. To keep the earlier result, leave the property out of the command.
+
+==== The `@info.app.*@` tokens get the version that the build script sets, however early `processResources` is realized
+
+`processResources` replaces the `@info.app.name@`, `@info.app.version@` and `@info.app.grailsVersion@` tokens in the
+resources, such as `application.yml`. It read the name and version of the project when the task was configured, which
+is when the build first realizes it. A build script that realized the task before it set `version`, for example with
+`tasks.withType(ProcessResources) { ... }` or `tasks.named('processResources').get()` above `version = '1.2.3'`, got
+`unspecified` as `info.app.version`, and so as the version of `grailsApplication.metadata`, with and without the
+configuration cache.
+
+As of Grails 8.0.1 `processResources` reads the tokens when it runs, so it gets the version that the build script sets,
+however early the build realizes the task. The values of the tokens are still the inputs of the task, under the same
+names.
+
+* A build that sets `version` in `gradle.properties`, as a generated application does, or before it realizes
+`processResources`, gets the same values as before.
+* No compatibility setting is needed: `unspecified` is the version of a build that sets none, and the token now gets
+the version that the build sets.
