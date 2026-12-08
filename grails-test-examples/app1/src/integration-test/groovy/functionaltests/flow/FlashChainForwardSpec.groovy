@@ -251,7 +251,19 @@ class FlashChainForwardSpec extends Specification implements HttpClientSupport {
         then: "forward reaches target controller"
         response.assertJsonContains(200, [
                 controller: 'flowTarget',
-                sourceController: 'flow'
+                sourceController: 'flow',
+                isForward: true
+        ])
+    }
+
+    def "test direct request to forward target is not a forward"() {
+        when: 'requesting the forward target directly'
+        final response = http('/flowTarget/receiveForward')
+
+        then: 'the target sees no forward'
+        response.assertJsonContains(200, [
+                controller: 'flowTarget',
+                isForward: false
         ])
     }
 
