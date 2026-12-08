@@ -23,6 +23,7 @@ import java.nio.file.Files
 import java.nio.file.Path
 
 import org.springframework.core.io.DefaultResourceLoader
+import org.springframework.core.io.FileSystemResource
 import org.springframework.core.io.Resource
 import org.springframework.core.io.UrlResource
 import spock.lang.Requires
@@ -32,6 +33,7 @@ import spock.lang.Unroll
 
 import grails.plugins.GrailsPluginManager
 import org.grails.gsp.GroovyPageBinding
+import org.grails.gsp.GroovyPageResourceLoader
 import org.grails.plugins.BinaryGrailsPlugin
 
 class DefaultGroovyPageLocatorSpec extends Specification {
@@ -67,6 +69,42 @@ class DefaultGroovyPageLocatorSpec extends Specification {
         locator.findReloadablePage('/book/../shared/main.gsp') != null
     }
 
+    @Requires({ File.separatorChar == ('\\' as char) })
+    void 'on Windows a backslash in a page URI is a separator, so .. after one may stay in the application'() {
+        expect: 'book\\chapter is two directories, so the two .. return to the views directory'
+        locator.findPage('/book\\chapter/../../shared/main.gsp') != null
+        locator.findPageInBinding('/book\\chapter/../../shared/main.gsp', null) != null
+        locator.findPageInBinding(null, '/book\\chapter/../../shared/main.gsp', null) != null
+        locator.findReloadablePage('/book\\chapter/../../shared/main.gsp') != null
+    }
+
+    // Where / is the only separator, as on Unix, a backslash may be part of a file name, so a directory named a\b
+    // can be made; Windows reads it as two directories.
+    @Requires({ File.separatorChar == ('/' as char) })
+    void 'on Unix a backslash may be part of a directory name, so .. after one is counted from that directory'() {
+        given: 'a directory named a\\b in the views directory, a page in it, and a page above the views directory'
+        Files.createDirectories(projectDir.resolve('grails-app/views/a\\b'))
+        Files.writeString(projectDir.resolve('grails-app/views/a\\b/page.gsp'), 'page')
+        Files.writeString(projectDir.resolve('grails-app/secret.gsp'), 'secret')
+
+        and: 'a locator whose resource loader reads the file system directly, as one whose base is a FileSystemResource does'
+        DefaultGroovyPageLocator fileLocator = new DefaultGroovyPageLocator()
+        fileLocator.addResourceLoader(new GroovyPageResourceLoader(baseResource: new FileSystemResource(projectDir.toString() + '/')))
+
+        expect: 'that loader reads a\\b as one directory'
+        fileLocator.findPage('/a\\b/page.gsp') != null
+
+        and: 'so the second .. climbs from it out of the views directory, and the URI names no page'
+        fileLocator.findPage('/a\\b/../../secret.gsp') == null
+        fileLocator.findPageInBinding('/a\\b/../../secret.gsp', null) == null
+        fileLocator.findPageInBinding(null, '/a\\b/../../secret.gsp', null) == null
+        fileLocator.findReloadablePage('/a\\b/../../secret.gsp') == null
+
+        and: 'the URI is checked the same way whatever loader looks it up, so it names no page with a loader that would read book\\chapter as two directories either'
+        locator.findPage('/book\\chapter/../../shared/main.gsp') == null
+        locator.findPageInBinding('/book\\chapter/../../shared/main.gsp', null) == null
+    }
+
     void 'a template looked up in a binding may step up into the binding\'s context path'() {
         given: 'a binding whose context path the template URI steps up into, staying inside the views directory'
         GroovyPageBinding binding = new GroovyPageBinding('/book')
@@ -88,7 +126,7 @@ class DefaultGroovyPageLocatorSpec extends Specification {
 
         where:
         uri << ['/../../../outside.gsp', '/book/../../../../outside.gsp', '/../../../project/../outside.gsp',
-                '\\..\\..\\..\\..\\outside.gsp', 'x:/../../../../outside.gsp',
+                '\\..\\..\\..\\..\\outside.gsp', 'x:/../../../../outside.gsp', '/book\\chapter/../../../../../outside.gsp',
                 // The views prefix is removed before the URI is looked up, so it cannot make up for the '..'.
                 '/grails-app/views/book/../../outside.gsp', '/WEB-INF/grails-app/views/book/../../outside.gsp',
                 // An empty segment is no directory to climb out of, though cleanPath counts it as one.
@@ -174,21 +212,31 @@ class DefaultGroovyPageLocatorSpec extends Specification {
         locator.findPageInBinding('plugin', '/a\\b/../../outside.gsp', null) == null
     }
 
-    @Requires({ os.windows })
+    @Requires({ File.separatorChar == ('\\' as char) })
     void 'a binary plugin\'s project directory reads a backslash as a separator, as Windows does'() {
         given:
         Path pluginDir = tempDir.resolve('plugin')
         Files.createDirectories(pluginDir.resolve('grails-app/views/book/chapter'))
         Files.createDirectories(pluginDir.resolve('grails-app/views/shared'))
         Files.writeString(pluginDir.resolve('grails-app/views/shared/plugin.gsp'), 'plugin')
+        // Above the views directory, which the third .. reaches.
+        Files.writeString(pluginDir.resolve('grails-app/outside.gsp'), 'outside')
         DefaultGroovyPageLocator locator = new DefaultGroovyPageLocator(pluginManager: pluginManagerWith(pluginDir))
+
+        and: 'a binding whose page comes from the plugin'
+        GroovyPageBinding binding = new GroovyPageBinding()
+        binding.pagePlugin = locator.pluginManager.getGrailsPlugin('plugin')
 
         expect: 'book\\chapter is two directories, so the two .. return to the views directory'
         locator.findPage('/book\\chapter/../../shared/plugin.gsp') != null
+        locator.findPageInBinding('/book\\chapter/../../shared/plugin.gsp', null) != null
+        locator.findPageInBinding('/book\\chapter/../../shared/plugin.gsp', binding) != null
         locator.findPageInBinding('plugin', '/book\\chapter/../../shared/plugin.gsp', null) != null
 
         and: 'a third .. leaves it'
         locator.findPage('/book\\chapter/../../../outside.gsp') == null
+        locator.findPageInBinding('/book\\chapter/../../../outside.gsp', null) == null
+        locator.findPageInBinding('/book\\chapter/../../../outside.gsp', binding) == null
         locator.findPageInBinding('plugin', '/book\\chapter/../../../outside.gsp', null) == null
     }
 

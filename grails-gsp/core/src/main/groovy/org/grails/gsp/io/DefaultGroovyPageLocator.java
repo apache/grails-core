@@ -441,12 +441,18 @@ public class DefaultGroovyPageLocator implements GroovyPageLocator, ResourceLoad
     }
 
     /**
-     * Whether a {@code ..} segment of the URI climbs above its start, with its segments separated by {@code /}, as a
-     * file is looked up on Unix, or by {@code /} and {@code \}, as a resource loader and Windows separate them. A
-     * {@code \} is part of a file name on Unix, so a directory named {@code a\b} is one directory there, not two. An
-     * empty or {@code .} segment is not a directory, so a {@code ..} after one climbs out of the directory before it.
+     * Whether a {@code ..} segment of the URI climbs above its start. On Windows the file system, and so every
+     * resource that resolves a {@code ..} in a URI, separates its segments at {@code /} and {@code \}, so the URI is
+     * read that way there, and {@code /book\chapter/../../shared/main} stays where it starts. On Unix a {@code \} may be
+     * part of a file name: a resource that cleans its path, as Spring's URL, class path and servlet context resources
+     * do, reads {@code a\b} as two directories, but one that opens the path as given, such as a
+     * {@link FileSystemResource}, reads it as one, so the URI must stay where it starts read either way. An empty or
+     * {@code .} segment is not a directory, so a {@code ..} after one climbs out of the directory before it.
      */
     private static boolean hasParentSegment(String uri) {
+        if (File.separatorChar == '\\') {
+            return climbsAboveStart(SEPARATORS.split(uri));
+        }
         return climbsAboveStart(uri.split("/")) || climbsAboveStart(SEPARATORS.split(uri));
     }
 
