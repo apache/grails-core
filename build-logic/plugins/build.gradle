@@ -66,6 +66,11 @@ tasks.named('test') {
     // ConfigurationMetadataPluginSpec compiles its fixtures against the versions the framework ships with
     systemProperty('fixture.groovy.version', bomDependencyVersions['groovy.version'])
     systemProperty('fixture.spring-boot.version', gradleBomDependencyVersions['spring-boot.version'])
+    // HibernateTestConfigAmd64FlagSpec applies the shared Hibernate test configurations of the framework to a fixture project, so a change
+    // to one of them must run it again and not take its result from the build cache
+    inputs.files(fileTree(dir: file('../../gradle'), include: 'hibernate*-test-config.gradle'))
+            .withPropertyName('sharedHibernateTestConfigurations')
+            .withPathSensitivity(PathSensitivity.RELATIVE)
 }
 
 gradlePlugin {
