@@ -131,6 +131,23 @@ public class GspAutoConfiguration {
                     return paths;
                 }
 
+                @Override
+                protected boolean removesViewLocationPrefixes() {
+                    // Each URI is looked up as it is under a template root, grails-app/views included
+                    return false;
+                }
+
+                @Override
+                protected boolean reachesAboveRoot(String uri) {
+                    // A URI is looked up under a template root once cleanPath has read each \ in it as a /, so it is
+                    // checked as it is looked up. A plugin's project directory, where a plugin manager adds a lookup
+                    // of the URI as given, checks the URI as the file system reads it.
+                    if (uri == null) {
+                        return false;
+                    }
+                    return super.reachesAboveRoot(cleanUri(uri));
+                }
+
                 protected String cleanUri(String uri) {
                     uri = StringUtils.cleanPath(uri);
                     if (!uri.startsWith("/")) {
