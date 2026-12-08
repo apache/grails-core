@@ -39,21 +39,24 @@ import org.grails.orm.hibernate.query.HibernateQuery;
  * @deprecated Use {@link org.grails.orm.hibernate.query.PagedResultList} instead.
  */
 @SuppressWarnings({"unchecked", "rawtypes"})
-@Deprecated
-public class PagedResultList extends grails.gorm.PagedResultList {
+@Deprecated(forRemoval = true)
+public class PagedResultList extends org.grails.orm.hibernate.query.PagedResultList {
 
     private transient GrailsHibernateTemplate hibernateTemplate;
     private final Criteria criteria;
 
+    /** The flush mode that the arguments of the page asked for; the count behind the total uses it too. Set by the criteria builder. */
+    org.hibernate.FlushMode flushMode;
+
     public PagedResultList(GrailsHibernateTemplate template, Criteria crit) {
-        super(null);
+        super(template, null, null, null, null, null);
         resultList = crit.list();
         criteria = crit;
         hibernateTemplate = template;
     }
 
     public PagedResultList(GrailsHibernateTemplate template, HibernateQuery query) {
-        super(null);
+        super(template, null, null, null, null, null);
         resultList = query.listForCriteria();
         criteria = query.getHibernateCriteria();
         hibernateTemplate = template;
@@ -72,6 +75,13 @@ public class PagedResultList extends grails.gorm.PagedResultList {
                     CriteriaImpl impl = (CriteriaImpl) criteria;
                     Criteria totalCriteria = session.createCriteria(impl.getEntityOrClassName());
                     hibernateTemplate.applySettings(totalCriteria);
+                    // the count has to read the data the page read: the flush mode and the timeout of the page's arguments are its too
+                    if (flushMode != null) {
+                        totalCriteria.setFlushMode(flushMode);
+                    }
+                    if (impl.getTimeout() != null) {
+                        totalCriteria.setTimeout(impl.getTimeout());
+                    }
 
                     Iterator iterator = impl.iterateExpressionEntries();
                     while (iterator.hasNext()) {

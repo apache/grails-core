@@ -741,8 +741,11 @@ class DetachedCriteria<T> extends AbstractDetachedCriteria<T> implements GormOpe
         staticApi.withDatastoreSession { Session session ->
             applyLazyCriteria()
             Query query
+            // the alias of the queried class, where the query is given one, so that a sort key can start with it
+            String rootAlias = null
             if (alias && (session instanceof QueryAliasAwareSession)) {
                 query = session.createQuery(targetClass, alias)
+                rootAlias = alias
             }
             else {
                 query = session.createQuery(targetClass)
@@ -765,7 +768,7 @@ class DetachedCriteria<T> extends AbstractDetachedCriteria<T> implements GormOpe
                 DynamicFinder.applyDetachedCriteria(query, additionalDetached)
             }
 
-            DynamicFinder.populateArgumentsForCriteria(targetClass, query, args)
+            DynamicFinder.populateArgumentsForCriteria(targetClass, query, args, rootAlias)
 
             return callable.call(query)
         }

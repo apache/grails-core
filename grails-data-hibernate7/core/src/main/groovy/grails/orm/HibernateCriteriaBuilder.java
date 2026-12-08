@@ -18,6 +18,7 @@
  */
 package grails.orm;
 
+import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Collections;
 import java.util.List;
@@ -30,6 +31,7 @@ import groovy.lang.DelegatesTo;
 import groovy.lang.GroovyObjectSupport;
 import groovy.util.logging.Slf4j;
 
+import jakarta.persistence.FetchType;
 import jakarta.persistence.criteria.CriteriaQuery;
 import jakarta.persistence.criteria.JoinType;
 import jakarta.persistence.metamodel.Attribute;
@@ -44,6 +46,10 @@ import org.springframework.transaction.support.TransactionSynchronizationManager
 
 import grails.gorm.DetachedCriteria;
 import grails.gorm.MultiTenant;
+import org.grails.datastore.gorm.query.criteria.DetachedAssociationCriteria;
+import org.grails.datastore.mapping.model.PersistentEntity;
+import org.grails.datastore.mapping.model.types.Association;
+import org.grails.datastore.mapping.model.types.Basic;
 import org.grails.datastore.mapping.multitenancy.MultiTenancySettings;
 import org.grails.datastore.mapping.query.Query;
 import org.grails.datastore.mapping.query.api.BuildableCriteria;
@@ -54,6 +60,8 @@ import org.grails.orm.hibernate.GrailsHibernateTemplate;
 import org.grails.orm.hibernate.HibernateDatastore;
 import org.grails.orm.hibernate.HibernateSession;
 import org.grails.orm.hibernate.cfg.domainbinding.hibernate.GrailsHibernatePersistentEntity;
+import org.grails.orm.hibernate.query.Hibernate7CountProjection;
+import org.grails.orm.hibernate.query.HibernateAlias;
 import org.grails.orm.hibernate.query.HibernateQuery;
 import org.grails.orm.hibernate.query.SqlGroupProjection;
 import org.grails.orm.hibernate.query.SqlProjection;
@@ -115,7 +123,7 @@ import org.grails.orm.hibernate.support.hibernate7.SessionHolder;
  *
  * <p>Closure method calls in the DSL are dispatched through {@code invokeMethod} → {@code
  * CriteriaMethodInvoker} → {@link HibernateQuery}, which translates each GORM constraint into the
- * equivalent JPA Criteria predicate. {@link grails.gorm.DetachedCriteria} can also be passed in
+ * equivalent JPA Criteria predicate. {@link DetachedCriteria} can also be passed in
  * place of a closure to support multi-tenant and reusable query fragments.
  *
  * To customise which methods are handled, either extend {@link CriteriaMethodInvoker} and inject it
@@ -123,7 +131,7 @@ import org.grails.orm.hibernate.support.hibernate7.SessionHolder;
  *
  * @author Graeme Rocher
  * @see HibernateQuery
- * @see grails.gorm.DetachedCriteria
+ * @see DetachedCriteria
  */
 @Slf4j
 @SuppressWarnings("PMD.AvoidDuplicateLiterals")
@@ -131,7 +139,7 @@ public class HibernateCriteriaBuilder extends GroovyObjectSupport implements Bui
     private final SessionFactory sessionFactory;
     private final boolean participate;
     private final org.hibernate.query.criteria.HibernateCriteriaBuilder cb;
-    private final HibernateQuery hibernateQuery;
+    private HibernateQuery hibernateQuery;
     private Class<?> targetClass;
     private CriteriaQuery<?> criteriaQuery;
     private boolean uniqueResult = false;
@@ -159,12 +167,13 @@ public class HibernateCriteriaBuilder extends GroovyObjectSupport implements Bui
             this.participate = true;
         } else {
             this.participate = false;
-            org.hibernate.Session session = sessionFactory.openSession();
+            var session = sessionFactory.openSession();
             TransactionSynchronizationManager.bindResource(sessionFactory, new SessionHolder(session));
         }
         HibernateSession session = (HibernateSession) datastore.connect();
         hibernateQuery = new HibernateQuery(
                 session, (GrailsHibernatePersistentEntity) datastore.getMappingContext().getPersistentEntity(targetClass.getName()));
+        hibernateQuery.setRowForEachElement(true);
         setDefaultFlushMode(GrailsHibernateTemplate.FLUSH_AUTO);
         criteriaMethodInvoker = new CriteriaMethodInvoker(this);
     }
@@ -214,12 +223,12 @@ public class HibernateCriteriaBuilder extends GroovyObjectSupport implements Bui
         return (Objects.nonNull(alias) ? alias + ALIAS_SEPARATOR : "") + propertyName;
     }
 
-    public org.grails.datastore.mapping.query.api.Criteria exists(Closure subquery) {
-        return exists(new grails.gorm.DetachedCriteria(targetClass).build(subquery));
+    public Criteria exists(Closure subquery) {
+        return exists(new DetachedCriteria(targetClass).build(subquery));
     }
 
-    public org.grails.datastore.mapping.query.api.Criteria notExists(Closure subquery) {
-        return notExists(new grails.gorm.DetachedCriteria(targetClass).build(subquery));
+    public Criteria notExists(Closure subquery) {
+        return notExists(new DetachedCriteria(targetClass).build(subquery));
     }
 
     public final void setDatastore(HibernateDatastore datastore) {
@@ -229,30 +238,122 @@ public class HibernateCriteriaBuilder extends GroovyObjectSupport implements Bui
         }
     }
 
-    public org.grails.datastore.mapping.query.api.Criteria createAlias(String associationPath, String alias) {
-        var prop = hibernateQuery.getEntity().getPropertyByName(associationPath);
-        if (prop instanceof org.grails.datastore.mapping.model.types.Basic) {
-            hibernateQuery.addAlias(
-                    new org.grails.orm.hibernate.query.HibernateAlias(associationPath, alias, JoinType.INNER));
+    public Criteria createAlias(String associationPath, String alias) {
+        var criteria = hibernateQuery.getDetachedCriteria();
+        String path = pathFromDeclaredAlias(criteria, associationPath, alias);
+        // an alias without a join type joins its association with the join type that the query requests for it, also
+        // one that a later fetch mode replaced, as with Hibernate 5; the request and the fetch mode stay as they are.
+        // The join type that an earlier alias of the path configured is the type of that alias, which has a join of
+        // its own
+        boolean aliased = criteria.getCriteria().stream()
+                .anyMatch(criterion -> criterion instanceof HibernateAlias declared && declared.path().equals(path));
+        JoinType requested = null;
+        if (!aliased) {
+            requested = criteria.getJoinTypes().get(path);
+            if (requested == null) {
+                requested = criteria.getSupersededJoinTypes().get(path);
+            }
+        }
+        return requested != null ? addAlias(criteria, path, alias, requested, false) :
+                addAlias(criteria, path, alias, JoinType.INNER, true);
+    }
+
+    public Criteria createAlias(
+            String associationPath, String alias, int joinType) {
+        var criteria = hibernateQuery.getDetachedCriteria();
+        String path = pathFromDeclaredAlias(criteria, associationPath, alias);
+        JoinType aliasJoinType = convertFromInt(joinType);
+        if (!(criteria instanceof DetachedAssociationCriteria<?>)) {
+            // the fetch argument of the query does not replace the join type of the alias
+            criteriaMethodInvoker.typedJoin(path);
+            JoinType requested = criteria.getJoinTypes().get(path);
+            if (requested != null && requested != aliasJoinType && hibernateQuery.getFetchJoinPaths().contains(path)) {
+                // the fetch that the earlier join asked for joins the path with the join type of the alias, in a
+                // join of its own
+                hibernateQuery.aliasReplacesJoinType(path);
+            }
+        }
+        return addAlias(criteria, path, alias, aliasJoinType, true);
+    }
+
+    private Criteria addAlias(DetachedCriteria<?> criteria, String path, String alias, JoinType joinType, boolean requestJoinType) {
+        criteria.getCriteria().add(new HibernateAlias(path, alias, joinType));
+        if (path.contains(ALIAS_SEPARATOR) || criteria.getPersistentEntity().getPropertyByName(path) instanceof Basic) {
             return this;
         }
-        hibernateQuery.getDetachedCriteria().createAlias(associationPath, alias);
-        hibernateQuery.getDetachedCriteria().join(associationPath, JoinType.INNER);
+        criteria.createAlias(path, alias);
+        if (requestJoinType) {
+            criteria.join(path, joinType);
+        }
         return this;
     }
 
-    public org.grails.datastore.mapping.query.api.Criteria createAlias(
-            String associationPath, String alias, int joinType) {
-        var prop = hibernateQuery.getEntity().getPropertyByName(associationPath);
-        JoinType convertedJoinType = convertFromInt(joinType);
-        if (prop instanceof org.grails.datastore.mapping.model.types.Basic) {
-            hibernateQuery.addAlias(
-                    new org.grails.orm.hibernate.query.HibernateAlias(associationPath, alias, convertedJoinType));
-            return this;
+    /**
+     * Resolves the path of an alias that starts with an alias the criteria already declare, as
+     * {@code createAlias('f.tag', 't')} does after {@code createAlias('favorite', 'f')}. The first alias of an
+     * association path shares the join of that path, so the path continues the path of that alias
+     * ({@code favorite.tag}) and shares its joins. A later alias of the same path has a join of its own: the
+     * path then names that alias, followed by {@link #ALIAS_SEPARATOR} ({@code f2:tag}), and is joined from it.
+     *
+     * @return the path the alias is registered with, which is the given path when it starts with an association
+     */
+    private static String pathFromDeclaredAlias(DetachedCriteria<?> criteria, String associationPath, String alias) {
+        int dot = associationPath.indexOf('.');
+        if (dot < 0 || associationPath.substring(0, dot).equals(alias)) {
+            return associationPath;
         }
-        hibernateQuery.getDetachedCriteria().createAlias(associationPath, alias);
-        hibernateQuery.getDetachedCriteria().join(associationPath, convertedJoinType);
-        return this;
+        List<HibernateAlias> declared = new ArrayList<>();
+        for (Query.Criterion criterion : criteria.getCriteria()) {
+            if (criterion instanceof HibernateAlias declaredAlias) {
+                declared.add(declaredAlias);
+            }
+        }
+        int rootIndex = lastIndexOfAlias(declared, associationPath.substring(0, dot), declared.size());
+        if (rootIndex < 0) {
+            return associationPath;
+        }
+        String rest = associationPath.substring(dot + 1);
+        PersistentEntity entity = aliasedEntity(criteria.getPersistentEntity(), declared, rootIndex);
+        for (String segment : rest.split("\\.")) {
+            if (entity == null || !(entity.getPropertyByName(segment) instanceof Association<?> association)) {
+                throw new IllegalArgumentException("Argument [" + associationPath + "] is not an association");
+            }
+            entity = association.getAssociatedEntity();
+        }
+        HibernateAlias root = declared.get(rootIndex);
+        boolean sharesPathJoin = declared.stream()
+                .filter(declaredAlias -> declaredAlias.path().equals(root.path()))
+                .findFirst().filter(root::equals).isPresent();
+        return sharesPathJoin ? root.path() + '.' + rest : root.alias() + ALIAS_SEPARATOR + rest;
+    }
+
+    private static int lastIndexOfAlias(List<HibernateAlias> declared, String alias, int end) {
+        for (int i = end - 1; i >= 0; i--) {
+            if (declared.get(i).alias().equals(alias)) {
+                return i;
+            }
+        }
+        return -1;
+    }
+
+    /**
+     * @return the entity the alias declared at the given position refers to, or {@code null} when its path
+     * does not lead to an entity
+     */
+    private static PersistentEntity aliasedEntity(PersistentEntity queried, List<HibernateAlias> declared, int index) {
+        String path = declared.get(index).path();
+        PersistentEntity entity = queried;
+        int separator = path.indexOf(ALIAS_SEPARATOR);
+        if (separator >= 0) {
+            int rootIndex = lastIndexOfAlias(declared, path.substring(0, separator), index);
+            entity = rootIndex < 0 ? null : aliasedEntity(queried, declared, rootIndex);
+            path = path.substring(separator + ALIAS_SEPARATOR.length());
+        }
+        for (String segment : path.split("\\.")) {
+            entity = entity != null && entity.getPropertyByName(segment) instanceof Association<?> association ?
+                    association.getAssociatedEntity() : null;
+        }
+        return entity;
     }
 
     /**
@@ -299,13 +400,39 @@ public class HibernateCriteriaBuilder extends GroovyObjectSupport implements Bui
      */
     @Override
     public BuildableCriteria join(String associationPath) {
-        join(associationPath, JoinType.INNER);
+        if (criteriaMethodInvoker.isInJunction()) {
+            // inside and, or and not, join neither fetches nor joins an association that the criteria leave lazy, as
+            // when the criteria evaluated the closure of the junction themselves. It is still a fetch mode, which
+            // takes the place of a join type that was requested for the association before it: a fetch stays one,
+            // with a left join, and an inner join that join requested inside a junction is no longer made
+            hibernateQuery.fetchModeRequested(associationPath);
+            DetachedCriteria<?> criteria = hibernateQuery.getDetachedCriteria();
+            // an alias requests its join type as a fetch, and fetches nothing unless join or the fetch argument does
+            boolean aliasOnly = !hibernateQuery.getFetchJoinPaths().contains(associationPath) &&
+                    criteria.getCriteria().stream().anyMatch(criterion -> criterion instanceof HibernateAlias alias &&
+                            alias.explicit() && alias.path().equals(associationPath));
+            if (criteria.getFetchStrategies().get(associationPath) == FetchType.EAGER && !aliasOnly) {
+                hibernateQuery.join(associationPath);
+            }
+        } else {
+            // a fetch mode: the association is fetched with a left join, which never leaves out an instance
+            hibernateQuery.join(associationPath);
+        }
         return this;
     }
 
     @Override
     public BuildableCriteria join(String property, JoinType joinType) {
-        hibernateQuery.join(property, joinType);
+        if (criteriaMethodInvoker.isInJunction()) {
+            // inside and, or and not, join gives the criteria the join type of the association and fetches nothing,
+            // as it did when the criteria evaluated the closure of the junction themselves, so the bags of two joins
+            // are not fetched together. The query still makes an inner join of a to-one association, which leaves
+            // out the instances without one
+            CriteriaMethodInvoker.joinWithoutFetch(hibernateQuery.getDetachedCriteria(), property, joinType);
+            hibernateQuery.joinedInJunction(property, joinType);
+        } else {
+            hibernateQuery.join(property, joinType);
+        }
         return this;
     }
 
@@ -325,7 +452,14 @@ public class HibernateCriteriaBuilder extends GroovyObjectSupport implements Bui
      */
     @Override
     public BuildableCriteria select(String associationPath) {
-        hibernateQuery.select(associationPath);
+        hibernateQuery.fetchModeRequested(associationPath);
+        if (criteriaMethodInvoker.isInJunction()) {
+            // inside and, or and not, select is only the fetch mode of the criteria, as it was when the criteria
+            // evaluated the closure of the junction themselves, so the query still returns the queried class
+            hibernateQuery.getDetachedCriteria().select(associationPath);
+        } else {
+            hibernateQuery.select(associationPath);
+        }
         return this;
     }
 
@@ -381,7 +515,7 @@ public class HibernateCriteriaBuilder extends GroovyObjectSupport implements Bui
      * @param alias The alias to use
      */
     public void count(String propertyName, String alias) {
-        hibernateQuery.projections().add(new org.grails.orm.hibernate.query.Hibernate7CountProjection(getFullyQualifiedColumn(propertyName, alias)));
+        hibernateQuery.projections().add(new Hibernate7CountProjection(getFullyQualifiedColumn(propertyName, alias)));
     }
 
     @Override
@@ -518,10 +652,12 @@ public class HibernateCriteriaBuilder extends GroovyObjectSupport implements Bui
      * @param fetchMode The fetch mode to set
      */
     public void fetchMode(String associationPath, FetchMode fetchMode) {
-        if (fetchMode.equals(FetchMode.SELECT)) {
-            hibernateQuery.getDetachedCriteria().select(associationPath);
-        } else {
+        hibernateQuery.fetchModeRequested(associationPath);
+        // only the join mode fetches the association with the query, as the fetch argument of a dynamic finder reads it
+        if (fetchMode.equals(FetchMode.JOIN)) {
             hibernateQuery.getDetachedCriteria().join(associationPath);
+        } else {
+            hibernateQuery.getDetachedCriteria().select(associationPath);
         }
     }
 
@@ -622,7 +758,7 @@ public class HibernateCriteriaBuilder extends GroovyObjectSupport implements Bui
     @Override
     @SuppressWarnings({"unchecked", "rawtypes"})
     public Criteria eqAll(String propertyName, Closure<?> propertyValue) {
-        return eqAll(propertyName, new grails.gorm.DetachedCriteria(targetClass).build(propertyValue));
+        return eqAll(propertyName, new DetachedCriteria(targetClass).build(propertyValue));
     }
 
     /**
@@ -636,7 +772,7 @@ public class HibernateCriteriaBuilder extends GroovyObjectSupport implements Bui
     @Override
     @SuppressWarnings({"unchecked", "rawtypes"})
     public Criteria gtAll(String propertyName, Closure<?> propertyValue) {
-        return gtAll(propertyName, new grails.gorm.DetachedCriteria(targetClass).build(propertyValue));
+        return gtAll(propertyName, new DetachedCriteria(targetClass).build(propertyValue));
     }
 
     /**
@@ -650,7 +786,7 @@ public class HibernateCriteriaBuilder extends GroovyObjectSupport implements Bui
     @Override
     @SuppressWarnings({"unchecked", "rawtypes"})
     public Criteria ltAll(String propertyName, Closure<?> propertyValue) {
-        return ltAll(propertyName, new grails.gorm.DetachedCriteria(targetClass).build(propertyValue));
+        return ltAll(propertyName, new DetachedCriteria(targetClass).build(propertyValue));
     }
 
     /**
@@ -664,7 +800,7 @@ public class HibernateCriteriaBuilder extends GroovyObjectSupport implements Bui
     @Override
     @SuppressWarnings({"unchecked", "rawtypes"})
     public Criteria geAll(String propertyName, Closure<?> propertyValue) {
-        return geAll(propertyName, new grails.gorm.DetachedCriteria(targetClass).build(propertyValue));
+        return geAll(propertyName, new DetachedCriteria(targetClass).build(propertyValue));
     }
 
     /**
@@ -678,7 +814,7 @@ public class HibernateCriteriaBuilder extends GroovyObjectSupport implements Bui
     @Override
     @SuppressWarnings({"unchecked", "rawtypes"})
     public Criteria leAll(String propertyName, Closure<?> propertyValue) {
-        return leAll(propertyName, new grails.gorm.DetachedCriteria(targetClass).build(propertyValue));
+        return leAll(propertyName, new DetachedCriteria(targetClass).build(propertyValue));
     }
 
     /**
@@ -927,19 +1063,19 @@ public class HibernateCriteriaBuilder extends GroovyObjectSupport implements Bui
 
     @Override
     public Criteria and(Closure<?> callable) {
-        hibernateQuery.and(callable);
+        hibernateQuery.and(criteriaMethodInvoker.evaluatedByBuilder(callable));
         return this;
     }
 
     @Override
     public Criteria or(Closure<?> callable) {
-        hibernateQuery.or(callable);
+        hibernateQuery.or(criteriaMethodInvoker.evaluatedByBuilder(callable));
         return this;
     }
 
     @Override
     public Criteria not(Closure<?> callable) {
-        hibernateQuery.not(callable);
+        hibernateQuery.not(criteriaMethodInvoker.evaluatedByBuilder(callable));
         return this;
     }
 
@@ -1234,7 +1370,7 @@ public class HibernateCriteriaBuilder extends GroovyObjectSupport implements Bui
      * @param sqlRestriction the SQL condition
      * @return this criteria
      */
-    public org.grails.datastore.mapping.query.api.Criteria sqlRestriction(String sqlRestriction) {
+    public Criteria sqlRestriction(String sqlRestriction) {
         return sqlRestriction(sqlRestriction, Collections.emptyList());
     }
 
@@ -1248,7 +1384,7 @@ public class HibernateCriteriaBuilder extends GroovyObjectSupport implements Bui
      * @throws IllegalArgumentException if the number of {@code ?} placeholders differs from the number of values,
      *     or a value is {@code null}
      */
-    public org.grails.datastore.mapping.query.api.Criteria sqlRestriction(String sqlRestriction, List<?> values) {
+    public Criteria sqlRestriction(String sqlRestriction, List<?> values) {
         hibernateQuery.add(closingSessionOnError(() -> SqlRestriction.of(sqlRestriction, values, sqlSyntax())));
         return this;
     }
@@ -1267,7 +1403,7 @@ public class HibernateCriteriaBuilder extends GroovyObjectSupport implements Bui
      * @return A Criterion instance
      */
     @Override
-    public org.grails.datastore.mapping.query.api.Criteria rlike(String propertyName, Object propertyValue) {
+    public Criteria rlike(String propertyName, Object propertyValue) {
         hibernateQuery.rlike(propertyName, propertyValue.toString());
         return this;
     }
@@ -1319,21 +1455,27 @@ public class HibernateCriteriaBuilder extends GroovyObjectSupport implements Bui
 
     @Override
     public Object list(@DelegatesTo(Criteria.class) Closure<?> c) {
-        hibernateQuery.setDetachedCriteria(new DetachedCriteria<>(targetClass));
         return invokeMethod(CriteriaMethods.LIST_CALL.getName(), new Object[] {c});
     }
 
     public List<?> list() {
-        return hibernateQuery.list();
+        try {
+            return hibernateQuery.list();
+        } finally {
+            resetQueryState();
+        }
     }
 
     public Object singleResult() {
-        return hibernateQuery.singleResult();
+        try {
+            return hibernateQuery.singleResult();
+        } finally {
+            resetQueryState();
+        }
     }
 
     @Override
     public Object list(Map<String, ?> params, @DelegatesTo(Criteria.class) Closure<?> c) {
-        hibernateQuery.setDetachedCriteria(new DetachedCriteria<>(targetClass));
         return invokeMethod(CriteriaMethods.LIST_CALL.getName(), new Object[] {params, c});
     }
 
@@ -1394,6 +1536,24 @@ public class HibernateCriteriaBuilder extends GroovyObjectSupport implements Bui
      */
     public CriteriaQuery<?> getInstance() {
         return criteriaQuery;
+    }
+
+    /**
+     * Ends a call: replaces the query with a new one and clears the result mode the call selected, so
+     * nothing a call set, in its closure or through the builder, reaches the next call. A call runs with
+     * what the builder holds when it starts. The query is replaced and not cleared because a paged
+     * result list keeps the query it was built from, to count its total later.
+     */
+    void resetQueryState() {
+        hibernateQuery = new HibernateQuery(
+                (HibernateSession) hibernateQuery.getSession(), hibernateQuery.getEntity());
+        hibernateQuery.setRowForEachElement(true);
+        criteriaMethodInvoker.resetQueryState();
+        uniqueResult = false;
+        scroll = false;
+        count = false;
+        distinct = false;
+        paginationEnabledList = false;
     }
 
     /** Set whether a unique result should be returned */
