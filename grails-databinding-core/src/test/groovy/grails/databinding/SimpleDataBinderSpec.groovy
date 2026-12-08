@@ -821,6 +821,49 @@ class SimpleDataBinderSpec extends Specification {
         bindingErrors[0].cause instanceof UnsupportedOperationException
     }
 
+    void 'A name with two indexers is written into the element that the whole value of the property supplied with it holds, in either order'() {
+        given:
+        def old = [data: 'old']
+        def table = new IndexedTable(columns: [old])
+
+        when:
+        new SimpleDataBinder().bind(table, new SimpleMapDataBindingSource(source))
+
+        then: 'the replacement is bound first and takes the entry, and the element that the property held before is as it was'
+        table.columns == [[data: 'new', keep: 'x']]
+        old == [data: 'old']
+
+        where:
+        source << [
+                ['columns': [[data: 'replacement', keep: 'x']], 'columns[0][data]': 'new'],
+                ['columns[0][data]': 'new', 'columns': [[data: 'replacement', keep: 'x']]]
+        ]
+    }
+
+    void 'A name with two indexers is written into the map that the whole value of the property supplied with it holds'() {
+        given:
+        def old = [data: 'old']
+        def table = new IndexedTable(cells: [a: old])
+
+        when:
+        new SimpleDataBinder().bind(table, new SimpleMapDataBindingSource(['cells': [a: [data: 'replacement', keep: 'x']], 'cells[a][data]': 'new']))
+
+        then:
+        table.cells == [a: [data: 'new', keep: 'x']]
+        old == [data: 'old']
+    }
+
+    void 'A name with two indexers makes the element when the whole value of the property supplied with it holds none at the index'() {
+        given:
+        def table = new IndexedTable(columns: [[data: 'old']])
+
+        when:
+        new SimpleDataBinder().bind(table, new SimpleMapDataBindingSource(['columns': [], 'columns[0][data]': 'new']))
+
+        then: 'the replacement list is empty, so the entries are the element at the index, as for a name with one indexer'
+        table.columns == [[data: 'new']]
+    }
+
     void 'A name with two indexers whose write the held list refuses is a binding error, and the other field still binds'() {
         given:
         def bindingErrors = []

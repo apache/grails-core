@@ -257,7 +257,8 @@ class SimpleDataBinder implements DataBinder {
     private void bindProperties(obj, DataBindingSource source, String filter, List whiteList, List blackList, DataBindingListener listener, errors) {
 
         List<DeferredElement> deferred = new ArrayList<DeferredElement>()
-        source = groupMultipleIndexers(obj, source, filter, whiteList, blackList, deferred, listener, errors)
+        List<DeferredHeldWrite> deferredHeld = new ArrayList<DeferredHeldWrite>()
+        source = groupMultipleIndexers(obj, source, filter, whiteList, blackList, deferred, deferredHeld, listener, errors)
         def keys = source.getPropertyNames()
         for (String key in keys) {
             if (!filter || key.startsWith(filter + '.')) {
@@ -326,6 +327,23 @@ class SimpleDataBinder implements DataBinder {
                 bind(target, deferredSource, listener)
             }
         }
+
+        deferredHeld.each { DeferredHeldWrite write ->
+            def held = findHeld(obj, write.owner, write.element, filter)
+            String elementName = elementPath(write.element, filter)
+            if (held instanceof Map) {
+                writeIntoHeldMap(obj, elementName, (Map) held, write.entries, listener, errors)
+            } else if (held instanceof List && writeIntoHeldList(obj, elementName, (List) held, write.entries, listener, errors)) {
+                return
+            } else if (!takesEntries(elementTypeOf(write.owner, obj))) {
+                return
+            } else {
+                // the supplied value holds no element at the index: the entries are the element, as for a name with one indexer
+                SimpleMapDataBindingSource elementSource = new SimpleMapDataBindingSource([(write.element): write.entries])
+                elementSource.dataSourceAware = source.dataSourceAware
+                bindProperties(obj, elementSource, filter, whiteList, blackList, listener, errors)
+            }
+        }
     }
 
     /**
@@ -337,7 +355,7 @@ class SimpleDataBinder implements DataBinder {
      *
      * @return the source itself when no name has more than one indexer, else a copy where those names are grouped
      */
-    private DataBindingSource groupMultipleIndexers(obj, DataBindingSource source, String filter, List whiteList, List blackList, List<DeferredElement> deferred, DataBindingListener listener, errors) {
+    private DataBindingSource groupMultipleIndexers(obj, DataBindingSource source, String filter, List whiteList, List blackList, List<DeferredElement> deferred, List<DeferredHeldWrite> deferredHeld, DataBindingListener listener, errors) {
         Set<String> names = source.getPropertyNames()
         String prefix = filter ? filter + '.' : ''
         // the indexers are counted in the name that is left once the filter is taken off, a filter such as
@@ -386,6 +404,12 @@ class SimpleDataBinder implements DataBinder {
             }
             if (supplied instanceof Map) {
                 entries.putAll((Map) supplied)
+            }
+            if (okToBind && grouped.containsKey(prefix + owner.name)) {
+                // the whole value of the property is supplied too: it is bound first, and these entries are written into the element
+                // that the property holds then, not into the element it held before, which the supplied value replaces
+                deferredHeld.add(new DeferredHeldWrite(owner, element, entries))
+                return
             }
             def held = okToBind ? findHeld(obj, owner, element, filter) : null
             String elementName = elementPath(element, filter)
@@ -657,6 +681,22 @@ class SimpleDataBinder implements DataBinder {
         final Map<String, Object> entries
 
         DeferredElement(MetaProperty owner, String element, Map<String, Object> entries) {
+            this.owner = owner
+            this.element = element
+            this.entries = entries
+        }
+    }
+
+    /**
+     * The entries of a name with several indexers whose property was supplied as a whole value too, written into the element that
+     * the property holds once that value has been bound.
+     */
+    private static class DeferredHeldWrite {
+        final MetaProperty owner
+        final String element
+        final Map<String, Object> entries
+
+        DeferredHeldWrite(MetaProperty owner, String element, Map<String, Object> entries) {
             this.owner = owner
             this.element = element
             this.entries = entries
