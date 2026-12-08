@@ -1610,11 +1610,47 @@ public abstract class AbstractHibernateCriteriaBuilder extends GroovyObjectSuppo
      */
     private void applyRequestedOrders() {
         for (RequestedOrder requested : requestedOrders) {
-            Order order = requested.order != null ? requested.order :
-                    requested.orderFactory.apply(calculateOrderPropertyName(requested));
+            Order order;
+            if (requested.order != null) {
+                order = requested.order;
+            }
+            else if (isIdentifierThroughUnrecordedAlias(requested)) {
+                order = requested.orderFactory.apply(String.join(".", requested.tokens));
+            }
+            else {
+                order = requested.orderFactory.apply(calculateOrderPropertyName(requested));
+            }
             addOrderInternal(criteria, order);
         }
         requestedOrders.clear();
+    }
+
+    /**
+     * Whether an order of the queried class starts with the alias of a join that the criteria made
+     * with the <code>createAlias</code> methods of the Hibernate criteria, such as the one that takes
+     * a Hibernate <code>JoinType</code>, which the builder does not record, and goes on to the
+     * identifier of an association whose foreign key the aliased class has, as in
+     * <code>order('author.publisher.id')</code> after
+     * <code>createAlias('author', 'author', JoinType.LEFT_OUTER_JOIN)</code>. Hibernate resolves such a
+     * path through the alias, also when the alias has the name of an association of the queried
+     * class, and reads the identifier from the foreign key, so the order does not join the association,
+     * as for an alias that the builder records.
+     */
+    private boolean isIdentifierThroughUnrecordedAlias(RequestedOrder requested) {
+        String[] tokens = requested.tokens;
+        if (tokens.length != 3 || requested.alias != null || !requested.associationPath.isEmpty() || aliasMap.containsValue(tokens[0])) {
+            return false;
+        }
+        String joinPath = GrailsHibernateUtil.getJoinPath(criteria, tokens[0]);
+        if (joinPath == null) {
+            return false;
+        }
+        PersistentEntity entity = datastore.getMappingContext().getPersistentEntity(targetClass.getName());
+        for (String association : joinPath.split("\\.")) {
+            PersistentProperty property = entity != null ? entity.getPropertyByName(association) : null;
+            entity = property instanceof Association ? ((Association) property).getAssociatedEntity() : null;
+        }
+        return entity != null && isAssociationIdentifier(entity.getJavaClass(), Arrays.copyOfRange(tokens, 1, tokens.length));
     }
 
     /**

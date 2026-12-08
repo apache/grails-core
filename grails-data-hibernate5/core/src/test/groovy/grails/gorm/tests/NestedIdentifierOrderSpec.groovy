@@ -1,0 +1,176 @@
+/*
+ *  Licensed to the Apache Software Foundation (ASF) under one
+ *  or more contributor license agreements.  See the NOTICE file
+ *  distributed with this work for additional information
+ *  regarding copyright ownership.  The ASF licenses this file
+ *  to you under the Apache License, Version 2.0 (the
+ *  "License"); you may not use this file except in compliance
+ *  with the License.  You may obtain a copy of the License at
+ *
+ *    https://www.apache.org/licenses/LICENSE-2.0
+ *
+ *  Unless required by applicable law or agreed to in writing,
+ *  software distributed under the License is distributed on an
+ *  "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY
+ *  KIND, either express or implied.  See the License for the
+ *  specific language governing permissions and limitations
+ *  under the License.
+ */
+package grails.gorm.tests
+
+import grails.gorm.annotation.Entity
+import org.apache.grails.data.hibernate5.core.GrailsDataHibernate5TckManager
+import org.apache.grails.data.testing.tck.base.GrailsDataTckSpec
+import org.grails.datastore.mapping.query.Query
+import org.hibernate.QueryException
+
+import jakarta.persistence.criteria.JoinType
+
+/**
+ * A criteria query that sorts by the identifier of an association after another association, as
+ * {@code offer.release.id}, through each way of joining the first association. An order through an alias reads the
+ * identifier from the foreign key that the aliased class has, whether the builder or the Hibernate criteria made the
+ * alias, so it keeps the quotes whose offer has no release.
+ */
+class NestedIdentifierOrderSpec extends GrailsDataTckSpec<GrailsDataHibernate5TckManager> {
+
+    /**
+     * Whether the specification runs with the {@code grails.gorm.leftJoinAssociationSort} setting
+     */
+    protected boolean isLeftJoinSort() {
+        false
+    }
+
+    void setupSpec() {
+        manager.configuration['grails.gorm.leftJoinAssociationSort'] = leftJoinSort
+        manager.domainClasses.addAll([NestedIdQuote, NestedIdOffer, NestedIdRelease])
+    }
+
+    void setup() {
+        final first = new NestedIdRelease(name: 'R1').save(failOnError: true)
+        final second = new NestedIdRelease(name: 'R2').save(failOnError: true)
+        new NestedIdQuote(name: 'A', status: 'OK', offer: new NestedIdOffer(state: 'OK', release: second).save(failOnError: true)).save(failOnError: true)
+        new NestedIdQuote(name: 'B', status: 'OK', offer: new NestedIdOffer(state: 'OK', release: first).save(failOnError: true)).save(failOnError: true)
+        new NestedIdQuote(name: 'C', status: 'OK', offer: new NestedIdOffer(state: 'OK').save(failOnError: true)).save(failOnError: true)
+        new NestedIdQuote(name: 'D', status: 'OK').save(failOnError: true, flush: true)
+        manager.session.clear()
+    }
+
+    void 'a criteria query #form returns the quotes in the order of their release'() {
+        when:
+        final result = inReleaseOrder(query)
+
+        then:
+        result == (leftJoinSort ? withSetting : withoutSetting)
+
+        where:
+        form                                                                    | query                                                                                                                                                                     || withoutSetting       | withSetting
+        'with order(offer.release.id)'                                          | { NestedIdQuote.createCriteria().list { order('offer.release.id') } }                                                                                                    || ['B', 'A']           | ['C', 'D', 'B', 'A']
+        'with order(offer.release.id) and max'                                  | { NestedIdQuote.createCriteria().list(max: 10, offset: 0) { order('offer.release.id') } }                                                                               || ['B', 'A']           | ['C', 'D', 'B', 'A']
+        'sorted by offer.release.id'                                            | { NestedIdQuote.createCriteria().list(sort: 'offer.release.id', max: 10) { } }                                                                                         || ['B', 'A']           | ['C', 'D', 'B', 'A']
+        'with an alias offer and order(offer.release.id)'                       | { NestedIdQuote.createCriteria().list { createAlias('offer', 'offer'); order('offer.release.id') } }                                                                   || ['C', 'B', 'A']      | ['C', 'B', 'A']
+        'with an alias offer, max and order(offer.release.id)'                  | { NestedIdQuote.createCriteria().list(max: 10, offset: 0) { createAlias('offer', 'offer'); order('offer.release.id') } }                                              || ['C', 'B', 'A']      | ['C', 'B', 'A']
+        'with an alias offer sorted by offer.release.id'                        | { NestedIdQuote.createCriteria().list(sort: 'offer.release.id', max: 10) { createAlias('offer', 'offer') } }                                                          || ['B', 'A']           | ['C', 'B', 'A']
+        'with a left join alias offer and order(offer.release.id)'              | { NestedIdQuote.createCriteria().list { createAlias('offer', 'offer', 1); order('offer.release.id') } }                                                                || ['C', 'D', 'B', 'A'] | ['C', 'D', 'B', 'A']
+        'with a left join alias offer, max and order(offer.release.id)'         | { NestedIdQuote.createCriteria().list(max: 10, offset: 0) { createAlias('offer', 'offer', 1); order('offer.release.id') } }                                           || ['C', 'D', 'B', 'A'] | ['C', 'D', 'B', 'A']
+        'with a left join alias offer sorted by offer.release.id'               | { NestedIdQuote.createCriteria().list(sort: 'offer.release.id', max: 10) { createAlias('offer', 'offer', 1) } }                                                       || ['B', 'A']           | ['C', 'D', 'B', 'A']
+        'with a Hibernate left join alias offer and order(offer.release.id)'    | { NestedIdQuote.createCriteria().list { createAlias('offer', 'offer', org.hibernate.sql.JoinType.LEFT_OUTER_JOIN); order('offer.release.id') } }                      || ['C', 'D', 'B', 'A'] | ['C', 'D', 'B', 'A']
+        'with a Hibernate left join alias offer, max and order(offer.release.id)' | { NestedIdQuote.createCriteria().list(max: 10, offset: 0) { createAlias('offer', 'offer', org.hibernate.sql.JoinType.LEFT_OUTER_JOIN); order('offer.release.id') } } || ['C', 'D', 'B', 'A'] | ['C', 'D', 'B', 'A']
+        'with a Hibernate left join alias offer and a Query.Order by offer.release.id' | { NestedIdQuote.createCriteria().list { createAlias('offer', 'offer', org.hibernate.sql.JoinType.LEFT_OUTER_JOIN); order(Query.Order.asc('offer.release.id')) } } || ['C', 'D', 'B', 'A'] | ['C', 'D', 'B', 'A']
+        'with a Hibernate inner join alias offer and order(offer.release.id)'   | { NestedIdQuote.createCriteria().list { createAlias('offer', 'offer', org.hibernate.sql.JoinType.INNER_JOIN); order('offer.release.id') } }                           || ['C', 'B', 'A']      | ['C', 'B', 'A']
+        'with a Hibernate left join alias offer sorted by offer.release.id'     | { NestedIdQuote.createCriteria().list(sort: 'offer.release.id', max: 10) { createAlias('offer', 'offer', org.hibernate.sql.JoinType.LEFT_OUTER_JOIN) } }              || ['B', 'A']           | ['C', 'D', 'B', 'A']
+        'with a Hibernate left join alias o and order(o.release.id)'            | { NestedIdQuote.createCriteria().list { createAlias('offer', 'o', org.hibernate.sql.JoinType.LEFT_OUTER_JOIN); order('o.release.id') } }                              || ['C', 'D', 'B', 'A'] | ['C', 'D', 'B', 'A']
+        'with a Hibernate left join alias o, max and order(o.release.id)'       | { NestedIdQuote.createCriteria().list(max: 10, offset: 0) { createAlias('offer', 'o', org.hibernate.sql.JoinType.LEFT_OUTER_JOIN); order('o.release.id') } }         || ['C', 'D', 'B', 'A'] | ['C', 'D', 'B', 'A']
+        'with a Hibernate left join alias o sorted by o.release.id'             | { NestedIdQuote.createCriteria().list(sort: 'o.release.id', max: 10) { createAlias('offer', 'o', org.hibernate.sql.JoinType.LEFT_OUTER_JOIN) } }                     || ['B', 'A']           | ['C', 'D', 'B', 'A']
+        'with an offer block and order(offer.release.id)'                       | { NestedIdQuote.createCriteria().list { offer { }; order('offer.release.id') } }                                                                                       || ['B', 'A']           | ['C', 'B', 'A']
+        'with an offer block, max and order(offer.release.id)'                  | { NestedIdQuote.createCriteria().list(max: 10, offset: 0) { offer { }; order('offer.release.id') } }                                                                  || ['B', 'A']           | ['C', 'B', 'A']
+        'with an offer block sorted by offer.release.id'                        | { NestedIdQuote.createCriteria().list(sort: 'offer.release.id', max: 10) { offer { } } }                                                                              || ['B', 'A']           | ['C', 'B', 'A']
+        'with a left join of offer and order(offer.release.id)'                 | { NestedIdQuote.createCriteria().list { join('offer', JoinType.LEFT); order('offer.release.id') } }                                                                    || ['B', 'A']           | ['C', 'D', 'B', 'A']
+        'with a left join of offer, max and order(offer.release.id)'            | { NestedIdQuote.createCriteria().list(max: 10, offset: 0) { join('offer', JoinType.LEFT); order('offer.release.id') } }                                               || ['B', 'A']           | ['C', 'D', 'B', 'A']
+        'with a left join of offer sorted by offer.release.id'                  | { NestedIdQuote.createCriteria().list(sort: 'offer.release.id', max: 10) { join('offer', JoinType.LEFT) } }                                                           || ['B', 'A']           | ['C', 'D', 'B', 'A']
+        'with order(offer.release.name)'                                        | { NestedIdQuote.createCriteria().list { order('offer.release.name') } }                                                                                                 || ['B', 'A']           | ['C', 'D', 'B', 'A']
+        'with an alias offer and order(offer.release.name)'                     | { NestedIdQuote.createCriteria().list { createAlias('offer', 'offer'); order('offer.release.name') } }                                                                 || ['B', 'A']           | ['C', 'B', 'A']
+        'with a left join alias offer and order(offer.release.name)'            | { NestedIdQuote.createCriteria().list { createAlias('offer', 'offer', 1); order('offer.release.name') } }                                                              || ['B', 'A']           | ['C', 'D', 'B', 'A']
+        'with a Hibernate left join alias offer and order(offer.release.name)'  | { NestedIdQuote.createCriteria().list { createAlias('offer', 'offer', org.hibernate.sql.JoinType.LEFT_OUTER_JOIN); order('offer.release.name') } }                    || ['B', 'A']           | ['C', 'D', 'B', 'A']
+        'with a Hibernate left join alias o and order(o.release.name)'          | { NestedIdQuote.createCriteria().list { createAlias('offer', 'o', org.hibernate.sql.JoinType.LEFT_OUTER_JOIN); order('o.release.name') } }                            || QueryException       | QueryException
+        'with an offer block and order(offer.release.name)'                     | { NestedIdQuote.createCriteria().list { offer { }; order('offer.release.name') } }                                                                                     || ['B', 'A']           | ['C', 'B', 'A']
+        'with a left join of offer and order(offer.release.name)'               | { NestedIdQuote.createCriteria().list { join('offer', JoinType.LEFT); order('offer.release.name') } }                                                                  || ['B', 'A']           | ['C', 'D', 'B', 'A']
+    }
+
+    void 'a paged criteria query with a Hibernate left join alias of offer, other criteria and order(offer.release.id) keeps the quote whose offer has no release'() {
+        when:
+        final page = NestedIdQuote.createCriteria().list(max: 10, offset: 0) {
+            createAlias('offer', 'offer', org.hibernate.sql.JoinType.LEFT_OUTER_JOIN)
+            eq('status', 'OK')
+            'in'('offer.state', ['OK'])
+            order('offer.release.id', 'asc')
+            order('id', 'desc')
+        }
+
+        then:
+        page*.name == ['C', 'B', 'A']
+        page.totalCount == 3
+    }
+
+    void 'a criteria query #form returns the quotes in the order of their offer'() {
+        expect:
+        query.call()*.name == names
+
+        where:
+        form                                                   | query                                                                                                                                       || names
+        'with order(offer.id)'                                 | { NestedIdQuote.createCriteria().list { order('offer.id') } }                                                                               || ['D', 'A', 'B', 'C']
+        'with an alias offer and order(offer.id)'              | { NestedIdQuote.createCriteria().list { createAlias('offer', 'offer'); order('offer.id') } }                                               || ['A', 'B', 'C']
+        'with a left join alias offer and order(offer.id)'     | { NestedIdQuote.createCriteria().list { createAlias('offer', 'offer', 1); order('offer.id') } }                                            || ['D', 'A', 'B', 'C']
+        'with a Hibernate left join alias offer and order(offer.id)' | { NestedIdQuote.createCriteria().list { createAlias('offer', 'offer', org.hibernate.sql.JoinType.LEFT_OUTER_JOIN); order('offer.id') } } || ['D', 'A', 'B', 'C']
+        'with a Hibernate left join alias o and order(o.id)'   | { NestedIdQuote.createCriteria().list { createAlias('offer', 'o', org.hibernate.sql.JoinType.LEFT_OUTER_JOIN); order('o.id') } }          || ['D', 'A', 'B', 'C']
+        'with an offer block and order(offer.id)'              | { NestedIdQuote.createCriteria().list { offer { }; order('offer.id') } }                                                                    || ['A', 'B', 'C']
+        'with a left join of offer and order(offer.id)'        | { NestedIdQuote.createCriteria().list { join('offer', JoinType.LEFT); order('offer.id') } }                                                 || ['D', 'A', 'B', 'C']
+    }
+
+    /**
+     * Runs the query and returns the names of the quotes it finds, after checking that it returns them in the order
+     * of the release of their offer, a quote without a release first, and that a page counts them all. The quotes
+     * without a release come out in the order of their names, since the query leaves their order to the database.
+     */
+    protected static Object inReleaseOrder(Closure<List<NestedIdQuote>> query) {
+        final List<NestedIdQuote> quotes
+        try {
+            quotes = query.call()
+        }
+        catch (QueryException ignored) {
+            return QueryException
+        }
+        final releases = quotes.collect { it.offer?.release?.name ?: '' }
+        assert releases == releases.sort(false)
+        if (quotes.respondsTo('getTotalCount')) {
+            assert quotes.totalCount == quotes.size()
+        }
+        quotes.sort(false) { NestedIdQuote quote -> "${quote.offer?.release?.name ?: ''} ${quote.name}".toString() }*.name
+    }
+}
+
+@Entity
+class NestedIdQuote {
+    String name
+    String status
+    NestedIdOffer offer
+
+    static constraints = {
+        offer nullable: true
+    }
+}
+
+@Entity
+class NestedIdOffer {
+    String state
+    NestedIdRelease release
+
+    static constraints = {
+        release nullable: true
+    }
+}
+
+@Entity
+class NestedIdRelease {
+    String name
+}
