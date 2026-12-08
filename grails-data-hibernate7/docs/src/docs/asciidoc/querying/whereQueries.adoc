@@ -264,33 +264,27 @@ Operator,Criteria Method,Description
 
 ==== Query Aliases and Sorting
 
-If you define a query for an association an alias is automatically generated for the query. For example the following query:
+To sort by a property of an associated entity, use the association path, such as `owner.lastName`. This also works when the `where` query uses the same association:
 
 [source,groovy]
 ----
-def query = Pet.where {
+def results = Pet.where {
     owner.firstName == "Fred"
-}
+}.list(sort: "owner.lastName")
 ----
 
-Will generate an alias for the `owner` association such as `owner_alias_0`. These generated aliases are fine for most cases, but are not useful if you want to later sort or use a projection on the results. For example the following query will fail:
+The path can go through more than one association, such as `owner.employer.name`, where both `owner` and `employer` are associations.
 
-[source,groovy]
-----
-// fails because a dynamic alias is used
-Pet.where {
-    owner.firstName == "Fred"
-}.list(sort:"owner.lastName")
-----
+An association that is joined only for the sort is joined with an inner join, so a sort by `owner.lastName` leaves out the pets that have no owner. With the `grails.gorm.leftJoinAssociationSort` setting enabled, a sort by an association to a single instance does not change which rows a query returns: the association is joined with a left join, so the sort keeps the pets that have no owner. Whether they come first or last depends on how the database sorts nulls. A sort by a property of a collection, and by an association after a collection on the sort path, still joins with an inner join, with or without the setting, so it leaves out the instances whose collection is empty. If the query requests a join type for the association, for example with `fetch: [owner: JoinType.INNER]`, the sort uses that join type instead. An inner join that is requested for an association to a single instance also applies to `count()` and to the `totalCount` of a paged list, so they count the rows that the list returns.
 
-If you plan to sort the results then an explicit alias should be used and these can be defined by simply declaring a variable in the `where` query:
+You can also define an explicit alias for an association by declaring a variable in the `where` query, and sort by the alias:
 
 [source,groovy]
 ----
-def query = Pet.where {
+def results = Pet.where {
     def o1 = owner <1>
     o1.firstName == "Fred" <2>
-}.list(sort:'o1.lastName') <3>
+}.list(sort: 'o1.lastName') <3>
 ----
 
 <1> Define an alias called `o1`

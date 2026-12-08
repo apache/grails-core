@@ -124,5 +124,36 @@ class JpaEntityTransformSpec extends Specification {
         expect:
         new JpaGormEntityTransformation().priority() == GroovyTransformOrder.JPA_GORM_ENTITY_ORDER
     }
-}
 
+    void 'getId is generated for one @Id property not named id, and not for the two of a composite id'() {
+        given:
+        def loader = new GroovyClassLoader()
+        def single = loader.parseClass('''
+            import jakarta.persistence.*
+
+            @Entity
+            class SingleIdAccount {
+
+                @Id
+                Long userNo
+            }
+        ''')
+        def composite = loader.parseClass('''
+            import jakarta.persistence.*
+
+            @Entity
+            class CompositeIdAccount implements Serializable {
+
+                @Id
+                Long orgId
+
+                @Id
+                Long userNo
+            }
+        ''')
+
+        expect:
+        single.declaredMethods*.name.contains('getId')
+        !composite.declaredMethods*.name.contains('getId')
+    }
+}
