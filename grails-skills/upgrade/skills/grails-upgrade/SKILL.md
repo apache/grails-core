@@ -1858,6 +1858,14 @@ The Grails Gradle plugin passes each `grails.` system property given to Gradle o
 - To keep the earlier result, leave the property out of the command.
 - No setting is needed: the properties are passed on as they are without the configuration cache.
 
+## Gradle: the `@info.app.*@` tokens get the version that the build script sets
+
+`processResources` read the name and version of the project for the `@info.app.*@` tokens when the task was configured. A build script that realized the task before it set `version`, as with `tasks.withType(ProcessResources) { ... }` or `tasks.named('processResources').get()` above `version = '1.2.3'`, got `unspecified` as `info.app.version` in `application.yml` and as the version of `grailsApplication.metadata`, with and without the configuration cache. As of 8.0.1 `processResources` reads the tokens when it runs, so it gets the version that the build script sets.
+
+- Search `build.gradle` for a `ProcessResources` task that is realized above the line that sets `version`, such as `tasks.withType(ProcessResources) { ... }` without `configureEach`, `tasks.named('processResources').get()` or `tasks.getByName('processResources')`. Such a build now gets the version it sets instead of `unspecified`; check the tests and the tooling that expected `unspecified`.
+- A build that sets `version` in `gradle.properties`, as a generated application does, or before it realizes `processResources`, is not affected.
+- No setting is needed: the token now gets the version that the build sets.
+
 # After the Upgrade
 
 ## Verification Checklist
