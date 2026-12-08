@@ -1001,6 +1001,24 @@ class SimpleDataBinderSpec extends Specification {
         table.cells.values().first() == [b: 'x', c: 'y']
     }
 
+    void 'A name with two indexers next to a sorted map as the whole value keeps the sorted map and its comparator'() {
+        given:
+        def inner = [b: 'A']
+        def sorted = new TreeMap<String, Map>(String.CASE_INSENSITIVE_ORDER)
+        sorted.put('x', inner)
+        def table = new IndexedTable()
+
+        when:
+        new SimpleDataBinder().bind(table, new SimpleMapDataBindingSource(['sortedCells': sorted, 'sortedCells[X][c]': 'y']))
+
+        then: 'the whole value binds as the sorted map it is, the entries are in the element it holds, and the request keeps its own'
+        table.sortedCells instanceof SortedMap
+        table.sortedCells.comparator() == String.CASE_INSENSITIVE_ORDER
+        inner == [b: 'A']
+        table.sortedCells.size() == 1
+        table.sortedCells.values().first() == [b: 'A', c: 'y']
+    }
+
     void 'A name with two indexers whose write the held list refuses is a binding error, and the other field still binds'() {
         given:
         def bindingErrors = []
@@ -1913,6 +1931,7 @@ class IndexedTable {
     String other
     List<Map> columns
     Map<String, Map> cells
+    SortedMap<String, Map> sortedCells
     List<Factory> factories
     List<List> rows
 }

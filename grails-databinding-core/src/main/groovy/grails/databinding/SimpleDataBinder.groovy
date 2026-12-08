@@ -649,7 +649,7 @@ class SimpleDataBinder implements DataBinder {
 
     /**
      * A copy of the whole value a request supplied for a list or map property, in which the element at the index is a copy too, so
-     * that entries written into that element do not reach the request. A copy keeps the type of the element where it can be
+     * that entries written into that element do not reach the request. A copy keeps the type of the whole value and of the element where it can be
      * cloned, and is a {@code LinkedHashMap} or an {@code ArrayList} otherwise. An array is taken as a list, and the key of a map is matched by its text, as the index is. Any other value is returned as it is.
      */
     private Object withCopiedElement(Object whole, Object index) {
@@ -668,7 +668,7 @@ class SimpleDataBinder implements DataBinder {
             return copy
         }
         if (whole instanceof Map) {
-            Map copy = new LinkedHashMap((Map) whole)
+            Map copy = (Map) copyElement(whole)
             String indexText = index.toString()
             Object key = copy.containsKey(indexText) ? indexText : copy.keySet().find { it != null && it.toString() == indexText }
             if (key != null) {
