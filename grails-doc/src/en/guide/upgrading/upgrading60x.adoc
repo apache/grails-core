@@ -1458,6 +1458,20 @@ keeps the columns it has, and `hbm2ddl.auto: update` does not change an existing
 The one difference from a `String` property is a `maxSize` shorter than the longest constant name: `maxSize` does not validate an
 enum, so the column is made as long as the longest name, and no value of the enum fails at the database.
 
+==== A remember-me login is redirected only for a GET page request
+
+Before, every request that logged in through the remember-me cookie was handed to the authentication success handler, which redirected it and stopped the filter chain. A POST, PUT, PATCH, DELETE, HEAD or Ajax request was turned into a GET, or into the Ajax success URL, and its action never ran. The request for the login form was redirected as well, which sent a remembered user from the login form back to the page that had asked for a full login, and back again.
+
+Now only a GET that is not an Ajax call and not the request for the login form is redirected:
+
+* a remember-me login on a POST, PUT, PATCH, DELETE or HEAD request, or on an Ajax request, goes on to the controller as the remembered user, and nothing is saved in the request cache for it;
+* a remember-me login on the request for the login form (`auth.loginFormUrl`, compared by its path) reaches the login controller;
+* the success handler is still called after `onSuccessfulAuthentication`, once, for the requests that are redirected, so a subclass of `GrailsRememberMeAuthenticationFilter` that overrides `onSuccessfulAuthentication`, with or without calling `super`, behaves as it did.
+
+Nothing is saved in the request cache for a request that is not redirected, as before the first request of such a login was a redirect. A request that changes data and carries only the remember-me cookie now runs its action on that first request, as it already did on every later request of the session, so it needs the same protection against cross-site requests (the token of a form, `SameSite` on the cookie) as the requests that follow it.
+
+A custom `authenticationSuccessHandler` that handled the remember-me login of a POST, a PUT, a PATCH, a DELETE, a HEAD or an Ajax request is not called for it now: that request reaches its action, which a redirect would have replaced. An application that needs its handler for such a request calls it from a filter or an interceptor that runs after the remember-me login.
+
 ==== A role hierarchy line written without spaces around `>` now grants its roles
 
 As of Grails 7.0.18, the Spring Security plugin reads a role hierarchy line in which no `>` has a space on each side, such as `ROLE_ADMIN>ROLE_USER`, the same as `ROLE_ADMIN > ROLE_USER`, both in `grails.plugin.springsecurity.roleHierarchy` and in the entries of the class named by `grails.plugin.springsecurity.roleHierarchyEntryClassName` (issue https://github.com/apache/grails-core/issues/15892[#15892]). Before, Spring Security ignored such a line without a message, so the role on the left did not get the role on the right.
