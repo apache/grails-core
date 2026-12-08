@@ -210,8 +210,8 @@ public class DefaultGroovyPageLocator implements GroovyPageLocator, ResourceLoad
             }
         }
 
-        if (scriptSource == null && !uriReachesAboveRoot) {
-            scriptSource = findBinaryScriptSource(uri);
+        if (scriptSource == null) {
+            scriptSource = uriReachesAboveRoot ? findPageInPluginProjectDirectories(uri) : findBinaryScriptSource(uri);
         }
 
         return scriptSource;
@@ -306,6 +306,9 @@ public class DefaultGroovyPageLocator implements GroovyPageLocator, ResourceLoad
      * own search paths read the URI otherwise.
      */
     private GroovyPageScriptSource resolveViewInPluginProjectDirectory(BinaryGrailsPlugin binaryPlugin, String uri) {
+        if (uri == null) {
+            return null;
+        }
         String[] segments = File.separatorChar == '\\' ? SEPARATORS.split(uri) : uri.split("/");
         if (climbsAboveStart(segments)) {
             return null;
@@ -383,10 +386,10 @@ public class DefaultGroovyPageLocator implements GroovyPageLocator, ResourceLoad
     }
 
     /**
-     * Whether a page URI reaches above the directory it is looked up in. A URI may use {@code ..} to name a page elsewhere in the application, such as
-     * {@code /book/../shared/main}, but a URI such as {@code /../main} names no page. Nor does a URI that contains
-     * {@code %}, or one that a resource loader would read as a location of its own, such as {@code file:/x} or
-     * {@code classpath:x}, rather than as a path in the application.
+     * Whether a page URI reaches above the directory it is looked up in. A URI may use {@code ..} to name a page
+     * elsewhere in the application, such as {@code /book/../shared/main}, but a URI such as {@code /../main} names no
+     * page. Nor does a URI that contains {@code %}, or one that a resource loader would read as a location of its own,
+     * such as {@code file:/x} or {@code classpath:x}, rather than as a path in the application.
      *
      * <p>The URI is checked as given and, where {@link #removesViewLocationPrefixes()}, with its view location
      * prefixes removed, as {@link #resolveSearchPaths(String)} removes them before looking the URI up: every search

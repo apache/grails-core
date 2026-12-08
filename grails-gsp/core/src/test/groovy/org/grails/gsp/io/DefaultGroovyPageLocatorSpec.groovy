@@ -31,6 +31,7 @@ import spock.lang.Specification
 import spock.lang.TempDir
 import spock.lang.Unroll
 
+import grails.plugins.GrailsPlugin
 import grails.plugins.GrailsPluginManager
 import org.grails.gsp.GroovyPageBinding
 import org.grails.gsp.GroovyPageResourceLoader
@@ -105,7 +106,7 @@ class DefaultGroovyPageLocatorSpec extends Specification {
         locator.findPageInBinding('/book\\chapter/../../shared/main.gsp', null) == null
     }
 
-    void 'a template looked up in a binding may step up into the binding\'s context path'() {
+    void "a template looked up in a binding may step up into the binding's context path"() {
         given: 'a binding whose context path the template URI steps up into, staying inside the views directory'
         GroovyPageBinding binding = new GroovyPageBinding('/book')
 
@@ -147,7 +148,7 @@ class DefaultGroovyPageLocatorSpec extends Specification {
         locator.findPage('/w\\x\\y\\z/../../../../outside.gsp') == null
     }
 
-    void 'a page URI that does not start with a slash is looked up in a binary plugin\'s views directory'() {
+    void "a page URI that does not start with a slash is looked up in a binary plugin's views directory"() {
         given: 'a binary plugin with a view, and a directory beside its views directory whose name starts with views'
         Path pluginDir = tempDir.resolve('plugin')
         Files.createDirectories(pluginDir.resolve('grails-app/views/shared'))
@@ -165,7 +166,7 @@ class DefaultGroovyPageLocatorSpec extends Specification {
     }
 
     @Requires({ !os.windows })
-    void 'a binary plugin\'s project directory checks a URI as the file system reads it, whatever the locator checks'() {
+    void "a binary plugin's project directory checks a URI as the file system reads it, whatever the locator checks"() {
         given: 'a binary plugin whose views directory has a directory named w\\x, which Unix reads as one name'
         Path pluginDir = tempDir.resolve('plugin')
         Files.createDirectories(pluginDir.resolve('grails-app/views/w\\x'))
@@ -193,7 +194,7 @@ class DefaultGroovyPageLocatorSpec extends Specification {
     }
 
     @Requires({ !os.windows })
-    void 'a binary plugin\'s project directory reads a backslash as part of a file name, as Unix does'() {
+    void "a binary plugin's project directory reads a backslash as part of a file name, as Unix does"() {
         given: 'a directory named ..\\..\\shared, which Unix reads as one name, inside a plugin views directory'
         Path pluginDir = tempDir.resolve('plugin')
         Files.createDirectories(pluginDir.resolve('grails-app/views/a/..\\..\\shared'))
@@ -203,17 +204,25 @@ class DefaultGroovyPageLocatorSpec extends Specification {
         Files.writeString(pluginDir.resolve('grails-app/outside.gsp'), 'outside')
         DefaultGroovyPageLocator locator = new DefaultGroovyPageLocator(pluginManager: pluginManagerWith(pluginDir))
 
+        and: 'a binding whose page comes from the plugin'
+        GroovyPageBinding binding = new GroovyPageBinding()
+        binding.pagePlugin = locator.pluginManager.getGrailsPlugin('plugin')
+
         expect: 'no segment is .., so the URI stays in the views directory and names the file'
         locator.findPage('/a/..\\..\\shared/plugin.gsp') != null
+        locator.findPageInBinding('/a/..\\..\\shared/plugin.gsp', null) != null
+        locator.findPageInBinding('/a/..\\..\\shared/plugin.gsp', binding) != null
         locator.findPageInBinding('plugin', '/a/..\\..\\shared/plugin.gsp', null) != null
 
         and: 'read with / alone, a .. still climbs out of it'
         locator.findPage('/a\\b/../../outside.gsp') == null
+        locator.findPageInBinding('/a\\b/../../outside.gsp', null) == null
+        locator.findPageInBinding('/a\\b/../../outside.gsp', binding) == null
         locator.findPageInBinding('plugin', '/a\\b/../../outside.gsp', null) == null
     }
 
     @Requires({ File.separatorChar == ('\\' as char) })
-    void 'a binary plugin\'s project directory reads a backslash as a separator, as Windows does'() {
+    void "a binary plugin's project directory reads a backslash as a separator, as Windows does"() {
         given:
         Path pluginDir = tempDir.resolve('plugin')
         Files.createDirectories(pluginDir.resolve('grails-app/views/book/chapter'))
@@ -246,7 +255,7 @@ class DefaultGroovyPageLocatorSpec extends Specification {
             resolveView(_) >> null
         }
         Stub(GrailsPluginManager) {
-            getAllPlugins() >> ([plugin] as grails.plugins.GrailsPlugin[])
+            getAllPlugins() >> ([plugin] as GrailsPlugin[])
             getGrailsPlugin('plugin') >> plugin
         }
     }
