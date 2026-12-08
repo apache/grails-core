@@ -4810,6 +4810,19 @@ def ids = Person.where { age > 18 }.max(2).property('id').list()
 Person.where { id in ids }.deleteAll()
 ----
 
+==== A Named `cascadeValidate` Mode Is Kept With Hibernate 7
+
+With Hibernate 7, a `cascadeValidate` that was given as a name, `none`, `default`, `dirty` or `owned`, in the default mapping (`'*'(cascadeValidate: 'dirty')` in `grails.gorm.default.mapping`) or on an association, was dropped by the mapping builder, so every association was validated in the `default` way. Only a `Boolean` was kept. The setting is documented, and Hibernate 5 honours it.
+
+As of Grails 8.0.1, Hibernate 7 keeps the named mode, as Hibernate 5 does, so `validate()` of an owner follows it:
+
+* With `dirty`, a referenced instance whose changes are tracked and that has none is not validated, so an owner whose referenced instance breaks a constraint now passes `validate()`. A new referenced instance is validated.
+* With `none`, the constraints of the referenced instance are not evaluated through the owner.
+* With `owned`, they are evaluated for the referenced instances that the owner owns, as `belongsTo` makes them.
+* A `Boolean` behaves as before.
+
+No compatibility setting is needed: this restores the Hibernate 5 result for an option that is documented and that Hibernate 7 ignored. To keep the Grails 8.0.0 result with Hibernate 7, leave the named mode out of the default mapping and the association, or set it to `default`.
+
 ==== Map entries named `properties` or `metaClass`
 
 The accessor-first resolution described above applies to every `Map`, not only to a class that declares an accessor of its own, because every Groovy object has the `properties` and `metaClass` properties.
