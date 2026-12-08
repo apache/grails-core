@@ -211,6 +211,9 @@ class CriteriaJunctionAliasBlockSpec extends HibernateGormDatastoreSpec {
         CriteriaJunctionAliasBlockTeam.createCriteria().list {
             or { club('c') { isNotNull('name'); order('name', 'desc') } }
         }*.name == ['Second', 'First']
+        CriteriaJunctionAliasBlockTeam.createCriteria().list {
+            or { club('c') { like('name', '%'); order('c.name', 'desc') }; eq('name', 'Unattached') }
+        }*.name == ['Second', 'First']
     }
 
     @Unroll

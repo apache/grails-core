@@ -44,6 +44,7 @@ import org.grails.datastore.mapping.model.PersistentProperty;
 import org.grails.datastore.mapping.model.types.Association;
 import org.grails.datastore.mapping.query.Query;
 import org.grails.orm.hibernate.cfg.domainbinding.hibernate.GrailsHibernatePersistentEntity;
+import org.grails.orm.hibernate.query.HibernateAlias;
 import org.grails.orm.hibernate.query.HibernatePagedResultList;
 import org.grails.orm.hibernate.query.HibernateQuery;
 import org.grails.orm.hibernate.query.HibernateQueryArgument;
@@ -80,9 +81,9 @@ public class CriteriaMethodInvoker {
 
     /**
      * The join that an association block inside a junction inside another block makes, with the criteria of the
-     * enclosing block, and the path of the association from the queried class.
+     * enclosing block, the path of the association from the queried class, and whether the block names the join type.
      */
-    private record BlockJoin(DetachedCriteria<?> container, String association, JoinType joinType, String path) {
+    private record BlockJoin(DetachedCriteria<?> container, String association, JoinType joinType, String path, boolean typed) {
     }
 
     public CriteriaMethodInvoker(HibernateCriteriaBuilder builder) {
@@ -335,12 +336,12 @@ public class CriteriaMethodInvoker {
                             // that join
                             if (joinedLater) {
                                 blockJoinsInJunctions.add(new BlockJoin(oldDetachedCriteria, name,
-                                        builder.convertFromInt((Integer) args[0]), path));
+                                        builder.convertFromInt((Integer) args[0]), path, true));
                             } else if (junctionDepth == 0 || !requestedJoinType) {
                                 if (junctionDepth > 0) {
                                     JoinType joinType = builder.convertFromInt((Integer) args[0]);
                                     joinWithoutFetch(oldDetachedCriteria, name, joinType);
-                                    typedBlockJoinsInJunctions.add(new BlockJoin(oldDetachedCriteria, name, joinType, path));
+                                    typedBlockJoinsInJunctions.add(new BlockJoin(oldDetachedCriteria, name, joinType, path, true));
                                 } else {
                                     joinBlock(hibernateQuery, oldDetachedCriteria, name, builder.convertFromInt((Integer) args[0]));
                                 }
@@ -355,7 +356,7 @@ public class CriteriaMethodInvoker {
                         } else if (!requestedJoinType) {
                             defaultBlockPaths.add(path);
                             if (associationClass.equals(oldTargetClass) && joinedLater) {
-                                blockJoinsInJunctions.add(new BlockJoin(oldDetachedCriteria, name, JoinType.LEFT, path));
+                                blockJoinsInJunctions.add(new BlockJoin(oldDetachedCriteria, name, JoinType.LEFT, path, false));
                             } else if (associationClass.equals(oldTargetClass) && junctionDepth > 0) {
                                 joinWithoutFetch(oldDetachedCriteria, name, JoinType.LEFT);
                             } else if (associationClass.equals(oldTargetClass)) {
@@ -425,9 +426,11 @@ public class CriteriaMethodInvoker {
         DetachedCriteria<?> criteria = hibernateQuery.getDetachedCriteria();
         try {
             for (BlockJoin join : blockJoinsInJunctions) {
+                // a criterion on a dotted property takes the place of a join type that the block names only, not of
+                // the left join of a self-referencing block, which the junction needs to match a null association
                 if (!requestsJoinType(criteria, join.path()) && !requestsJoinType(join.container(), join.association()) &&
-                        !namesPropertyThrough(join.container().getCriteria(), join.association() + '.') &&
-                        !namesPropertyThrough(criteria.getCriteria(), join.path() + '.')) {
+                        (!join.typed() || !namesPropertyThroughAssociation(join.container(), join.association()) &&
+                        !namesPropertyThroughAssociation(criteria, join.path()))) {
                     joinWithoutFetch(join.container(), join.association(), join.joinType());
                 }
             }
@@ -438,7 +441,7 @@ public class CriteriaMethodInvoker {
             for (BlockJoin join : typedBlockJoinsInJunctions) {
                 if (join.joinType() != JoinType.INNER &&
                         join.container().getSupersededJoinTypes().get(join.association()) == join.joinType() &&
-                        namesPropertyThrough(join.container().getCriteria(), join.association() + '.')) {
+                        namesPropertyThroughAssociation(join.container(), join.association())) {
                     joinWithoutFetch(join.container(), join.association(), JoinType.INNER);
                 }
             }
@@ -446,6 +449,30 @@ public class CriteriaMethodInvoker {
             blockJoinsInJunctions.clear();
             typedBlockJoinsInJunctions.clear();
         }
+    }
+
+    /**
+     * Records that {@code join} requests a join type for an association inside a junction. The request takes the
+     * place of the join type that an earlier block inside a junction gave the association, so it is not the join
+     * type of that block any more, which a criterion on a dotted property would have replaced with an inner join.
+     */
+    void joinRequestedInJunction(DetachedCriteria<?> criteria, String association) {
+        typedBlockJoinsInJunctions.removeIf(join -> join.container() == criteria && join.association().equals(association));
+    }
+
+    /**
+     * Whether a criterion names a property through the association at the path. A property whose first name is an
+     * alias that the criteria declare for another path is a property of that alias, not of the association.
+     */
+    private static boolean namesPropertyThroughAssociation(DetachedCriteria<?> criteria, String path) {
+        int dot = path.indexOf('.');
+        String first = dot < 0 ? path : path.substring(0, dot);
+        for (Query.Criterion criterion : criteria.getCriteria()) {
+            if (criterion instanceof HibernateAlias declared && first.equals(declared.alias()) && !declared.path().equals(first)) {
+                return false;
+            }
+        }
+        return namesPropertyThrough(criteria.getCriteria(), path + '.');
     }
 
     /**
@@ -504,8 +531,12 @@ public class CriteriaMethodInvoker {
      */
     private static void moveOrdersOutOf(DetachedAssociationCriteria<?> block, HibernateQuery hibernateQuery) {
         String associationPath = block.getAssociationPath();
+        String alias = block.getAlias();
         for (Query.Order order : block.getOrders()) {
-            Query.Order enclosing = new Query.Order(associationPath + '.' + order.getProperty(), order.getDirection());
+            // an order that names the alias of its block names the property through the association already
+            String property = alias != null && order.getProperty().startsWith(alias + '.') ? order.getProperty() :
+                    associationPath + '.' + order.getProperty();
+            Query.Order enclosing = new Query.Order(property, order.getDirection());
             if (order.isIgnoreCase()) {
                 enclosing.ignoreCase();
             }
