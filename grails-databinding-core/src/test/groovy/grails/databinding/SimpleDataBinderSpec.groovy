@@ -1050,6 +1050,52 @@ class SimpleDataBinderSpec extends Specification {
         inner == [b: 'A']
     }
 
+    void 'A name with two indexers whose index no key of a whole map of numbers has adds the entry, as before'() {
+        given:
+        def inner = [a: 1]
+        def sorted = new TreeMap()
+        sorted.put(1, inner)
+        def table = new IndexedTable()
+
+        when:
+        new SimpleDataBinder().bind(table, new SimpleMapDataBindingSource(['cells': sorted, 'cells[abc][c]': 'y']))
+
+        then: 'the entry is added to the element that the property holds, and the request keeps its own map and element'
+        sorted.size() == 1
+        inner == [a: 1]
+        table.cells.size() == 2
+        table.cells['abc'] == [c: 'y']
+    }
+
+    void 'A name with two indexers next to a map of an enum key binds whatever the index, and leaves the request as it was'() {
+        given:
+        def inner = [a: 1]
+        def whole = new EnumMap(java.util.concurrent.TimeUnit)
+        whole.put(java.util.concurrent.TimeUnit.SECONDS, inner)
+        def table = new IndexedTable()
+
+        when:
+        new SimpleDataBinder().bind(table, new SimpleMapDataBindingSource(['cells': whole, 'cells[zzz][c]': 'y']))
+
+        then:
+        whole.size() == 1
+        inner == [a: 1]
+        table.cells['zzz'] == [c: 'y']
+    }
+
+    void 'A name with two indexers next to a whole map whose clone is null binds as for any map'() {
+        given:
+        def whole = new NullCloneMap()
+        whole.put('1', [a: 1])
+        def table = new IndexedTable()
+
+        when:
+        new SimpleDataBinder().bind(table, new SimpleMapDataBindingSource(['cells': whole, 'cells[1][c]': 'y']))
+
+        then:
+        table.cells == ['1': [a: 1, c: 'y']]
+    }
+
     void 'A name with two indexers whose write the held list refuses is a binding error, and the other field still binds'() {
         given:
         def bindingErrors = []
@@ -1956,6 +2002,12 @@ class MapOfTreeMaps {
 
 class MapOfHashtables {
     Map<String, Hashtable> values
+}
+
+class NullCloneMap extends HashMap implements Cloneable {
+    Object clone() {
+        null
+    }
 }
 
 class SharingMap extends HashMap implements Cloneable {

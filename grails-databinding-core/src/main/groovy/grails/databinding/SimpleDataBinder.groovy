@@ -645,8 +645,8 @@ class SimpleDataBinder implements DataBinder {
 
     /**
      * A copy of the whole value a request supplied for a list or map property, in which the element at the index is a copy too, so
-     * that entries written into that element do not reach the request. A copy keeps the type of the whole value and of the element where it can be
-     * cloned, and is a {@code LinkedHashMap} or an {@code ArrayList} otherwise. An array is taken as a list, and the key of a map is matched by its text, as the index is. Any other value is returned as it is.
+     * that entries written into that element do not reach the request. A copy of a sorted map is a sorted map with the same comparator, and a copy of the element keeps its type where it can be
+     * cloned, and is a {@code LinkedHashMap} or an {@code ArrayList} otherwise. An array is taken as a list, and the key of a map is matched by its text, as the index is. Any other whole value is returned as it is.
      */
     private Object withCopiedElement(Object whole, Object index) {
         if (index == null) {
@@ -664,9 +664,16 @@ class SimpleDataBinder implements DataBinder {
             return copy
         }
         if (whole instanceof Map) {
-            Map copy = (Map) copyElement(whole)
             String indexText = index.toString()
             Object key = keyOf((Map) whole, indexText)
+            Map copy
+            if (whole instanceof SortedMap && (key != null || takesText((Map) whole, indexText))) {
+                // a sorted map keeps its type and comparator, as the property may be declared as one, when the text can be a key of it
+                copy = new TreeMap((Comparator) ((SortedMap) whole).comparator())
+                copy.putAll((Map) whole)
+            } else {
+                copy = new LinkedHashMap((Map) whole)
+            }
             if (key != null) {
                 copy.put(key, copyElement(copy.get(key)))
             }
@@ -691,6 +698,16 @@ class SimpleDataBinder implements DataBinder {
         map.keySet().find { it != null && it.toString() == index }
     }
 
+    private static boolean takesText(Map map, String index) {
+        try {
+            map.containsKey(index)
+            return true
+        } catch (ClassCastException | NullPointerException ignored) {
+            // a sorted map whose comparator does not take the text
+            return false
+        }
+    }
+
     private static Object copyElement(Object element) {
         if (!(element instanceof Map || element instanceof List)) {
             return element
@@ -698,7 +715,7 @@ class SimpleDataBinder implements DataBinder {
         if (element instanceof Cloneable) {
             try {
                 Object cloned = element.getClass().getMethod('clone').invoke(element)
-                if (!cloned.is(element)) {
+                if (cloned != null && !cloned.is(element)) {
                     return cloned
                 }
             } catch (Exception ignored) {
