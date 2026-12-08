@@ -1652,9 +1652,8 @@ public abstract class AbstractHibernateCriteriaBuilder extends GroovyObjectSuppo
      * Qualifies the property of an order with the alias that Hibernate resolves it through. A property
      * of an association is resolved through the alias of the join of the association: a join that the
      * criteria already have for the association is used, and an association that they do not join is
-     * joined for the order. Without the <code>grails.gorm.leftJoinAssociationSort</code> setting it is
-     * joined with an inner join unless a left join is explicitly requested. With the setting it is joined with a left join, so that the order
-     * keeps the rows where the association is null, and a collection is joined without being fetched,
+     * joined for the order. It is joined with a left join, so that the order keeps the rows where the
+     * association is null, and a collection is joined without being fetched,
      * since a row limit would leave elements out of it, unless the query fetches it or another
      * collection: see {@link GrailsHibernateUtil#keepsSortedCollectionUnfetched(Criteria, String)}. An association
      * after the first one on the path is joined through the alias of the join before it, so that
@@ -1700,15 +1699,14 @@ public abstract class AbstractHibernateCriteriaBuilder extends GroovyObjectSuppo
                 aliasMap.put(associationPath, alias);
                 String joinPath = parentAlias != null ? parentAlias + '.' + tokens[i] : associationPath;
                 boolean requestedLeftJoin = isRequestedLeftSortJoin(associationPath);
-                boolean leftJoin = requestedLeftJoin || GrailsHibernateUtil.isLeftJoinAssociationSort(property.getOwner());
                 CriteriaImpl root = criteria instanceof CriteriaImpl ? (CriteriaImpl) criteria : null;
                 boolean pagedCollection = requestedLeftJoin && property instanceof ToMany && root != null &&
                         (root.getMaxResults() != null || root.getFirstResult() != null && root.getFirstResult() > 0);
                 // Hibernate fetches an unrestricted left collection join even with FetchMode.SELECT.
                 // A neutral with-clause keeps it a sort join and leaves the collection to load separately.
-                criteria.createAlias(joinPath, alias, leftJoin ? org.hibernate.sql.JoinType.LEFT_OUTER_JOIN : org.hibernate.sql.JoinType.INNER_JOIN,
+                criteria.createAlias(joinPath, alias, org.hibernate.sql.JoinType.LEFT_OUTER_JOIN,
                         pagedCollection ? Restrictions.sqlRestriction("1=1") : null);
-                if (leftJoin && property instanceof ToMany && GrailsHibernateUtil.keepsSortedCollectionUnfetched(criteria, associationPath)) {
+                if (property instanceof ToMany && GrailsHibernateUtil.keepsSortedCollectionUnfetched(criteria, associationPath)) {
                     GrailsHibernateUtil.keepCollectionUnfetched(criteria, alias);
                 }
             }

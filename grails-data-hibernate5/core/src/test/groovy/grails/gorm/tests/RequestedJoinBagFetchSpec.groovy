@@ -27,6 +27,7 @@ import org.hibernate.Hibernate
 import org.hibernate.graph.RootGraph
 
 import jakarta.persistence.criteria.JoinType
+import java.util.regex.Pattern
 
 /**
  * What a list returns, with what it fetched and the total of a page, when it fetches a collection and sorts by an
@@ -45,88 +46,89 @@ class RequestedJoinBagFetchSpec extends GrailsDataTckSpec<GrailsDataHibernate5Tc
 
     private final Map<String, Closure> calls = [:]
 
-    private static final Map<String, String> EXPECTED = [
-            '1 RequestedJoinBagFetchSquad criteria {join members; order members.badge.name}': 's1[m:lazy|c:lazy]+s2[m:lazy|c:lazy]', // Hibernate 7: s1[m:m1,m2|c:lazy]+s2[m:m3|c:lazy]
-            '1 RequestedJoinBagFetchSquad criteria {join members; order members.badge.name desc}': 's2[m:lazy|c:lazy]+s1[m:lazy|c:lazy]', // Hibernate 7: s2[m:m3|c:lazy]+s1[m:m1,m2|c:lazy]
-            '1 RequestedJoinBagFetchSquad criteria sort arg {join members LEFT}': 's1[m:m1|c:lazy]+s2[m:m3|c:lazy] T=2', // Hibernate 7: s1[m:m1,m2|c:lazy]+s2[m:m3|c:lazy] T=2
-            '1 RequestedJoinBagFetchSquad criteria sort arg {join members}': 's1[m:lazy|c:lazy]+s2[m:lazy|c:lazy] T=2', // Hibernate 7: s1[m:m1,m2|c:lazy]+s2[m:m3|c:lazy] T=2
-            '1 RequestedJoinBagFetchSquad criteria page10 {join members; order members.badge.name}': 's1[m:lazy|c:lazy]+s2[m:lazy|c:lazy] T=2', // Hibernate 7: s1[m:m1,m2|c:lazy]+s2[m:m3|c:lazy] T=2
-            '1 RequestedJoinBagFetchSquad criteria count {join members; order members.badge.name}': 'ERR:SQLGrammarException/JdbcSQLSyntaxErrorException', // Hibernate 7: 2; Hibernate 5 message: Column "BADGE_ALIA2_.NAME" must be in the GROUP BY list
-            '1 RequestedJoinBagFetchSquad detached join members sort': 's1[m:lazy|c:lazy]+s2[m:lazy|c:lazy]', // Hibernate 7: s1[m:m1,m2|c:lazy]+s2[m:m3|c:lazy]
-            '1 RequestedJoinBagFetchSquad where join members sort': 's1[m:lazy|c:lazy]+s2[m:lazy|c:lazy]', // Hibernate 7: s1[m:m1,m2|c:lazy]+s2[m:m3|c:lazy]
-            '1 RequestedJoinBagFetchSquad finder fetch join sort': 's1[m:lazy|c:lazy]+s2[m:lazy|c:lazy]', // Hibernate 7: s1[m:m1,m2|c:lazy]+s2[m:m3|c:lazy]
-            '1 RequestedJoinBagFetchSquad finder fetch LEFT sort': 's1[m:lazy|c:lazy]+s2[m:lazy|c:lazy]', // Hibernate 7: s1[m:m1,m2|c:lazy]+s2[m:m3|c:lazy]
-            '1 RequestedJoinBagFetchSquad static list sort fetch=[members:join]': 's1[m:m1|c:lazy]+s2[m:m3|c:lazy]', // Hibernate 7: s1[m:m1,m2|c:lazy]+s2[m:m3|c:lazy]
-            '1 RequestedJoinBagFetchSquad static list sort desc fetch=[members:join]': 's2[m:m3|c:lazy]+s1[m:m1|c:lazy]', // Hibernate 7: s2[m:m3|c:lazy]+s1[m:m1,m2|c:lazy]
-            '1 RequestedJoinBagFetchSquad static page10 sort fetch=[members:join]': 's1[m:m1|c:lazy]+s2[m:m3|c:lazy] T=2', // Hibernate 7: s1[m:m1,m2|c:lazy]+s2[m:m3|c:lazy] T=2
-            '1 RequestedJoinBagFetchSquad static page1 sort fetch=[members:join]': 's1[m:m1|c:lazy] T=2', // Hibernate 7: s1[m:m1,m2|c:lazy] T=2
-            '1 RequestedJoinBagFetchSquad static page1 offset1 sort fetch=[members:join]': 's2[m:m3|c:lazy] T=2',
+    private static final Map<String, Object> EXPECTED = [
+            '1 RequestedJoinBagFetchSquad criteria {join members; order members.badge.name}': 's1[m:m1,m2|c:lazy]+s3[m:|c:lazy]+s1[m:m1,m2|c:lazy]+s2[m:m3|c:lazy]', // Hibernate 7: s1[m:m1,m2|c:lazy]+s3[m:|c:lazy]+s2[m:m3|c:lazy]
+            '1 RequestedJoinBagFetchSquad criteria {join members; order members.badge.name desc}': 's2[m:m3|c:lazy]+s1[m:m1,m2|c:lazy]+s1[m:m1,m2|c:lazy]+s3[m:|c:lazy]', // Hibernate 7: s2[m:m3|c:lazy]+s1[m:m1,m2|c:lazy]+s3[m:|c:lazy]
+            '1 RequestedJoinBagFetchSquad criteria sort arg {join members LEFT}': 's1[m:m1,m2|c:lazy]+s3[m:|c:lazy]+s1[m:m1,m2|c:lazy]+s2[m:m3|c:lazy] T=4', // Hibernate 7: s1[m:m1,m2|c:lazy]+s3[m:|c:lazy]+s2[m:m3|c:lazy] T=3
+            '1 RequestedJoinBagFetchSquad criteria sort arg {join members}': 's1[m:m1,m2|c:lazy]+s3[m:|c:lazy]+s1[m:m1,m2|c:lazy]+s2[m:m3|c:lazy] T=4', // Hibernate 7: s1[m:m1,m2|c:lazy]+s3[m:|c:lazy]+s2[m:m3|c:lazy] T=3
+            '1 RequestedJoinBagFetchSquad criteria page10 {join members; order members.badge.name}': 's1[m:m1,m2|c:lazy]+s3[m:|c:lazy]+s1[m:m1,m2|c:lazy]+s2[m:m3|c:lazy] T=4', // Hibernate 7: s1[m:m1,m2|c:lazy]+s3[m:|c:lazy]+s2[m:m3|c:lazy] T=3
+            '1 RequestedJoinBagFetchSquad criteria count {join members; order members.badge.name}': 'ERR:SQLGrammarException/JdbcSQLSyntaxErrorException', // Hibernate 7: 3; Hibernate 5 message: Column "BADGE_ALIA2_.NAME" must be in the GROUP BY list
+            '1 RequestedJoinBagFetchSquad detached join members sort': 's1[m:m1,m2|c:lazy]+s3[m:|c:lazy]+s2[m:m3|c:lazy]',
+            '1 RequestedJoinBagFetchSquad where join members sort': 's1[m:m1,m2|c:lazy]+s3[m:|c:lazy]+s2[m:m3|c:lazy]',
+            '1 RequestedJoinBagFetchSquad finder fetch join sort': 's1[m:m1,m2|c:lazy]+s3[m:|c:lazy]+s2[m:m3|c:lazy]',
+            '1 RequestedJoinBagFetchSquad finder fetch LEFT sort': 's1[m:m1,m2|c:lazy]+s3[m:|c:lazy]+s2[m:m3|c:lazy]',
+            '1 RequestedJoinBagFetchSquad static list sort fetch=[members:join]': 's1[m:m1,m2|c:lazy]+s3[m:|c:lazy]+s2[m:m3|c:lazy]',
+            '1 RequestedJoinBagFetchSquad static list sort desc fetch=[members:join]': 's2[m:m3|c:lazy]+s1[m:m1,m2|c:lazy]+s3[m:|c:lazy]',
+            '1 RequestedJoinBagFetchSquad static page10 sort fetch=[members:join]': 's1[m:m1,m2|c:lazy]+s3[m:|c:lazy]+s2[m:m3|c:lazy] T=3',
+            '1 RequestedJoinBagFetchSquad static page1 sort fetch=[members:join]': 's1[m:m1,m2|c:lazy] T=3',
+            '1 RequestedJoinBagFetchSquad static page1 offset1 sort fetch=[members:join]': 's3[m:|c:lazy] T=3',
             '1 RequestedJoinBagFetchSquad findAllWhere sort fetch=[members:join]': 'null',
-            '1 RequestedJoinBagFetchSquad static list sort fetch=[members:eager]': 's1[m:m1|c:lazy]+s2[m:m3|c:lazy]', // Hibernate 7: s1[m:m1,m2|c:lazy]+s2[m:m3|c:lazy]
-            '1 RequestedJoinBagFetchSquad static list sort desc fetch=[members:eager]': 's2[m:m3|c:lazy]+s1[m:m1|c:lazy]', // Hibernate 7: s2[m:m3|c:lazy]+s1[m:m1,m2|c:lazy]
-            '1 RequestedJoinBagFetchSquad static page10 sort fetch=[members:eager]': 's1[m:m1|c:lazy]+s2[m:m3|c:lazy] T=2', // Hibernate 7: s1[m:m1,m2|c:lazy]+s2[m:m3|c:lazy] T=2
-            '1 RequestedJoinBagFetchSquad static page1 sort fetch=[members:eager]': 's1[m:m1|c:lazy] T=2', // Hibernate 7: s1[m:m1,m2|c:lazy] T=2
-            '1 RequestedJoinBagFetchSquad static page1 offset1 sort fetch=[members:eager]': 's2[m:m3|c:lazy] T=2',
+            '1 RequestedJoinBagFetchSquad static list sort fetch=[members:eager]': 's1[m:m1,m2|c:lazy]+s3[m:|c:lazy]+s2[m:m3|c:lazy]',
+            '1 RequestedJoinBagFetchSquad static list sort desc fetch=[members:eager]': 's2[m:m3|c:lazy]+s1[m:m1,m2|c:lazy]+s3[m:|c:lazy]',
+            '1 RequestedJoinBagFetchSquad static page10 sort fetch=[members:eager]': 's1[m:m1,m2|c:lazy]+s3[m:|c:lazy]+s2[m:m3|c:lazy] T=3',
+            '1 RequestedJoinBagFetchSquad static page1 sort fetch=[members:eager]': 's1[m:m1,m2|c:lazy] T=3',
+            '1 RequestedJoinBagFetchSquad static page1 offset1 sort fetch=[members:eager]': 's3[m:|c:lazy] T=3',
             '1 RequestedJoinBagFetchSquad findAllWhere sort fetch=[members:eager]': 'null',
-            '1 RequestedJoinBagFetchSquad static list sort fetch=[members:LEFT]': 's1[m:m1|c:lazy]+s2[m:m3|c:lazy]', // Hibernate 7: s1[m:m1,m2|c:lazy]+s2[m:m3|c:lazy]
-            '1 RequestedJoinBagFetchSquad static list sort desc fetch=[members:LEFT]': 's2[m:m3|c:lazy]+s1[m:m1|c:lazy]', // Hibernate 7: s2[m:m3|c:lazy]+s1[m:m1,m2|c:lazy]
-            '1 RequestedJoinBagFetchSquad static page10 sort fetch=[members:LEFT]': 's1[m:m1|c:lazy]+s2[m:m3|c:lazy] T=2', // Hibernate 7: s1[m:m1,m2|c:lazy]+s2[m:m3|c:lazy] T=2
-            '1 RequestedJoinBagFetchSquad static page1 sort fetch=[members:LEFT]': 's1[m:m1|c:lazy] T=2', // Hibernate 7: s1[m:m1,m2|c:lazy] T=2
-            '1 RequestedJoinBagFetchSquad static page1 offset1 sort fetch=[members:LEFT]': 's2[m:m3|c:lazy] T=2',
+            '1 RequestedJoinBagFetchSquad static list sort fetch=[members:LEFT]': 's1[m:m1,m2|c:lazy]+s3[m:|c:lazy]+s2[m:m3|c:lazy]',
+            '1 RequestedJoinBagFetchSquad static list sort desc fetch=[members:LEFT]': 's2[m:m3|c:lazy]+s1[m:m1,m2|c:lazy]+s3[m:|c:lazy]',
+            '1 RequestedJoinBagFetchSquad static page10 sort fetch=[members:LEFT]': 's1[m:m1,m2|c:lazy]+s3[m:|c:lazy]+s2[m:m3|c:lazy] T=3',
+            '1 RequestedJoinBagFetchSquad static page1 sort fetch=[members:LEFT]': 's1[m:m1,m2|c:lazy] T=3',
+            '1 RequestedJoinBagFetchSquad static page1 offset1 sort fetch=[members:LEFT]': 's3[m:|c:lazy] T=3',
             '1 RequestedJoinBagFetchSquad findAllWhere sort fetch=[members:LEFT]': 'null',
-            '1 RequestedJoinBagFetchSquad static list sort fetch=[members:INNER]': 's1[m:m1|c:lazy]+s2[m:m3|c:lazy]', // Hibernate 7: s1[m:m1,m2|c:lazy]+s2[m:m3|c:lazy]
-            '1 RequestedJoinBagFetchSquad static list sort desc fetch=[members:INNER]': 's2[m:m3|c:lazy]+s1[m:m1|c:lazy]', // Hibernate 7: s2[m:m3|c:lazy]+s1[m:m1,m2|c:lazy]
-            '1 RequestedJoinBagFetchSquad static page10 sort fetch=[members:INNER]': 's1[m:m1|c:lazy]+s2[m:m3|c:lazy] T=2', // Hibernate 7: s1[m:m1,m2|c:lazy]+s2[m:m3|c:lazy] T=2
-            '1 RequestedJoinBagFetchSquad static page1 sort fetch=[members:INNER]': 's1[m:m1|c:lazy] T=2', // Hibernate 7: s1[m:m1,m2|c:lazy] T=2
+            '1 RequestedJoinBagFetchSquad static list sort fetch=[members:INNER]': 's1[m:m1,m2|c:lazy]+s2[m:m3|c:lazy]',
+            '1 RequestedJoinBagFetchSquad static list sort desc fetch=[members:INNER]': 's2[m:m3|c:lazy]+s1[m:m1,m2|c:lazy]',
+            '1 RequestedJoinBagFetchSquad static page10 sort fetch=[members:INNER]': 's1[m:m1,m2|c:lazy]+s2[m:m3|c:lazy] T=2',
+            '1 RequestedJoinBagFetchSquad static page1 sort fetch=[members:INNER]': 's1[m:m1,m2|c:lazy] T=2',
             '1 RequestedJoinBagFetchSquad static page1 offset1 sort fetch=[members:INNER]': 's2[m:m3|c:lazy] T=2',
             '1 RequestedJoinBagFetchSquad findAllWhere sort fetch=[members:INNER]': 'null',
-            '1 RequestedJoinBagFetchSquad static list sort fetch=[:]': 's1[m:lazy|c:lazy]+s2[m:lazy|c:lazy]',
-            '1 RequestedJoinBagFetchSquad static list sort desc fetch=[:]': 's2[m:lazy|c:lazy]+s1[m:lazy|c:lazy]',
-            '1 RequestedJoinBagFetchSquad static page10 sort fetch=[:]': 's1[m:lazy|c:lazy]+s2[m:lazy|c:lazy] T=2',
-            '1 RequestedJoinBagFetchSquad static page1 sort fetch=[:]': 's1[m:lazy|c:lazy] T=2',
-            '1 RequestedJoinBagFetchSquad static page1 offset1 sort fetch=[:]': 's2[m:lazy|c:lazy] T=2',
+            '1 RequestedJoinBagFetchSquad static list sort fetch=[:]': 's1[m:lazy|c:lazy]+s3[m:lazy|c:lazy]+s1[m:lazy|c:lazy]+s2[m:lazy|c:lazy]', // Hibernate 7: s1[m:lazy|c:lazy]+s2[m:lazy|c:lazy]
+            '1 RequestedJoinBagFetchSquad static list sort desc fetch=[:]': 's2[m:lazy|c:lazy]+s1[m:lazy|c:lazy]+s1[m:lazy|c:lazy]+s3[m:lazy|c:lazy]', // Hibernate 7: s2[m:lazy|c:lazy]+s1[m:lazy|c:lazy]
+            '1 RequestedJoinBagFetchSquad static page10 sort fetch=[:]': 's1[m:lazy|c:lazy]+s3[m:lazy|c:lazy]+s1[m:lazy|c:lazy]+s2[m:lazy|c:lazy] T=4', // Hibernate 7: s1[m:lazy|c:lazy]+s2[m:lazy|c:lazy] T=2
+            '1 RequestedJoinBagFetchSquad static page1 sort fetch=[:]': 's1[m:lazy|c:lazy] T=4', // Hibernate 7: s1[m:lazy|c:lazy] T=2
+            // A row with a pattern is a second page of one row: the row of m2 of s1, which has no badge, and the row of s3 both sort by a null badge name, and H2 takes a page after the first from a partial sort with a random pivot, so the page holds s1 or s3
+            '1 RequestedJoinBagFetchSquad static page1 offset1 sort fetch=[:]': ~/s[13]\[m:lazy\|c:lazy\] T=4/, // Hibernate 7: s2[m:lazy|c:lazy] T=2
             '1 RequestedJoinBagFetchSquad findAllWhere sort fetch=[:]': 'null',
             '1 RequestedJoinBagFetchSquad static list sort members.name fetch join': 's3[m:|c:lazy]+s1[m:m1,m2|c:lazy]+s2[m:m3|c:lazy]',
             '1 RequestedJoinBagFetchSquad static list sort name fetch join': 's1[m:m1,m2|c:lazy]+s2[m:m3|c:lazy]+s3[m:|c:lazy]',
-            '1 RequestedJoinBagFetchTeam criteria {join members; order members.badge.name}': 's1[m:lazy|c:lazy]+s2[m:lazy|c:lazy]', // Hibernate 7: s1[m:m1,m2|c:lazy]+s2[m:m3|c:lazy]
-            '1 RequestedJoinBagFetchTeam criteria {join members; order members.badge.name desc}': 's2[m:lazy|c:lazy]+s1[m:lazy|c:lazy]', // Hibernate 7: s2[m:m3|c:lazy]+s1[m:m1,m2|c:lazy]
-            '1 RequestedJoinBagFetchTeam criteria sort arg {join members LEFT}': 's1[m:m1|c:lazy]+s2[m:m3|c:lazy] T=2', // Hibernate 7: s1[m:m1,m2|c:lazy]+s2[m:m3|c:lazy] T=2
-            '1 RequestedJoinBagFetchTeam criteria sort arg {join members}': 's1[m:lazy|c:lazy]+s2[m:lazy|c:lazy] T=2', // Hibernate 7: s1[m:m1,m2|c:lazy]+s2[m:m3|c:lazy] T=2
-            '1 RequestedJoinBagFetchTeam criteria page10 {join members; order members.badge.name}': 's1[m:lazy|c:lazy]+s2[m:lazy|c:lazy] T=2', // Hibernate 7: s1[m:m1,m2|c:lazy]+s2[m:m3|c:lazy] T=2
-            '1 RequestedJoinBagFetchTeam criteria count {join members; order members.badge.name}': 'ERR:SQLGrammarException/JdbcSQLSyntaxErrorException', // Hibernate 7: 2; Hibernate 5 message: Column "BADGE_ALIA2_.NAME" must be in the GROUP BY list
-            '1 RequestedJoinBagFetchTeam detached join members sort': 's1[m:lazy|c:lazy]+s2[m:lazy|c:lazy]', // Hibernate 7: s1[m:m1,m2|c:lazy]+s2[m:m3|c:lazy]
-            '1 RequestedJoinBagFetchTeam where join members sort': 's1[m:lazy|c:lazy]+s2[m:lazy|c:lazy]', // Hibernate 7: s1[m:m1,m2|c:lazy]+s2[m:m3|c:lazy]
-            '1 RequestedJoinBagFetchTeam finder fetch join sort': 's1[m:lazy|c:lazy]+s2[m:lazy|c:lazy]', // Hibernate 7: s1[m:m1,m2|c:lazy]+s2[m:m3|c:lazy]
-            '1 RequestedJoinBagFetchTeam finder fetch LEFT sort': 's1[m:lazy|c:lazy]+s2[m:lazy|c:lazy]', // Hibernate 7: s1[m:m1,m2|c:lazy]+s2[m:m3|c:lazy]
-            '1 RequestedJoinBagFetchTeam static list sort fetch=[members:join]': 's1[m:m1|c:lazy]+s2[m:m3|c:lazy]',
-            '1 RequestedJoinBagFetchTeam static list sort desc fetch=[members:join]': 's2[m:m3|c:lazy]+s1[m:m1|c:lazy]',
-            '1 RequestedJoinBagFetchTeam static page10 sort fetch=[members:join]': 's1[m:m1|c:lazy]+s2[m:m3|c:lazy] T=2',
-            '1 RequestedJoinBagFetchTeam static page1 sort fetch=[members:join]': 's1[m:m1|c:lazy] T=2',
-            '1 RequestedJoinBagFetchTeam static page1 offset1 sort fetch=[members:join]': 's2[m:m3|c:lazy] T=2',
+            '1 RequestedJoinBagFetchTeam criteria {join members; order members.badge.name}': 's1[m:m1,m2|c:lazy]+s3[m:|c:lazy]+s1[m:m1,m2|c:lazy]+s2[m:m3|c:lazy]', // Hibernate 7: s1[m:m1,m2|c:lazy]+s3[m:|c:lazy]+s2[m:m3|c:lazy]
+            '1 RequestedJoinBagFetchTeam criteria {join members; order members.badge.name desc}': 's2[m:m3|c:lazy]+s1[m:m1,m2|c:lazy]+s1[m:m1,m2|c:lazy]+s3[m:|c:lazy]', // Hibernate 7: s2[m:m3|c:lazy]+s1[m:m1,m2|c:lazy]+s3[m:|c:lazy]
+            '1 RequestedJoinBagFetchTeam criteria sort arg {join members LEFT}': 's1[m:m1,m2|c:lazy]+s3[m:|c:lazy]+s1[m:m1,m2|c:lazy]+s2[m:m3|c:lazy] T=4', // Hibernate 7: s1[m:m1,m2|c:lazy]+s3[m:|c:lazy]+s2[m:m3|c:lazy] T=3
+            '1 RequestedJoinBagFetchTeam criteria sort arg {join members}': 's1[m:m1,m2|c:lazy]+s3[m:|c:lazy]+s1[m:m1,m2|c:lazy]+s2[m:m3|c:lazy] T=4', // Hibernate 7: s1[m:m1,m2|c:lazy]+s3[m:|c:lazy]+s2[m:m3|c:lazy] T=3
+            '1 RequestedJoinBagFetchTeam criteria page10 {join members; order members.badge.name}': 's1[m:m1,m2|c:lazy]+s3[m:|c:lazy]+s1[m:m1,m2|c:lazy]+s2[m:m3|c:lazy] T=4', // Hibernate 7: s1[m:m1,m2|c:lazy]+s3[m:|c:lazy]+s2[m:m3|c:lazy] T=3
+            '1 RequestedJoinBagFetchTeam criteria count {join members; order members.badge.name}': 'ERR:SQLGrammarException/JdbcSQLSyntaxErrorException', // Hibernate 7: 3; Hibernate 5 message: Column "BADGE_ALIA2_.NAME" must be in the GROUP BY list
+            '1 RequestedJoinBagFetchTeam detached join members sort': 's1[m:m1,m2|c:lazy]+s3[m:|c:lazy]+s2[m:m3|c:lazy]',
+            '1 RequestedJoinBagFetchTeam where join members sort': 's1[m:m1,m2|c:lazy]+s3[m:|c:lazy]+s2[m:m3|c:lazy]',
+            '1 RequestedJoinBagFetchTeam finder fetch join sort': 's1[m:m1,m2|c:lazy]+s3[m:|c:lazy]+s2[m:m3|c:lazy]',
+            '1 RequestedJoinBagFetchTeam finder fetch LEFT sort': 's1[m:m1,m2|c:lazy]+s3[m:|c:lazy]+s2[m:m3|c:lazy]',
+            '1 RequestedJoinBagFetchTeam static list sort fetch=[members:join]': 's1[m:m1,m2|c:lazy]+s3[m:|c:lazy]+s2[m:m3|c:lazy]',
+            '1 RequestedJoinBagFetchTeam static list sort desc fetch=[members:join]': 's2[m:m3|c:lazy]+s1[m:m1,m2|c:lazy]+s3[m:|c:lazy]',
+            '1 RequestedJoinBagFetchTeam static page10 sort fetch=[members:join]': 's1[m:m1,m2|c:lazy]+s3[m:|c:lazy]+s2[m:m3|c:lazy] T=3',
+            '1 RequestedJoinBagFetchTeam static page1 sort fetch=[members:join]': 's1[m:m1,m2|c:lazy] T=3',
+            '1 RequestedJoinBagFetchTeam static page1 offset1 sort fetch=[members:join]': 's3[m:|c:lazy] T=3',
             '1 RequestedJoinBagFetchTeam findAllWhere sort fetch=[members:join]': 'null',
-            '1 RequestedJoinBagFetchTeam static list sort fetch=[members:eager]': 's1[m:m1|c:lazy]+s2[m:m3|c:lazy]',
-            '1 RequestedJoinBagFetchTeam static list sort desc fetch=[members:eager]': 's2[m:m3|c:lazy]+s1[m:m1|c:lazy]',
-            '1 RequestedJoinBagFetchTeam static page10 sort fetch=[members:eager]': 's1[m:m1|c:lazy]+s2[m:m3|c:lazy] T=2',
-            '1 RequestedJoinBagFetchTeam static page1 sort fetch=[members:eager]': 's1[m:m1|c:lazy] T=2',
-            '1 RequestedJoinBagFetchTeam static page1 offset1 sort fetch=[members:eager]': 's2[m:m3|c:lazy] T=2',
+            '1 RequestedJoinBagFetchTeam static list sort fetch=[members:eager]': 's1[m:m1,m2|c:lazy]+s3[m:|c:lazy]+s2[m:m3|c:lazy]',
+            '1 RequestedJoinBagFetchTeam static list sort desc fetch=[members:eager]': 's2[m:m3|c:lazy]+s1[m:m1,m2|c:lazy]+s3[m:|c:lazy]',
+            '1 RequestedJoinBagFetchTeam static page10 sort fetch=[members:eager]': 's1[m:m1,m2|c:lazy]+s3[m:|c:lazy]+s2[m:m3|c:lazy] T=3',
+            '1 RequestedJoinBagFetchTeam static page1 sort fetch=[members:eager]': 's1[m:m1,m2|c:lazy] T=3',
+            '1 RequestedJoinBagFetchTeam static page1 offset1 sort fetch=[members:eager]': 's3[m:|c:lazy] T=3',
             '1 RequestedJoinBagFetchTeam findAllWhere sort fetch=[members:eager]': 'null',
-            '1 RequestedJoinBagFetchTeam static list sort fetch=[members:LEFT]': 's1[m:m1|c:lazy]+s2[m:m3|c:lazy]', // Hibernate 7: s1[m:m1,m2|c:lazy]+s2[m:m3|c:lazy]
-            '1 RequestedJoinBagFetchTeam static list sort desc fetch=[members:LEFT]': 's2[m:m3|c:lazy]+s1[m:m1|c:lazy]', // Hibernate 7: s2[m:m3|c:lazy]+s1[m:m1,m2|c:lazy]
-            '1 RequestedJoinBagFetchTeam static page10 sort fetch=[members:LEFT]': 's1[m:m1|c:lazy]+s2[m:m3|c:lazy] T=2', // Hibernate 7: s1[m:m1,m2|c:lazy]+s2[m:m3|c:lazy] T=2
-            '1 RequestedJoinBagFetchTeam static page1 sort fetch=[members:LEFT]': 's1[m:m1|c:lazy] T=2', // Hibernate 7: s1[m:m1,m2|c:lazy] T=2
-            '1 RequestedJoinBagFetchTeam static page1 offset1 sort fetch=[members:LEFT]': 's2[m:m3|c:lazy] T=2',
+            '1 RequestedJoinBagFetchTeam static list sort fetch=[members:LEFT]': 's1[m:m1,m2|c:lazy]+s3[m:|c:lazy]+s2[m:m3|c:lazy]',
+            '1 RequestedJoinBagFetchTeam static list sort desc fetch=[members:LEFT]': 's2[m:m3|c:lazy]+s1[m:m1,m2|c:lazy]+s3[m:|c:lazy]',
+            '1 RequestedJoinBagFetchTeam static page10 sort fetch=[members:LEFT]': 's1[m:m1,m2|c:lazy]+s3[m:|c:lazy]+s2[m:m3|c:lazy] T=3',
+            '1 RequestedJoinBagFetchTeam static page1 sort fetch=[members:LEFT]': 's1[m:m1,m2|c:lazy] T=3',
+            '1 RequestedJoinBagFetchTeam static page1 offset1 sort fetch=[members:LEFT]': 's3[m:|c:lazy] T=3',
             '1 RequestedJoinBagFetchTeam findAllWhere sort fetch=[members:LEFT]': 'null',
-            '1 RequestedJoinBagFetchTeam static list sort fetch=[members:INNER]': 's1[m:m1|c:lazy]+s2[m:m3|c:lazy]', // Hibernate 7: s1[m:m1,m2|c:lazy]+s2[m:m3|c:lazy]
-            '1 RequestedJoinBagFetchTeam static list sort desc fetch=[members:INNER]': 's2[m:m3|c:lazy]+s1[m:m1|c:lazy]', // Hibernate 7: s2[m:m3|c:lazy]+s1[m:m1,m2|c:lazy]
-            '1 RequestedJoinBagFetchTeam static page10 sort fetch=[members:INNER]': 's1[m:m1|c:lazy]+s2[m:m3|c:lazy] T=2', // Hibernate 7: s1[m:m1,m2|c:lazy]+s2[m:m3|c:lazy] T=2
-            '1 RequestedJoinBagFetchTeam static page1 sort fetch=[members:INNER]': 's1[m:m1|c:lazy] T=2', // Hibernate 7: s1[m:m1,m2|c:lazy] T=2
+            '1 RequestedJoinBagFetchTeam static list sort fetch=[members:INNER]': 's1[m:m1,m2|c:lazy]+s2[m:m3|c:lazy]',
+            '1 RequestedJoinBagFetchTeam static list sort desc fetch=[members:INNER]': 's2[m:m3|c:lazy]+s1[m:m1,m2|c:lazy]',
+            '1 RequestedJoinBagFetchTeam static page10 sort fetch=[members:INNER]': 's1[m:m1,m2|c:lazy]+s2[m:m3|c:lazy] T=2',
+            '1 RequestedJoinBagFetchTeam static page1 sort fetch=[members:INNER]': 's1[m:m1,m2|c:lazy] T=2',
             '1 RequestedJoinBagFetchTeam static page1 offset1 sort fetch=[members:INNER]': 's2[m:m3|c:lazy] T=2',
             '1 RequestedJoinBagFetchTeam findAllWhere sort fetch=[members:INNER]': 'null',
-            '1 RequestedJoinBagFetchTeam static list sort fetch=[:]': 's1[m:lazy|c:lazy]+s2[m:lazy|c:lazy]',
-            '1 RequestedJoinBagFetchTeam static list sort desc fetch=[:]': 's2[m:lazy|c:lazy]+s1[m:lazy|c:lazy]',
-            '1 RequestedJoinBagFetchTeam static page10 sort fetch=[:]': 's1[m:lazy|c:lazy]+s2[m:lazy|c:lazy] T=2',
-            '1 RequestedJoinBagFetchTeam static page1 sort fetch=[:]': 's1[m:lazy|c:lazy] T=2',
-            '1 RequestedJoinBagFetchTeam static page1 offset1 sort fetch=[:]': 's2[m:lazy|c:lazy] T=2',
+            '1 RequestedJoinBagFetchTeam static list sort fetch=[:]': 's1[m:lazy|c:lazy]+s3[m:lazy|c:lazy]+s1[m:lazy|c:lazy]+s2[m:lazy|c:lazy]', // Hibernate 7: s1[m:lazy|c:lazy]+s2[m:lazy|c:lazy]
+            '1 RequestedJoinBagFetchTeam static list sort desc fetch=[:]': 's2[m:lazy|c:lazy]+s1[m:lazy|c:lazy]+s1[m:lazy|c:lazy]+s3[m:lazy|c:lazy]', // Hibernate 7: s2[m:lazy|c:lazy]+s1[m:lazy|c:lazy]
+            '1 RequestedJoinBagFetchTeam static page10 sort fetch=[:]': 's1[m:lazy|c:lazy]+s3[m:lazy|c:lazy]+s1[m:lazy|c:lazy]+s2[m:lazy|c:lazy] T=4', // Hibernate 7: s1[m:lazy|c:lazy]+s2[m:lazy|c:lazy] T=2
+            '1 RequestedJoinBagFetchTeam static page1 sort fetch=[:]': 's1[m:lazy|c:lazy] T=4', // Hibernate 7: s1[m:lazy|c:lazy] T=2
+            '1 RequestedJoinBagFetchTeam static page1 offset1 sort fetch=[:]': ~/s[13]\[m:lazy\|c:lazy\] T=4/, // Hibernate 7: s2[m:lazy|c:lazy] T=2
             '1 RequestedJoinBagFetchTeam findAllWhere sort fetch=[:]': 'null',
             '1 RequestedJoinBagFetchTeam static list sort members.name fetch join': 's3[m:|c:lazy]+s1[m:m1,m2|c:lazy]+s2[m:m3|c:lazy]',
             '1 RequestedJoinBagFetchTeam static list sort name fetch join': 's1[m:m1,m2|c:lazy]+s2[m:m3|c:lazy]+s3[m:|c:lazy]',
@@ -235,7 +237,6 @@ class RequestedJoinBagFetchSpec extends GrailsDataTckSpec<GrailsDataHibernate5Tc
     ]
 
     void setupSpec() {
-        manager.configuration['grails.gorm.leftJoinAssociationSort'] = false
         manager.configuration['grails.gorm.default.mapping'] = { id generator: 'identity' }
         manager.registerDomainClasses(RequestedJoinBagFetchSquad, RequestedJoinBagFetchMember, RequestedJoinBagFetchBadge, RequestedJoinBagFetchCoach, RequestedJoinBagFetchTeam)
     }
@@ -333,7 +334,7 @@ class RequestedJoinBagFetchSpec extends GrailsDataTckSpec<GrailsDataHibernate5Tc
         calls1()
 
         expect:
-        attempt(calls[key]) == EXPECTED[key]
+        EXPECTED[key] instanceof Pattern ? attempt(calls[key]) ==~ EXPECTED[key] : attempt(calls[key]) == EXPECTED[key]
 
         where:
         key << keysOf('1 ')

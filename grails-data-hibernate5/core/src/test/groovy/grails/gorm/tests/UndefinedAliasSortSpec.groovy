@@ -34,13 +34,7 @@ import jakarta.persistence.criteria.JoinType
  */
 class UndefinedAliasSortSpec extends GrailsDataTckSpec<GrailsDataHibernate5TckManager> {
 
-    protected boolean isLeftJoinSort() {
-        true
-    }
-
     void setupSpec() {
-        // a sort through an association keeps the instances without it with this setting
-        manager.configuration['grails.gorm.leftJoinAssociationSort'] = leftJoinSort
         manager.registerDomainClasses(Club, Team, Player, Contract,
                                       AssociationSortAuthor, AssociationSortBook, AssociationSortPublisher, AssociationSortAward)
     }
@@ -150,10 +144,10 @@ class UndefinedAliasSortSpec extends GrailsDataTckSpec<GrailsDataHibernate5TckMa
         expect:
         criteria.list(sort: 'club.name')*.name - 'Alias M' == ['Alias Z', 'Alias A']
         criteria.sort('club.name').list()*.name - 'Alias M' == ['Alias Z', 'Alias A']
-        criteria.list(sort: 'club.name', max: 10).totalCount == (leftJoinSort ? 3 : 2)
+        criteria.list(sort: 'club.name', max: 10).totalCount == 3
     }
 
-    void 'a root-alias sort through an association of #api follows the compatibility setting'() {
+    void 'a root-alias sort through an association of #api keeps the team without a club'() {
         given:
         new Team(name: 'Unattached First Team').save(failOnError: true, flush: true)
         manager.session.clear()
@@ -162,7 +156,7 @@ class UndefinedAliasSortSpec extends GrailsDataTckSpec<GrailsDataHibernate5TckMa
         final results = query.call()
 
         then:
-        ('Unattached First Team' in results*.name) == leftJoinSort
+        'Unattached First Team' in results*.name
         results*.name - 'Unattached First Team' == ['Manchester United First Team', 'Chelsea First Team', 'Arsenal First Team']
 
         where:
@@ -309,7 +303,7 @@ class UndefinedAliasSortSpec extends GrailsDataTckSpec<GrailsDataHibernate5TckMa
         when:
         final results = criteria.list(arguments)
 
-        then: 'the sort uses the requested left join, with the compatibility setting or without it'
+        then: 'the sort uses the requested left join'
         'Unpublished' in results*.title
         results*.title - 'Unpublished' == ['Published by X', 'Published by Y']
         !paged || results.totalCount == 3
