@@ -19,12 +19,17 @@
 package grails.orm;
 
 import java.beans.PropertyDescriptor;
+import java.util.ArrayList;
 import java.util.Collection;
+import java.util.HashSet;
+import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 import groovy.lang.Closure;
 import groovy.lang.MetaMethod;
 
+import jakarta.persistence.FetchType;
 import jakarta.persistence.criteria.JoinType;
 import jakarta.persistence.metamodel.Attribute;
 import jakarta.persistence.metamodel.EntityType;
@@ -52,6 +57,25 @@ public class CriteriaMethodInvoker {
     private static final Object UNHANDLED = new Object();
 
     private final HibernateCriteriaBuilder builder;
+
+    // the associations of the queried class whose block or alias is given a join type, which the fetch argument keeps
+    private final Set<String> typedJoins = new HashSet<>();
+
+    // the number of and, or and not closures that the builder is evaluating, see evaluatedByBuilder
+    private int junctionDepth;
+
+    // the path from the queried class of the association block that the builder is evaluating
+    private String blockPath = "";
+
+    // the joins of the association blocks inside a junction inside another block, see joinBlocksInJunctions
+    private final List<BlockJoin> blockJoinsInJunctions = new ArrayList<>();
+
+    /**
+     * The join that an association block inside a junction inside another block makes, with the criteria of the
+     * enclosing block, and the path of the association from the queried class.
+     */
+    private record BlockJoin(DetachedCriteria<?> container, String association, JoinType joinType, String path) {
+    }
 
     public CriteriaMethodInvoker(HibernateCriteriaBuilder builder) {
         this.builder = builder;
@@ -83,6 +107,23 @@ public class CriteriaMethodInvoker {
             return UNHANDLED;
         }
 
+        try {
+            return runCriteriaConstruction(method, args);
+        } finally {
+            builder.resetQueryState();
+        }
+    }
+
+    /**
+     * Forgets the joins of the query that has run, also when the builder ran it without a closure, so that they
+     * do not reach the next query of the builder.
+     */
+    void resetQueryState() {
+        typedJoins.clear();
+        blockJoinsInJunctions.clear();
+    }
+
+    private Object runCriteriaConstruction(CriteriaMethods method, Object... args) {
         HibernateQuery hibernateQuery = builder.getHibernateQuery();
         switch (method) {
             case GET_CALL -> builder.setUniqueResult(true);
@@ -104,8 +145,14 @@ public class CriteriaMethodInvoker {
                 }
             }
             invokeClosureNode(args[1]);
+            joinBlocksInJunctions(hibernateQuery);
+            if (args[0] instanceof Map<?, ?> map) {
+                // the fetch argument is read last, so it replaces what the criteria request for the same association
+                applyFetchArgument(hibernateQuery, map.get(HibernateQueryArgument.FETCH.value()), typedJoins);
+            }
         } else {
             invokeClosureNode(args[0]);
+            joinBlocksInJunctions(hibernateQuery);
         }
 
         Object result;
@@ -151,6 +198,33 @@ public class CriteriaMethodInvoker {
         return result;
     }
 
+    /**
+     * Applies the {@code fetch} argument of {@code list}: a join type joins and fetches the association with that
+     * join type, and a fetch mode fetches it with a left join or leaves it to be loaded when it is read. A join type
+     * does not replace one given to a block or an alias of the association of the queried class.
+     */
+    private static void applyFetchArgument(HibernateQuery hibernateQuery, Object fetch, Set<String> typedJoins) {
+        if (!(fetch instanceof Map<?, ?> fetchMap)) {
+            return;
+        }
+        fetchMap.forEach((association, value) -> {
+            String path = String.valueOf(association);
+            if (value instanceof JoinType joinType) {
+                if (!typedJoins.contains(path)) {
+                    hibernateQuery.join(path, joinType);
+                    hibernateQuery.fetchedByArgument(path);
+                }
+            }
+            else if ((value instanceof FetchType fetchType ? fetchType : DynamicFinder.getFetchMode(value)) == FetchType.EAGER) {
+                hibernateQuery.join(path);
+                hibernateQuery.fetchedByArgument(path);
+            }
+            else {
+                hibernateQuery.getDetachedCriteria().select(path);
+            }
+        });
+    }
+
     protected Object tryMetaMethod(String name, Object... args) {
         MetaMethod metaMethod = builder.getMetaClass().getMetaMethod(name, args);
         if (metaMethod != null) {
@@ -172,17 +246,24 @@ public class CriteriaMethodInvoker {
         if (method != null) {
             switch (method) {
                 case AND:
-                    hibernateQuery.and(callable);
+                    hibernateQuery.and(evaluatedByBuilder(callable));
                     return name;
                 case OR:
-                    hibernateQuery.or(callable);
+                    hibernateQuery.or(evaluatedByBuilder(callable));
                     return name;
                 case NOT:
-                    hibernateQuery.not(callable);
+                    hibernateQuery.not(evaluatedByBuilder(callable));
                     return name;
                 case PROJECTIONS:
                     if (args.length == 1 && (args[0] instanceof Closure)) {
-                        invokeClosureNode(callable);
+                        if (isInJunction()) {
+                            // inside and, or and not, projections are those of the criteria, as they were when the
+                            // criteria evaluated the closure of the junction themselves, so the query still returns
+                            // the queried class
+                            hibernateQuery.getDetachedCriteria().projections(callable);
+                        } else {
+                            invokeClosureNode(callable);
+                        }
                         return name;
                     }
                     break;
@@ -208,44 +289,199 @@ public class CriteriaMethodInvoker {
                 Class<?> oldTargetClass = builder.getTargetClass();
                 Class<?> associationClass = builder.getClassForAssociationType(attribute);
                 builder.setTargetClass(associationClass);
-                if (!embedded) {
-                    JoinType joinType;
-                    if (hasMoreThanOneArg) {
-                        joinType = builder.convertFromInt((Integer) args[0]);
-                    } else if (associationClass.equals(oldTargetClass)) {
-                        joinType = JoinType.LEFT; // default to left join if joining on the same table
-                    } else {
-                        joinType = builder.convertFromInt(0);
-                    }
-
-                    hibernateQuery.join(name, joinType);
-                }
-
-                GrailsHibernatePersistentEntity parentEntity = (GrailsHibernatePersistentEntity)
-                        hibernateQuery.getSession().getMappingContext().getPersistentEntity(oldTargetClass.getName());
-                PersistentProperty<?> property = parentEntity.getPropertyByName(name);
-                if (property instanceof Association<?> association) {
-                    DetachedAssociationCriteria<?> associationCriteria =
-                            new DetachedAssociationCriteria<>(associationClass, association);
+                try {
                     DetachedCriteria<?> oldDetachedCriteria = hibernateQuery.getDetachedCriteria();
-                    hibernateQuery.setDetachedCriteria(associationCriteria);
-                    try {
-                        invokeClosureNode(callable);
-                    } finally {
-                        hibernateQuery.setDetachedCriteria(oldDetachedCriteria);
+                    boolean requestedJoinType = requestsJoinType(oldDetachedCriteria, name);
+                    String enclosingPath = blockPath;
+                    String path = enclosingPath.isEmpty() ? name : enclosingPath + '.' + name;
+                    // a block inside a junction inside another block is joined once the closure of the query has
+                    // been evaluated, see joinBlocksInJunctions
+                    boolean joinedLater = junctionDepth > 0 && oldDetachedCriteria instanceof DetachedAssociationCriteria<?>;
+                    if (!embedded) {
+                        if (hasMoreThanOneArg) {
+                            // a block inside a junction keeps the join type that the query already requests for its
+                            // association, also over a join type of its own, so the junction can match the rows of
+                            // that join
+                            if (joinedLater) {
+                                blockJoinsInJunctions.add(new BlockJoin(oldDetachedCriteria, name,
+                                        builder.convertFromInt((Integer) args[0]), path));
+                            } else if (junctionDepth == 0 || !requestedJoinType) {
+                                if (junctionDepth > 0) {
+                                    joinWithoutFetch(oldDetachedCriteria, name, builder.convertFromInt((Integer) args[0]));
+                                } else {
+                                    joinBlock(hibernateQuery, oldDetachedCriteria, name, builder.convertFromInt((Integer) args[0]));
+                                }
+                                if (!(oldDetachedCriteria instanceof DetachedAssociationCriteria<?>)) {
+                                    typedJoins.add(name);
+                                }
+                            } else if (!(oldDetachedCriteria instanceof DetachedAssociationCriteria<?>)) {
+                                // the block keeps the join type that the query requests, and its own join type
+                                // still keeps the fetch argument from replacing that one
+                                typedJoins.add(name);
+                            }
+                        } else if (!requestedJoinType) {
+                            if (associationClass.equals(oldTargetClass) && joinedLater) {
+                                blockJoinsInJunctions.add(new BlockJoin(oldDetachedCriteria, name, JoinType.LEFT, path));
+                            } else if (associationClass.equals(oldTargetClass) && junctionDepth > 0) {
+                                joinWithoutFetch(oldDetachedCriteria, name, JoinType.LEFT);
+                            } else if (associationClass.equals(oldTargetClass)) {
+                                // default to left join on the same table
+                                joinBlock(hibernateQuery, oldDetachedCriteria, name, JoinType.LEFT);
+                            } else if (!(oldDetachedCriteria instanceof DetachedAssociationCriteria<?>) && junctionDepth == 0) {
+                                // The block declares its default inner join in the plan. Do not record that
+                                // default as a caller-requested type that could override a root path request.
+                                // A block inside another block is joined for its criteria and fetches nothing.
+                                hibernateQuery.join(name);
+                            }
+                        }
                     }
-                    hibernateQuery.add((Query.Criterion) associationCriteria);
-                } else {
-                    // Fallback for non-GORM associations if any
-                    hibernateQuery.in(name, new DetachedCriteria<>(associationClass).build(callable));
-                }
 
-                builder.setTargetClass(oldTargetClass);
+                    GrailsHibernatePersistentEntity parentEntity = (GrailsHibernatePersistentEntity)
+                            hibernateQuery.getSession().getMappingContext().getPersistentEntity(oldTargetClass.getName());
+                    PersistentProperty<?> property = parentEntity.getPropertyByName(name);
+                    if (property instanceof Association<?> association) {
+                        DetachedAssociationCriteria<?> associationCriteria =
+                                new DetachedAssociationCriteria<>(associationClass, association);
+                        hibernateQuery.setDetachedCriteria(associationCriteria);
+                        blockPath = path;
+                        try {
+                            invokeClosureNode(callable);
+                        } finally {
+                            hibernateQuery.setDetachedCriteria(oldDetachedCriteria);
+                            blockPath = enclosingPath;
+                        }
+                        if (!embedded) {
+                            // the orders of the block sort the query, in the place they were declared in
+                            moveOrdersOutOf(associationCriteria, hibernateQuery);
+                        }
+                        hibernateQuery.add((Query.Criterion) associationCriteria);
+                    } else {
+                        // Fallback for non-GORM associations if any
+                        hibernateQuery.in(name, new DetachedCriteria<>(associationClass).build(callable));
+                    }
+
+                } finally {
+                    builder.setTargetClass(oldTargetClass);
+                }
 
                 return name;
             }
         }
         return UNHANDLED;
+    }
+
+    /**
+     * Whether criteria request a join type for a path, also one that a later join, select or fetch mode replaced.
+     */
+    private static boolean requestsJoinType(DetachedCriteria<?> criteria, String path) {
+        return criteria.getJoinTypes().containsKey(path) || criteria.getSupersededJoinTypes().containsKey(path);
+    }
+
+    /**
+     * Joins the association of each block inside a junction inside another block with the join type of the block,
+     * once the closure of the query has been evaluated, unless the query requests a join type for the path of the
+     * block from the queried class, or the enclosing block for its association, before or after the junction. The
+     * request then takes the place of the join type of the block, as it does for a block of an association of the
+     * queried class, whose join type the query keeps for the same path. The join type is given to the criteria of
+     * the enclosing block only, not through the query, which would also fetch an association of the queried class
+     * that has the name of the association of the block.
+     */
+    private void joinBlocksInJunctions(HibernateQuery hibernateQuery) {
+        DetachedCriteria<?> criteria = hibernateQuery.getDetachedCriteria();
+        try {
+            for (BlockJoin join : blockJoinsInJunctions) {
+                if (!requestsJoinType(criteria, join.path()) && !requestsJoinType(join.container(), join.association())) {
+                    joinWithoutFetch(join.container(), join.association(), join.joinType());
+                }
+            }
+        } finally {
+            blockJoinsInJunctions.clear();
+        }
+    }
+
+    /**
+     * Joins the association of a block, or of a join, inside a junction, or inside a junction inside another block,
+     * with a join type for the criteria only, so that it fetches nothing, as on 8.0.0: a fetch would fill a bag once for each element
+     * that the block matches, and two blocks of bags would fetch two bags. The join type is recorded as one that a
+     * fetch mode replaced, which the join that the criteria make keeps, unless the query fetches the association.
+     */
+    static void joinWithoutFetch(DetachedCriteria<?> criteria, String name, JoinType joinType) {
+        boolean fetched = criteria.getFetchStrategies().get(name) == FetchType.EAGER;
+        criteria.join(name, joinType);
+        if (!fetched) {
+            criteria.select(name);
+        }
+    }
+
+    /**
+     * Joins the association of a block with a join type. A block inside another block is joined for its criteria and
+     * fetches nothing, as on 8.0.x: its join type is recorded as one that a fetch mode replaced, which the join that the
+     * criteria of the block make keeps. An association that the query fetches already stays fetched.
+     */
+    private static void joinBlock(HibernateQuery hibernateQuery, DetachedCriteria<?> container, String name, JoinType joinType) {
+        boolean joinedWithoutFetch = container instanceof DetachedAssociationCriteria<?> &&
+                container.getFetchStrategies().get(name) != FetchType.EAGER;
+        hibernateQuery.join(name, joinType);
+        if (joinedWithoutFetch) {
+            container.select(name);
+        }
+    }
+
+    /**
+     * Moves the orders of an association block to the criteria that enclose the block. Only the orders of the root
+     * criteria reach the query, so an order that stayed in its block had no effect. The order sorts by the property
+     * through the association, as with Hibernate 5, and reuses the join of the block.
+     */
+    private static void moveOrdersOutOf(DetachedAssociationCriteria<?> block, HibernateQuery hibernateQuery) {
+        String associationPath = block.getAssociationPath();
+        for (Query.Order order : block.getOrders()) {
+            Query.Order enclosing = new Query.Order(associationPath + '.' + order.getProperty(), order.getDirection());
+            if (order.isIgnoreCase()) {
+                enclosing.ignoreCase();
+            }
+            hibernateQuery.order(enclosing);
+        }
+        block.getOrders().clear();
+    }
+
+    /**
+     * Records that an alias of an association of the queried class is given a join type.
+     */
+    void typedJoin(String path) {
+        typedJoins.add(path);
+    }
+
+    /**
+     * Returns a closure that has the builder evaluate the closure of {@code and}, {@code or} or {@code not}, as it
+     * evaluates every other closure of a criteria query. The criteria that open the junction would evaluate it
+     * themselves, so an association block inside the junction would not be a block of the builder: a join type
+     * given to it would be ignored, and its orders would stay in the block. A block still keeps the join type that
+     * the query requests for its association, or for its path when it is inside another block, also over a join type
+     * of its own, see joinBlocksInJunctions.
+     */
+    Closure<?> evaluatedByBuilder(Closure<?> callable) {
+        return new Closure<Object>(builder) {
+
+            private static final long serialVersionUID = 1L;
+
+            @SuppressWarnings("unused") // called reflectively by the Groovy runtime as the closure body
+            public Object doCall() {
+                junctionDepth++;
+                try {
+                    invokeClosureNode(callable);
+                } finally {
+                    junctionDepth--;
+                }
+                return null;
+            }
+        };
+    }
+
+    /**
+     * Whether the builder is evaluating the closure of {@code and}, {@code or} or {@code not}, see evaluatedByBuilder.
+     */
+    boolean isInJunction() {
+        return junctionDepth > 0;
     }
 
     @SuppressWarnings("PMD.DataflowAnomalyAnalysis")
