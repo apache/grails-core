@@ -945,14 +945,17 @@ ${importStatements}
 
     /**
      * The tokens that {@code processResources} replaces in the resources, such as {@code @info.app.version@} in
-     * {@code application.yml}.
+     * {@code application.yml}. They are read when the task runs, not when it is configured, so that they have the
+     * version that the build script sets, even if the task was realized before the build script set it.
      */
-    protected static Map<String, String> resolveReplaceTokens(Project project, String grailsVersion) {
-        [
-            'info.app.name': project.name,
-            'info.app.version': project.version?.toString(),
-            'info.app.grailsVersion': grailsVersion
-        ]
+    protected static Provider<Map<String, String>> resolveReplaceTokens(Project project, String grailsVersion) {
+        project.provider {
+            [
+                'info.app.name': project.name,
+                'info.app.version': project.version?.toString(),
+                'info.app.grailsVersion': grailsVersion
+            ] as Map<String, String>
+        }
     }
 
     /**
@@ -989,11 +992,12 @@ ${importStatements}
         testPhases.configureEach { TestPhase phase ->
             SourceSet phaseSourceSet = SourceSets.findSourceSet(project, phase.name)
             project.tasks.named(phaseSourceSet.processResourcesTaskName, ProcessResources).configure { ProcessResources task ->
-                Map<String, String> replaceTokens = resolveReplaceTokens(project, grailsVersion)
+                Provider<Map<String, String>> replaceTokens = resolveReplaceTokens(project, grailsVersion)
                 task.inputs.property('replaceTokens', replaceTokens)
                 task.filesMatching(['**/*.groovy', '**/*.yml', '**/*.xml']) { FileCopyDetails details ->
-                    if (shouldReplaceTokens(details, task.filteringCharset, replaceTokens)) {
-                        details.filter([tokens: replaceTokens], ReplaceTokens)
+                    Map<String, String> tokens = replaceTokens.get()
+                    if (shouldReplaceTokens(details, task.filteringCharset, tokens)) {
+                        details.filter([tokens: tokens], ReplaceTokens)
                     }
                 }
             }
@@ -1020,7 +1024,7 @@ ${importStatements}
                 }
             }
 
-            Map<String, String> replaceTokens = resolveReplaceTokens(project, grailsVersion)
+            Provider<Map<String, String>> replaceTokens = resolveReplaceTokens(project, grailsVersion)
             task.inputs.property('replaceTokens', replaceTokens)
 
             task.from(project.relativePath('src/main/templates')) { spec ->
@@ -1030,18 +1034,24 @@ ${importStatements}
             if (!native2ascii) {
                 task.from(sourceSet.resources) { spec ->
                     spec.include('**/*.properties')
-                    spec.filter(ReplaceTokens, tokens: replaceTokens)
+                    spec.eachFile { FileCopyDetails details ->
+                        details.filter([tokens: replaceTokens.get()], ReplaceTokens)
+                    }
                 }
             } else if (!grailsExt.native2asciiAnt) {
                 task.from(sourceSet.resources) { spec ->
                     spec.include('**/*.properties')
-                    spec.filter(ReplaceTokens, tokens: replaceTokens)
+                    spec.eachFile { FileCopyDetails details ->
+                        details.filter([tokens: replaceTokens.get()], ReplaceTokens)
+                    }
                     spec.filter(EscapeUnicode)
                 }
             }
 
             task.from(sourceSet.resources) { spec ->
-                spec.filter(ReplaceTokens, tokens: replaceTokens)
+                spec.eachFile { FileCopyDetails details ->
+                    details.filter([tokens: replaceTokens.get()], ReplaceTokens)
+                }
                 spec.include('**/*.groovy')
                 spec.include('**/*.yml')
                 spec.include('**/*.xml')
