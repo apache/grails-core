@@ -188,7 +188,7 @@ class QueryCacheOptionSpec extends Specification {
         'a criteria list sorted through a cached association with cache(false)' | datastore | QcBook | { Class t -> t.createCriteria().list(max: 2, sort: 'author.name') { cache(false) } } || 0
         'a static list with cache: false on a cached mapping'        | datastore         | QcCached  | { Class t -> t.list(max: 2, cache: false) }                               || 0
         'a where query with cache: false on a cached mapping'        | datastore         | QcCached  | { Class t -> t.where { name != 'x' }.list(max: 2, cache: false) }         || 0
-        'a criteria list with every query cached, which is put in the cache with its total count' | cachingEverything | QcgPlain  | { Class t -> t.createCriteria().list(max: 2) { } }                        || 2
+        'a criteria list with every query cached, which is itself put in the cache' | cachingEverything | QcgPlain  | { Class t -> t.createCriteria().list(max: 2) { } }                        || 1
         'a criteria list on a cached mapping, which is itself put in the cache'      | datastore         | QcCached  | { Class t -> t.createCriteria().list(max: 2) { } }                        || 1
         'a static list on a cached mapping, which is itself put in the cache'        | datastore         | QcCached  | { Class t -> t.list(max: 2) }                                             || 1
     }
