@@ -1535,9 +1535,9 @@ A view, template or layout is looked up as a path in `grails-app/views` and, whe
 the application (the project directory in development, the web application in a WAR). A name whose path reaches above
 that directory with `..` segments, such as the view `../../../main` given to `render`, or that contains `%`, now names
 no view, as a view that does not exist does. Nor does a name that a resource loader would read as a location of its own,
-such as `file:` or `classpath:` followed by a path, rather than as a path in the application, and `/WEB-INF` is removed
-from the start of a name only where a `/` or `\` follows it, or where it is the whole name. A name that uses `..` and
-stays within it, such as `../shared/main`, works as before.
+such as `file:` or `classpath:` followed by a path, rather than as a path in the application, also once `/WEB-INF` or
+`grails-app/views` is removed from its start. A name that uses `..` and stays within it, such as `../shared/main`, works
+as before.
 
 ==== A JSON or markup view name cannot reach above grails-app/views
 
@@ -1545,3 +1545,82 @@ A JSON (`.gson`) or markup (`.gml`) view or template is resolved as a path in `g
 directory of a binary plugin. A name whose path reaches above that directory with `..` segments, such as the view
 `../../../main` given to `render`, now names no view, as a view that does not exist does. A name that uses `..` and
 stays within it, such as `../shared/_item`, works as before.
+
+==== Log4j 2.25.6 serializes log events and messages in a new form
+
+Grails 7.0.18 manages Log4j 2.25.6, which changes the Java serialized form of `Log4jLogEvent`, `ParameterizedMessage`
+and some other log event and message classes. A log event or message serialized by Log4j 2.25.5 or earlier cannot be
+deserialized by 2.25.6, and one serialized by 2.25.6 cannot be deserialized by 2.25.5 or earlier.
+
+This affects only an application that has `log4j-core` on its classpath, for example through
+`spring-boot-starter-log4j2`, and serializes log events or messages with Java serialization: with the deprecated
+`SerializedLayout`, as a `SocketAppender` that sends events to another JVM can, or in its own code, with an
+`ObjectOutputStream` that writes them to a file, a database, a cache or a message queue. Logging with the default setup
+of a Grails application is not affected: it logs with Logback, and has only `log4j-api` and `log4j-to-slf4j` from
+Log4j, which pass log calls to SLF4J and serialize nothing.
+
+An affected application has to:
+
+* upgrade the applications that serialize the log events or messages together with those that deserialize them, since
+neither version reads the form of the other,
+* let the applications that deserialize them process the events and messages that are still queued, or delete those,
+before it upgrades, and
+* read serialized events and messages that it has stored and still needs with Log4j 2.25.5 or earlier before it
+upgrades, for example to write them out with a text or JSON layout.
+
+==== The `@info.app.*@` tokens are replaced in the integration test resources
+
+`grails-app/conf` is also a resource directory of the integration tests, and `processIntegrationTestResources` copied
+its `application.yml` without replacing the `@info.app.name@`, `@info.app.version@` and `@info.app.grailsVersion@`
+tokens, which `processResources` replaces in the main resources. That copy comes first on the classpath of the
+integration tests, so `info.app.name`, `info.app.version` and `info.app.grailsVersion`, and the name, version and
+Grails version of `grailsApplication.metadata`, were the tokens there, and whenever the application started, every
+plugin was logged as possibly not compatible with the Grails version `@info.app.grailsVersion@`.
+
+`processIntegrationTestResources` now replaces these tokens as `processResources` does, in the `*.groovy`, `*.yml` and
+`*.xml` files of the integration test resources that contain one, so the integration tests read the values of the
+application. The other files are copied unchanged. `grails-app/conf` stays a resource directory of the integration
+tests, so they get the same files as before, including the `spring/resources.groovy` of a plugin, which
+`processResources` of a plugin leaves out. `processResources` and `processIntegrationTestResources` run again when the
+name or version of the project or the Grails version changes. Before, `processResources` could stay up to date and keep
+the old values in `application.yml`.
+
+No setting keeps the tokens: a test that expects them gets the values of the application instead.
+
+==== The `@info.app.*@` tokens get the version that the build script sets, however early their task is realized
+
+`processResources` read the name and version of the project for the `@info.app.*@` tokens when the task was configured,
+which is when the build first realizes it. A build script that realized the task before it set `version`, for example
+with `tasks.withType(ProcessResources) { ... }` or `tasks.named('processResources').get()` above
+`version = '1.2.3'`, got `unspecified` as `info.app.version` in `application.yml`, and so as the version of
+`grailsApplication.metadata`.
+
+`processResources` now reads the tokens when it runs, so it gets the version that the build script sets, however early
+the build realizes it. `processIntegrationTestResources`, which replaces the tokens as of 7.0.18 (see above), reads
+them in the same way. A build that sets `version` in `gradle.properties`, as a generated application does, or before it
+realizes `processResources`, gets the same values as before. No setting keeps the old value.
+
+==== The database cleanup settings given to Gradle reach the tests
+
+The guide turns on the cleanup report and the placement check of `@DatabaseCleanup` with
+`./gradlew integrationTest -Dgrails.testing.cleanup.debug=true -Dgrails.testing.cleanup.validate=true`. The Grails
+Gradle plugin passes a `grails.` system property given to Gradle on to the tests without that prefix, here as
+`testing.cleanup.debug` and `testing.cleanup.validate`, but the cleanup read only the full names, so the command printed
+no report and checked nothing. As of Grails 7.0.18 the cleanup also reads the names without the prefix, when the tests
+do not get the property under its full name.
+
+* With `-Dgrails.testing.cleanup.validate=true` given to Gradle, a specification that has `@DatabaseCleanup` on a method
+that is not a feature method, such as `setup()` or `cleanupSpec()`, and not on its class, now fails with an
+`IllegalStateException` that names the method. Previously it ran, and the annotation on that method had no effect.
+Move the annotation to the feature methods that need the cleanup, or to the class.
+* With `-Dgrails.testing.cleanup.debug=true` given to Gradle, the tests now print the cleanup report after each cleanup.
+* A property that the tests get under its full name decides, as before, whatever is given to Gradle: one that a test
+task sets with `systemProperty('grails.testing.cleanup.validate', 'false')`, or one given to an IDE's test runner as a
+JVM option. To keep the earlier result, leave the property out of the Gradle command, or set it to `false` on the test
+task.
+* With the validation on, a feature method annotated with `@DatabaseCleanup` is now accepted. The check compared the
+names of the features with the names of the methods that Spock generates for them, so it rejected every annotated
+feature method, also when the validation was turned on under the full name.
+
+No compatibility setting is needed to keep the earlier result: the two properties already turn the report and the check
+on and off, and a test task that sets one to `false` under its full name keeps it off.
