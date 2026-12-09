@@ -43,6 +43,42 @@ class JSONParserSpec extends Specification {
         expectedArray == actualArray
     }
 
+    void "a number of more than 1000 characters is kept as a string"() {
+        given:
+        final parser = new JSONParser(new StringReader('{"value": ' + number + '}'))
+
+        when:
+        final value = (parser.parseJSON() as JSONObject).get('value')
+        final type = value.getClass()
+
+        then:
+        type == String
+        value == number
+
+        where:
+        number << ['1' * 1001, '-' + '1' * 1000, '1.' + '5' * 997 + 'e1', '0.' + '5' * 999]
+    }
+
+    void "a number of up to 1000 characters is converted as before"() {
+        given:
+        final parser = new JSONParser(new StringReader('{"value": ' + number + '}'))
+
+        when:
+        final value = (parser.parseJSON() as JSONObject).get('value')
+
+        then:
+        value == expected
+
+        where:
+        number                     | expected
+        '1' * 1000                 | new BigInteger('1' * 1000)
+        '-' + '1' * 999            | new BigInteger('-' + '1' * 999)
+        '1.' + '5' * 996 + 'e1'    | new BigDecimal('1.' + '5' * 996 + 'e1')
+        '0.' + '5' * 998           | Double.valueOf('0.' + '5' * 998)
+        '123'                      | 123
+        '12345678901'              | 12345678901L
+    }
+
     private static InputStream getJsonObjectInputStream(byte[] array) {
         String arrayObjectStr = "{\"array\": ${array}}"
         return new ByteArrayInputStream(arrayObjectStr.getBytes(StandardCharsets.UTF_8))

@@ -20,7 +20,9 @@ package org.grails.orm.hibernate.cfg.domainbinding.util
 
 import groovy.transform.CompileStatic
 import org.hibernate.MappingException
+import org.hibernate.boot.spi.InFlightMetadataCollector
 import org.hibernate.mapping.Column
+import org.hibernate.mapping.PersistentClass
 import org.hibernate.mapping.Table
 
 import org.grails.orm.hibernate.cfg.PropertyConfig
@@ -33,17 +35,31 @@ class CreateKeyForProps {
 
     private final ColumnNameForPropertyAndPathFetcher columnNameForPropertyAndPathFetcher
     private final UniqueKeyForColumnsCreator uniqueKeyForColumnsCreator
+    private final InFlightMetadataCollector metadataCollector
 
     CreateKeyForProps(ColumnNameForPropertyAndPathFetcher columnNameForPropertyAndPathFetcher) {
-        this.columnNameForPropertyAndPathFetcher = columnNameForPropertyAndPathFetcher
-        this.uniqueKeyForColumnsCreator = new UniqueKeyForColumnsCreator()
+        this(columnNameForPropertyAndPathFetcher, new UniqueKeyForColumnsCreator(), null)
+    }
+
+    CreateKeyForProps(
+            ColumnNameForPropertyAndPathFetcher columnNameForPropertyAndPathFetcher,
+            InFlightMetadataCollector metadataCollector) {
+        this(columnNameForPropertyAndPathFetcher, new UniqueKeyForColumnsCreator(), metadataCollector)
     }
 
     protected CreateKeyForProps(
             ColumnNameForPropertyAndPathFetcher columnNameForPropertyAndPathFetcher,
             UniqueKeyForColumnsCreator uniqueKeyForColumnsCreator) {
+        this(columnNameForPropertyAndPathFetcher, uniqueKeyForColumnsCreator, null)
+    }
+
+    protected CreateKeyForProps(
+            ColumnNameForPropertyAndPathFetcher columnNameForPropertyAndPathFetcher,
+            UniqueKeyForColumnsCreator uniqueKeyForColumnsCreator,
+            InFlightMetadataCollector metadataCollector) {
         this.columnNameForPropertyAndPathFetcher = columnNameForPropertyAndPathFetcher
         this.uniqueKeyForColumnsCreator = uniqueKeyForColumnsCreator
+        this.metadataCollector = metadataCollector
     }
 
     void createKeyForProps(HibernatePersistentProperty grailsProp, String path, Table table, String columnName) {
@@ -57,11 +73,9 @@ class CreateKeyForProps {
         PropertyConfig mappedForm = grailsProp.mappedForm
 
         if (mappedForm.isUnique() && mappedForm.isUniqueWithinGroup()) {
-
-            List<Column> keyList = new ArrayList<>()
-            keyList.add(new Column(columnName))
-            addGroupColumns(grailsProp, mappedForm, path, keyList)
-            uniqueKeyForColumnsCreator.createUniqueKeyForColumns(table, keyList)
+            createKeyWhenReady { ->
+                createKeyForGroup(grailsProp, path, table, List.of(new Column(columnName)), mappedForm)
+            }
         }
     }
 
@@ -83,6 +97,20 @@ class CreateKeyForProps {
         if (!mappedForm.isUnique() || columns.isEmpty()) {
             return
         }
+        createKeyWhenReady { -> createKeyForGroup(grailsProp, path, table, columns, mappedForm) }
+    }
+
+    private void createKeyWhenReady(Runnable createKey) {
+        if (metadataCollector == null || metadataCollector.isInSecondPass()) {
+            createKey.run()
+        } else {
+            metadataCollector.addSecondPass { Map<String, PersistentClass> persistentClasses -> createKey.run() }
+        }
+    }
+
+    private void createKeyForGroup(
+            HibernatePersistentProperty grailsProp, String path, Table table, List<Column> columns,
+            PropertyConfig mappedForm) {
         List<Column> keyList = new ArrayList<>(columns)
         if (mappedForm.isUniqueWithinGroup()) {
             addGroupColumns(grailsProp, mappedForm, path, keyList)

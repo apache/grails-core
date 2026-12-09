@@ -105,7 +105,7 @@ class HibernateProxyHandler implements ProxyHandler, ProxyFactory {
         // LazyInitializationException when detached), while the LazyInitializer holds the
         // identifier without needing a session
         if (o instanceof HibernateProxy) {
-            return (Serializable) o.getHibernateLazyInitializer().getIdentifier()
+            return (Serializable) o.getHibernateLazyInitializer().getInternalIdentifier()
         }
 
         return GroovyProxyInterceptorLogic.getIdentifier(o)

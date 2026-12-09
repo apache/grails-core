@@ -11,6 +11,7 @@ import liquibase.snapshot.SnapshotControl
 import liquibase.snapshot.SnapshotGeneratorFactory
 import liquibase.structure.core.Schema
 import liquibase.structure.core.Table
+import org.hamcrest.Matcher
 import org.junit.After
 import org.junit.Before
 import org.junit.Test
@@ -100,10 +101,10 @@ class HibernateClassicDatabaseTest {
 //                hasProperty("name", is("Watcher")),
 //                hasProperty("name", is("AuctionUser")),
 //                hasProperty("name", is("AuctionItem"))));
-        assertThat(snapshot.get(Table), hasItem(hasProperty('name', is('Bid'))))
-        assertThat(snapshot.get(Table), hasItem(hasProperty('name', is('Watcher'))))
-        assertThat(snapshot.get(Table), hasItem(hasProperty('name', is('AuctionUser'))))
-        assertThat(snapshot.get(Table), hasItem(hasProperty('name', is('AuctionItem'))))
+        assertThat(snapshot.get(Table), (Matcher) hasItem(hasProperty('name', is('Bid'))))
+        assertThat(snapshot.get(Table), (Matcher) hasItem(hasProperty('name', is('Watcher'))))
+        assertThat(snapshot.get(Table), (Matcher) hasItem(hasProperty('name', is('AuctionUser'))))
+        assertThat(snapshot.get(Table), (Matcher) hasItem(hasProperty('name', is('AuctionItem'))))
 
         Table bidTable = (Table) snapshot.get(new Table().setName('bid').setSchema(new Schema()))
         Table auctionItemTable = (Table) snapshot.get(new Table().setName('auctionitem').setSchema(new Schema()))

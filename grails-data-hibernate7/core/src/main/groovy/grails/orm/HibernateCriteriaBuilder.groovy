@@ -22,6 +22,7 @@ import java.util.function.Supplier
 
 import groovy.transform.CompileStatic
 
+import jakarta.persistence.FetchType
 import jakarta.persistence.criteria.CriteriaQuery
 import jakarta.persistence.criteria.JoinType
 import jakarta.persistence.metamodel.Attribute
@@ -36,6 +37,7 @@ import org.springframework.transaction.support.TransactionSynchronizationManager
 
 import grails.gorm.DetachedCriteria
 import grails.gorm.MultiTenant
+import org.grails.datastore.gorm.query.criteria.DetachedAssociationCriteria
 import org.grails.datastore.mapping.model.PersistentEntity
 import org.grails.datastore.mapping.model.types.Association
 import org.grails.datastore.mapping.model.types.Basic
@@ -126,7 +128,7 @@ class HibernateCriteriaBuilder extends GroovyObjectSupport implements BuildableC
     private final SessionFactory sessionFactory
     private final boolean participate
     private final org.hibernate.query.criteria.HibernateCriteriaBuilder cb
-    private final HibernateQuery hibernateQuery
+    private HibernateQuery hibernateQuery
     private Class<?> targetClass
     private CriteriaQuery<?> criteriaQuery
     private boolean uniqueResult = false
@@ -158,6 +160,7 @@ class HibernateCriteriaBuilder extends GroovyObjectSupport implements BuildableC
         HibernateSession session = (HibernateSession) datastore.connect()
         hibernateQuery = new HibernateQuery(
                 session, (GrailsHibernatePersistentEntity) datastore.getMappingContext().getPersistentEntity(targetClass.getName()))
+        hibernateQuery.setRowForEachElement(true)
         setDefaultFlushMode(GrailsHibernateTemplate.FLUSH_AUTO)
         criteriaMethodInvoker = new CriteriaMethodInvoker(this)
     }
@@ -223,25 +226,53 @@ class HibernateCriteriaBuilder extends GroovyObjectSupport implements BuildableC
     }
 
     Criteria createAlias(String associationPath, String alias) {
-        return createAlias(associationPath, alias, 0)
+        DetachedCriteria<?> criteria = hibernateQuery.getDetachedCriteria()
+        String path = pathFromDeclaredAlias(criteria, associationPath, alias)
+        // an alias without a join type joins its association with the join type that the query requests for it, also
+        // one that a later fetch mode replaced, as with Hibernate 5; the request and the fetch mode stay as they are.
+        // The join type that an earlier alias of the path configured is the type of that alias, which has a join of
+        // its own
+        boolean aliased = criteria.getCriteria().any { Query.Criterion criterion ->
+            criterion instanceof HibernateAlias && ((HibernateAlias) criterion).path() == path
+        }
+        JoinType requested = null
+        if (!aliased) {
+            requested = criteria.getJoinTypes().get(path)
+            if (requested == null) {
+                requested = criteria.getSupersededJoinTypes().get(path)
+            }
+        }
+        return requested != null ? addAlias(criteria, path, alias, requested, false) :
+                addAlias(criteria, path, alias, JoinType.INNER, true)
     }
 
     Criteria createAlias(
             String associationPath, String alias, int joinType) {
         DetachedCriteria<?> criteria = hibernateQuery.getDetachedCriteria()
-        JoinType convertedJoinType = convertFromInt(joinType)
         String path = pathFromDeclaredAlias(criteria, associationPath, alias)
-        if (path.contains(ALIAS_SEPARATOR)) {
-            criteria.getCriteria().add(new HibernateAlias(path, alias, convertedJoinType))
-            return this
+        JoinType aliasJoinType = convertFromInt(joinType)
+        if (!(criteria instanceof DetachedAssociationCriteria)) {
+            // the fetch argument of the query does not replace the join type of the alias
+            criteriaMethodInvoker.typedJoin(path)
+            JoinType requested = criteria.getJoinTypes().get(path)
+            if (requested != null && requested != aliasJoinType && hibernateQuery.getFetchJoinPaths().contains(path)) {
+                // the fetch that the earlier join asked for joins the path with the join type of the alias, in a
+                // join of its own
+                hibernateQuery.aliasReplacesJoinType(path)
+            }
         }
-        def prop = criteria.getPersistentEntity().getPropertyByName(path)
-        criteria.getCriteria().add(new HibernateAlias(path, alias, convertedJoinType))
-        if (prop instanceof Basic) {
+        return addAlias(criteria, path, alias, aliasJoinType, true)
+    }
+
+    private Criteria addAlias(DetachedCriteria<?> criteria, String path, String alias, JoinType joinType, boolean requestJoinType) {
+        criteria.getCriteria().add(new HibernateAlias(path, alias, joinType))
+        if (path.contains(ALIAS_SEPARATOR) || criteria.getPersistentEntity().getPropertyByName(path) instanceof Basic) {
             return this
         }
         criteria.createAlias(path, alias)
-        criteria.join(path, convertedJoinType)
+        if (requestJoinType) {
+            criteria.join(path, joinType)
+        }
         return this
     }
 
@@ -357,13 +388,42 @@ class HibernateCriteriaBuilder extends GroovyObjectSupport implements BuildableC
      */
     @Override
     BuildableCriteria join(String associationPath) {
-        join(associationPath, JoinType.INNER)
+        if (criteriaMethodInvoker.isInJunction()) {
+            // inside and, or and not, join neither fetches nor joins an association that the criteria leave lazy, as
+            // when the criteria evaluated the closure of the junction themselves. It is still a fetch mode, which
+            // takes the place of a join type that was requested for the association before it: a fetch stays one,
+            // with a left join, and an inner join that join requested inside a junction is no longer made
+            hibernateQuery.fetchModeRequested(associationPath)
+            DetachedCriteria<?> criteria = hibernateQuery.getDetachedCriteria()
+            // an alias requests its join type as a fetch, and fetches nothing unless join or the fetch argument does
+            boolean aliasOnly = !hibernateQuery.getFetchJoinPaths().contains(associationPath) &&
+                    criteria.getCriteria().any { Query.Criterion criterion ->
+                        criterion instanceof HibernateAlias &&
+                                ((HibernateAlias) criterion).explicit() && ((HibernateAlias) criterion).path() == associationPath
+                    }
+            if (criteria.getFetchStrategies().get(associationPath) == FetchType.EAGER && !aliasOnly) {
+                hibernateQuery.join(associationPath)
+            }
+        } else {
+            // a fetch mode: the association is fetched with a left join, which never leaves out an instance
+            hibernateQuery.join(associationPath)
+        }
         return this
     }
 
     @Override
     BuildableCriteria join(String property, JoinType joinType) {
-        hibernateQuery.join(property, joinType)
+        if (criteriaMethodInvoker.isInJunction()) {
+            // inside and, or and not, join gives the criteria the join type of the association and fetches nothing,
+            // as it did when the criteria evaluated the closure of the junction themselves, so the bags of two joins
+            // are not fetched together. The query still makes an inner join of a to-one association, which leaves
+            // out the instances without one
+            CriteriaMethodInvoker.joinWithoutFetch(hibernateQuery.getDetachedCriteria(), property, joinType)
+            criteriaMethodInvoker.joinRequestedInJunction(hibernateQuery.getDetachedCriteria(), property)
+            hibernateQuery.joinedInJunction(property, joinType)
+        } else {
+            hibernateQuery.join(property, joinType)
+        }
         return this
     }
 
@@ -383,7 +443,14 @@ class HibernateCriteriaBuilder extends GroovyObjectSupport implements BuildableC
      */
     @Override
     BuildableCriteria select(String associationPath) {
-        hibernateQuery.select(associationPath)
+        hibernateQuery.fetchModeRequested(associationPath)
+        if (criteriaMethodInvoker.isInJunction()) {
+            // inside and, or and not, select is only the fetch mode of the criteria, as it was when the criteria
+            // evaluated the closure of the junction themselves, so the query still returns the queried class
+            hibernateQuery.getDetachedCriteria().select(associationPath)
+        } else {
+            hibernateQuery.select(associationPath)
+        }
         return this
     }
 
@@ -576,11 +643,12 @@ class HibernateCriteriaBuilder extends GroovyObjectSupport implements BuildableC
      * @param fetchMode The fetch mode to set
      */
     void fetchMode(String associationPath, FetchMode fetchMode) {
-        if (fetchMode == FetchMode.SELECT) {
-            hibernateQuery.getDetachedCriteria().select(associationPath)
-        }
-        else {
+        hibernateQuery.fetchModeRequested(associationPath)
+        // only the join mode fetches the association with the query, as the fetch argument of a dynamic finder reads it
+        if (fetchMode == FetchMode.JOIN) {
             hibernateQuery.getDetachedCriteria().join(associationPath)
+        } else {
+            hibernateQuery.getDetachedCriteria().select(associationPath)
         }
     }
 
@@ -986,19 +1054,19 @@ class HibernateCriteriaBuilder extends GroovyObjectSupport implements BuildableC
 
     @Override
     Criteria and(@DelegatesTo(value = DetachedCriteria, strategy = Closure.DELEGATE_FIRST) Closure<?> callable) {
-        hibernateQuery.and(callable)
+        hibernateQuery.and(criteriaMethodInvoker.evaluatedByBuilder(callable))
         return this
     }
 
     @Override
     Criteria or(@DelegatesTo(value = DetachedCriteria, strategy = Closure.DELEGATE_FIRST) Closure<?> callable) {
-        hibernateQuery.or(callable)
+        hibernateQuery.or(criteriaMethodInvoker.evaluatedByBuilder(callable))
         return this
     }
 
     @Override
     Criteria not(@DelegatesTo(value = DetachedCriteria, strategy = Closure.DELEGATE_FIRST) Closure<?> callable) {
-        hibernateQuery.not(callable)
+        hibernateQuery.not(criteriaMethodInvoker.evaluatedByBuilder(callable))
         return this
     }
 
@@ -1379,21 +1447,27 @@ class HibernateCriteriaBuilder extends GroovyObjectSupport implements BuildableC
 
     @Override
     Object list(@DelegatesTo(Criteria) Closure<?> c) {
-        hibernateQuery.setDetachedCriteria(new DetachedCriteria<>(targetClass))
         return invokeMethod(CriteriaMethods.LIST_CALL.getName(), [c] as Object[])
     }
 
     List<?> list() {
-        return hibernateQuery.list()
+        try {
+            return hibernateQuery.list()
+        } finally {
+            resetQueryState()
+        }
     }
 
     Object singleResult() {
-        return hibernateQuery.singleResult()
+        try {
+            return hibernateQuery.singleResult()
+        } finally {
+            resetQueryState()
+        }
     }
 
     @Override
     Object list(Map<String, ?> params, @DelegatesTo(Criteria) Closure<?> c) {
-        hibernateQuery.setDetachedCriteria(new DetachedCriteria<>(targetClass))
         return invokeMethod(CriteriaMethods.LIST_CALL.getName(), [params, c] as Object[])
     }
 
@@ -1447,6 +1521,24 @@ class HibernateCriteriaBuilder extends GroovyObjectSupport implements BuildableC
      */
     CriteriaQuery<?> getInstance() {
         return criteriaQuery
+    }
+
+    /**
+     * Ends a call: replaces the query with a new one and clears the result mode the call selected, so
+     * nothing a call set, in its closure or through the builder, reaches the next call. A call runs with
+     * what the builder holds when it starts. The query is replaced and not cleared because a paged
+     * result list keeps the query it was built from, to count its total later.
+     */
+    void resetQueryState() {
+        hibernateQuery = new HibernateQuery(
+                (HibernateSession) hibernateQuery.getSession(), hibernateQuery.getEntity())
+        hibernateQuery.setRowForEachElement(true)
+        criteriaMethodInvoker.resetQueryState()
+        uniqueResult = false
+        scroll = false
+        count = false
+        distinct = false
+        paginationEnabledList = false
     }
 
     /** Set whether a unique result should be returned */

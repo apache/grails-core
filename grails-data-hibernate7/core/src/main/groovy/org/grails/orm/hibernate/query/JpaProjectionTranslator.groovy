@@ -18,6 +18,8 @@ package org.grails.orm.hibernate.query
 import groovy.transform.CompileStatic
 import jakarta.persistence.criteria.CriteriaBuilder
 import jakarta.persistence.criteria.Expression
+import jakarta.persistence.criteria.From
+import jakarta.persistence.criteria.JoinType
 import org.hibernate.metamodel.model.domain.ReturnableType
 import org.hibernate.query.criteria.JpaExpression
 import org.hibernate.query.sqm.NodeBuilder
@@ -147,6 +149,10 @@ class JpaProjectionTranslator {
                     pathExpr = context.getFullyQualifiedExpression("root.${propertyName}".toString())
                 }
                 requireResolved(pathExpr, requestedPath)
+            } else if (context.root instanceof From && hasRightJoin((From<?, ?>) context.root)) {
+                // a right join also has a row for each associated instance that no instance of the root refers
+                // to, and a count of the root would leave those rows out
+                pathExpr = criteriaBuilder.literal(1)
             } else {
                 pathExpr = context.root
             }
@@ -189,6 +195,10 @@ class JpaProjectionTranslator {
             context.registerAlias(alias, jpaExpression)
         }
         return jpaExpression
+    }
+
+    static boolean hasRightJoin(From<?, ?> from) {
+        from.joins.any { join -> join.joinType == JoinType.RIGHT || hasRightJoin(join) }
     }
 
     private void requireResolved(Expression<?> expression, String path) {

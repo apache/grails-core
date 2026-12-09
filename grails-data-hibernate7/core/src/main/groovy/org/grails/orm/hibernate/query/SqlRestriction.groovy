@@ -20,7 +20,6 @@ package org.grails.orm.hibernate.query
 
 import groovy.transform.CompileStatic
 import groovy.transform.RecordOptions
-import groovy.transform.TupleConstructor
 
 import org.grails.datastore.mapping.query.Query
 
@@ -44,7 +43,6 @@ import org.grails.datastore.mapping.query.Query
 @SuppressWarnings('Indentation')
 @CompileStatic
 @RecordOptions(getAt = false, toList = false, toMap = false, size = false)
-@TupleConstructor(defaults = false, namedVariant = false)
 record SqlRestriction(String sql, List<?> values) implements Query.Criterion {
 
     SqlRestriction(String sql, List<?> values) {
