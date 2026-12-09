@@ -42,6 +42,16 @@ class GormEntityCriteriaTypingSpec extends HibernateGormDatastoreSpec {
         TypedCriteriaCaller.lazyCount(3) == 1
         TypedCriteriaCaller.findAllNames(3) == ['n4']
         TypedCriteriaCaller.findAllWithArgsNames(1) == ['n4', 'n3']
+        TypedCriteriaCaller.findName(3) == 'n4'
+    }
+
+    void "a name that the calling class and DetachedCriteria both have means the calling class's inside a criteria closure"() {
+        given:
+        new TypedCriteriaEntity(name: 'x', amount: 1).save(flush: true)
+        new TypedCriteriaEntity(name: 'n2', amount: 2).save(flush: true)
+
+        expect: 'persistentClass is the static field of the caller, as it was before the closures were typed'
+        TypedClashCaller.countNamedLikeField() == 1
     }
 
     void "where closures under GrailsCompileStatic bind an association block to the association, not to the outer criteria"() {
@@ -91,8 +101,22 @@ class TypedCriteriaCaller {
         TypedCriteriaEntity.findAll { gt('amount', above) }*.name
     }
 
+    static String findName(int above) {
+        TypedCriteriaEntity.find { gt('amount', above) }.name
+    }
+
     static List<String> findAllWithArgsNames(int above) {
         TypedCriteriaEntity.findAll([sort: 'amount', order: 'desc', max: 2]) { gt('amount', above) }*.name
+    }
+}
+
+@CompileStatic
+class TypedClashCaller {
+
+    static String persistentClass = 'x'
+
+    static int countNamedLikeField() {
+        TypedCriteriaEntity.where { eq('name', persistentClass) }.count() as int
     }
 }
 
