@@ -26,6 +26,7 @@ import org.springframework.context.ApplicationContext;
 import org.springframework.context.ApplicationContextAware;
 
 import grails.core.GrailsApplication;
+import grails.plugins.event.PluginEventType;
 import grails.util.Environment;
 import org.grails.plugins.support.WatchPattern;
 
@@ -41,10 +42,6 @@ import org.grails.plugins.support.WatchPattern;
  */
 @SuppressWarnings("rawtypes")
 public interface GrailsPlugin extends ApplicationContextAware {
-
-    int EVENT_ON_CHANGE = 0;
-    int EVENT_ON_CONFIG_CHANGE = 1;
-    int EVENT_ON_SHUTDOWN = 2;
 
     /**
      * The key below which a plugin's configuration holds per-environment values
@@ -110,12 +107,6 @@ public interface GrailsPlugin extends ApplicationContextAware {
     String getPluginPath();
 
     /**
-     * Returns the path of the plug-in using camel case
-     * @return A String that makes up the path to the plug-in in the format /plugins/pluginName-PLUGIN_VERSION
-     */
-    String getPluginPathCamelCase();
-
-    /**
      * @return The names of the plugins this plugin depends on
      */
     String[] getDependencyNames();
@@ -176,12 +167,13 @@ public interface GrailsPlugin extends ApplicationContextAware {
     void notifyOfEvent(Map event);
 
     /**
-     * Notifies the plugin of a specific event for the given event id, which is one of ON_CHANGE, ON_CONFIG_CHANGE
-     * @param eventKind The event kind
+     * Notifies the plugin of a specific lifecycle or reload event.
+     * @param eventType The typed event kind
      * @param source The source of the event
-     * @return a Map that represents the event
+     * @return a Map representation of the dispatched event
+     * @since 9.0
      */
-    Map notifyOfEvent(int eventKind, Object source);
+    Map<String, Object> notifyOfEvent(PluginEventType eventType, Object source);
 
     /**
      * Retrieves an array of provided Artefacts that are pre-compiled additions to the GrailsApplication object

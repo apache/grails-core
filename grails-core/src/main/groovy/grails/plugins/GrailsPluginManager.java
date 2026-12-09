@@ -22,6 +22,7 @@ import java.io.File;
 import java.util.Collection;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 
 import org.springframework.context.ApplicationContext;
 import org.springframework.context.ApplicationContextAware;
@@ -65,6 +66,44 @@ public interface GrailsPluginManager extends ApplicationContextAware {
      * @return All loaded plugins
      */
     GrailsPlugin[] getAllPlugins();
+
+    /**
+     * Returns all loaded plugins as an unmodifiable list in topological plugin order.
+     *
+     * @return All loaded plugins in topological order
+     * @since 9.0
+     */
+    default List<GrailsPlugin> getPlugins() {
+        return List.of(getAllPlugins());
+    }
+
+    /**
+     * Finds the loaded plugin with the given logical name.
+     *
+     * @param name The name of the plugin
+     * @return An {@link Optional} containing the plugin if loaded
+     * @since 9.0
+     */
+    default Optional<GrailsPlugin> findPlugin(String name) {
+        return Optional.ofNullable(getGrailsPlugin(name));
+    }
+
+    /**
+     * Returns the 0-based topological load order index of the given plugin, or {@code -1} if it is not loaded.
+     *
+     * @param name The logical name of the plugin
+     * @return 0-based topological index, or {@code -1} if absent
+     * @since 9.0
+     */
+    default int getPluginOrder(String name) {
+        List<GrailsPlugin> ordered = getPlugins();
+        for (int i = 0; i < ordered.size(); i++) {
+            if (ordered.get(i).getName().equals(name)) {
+                return i;
+            }
+        }
+        return -1;
+    }
 
     /**
      * Performs the initial load of plugins.
@@ -195,19 +234,6 @@ public interface GrailsPluginManager extends ApplicationContextAware {
      * @return the context path
      */
     String getPluginPath(String name);
-
-    /**
-     * Returns the plugin path for the {@link GrailsPlugin plugin} with the given name.
-     * <p>
-     * Will optionally convert the plugin name in the returned path to {@code camelCase} instead
-     * of {@code kebab-case}. For example, {@code my-plug-web} would resolve to {@code myPlugWeb}
-     * if {@code forceCamelCase} is {@code true}.
-     *
-     * @param name The plugin name
-     * @param forceCamelCase Convert the name in the retured path to {@code camelCase}
-     * @return the plugin path
-     */
-    String getPluginPath(String name, boolean forceCamelCase);
 
     /**
      * Looks up the {@link GrailsPlugin plugin} that provides the class of the given instance, an artefact its

@@ -117,7 +117,7 @@ public class DefaultGrailsPluginManager extends AbstractGrailsPluginManager {
      * @return the plugin
      */
     protected GrailsPlugin createGrailsPlugin(PluginInfo pluginInfo) {
-        return new DefaultGrailsPlugin(pluginInfo, application);
+        return new DefaultGrailsPlugin(pluginInfo, application, this);
     }
 
     @Override

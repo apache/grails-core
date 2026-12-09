@@ -46,6 +46,9 @@ import grails.core.GrailsApplication;
 import grails.core.GrailsApplicationLifeCycle;
 import grails.plugins.GrailsPlugin;
 import grails.plugins.GrailsPluginManager;
+import grails.plugins.Plugin;
+import grails.plugins.event.PluginEventType;
+import grails.plugins.event.PluginStartupEvent;
 import grails.util.Environment;
 import grails.util.GrailsNameUtils;
 import org.apache.grails.core.plugins.PluginDiscovery;
@@ -226,12 +229,16 @@ public abstract class AbstractGrailsPluginManager implements GrailsPluginManager
     }
 
     public void onStartup(Map<String, Object> event) {
+        PluginStartupEvent startupEvent = new PluginStartupEvent(application, applicationContext, this, event);
         for (GrailsPlugin plugin : getOrderedPlugins()) {
             if (!plugin.supportsCurrentScopeAndEnvironment()) {
                 continue;
             }
             Object instance = plugin.getPluginInstance();
-            if (instance instanceof GrailsApplicationLifeCycle lifeCycle) {
+            if (instance instanceof Plugin p) {
+                p.onStartup(startupEvent);
+            }
+            else if (instance instanceof GrailsApplicationLifeCycle lifeCycle) {
                 lifeCycle.onStartup(event);
             }
         }
@@ -246,7 +253,7 @@ public abstract class AbstractGrailsPluginManager implements GrailsPluginManager
 
             for (GrailsPlugin plugin : reversePluginList) {
                 if (plugin.supportsCurrentScopeAndEnvironment()) {
-                    plugin.notifyOfEvent(GrailsPlugin.EVENT_ON_SHUTDOWN, plugin);
+                    plugin.notifyOfEvent(PluginEventType.SHUTDOWN, plugin);
                 }
             }
         } finally {
@@ -260,17 +267,9 @@ public abstract class AbstractGrailsPluginManager implements GrailsPluginManager
     }
 
     public String getPluginPath(String name) {
-        return getPluginPath(name, false);
-    }
-
-    public String getPluginPath(String name, boolean forceCamelCase) {
         GrailsPlugin plugin = getGrailsPlugin(name);
         if (plugin != null && !plugin.isBasePlugin()) {
-            if (forceCamelCase) {
-                return plugin.getPluginPathCamelCase();
-            } else {
-                return plugin.getPluginPath();
-            }
+            return plugin.getPluginPath();
         }
         return BLANK;
     }
@@ -355,7 +354,7 @@ public abstract class AbstractGrailsPluginManager implements GrailsPluginManager
     public void informPluginsOfConfigChange() {
         for (GrailsPlugin plugin : getOrderedPlugins()) {
             if (plugin.supportsCurrentScopeAndEnvironment()) {
-                plugin.notifyOfEvent(GrailsPlugin.EVENT_ON_CONFIG_CHANGE, application.getConfig());
+                plugin.notifyOfEvent(PluginEventType.CONFIG_CHANGE, application.getConfig());
             }
         }
     }
@@ -421,9 +420,9 @@ public abstract class AbstractGrailsPluginManager implements GrailsPluginManager
                 if (grailsPlugin.hasInterestInChange(file.getAbsolutePath())) {
                     try {
                         if (cls == null) {
-                            grailsPlugin.notifyOfEvent(GrailsPlugin.EVENT_ON_CHANGE, new FileSystemResource(file));
+                            grailsPlugin.notifyOfEvent(PluginEventType.CHANGE, new FileSystemResource(file));
                         } else {
-                            grailsPlugin.notifyOfEvent(GrailsPlugin.EVENT_ON_CHANGE, cls);
+                            grailsPlugin.notifyOfEvent(PluginEventType.CHANGE, cls);
                         }
                         Environment.setCurrentReloadError(null);
                     } catch (Exception e) {

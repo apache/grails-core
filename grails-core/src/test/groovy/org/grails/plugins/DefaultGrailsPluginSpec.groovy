@@ -26,6 +26,7 @@ import org.codehaus.groovy.control.MultipleCompilationErrorsException
 import grails.core.DefaultGrailsApplication
 import grails.plugins.DefaultGrailsPluginManager
 import grails.plugins.Plugin
+import grails.plugins.event.PluginEventType
 import grails.plugins.exceptions.PluginException
 import grails.plugins.metadata.PluginDefinition
 import org.springframework.context.support.GenericApplicationContext
@@ -276,8 +277,8 @@ class DefaultGrailsPluginSpec extends Specification {
         plugin.manager = manager
         def registrar = plugin.beanRegistrar
         plugin.doWithApplicationContext(appCtx)
-        plugin.notifyOfEvent(DefaultGrailsPlugin.EVENT_ON_CONFIG_CHANGE, [key: 'val'])
-        plugin.notifyOfEvent(DefaultGrailsPlugin.EVENT_ON_SHUTDOWN, [:])
+        plugin.notifyOfEvent(PluginEventType.CONFIG_CHANGE, [key: 'val'])
+        plugin.notifyOfEvent(PluginEventType.SHUTDOWN, [:])
         Plugin instance = plugin.pluginInstance
         manager.loadPlugins()
         manager.onStartup([started: true])

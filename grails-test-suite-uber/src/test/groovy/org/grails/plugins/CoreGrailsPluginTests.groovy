@@ -29,6 +29,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals
 import grails.core.support.proxy.DefaultProxyHandler
 import grails.plugins.GrailsPlugin
 import grails.plugins.GrailsPluginManager
+import grails.plugins.event.PluginEventType
 import grails.web.servlet.plugins.GrailsWebPluginManager
 import org.apache.grails.core.plugins.DefaultPluginDiscovery
 import org.grails.config.PropertySourcesConfig
@@ -171,7 +172,7 @@ class CoreGrailsPluginTests extends AbstractGrailsMockTests {
         plugin.applicationContext = appCtx
 
         ["SomeTransactionalService", "NonTransactionalService"].each {
-            plugin.notifyOfEvent(GrailsPlugin.EVENT_ON_CHANGE, gcl.loadClass(it))
+            plugin.notifyOfEvent(PluginEventType.CHANGE, gcl.loadClass(it))
         }
 
     }

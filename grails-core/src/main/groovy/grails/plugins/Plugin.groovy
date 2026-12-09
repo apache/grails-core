@@ -30,6 +30,10 @@ import grails.config.Config
 import grails.core.GrailsApplication
 import grails.core.GrailsApplicationLifeCycle
 import grails.core.support.GrailsApplicationAware
+import grails.plugins.event.ConfigChangeEvent
+import grails.plugins.event.PluginShutdownEvent
+import grails.plugins.event.PluginStartupEvent
+import grails.plugins.event.ResourceChangeEvent
 import grails.util.Environment
 
 /**
@@ -44,6 +48,27 @@ import grails.util.Environment
  */
 @CompileStatic
 abstract class Plugin implements GrailsApplicationLifeCycle, GrailsApplicationAware, ApplicationContextAware, PluginManagerAware {
+
+    /**
+     * Default no-argument constructor.
+     */
+    protected Plugin() {
+    }
+
+    /**
+     * Constructor-injection option for plugins that prefer receiving their {@link PluginContext}
+     * at construction time rather than via mutable field setters.
+     *
+     * @param context the immutable plugin context
+     * @since 9.0
+     */
+    protected Plugin(PluginContext context) {
+        if (context != null) {
+            this.plugin = context.plugin()
+            this.grailsApplication = context.application()
+            this.pluginManager = context.pluginManager()
+        }
+    }
 
     /**
      * The {@link GrailsApplication} instance
@@ -124,7 +149,8 @@ abstract class Plugin implements GrailsApplicationLifeCycle, GrailsApplicationAw
     }
 
     /**
-     * Invoked when a object this plugin is watching changes
+     * Invoked when an object this plugin is watching changes.
+     * Prefer overriding {@link #onChange(ResourceChangeEvent)} in new plugins.
      *
      * @param event The event
      */
@@ -133,7 +159,19 @@ abstract class Plugin implements GrailsApplicationLifeCycle, GrailsApplicationAw
     }
 
     /**
-     * Invoked when the application configuration changes
+     * Strongly-typed hook invoked when a watched class or resource changes.
+     * Delegates to {@link #onChange(Map)} by default.
+     *
+     * @param event The typed resource change event
+     * @since 9.0
+     */
+    void onChange(ResourceChangeEvent event) {
+        onChange(event.toMap())
+    }
+
+    /**
+     * Invoked when the application configuration changes.
+     * Prefer overriding {@link #onConfigChange(ConfigChangeEvent)} in new plugins.
      *
      * @param event The event
      */
@@ -142,17 +180,52 @@ abstract class Plugin implements GrailsApplicationLifeCycle, GrailsApplicationAw
         // no-op
     }
 
+    /**
+     * Strongly-typed hook invoked when the application configuration changes.
+     * Delegates to {@link #onConfigChange(Map)} by default.
+     *
+     * @param event The typed config change event
+     * @since 9.0
+     */
+    void onConfigChange(ConfigChangeEvent event) {
+        onConfigChange(event.toMap())
+    }
+
     @Override
     void onStartup(Map<String, Object> event) {
         // no-op
     }
+
     /**
-     * Invoked when the {@link ApplicationContext} is closed
+     * Strongly-typed hook invoked when the Grails application finishes starting up.
+     * Delegates to {@link #onStartup(Map)} by default.
+     *
+     * @param event The typed startup event
+     * @since 9.0
+     */
+    void onStartup(PluginStartupEvent event) {
+        onStartup(event.toMap())
+    }
+
+    /**
+     * Invoked when the {@link ApplicationContext} is closed.
+     * Prefer overriding {@link #onShutdown(PluginShutdownEvent)} in new plugins.
      *
      * @param event The event
      */
     @Override
     void onShutdown(Map<String, Object> event) {
         // no-op
+    }
+
+    /**
+     * Strongly-typed hook invoked when the {@link ApplicationContext} is closed.
+     * Delegates to {@link #onShutdown(Map)} by default.
+     *
+     * @param event The typed shutdown event
+     * @since 9.0
+     */
+    void onShutdown(PluginShutdownEvent event) {
+        onShutdown(event.toMap())
     }
 }

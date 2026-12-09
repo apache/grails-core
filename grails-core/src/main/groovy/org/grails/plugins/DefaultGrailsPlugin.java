@@ -22,6 +22,7 @@ import java.io.File;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.InputStreamReader;
+import java.lang.reflect.Constructor;
 import java.lang.reflect.InvocationTargetException;
 import java.net.URL;
 import java.nio.charset.Charset;
@@ -56,10 +57,14 @@ import grails.io.ResourceUtils;
 import grails.plugins.GrailsPlugin;
 import grails.plugins.GrailsPluginManager;
 import grails.plugins.Plugin;
+import grails.plugins.PluginContext;
+import grails.plugins.event.ConfigChangeEvent;
+import grails.plugins.event.PluginEventType;
+import grails.plugins.event.PluginShutdownEvent;
+import grails.plugins.event.ResourceChangeEvent;
 import grails.plugins.exceptions.PluginException;
 import grails.plugins.metadata.PluginDefinition;
 import grails.util.BuildSettings;
-import grails.util.CollectionUtils;
 import grails.util.Environment;
 import grails.util.GrailsNameUtils;
 import org.apache.grails.core.plugins.PluginInfo;
@@ -100,12 +105,6 @@ public class DefaultGrailsPlugin implements GrailsPlugin {
 
     protected static final Log LOG = LogFactory.getLog(DefaultGrailsPlugin.class);
 
-    private static final String PLUGIN_CHANGE_EVENT_CTX = "ctx";
-    private static final String PLUGIN_CHANGE_EVENT_APPLICATION = "application";
-    private static final String PLUGIN_CHANGE_EVENT_PLUGIN = "plugin";
-    private static final String PLUGIN_CHANGE_EVENT_SOURCE = "source";
-    private static final String PLUGIN_CHANGE_EVENT_MANAGER = "manager";
-
     private final PluginInfo pluginInfo;
     private final PluginDefinition definition;
     private final Plugin plugin;
@@ -140,15 +139,34 @@ public class DefaultGrailsPlugin implements GrailsPlugin {
      * @throws PluginException if the plugin cannot be created or its definition names classes that cannot be loaded
      */
     public DefaultGrailsPlugin(PluginInfo pluginInfo, GrailsApplication application) {
+        this(pluginInfo, application, null);
+    }
+
+    /**
+     * A discovered plugin, with its owning {@link GrailsPluginManager} supplied upfront so
+     * {@link Plugin} subclasses using constructor injection receive a complete {@link PluginContext}.
+     *
+     * @param pluginInfo the plugin, as discovery found it
+     * @param application the Grails application
+     * @param manager the owning plugin manager, if available
+     * @throws PluginException if the plugin cannot be created or its definition names classes that cannot be loaded
+     * @since 9.0
+     */
+    public DefaultGrailsPlugin(PluginInfo pluginInfo, GrailsApplication application, @Nullable GrailsPluginManager manager) {
         Assert.notNull(pluginInfo, "Argument [pluginInfo] cannot be null");
         this.pluginInfo = pluginInfo;
         this.definition = pluginInfo.getDefinition();
         this.grailsApplication = application;
+        this.manager = manager;
         Class<? extends Plugin> pluginClass = pluginInfo.getPluginClass();
         try {
-            this.plugin = instantiate(pluginClass);
+            PluginContext context = new PluginContext(this, application, manager);
+            this.plugin = instantiate(pluginClass, context);
             plugin.setPlugin(this);
             plugin.setGrailsApplication(application);
+            if (manager != null) {
+                plugin.setPluginManager(manager);
+            }
             this.providedArtefacts = loadClasses(definition.getProvidedClasses());
             this.watchedResourcePatterns = evaluateWatchedResources();
         }
@@ -168,15 +186,23 @@ public class DefaultGrailsPlugin implements GrailsPlugin {
         initializeViewMap();
     }
 
-    private static Plugin instantiate(Class<? extends Plugin> clazz) {
+    private static Plugin instantiate(Class<? extends Plugin> clazz, PluginContext context) {
         try {
-            return clazz.getDeclaredConstructor().newInstance();
+            try {
+                Constructor<? extends Plugin> ctxCtor = clazz.getConstructor(PluginContext.class);
+                return ctxCtor.newInstance(context);
+            }
+            catch (NoSuchMethodException ignored) {
+                return clazz.getDeclaredConstructor().newInstance();
+            }
         }
         catch (InvocationTargetException e) {
-            throw new PluginException("Plugin [" + clazz.getName() + "] could not be created: " + e.getCause().getMessage(), e.getCause());
+            Throwable cause = e.getCause() != null ? e.getCause() : e;
+            throw new PluginException("Plugin [" + clazz.getName() + "] could not be created: " + cause.getMessage(), cause);
         }
         catch (ReflectiveOperationException e) {
-            throw new PluginException("Plugin [" + clazz.getName() + "] must have a public no-argument constructor", e);
+            throw new PluginException("Plugin [" + clazz.getName() +
+                    "] must have a public no-argument constructor or public constructor accepting PluginContext", e);
         }
     }
 
@@ -342,13 +368,6 @@ public class DefaultGrailsPlugin implements GrailsPlugin {
         return PLUGINS_PATH + '/' + GrailsNameUtils.getScriptName(getName()) + versionSuffix();
     }
 
-    // https://github.com/apache/grails-core/issues/9406
-    // The name of the plugin for my-plug on the path is myPlugin the GrailsNameUtils.getScriptName(getName()) will always use my-plugin
-    @Override
-    public String getPluginPathCamelCase() {
-        return PLUGINS_PATH + '/' + GrailsNameUtils.getPropertyNameForLowerCaseHyphenSeparatedName(getName()) + versionSuffix();
-    }
-
     @Override
     public Class<? extends Plugin> getPluginClass() {
         return pluginInfo.getPluginClass();
@@ -470,30 +489,32 @@ public class DefaultGrailsPlugin implements GrailsPlugin {
     }
 
     @Override
-    public Map notifyOfEvent(int eventKind, final Object source) {
-        @SuppressWarnings("unchecked")
-        Map<String, Object> event = CollectionUtils.<String, Object>newMap(
-            PLUGIN_CHANGE_EVENT_SOURCE, source,
-            PLUGIN_CHANGE_EVENT_PLUGIN, plugin,
-            PLUGIN_CHANGE_EVENT_APPLICATION, grailsApplication,
-            PLUGIN_CHANGE_EVENT_MANAGER, getManager(),
-            PLUGIN_CHANGE_EVENT_CTX, applicationContext);
-
-        switch (eventKind) {
-            case EVENT_ON_CHANGE:
-                notifyOfEvent(event);
-                getManager().informObservers(getName(), event);
-                break;
-            case EVENT_ON_SHUTDOWN:
-                plugin.onShutdown(event);
-                break;
-            case EVENT_ON_CONFIG_CHANGE:
-                plugin.onConfigChange(event);
-                break;
-            default:
-                notifyOfEvent(event);
-        }
-        return event;
+    public Map<String, Object> notifyOfEvent(PluginEventType eventType, final Object source) {
+        PluginEventType kind = eventType != null ? eventType : PluginEventType.CHANGE;
+        return switch (kind) {
+            case CHANGE -> {
+                ResourceChangeEvent changeEvent = new ResourceChangeEvent(
+                        source, this, grailsApplication, applicationContext, getManager());
+                Map<String, Object> map = changeEvent.toMap();
+                plugin.onChange(changeEvent);
+                if (getManager() != null) {
+                    getManager().informObservers(getName(), map);
+                }
+                yield map;
+            }
+            case SHUTDOWN -> {
+                PluginShutdownEvent shutdownEvent = new PluginShutdownEvent(
+                        source, this, grailsApplication, applicationContext, getManager());
+                plugin.onShutdown(shutdownEvent);
+                yield shutdownEvent.toMap();
+            }
+            case CONFIG_CHANGE -> {
+                ConfigChangeEvent configEvent = new ConfigChangeEvent(
+                        source, this, grailsApplication, applicationContext, getManager());
+                plugin.onConfigChange(configEvent);
+                yield configEvent.toMap();
+            }
+        };
     }
 
     /**
