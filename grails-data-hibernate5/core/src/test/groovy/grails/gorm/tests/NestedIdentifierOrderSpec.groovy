@@ -199,6 +199,23 @@ class NestedIdentifierOrderSpec extends GrailsDataTckSpec<GrailsDataHibernate5Tc
         refused.SQLException.message =~ /(?i)Order by expression "OFFER\d+_\.RELEASE_ID" must be in the result list/
     }
 
+    void 'a paged criteria query sorted by offer.#property, with an alias offer of another association and a left join of that association, joins the sorted association of the alias'() {
+        when:
+        final quotes = NestedIdQuote.createCriteria().list(max: 10, sort: "offer.${property}".toString()) {
+            createAlias('backupOffer', 'offer')
+            join('backupOffer', JoinType.LEFT)
+        }
+        final List<String> names = quotes*.name
+
+        then: 'the quotes whose backup offer has the association come in its order, after those that have none when the setting keeps them'
+        names.takeRight(2) == ['A', 'C']
+        names.dropRight(2).sort(false) == (leftJoinSort ? ['B', 'D'] : [])
+        quotes.totalCount == names.size()
+
+        where:
+        property << ['renamedRelease.id', 'composite.id']
+    }
+
     void 'a criteria query #form returns the quotes in the order of their offer'() {
         expect:
         query.call()*.name == names

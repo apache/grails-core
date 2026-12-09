@@ -1569,7 +1569,7 @@ public abstract class AbstractHibernateCriteriaBuilder extends GroovyObjectSuppo
      */
     private void requestOrder(String propertyName, Function<String, Order> orderFactory) {
         String[] tokens = propertyName.split("\\.");
-        if (tokens.length == 1 || datastore == null || tokens.length == 2 && aliasMap.containsValue(tokens[0]) || isAssociationIdentifier(targetClass, tokens)) {
+        if (tokens.length == 1 || datastore == null || tokens.length == 2 && aliasMap.containsValue(tokens[0]) || isAssociationIdentifier(targetClass, tokens, true)) {
             // a property of the queried class, a path from an alias, or a path that needs no join
             requestedOrders.add(new RequestedOrder(orderFactory.apply(calculatePropertyName(propertyName))));
         }
@@ -1584,11 +1584,12 @@ public abstract class AbstractHibernateCriteriaBuilder extends GroovyObjectSuppo
      * an order by it. A projection that groups by the same path, or is distinct on it, reads the foreign
      * key as well, and a database only accepts an order by what such a projection selects. Hibernate
      * also reads the identifier under the name <code>id</code>, whatever the name of the identifier
-     * property, and reads a composite identifier and each of its properties. The foreign
-     * key of a one-to-one that the other class refers back with, such as a {@code hasOne}, is in the
-     * table of the other class, so such an association is joined.
+     * property, and reads a composite identifier and each of its properties. An order uses those
+     * names as well; the joins of a <code>sort</code> argument are made by the name of the identifier
+     * property only. The foreign key of a one-to-one that the other class refers back with, such as a
+     * {@code hasOne}, is in the table of the other class, so such an association is joined.
      */
-    private boolean isAssociationIdentifier(Class<?> owner, String[] tokens) {
+    private boolean isAssociationIdentifier(Class<?> owner, String[] tokens, boolean order) {
         if (tokens.length != 2) {
             return false;
         }
@@ -1603,7 +1604,7 @@ public abstract class AbstractHibernateCriteriaBuilder extends GroovyObjectSuppo
         }
         PersistentEntity associatedEntity = ((ToOne) property).getAssociatedEntity();
         PersistentProperty identity = associatedEntity != null ? associatedEntity.getIdentity() : null;
-        return identity != null && identity.getName().equals(tokens[1]) || isMappedPath(persister, tokens[0] + '.' + tokens[1]);
+        return identity != null && identity.getName().equals(tokens[1]) || order && isMappedPath(persister, tokens[0] + '.' + tokens[1]);
     }
 
     /**
@@ -1637,11 +1638,9 @@ public abstract class AbstractHibernateCriteriaBuilder extends GroovyObjectSuppo
             if (requested.order != null) {
                 order = requested.order;
             }
-            else if (isResolvedThroughCriteriaAlias(requested)) {
-                order = requested.orderFactory.apply(String.join(".", requested.tokens));
-            }
             else {
-                order = requested.orderFactory.apply(calculateOrderPropertyName(requested));
+                order = requested.orderFactory.apply(isResolvedThroughCriteriaAlias(requested) ?
+                        String.join(".", requested.tokens) : calculateOrderPropertyName(requested, true));
             }
             addOrderInternal(criteria, order);
         }
@@ -1704,7 +1703,7 @@ public abstract class AbstractHibernateCriteriaBuilder extends GroovyObjectSuppo
             for (Map.Entry<String, JoinType> requested : requestedJoinTypes.entrySet()) {
                 // Sibling paths can share an implied left join; the resolver chooses each remaining join's type.
                 if (requested.getValue() == JoinType.LEFT && (requested.getKey() + '.').startsWith(firstAssociation)) {
-                    calculateOrderPropertyName(new RequestedOrder(sortProperty.split("\\."), Order::asc, targetClass, "", null));
+                    calculateOrderPropertyName(new RequestedOrder(sortProperty.split("\\."), Order::asc, targetClass, "", null), false);
                     break;
                 }
             }
@@ -1723,7 +1722,7 @@ public abstract class AbstractHibernateCriteriaBuilder extends GroovyObjectSuppo
      * after the first one on the path is joined through the alias of the join before it, so that
      * Hibernate does not read the first association of the path as an alias of the same name.
      */
-    private String calculateOrderPropertyName(RequestedOrder requested) {
+    private String calculateOrderPropertyName(RequestedOrder requested, boolean order) {
         String[] tokens = requested.tokens;
         PersistentEntity entity = datastore.getMappingContext().getPersistentEntity(requested.targetClass.getName());
         String associationPath = requested.associationPath;
@@ -1741,7 +1740,7 @@ public abstract class AbstractHibernateCriteriaBuilder extends GroovyObjectSuppo
                 associationPath = aliased.getKey();
                 alias = tokens[0];
                 tokens = Arrays.copyOfRange(tokens, 1, tokens.length);
-                if (isAssociationIdentifier(entity.getJavaClass(), tokens)) {
+                if (isAssociationIdentifier(entity.getJavaClass(), tokens, order)) {
                     return alias + '.' + String.join(".", tokens);
                 }
                 break;
