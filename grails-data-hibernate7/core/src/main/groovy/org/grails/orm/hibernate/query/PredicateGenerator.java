@@ -49,6 +49,8 @@ import org.hibernate.query.criteria.JpaSubQuery;
 import org.springframework.core.convert.ConversionService;
 
 import grails.gorm.DetachedCriteria;
+import org.apache.grails.data.hibernate7.core.json.JsonPathPredicates;
+import org.apache.grails.datastore.core.json.JsonPropertyPath;
 import org.grails.datastore.gorm.query.criteria.DetachedAssociationCriteria;
 import org.grails.datastore.mapping.core.exceptions.ConfigurationException;
 import org.grails.datastore.mapping.model.PersistentEntity;
@@ -427,6 +429,15 @@ public class PredicateGenerator {
             }
         }
 
+        JsonPropertyPath jsonPath = criterion instanceof Query.PropertyNameCriterion named ?
+                JsonPropertyPath.resolve(entity, named.getProperty()) : null;
+        if (jsonPath != null || criterion instanceof Query.PropertyComparisonCriterion comparison &&
+                JsonPropertyPath.resolve(entity, comparison.getOtherProperty()) != null) {
+            // the name leads into a property stored as JSON: the associations before the property are resolved and
+            // joined as for any property, and the rest of the name is a path into its document
+            return handleJsonPathCriterion(fromsByProvider, jsonPath, (Query.Criterion) criterion);
+        }
+
         if (criterion instanceof SqlRestriction sqlRestriction) {
             return handleSqlRestriction(root, fromsByProvider, entity, sqlRestriction);
         } else if (criterion instanceof Query.Junction junction) {
@@ -459,6 +470,19 @@ public class PredicateGenerator {
             return null; // Metadata only, handled by JpaQueryContext
         }
         throw new IllegalArgumentException("Unsupported criterion: " + criterion);
+    }
+
+    private Predicate handleJsonPathCriterion(JpaQueryContext context, JsonPropertyPath jsonPath, Query.Criterion criterion) {
+        if (jsonPath == null || criterion instanceof Query.PropertyComparisonCriterion) {
+            throw new UnsupportedOperationException("Criterion [" + criterion.getClass().getSimpleName() +
+                    "] cannot compare a value inside a JSON property with another property");
+        }
+        String documentPath = JsonPathPredicates.documentPath(jsonPath);
+        Expression<?> document = context.getFullyQualifiedExpression(documentPath);
+        if (document == null) {
+            throw new ConfigurationException("Cannot use criteria on non-existent property [" + documentPath + "]");
+        }
+        return new JsonPathPredicates(criteriaBuilder).predicate(document, jsonPath, criterion);
     }
 
     @SuppressWarnings("unchecked")
