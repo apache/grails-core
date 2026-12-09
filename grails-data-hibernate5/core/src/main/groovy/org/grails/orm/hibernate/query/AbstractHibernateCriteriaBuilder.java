@@ -1659,8 +1659,9 @@ public abstract class AbstractHibernateCriteriaBuilder extends GroovyObjectSuppo
      * <code>createAlias('author', 'author', JoinType.LEFT_OUTER_JOIN)</code>, which it reads from the
      * foreign key without a join of the association. A path that Hibernate does not map for the aliased
      * class, such as a property of another association, is resolved by the builder, which joins the
-     * association. So is the identifier of an association that the criteria already join, which is
-     * ordered by the identifier of that join, as a distinct projection of the join selects it.
+     * association. So is the identifier of an association that the criteria already join, when the
+     * alias has the name of the association that it joins: it is ordered by the identifier of that
+     * join, as a distinct projection of the join selects it.
      */
     private boolean isResolvedThroughCriteriaAlias(RequestedOrder requested) {
         String[] tokens = requested.tokens;
@@ -1668,7 +1669,7 @@ public abstract class AbstractHibernateCriteriaBuilder extends GroovyObjectSuppo
             return false;
         }
         String joinPath = GrailsHibernateUtil.getJoinPath(criteria, tokens[0]);
-        if (joinPath == null || tokens.length > 2 && GrailsHibernateUtil.getJoinAlias(criteria, joinPath + '.' + tokens[1]) != null) {
+        if (joinPath == null || tokens.length > 2 && tokens[0].equals(joinPath) && GrailsHibernateUtil.getJoinAlias(criteria, joinPath + '.' + tokens[1]) != null) {
             return false;
         }
         PersistentEntity entity = datastore.getMappingContext().getPersistentEntity(targetClass.getName());
