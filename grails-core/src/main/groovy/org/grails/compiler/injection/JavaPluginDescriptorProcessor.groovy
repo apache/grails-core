@@ -44,6 +44,7 @@ import grails.plugins.metadata.PluginDefinition
 import grails.util.BuildSettings
 import grails.util.Environment
 import org.apache.grails.plugin.descriptor.PluginDescriptorWriter
+import org.grails.compiler.beans.AutoConfigurationImportsWriter
 
 /**
  * Standard, incremental-safe ({@code aggregating}) Java annotation processor that writes the descriptors
@@ -242,11 +243,34 @@ class JavaPluginDescriptorProcessor extends AbstractProcessor {
             importsResource.openWriter().withCloseable { Writer writer ->
                 writer.write(([PluginDescriptorWriter.GENERATED_HEADER] + names).join('\n') + '\n')
             }
+
+            SortedSet<String> autoConfigs = new TreeSet<>()
+            for (PluginDefinition definition : byName.values()) {
+                autoConfigs.addAll(definition.autoConfigurations)
+            }
+            if (!autoConfigs.isEmpty() && !hasHandAuthoredAutoConfigImports()) {
+                FileObject autoConfigResource = processingEnv.filer.createResource(
+                        StandardLocation.CLASS_OUTPUT, '', AutoConfigurationImportsWriter.IMPORTS_LOCATION, originArray)
+                autoConfigResource.openWriter().withCloseable { Writer writer ->
+                    writer.write(autoConfigs.join('\n') + '\n')
+                }
+            }
         }
         catch (IOException e) {
             processingEnv.messager.printMessage(Diagnostic.Kind.ERROR,
                     "Failed to write Grails plugin descriptors: ${e.message}".toString())
         }
+    }
+
+    private boolean hasHandAuthoredAutoConfigImports() {
+        String baseDir = System.getProperty('base.dir')
+        if (baseDir) {
+            File handAuthored = new File(baseDir, 'src/main/resources/' + AutoConfigurationImportsWriter.IMPORTS_LOCATION)
+            if (handAuthored.isFile()) {
+                return true
+            }
+        }
+        false
     }
 
     private List<File> configFiles() {

@@ -18,6 +18,7 @@
  */
 package org.apache.grails.core.plugins;
 
+import java.net.URL;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collection;
@@ -34,9 +35,12 @@ import java.util.Set;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import org.springframework.aot.AotDetector;
 import org.springframework.core.env.Environment;
 import org.springframework.core.io.DefaultResourceLoader;
+import org.springframework.core.io.Resource;
 import org.springframework.core.io.ResourceLoader;
+import org.springframework.core.io.UrlResource;
 import org.springframework.core.type.classreading.CachingMetadataReaderFactory;
 import org.springframework.core.type.classreading.MetadataReaderFactory;
 
@@ -45,6 +49,7 @@ import grails.plugins.GrailsVersionUtils;
 import grails.plugins.exceptions.PluginException;
 import grails.plugins.metadata.PluginDefinition;
 import grails.util.Metadata;
+import org.apache.grails.core.aot.AotPluginRegistry;
 import org.apache.grails.core.plugins.filters.PluginFilter;
 import org.apache.grails.core.plugins.filters.PluginFilterRetriever;
 
@@ -274,6 +279,9 @@ public class DefaultPluginDiscovery implements PluginDiscovery {
      */
     void populatePlugins(Environment environment) {
         var classLoader = resolveClassLoader();
+        if (tryPopulateFromAotRegistry(classLoader, environment)) {
+            return;
+        }
         Map<String, ClasspathPluginFinder.ConditionExclusion> conditionExcluded = new LinkedHashMap<>();
         List<PluginInfo> classpathPlugins;
         if (loadClasspathPlugins) {
@@ -351,6 +359,53 @@ public class DefaultPluginDiscovery implements PluginDiscovery {
             initialized = false;
             throw e;
         }
+    }
+
+    /**
+     * Fast path for Spring AOT / native-image startup: when generated AOT artifacts are active and
+     * {@value AotPluginRegistry#AOT_PLUGIN_REGISTRY_PATH} is on the classpath, loads the pre-validated,
+     * pre-sorted plugin graph directly without classpath scanning, ASM bytecode condition evaluation,
+     * or topological sorting.
+     */
+    private boolean tryPopulateFromAotRegistry(ClassLoader classLoader, Environment environment) {
+        if (!AotDetector.useGeneratedArtifacts() || !loadClasspathPlugins) {
+            return false;
+        }
+        if (pluginClasses != null && pluginClasses.length > 0) {
+            return false;
+        }
+        if ("false".equalsIgnoreCase(environment.getProperty("grails.plugin.aot.enabled"))) {
+            return false;
+        }
+        AotPluginRegistry.AotSnapshot snapshot = AotPluginRegistry.load(classLoader);
+        if (snapshot == null) {
+            return false;
+        }
+        reset();
+        for (PluginDefinition definition : snapshot.plugins()) {
+            Class<?> pluginClass;
+            try {
+                pluginClass = Class.forName(definition.getPluginClass(), false, classLoader);
+            }
+            catch (ClassNotFoundException | LinkageError e) {
+                throw new PluginException("Failed to load AOT plugin class [" + definition.getPluginClass() +
+                        "] for plugin [" + definition.getPluginName() + "]: " + e.getMessage(), e);
+            }
+            URL descriptorUrl = classLoader.getResource(
+                    PluginUtils.getPluginDescriptorPath(definition.getPluginName()));
+            Resource descriptorResource = descriptorUrl != null ? new UrlResource(descriptorUrl) : null;
+            PluginInfo info = new PluginInfo(definition, pluginClass, descriptorResource, null);
+            plugins.put(info.getName(), info);
+            orderedPlugins.add(info);
+        }
+        excludedAutoConfigurations.addAll(snapshot.excludedAutoConfigurations());
+        excludedPlugins.addAll(snapshot.excludedPlugins());
+        initialized = true;
+        if (LOG.isDebugEnabled()) {
+            LOG.debug("Loaded {} Grails plugins from AOT static registry {}", orderedPlugins.size(),
+                    AotPluginRegistry.AOT_PLUGIN_REGISTRY_PATH);
+        }
+        return true;
     }
 
     /**

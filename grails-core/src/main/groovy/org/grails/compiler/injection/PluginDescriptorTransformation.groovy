@@ -25,6 +25,9 @@ import org.codehaus.groovy.ast.AnnotationNode
 import org.codehaus.groovy.ast.ClassHelper
 import org.codehaus.groovy.ast.ClassNode
 import org.codehaus.groovy.ast.MethodNode
+import org.codehaus.groovy.ast.expr.ClassExpression
+import org.codehaus.groovy.ast.expr.Expression
+import org.codehaus.groovy.ast.expr.ListExpression
 import org.codehaus.groovy.control.CompilationUnit
 import org.codehaus.groovy.control.Phases
 import org.codehaus.groovy.control.SourceUnit
@@ -34,6 +37,7 @@ import org.codehaus.groovy.transform.GroovyASTTransformation
 
 import grails.plugins.metadata.GrailsPluginDescriptor
 import org.apache.grails.plugin.descriptor.PluginDescriptorWriter
+import org.grails.compiler.beans.AutoConfigurationImportsWriter
 
 /**
  * Writes the descriptors of the plugins a Groovy compilation produces, beside its classes, once the
@@ -123,6 +127,11 @@ class PluginDescriptorTransformation implements ASTTransformation, CompilationUn
                         }
                     }
                     PluginAutoConfigurationOrder.apply(plugin, source, compilationUnit)
+                    if (target != null) {
+                        for (String autoConfigClass : extractAutoConfigurations(plugin)) {
+                            AutoConfigurationImportsWriter.register(autoConfigClass, target, source, compilationUnit)
+                        }
+                    }
                 }
             } as CompilationUnit.ISourceUnitOperation, Phases.INSTRUCTION_SELECTION)
         }
@@ -137,5 +146,23 @@ class PluginDescriptorTransformation implements ASTTransformation, CompilationUn
                 }
             } as CompilationUnit.ISourceUnitOperation, Phases.OUTPUT)
         }
+    }
+
+    private static List<String> extractAutoConfigurations(ClassNode plugin) {
+        List<String> result = []
+        for (AnnotationNode ann : plugin.getAnnotations(DESCRIPTOR)) {
+            Expression member = ann.getMember('autoConfigurations')
+            if (member instanceof ClassExpression) {
+                result.add(((ClassExpression) member).type.name)
+            }
+            else if (member instanceof ListExpression) {
+                for (Expression item : ((ListExpression) member).expressions) {
+                    if (item instanceof ClassExpression) {
+                        result.add(((ClassExpression) item).type.name)
+                    }
+                }
+            }
+        }
+        result
     }
 }
