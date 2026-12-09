@@ -27,6 +27,7 @@ import org.springframework.context.MessageSource
 import org.springframework.core.env.Environment
 
 import grails.plugins.Plugin
+import grails.plugins.PluginCapabilities
 import grails.plugins.metadata.GrailsPluginDescriptor
 import grails.web.mime.MimeType
 import graphql.GraphQL
@@ -58,7 +59,7 @@ import org.grails.gorm.graphql.types.DefaultGraphQLTypeManager
 import org.grails.gorm.graphql.types.GraphQLTypeManager
 
 @CompileStatic
-@GrailsPluginDescriptor(provides = ['graphql'])
+@GrailsPluginDescriptor(provides = [PluginCapabilities.GRAPHQL])
 class GormGraphqlGrailsPlugin extends Plugin {
 
     public static final MimeType GRAPHQL_MIME = new MimeType('application/graphql')

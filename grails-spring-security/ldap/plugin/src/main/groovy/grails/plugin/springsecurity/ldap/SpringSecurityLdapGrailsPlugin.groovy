@@ -41,10 +41,11 @@ import grails.plugin.springsecurity.ldap.userdetails.GrailsLdapAuthoritiesPopula
 import grails.plugin.springsecurity.ldap.userdetails.GrailsLdapUserDetailsManager
 import grails.plugin.springsecurity.userdetails.GormUserDetailsService
 import grails.plugins.Plugin
+import grails.plugins.PluginCapabilities
 import grails.plugins.metadata.GrailsPluginDescriptor
 
 @SuppressWarnings('GroovyUnusedDeclaration')
-@GrailsPluginDescriptor(provides = ['security-ldap'], after = ['springSecurityCore'])
+@GrailsPluginDescriptor(provides = [PluginCapabilities.SECURITY_LDAP], after = ['springSecurityCore'])
 class SpringSecurityLdapGrailsPlugin extends Plugin {
 
     /**

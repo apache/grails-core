@@ -28,13 +28,14 @@ import org.springframework.core.env.Environment
 import grails.plugin.json.view.api.jsonapi.DefaultJsonApiIdRenderer
 import grails.plugin.json.view.mvc.JsonViewResolver
 import grails.plugins.Plugin
+import grails.plugins.PluginCapabilities
 import grails.plugins.metadata.GrailsPluginDescriptor
 import grails.views.mvc.GenericGroovyTemplateViewResolver
 import grails.views.mvc.SmartViewResolver
 import grails.views.resolve.PluginAwareTemplateResolver
 
 @CompileStatic
-@GrailsPluginDescriptor(provides = ['views', 'json-views'])
+@GrailsPluginDescriptor(provides = [PluginCapabilities.VIEWS, PluginCapabilities.JSON_VIEWS])
 class JsonViewGrailsPlugin extends Plugin {
 
     // Extra (optional) plugin metadata

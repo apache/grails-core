@@ -32,6 +32,7 @@ import org.springframework.jmx.support.JmxUtils
 import org.springframework.util.ClassUtils
 
 import grails.plugins.Plugin
+import grails.plugins.PluginCapabilities
 import grails.plugins.metadata.GrailsPluginDescriptor
 import org.grails.transaction.ChainedTransactionManagerPostProcessor
 
@@ -42,7 +43,7 @@ import org.grails.transaction.ChainedTransactionManagerPostProcessor
  * @since 0.4
  */
 @CompileStatic
-@GrailsPluginDescriptor(provides = ['datasource'], dependsOn = 'core:${plugin.version}')
+@GrailsPluginDescriptor(provides = [PluginCapabilities.DATASOURCE], dependsOn = 'core:${plugin.version}')
 class DataSourceGrailsPlugin extends Plugin {
 
     private static final Log log = LogFactory.getLog(DataSourceGrailsPlugin)

@@ -36,6 +36,7 @@ import org.springframework.web.filter.CorsFilter
 
 import grails.config.Settings
 import grails.plugins.Plugin
+import grails.plugins.PluginCapabilities
 import grails.plugins.metadata.GrailsPluginDescriptor
 import grails.util.Environment as GrailsEnvironment
 import grails.web.CamelCaseUrlConverter
@@ -66,7 +67,7 @@ import org.grails.web.util.HiddenHttpMethod
 @ConditionalOnWebApplication(type = ConditionalOnWebApplication.Type.SERVLET)
 @EnableConfigurationProperties([GrailsCorsConfiguration])
 @GrailsPluginDescriptor(
-        provides = ['url-mappings'],
+        provides = [PluginCapabilities.URL_MAPPINGS],
         dependsOn = ['core:${plugin.version}', 'controllers:${plugin.version}'],
         watchedResources = ['file:./grails-app/controllers/*UrlMappings.groovy'])
 class UrlMappingsGrailsPlugin extends Plugin {

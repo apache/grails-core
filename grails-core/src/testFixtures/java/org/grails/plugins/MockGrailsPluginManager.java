@@ -88,13 +88,14 @@ public class MockGrailsPluginManager extends AbstractGrailsPluginManager {
         return true;
     }
 
-    public Collection<?> getPluginObservers(GrailsPlugin plugin) {
+    @Override
+    public Collection<GrailsPlugin> getPluginObservers(GrailsPlugin plugin) {
         throw new UnsupportedOperationException(
                 "The class [MockGrailsPluginManager] doesn't support the method getPluginObservers");
     }
 
-    @SuppressWarnings("rawtypes")
-    public void informObservers(String pluginName, Map event) {
+    @Override
+    public void informObservers(String pluginName, Map<String, Object> event) {
         // do nothing
     }
 

@@ -26,6 +26,7 @@ import org.springframework.beans.factory.BeanRegistry
 import org.springframework.core.env.Environment
 
 import grails.plugins.Plugin
+import grails.plugins.PluginCapabilities
 import grails.plugins.metadata.GrailsPluginDescriptor
 
 /**
@@ -37,7 +38,7 @@ import grails.plugins.metadata.GrailsPluginDescriptor
  */
 @CompileStatic
 @GrailsPluginDescriptor(
-        provides = ['scaffolding'],
+        provides = [PluginCapabilities.SCAFFOLDING],
         after = ['groovyPages'])
 class ScaffoldingGrailsPlugin extends Plugin {
 

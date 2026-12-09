@@ -35,13 +35,14 @@ import grails.plugin.springsecurity.ui.strategy.DefaultRoleStrategy
 import grails.plugin.springsecurity.ui.strategy.DefaultUserStrategy
 import grails.plugin.springsecurity.ui.strategy.MailPluginMailStrategy
 import grails.plugins.Plugin
+import grails.plugins.PluginCapabilities
 import grails.plugins.metadata.GrailsPluginDescriptor
 
 /**
  * @author Burt Beckwith
  */
 @Slf4j
-@GrailsPluginDescriptor(provides = ['security-ui'], after = ['springSecurityCore', 'springSecurityAcl'])
+@GrailsPluginDescriptor(provides = [PluginCapabilities.SECURITY_UI], after = ['springSecurityCore', 'springSecurityAcl'])
 class SpringSecurityUiGrailsPlugin extends Plugin {
 
     /**

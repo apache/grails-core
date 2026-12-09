@@ -51,6 +51,7 @@ import grails.config.Settings
 import grails.core.GrailsApplication
 import grails.core.support.proxy.DefaultProxyHandler
 import grails.plugins.Plugin
+import grails.plugins.PluginCapabilities
 import grails.plugins.metadata.GrailsPluginDescriptor
 import grails.util.BuildSettings
 import grails.util.Environment as GrailsEnvironment
@@ -93,7 +94,7 @@ import org.grails.spring.context.support.MapBasedSmartPropertyOverrideConfigurer
 // checked in: src/main/resources/META-INF/grails/plugins/core/plugin.json. Keep the two in step.
 @GrailsPluginDescriptor(
         name = 'core',
-        provides = ['core'],
+        provides = [PluginCapabilities.CORE],
         watchedResources = [
         'file:./grails-app/conf/spring/resources.xml',
         'file:./grails-app/conf/spring/resources.groovy',

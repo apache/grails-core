@@ -31,10 +31,11 @@ import grails.plugin.springsecurity.rest.token.generation.SecureRandomTokenGener
 import grails.plugin.springsecurity.rest.token.storage.memcached.CustomSerializingTranscoder
 import grails.plugin.springsecurity.rest.token.storage.memcached.MemcachedTokenStorageService
 import grails.plugins.Plugin
+import grails.plugins.PluginCapabilities
 import grails.plugins.metadata.GrailsPluginDescriptor
 
 @GrailsPluginDescriptor(
-        provides = ['security-token-storage'],
+        provides = [PluginCapabilities.SECURITY_TOKEN_STORAGE],
         after = ['springSecurityRest'])
 class SpringSecurityRestMemcachedGrailsPlugin extends Plugin {
 

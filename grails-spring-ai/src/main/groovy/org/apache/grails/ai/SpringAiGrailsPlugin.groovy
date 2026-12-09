@@ -23,6 +23,7 @@ import groovy.transform.CompileStatic
 import org.springframework.boot.autoconfigure.AutoConfiguration
 
 import grails.plugins.Plugin
+import grails.plugins.PluginCapabilities
 import grails.plugins.metadata.GrailsPluginDescriptor
 import org.apache.grails.ai.async.ChatResponseStreamItemRenderer
 
@@ -38,7 +39,7 @@ import org.apache.grails.ai.async.ChatResponseStreamItemRenderer
  */
 @CompileStatic
 @AutoConfiguration
-@GrailsPluginDescriptor(provides = ['ai'])
+@GrailsPluginDescriptor(provides = [PluginCapabilities.AI])
 class SpringAiGrailsPlugin extends Plugin {
 
     def beans = {

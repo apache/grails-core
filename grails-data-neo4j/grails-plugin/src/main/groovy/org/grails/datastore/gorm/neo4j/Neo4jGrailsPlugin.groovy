@@ -23,6 +23,7 @@ import grails.core.GrailsClass
 import grails.neo4j.bootstrap.Neo4jDataStoreSpringInitializer
 import grails.plugins.GrailsPlugin
 import grails.plugins.Plugin
+import grails.plugins.PluginCapabilities
 import grails.plugins.metadata.GrailsPluginDescriptor
 import groovy.transform.CompileStatic
 import org.grails.core.artefact.DomainClassArtefactHandler
@@ -54,7 +55,7 @@ import org.springframework.core.env.PropertyResolver
 import java.util.function.Supplier
 
 @GrailsPluginDescriptor(
-        provides = ['gorm', 'datastore'],
+        provides = [PluginCapabilities.GORM, PluginCapabilities.DATASTORE],
         after = ['domainClass', 'hibernate', 'services', 'converters'],
         observe = ['services', 'domainClass'])
 class Neo4jGrailsPlugin extends Plugin {

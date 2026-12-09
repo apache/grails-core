@@ -16,6 +16,7 @@
 package quartz
 
 import grails.plugins.Plugin
+import grails.plugins.PluginCapabilities
 import grails.plugins.metadata.GrailsPluginDescriptor
 import grails.plugins.quartz.CustomTriggerFactoryBean
 import grails.plugins.quartz.GrailsJobClass
@@ -42,7 +43,7 @@ import org.springframework.core.env.Environment
 
 @Slf4j
 @GrailsPluginDescriptor(
-        provides = ['scheduling'],
+        provides = [PluginCapabilities.SCHEDULING],
         after = ['hibernate', 'services'],
         watchedResources = ['file:./grails-app/jobs/**/*Job.groovy'])
 class QuartzGrailsPlugin extends Plugin {

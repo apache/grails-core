@@ -41,6 +41,7 @@ import grails.async.Promises
 import grails.async.web.StreamItemRenderer
 import grails.async.web.WebPromises
 import grails.plugins.Plugin
+import grails.plugins.PluginCapabilities
 import grails.plugins.metadata.GrailsPluginDescriptor
 import org.grails.async.factory.PromiseFactoryBuilder
 import org.grails.async.factory.future.VirtualThreadPromiseFactory
@@ -58,7 +59,7 @@ import org.grails.plugins.web.async.mvc.PublisherActionResultTransformer
  */
 @CompileStatic
 @Slf4j
-@GrailsPluginDescriptor(provides = ['async'], after = ['controllers'])
+@GrailsPluginDescriptor(provides = [PluginCapabilities.ASYNC], after = ['controllers'])
 class ControllersAsyncGrailsPlugin extends Plugin {
 
     public static final String STREAMING_ENABLED = 'grails.async.streaming.enabled'

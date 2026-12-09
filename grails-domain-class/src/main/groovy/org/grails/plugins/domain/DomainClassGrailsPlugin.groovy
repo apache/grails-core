@@ -27,6 +27,7 @@ import org.springframework.context.MessageSource
 
 import grails.core.GrailsApplication
 import grails.plugins.Plugin
+import grails.plugins.PluginCapabilities
 import grails.plugins.metadata.GrailsPluginDescriptor
 import org.grails.datastore.gorm.validation.constraints.factory.ConstraintFactory
 import org.grails.datastore.mapping.model.MappingContext
@@ -46,7 +47,7 @@ import org.grails.plugins.domain.support.ValidatorRegistryFactoryBean
 @AutoConfiguration
 @ConditionalOnWebApplication(type = ConditionalOnWebApplication.Type.SERVLET)
 @GrailsPluginDescriptor(
-        provides = ['domain-class'],
+        provides = [PluginCapabilities.DOMAIN_CLASS],
         after = ['controllers', 'dataSource'],
         dependsOn = ['i18n:${plugin.version}'],
         watchedResources = ['file:./grails-app/domain/**/*.groovy',

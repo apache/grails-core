@@ -27,6 +27,7 @@ import org.springframework.boot.autoconfigure.condition.ConditionalOnBooleanProp
 import org.springframework.cache.Cache
 
 import grails.plugins.Plugin
+import grails.plugins.PluginCapabilities
 import grails.plugins.metadata.GrailsPluginDescriptor
 import org.grails.plugin.cache.GrailsCacheManager
 import org.grails.plugin.cache.GrailsCacheManagerAliasRegistrar
@@ -58,7 +59,7 @@ import org.grails.plugin.cache.GrailsCacheManagerDependencyRegistrar
 @AutoConfiguration
 @ConditionalOnBooleanProperty(name = 'grails.cache.enabled', matchIfMissing = true)
 @GrailsPluginDescriptor(
-        provides = ['caching'],
+        provides = [PluginCapabilities.CACHING],
         after = ['controllers', 'services'],
         observe = ['controllers', 'services'])
 class CacheGrailsPlugin extends Plugin {

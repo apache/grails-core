@@ -69,11 +69,12 @@ import grails.plugin.springsecurity.rest.token.reader.HttpHeaderTokenReader
 import grails.plugin.springsecurity.rest.token.rendering.DefaultAccessTokenJsonRenderer
 import grails.plugin.springsecurity.rest.token.storage.jwt.JwtTokenStorageService
 import grails.plugins.Plugin
+import grails.plugins.PluginCapabilities
 import grails.plugins.metadata.GrailsPluginDescriptor
 
 @Slf4j
 @GrailsPluginDescriptor(
-        provides = ['security-rest'],
+        provides = [PluginCapabilities.SECURITY_REST],
         after = ['springSecurityCore'])
 class SpringSecurityRestGrailsPlugin extends Plugin {
 

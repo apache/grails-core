@@ -27,6 +27,7 @@ import org.springframework.core.env.Environment
 
 import grails.plugin.markup.view.mvc.MarkupViewResolver
 import grails.plugins.Plugin
+import grails.plugins.PluginCapabilities
 import grails.plugins.metadata.GrailsPluginDescriptor
 import grails.views.mvc.GenericGroovyTemplateViewResolver
 import grails.views.mvc.SmartViewResolver
@@ -39,7 +40,7 @@ import grails.views.resolve.PluginAwareTemplateResolver
  * @since 1.0
  */
 @CompileStatic
-@GrailsPluginDescriptor(provides = ['views', 'markup-views'])
+@GrailsPluginDescriptor(provides = [PluginCapabilities.VIEWS, PluginCapabilities.MARKUP_VIEWS])
 class MarkupViewGrailsPlugin extends Plugin {
 
     // Extra (optional) plugin metadata

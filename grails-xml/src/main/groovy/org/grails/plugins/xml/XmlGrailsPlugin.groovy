@@ -27,6 +27,7 @@ import org.springframework.core.env.Environment
 import grails.config.Settings
 import grails.converters.XML
 import grails.plugins.Plugin
+import grails.plugins.PluginCapabilities
 import grails.plugins.metadata.GrailsPluginDescriptor
 import org.grails.web.converters.configuration.ObjectMarshallerRegisterer
 import org.grails.plugins.web.rest.render.SpringMessageConverters
@@ -44,7 +45,7 @@ import org.grails.web.databinding.bindingsource.XmlDataBindingSourceCreator
  */
 @CompileStatic
 @GrailsPluginDescriptor(
-        provides = ['xml'],
+        provides = [PluginCapabilities.XML],
         dependsOn = ['converters:${plugin.version}', 'dataBinding:${plugin.version}', 'restResponder:${plugin.version}'])
 class XmlGrailsPlugin extends Plugin {
 

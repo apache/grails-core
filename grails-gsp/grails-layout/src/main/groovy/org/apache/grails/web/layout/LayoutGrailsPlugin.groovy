@@ -26,6 +26,7 @@ import org.springframework.beans.factory.BeanRegistry
 
 import grails.config.Settings
 import grails.plugins.Plugin
+import grails.plugins.PluginCapabilities
 import grails.plugins.metadata.GrailsPluginDescriptor
 import grails.util.Environment
 import grails.util.Metadata
@@ -37,7 +38,7 @@ import org.grails.plugins.web.taglib.RenderGrailsLayoutTagLib
  */
 @CompileStatic
 @GrailsPluginDescriptor(
-        provides = ['layout'],
+        provides = [PluginCapabilities.LAYOUT],
         after = ['groovyPages', 'i18n'],
         dependsOn = ['core:${plugin.version}'],
         observe = ['controllers'],

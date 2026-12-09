@@ -44,6 +44,7 @@ import grails.config.Settings
 import grails.core.GrailsApplication
 import grails.plugins.GrailsPluginManager
 import grails.plugins.Plugin
+import grails.plugins.PluginCapabilities
 import grails.plugins.metadata.GrailsPluginDescriptor
 import grails.util.BuildSettings
 import org.grails.web.i18n.ParamsAwareLocaleChangeInterceptor
@@ -59,7 +60,7 @@ import org.grails.web.i18n.ParamsAwareLocaleChangeInterceptor
 @AutoConfiguration(before = WebMvcAutoConfiguration)
 @ConditionalOnWebApplication(type = ConditionalOnWebApplication.Type.SERVLET)
 @GrailsPluginDescriptor(
-        provides = ['i18n'],
+        provides = [PluginCapabilities.I18N],
         watchedResources = ['file:./grails-app/i18n/**/*.properties'])
 class I18nGrailsPlugin extends Plugin {
 

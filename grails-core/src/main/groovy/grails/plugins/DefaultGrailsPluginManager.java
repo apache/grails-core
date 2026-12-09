@@ -62,8 +62,8 @@ public class DefaultGrailsPluginManager extends AbstractGrailsPluginManager {
                 .toList();
     }
 
-    @SuppressWarnings("rawtypes")
-    public void informObservers(String pluginName, Map event) {
+    @Override
+    public void informObservers(String pluginName, Map<String, Object> event) {
         GrailsPlugin plugin = getGrailsPlugin(pluginName);
         if (plugin == null) {
             return;

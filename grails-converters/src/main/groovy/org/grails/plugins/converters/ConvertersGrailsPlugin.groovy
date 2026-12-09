@@ -35,6 +35,7 @@ import grails.converters.json.NamedJsonConfigurationRegistry
 import grails.core.GrailsApplication
 import grails.core.support.proxy.ProxyHandler
 import grails.plugins.Plugin
+import grails.plugins.PluginCapabilities
 import grails.plugins.metadata.GrailsPluginDescriptor
 import org.grails.plugins.codecs.JSONCodec
 import org.grails.plugins.codecs.XMLCodec
@@ -56,7 +57,7 @@ import org.grails.web.converters.marshaller.json.ValidationErrorsMarshaller as J
  */
 @CompileStatic
 @GrailsPluginDescriptor(
-        provides = ['converters'],
+        provides = [PluginCapabilities.CONVERTERS],
         dependsOn = ['core:${plugin.version}'],
         after = ['controllers', 'domainClass'],
         providedArtefacts = [

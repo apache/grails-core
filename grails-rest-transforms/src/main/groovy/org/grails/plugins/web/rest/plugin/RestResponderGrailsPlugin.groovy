@@ -32,6 +32,7 @@ import grails.config.Settings
 import grails.core.GrailsApplication
 import grails.core.GrailsClass
 import grails.plugins.Plugin
+import grails.plugins.PluginCapabilities
 import grails.plugins.metadata.GrailsPluginDescriptor
 import grails.rest.Resource
 import grails.rest.render.errors.ValidationProblemDetailFactory
@@ -46,7 +47,7 @@ import org.grails.plugins.web.rest.render.SpringMessageConverters
  */
 @CompileStatic
 @GrailsPluginDescriptor(
-        provides = ['rest'],
+        provides = [PluginCapabilities.REST],
         before = ['controllers'],
         observe = ['domainClass'])
 class RestResponderGrailsPlugin extends Plugin {

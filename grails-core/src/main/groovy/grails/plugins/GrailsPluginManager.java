@@ -201,8 +201,7 @@ public interface GrailsPluginManager extends ApplicationContextAware {
      * @param plugin The {@link GrailsPlugin plugin} to retrieve observers for
      * @return A collection of observers
      */
-    @SuppressWarnings("rawtypes")
-    Collection getPluginObservers(GrailsPlugin plugin);
+    Collection<GrailsPlugin> getPluginObservers(GrailsPlugin plugin);
 
     /**
      * Notify observers of the {@link GrailsPlugin plugin} with the given name
@@ -211,8 +210,7 @@ public interface GrailsPluginManager extends ApplicationContextAware {
      * @param pluginName The name of the plugin
      * @param event The event
      */
-    @SuppressWarnings("rawtypes")
-    void informObservers(String pluginName, Map event);
+    void informObservers(String pluginName, Map<String, Object> event);
 
     /**
      * Registers pre-compiled artefacts with the {@link GrailsApplication} instance,

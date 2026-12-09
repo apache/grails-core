@@ -22,10 +22,11 @@ package grails.plugin.geb
 import groovy.transform.CompileStatic
 
 import grails.plugins.Plugin
+import grails.plugins.PluginCapabilities
 import grails.plugins.metadata.GrailsPluginDescriptor
 import grails.plugins.metadata.PluginSource
 
 @PluginSource
 @CompileStatic
-@GrailsPluginDescriptor(provides = ['functional-testing'])
+@GrailsPluginDescriptor(provides = [PluginCapabilities.FUNCTIONAL_TESTING])
 class GebGrailsPlugin extends Plugin {}

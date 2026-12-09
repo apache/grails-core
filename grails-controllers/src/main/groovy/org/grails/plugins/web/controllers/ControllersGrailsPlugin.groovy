@@ -31,6 +31,7 @@ import org.springframework.core.env.Environment
 import grails.config.Settings
 import grails.core.GrailsControllerClass
 import grails.plugins.Plugin
+import grails.plugins.PluginCapabilities
 import grails.plugins.metadata.GrailsPluginDescriptor
 import org.grails.core.artefact.ControllerArtefactHandler
 import org.grails.plugins.web.servlet.context.BootStrapClassRunner
@@ -46,7 +47,7 @@ import org.grails.web.servlet.view.CompositeViewResolver
 @Slf4j
 @CompileStatic
 @GrailsPluginDescriptor(
-        provides = ['web-mvc'],
+        provides = [PluginCapabilities.WEB_MVC],
         dependsOn = ['core:${plugin.version}', 'i18n:${plugin.version}'],
         observe = ['domainClass'],
         watchedResources = [

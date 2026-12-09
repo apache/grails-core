@@ -62,6 +62,7 @@ import grails.plugin.springsecurity.web.filter.GrailsRememberMeAuthenticationFil
 import grails.plugin.springsecurity.web.filter.IpAddressFilter
 import grails.plugin.springsecurity.web.filter.StartupGateFilter
 import grails.plugins.Plugin
+import grails.plugins.PluginCapabilities
 import grails.plugins.metadata.GrailsPluginDescriptor
 import groovy.util.logging.Slf4j
 import org.grails.web.config.http.GrailsFilters
@@ -149,7 +150,7 @@ import jakarta.servlet.DispatcherType
  */
 @Slf4j
 @GrailsPluginDescriptor(
-        provides = ['security'],
+        provides = [PluginCapabilities.SECURITY],
         after = ['controllers', 'hibernate', 'services'],
         observe = ['controllers'])
 class SpringSecurityCoreGrailsPlugin extends Plugin {

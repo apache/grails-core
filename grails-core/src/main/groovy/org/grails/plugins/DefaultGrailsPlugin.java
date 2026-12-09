@@ -432,6 +432,16 @@ public class DefaultGrailsPlugin implements GrailsPlugin {
     }
 
     @Override
+    public List<String> getProvidedCapabilities() {
+        return pluginInfo.getDefinition().getProvides();
+    }
+
+    @Override
+    public List<String> getRequiredCapabilities() {
+        return pluginInfo.getDefinition().getRequires();
+    }
+
+    @Override
     public String getDependentVersion(String name) {
         return pluginInfo.getDependentVersion(name);
     }
@@ -483,8 +493,7 @@ public class DefaultGrailsPlugin implements GrailsPlugin {
     }
 
     @Override
-    @SuppressWarnings("unchecked")
-    public void notifyOfEvent(Map event) {
+    public void notifyOfEvent(Map<String, Object> event) {
         plugin.onChange(event);
     }
 

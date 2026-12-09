@@ -27,10 +27,11 @@ import grails.plugin.springsecurity.SpringSecurityUtils
 import grails.plugin.springsecurity.rest.token.generation.SecureRandomTokenGenerator
 import grails.plugin.springsecurity.rest.token.storage.GrailsCacheTokenStorageService
 import grails.plugins.Plugin
+import grails.plugins.PluginCapabilities
 import grails.plugins.metadata.GrailsPluginDescriptor
 
 @GrailsPluginDescriptor(
-        provides = ['security-token-storage'],
+        provides = [PluginCapabilities.SECURITY_TOKEN_STORAGE],
         after = ['springSecurityRest'])
 class SpringSecurityRestGrailsCacheGrailsPlugin extends Plugin {
 

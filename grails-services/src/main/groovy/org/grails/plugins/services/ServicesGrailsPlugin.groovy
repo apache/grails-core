@@ -31,6 +31,7 @@ import org.springframework.core.env.Environment
 import grails.config.Settings
 import grails.core.GrailsServiceClass
 import grails.plugins.Plugin
+import grails.plugins.PluginCapabilities
 import grails.plugins.metadata.GrailsPluginDescriptor
 import org.grails.core.artefact.ServiceArtefactHandler
 import org.grails.core.exceptions.GrailsConfigurationException
@@ -43,7 +44,7 @@ import org.grails.core.exceptions.GrailsConfigurationException
  */
 @CompileStatic
 @GrailsPluginDescriptor(
-        provides = ['services'],
+        provides = [PluginCapabilities.SERVICES],
         after = ['hibernate'],
         watchedResources = ['file:./grails-app/services/**/*Service.groovy',
                                 'file:./plugins/*/grails-app/services/**/*Service.groovy'])

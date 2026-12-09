@@ -18,6 +18,7 @@ package grails.plugins.mail
 import grails.core.GrailsApplication
 import grails.plugins.GrailsPluginManager
 import grails.plugins.Plugin
+import grails.plugins.PluginCapabilities
 import grails.plugins.metadata.GrailsPluginDescriptor
 import grails.web.pages.GroovyPagesUriService
 import groovy.transform.CompileStatic
@@ -36,7 +37,7 @@ import org.springframework.mail.javamail.JavaMailSenderImpl
 @CompileStatic
 @AutoConfiguration
 @EnableConfigurationProperties(MailConfigurationProperties)
-@GrailsPluginDescriptor(provides = ['mail'], providedArtefacts = [PlainTextMailTagLib])
+@GrailsPluginDescriptor(provides = [PluginCapabilities.MAIL], providedArtefacts = [PlainTextMailTagLib])
 class MailGrailsPlugin extends Plugin {
 
     def beans = {

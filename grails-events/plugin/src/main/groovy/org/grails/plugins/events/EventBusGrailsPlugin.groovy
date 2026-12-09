@@ -27,6 +27,7 @@ import org.springframework.core.env.Environment
 
 import grails.events.bus.EventBus
 import grails.plugins.Plugin
+import grails.plugins.PluginCapabilities
 import grails.plugins.metadata.GrailsPluginDescriptor
 import org.grails.events.bus.spring.EventBusFactoryBean
 import org.grails.events.gorm.GormDispatcherRegistrar
@@ -39,7 +40,7 @@ import org.grails.events.spring.SpringEventTranslator
  * @since 3.0
  */
 @CompileStatic
-@GrailsPluginDescriptor(provides = ['events'])
+@GrailsPluginDescriptor(provides = [PluginCapabilities.EVENTS])
 class EventBusGrailsPlugin extends Plugin {
 
     /**

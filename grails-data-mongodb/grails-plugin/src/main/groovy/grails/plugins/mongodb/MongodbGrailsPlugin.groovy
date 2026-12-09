@@ -34,6 +34,7 @@ import org.springframework.transaction.PlatformTransactionManager
 import grails.core.GrailsClass
 import grails.mongodb.bootstrap.MongoDbDataStoreSpringInitializer
 import grails.plugins.Plugin
+import grails.plugins.PluginCapabilities
 import grails.plugins.metadata.GrailsPluginDescriptor
 import grails.util.Metadata
 import org.grails.core.artefact.DomainClassArtefactHandler
@@ -42,7 +43,7 @@ import org.grails.datastore.mapping.mongo.MongoDatastore
 import org.grails.spring.BeanBuilderRegistryPostProcessor
 
 @GrailsPluginDescriptor(
-        provides = ['gorm', 'datastore'],
+        provides = [PluginCapabilities.GORM, PluginCapabilities.DATASTORE],
         after = ['domainClass', 'hibernate', 'services'],
         observe = ['services', 'domainClass'])
 class MongodbGrailsPlugin extends Plugin {

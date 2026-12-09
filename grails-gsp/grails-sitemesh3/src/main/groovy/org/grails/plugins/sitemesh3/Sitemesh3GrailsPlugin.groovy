@@ -37,6 +37,7 @@ import org.springframework.web.servlet.DispatcherServlet
 import grails.config.Config
 import grails.core.GrailsApplication
 import grails.plugins.Plugin
+import grails.plugins.PluginCapabilities
 import grails.plugins.metadata.GrailsPluginDescriptor
 import grails.util.Environment as GrailsEnvironment
 import grails.util.Metadata
@@ -104,7 +105,7 @@ import org.grails.web.gsp.io.GrailsConventionGroovyPageLocator
 @ConditionalOnClass(SiteMeshViewResolverBeanPostProcessor)
 @ConditionalOnSiteMeshIntegration(Integration.VIEW_RESOLVER)
 @GrailsPluginDescriptor(
-        provides = ['layout'],
+        provides = [PluginCapabilities.LAYOUT],
         before = ['groovyPages'],
         providedArtefacts = [
                 RenderSitemeshTagLib,

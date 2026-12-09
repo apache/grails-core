@@ -19,6 +19,7 @@
 package org.grails.plugins.codecs
 
 import grails.plugins.Plugin
+import grails.plugins.PluginCapabilities
 import grails.plugins.metadata.GrailsPluginDescriptor
 import org.grails.encoder.impl.HTML4Codec
 import org.grails.encoder.impl.HTMLJSCodec
@@ -32,7 +33,7 @@ import org.grails.encoder.impl.RawCodec
  * @since 0.4
  */
 @GrailsPluginDescriptor(
-        provides = ['codecs'],
+        provides = [PluginCapabilities.CODECS],
         dependsOn = ['core:${plugin.version}'],
         watchedResources = ['file:./grails-app/utils/**/*Codec.groovy'],
         providedArtefacts = [

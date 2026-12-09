@@ -19,6 +19,7 @@
 package org.grails.plugins.web.mime
 
 import grails.plugins.Plugin
+import grails.plugins.PluginCapabilities
 import grails.plugins.metadata.GrailsPluginDescriptor
 
 /**
@@ -28,5 +29,5 @@ import grails.plugins.metadata.GrailsPluginDescriptor
  * @author Graeme Rocher
  * @since 1.0
  */
-@GrailsPluginDescriptor(provides = ['mime-types'], dependsOn = ['core:${plugin.version}'])
+@GrailsPluginDescriptor(provides = [PluginCapabilities.MIME_TYPES], dependsOn = ['core:${plugin.version}'])
 class MimeTypesGrailsPlugin extends Plugin {}

@@ -27,6 +27,7 @@ import org.springframework.beans.factory.support.GenericBeanDefinition
 
 import grails.core.gsp.GrailsTagLibClass
 import grails.plugins.Plugin
+import grails.plugins.PluginCapabilities
 import grails.plugins.metadata.GrailsPluginDescriptor
 import grails.util.Metadata
 import grails.web.pages.GroovyPagesUriService
@@ -53,7 +54,7 @@ import org.grails.web.pages.FilteringCodecsByContentTypeSettings
  * @since 1.1
  */
 @GrailsPluginDescriptor(
-        provides = ['views', 'gsp'],
+        provides = [PluginCapabilities.VIEWS, PluginCapabilities.GSP],
         dependsOn = ['core:${plugin.version}'],
         after = ['i18n'],
         observe = ['controllers'],

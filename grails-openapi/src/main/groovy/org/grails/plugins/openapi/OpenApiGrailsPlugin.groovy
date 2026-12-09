@@ -29,6 +29,7 @@ import grails.core.GrailsApplication
 import grails.openapi.GrailsOpenApiGenerator
 import grails.openapi.OpenApiSettings
 import grails.plugins.Plugin
+import grails.plugins.PluginCapabilities
 import grails.plugins.metadata.GrailsPluginDescriptor
 import grails.web.mapping.UrlMappingsHolder
 import org.grails.datastore.mapping.model.MappingContext
@@ -40,7 +41,7 @@ import org.grails.openapi.springdoc.SpringdocRegistrations
  */
 @CompileStatic
 @GrailsPluginDescriptor(
-        provides = ['openapi'],
+        provides = [PluginCapabilities.OPENAPI],
         dependsOn = ['urlMappings:${plugin.version}'],
         providedArtefacts = [OpenApiUrlMappings])
 class OpenApiGrailsPlugin extends Plugin {

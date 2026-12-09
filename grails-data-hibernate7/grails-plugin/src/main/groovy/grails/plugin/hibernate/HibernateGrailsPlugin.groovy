@@ -34,6 +34,7 @@ import grails.core.GrailsApplication
 import grails.core.GrailsClass
 import grails.orm.bootstrap.HibernateDatastoreSpringInitializer
 import grails.plugins.Plugin
+import grails.plugins.PluginCapabilities
 import grails.plugins.metadata.GrailsPluginDescriptor
 import grails.util.Environment
 import org.grails.core.artefact.DomainClassArtefactHandler
@@ -48,7 +49,7 @@ import org.grails.spring.BeanBuilderRegistryPostProcessor
  */
 @CompileStatic
 @GrailsPluginDescriptor(
-        provides = ['gorm', 'datastore', 'jpa'],
+        provides = [PluginCapabilities.GORM, PluginCapabilities.DATASTORE, PluginCapabilities.JPA],
         after = ['controllers', 'domainClass'],
         observe = ['domainClass'],
         watchedResources = ['file:./grails-app/conf/hibernate/**.xml'])

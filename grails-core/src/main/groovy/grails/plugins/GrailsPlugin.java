@@ -40,7 +40,6 @@ import org.grails.plugins.support.WatchPattern;
  * @since 0.2
  * @see GrailsPluginManager
  */
-@SuppressWarnings("rawtypes")
 public interface GrailsPlugin extends ApplicationContextAware {
 
     /**
@@ -127,6 +126,28 @@ public interface GrailsPlugin extends ApplicationContextAware {
     String[] getBeforeNames();
 
     /**
+     * The logical capabilities this plugin provides, as declared by
+     * {@link grails.plugins.metadata.GrailsPluginDescriptor#provides()}.
+     *
+     * @return an unmodifiable list of capability identifiers provided by this plugin
+     * @since 10.0
+     */
+    default List<String> getProvidedCapabilities() {
+        return List.of();
+    }
+
+    /**
+     * The logical capabilities this plugin requires, as declared by
+     * {@link grails.plugins.metadata.GrailsPluginDescriptor#requires()}.
+     *
+     * @return an unmodifiable list of capability identifiers required by this plugin
+     * @since 10.0
+     */
+    default List<String> getRequiredCapabilities() {
+        return List.of();
+    }
+
+    /**
      * The version of the specified dependency
      * @param name the name of the dependency
      * @return The version
@@ -164,7 +185,7 @@ public interface GrailsPlugin extends ApplicationContextAware {
      * Notifies this plugin of the specified Event calling the onChange listener
      * @param event The event to listen for
      */
-    void notifyOfEvent(Map event);
+    void notifyOfEvent(Map<String, Object> event);
 
     /**
      * Notifies the plugin of a specific lifecycle or reload event.

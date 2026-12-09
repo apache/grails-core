@@ -71,13 +71,14 @@ import grails.plugin.springsecurity.acl.domain.NullAclAuditLogger
 import grails.plugin.springsecurity.acl.jdbc.GormAclLookupStrategy
 import grails.plugin.springsecurity.acl.model.GormObjectIdentityRetrievalStrategy
 import grails.plugins.Plugin
+import grails.plugins.PluginCapabilities
 import grails.plugins.metadata.GrailsPluginDescriptor
 import grails.util.GrailsClassUtils as GCU
 
 /**
  * @author <a href='mailto:burt@burtbeckwith.com'>Burt Beckwith</a>
  */
-@GrailsPluginDescriptor(provides = ['security-acl'], after = ['springSecurityCore'])
+@GrailsPluginDescriptor(provides = [PluginCapabilities.SECURITY_ACL], after = ['springSecurityCore'])
 class SpringSecurityAclGrailsPlugin extends Plugin {
 
     public static final String ENCODING_ID_BCRYPT = 'bcrypt'

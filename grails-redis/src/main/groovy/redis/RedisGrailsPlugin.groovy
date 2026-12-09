@@ -24,10 +24,11 @@ import org.springframework.beans.factory.BeanRegistry
 import org.springframework.core.env.Environment
 
 import grails.plugins.Plugin
+import grails.plugins.PluginCapabilities
 import grails.plugins.metadata.GrailsPluginDescriptor
 import grails.plugins.redis.RedisBeanDefinitionsPostProcessor
 
-@GrailsPluginDescriptor(provides = ['redis'])
+@GrailsPluginDescriptor(provides = [PluginCapabilities.REDIS])
 class RedisGrailsPlugin extends Plugin {
 
     @Override

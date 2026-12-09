@@ -22,6 +22,7 @@ package org.apache.grails.undertow.plugin
 import groovy.transform.CompileStatic
 
 import grails.plugins.Plugin
+import grails.plugins.PluginCapabilities
 import grails.plugins.metadata.GrailsPluginDescriptor
 
 /**
@@ -34,5 +35,5 @@ import grails.plugins.metadata.GrailsPluginDescriptor
  * @since 8.0
  */
 @CompileStatic
-@GrailsPluginDescriptor(provides = ['servlet-container'])
+@GrailsPluginDescriptor(provides = [PluginCapabilities.SERVLET_CONTAINER])
 class UndertowGrailsPlugin extends Plugin {}

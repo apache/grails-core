@@ -43,12 +43,13 @@ import grails.plugin.springsecurity.SecurityFilterPosition
 import grails.plugin.springsecurity.SpringSecurityBeanDefinitions
 import grails.plugin.springsecurity.SpringSecurityUtils
 import grails.plugins.Plugin
+import grails.plugins.PluginCapabilities
 import grails.plugins.metadata.GrailsPluginDescriptor
 import org.grails.web.config.http.GrailsFilters
 
 @Slf4j
 @CompileStatic
-@GrailsPluginDescriptor(provides = ['security-cas'], after = ['springSecurityCore'])
+@GrailsPluginDescriptor(provides = [PluginCapabilities.SECURITY_CAS], after = ['springSecurityCore'])
 class SpringSecurityCasGrailsPlugin extends Plugin {
 
     /**
