@@ -45,6 +45,13 @@ dependencies {
 // - compileGroovyPlugins (if present)
 boolean ciBuild = isCiBuild
 boolean cacheTests = !doNotCacheTests
+// The postgres image tag the Testcontainers specs run. Read as a project property, so that a
+// local.properties override, which SharedPropertyPlugin loads into the extra properties, wins over
+// the default in gradle.properties; hibernate7-test-config.gradle passes it on the same way
+String postgresContainerVersion = findProperty('postgresContainerVersion') as String
+if (!postgresContainerVersion?.trim()) {
+    throw new GradleException('The postgresContainerVersion property is missing or blank; gradle.properties sets its default')
+}
 tasks.withType(GroovyCompile).configureEach {
     outputs.cacheIf { !ciBuild }
 }
@@ -71,6 +78,7 @@ tasks.withType(Test).configureEach {
 
     useJUnitPlatform()
     jvmArgs += java17moduleReflectionCompatibilityArguments
+    systemProperty('postgresContainerVersion', postgresContainerVersion)
 //    develocity {
 //        testRetry {
 //            maxRetries = configuredTestParallel == 1 ? 1 : 2
