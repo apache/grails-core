@@ -313,34 +313,54 @@ This sorts results first by `firstName` ascending and then by `lastName` descend
 
 ===== Sorting with Associations
 
-When sorting by properties of associated entities, you must define an explicit alias within the `where` query.
-Without an explicit alias, sorting on association properties may fail due to dynamically generated aliases.
-
-For example the following query will fail:
+To sort by a property of an associated entity, use the association path. This also works when the `where` query uses the same association:
 
 [source,groovy]
 ----
-// fails because a dynamic alias is used
-Pet.where {
+def results = Pet.where {
     owner.firstName == "Fred"
 }.list(sort: "owner.lastName")
 ----
 
-In this case GORM will generate an alias for the `owner` association such as `owner_alias_0`. These generated aliases are internal and are not suitable for later reference in sorting or projections.
+The path can cross more than one association, such as `owner.employer.name` where both `owner` and `employer` are associations. An association that the `where` query already joins is reused for the sort, and any other association on the path is joined for it.
 
-To avoid this problem, define an explicit alias:
+An association is joined with an inner join unless the query requests another join type for it, so a sort by `owner.lastName` leaves out the pets that have no owner. To keep them, request a left join with the `fetch` argument:
 
 [source,groovy]
 ----
-// 1. Define alias
+import jakarta.persistence.criteria.JoinType
+
+def results = Pet.where {
+    year(birthDate) == 2011
+}.list(sort: "owner.lastName", fetch: [owner: JoinType.LEFT])
+----
+
+In a `where` query, a detached criteria or a dynamic finder, a sort by the identifier of the last association on a longer path, such as `owner.employer.id`, does not join that association. It sorts by the foreign key that `owner` holds, and so keeps the pets whose owner has no employer. A `hasOne` association has no such foreign key and is joined. A static `list` and a criteria query join that association as they join any other, so they leave out the pets whose owner has no employer.
+
+To make every sort keep the instances without the association, enable the `grails.gorm.leftJoinAssociationSort` setting:
+
+[source,yaml]
+----
+grails:
+    gorm:
+        leftJoinAssociationSort: true
+----
+
+An association that is joined only for a sort is then joined with a left join, so a sort by `owner.lastName` keeps the pets that have no owner. Whether they come first or last depends on how the database sorts nulls. If the query requests a join type for the association, for example with `fetch: [owner: JoinType.INNER]`, the association is joined with that join type, with and without the sort. The setting applies to every query that takes a sort, such as `list` and dynamic finders, not only to `where` queries. With the setting, sorting does not change what a query fetches either: a collection that is joined only for the sort is not fetched, and a collection that the query asks to fetch is fetched with and without the sort. In a query with `max` or `offset`, the fetch mode `'join'` fills the collection that the query sorts by from the rows of the page, so it holds only the elements on that page; request `JoinType.LEFT` for it instead, as in `fetch: [pets: JoinType.LEFT]`, to load the whole collection when it is first accessed. A static `list` is the exception, with and without the setting, and a left join does not change what it returns. With `max`, as in `Owner.list(max: 10, sort: 'pets.name', fetch: [pets: 'join'])`, it pages through the owners and fetches all of their pets, unless the pets are a bag, a collection declared as a `Collection`, and the sort also names another collection: the bag is then loaded after the query, and `max` and `totalCount` go through the rows of the join of the sort. Without the setting, a sort through an association of the pets, such as `pets.vet.name`, joins that association with an inner join, so the list leaves out the pets that have no vet and the owners that have no pets. With an `offset` and no `max`, it counts rows of the join, not owners, so it can skip some of the pets of an owner and return the rest. When a query other than `list` also fetches a collection of the same class as the one that it sorts by, the sorted collection is fetched as well, so that Hibernate does not fill the other collection from the join of the sort; a query with `max` or `offset` loads that other collection after the query instead. Both also hold without the setting when the query requests a left join for the collection that it sorts by. The join of a sort returns a row for each element of the collection, and a bag, a collection declared as a `Collection`, cannot tell a repeated row from a repeated element. A query that sorts by a property of one collection and fetches a bag, also through an association, as with `fetch: ['owner.pets': JoinType.LEFT]`, or because a mapping declares `fetch: 'join'` for it, therefore loads that bag after the query, with a query of its own for each instance. This also holds without the setting. A query that projects values, for example with `property`, loads no collection and is not affected.
+
+If the `where` query defines an explicit alias for the association, you can sort by the alias instead:
+
+[source,groovy]
+----
 def query = Pet.where {
     def o = owner
     o.firstName == "Fred"
 }
 
-// 2. Execute query using alias for sorting
 def results = query.list(sort: "o.lastName")
 ----
+
+An alias exists only in a query that defines it, and a sort by an alias that the query does not define is ignored. A sort can also start with the alias that a detached criteria gives the queried class, as `p` in `new DetachedCriteria(Pet, 'p').list(sort: 'p.owner.lastName')`, or, in a query that declares no such alias, with `this`, the alias that Hibernate gives the queried class, as in `Pet.list(sort: 'this.name')`, and the rest of its path then starts from the queried class. When the same sort is applied to queries with different criteria, for example from a sortable table with optional filters, sort by the association path, which does not depend on an alias.
 
 
 ==== Subqueries
