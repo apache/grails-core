@@ -29,8 +29,8 @@ import jakarta.servlet.ServletException
 import jakarta.servlet.ServletRequest
 import jakarta.servlet.ServletResponse
 
+import org.springframework.beans.factory.ObjectProvider
 import org.springframework.boot.web.servlet.FilterRegistrationBean
-import org.springframework.boot.web.servlet.ServletContextInitializer
 import org.springframework.core.Ordered
 
 /**
@@ -61,26 +61,31 @@ class JettyExceptionFilter implements Filter {
     }
 
     /**
-     * Registers the filter ahead of the other filters when the container is Jetty.
+     * Registers the filter ahead of the other filters, and only when the container is Jetty. Spring Boot runs the
+     * initializers in groups, filter registrations with filter registrations, so a registration of another kind ordered
+     * ahead of the filters would move every initializer of that kind, those of the application too, ahead of them.
      */
     @PackageScope
-    static class Registration implements ServletContextInitializer, Ordered {
+    static class Registration extends FilterRegistrationBean<JettyExceptionFilter> {
 
         private static final String JETTY_PACKAGE = 'org.eclipse.jetty.'
 
-        @Override
-        void onStartup(ServletContext servletContext) throws ServletException {
-            if (servletContext.class.name.startsWith(JETTY_PACKAGE)) {
-                FilterRegistrationBean<JettyExceptionFilter> registration = new FilterRegistrationBean<>(new JettyExceptionFilter())
-                registration.name = 'grailsJettyExceptionFilter'
-                registration.setDispatcherTypes(DispatcherType.REQUEST, DispatcherType.ASYNC)
-                registration.onStartup(servletContext)
-            }
+        private final ObjectProvider<ServletContext> servletContext
+
+        Registration(ObjectProvider<ServletContext> servletContext) {
+            super(new JettyExceptionFilter())
+            this.servletContext = servletContext
+            name = 'grailsJettyExceptionFilter'
+            setDispatcherTypes(DispatcherType.REQUEST, DispatcherType.ASYNC)
+            order = Ordered.HIGHEST_PRECEDENCE
         }
 
+        /**
+         * Enabled on Jetty only. Spring Boot provides the servlet context as a bean before it registers the filters.
+         */
         @Override
-        int getOrder() {
-            return Ordered.HIGHEST_PRECEDENCE
+        boolean isEnabled() {
+            super.enabled && servletContext.ifUnique?.class?.name?.startsWith(JETTY_PACKAGE)
         }
     }
 }

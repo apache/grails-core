@@ -24,8 +24,14 @@ import java.util.concurrent.RejectedExecutionException
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
 
+import jakarta.servlet.Filter
+import jakarta.servlet.ServletContext
+
 import org.springframework.beans.factory.support.BeanRegistryAdapter
 import org.springframework.beans.factory.support.DefaultListableBeanFactory
+import org.springframework.boot.web.servlet.FilterRegistrationBean
+import org.springframework.boot.web.servlet.ServletContextInitializer
+import org.springframework.boot.web.servlet.ServletContextInitializerBeans
 import org.springframework.core.env.StandardEnvironment
 import org.springframework.core.task.AsyncTaskExecutor
 import org.springframework.core.task.TaskDecorator
@@ -48,6 +54,7 @@ import org.grails.events.bus.spring.EventBusFactoryBean
 import org.grails.web.servlet.mvc.GrailsWebRequest
 import org.grails.plugins.web.async.mvc.AsyncActionResultTransformer
 
+import spock.lang.Issue
 import spock.lang.Specification
 
 class ControllersAsyncGrailsPluginSpec extends Specification {
@@ -70,6 +77,30 @@ class ControllersAsyncGrailsPluginSpec extends Specification {
         beanFactory.getBeanDefinition('grailsPromiseFactory').beanClassName == PromiseFactory.name
         beanFactory.getBeanDefinition('grailsWebRequestTaskDecorator').beanClassName == TaskDecorator.name
         beanFactory.getBeanDefinition('grailsPromiseExecutor').fallback
+    }
+
+    @Issue('https://github.com/apache/grails-core/issues/15851')
+    void 'the exception filter goes ahead of the filters and leaves the initializers of the application after them'() {
+        given: 'a filter registration and an initializer of another kind of the application'
+        final beanFactory = new DefaultListableBeanFactory()
+        beanFactory.registerSingleton('servletContext', new MockServletContext())
+        final applicationFilter = new FilterRegistrationBean<Filter>({ request, response, chain -> chain.doFilter(request, response) } as Filter)
+        beanFactory.registerSingleton('applicationFilter', applicationFilter)
+        final applicationInitializer = { ServletContext servletContext -> } as ServletContextInitializer
+        beanFactory.registerSingleton('applicationInitializer', applicationInitializer)
+        final registrar = new ControllersAsyncGrailsPlugin().beanRegistrar()
+        new BeanRegistryAdapter(beanFactory, new StandardEnvironment(), registrar.getClass()).register(registrar)
+
+        when: 'Spring Boot puts the initializers in the order it runs them'
+        final initializers = new ServletContextInitializerBeans(beanFactory).toList()
+        final exceptionFilter = beanFactory.getBean('grailsJettyExceptionFilterRegistration')
+
+        then: 'the exception filter is registered first, and the initializer once the filters are'
+        initializers.indexOf(exceptionFilter) == 0
+        initializers.indexOf(applicationFilter) < initializers.indexOf(applicationInitializer)
+
+        and: 'the container is not Jetty'
+        !exceptionFilter.enabled
     }
 
     void 'promise factory uses the application task executor'() {

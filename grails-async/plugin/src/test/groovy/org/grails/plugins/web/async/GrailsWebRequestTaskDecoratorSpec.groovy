@@ -23,13 +23,16 @@ import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 
 import jakarta.servlet.AsyncEvent
+import jakarta.servlet.DispatcherType
 import jakarta.servlet.FilterChain
+import jakarta.servlet.ServletContext
 import jakarta.servlet.ServletRequest
 import jakarta.servlet.ServletRequestEvent
 import jakarta.servlet.ServletResponse
 import jakarta.servlet.http.HttpServletRequest
 import jakarta.servlet.http.HttpServletRequestWrapper
 
+import org.springframework.beans.factory.support.StaticListableBeanFactory
 import org.springframework.mock.web.MockHttpServletRequest
 import org.springframework.mock.web.MockHttpServletResponse
 import org.springframework.core.Ordered
@@ -465,13 +468,20 @@ class GrailsWebRequestTaskDecoratorSpec extends Specification {
     @Issue('https://github.com/apache/grails-core/issues/15851')
     void 'the exception filter is registered ahead of the other filters, and only on Jetty'() {
         given:
-        final registration = new JettyExceptionFilter.Registration()
+        final servletContext = new MockServletContext()
+        final registration = new JettyExceptionFilter.Registration(
+                new StaticListableBeanFactory(servletContext: servletContext).getBeanProvider(ServletContext))
 
         expect:
         registration.order == Ordered.HIGHEST_PRECEDENCE
+        registration.filterName == 'grailsJettyExceptionFilter'
+        registration.determineDispatcherTypes() == EnumSet.of(DispatcherType.REQUEST, DispatcherType.ASYNC)
 
-        when: 'the container is not Jetty: the mock servlet context fails any filter added to it'
-        registration.onStartup(new MockServletContext())
+        and: 'the container is not Jetty'
+        !registration.enabled
+
+        when: 'the mock servlet context fails any filter added to it'
+        registration.onStartup(servletContext)
 
         then:
         noExceptionThrown()
