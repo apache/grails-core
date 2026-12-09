@@ -165,6 +165,13 @@ public abstract class AbstractHibernateCriteriaBuilder extends GroovyObjectSuppo
      * criteria are built, see {@link #applyRequestedOrders()}.
      */
     private final List<RequestedOrder> requestedOrders = new ArrayList<>();
+    /**
+     * The aliases of the left joins of collections that the orders of a scroll make, by the path of the collection,
+     * where no left join is requested for the collection and the query asks to fetch it or another collection of
+     * the same class. Whether they fetch the collections is decided once all orders are joined, see
+     * {@link #applyRequestedOrders()}.
+     */
+    private final Map<String, String> scrolledCollectionJoins = new LinkedHashMap<>();
     protected static final String ALIAS = "_alias";
     protected ResultTransformer resultTransformer;
     protected int aliasCount;
@@ -1615,6 +1622,16 @@ public abstract class AbstractHibernateCriteriaBuilder extends GroovyObjectSuppo
             addOrderInternal(criteria, order);
         }
         requestedOrders.clear();
+        // a cursor builds a collection from the rows that it reaches, so the left join of an order fetches a collection
+        // only when a left join is requested for the collection, or when the query fetches another collection of the
+        // same class, which Hibernate would otherwise fill from this join. This is decided once all orders are joined,
+        // since the join of a later order can keep such a collection from being fetched.
+        for (Map.Entry<String, String> join : scrolledCollectionJoins.entrySet()) {
+            if (!fetchesCollectionOfSameClass(join.getKey())) {
+                GrailsHibernateUtil.keepCollectionUnfetched(criteria, join.getValue());
+            }
+        }
+        scrolledCollectionJoins.clear();
     }
 
     /**
@@ -1712,13 +1729,13 @@ public abstract class AbstractHibernateCriteriaBuilder extends GroovyObjectSuppo
                 // Hibernate fetches an unrestricted left collection join even with FetchMode.SELECT.
                 // A neutral with-clause keeps it a sort join and leaves the collection to load separately.
                 criteria.createAlias(joinPath, alias, joinType, pagedCollection ? Restrictions.sqlRestriction("1=1") : null);
-                // a cursor builds a collection from the rows that it reaches, so it fetches the collection through
-                // the left join of an order only when a left join is requested for it, or when the query fetches
-                // another collection of the same class, which Hibernate would otherwise fill from this join
-                if (leftJoin && property instanceof ToMany &&
-                        (GrailsHibernateUtil.keepsSortedCollectionUnfetched(criteria, associationPath) ||
-                                scroll && !requestedLeftJoin && !fetchesCollectionOfSameClass(associationPath, (Association<?>) property))) {
-                    GrailsHibernateUtil.keepCollectionUnfetched(criteria, alias);
+                if (leftJoin && property instanceof ToMany) {
+                    if (GrailsHibernateUtil.keepsSortedCollectionUnfetched(criteria, associationPath)) {
+                        GrailsHibernateUtil.keepCollectionUnfetched(criteria, alias);
+                    }
+                    else if (scroll && !requestedLeftJoin) {
+                        scrolledCollectionJoins.put(associationPath, alias);
+                    }
                 }
             }
             entity = ((Association) property).getAssociatedEntity();
@@ -1727,28 +1744,36 @@ public abstract class AbstractHibernateCriteriaBuilder extends GroovyObjectSuppo
     }
 
     /**
-     * Whether the query fetches a collection, other than the one at the given path, whose elements are of the
-     * class of the elements of that collection. Hibernate reads the elements of such a collection from the
-     * columns of a left join of the collection at the given path that it does not fetch.
+     * Whether the query fetches a collection whose elements are of the class of the elements of the collection at
+     * the given path, other than a collection that the left join of an order of the scroll joins. Hibernate reads
+     * the elements of such a collection from the columns of a left join of the collection at the given path that
+     * it does not fetch. Whether the left join of an order fetches its collection is what this method decides, so
+     * such a collection is left out, and the left joins of the orders of the scroll that join collections of the
+     * same class either all fetch their collections or none does.
      */
-    private boolean fetchesCollectionOfSameClass(String associationPath, Association<?> collection) {
-        PersistentEntity elements = collection.getAssociatedEntity();
-        PersistentEntity root = datastore.getMappingContext().getPersistentEntity(targetClass.getName());
+    private boolean fetchesCollectionOfSameClass(String associationPath) {
+        PersistentEntity elements = getCollectionElements(associationPath);
         for (String fetched : GrailsHibernateUtil.findFetchedCollections(criteria)) {
-            if (fetched.equals(associationPath)) {
-                continue;
-            }
-            PersistentEntity entity = root;
-            PersistentProperty property = null;
-            for (String token : fetched.split("\\.")) {
-                property = entity != null ? entity.getPropertyByName(token) : null;
-                entity = property instanceof Association ? ((Association<?>) property).getAssociatedEntity() : null;
-            }
-            if (property instanceof ToMany && elements != null && entity != null && elements.getName().equals(entity.getName())) {
+            PersistentEntity entity = scrolledCollectionJoins.containsKey(fetched) ? null : getCollectionElements(fetched);
+            if (elements != null && entity != null && elements.getName().equals(entity.getName())) {
                 return true;
             }
         }
         return false;
+    }
+
+    /**
+     * Returns the entity of the elements of the collection at the given path from the queried class, or null when
+     * the path does not end with a collection of entities.
+     */
+    private PersistentEntity getCollectionElements(String associationPath) {
+        PersistentEntity entity = datastore.getMappingContext().getPersistentEntity(targetClass.getName());
+        PersistentProperty property = null;
+        for (String token : associationPath.split("\\.")) {
+            property = entity != null ? entity.getPropertyByName(token) : null;
+            entity = property instanceof Association ? ((Association<?>) property).getAssociatedEntity() : null;
+        }
+        return property instanceof ToMany ? entity : null;
     }
 
     /**

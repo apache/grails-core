@@ -126,20 +126,7 @@ class AssociationSortReplacedJoinSpec extends Specification {
         }
 
         when: 'the rosters are scrolled, sorted by the names of their players'
-        final rows = ReplacedJoinSortRoster.withNewSession {
-            final List<Map> scrolled = []
-            final cursor = ReplacedJoinSortRoster.createCriteria().scroll(criteria)
-            try {
-                while (cursor.next()) {
-                    final roster = (ReplacedJoinSortRoster) cursor.get(0)
-                    scrolled << [roster: roster.name, players: roster.players*.name, reserves: roster.reserves*.name]
-                }
-            }
-            finally {
-                cursor.close()
-            }
-            scrolled
-        }
+        final rows = scrollRosters(criteria)
 
         then: 'the reserves of each roster hold its reserves, not its players'
         rows == expected
@@ -154,6 +141,36 @@ class AssociationSortReplacedJoinSpec extends Specification {
         true         | "join('players') and join('reserves')" | { join('players'); join('reserves'); order('players.name') }     || [C_ROSTER, A_ROSTER, B_ROSTER]
     }
 
+    void 'with the setting #leftJoinSort, a scroll with #join sorted through the #sorted fills each collection with all of its own elements'() {
+        given: 'a roster with two players and a reserve, a roster with a player and a reserve, and a roster with a reserve only'
+        startDatastore(leftJoinSort)
+        ReplacedJoinSortRoster.withTransaction {
+            new ReplacedJoinSortRoster(name: 'A').addToPlayers(name: 'a-player-1').addToPlayers(name: 'a-player-2').addToReserves(name: 'a-reserve').save(failOnError: true)
+            new ReplacedJoinSortRoster(name: 'B').addToPlayers(name: 'b-player').addToReserves(name: 'b-reserve').save(failOnError: true)
+            new ReplacedJoinSortRoster(name: 'C').addToReserves(name: 'c-reserve').save(failOnError: true, flush: true)
+        }
+
+        when: 'the rosters are scrolled, sorted by the names of their players and of their reserves'
+        final rows = scrollRosters(criteria)
+
+        then: 'the players and the reserves of each roster hold all of its players and all of its reserves'
+        rows == expected
+
+        where:
+        leftJoinSort | join                                   | sorted                     | criteria                                                                             || expected
+        false        | "join('players')"                      | 'players and the reserves' | { join('players'); order('players.name'); order('reserves.name') }                   || [A_TWO_PLAYERS, A_TWO_PLAYERS, B_ROSTER]
+        true         | "join('players')"                      | 'players and the reserves' | { join('players'); order('players.name'); order('reserves.name') }                   || [C_ROSTER, A_TWO_PLAYERS, A_TWO_PLAYERS, B_ROSTER]
+        false        | "join('players')"                      | 'reserves and the players' | { join('players'); order('reserves.name'); order('players.name') }                   || [A_TWO_PLAYERS, A_TWO_PLAYERS, B_ROSTER]
+        true         | "join('players')"                      | 'reserves and the players' | { join('players'); order('reserves.name'); order('players.name') }                   || [A_TWO_PLAYERS, A_TWO_PLAYERS, B_ROSTER, C_ROSTER]
+        false        | "join('reserves')"                     | 'players and the reserves' | { join('reserves'); order('players.name'); order('reserves.name') }                  || [A_TWO_PLAYERS, A_TWO_PLAYERS, B_ROSTER]
+        true         | "join('reserves')"                     | 'players and the reserves' | { join('reserves'); order('players.name'); order('reserves.name') }                  || [C_ROSTER, A_TWO_PLAYERS, A_TWO_PLAYERS, B_ROSTER]
+        false        | "join('reserves')"                     | 'reserves and the players' | { join('reserves'); order('reserves.name'); order('players.name') }                  || [A_TWO_PLAYERS, A_TWO_PLAYERS, B_ROSTER]
+        true         | "join('reserves')"                     | 'reserves and the players' | { join('reserves'); order('reserves.name'); order('players.name') }                  || [A_TWO_PLAYERS, A_TWO_PLAYERS, B_ROSTER, C_ROSTER]
+        false        | "join('players') and join('reserves')" | 'players and the reserves' | { join('players'); join('reserves'); order('players.name'); order('reserves.name') } || [A_TWO_PLAYERS, A_TWO_PLAYERS, B_ROSTER]
+        true         | "join('players') and join('reserves')" | 'players and the reserves' | { join('players'); join('reserves'); order('players.name'); order('reserves.name') } || [C_ROSTER, A_TWO_PLAYERS, A_TWO_PLAYERS, B_ROSTER]
+    }
+
+    private static final Map A_TWO_PLAYERS = [roster: 'A', players: ['a-player-1', 'a-player-2'], reserves: ['a-reserve']]
     private static final Map A_ROSTER = [roster: 'A', players: ['a-player'], reserves: ['a-reserve']]
     private static final Map B_ROSTER = [roster: 'B', players: ['b-player'], reserves: ['b-reserve']]
     private static final Map C_ROSTER = [roster: 'C', players: [], reserves: ['c-reserve']]
@@ -176,6 +193,23 @@ class AssociationSortReplacedJoinSpec extends Specification {
             a.save(failOnError: true)
             new ReplacedJoinSortSquad(name: 'B').addToMembers(member('b1', true)).save(failOnError: true)
             new ReplacedJoinSortSquad(name: 'C').save(failOnError: true, flush: true)
+        }
+    }
+
+    private static List<Map> scrollRosters(Closure criteria) {
+        ReplacedJoinSortRoster.withNewSession {
+            final List<Map> scrolled = []
+            final cursor = ReplacedJoinSortRoster.createCriteria().scroll(criteria)
+            try {
+                while (cursor.next()) {
+                    final roster = (ReplacedJoinSortRoster) cursor.get(0)
+                    scrolled << [roster: roster.name, players: roster.players*.name.sort(), reserves: roster.reserves*.name.sort()]
+                }
+            }
+            finally {
+                cursor.close()
+            }
+            scrolled
         }
     }
 
