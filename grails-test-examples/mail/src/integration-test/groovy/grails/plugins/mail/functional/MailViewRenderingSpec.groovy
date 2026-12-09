@@ -64,7 +64,7 @@ class MailViewRenderingSpec extends Specification implements HttpClientSupport {
         given:
         final email = 'buyer@example.com'
 
-        when: 'a request publishes the event and completes'
+        when: 'a request publishes the event, waits until the subscriber has started with its web request, and completes'
         final response = http("/order/checkout?email=${email}")
 
         then:
@@ -78,17 +78,17 @@ class MailViewRenderingSpec extends Specification implements HttpClientSupport {
     }
 
     @Issue('https://github.com/apache/grails-core/issues/17311')
-    void 'an event subscriber sends a mail rendered from a view in its locale after the request that published the event has completed'() {
+    void 'an event subscriber sends a mail with an explicit locale, rendered from a view, after the request that published the event has completed'() {
         given:
         final email = 'english-buyer@example.com'
 
-        when: 'a request publishes the event and completes'
+        when: 'a request publishes the event, waits until the subscriber has started with its web request, and completes'
         final response = http("/order/checkoutInEnglish?email=${email}")
 
         then:
         response.assertEquals(200, 'ok')
 
-        and: 'the subscriber sends the mail, rendered from the view in its locale'
+        and: 'the subscriber sends the mail, rendered from the view'
         conditions.eventually {
             assert orderService.failures[email] == null
             assert bodyOfMailTo(email) == 'Message is: confirmed'

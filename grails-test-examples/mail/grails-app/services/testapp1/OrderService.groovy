@@ -20,18 +20,21 @@
 package testapp1
 
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 
 import grails.events.EventPublisher
 import grails.events.annotation.Subscriber
 import grails.plugins.mail.MailMessageBuilder
 import grails.plugins.mail.MailService
+import org.grails.web.servlet.mvc.GrailsWebRequest
 import org.springframework.web.context.request.RequestContextHolder
 import org.springframework.web.context.request.ServletRequestAttributes
 
 /**
  * Sends the confirmation of an order from an event subscriber, which the event bus runs on the promise executor,
- * once the request that published the event has completed.
+ * once the request that published the event has completed. The request waits until the subscriber has started with
+ * its web request, so the subscriber still has that web request bound when it renders the view.
  */
 class OrderService implements EventPublisher {
 
@@ -44,12 +47,14 @@ class OrderService implements EventPublisher {
      */
     final Map<String, Throwable> failures = new ConcurrentHashMap<>()
 
+    private final Map<String, CountDownLatch> subscriberStarts = new ConcurrentHashMap<>()
+
     void checkout(String email) {
-        notify('checkout', email)
+        publishAndAwaitSubscriber('checkout', email)
     }
 
     void checkoutInEnglish(String email) {
-        notify('checkoutInEnglish', email)
+        publishAndAwaitSubscriber('checkoutInEnglish', email)
     }
 
     @Subscriber('checkout')
@@ -71,8 +76,23 @@ class OrderService implements EventPublisher {
         }
     }
 
+    // Publishes the event, and waits until its subscriber has started with the web request of this request, as a
+    // subscriber that only starts once the request has completed runs without a web request
+    private void publishAndAwaitSubscriber(String event, String email) {
+        final started = new CountDownLatch(1)
+        subscriberStarts[email] = started
+        notify(event, email)
+        if (!started.await(10, TimeUnit.SECONDS)) {
+            throw new IllegalStateException("The subscriber of ${event} did not start with the web request in time")
+        }
+    }
+
     private void sendAfterRequest(String email, @DelegatesTo(MailMessageBuilder) Closure mail) {
         try {
+            if (GrailsWebRequest.lookup() == null) {
+                throw new IllegalStateException('The subscriber started without the web request of the request that published the event')
+            }
+            subscriberStarts.remove(email).countDown()
             awaitRequestRecycled()
             mailService.sendMail(mail)
         }
