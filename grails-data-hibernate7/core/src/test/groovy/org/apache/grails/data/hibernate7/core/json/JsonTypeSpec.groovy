@@ -31,7 +31,7 @@ import org.grails.web.json.JSONObject
 class JsonTypeSpec extends HibernateGormDatastoreSpec {
 
     void setupSpec() {
-        manager.registerDomainClasses(H7JsonProduct, H7JsonSpecialProduct, H7JsonDocument)
+        manager.registerDomainClasses(H7JsonProduct, H7JsonSpecialProduct, H7JsonDocument, H7JsonOwner)
     }
 
     private static List<Object[]> nativeRows(String sql) {
@@ -282,6 +282,87 @@ class JsonTypeSpec extends HibernateGormDatastoreSpec {
         H7JsonSpecialProduct.get(saved.id).extras == [gift: false]
     }
 
+    void "a json property of an embedded object has a JSON column, and a change in place is written"() {
+        given:
+        H7JsonOwner saved = new H7JsonOwner(name: 'a', address: new H7JsonAddress(city: 'x', geo: [lat: 1]))
+                .save(flush: true, failOnError: true)
+        session.clear()
+
+        when:
+        H7JsonOwner untouched = H7JsonOwner.get(saved.id)
+        boolean dirtyBefore = untouched.isDirty()
+        session.flush()
+        session.clear()
+        H7JsonOwner loaded = H7JsonOwner.get(saved.id)
+        long versionUntouched = loaded.version
+        loaded.address.geo.lat = 2
+        boolean dirtyAfter = loaded.isDirty()
+        session.flush()
+        session.clear()
+        H7JsonOwner again = H7JsonOwner.get(saved.id)
+
+        then:
+        nativeRows("select data_type from information_schema.columns where table_name = 'H7_JSON_OWNER' and column_name = 'ADDRESS_GEO'")[0][0] == 'JSON'
+        !dirtyBefore
+        versionUntouched == 0
+        dirtyAfter
+        again.address.geo == [lat: 2]
+        again.address.city == 'x'
+        again.version == 1
+    }
+
+    void "lastUpdated is written when only a json value changed in place"() {
+        given:
+        H7JsonOwner saved = new H7JsonOwner(name: 'a', attributes: [a: 1]).save(flush: true, failOnError: true)
+        session.clear()
+        H7JsonOwner loaded = H7JsonOwner.get(saved.id)
+        Date before = loaded.lastUpdated
+
+        when:
+        sleep(20)
+        loaded.attributes.a = 2
+        session.flush()
+        session.clear()
+
+        then:
+        H7JsonOwner.get(saved.id).lastUpdated > before
+    }
+
+    @Unroll
+    void "a detached entity #state is #outcome by #operation"() {
+        given:
+        H7JsonOwner saved = new H7JsonOwner(name: 'a', attributes: [a: 1]).save(flush: true, failOnError: true)
+        session.clear()
+        H7JsonOwner detached = H7JsonOwner.get(saved.id)
+        session.clear()
+
+        when:
+        if (changed) {
+            detached.attributes.a = 2
+        }
+        if (operation == 'save') {
+            detached.save(flush: true, failOnError: true)
+        } else {
+            detached.merge(flush: true)
+        }
+        session.clear()
+        H7JsonOwner again = H7JsonOwner.get(saved.id)
+
+        then:
+        again.attributes == [a: changed ? 2 : 1]
+        again.version == (changed ? 1 : 0)
+
+        where:
+        changed | operation
+        true    | 'save'
+        true    | 'merge'
+        false   | 'save'
+        false   | 'merge'
+
+        state = changed ? 'whose json value was changed in place' : 'nobody changed'
+        outcome = changed ? 'written' : 'not updated'
+    }
+
     void "the JSON types of Grails are stored as JSON without a mapping and read back as such elements"() {
         given:
         H7JsonDocument saved = new H7JsonDocument(
@@ -379,6 +460,36 @@ class H7JsonSpecialProduct extends H7JsonProduct {
 
     static mapping = {
         extras type: 'json'
+    }
+}
+
+@Entity
+class H7JsonOwner {
+    String name
+    Map<String, Object> attributes
+    H7JsonAddress address
+    Date dateCreated
+    Date lastUpdated
+
+    static embedded = ['address']
+    static mapping = {
+        attributes type: 'json'
+    }
+    static constraints = {
+        attributes nullable: true
+        address nullable: true
+    }
+}
+
+class H7JsonAddress {
+    String city
+    Map<String, Object> geo
+
+    static mapping = {
+        geo type: 'json'
+    }
+    static constraints = {
+        geo nullable: true
     }
 }
 

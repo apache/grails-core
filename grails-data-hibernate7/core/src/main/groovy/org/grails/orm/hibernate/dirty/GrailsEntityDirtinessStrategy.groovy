@@ -42,11 +42,13 @@ import org.hibernate.engine.spi.EntityEntry
 import org.hibernate.engine.spi.SessionImplementor
 import org.hibernate.engine.spi.Status
 import org.hibernate.persister.entity.EntityPersister
+import org.hibernate.type.BasicType
+import org.hibernate.type.CompositeType
+import org.hibernate.type.Type
 import org.slf4j.Logger
 import org.slf4j.LoggerFactory
 
 import org.grails.datastore.gorm.GormEnhancer
-import org.grails.datastore.mapping.config.Property
 import org.grails.datastore.mapping.dirty.checking.DirtyCheckable
 import org.grails.datastore.mapping.dirty.checking.DirtyCheckingSupport
 import org.grails.datastore.mapping.model.PersistentEntity
@@ -84,13 +86,13 @@ class GrailsEntityDirtinessStrategy implements CustomEntityDirtinessStrategy {
      * as in {@code book.attributes.color = 'red'}, which calls no setter of the entity and so marks nothing.
      */
     private static boolean isJsonValueChanged(Object entity, EntityPersister persister, Session session) {
-        PersistentEntity persistentEntity = GormEnhancer.findEntity(Hibernate.getClass(entity))
-        if (persistentEntity == null) {
+        if (persister == null) {
             return false
         }
+        Type[] types = persister.propertyTypes
         Object[] loadedState = null
-        for (PersistentProperty property in persistentEntity.persistentProperties) {
-            if (!isJson(property)) {
+        for (int index = 0; index < types.length; index++) {
+            if (!holdsJson(types[index])) {
                 continue
             }
             if (loadedState == null) {
@@ -99,18 +101,28 @@ class GrailsEntityDirtinessStrategy implements CustomEntityDirtinessStrategy {
                     return false
                 }
             }
-            int index = Arrays.asList(persister.propertyNames).indexOf(property.name)
-            if (index != -1 && persister.propertyTypes[index].isDirty(
-                    loadedState[index], persister.getValue(entity, index), (SessionImplementor) session)) {
+            if (types[index].isDirty(loadedState[index], persister.getValue(entity, index), (SessionImplementor) session)) {
                 return true
             }
         }
         false
     }
 
-    private static boolean isJson(PersistentProperty property) {
-        Property mappedForm = property.mapping?.mappedForm
-        mappedForm != null && mappedForm.json
+    /**
+     * Whether a property is stored as JSON, or is a component with such a property, at any depth.
+     */
+    private static boolean holdsJson(Type type) {
+        if (type instanceof BasicType) {
+            return ((BasicType) type).jdbcType.isJson()
+        }
+        if (type instanceof CompositeType) {
+            for (Type subtype : ((CompositeType) type).subtypes) {
+                if (holdsJson(subtype)) {
+                    return true
+                }
+            }
+        }
+        false
     }
 
     @Override
@@ -162,9 +174,10 @@ class GrailsEntityDirtinessStrategy implements CustomEntityDirtinessStrategy {
             PersistentProperty prop = GormEnhancer.findEntity(Hibernate.getClass(entity))?.getPropertyByName(info.name)
             if (prop instanceof Embedded) {
                 def val = prop.reader.read(entity)
-                return val instanceof DirtyCheckable && val.hasChanged()
+                if (val instanceof DirtyCheckable && val.hasChanged()) return true
             }
-            if (prop != null && isJson(prop)) {
+            // a value stored as JSON, or a component that holds one, is changed in place
+            if (holdsJson(info.type)) {
                 Object[] loadedState = ((SessionImplementor) session).persistenceContext.getEntry(entity)?.loadedState
                 return loadedState != null && info.type.isDirty(
                         loadedState[info.attributeIndex], info.currentValue, (SessionImplementor) session)
