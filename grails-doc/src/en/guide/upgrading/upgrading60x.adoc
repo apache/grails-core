@@ -923,9 +923,9 @@ This release has no upgrade notes.
 
 From Grails 7.0.11 onwards, the CLIs (`grails-shell-cli` and `grails-forge-cli`) and the https://start.grails.org[Grails Forge website] no longer include several previously generated properties in `application.yml`.
 
-Most of the removed entries simply restated framework defaults, so omitting them reduces clutter without changing behavior. However, `grails.urlmapping.cache.maxsize` is a special case: older generated applications explicitly set it to `1000`, while the framework default is now `5000`. If you want to preserve the older generated cache size, keep that property in your application.
+The removed entries restated framework defaults or were redundant, so omitting them reduces clutter without changing behavior. This includes `grails.urlmapping.cache.maxsize`: older generated applications set it to `1000`, which is also the framework default.
 
-If the application you are upgrading relies on a custom value for any of the following properties, or if you want to preserve the previous generated value of `grails.urlmapping.cache.maxsize`, keep that setting in your `application.yml` file.
+If the application you are upgrading relies on a custom value for any of the following properties, keep that setting in your `application.yml` file.
 
 These are the properties that were removed from generated `application.yml` files:
 
@@ -948,7 +948,7 @@ grails:
             - Trident
   urlmapping:
     cache:
-      maxsize: 1000 # Attention! framework default: 5000
+      maxsize: 1000 # already framework default
   views:
     default:
       codec: html # redundant because GSP expressions already default to html encoding
