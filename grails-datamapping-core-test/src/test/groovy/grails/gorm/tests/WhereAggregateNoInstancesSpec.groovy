@@ -94,6 +94,19 @@ class WhereAggregateNoInstancesSpec extends Specification {
         WaniReading.list()*.qty.sort() == [1, 2, 3]
     }
 
+    void "a data service @Where with an average runs when the body declares a local named #local"() {
+        given:
+        [1, 2, 3, 4, 10].each { new WaniReading(qty: it).save(failOnError: true, flush: true) }
+
+        expect: 'the average is 4 and the local 9 is the other bound'
+        call(service)*.qty == [10]
+
+        where:
+        local        | call
+        '$subquery'  | { WaniReadingService s -> s.aboveAverageAndBodyLocal() }
+        'threshold'  | { WaniReadingService s -> s.aboveAverageAndThreshold() }
+    }
+
     static DetachedCriteria<WaniReading> aboveAverageQuery() {
         WaniReading.where { qty > avg(qty) }
     }
@@ -132,4 +145,16 @@ interface WaniReadingService {
 
     @Where({ qty > avg(qty) })
     void removeAboveAverage()
+
+    @Where({
+        def $subquery = 9
+        qty > avg(qty) && qty > $subquery
+    })
+    List<WaniReading> aboveAverageAndBodyLocal()
+
+    @Where({
+        def threshold = 9
+        qty > avg(qty) && qty > threshold
+    })
+    List<WaniReading> aboveAverageAndThreshold()
 }

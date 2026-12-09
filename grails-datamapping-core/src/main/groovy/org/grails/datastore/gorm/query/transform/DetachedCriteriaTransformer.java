@@ -33,6 +33,7 @@ import java.util.Set;
 
 import org.codehaus.groovy.ast.ASTNode;
 import org.codehaus.groovy.ast.ClassCodeVisitorSupport;
+import org.codehaus.groovy.ast.CodeVisitorSupport;
 import org.codehaus.groovy.ast.ClassHelper;
 import org.codehaus.groovy.ast.ClassNode;
 import org.codehaus.groovy.ast.FieldNode;
@@ -627,8 +628,14 @@ public class DetachedCriteriaTransformer extends ClassCodeVisitorSupport {
     public void transformClosureExpression(ClassNode classNode, ClosureExpression closureExpression) {
         if (closureExpression.getNodeMetaData(TRANSFORMED_MARKER) != null) return;
         ClassNode previousClassNode = this.currentClassNode;
+        Set<String> previousReserved = this.reservedParameterNames;
         try {
             this.currentClassNode = classNode;
+            // a local that the body declares belongs to the block scope of the body, which the check of the generated
+            // name does not walk, so the names of the locals are reserved with the parameters of the method
+            Set<String> reserved = new HashSet<>(previousReserved);
+            reserved.addAll(localNamesDeclaredIn(closureExpression.getCode()));
+            this.reservedParameterNames = reserved;
             List<String> propertyNames = AstPropertyResolveUtils.getPropertyNames(classNode);
             Statement code = closureExpression.getCode();
             BlockStatement newCode = new BlockStatement();
@@ -647,7 +654,33 @@ public class DetachedCriteriaTransformer extends ClassCodeVisitorSupport {
             }
         } finally {
             this.currentClassNode = previousClassNode;
+            this.reservedParameterNames = previousReserved;
         }
+    }
+
+    /**
+     * The names of the variables that a statement declares, at any depth, which the name of a generated variable must not repeat.
+     */
+    private static Set<String> localNamesDeclaredIn(Statement code) {
+        Set<String> names = new HashSet<>();
+        if (code != null) {
+            code.visit(new CodeVisitorSupport() {
+                @Override
+                public void visitDeclarationExpression(DeclarationExpression expression) {
+                    if (expression.isMultipleAssignmentDeclaration()) {
+                        for (Expression element : expression.getTupleExpression().getExpressions()) {
+                            if (element instanceof VariableExpression variable) {
+                                names.add(variable.getName());
+                            }
+                        }
+                    } else {
+                        names.add(expression.getVariableExpression().getName());
+                    }
+                    super.visitDeclarationExpression(expression);
+                }
+            });
+        }
+        return names;
     }
 
     private void addBlockStatementToNewQuery(BlockStatement blockStatement, BlockStatement newCode, boolean addAll, List<String> propertyNames, VariableScope variableScope) {

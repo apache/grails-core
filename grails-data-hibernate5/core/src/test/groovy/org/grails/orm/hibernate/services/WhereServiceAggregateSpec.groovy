@@ -126,6 +126,16 @@ class WhereServiceAggregateSpec extends Specification {
         found(service.aboveAverageAndParameter(10)) == []
     }
 
+    void "an aggregate in a data service @Where runs when the body declares a local named #local"() {
+        expect: 'the quantities are 1, 2, 3, 4 and 10, so the average is 4 and the local 9 is the other bound'
+        found(call(service)) == [10]
+
+        where:
+        local        | call
+        '$subquery'  | { WsaReadingService s -> s.aboveAverageAndBodyLocal() }
+        'threshold'  | { WsaReadingService s -> s.aboveAverageAndThreshold() }
+    }
+
     void "an aggregate in a statically compiled where query is run as a subquery"() {
         expect:
         found(listOf(staticallyCompiledQuery())) == [10]
@@ -241,4 +251,16 @@ interface WsaReadingService {
 
     @Where({ qty > avg(qty) && qty > $subquery })
     List<WsaReading> aboveAverageAndParameter(Integer $subquery)
+
+    @Where({
+        def $subquery = 9
+        qty > avg(qty) && qty > $subquery
+    })
+    List<WsaReading> aboveAverageAndBodyLocal()
+
+    @Where({
+        def threshold = 9
+        qty > avg(qty) && qty > threshold
+    })
+    List<WsaReading> aboveAverageAndThreshold()
 }
