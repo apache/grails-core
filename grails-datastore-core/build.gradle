@@ -74,6 +74,9 @@ dependencies {
         // impl: Builder
         // comp: CompileStatic
     }
+    implementation 'tools.jackson.core:jackson-databind', {
+        // impl: JsonMapper, JavaType
+    }
     implementation 'org.springframework:spring-beans', {
         // impl: Autowired, BeanUtils, BeanWrapper, BeanWrapperImpl, MutablePropertyValues
     }

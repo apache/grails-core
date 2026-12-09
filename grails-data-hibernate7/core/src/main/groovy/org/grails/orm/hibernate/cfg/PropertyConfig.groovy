@@ -74,12 +74,6 @@ class PropertyConfig extends Property {
     boolean explicitSaveUpdateCascade
 
     /**
-     * The Hibernate type or user type of the property. This can be
-     * a string or a class.
-     */
-    def type
-
-    /**
      * The parameters for the property that can be used to
      * configure a Hibernate ParameterizedType implementation.
      */

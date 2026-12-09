@@ -168,6 +168,14 @@ public abstract class AbstractGormMappingFactory<R extends Entity, T extends Pro
         return super.createIdentityMapping(classMapping);
     }
 
+    @Override
+    public boolean isJsonType(PersistentEntity entity, PropertyDescriptor property) {
+        createMappedForm(entity);
+        Map<String, T> properties = entityToPropertyMap.get(entity);
+        T mappedForm = properties != null ? properties.get(property.getName()) : null;
+        return mappedForm != null && mappedForm.isJson();
+    }
+
     protected IdentityMapping getIdentityMappedForm(final ClassMapping classMapping, T property) {
         if (property != null) {
             return createDefaultIdentityMapping(classMapping, property);
