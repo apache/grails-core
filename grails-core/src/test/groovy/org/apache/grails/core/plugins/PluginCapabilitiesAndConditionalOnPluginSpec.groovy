@@ -190,10 +190,11 @@ class PluginCapabilitiesAndConditionalOnPluginSpec extends Specification {
         def discovery = directDiscovery(CoreGrailsPlugin)
         discovery.init(new StandardEnvironment())
         def values = PluginCapabilities.declaredFields
-                .findAll { it.type == String && java.lang.reflect.Modifier.isStatic(it.modifiers) }
+                .findAll { it.type == String && java.lang.reflect.Modifier.isStatic(it.modifiers) && it.name != 'CAPABILITY_PREFIX' }
                 .collect { (String) it.get(null) }
 
         then:
+        PluginCapabilities.CAPABILITY_PREFIX == 'capability:'
         discovery.hasCapability(PluginCapabilities.CORE)
         discovery.findPluginsProviding(PluginCapabilities.CORE)*.name == ['core']
         !values.isEmpty()

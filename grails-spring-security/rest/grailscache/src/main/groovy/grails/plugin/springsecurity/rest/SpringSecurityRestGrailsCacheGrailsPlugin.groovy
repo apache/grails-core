@@ -32,7 +32,7 @@ import grails.plugins.metadata.GrailsPluginDescriptor
 
 @GrailsPluginDescriptor(
         provides = [PluginCapabilities.SECURITY_TOKEN_STORAGE],
-        after = ['springSecurityRest'])
+        after = ['springSecurityRest', 'capability:caching'])
 class SpringSecurityRestGrailsCacheGrailsPlugin extends Plugin {
 
     /**

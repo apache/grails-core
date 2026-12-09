@@ -59,7 +59,9 @@ import org.grails.gorm.graphql.types.DefaultGraphQLTypeManager
 import org.grails.gorm.graphql.types.GraphQLTypeManager
 
 @CompileStatic
-@GrailsPluginDescriptor(provides = [PluginCapabilities.GRAPHQL])
+@GrailsPluginDescriptor(
+        provides = [PluginCapabilities.GRAPHQL],
+        after = ['capability:gorm'])
 class GormGraphqlGrailsPlugin extends Plugin {
 
     public static final MimeType GRAPHQL_MIME = new MimeType('application/graphql')

@@ -44,7 +44,7 @@ import org.springframework.core.env.Environment
 @Slf4j
 @GrailsPluginDescriptor(
         provides = [PluginCapabilities.SCHEDULING],
-        after = ['hibernate', 'services'],
+        after = ['capability:gorm', 'services'],
         watchedResources = ['file:./grails-app/jobs/**/*Job.groovy'])
 class QuartzGrailsPlugin extends Plugin {
 

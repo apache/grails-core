@@ -31,6 +31,15 @@ package grails.plugins;
  */
 public final class PluginCapabilities {
 
+    /**
+     * Prefix used in {@link grails.plugins.metadata.GrailsPluginDescriptor#after()} and
+     * {@link grails.plugins.metadata.GrailsPluginDescriptor#before()} to order against all
+     * active providers of a logical capability (for example {@code "capability:gorm"}).
+     *
+     * @since 10.0
+     */
+    public static final String CAPABILITY_PREFIX = "capability:";
+
     /** Core Grails runtime ({@code core}). */
     public static final String CORE = "core";
 

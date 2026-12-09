@@ -151,7 +151,7 @@ import jakarta.servlet.DispatcherType
 @Slf4j
 @GrailsPluginDescriptor(
         provides = [PluginCapabilities.SECURITY],
-        after = ['controllers', 'hibernate', 'services'],
+        after = ['controllers', 'capability:gorm', 'services'],
         observe = ['controllers'])
 class SpringSecurityCoreGrailsPlugin extends Plugin {
 
