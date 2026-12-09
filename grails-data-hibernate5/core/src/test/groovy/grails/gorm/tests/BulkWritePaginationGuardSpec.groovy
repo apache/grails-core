@@ -26,7 +26,8 @@ import org.springframework.dao.InvalidDataAccessResourceUsageException
 import spock.lang.Issue
 
 /**
- * A bulk write has no LIMIT or OFFSET, so a criteria with max or an offset, zero included, is refused and writes nothing.
+ * A bulk write has no LIMIT or OFFSET, so a criteria with max or an offset other than 0 is refused and writes nothing.
+ * An offset of 0 skips no rows, so a criteria that carries only that writes its matching rows.
  */
 @Issue('https://github.com/apache/grails-core/issues/16832')
 class BulkWritePaginationGuardSpec extends GrailsDataTckSpec<GrailsDataHibernate5TckManager> {
