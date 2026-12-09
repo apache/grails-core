@@ -28,6 +28,8 @@ import groovy.lang.Closure;
 
 import org.springframework.beans.BeanUtils;
 
+import org.apache.grails.datastore.core.json.JsonValueCodec;
+
 import org.grails.datastore.mapping.config.groovy.DefaultMappingConfigurationBuilder;
 import org.grails.datastore.mapping.config.groovy.MappingConfigurationBuilder;
 import org.grails.datastore.mapping.keyvalue.mapping.config.Family;
@@ -173,7 +175,10 @@ public abstract class AbstractGormMappingFactory<R extends Entity, T extends Pro
         createMappedForm(entity);
         Map<String, T> properties = entityToPropertyMap.get(entity);
         T mappedForm = properties != null ? properties.get(property.getName()) : null;
-        return mappedForm != null && mappedForm.isJson();
+        if (mappedForm != null && mappedForm.getType() != null) {
+            return mappedForm.isJson();
+        }
+        return JsonValueCodec.isJsonElementType(property.getPropertyType());
     }
 
     protected IdentityMapping getIdentityMappedForm(final ClassMapping classMapping, T property) {
@@ -187,6 +192,14 @@ public abstract class AbstractGormMappingFactory<R extends Entity, T extends Pro
 
     @Override
     public T createMappedForm(PersistentProperty mpp) {
+        T property = mappedFormOf(mpp);
+        if (property.getType() == null && JsonValueCodec.isJsonElementType(mpp.getType())) {
+            property.setType(Property.JSON_TYPE);
+        }
+        return property;
+    }
+
+    private T mappedFormOf(PersistentProperty mpp) {
         Map<String, T> properties = entityToPropertyMap.get(mpp.getOwner());
         if (properties != null && properties.containsKey(mpp.getName())) {
             T property = properties.get(mpp.getName());

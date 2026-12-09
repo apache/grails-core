@@ -19,6 +19,7 @@
 package org.apache.grails.datastore.core.json
 
 import java.beans.PropertyDescriptor
+import java.lang.reflect.InvocationTargetException
 import java.lang.reflect.Method
 import java.lang.reflect.Type
 
@@ -43,13 +44,21 @@ import org.grails.datastore.mapping.model.PersistentProperty
  * <p>A property declared as a {@code String} holds the JSON document itself, as it does with Hibernate's
  * JSON type: the text is stored and returned as it is, and is not written as a JSON string.</p>
  *
+ * <p>A property declared as one of the JSON types of Grails ({@code org.grails.web.json.JSONObject},
+ * {@code JSONArray} or their interface {@code JSONElement}) is written by the element itself and read back
+ * as such an element, with objects and arrays nested in it as elements too.</p>
+ *
  * <p>An instance keeps the serializers of the classes it has written and read, so it belongs to the
  * datastore that uses it and is not shared between class loaders.</p>
  *
- * @since 10.0.0
+ * @since 9.1.0
  */
 @CompileStatic
 class JsonValueCodec {
+
+    private static final String JSON_ELEMENT = 'org.grails.web.json.JSONElement'
+    private static final String JSON_OBJECT = 'org.grails.web.json.JSONObject'
+    private static final String JSON_ARRAY = 'org.grails.web.json.JSONArray'
 
     private final JsonMapper mapper
 
@@ -80,6 +89,28 @@ class JsonValueCodec {
     }
 
     /**
+     * Whether a class is one of the JSON types of Grails, which a datastore stores as JSON without a
+     * mapping that says so. The classes are named and not referenced, as they belong to the web layer.
+     *
+     * @param type the class, which may be {@code null}
+     * @return true for {@code org.grails.web.json.JSONElement} and the classes that implement it
+     */
+    static boolean isJsonElementType(Class<?> type) {
+        if (type == null) {
+            return false
+        }
+        if (type.name == JSON_ELEMENT) {
+            return true
+        }
+        for (Class<?> implemented : type.interfaces) {
+            if (isJsonElementType(implemented)) {
+                return true
+            }
+        }
+        isJsonElementType(type.superclass)
+    }
+
+    /**
      * @param value the value of the property, which may be {@code null}
      * @param type the declared type of the property
      * @return the JSON document, or {@code null} for a {@code null} value
@@ -90,6 +121,9 @@ class JsonValueCodec {
         }
         if (type == String) {
             return (String) value
+        }
+        if (isJsonElementType(value.getClass())) {
+            return value.toString()
         }
         try {
             return mapper.writerFor(mapper.constructType(type)).writeValueAsString(value)
@@ -107,10 +141,26 @@ class JsonValueCodec {
         if (json == null || type == String) {
             return json
         }
+        if (type instanceof Class && isJsonElementType((Class) type)) {
+            return readElement(json, (Class) type)
+        }
         try {
             return mapper.readValue(json, mapper.constructType(type))
         } catch (JacksonException e) {
             throw new IllegalArgumentException("Could not read JSON as [${type.typeName}]: ${e.message}", e)
+        }
+    }
+
+    private static Object readElement(String json, Class<?> type) {
+        Class<?> elementType = type
+        if (type.isInterface()) {
+            String name = json.trim().startsWith('[') ? JSON_ARRAY : JSON_OBJECT
+            elementType = Class.forName(name, true, type.classLoader)
+        }
+        try {
+            return elementType.getConstructor(String).newInstance(json)
+        } catch (InvocationTargetException e) {
+            throw new IllegalArgumentException("Could not read JSON as [${type.name}]: ${e.cause.message}", e.cause)
         }
     }
 

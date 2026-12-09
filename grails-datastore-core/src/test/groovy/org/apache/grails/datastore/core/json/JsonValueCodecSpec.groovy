@@ -27,6 +27,9 @@ import spock.lang.Unroll
 
 import org.grails.datastore.mapping.keyvalue.mapping.config.KeyValueMappingContext
 import org.grails.datastore.mapping.model.PersistentEntity
+import org.grails.web.json.JSONArray
+import org.grails.web.json.JSONElement
+import org.grails.web.json.JSONObject
 
 class JsonValueCodecSpec extends Specification {
 
@@ -126,6 +129,76 @@ class JsonValueCodecSpec extends Specification {
         codec.write('{"a": 1}', typeOf('raw')) == '{"a": 1}'
         codec.read('{"a": 1}', typeOf('raw')) == '{"a": 1}'
         codec.copy('{"a": 1}', typeOf('raw')) == '{"a": 1}'
+    }
+
+    def "a JSON element of Grails is written by itself and read back as an element, with nested elements"() {
+        given:
+        JSONObject object = new JSONObject('{"a":1,"none":null,"list":[1,{"b":2}],"nested":{"c":"d"}}')
+
+        when:
+        String json = codec.write(object, JSONObject)
+        JSONObject result = (JSONObject) codec.read(json, JSONObject)
+
+        then:
+        new JSONObject(json) == object
+        result == object
+        !result.is(object)
+        result.a == 1
+        result.isNull('none')
+        result.list instanceof JSONArray
+        result.list[1] instanceof JSONObject
+        result.nested instanceof JSONObject
+    }
+
+    def "an array of Grails is read back as an array"() {
+        expect:
+        codec.write(new JSONArray('[1,"a",{"b":2}]'), JSONArray) == '[1,"a",{"b":2}]'
+        codec.read('[1,"a",{"b":2}]', JSONArray) == new JSONArray('[1,"a",{"b":2}]')
+        codec.read('[1,"a",{"b":2}]', JSONArray) instanceof JSONArray
+    }
+
+    @Unroll
+    def "a property declared as JSONElement reads #json back as a #type.simpleName"() {
+        expect:
+        type.isInstance(codec.read(json, JSONElement))
+
+        where:
+        json        | type
+        '{"a":1}'   | JSONObject
+        ' [1,2]'    | JSONArray
+    }
+
+    def "an element parsed from text, with its null marker, is written although the property is declared as a map"() {
+        given:
+        Map parsed = new JSONObject('{"a":null,"b":[null]}')
+
+        expect:
+        codec.write(parsed, typeOf('attributes')) == '{"a":null,"b":[null]}'
+        codec.read('{"a":null,"b":[null]}', typeOf('attributes')) == [a: null, b: [null]]
+    }
+
+    def "text that is not JSON is rejected for an element with the type in the message"() {
+        when:
+        codec.read('{"a":', JSONObject)
+
+        then:
+        IllegalArgumentException e = thrown()
+        e.message.startsWith("Could not read JSON as [${JSONObject.name}]")
+    }
+
+    def "only the JSON types of Grails are JSON elements"() {
+        expect:
+        JsonValueCodec.isJsonElementType(type) == expected
+
+        where:
+        type          | expected
+        JSONObject    | true
+        JSONArray     | true
+        JSONElement   | true
+        Map           | false
+        LinkedHashMap | false
+        String        | false
+        null          | false
     }
 
     def "a null document reads as null, and so does the JSON null"() {

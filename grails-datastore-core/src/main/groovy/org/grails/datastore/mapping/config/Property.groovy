@@ -101,6 +101,7 @@ class Property implements Cloneable {
     /**
      * The type the property is stored as. A datastore decides which values it understands; {@code 'json'}
      * stores the value of the property, whatever its Java type, as one JSON document.
+     * A property declared as one of the JSON types of Grails has this type unless the mapping names another.
      *
      * @return The storage type as a name or a class, or {@code null} to derive it from the declared type
      */

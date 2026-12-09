@@ -426,7 +426,8 @@ public abstract class MappingFactory<R extends Entity, T extends Property> {
     }
 
     /**
-     * Whether the mapping of an entity stores a property as one JSON document. Such a property is a
+     * Whether an entity stores a property as one JSON document: its mapping gives it the type
+     * {@code json}, or it is declared as one of the JSON types of Grails and has no other type. Such a property is a
      * {@link Simple} one whatever its Java type: a map or a collection is not an association, and an
      * object of any other class needs no custom type.
      *

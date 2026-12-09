@@ -27,6 +27,9 @@ import org.grails.datastore.mapping.model.PersistentEntity
 import org.grails.datastore.mapping.model.PersistentProperty
 import org.grails.datastore.mapping.model.types.Basic
 import org.grails.datastore.mapping.model.types.Simple
+import org.grails.web.json.JSONArray
+import org.grails.web.json.JSONElement
+import org.grails.web.json.JSONObject
 
 class JsonTypeMappingSpec extends Specification {
 
@@ -86,6 +89,37 @@ class JsonTypeMappingSpec extends Specification {
         !entity.getPropertyByName('name').mapping.mappedForm.json
     }
 
+    @Unroll
+    def "a #type.simpleName property is stored as json without a mapping that says so"() {
+        given:
+        PersistentEntity entity = entityOf(JsonElementDocument)
+
+        when:
+        PersistentProperty property = entity.getPropertyByName(name)
+
+        then:
+        property instanceof Simple
+        !(property instanceof Basic)
+        property.type == type
+        property.mapping.mappedForm.json
+        property.mapping.mappedForm.type == 'json'
+
+        where:
+        name      | type
+        'object'  | JSONObject
+        'array'   | JSONArray
+        'element' | JSONElement
+    }
+
+    def "a JSON type of Grails the mapping gives another type is not stored as json"() {
+        given:
+        PersistentEntity entity = entityOf(JsonElementDocument)
+
+        expect:
+        !entity.getPropertyByName('other').mapping.mappedForm.json
+        entity.getPropertyByName('other').mapping.mappedForm.type == 'text'
+    }
+
     def "a subclass inherits the json mapping of its parent"() {
         given:
         def context = new KeyValueMappingContext('test')
@@ -125,6 +159,19 @@ class JsonMappedChildProduct extends JsonMappedProduct {
 
     static mapping = {
         extras type: 'json'
+    }
+}
+
+@Entity
+class JsonElementDocument {
+    Long id
+    JSONObject object
+    JSONArray array
+    JSONElement element
+    JSONObject other
+
+    static mapping = {
+        other type: 'text'
     }
 }
 
