@@ -968,11 +968,12 @@ public abstract class AbstractHibernateQuery extends Query {
     }
 
     /**
-     * Makes this query a subquery of the given query, see {@link #resolveEnclosingPath(String)}.
+     * Makes this query a subquery of the given query, see {@link #resolveEnclosingPath(String)}. Not public API: a patch
+     * line adds none, so {@code HibernateCriteriaBuilder}, which is in another package, reads it by reflection.
      *
      * @param enclosingQuery The query this query is a subquery of
      */
-    public void setEnclosingQuery(AbstractHibernateQuery enclosingQuery) {
+    void setEnclosingQuery(AbstractHibernateQuery enclosingQuery) {
         this.enclosingQuery = enclosingQuery;
     }
 
@@ -987,7 +988,7 @@ public abstract class AbstractHibernateQuery extends Query {
      * @param propertyPath The path of the property
      * @return The path to use in the criterion
      */
-    public String resolveEnclosingPath(String propertyPath) {
+    String resolveEnclosingPath(String propertyPath) {
         int first = propertyPath.indexOf('.');
         int last = propertyPath.lastIndexOf('.');
         if (first < 0 || first == last) {
