@@ -47,5 +47,5 @@ This page lists every such setting. The upgrade notes of the release that adds a
 | `false`
 | `false`
 | `false`
-| not scheduled
+| 10.0.0; 9.0.0 turns it on
 |===
