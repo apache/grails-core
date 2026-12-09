@@ -108,30 +108,28 @@ The annotation declares everything known before the plugin runs, as constants:
 `ExampleGrailsPlugin` is `example`, `SpringSecurityCoreGrailsPlugin` is `springSecurityCore`.
 
 |`grailsVersion`
-|The range of Grails versions the plugin supports, such as `'9.0.0 > *'` or `'${grails.version} > 10.0'`. By default it
-is the version of Grails the plugin is compiled against and any later version.
+|The SemVer 2.0 version range of Grails versions the plugin supports, such as `'>=9.0.0'`, `'^9.0.0'`, or `'${grails.version} <10.0.0'`. By default it is `>=${grails.version}`, enforced during plugin discovery (opt out with `grails.plugin.ignoreVersionMismatch=true`).
 
 |`dependsOn`
-|Plugins that must be present, as `'name'` or `'name:range'`. `${plugin.version}` stands for the plugin's own version,
-so `'core:${plugin.version}'` requires the version of `core` the plugin is released with, and `${grails.version}` stands
-for the Grails version compiled against, so `'core:${grails.version} > *'` requires that Grails version or later. A
-dependency that is not met stops the application from starting: see <<unmetPluginDependencies,Unmet Dependencies>>. The
-plugin also comes after the plugins it depends on, and a dependency of its project must provide each of them, which the
-Grails Gradle plugin checks when the plugin is built.
+|Plugins that must be present, as `'name'` or `'name:range'` using SemVer 2.0 ranges (`>=`, `^`, `~`, `[min,max)`, `||`). `${plugin.version}` stands for the plugin's own version, so `'core:${plugin.version}'` requires the version of `core` the plugin is released with, and `${grails.version}` stands for the Grails version compiled against, so `'core:>=${grails.version}'` requires that Grails version or later. A dependency that is not met stops the application from starting: see <<unmetPluginDependencies,Unmet Dependencies>>. The plugin also comes after the plugins it depends on, and a dependency of its project must provide each of them, which the Grails Gradle plugin checks when the plugin is built.
+
+|`provides`, `requires`
+|Abstract capability contracts. A plugin declares capabilities it supplies with `provides = ['gorm']` and capabilities it requires with `requires = ['gorm']`, decoupling consumer plugins from concrete provider plugin names. Consumer plugins are automatically ordered after every active provider of their required capabilities.
 
 |`after`, `before`
-|Plugins this one comes after or before, when they are present. Grails puts all the plugins in one order, and where two
-plugins provide the same thing, the later one wins: see <<understandingPluginLoadOrder,Understanding Plugin Load
-Order>>.
+|Plugins (or `'capability:<name>'` references) this plugin comes after or before, when they are present. Grails puts all the plugins in one order, and where two plugins provide the same thing, the later one wins: see <<understandingPluginLoadOrder,Understanding Plugin Load Order>>.
+
+|`autoConfigurations`
+|Spring Boot `@AutoConfiguration` classes owned by this plugin. The compiler automatically registers them in `META-INF/spring/org.springframework.boot.autoconfigure.AutoConfiguration.imports`, Grails orders them by the plugin graph, and suppresses them automatically if the plugin is excluded.
+
+|`basePackages`
+|Root package prefixes scoping artefact discovery when a single Gradle module defines more than one plugin.
 
 |`observe`
 |Plugins whose change events this plugin receives in its `onChange` method, or `'*'` for all plugins.
 
 |`evict`
 |Plugins this one replaces: they are not loaded when it is.
-
-|`environmentsIncludes`, `environmentsExcludes`
-|The environments the plugin is loaded in. A plugin that depends on it is left out of the other environments too.
 
 |`watchedResources`
 |Ant patterns of the files whose changes are passed to `onChange` while the application runs in development.
@@ -140,21 +138,14 @@ Order>>.
 |Artefact classes the plugin contributes beyond those compiled with it, such as a tag library from a library it uses.
 
 |`pluginExcludes`
-|Ant patterns of the artefact classes left out of the plugin's descriptor, written as class names with `/` between the
-parts: `'com/example/demo/**'`. A pattern of source files, such as `'grails-app/views/**'`, is an error.
+|Ant patterns of the artefact classes left out of the plugin's descriptor, written as class names with `/` between the parts: `'com/example/demo/**'`. A pattern of source files, such as `'grails-app/views/**'`, is an error.
 |===
 
-A plugin has no static `enabled` flag on `@GrailsPluginDescriptor`: to activate or deactivate a plugin conditionally,
-place Spring `@Conditional*` annotations (such as `@ConditionalOnProperty`, `@ConditionalOnClass`, or `@Profile`)
-directly on the `Plugin` class, or leave it out from an application via `grails.plugin.excludes`.
+A plugin has no static `enabled` flag or environment attributes on `@GrailsPluginDescriptor`: to gate a plugin by environment, property, classpath, or another plugin, place Spring `@Conditional*` annotations — such as `@ConditionalOnGrailsEnv`, `@ConditionalOnPlugin`, `@ConditionalOnMissingPlugin`, `@ConditionalOnProperty`, `@ConditionalOnClass`, or `@Profile` — directly on the `Plugin` class, or leave it out from an application via `grails.plugin.excludes`.
 
-The plugin's version is not declared: it is the version of the project that builds it. The description, license,
-developers and source locations of a plugin are the publication's, declared in the `grailsPublish` block of
-`build.gradle` and written to its POM.
+The plugin's version is not declared: it is the version of the project that builds it. The description, license, developers and source locations of a plugin are the publication's, declared in the `grailsPublish` block of `build.gradle` and written to its POM.
 
-The plugin's behaviour is the `Plugin` methods it overrides: `beanRegistrar()`, which with a `beans` block is how a
-plugin registers beans, `doWithApplicationContext()`, `onChange(Map)`, `onConfigChange(Map)`, `onStartup(Map)` and
-`onShutdown(Map)`, described in <<hookingIntoRuntimeConfiguration>> and <<participatingInAutoReloadEvents>>.
+The plugin's behaviour is the `Plugin` methods it overrides: `beanRegistrar()`, which with a `beans` block or declared `autoConfigurations` is how a plugin registers beans, `doWithApplicationContext()`, and strongly-typed lifecycle hooks `onChange(ResourceChangeEvent)`, `onConfigChange(ConfigChangeEvent)`, `onStartup(PluginStartupEvent)` and `onShutdown(PluginShutdownEvent)` (with default delegation to the `Map`-based hooks), described in <<hookingIntoRuntimeConfiguration>> and <<participatingInAutoReloadEvents>>. A `Plugin` subclass may also declare a public constructor accepting `grails.plugins.PluginContext` for constructor injection of its plugin metadata, `GrailsApplication`, and `GrailsPluginManager`.
 
 [[unmetPluginDependencies]]
 ==== Unmet Dependencies
@@ -169,8 +160,7 @@ for each, every dependency it lacks and why:
 * the application leaves it out with `grails.plugin.excludes`, or does not name it in `grails.plugin.includes`. Excluding
   a plugin does not exclude the plugins that depend on it: name them in `grails.plugin.excludes` too. Including a plugin
   includes the plugins it depends on;
-* its `environmentsIncludes` or `environmentsExcludes` leave it out of the current environment. Leave the plugin that
-  depends on it out of that environment as well.
+* a `@Conditional*` annotation (such as `@ConditionalOnGrailsEnv`, `@ConditionalOnProperty`, or `@ConditionalOnClass`) leaves it out of the current environment or configuration. Leave the plugin that depends on it out under the same condition as well (or use `@ConditionalOnPlugin` to gate the dependent automatically).
 
 A plugin that depends on a plugin another plugin evicts still loads: the evicting plugin stands in for the evicted one.
 
@@ -218,8 +208,7 @@ built: by the Grails Gradle plugin, by an IDE, or by `groovyc`, in a plugin proj
 source set.
 
 * `META-INF/grails/plugins.imports` lists the names of the plugins in the jar.
-* `META-INF/grails/plugins/<name>/plugin.properties` holds the annotation's metadata, the plugin's version and the
-  artefacts compiled with it, by type.
+* `META-INF/grails/plugins/<name>/plugin.json` holds the annotation's metadata, the plugin's version, capabilities, declared auto-configurations, and the artefacts compiled with it, by type. A JSON Schema describing the format is published at `META-INF/grails/plugin-descriptor.schema.json`.
 * `META-INF/grails/plugins/<name>/plugin.yml` (or `plugin.groovy`) is the plugin's configuration, copied from
   `grails-app/conf`.
 

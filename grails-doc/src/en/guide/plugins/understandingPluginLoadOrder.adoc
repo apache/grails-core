@@ -44,33 +44,37 @@ that provides it, or, if the plugin only has to come after the other one when th
 instead. The build of a plugin, and of an application, fails on an unmet dependency and on a circular order, as described
 in <<verifyingPlugins,Checking the Plugins When the Application Is Built>>.
 
-A dependency can name a range of versions after a colon, in a mini expression language:
+A dependency can name a SemVer 2.0 version range after a colon:
 
 [source,groovy]
 ----
-@GrailsPluginDescriptor(dependsOn = ['foo:* > 1.0'])
-@GrailsPluginDescriptor(dependsOn = ['foo:1.0 > 1.1'])
-@GrailsPluginDescriptor(dependsOn = ['foo:1.0 > *'])
+@GrailsPluginDescriptor(dependsOn = ['foo:>=1.0.0'])
+@GrailsPluginDescriptor(dependsOn = ['foo:^1.2.0'])
+@GrailsPluginDescriptor(dependsOn = ['foo:~1.2.3'])
+@GrailsPluginDescriptor(dependsOn = ['foo:[1.0.0,2.0.0)'])
+@GrailsPluginDescriptor(dependsOn = ['foo:>=1.0.0 <2.0.0 || >=3.0.0'])
 ----
 
-When the wildcard * character is used it denotes "any" version. The expression syntax also excludes any suffixes such
-as -BETA, -ALPHA etc. so for example the expression "1.0 > 1.1" would match any of the following versions:
+Pre-release ordering follows SemVer 2.0 precedence (`9.0.0-M1 < 9.0.0-RC1 < 9.0.0-SNAPSHOT < 9.0.0`), and the `*` wildcard matches any version. `${plugin.version}` stands for the plugin's own version, which is the version of the project that builds it. Plugins released together, as the Grails framework's are, require one another at that version: `dependsOn = ['core:${plugin.version}']`. `${grails.version}` stands for the version of Grails the plugin is compiled against, so a plugin with its own release version can require Grails core plugins with `dependsOn = ['core:>=${grails.version}']` or declare an upper-bounded `grailsVersion = '>=${grails.version} <10.0.0'`. A plugin compiled outside a build that sets the version, such as one in a test source set, has no version. A range on a plugin without a version cannot be checked, so the application does not start; a plugin depends on such a plugin by name alone. A plugin that has no version itself writes `${plugin.version}` against an unknown version, so its range accepts any version.
 
-* 1.1
-* 1.0
-* 1.0.1
-* 1.0.3-SNAPSHOT
-* 1.1-BETA2
+==== Capabilities (`provides` and `requires`)
 
-`${plugin.version}` stands for the plugin's own version, which is the version of the project that builds it. Plugins
-released together, as the Grails framework's are, require one another at that version:
-`dependsOn = ['core:${plugin.version}']`. `${grails.version}` stands for the version of Grails the plugin is compiled
-against, so a plugin with its own release version can require Grails core plugins with
-`dependsOn = ['core:${grails.version} > *']` or declare an upper-bounded `grailsVersion = '${grails.version} > 10.0'`.
-A plugin compiled outside a build that sets the version, such as one in a
-test source set, has no version. A range on a plugin without a version cannot be checked, so the application does not
-start; a plugin depends on such a plugin by name alone. A plugin that has no version itself writes
-`${plugin.version}` against an unknown version, so its range accepts any version.
+Rather than coupling a plugin to a concrete implementation plugin name, a plugin can declare logical capabilities it supplies and requires:
+
+[source,groovy]
+----
+@GrailsPluginDescriptor(provides = ['gorm', 'datastore'])
+class HibernateGrailsPlugin extends Plugin {}
+
+@GrailsPluginDescriptor(requires = ['gorm'])
+class AuditTrailGrailsPlugin extends Plugin {}
+----
+
+Any active plugin declaring `provides = ['gorm']` satisfies `requires = ['gorm']`, and consumer plugins are automatically ordered after every active provider of their required capabilities. For optional ordering against a capability without making it required, use the `capability:` prefix in `after` or `before` (for example, `after = ['capability:gorm']`). Active capabilities can be inspected at runtime via `GrailsPluginManager.hasCapability(String)` and `GrailsPluginManager.getPluginsProviding(String)`.
+
+==== Ordering Extension Points
+
+When multiple plugins and the application contribute Spring beans implementing a shared extension interface, use `grails.plugins.PluginExtensionPoints.ordered(provider, pluginManager)` to sort an `ObjectProvider<T>` or `Collection<T>` in plugin topological order (earliest plugin first, breaking ties with `@Order`, and application beans last), or `PluginExtensionPoints.reversed(provider, pluginManager)` for override chains where application beans and later plugins take precedence.
 
 
 ==== Controlling Plugin Order
@@ -158,59 +162,56 @@ It checks at startup that it runs with the plugins in that same order, and stops
 if not: build the application again with the plugins it runs with.
 
 
-==== Environments
+==== Environments and Conditional Plugin Activation
 
-
-It's not only plugin load order that you can control. You can also specify which environments your plugin should be
-loaded in:
-
-[source,groovy]
-----
-@GrailsPluginDescriptor(environmentsIncludes = ['development', 'test', 'myCustomEnv'])
-----
-
-In this example, the plugin will only load in the 'development', 'test' and 'myCustomEnv' environments.
-`environmentsExcludes` names the environments the plugin is not loaded in instead:
-
-[source,groovy]
-----
-@GrailsPluginDescriptor(environmentsExcludes = ['production'])
-----
-
-==== Conditional Plugin Activation
-
-Spring `@Conditional` annotations that evaluate against the `Environment`, classpath, or resources — such as
-`@ConditionalOnProperty`, `@ConditionalOnClass`, `@ConditionalOnMissingClass`, `@Profile`, `@ConditionalOnResource`,
-`@ConditionalOnExpression`, and custom `Condition` implementations — may be placed directly on a `Plugin` class:
+Spring `@Conditional` annotations that evaluate against the `Environment`, classpath, resources, Grails environment, or active plugins — including `@ConditionalOnGrailsEnv`, `@ConditionalOnPlugin`, `@ConditionalOnMissingPlugin`, `@ConditionalOnProperty`, `@ConditionalOnClass`, `@ConditionalOnMissingClass`, `@Profile`, `@ConditionalOnResource`, `@ConditionalOnExpression`, and custom `Condition` implementations — may be placed directly on a `Plugin` class (as well as on `@Configuration` classes and `@Bean` methods):
 
 [source,groovy]
 ----
 @GrailsPluginDescriptor
+@ConditionalOnGrailsEnv(['development', 'test'])
+@ConditionalOnPlugin(capabilities = 'gorm')
 @ConditionalOnProperty(name = 'my.feature.enabled', havingValue = 'true')
 class MyFeatureGrailsPlugin extends Plugin {
 }
 ----
 
-Conditions are evaluated during plugin discovery from bytecode metadata before the plugin class is loaded, so
-`@ConditionalOnClass` safely guards a plugin class whose signatures reference an optional library. When a condition
-does not match, both the plugin and the auto-configuration compiled from its `beans` block are left out.
+To exclude specific Grails environments instead, use `@ConditionalOnGrailsEnv(exclude = 'production')`.
 
-* Bean-level conditions (`@ConditionalOnBean`, `@ConditionalOnMissingBean`, `@ConditionalOnSingleCandidate`, or any
-  `ConfigurationCondition` in the `REGISTER_BEAN` phase) are rejected on `Plugin` classes because plugin discovery runs
-  before the bean factory is populated; place those on the plugin's `beans` block or `@AutoConfiguration` class instead.
-* `@ConditionalOnProperty` on a `Plugin` class evaluates against application configuration (`application.yml`,
-  `application.groovy`, environment variables, and system properties), because plugin `plugin.yml` files are loaded
-  after discovery determines which plugins are active.
-* If another plugin declares `dependsOn` on a plugin disabled by `@Conditional`, startup stops with an error naming the
-  unmet dependency and why its condition did not match.
+Conditions are evaluated during plugin discovery from bytecode metadata before the plugin class is loaded, so `@ConditionalOnClass` safely guards a plugin class whose signatures reference an optional library. When a condition does not match, both the plugin and any auto-configuration owned by it (from a `beans` block or `autoConfigurations`) are excluded automatically.
+
+* Bean-level conditions (`@ConditionalOnBean`, `@ConditionalOnMissingBean`, `@ConditionalOnSingleCandidate`, or any `ConfigurationCondition` in the `REGISTER_BEAN` phase) are rejected on `Plugin` classes because plugin discovery runs before the bean factory is populated; place those on the plugin's `beans` block or `@AutoConfiguration` class instead.
+* `@ConditionalOnProperty` on a `Plugin` class evaluates against application configuration (`application.yml`, `application.groovy`, environment variables, and system properties), because plugin `plugin.yml` files are loaded after discovery determines which plugins are active.
+* If another plugin declares `dependsOn` on a plugin disabled by `@Conditional`, startup stops with an error naming the unmet dependency and why its condition did not match.
+
+==== Observability, Diagnostics, and AOT
+
+* **Condition Evaluation Report:** Active and excluded Grails plugins are recorded in Spring Boot's `ConditionEvaluationReport`, so starting with `--debug` or querying `/actuator/conditions` explains why every plugin was activated or excluded.
+* **Actuator Endpoint:** When Spring Boot Actuator is on the classpath, `/actuator/grailsplugins` reports active plugins in topological order, capabilities, declared auto-configurations, artefact counts, and excluded plugins with their category and reason.
+* **ApplicationStartup Instrumentation:** Plugin loading and registrar execution emit Spring `ApplicationStartup` steps (`grails.plugins.load`, `grails.plugins.registrars`) visible to Flight Recorder and `/actuator/startup`.
+* **Ahead-of-Time Static Plugin Registry:** During Spring AOT processing, Grails emits a pre-sorted manifest at `META-INF/grails/aot/plugins.json`. When running on generated AOT artifacts (such as GraalVM native images), Grails loads plugins directly from this manifest without classpath scanning, bytecode condition parsing, or graph sorting (opt out with `grails.plugin.aot.enabled=false`).
+
+==== Testing Plugins with `GrailsPluginTestRunner`
+
+`grails.testing.plugins.GrailsPluginTestRunner` (in `grails-testing-support-core`) provides an immutable, fluent runner modeled after Spring Boot's `ApplicationContextRunner` for testing plugin discovery, ordering, capabilities, `@Conditional*` gating, `BeanRegistrar`, and declared `autoConfigurations` without starting a web server:
+
+[source,groovy]
+----
+new GrailsPluginTestRunner()
+    .withPlugins(MyFeatureGrailsPlugin, CoreGrailsPlugin)
+    .withEnvironment(Environment.DEVELOPMENT)
+    .withPropertyValues('my.feature.enabled=true')
+    .run { ctx ->
+        assert ctx.hasStarted()
+        assert ctx.hasPlugin('myFeature')
+        assert ctx.hasCapability('my-cap')
+        assert ctx.containsBean('myService')
+    }
+----
 
 ==== Reading a published plugin definition
 
-Tools can read the UTF-8 `META-INF/grails/plugins/<name>/plugin.properties` file with
-`grails.plugins.metadata.PluginDefinition.read(name, reader)`. This returns an immutable definition with symbolic class
-names: the plugin's class, version, Grails compatibility, dependency version constraints, ordering, environments,
-watched resources and contributed artefacts. Reading the definition requires no classes from the plugin, and it is
-everything Grails knows about a plugin before it creates it.
+Tools can read the UTF-8 `META-INF/grails/plugins/<name>/plugin.json` file with `grails.plugins.metadata.PluginDefinition.read(name, reader)` (or validate it against `META-INF/grails/plugin-descriptor.schema.json`). This returns an immutable definition with symbolic class names: the plugin's class, version, Grails compatibility, dependency version constraints, capabilities, ordering, auto-configurations, base packages, watched resources and contributed artefacts. Reading the definition requires no classes from the plugin, and it is everything Grails knows about a plugin before it creates it.
 
 For a Java plugin built directly with `javac`, put Grails and its dependencies on the processor path so the
 `org.grails.compiler.injection.JavaPluginDescriptorProcessor` (`aggregating` incremental processor) it registers runs,

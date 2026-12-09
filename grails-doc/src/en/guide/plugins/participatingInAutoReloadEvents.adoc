@@ -25,34 +25,34 @@ Often it is valuable to monitor resources for changes and perform some action wh
 
 [source,groovy]
 ----
+import grails.plugins.Plugin
+import grails.plugins.event.ResourceChangeEvent
+import grails.plugins.metadata.GrailsPluginDescriptor
+
 @GrailsPluginDescriptor(watchedResources = ['file:./grails-app/services/**/*Service.groovy'])
 class ServicesGrailsPlugin extends Plugin {
-    ...
-    void onChange( Map<String, Object> event) {
-        if (event.source) {
-            def serviceClass = grailsApplication.addServiceClass(event.source)
-            def serviceName = "${serviceClass.propertyName}"
-            beans {
-                "$serviceName"(serviceClass.getClazz()) { bean ->
-                    bean.autowire =  true
-                }
-            }
+
+    @Override
+    void onChange(ResourceChangeEvent event) {
+        if (event.source() instanceof Class<?> changedClass) {
+            def serviceClass = grailsApplication.addArtefact('Service', changedClass)
+            // re-register or update beans in event.applicationContext()
         }
     }
 }
 ----
 
-First its descriptor declares the `watchedResources`: the references or patterns of the resources to watch. If the watched resources specify a Groovy file, when it is changed it will automatically be reloaded and passed to the `onChange` method in the `event` object.
+First its descriptor declares the `watchedResources`: the references or patterns of the resources to watch. If the watched resources specify a Groovy file, when it is changed it will automatically be reloaded and passed to the `onChange(ResourceChangeEvent)` method (which delegates to `onChange(Map<String, Object>)` by default for existing plugins).
 
-The `event` object defines a number of useful properties:
+The `ResourceChangeEvent` record exposes strongly-typed accessors:
 
-* `event.source` - The source of the event, either the reloaded `Class` or a Spring `Resource`
-* `event.ctx` - The Spring `ApplicationContext` instance
-* `event.plugin` - The plugin object that manages the resource (usually `this`)
-* `event.application` - The `GrailsApplication` instance
-* `event.manager` - The `GrailsPluginManager` instance
+* `event.source()` - The source of the event, either the reloaded `Class` or a Spring `Resource`
+* `event.applicationContext()` - The Spring `ApplicationContext` instance
+* `event.plugin()` - The `GrailsPlugin` handle
+* `event.application()` - The `GrailsApplication` instance
+* `event.pluginManager()` - The `GrailsPluginManager` instance
 
-These objects are available to help you apply the appropriate changes based on what changed. In the "Services" example above, a new service bean is re-registered with the `ApplicationContext` when one of the service classes changes.
+Similarly, `Plugin` provides strongly-typed `onConfigChange(ConfigChangeEvent)`, `onStartup(PluginStartupEvent)`, and `onShutdown(PluginShutdownEvent)` hooks alongside the `Map`-based overloads.
 
 
 ==== Observing other plugins

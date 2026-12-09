@@ -85,13 +85,10 @@ class QuartzGrailsPlugin extends Plugin {
 }
 ----
 
-* **Typed metadata.** Name, Grails range, dependencies, ordering, environments, watched resources and provided artefacts
-  are annotation constants, checked by the compiler and readable by tools from bytecode or from the published
-  descriptor. The version is the project's, and `${plugin.version}` names it in a dependency range.
-* **One generator, everywhere.** The compiler writes `META-INF/grails/plugins.imports` and
-  `META-INF/grails/plugins/<name>/plugin.properties` beside the classes it compiles, so a plugin is described the same
-  way when Gradle, an IDE or `groovyc` builds it, in a plugin project, an application or a test source set. A Java plugin
-  gets the same from the Grails annotation processor.
+* **Typed metadata, capabilities, and SemVer 2.0.** Name, `grailsVersion` (enforced with SemVer 2.0 ranges), `dependsOn`, capabilities (`provides` / `requires`), ordering (`after` / `before`, including `capability:<name>`), `autoConfigurations`, `basePackages`, watched resources and provided artefacts are annotation constants, checked by the compiler and readable by tools from bytecode or from the published descriptor. The version is the project's, and `${plugin.version}` names it in a dependency range.
+* **Structured `plugin.json` descriptor with JSON Schema.** The compiler writes `META-INF/grails/plugins.imports` and `META-INF/grails/plugins/<name>/plugin.json` (validated against `META-INF/grails/plugin-descriptor.schema.json`) beside the classes it compiles, so a plugin is described the same way when Gradle, an IDE or `groovyc` builds it, in a plugin project, an application or a test source set. A Java plugin gets the same from the Grails annotation processor.
+* **Conditional activation and Spring Boot observability.** Place Spring `@Conditional*` annotations, `@ConditionalOnGrailsEnv`, `@ConditionalOnPlugin`, or `@ConditionalOnMissingPlugin` directly on `Plugin` classes; conditions are evaluated from bytecode before loading the class, recorded in Spring Boot's `ConditionEvaluationReport`, instrumented with `ApplicationStartup`, and exposed via Spring Boot Actuator at `/actuator/grailsplugins`.
+* **Typed lifecycle events, extension points, AOT registry, and test runner.** `Plugin` supports `PluginContext` constructor injection and strongly-typed event records (`PluginStartupEvent`, `PluginShutdownEvent`, `ResourceChangeEvent`, `ConfigChangeEvent`), `PluginExtensionPoints` sorts Spring `ObjectProvider<T>` extensions by plugin topological order, Spring AOT emits a static `META-INF/grails/aot/plugins.json` registry for zero-scan native-image startup, and `GrailsPluginTestRunner` tests plugins in isolation.
 * **Discovery without creating plugins.** Grails filters and orders plugins from their descriptors, without loading or
   instantiating a plugin class to find out what it is, and stops at a broken descriptor instead of skipping the plugin.
 * **One plugin order.** A plugin comes after the plugins it depends on and those its `after` names, and before those its
