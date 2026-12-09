@@ -108,7 +108,8 @@ class ObservingGrailsPlugin extends Plugin {
 class ObservingAllGrailsPlugin extends Plugin {
 }
 
-@GrailsPluginDescriptor(environmentsIncludes = ['neverCurrent'])
+@GrailsPluginDescriptor
+@grails.compiler.beans.ConditionalOnGrailsEnv('neverCurrent')
 class OtherEnvironmentGrailsPlugin extends Plugin {
 }
 ''')

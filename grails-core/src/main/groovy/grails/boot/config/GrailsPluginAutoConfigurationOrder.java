@@ -95,8 +95,12 @@ public final class GrailsPluginAutoConfigurationOrder {
      */
     public static Map<String, SiblingOrder> computeOrder(Collection<PluginDefinition> definitions) {
         Map<String, PluginDefinition> byName = new LinkedHashMap<>();
+        Map<String, List<String>> capabilityProviders = new LinkedHashMap<>();
         for (PluginDefinition definition : definitions) {
             byName.put(definition.getPluginName(), definition);
+            for (String capability : definition.getProvides()) {
+                capabilityProviders.computeIfAbsent(capability, ignored -> new ArrayList<>()).add(definition.getPluginName());
+            }
         }
         Map<String, SiblingOrder> result = new LinkedHashMap<>();
         for (PluginDefinition definition : definitions) {
@@ -104,8 +108,10 @@ public final class GrailsPluginAutoConfigurationOrder {
             if (autoConfigs.isEmpty()) {
                 continue;
             }
-            Set<String> after = collectSiblings(definition.getOrderedAfter(), byName, true, new LinkedHashSet<>(List.of(definition.getPluginName())));
-            Set<String> before = collectSiblings(definition.getBefore(), byName, false, new LinkedHashSet<>(List.of(definition.getPluginName())));
+            Set<String> after = collectSiblings(expandAfterRefs(definition, capabilityProviders), byName, capabilityProviders,
+                    true, new LinkedHashSet<>(List.of(definition.getPluginName())));
+            Set<String> before = collectSiblings(expandBeforeRefs(definition, capabilityProviders), byName, capabilityProviders,
+                    false, new LinkedHashSet<>(List.of(definition.getPluginName())));
             for (String sibling : autoConfigs) {
                 Set<String> siblingAfter = new LinkedHashSet<>(after);
                 Set<String> siblingBefore = new LinkedHashSet<>(before);
@@ -121,9 +127,47 @@ public final class GrailsPluginAutoConfigurationOrder {
         return Collections.unmodifiableMap(result);
     }
 
+    private static List<String> expandAfterRefs(PluginDefinition definition, Map<String, List<String>> capabilityProviders) {
+        Set<String> names = new LinkedHashSet<>();
+        for (String ref : definition.getOrderedAfter()) {
+            resolveOrderRef(names, ref, definition.getPluginName(), capabilityProviders);
+        }
+        for (String cap : definition.getRequires()) {
+            for (String provider : capabilityProviders.getOrDefault(cap, List.of())) {
+                if (!provider.equals(definition.getPluginName())) {
+                    names.add(provider);
+                }
+            }
+        }
+        return List.copyOf(names);
+    }
+
+    private static List<String> expandBeforeRefs(PluginDefinition definition, Map<String, List<String>> capabilityProviders) {
+        Set<String> names = new LinkedHashSet<>();
+        for (String ref : definition.getBefore()) {
+            resolveOrderRef(names, ref, definition.getPluginName(), capabilityProviders);
+        }
+        return List.copyOf(names);
+    }
+
+    private static void resolveOrderRef(Set<String> target, String ref, String selfName,
+            Map<String, List<String>> capabilityProviders) {
+        if (ref.startsWith(PluginDefinition.CAPABILITY_PREFIX)) {
+            String cap = ref.substring(PluginDefinition.CAPABILITY_PREFIX.length());
+            for (String provider : capabilityProviders.getOrDefault(cap, List.of())) {
+                if (!provider.equals(selfName)) {
+                    target.add(provider);
+                }
+            }
+        } else {
+            target.add(ref);
+        }
+    }
+
     private static Set<String> collectSiblings(
             List<String> names,
             Map<String, PluginDefinition> byName,
+            Map<String, List<String>> capabilityProviders,
             boolean after,
             Set<String> visited) {
         Set<String> found = new LinkedHashSet<>();
@@ -140,7 +184,8 @@ public final class GrailsPluginAutoConfigurationOrder {
                 found.addAll(siblings);
             }
             else {
-                found.addAll(collectSiblings(after ? other.getOrderedAfter() : other.getBefore(), byName, after, visited));
+                List<String> next = after ? expandAfterRefs(other, capabilityProviders) : expandBeforeRefs(other, capabilityProviders);
+                found.addAll(collectSiblings(next, byName, capabilityProviders, after, visited));
             }
         }
         return found;

@@ -78,8 +78,8 @@ public @interface GrailsPluginDescriptor {
     String grailsVersion() default "";
 
     /**
-     * Logical names of plugins this plugin comes after, when they are present. A named plugin that is
-     * absent is ignored.
+     * Logical names of plugins (or {@code "capability:<name>"} references) this plugin comes after,
+     * when they are present. A named plugin or capability that is absent is ignored.
      *
      * <p>Plugins are put in one order, and every part of Grails follows it: the order the plugins'
      * hooks are called in, their bean registrars, their generated auto-configurations, their
@@ -87,15 +87,15 @@ public @interface GrailsPluginDescriptor {
      * searched in. Where two plugins provide the same thing, the later one wins (the application
      * still beats every plugin).</p>
      *
-     * @return plugin names to come after
+     * @return plugin names or {@code "capability:<name>"} entries to come after
      */
     String[] after() default {};
 
     /**
-     * Logical names of plugins this plugin comes before, when they are present. A named plugin that
-     * is absent is ignored.
+     * Logical names of plugins (or {@code "capability:<name>"} references) this plugin comes before,
+     * when they are present. A named plugin or capability that is absent is ignored.
      *
-     * @return plugin names to come before
+     * @return plugin names or {@code "capability:<name>"} entries to come before
      * @see #after()
      */
     String[] before() default {};
@@ -116,6 +116,25 @@ public @interface GrailsPluginDescriptor {
     String[] dependsOn() default {};
 
     /**
+     * Logical capabilities provided by this plugin (for example {@code "gorm"}, {@code "cache"},
+     * {@code "security"}). Other plugins can depend on abstract capabilities via {@link #requires()}
+     * or order against them via {@code "capability:<name>"} in {@link #after()} / {@link #before()}
+     * without coupling to a concrete implementation plugin name.
+     *
+     * @return capability identifiers provided by this plugin
+     */
+    String[] provides() default {};
+
+    /**
+     * Logical capabilities required by this plugin. At least one active plugin must declare each
+     * required capability in its {@link #provides()}; otherwise discovery stops startup with an error.
+     * This plugin automatically loads after every active provider of its required capabilities.
+     *
+     * @return capability identifiers required by this plugin
+     */
+    String[] requires() default {};
+
+    /**
      * Logical names of plugins evicted by this plugin.
      *
      * @return evicted plugin names
@@ -128,21 +147,6 @@ public @interface GrailsPluginDescriptor {
      * @return observed plugin names
      */
     String[] observe() default {};
-
-    /**
-     * Grails environments in which this plugin is enabled. When empty, all environments are allowed
-     * unless excluded via {@link #environmentsExcludes()}.
-     *
-     * @return included environment names
-     */
-    String[] environmentsIncludes() default {};
-
-    /**
-     * Grails environments in which this plugin is disabled.
-     *
-     * @return excluded environment names
-     */
-    String[] environmentsExcludes() default {};
 
     /**
      * Ant-style patterns of the files whose changes are passed to {@code Plugin.onChange} while the

@@ -114,4 +114,22 @@ class OnGrailsEnvConditionSpec extends Specification {
         expect:
         !condition.matches(context, metadataFor('development'))
     }
+
+    void "supports exclude attribute and short environment aliases (dev, prod)"() {
+        given:
+        def devContext = contextFor('development', loaderThrowing(new ClassNotFoundException('grails.util.Environment')))
+        def prodContext = contextFor('production', loaderThrowing(new ClassNotFoundException('grails.util.Environment')))
+        def excludeProdMetadata = Stub(AnnotatedTypeMetadata) {
+            getAnnotationAttributes(ConditionalOnGrailsEnv.name) >> [value: new String[0], exclude: ['prod'] as String[]]
+        }
+        def includeDevAliasMetadata = Stub(AnnotatedTypeMetadata) {
+            getAnnotationAttributes(ConditionalOnGrailsEnv.name) >> [value: ['dev'] as String[], exclude: new String[0]]
+        }
+
+        expect:
+        condition.matches(devContext, excludeProdMetadata)
+        !condition.matches(prodContext, excludeProdMetadata)
+        condition.matches(devContext, includeDevAliasMetadata)
+        !condition.matches(prodContext, includeDevAliasMetadata)
+    }
 }

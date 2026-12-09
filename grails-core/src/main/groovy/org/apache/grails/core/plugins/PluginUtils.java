@@ -250,10 +250,10 @@ public final class PluginUtils {
         attributes.put("after", List.of(annotation.after()));
         attributes.put("before", List.of(annotation.before()));
         attributes.put("dependsOn", List.of(annotation.dependsOn()));
+        attributes.put("provides", List.of(annotation.provides()));
+        attributes.put("requires", List.of(annotation.requires()));
         attributes.put("evict", List.of(annotation.evict()));
         attributes.put("observe", List.of(annotation.observe()));
-        attributes.put("environmentsIncludes", List.of(annotation.environmentsIncludes()));
-        attributes.put("environmentsExcludes", List.of(annotation.environmentsExcludes()));
         attributes.put("watchedResources", List.of(annotation.watchedResources()));
         attributes.put("basePackages", List.of(annotation.basePackages()));
         attributes.put("pluginExcludes", List.of(annotation.pluginExcludes()));

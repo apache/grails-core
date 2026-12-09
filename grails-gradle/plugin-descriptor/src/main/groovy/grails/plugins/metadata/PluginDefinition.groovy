@@ -53,6 +53,8 @@ final class PluginDefinition {
     /** The ordering keys of earlier descriptors, which are errors rather than aliases, with their replacements. */
     private static final Map<String, String> REMOVED_ORDER_KEYS = [loadAfter: 'after', loadBefore: 'before']
 
+    public static final String CAPABILITY_PREFIX = 'capability:'
+
     final String pluginName
     final String pluginVersion
     final String grailsVersionRange
@@ -66,6 +68,8 @@ final class PluginDefinition {
      * Explicit Spring Boot {@code @AutoConfiguration} classes declared on {@code @GrailsPluginDescriptor}.
      */
     final List<String> autoConfigurations
+    final List<String> provides
+    final List<String> requires
     final List<String> after
     final List<String> before
     final List<String> evict
@@ -88,6 +92,8 @@ final class PluginDefinition {
         String pluginClass
         String autoConfiguration
         List<String> autoConfigurations
+        List<String> provides
+        List<String> requires
         List<String> after
         List<String> before
         List<String> evict
@@ -120,8 +126,10 @@ final class PluginDefinition {
         grailsVersionRange = resolveVersion(source.grailsVersionRange?.trim(), buildGrailsVersion, null)
         autoConfiguration = source.autoConfiguration?.trim() ?: null
         autoConfigurations = copyEntries(source.autoConfigurations)
-        after = names(source.after)
-        before = names(source.before)
+        provides = copyEntries(source.provides)
+        requires = copyEntries(source.requires)
+        after = orderRefs(source.after)
+        before = orderRefs(source.before)
         observe = names(source.observe)
         evict = names(source.evict)
         environmentsIncludes = copyEntries(source.environmentsIncludes)
@@ -235,6 +243,8 @@ final class PluginDefinition {
         builder.grailsVersionRange = ((String) attributes.get('grailsVersion'))?.trim() ?: defaultGrailsVersion
         builder.autoConfiguration = (String) attributes.get(AUTO_CONFIGURATION_ATTRIBUTE)
         builder.autoConfigurations = list(attributes, 'autoConfigurations')
+        builder.provides = list(attributes, 'provides')
+        builder.requires = list(attributes, 'requires')
         builder.after = list(attributes, 'after')
         builder.before = list(attributes, 'before')
         builder.evict = list(attributes, 'evict')
@@ -324,6 +334,8 @@ final class PluginDefinition {
         builder.grailsVersionRange = stringVal(root.get('grailsVersion'))
         builder.autoConfiguration = stringVal(root.get(AUTO_CONFIGURATION_ATTRIBUTE))
         builder.autoConfigurations = stringList(root.get('autoConfigurations'))
+        builder.provides = stringList(root.get('provides'))
+        builder.requires = stringList(root.get('requires'))
         builder.after = stringList(root.get('after'))
         builder.before = stringList(root.get('before'))
         builder.evict = stringList(root.get('evict'))
@@ -378,6 +390,8 @@ final class PluginDefinition {
         builder.grailsVersionRange = values.getProperty('grailsVersion')
         builder.autoConfiguration = values.getProperty(AUTO_CONFIGURATION_ATTRIBUTE)
         builder.autoConfigurations = entries(values.getProperty('autoConfigurations'))
+        builder.provides = entries(values.getProperty('provides'))
+        builder.requires = entries(values.getProperty('requires'))
         builder.after = entries(values.getProperty('after'))
         builder.before = entries(values.getProperty('before'))
         builder.evict = entries(values.getProperty('evict'))
@@ -417,6 +431,12 @@ final class PluginDefinition {
         }
         if (autoConfigurations) {
             doc.put('autoConfigurations', autoConfigurations)
+        }
+        if (provides) {
+            doc.put('provides', provides)
+        }
+        if (requires) {
+            doc.put('requires', requires)
         }
         if (after) {
             doc.put('after', after)
@@ -486,6 +506,12 @@ final class PluginDefinition {
 
     private static List<String> entries(String value) {
         (value ?: '').tokenize(',')
+    }
+
+    private static List<String> orderRefs(List<String> values) {
+        List.copyOf(copyEntries(values).collect { String entry ->
+            entry.startsWith(CAPABILITY_PREFIX) ? entry : normalizePluginName(entry)
+        })
     }
 
     private static List<String> names(List<String> values) {

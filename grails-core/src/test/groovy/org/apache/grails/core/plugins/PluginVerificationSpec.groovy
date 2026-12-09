@@ -45,10 +45,11 @@ class PluginVerificationSpec extends Specification {
         loader?.close()
     }
 
-    private void plugin(String name, String attributes = '') {
+    private void plugin(String name, String attributes = '', String extraAnnotations = '') {
         String className = "${name.capitalize()}VerifiedGrailsPlugin"
         compile(root, "${className}.groovy", """
             package verified
+            ${extraAnnotations}
             @grails.plugins.metadata.GrailsPluginDescriptor(name = '${name}'${attributes ? ', ' + attributes : ''})
             class ${className} extends grails.plugins.Plugin { }
         """)
@@ -68,7 +69,7 @@ class PluginVerificationSpec extends Specification {
         given: 'a plugin that comes after another, and one that only development loads'
         plugin('first')
         plugin('second', "after = ['first']")
-        plugin('devOnly', "environmentsIncludes = ['development']")
+        plugin('devOnly', '', "@grails.compiler.beans.ConditionalOnGrailsEnv('development')")
 
         when:
         Map<String, List<String>> orders = PluginVerification.verify(classPath(), ENVIRONMENTS)
@@ -99,7 +100,7 @@ class PluginVerificationSpec extends Specification {
 
     void 'names only the environment whose plugins stop the application'() {
         given: 'a dependency that only development loads'
-        plugin('devTools', "environmentsIncludes = ['development']")
+        plugin('devTools', '', "@grails.compiler.beans.ConditionalOnGrailsEnv('development')")
         plugin('needsDevTools', "dependsOn = ['devTools']")
 
         when:
@@ -108,10 +109,9 @@ class PluginVerificationSpec extends Specification {
         then: 'each environment is named with its own reason'
         PluginException e = thrown()
         e.message.startsWith('In the test environment: ')
-        e.message.contains('dependency [devTools] does not support the [test] environment')
+        e.message.contains('dependency [devTools] was disabled by its @Conditional annotations')
         e.message.contains('In the production environment: ')
-        e.message.contains('dependency [devTools] does not support the [production] environment')
-        !e.message.contains('development')
+        !e.message.contains('In the development')
     }
 
     void 'leaves out the plugins the application configuration excludes, in the environments it excludes them'() {

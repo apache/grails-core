@@ -154,16 +154,18 @@ class PluginUtilsSpec extends Specification {
         metadata.environments.isEmpty()
     }
 
-    def "createPluginInfo reads the environments the annotation includes and excludes"() {
+    def "createPluginInfo honors @ConditionalOnGrailsEnv includes and excludes"() {
         when:
         def metadata = PluginUtils.createPluginInfo(parsePlugin('''
-            @grails.plugins.metadata.GrailsPluginDescriptor(environmentsIncludes = ['dev', 'test'], environmentsExcludes = ['prod'])
+            @grails.plugins.metadata.GrailsPluginDescriptor
+            @grails.compiler.beans.ConditionalOnGrailsEnv(value = ['dev', 'test'], exclude = ['prod'])
             class EnvironmentsGrailsPlugin extends grails.plugins.Plugin { }
         '''))
 
         then: 'short environment names resolve to the environments they stand for'
-        metadata.environments[DefaultGrailsPlugin.INCLUDES] == ['development', 'test'] as Set
-        metadata.environments[DefaultGrailsPlugin.EXCLUDES] == ['production'] as Set
+        metadata.supportsEnvironment(grails.util.Environment.DEVELOPMENT)
+        metadata.supportsEnvironment(grails.util.Environment.TEST)
+        !metadata.supportsEnvironment(grails.util.Environment.PRODUCTION)
     }
 
     @Unroll

@@ -20,6 +20,7 @@ package grails.plugins;
 
 import java.io.File;
 import java.util.Collection;
+import java.util.List;
 import java.util.Map;
 
 import org.springframework.context.ApplicationContext;
@@ -110,6 +111,28 @@ public interface GrailsPluginManager extends ApplicationContextAware {
      * @return true if the manager has a loaded plugin with the given name
      */
     boolean hasGrailsPlugin(String name);
+
+    /**
+     * Checks whether any loaded plugin provides the given capability.
+     *
+     * @param capability logical capability name (e.g. {@code "gorm"})
+     * @return {@code true} if at least one active plugin provides the capability
+     * @since 9.0
+     */
+    default boolean hasCapability(String capability) {
+        return !getPluginsProviding(capability).isEmpty();
+    }
+
+    /**
+     * Returns all loaded plugins providing the given capability, in plugin order.
+     *
+     * @param capability logical capability name
+     * @return plugins providing the capability
+     * @since 9.0
+     */
+    default List<GrailsPlugin> getPluginsProviding(String capability) {
+        return List.of();
+    }
 
     /**
      * Retrieves a plugin with the given name and version.

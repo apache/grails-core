@@ -158,7 +158,34 @@ public final class PluginInfo {
      * @return whether the plugin runs in that environment
      */
     public boolean supportsEnvironment(Environment environment) {
-        return PluginUtils.supportsValueInIncludeExcludeMap(environments, environment.getName());
+        if (!PluginUtils.supportsValueInIncludeExcludeMap(environments, environment.getName())) {
+            return false;
+        }
+        grails.compiler.beans.ConditionalOnGrailsEnv envAnnotation =
+                pluginClass.getAnnotation(grails.compiler.beans.ConditionalOnGrailsEnv.class);
+        if (envAnnotation == null) {
+            return true;
+        }
+        String target = environment.getName();
+        for (String excluded : envAnnotation.exclude()) {
+            Environment resolved = Environment.getEnvironment(excluded);
+            String name = resolved != null ? resolved.getName() : excluded;
+            if (target.equalsIgnoreCase(name)) {
+                return false;
+            }
+        }
+        String[] includes = envAnnotation.value();
+        if (includes.length > 0) {
+            for (String included : includes) {
+                Environment resolved = Environment.getEnvironment(included);
+                String name = resolved != null ? resolved.getName() : included;
+                if (target.equalsIgnoreCase(name)) {
+                    return true;
+                }
+            }
+            return false;
+        }
+        return true;
     }
 
     /**

@@ -117,6 +117,32 @@ public class DefaultPluginDiscovery implements PluginDiscovery {
     }
 
     @Override
+    public boolean hasCapability(String capability) {
+        if (capability == null || capability.isBlank()) {
+            return false;
+        }
+        String target = capability.trim();
+        for (PluginInfo plugin : plugins.values()) {
+            if (plugin.getDefinition().getProvides().contains(target)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    @Override
+    public List<PluginInfo> findPluginsProviding(String capability) {
+        validateInitialized();
+        if (capability == null || capability.isBlank()) {
+            return List.of();
+        }
+        String target = capability.trim();
+        return orderedPlugins.stream()
+                .filter(plugin -> plugin.getDefinition().getProvides().contains(target))
+                .toList();
+    }
+
+    @Override
     public PluginInfo findPlugin(String pluginName) {
         validateInitialized();
         return plugins.get(PluginUtils.normalizePluginName(pluginName));
@@ -286,6 +312,7 @@ public class DefaultPluginDiscovery implements PluginDiscovery {
         for (var candidate : candidates) {
             registerPlugin(candidate);
         }
+        evaluatePluginPresenceConditions(environment, classLoader);
         verifyGrailsVersionCompatibility(environment);
         removePluginsWithUnmetDependencies();
         if (!unmetDependencies.isEmpty()) {
@@ -294,9 +321,11 @@ public class DefaultPluginDiscovery implements PluginDiscovery {
         }
         applyEvictions();
 
+        Map<String, List<String>> capabilityProviders = buildCapabilityProviders();
         try {
             orderedPlugins = GrailsPluginSorter.sort(plugins.values(), PluginInfo::getName,
-                    plugin -> plugin.getDefinition().getOrderedAfter(), plugin -> plugin.getDefinition().getBefore());
+                    plugin -> expandAfter(plugin.getDefinition(), capabilityProviders),
+                    plugin -> expandBefore(plugin.getDefinition(), capabilityProviders));
         }
         catch (PluginException e) {
             initialized = false;
@@ -403,6 +432,83 @@ public class DefaultPluginDiscovery implements PluginDiscovery {
         return message.toString();
     }
 
+    /**
+     * Evaluates {@code @ConditionalOnPlugin} and {@code @ConditionalOnMissingPlugin} annotations on candidate
+     * plugins until the active set converges.
+     */
+    private void evaluatePluginPresenceConditions(Environment environment, ClassLoader classLoader) {
+        if (plugins.isEmpty()) {
+            return;
+        }
+        ResourceLoader resourceLoader = new DefaultResourceLoader(classLoader);
+        MetadataReaderFactory metadataReaderFactory = new CachingMetadataReaderFactory(resourceLoader);
+        boolean changed = true;
+        while (changed) {
+            changed = false;
+            List<PluginInfo> snapshot = new ArrayList<>(plugins.values());
+            for (PluginInfo plugin : snapshot) {
+                PluginConditionEvaluator.Evaluation evaluation = PluginConditionEvaluator.evaluatePluginPresence(
+                        plugin, this, metadataReaderFactory, environment, resourceLoader, classLoader);
+                if (!evaluation.matched()) {
+                    String reason = evaluation.reason() != null ? evaluation.reason() : "plugin condition did not match";
+                    LOG.info("Grails plugin [{}] was not loaded because its @ConditionalOnPlugin/@ConditionalOnMissingPlugin annotations did not match: {}",
+                            plugin.getName(), reason);
+                    plugins.remove(plugin.getName());
+                    conditionExcludedReasons.putIfAbsent(plugin.getName(), reason);
+                    excludeAutoConfiguration(plugin.getDefinition());
+                    changed = true;
+                }
+            }
+        }
+    }
+
+    private Map<String, List<String>> buildCapabilityProviders() {
+        Map<String, List<String>> providers = new LinkedHashMap<>();
+        for (PluginInfo plugin : plugins.values()) {
+            for (String capability : plugin.getDefinition().getProvides()) {
+                providers.computeIfAbsent(capability, ignored -> new ArrayList<>()).add(plugin.getName());
+            }
+        }
+        return providers;
+    }
+
+    private static List<String> expandAfter(PluginDefinition definition, Map<String, List<String>> capabilityProviders) {
+        Set<String> expanded = new LinkedHashSet<>();
+        for (String ref : definition.getOrderedAfter()) {
+            addOrderRef(expanded, ref, definition.getPluginName(), capabilityProviders);
+        }
+        for (String requiredCap : definition.getRequires()) {
+            for (String provider : capabilityProviders.getOrDefault(requiredCap, List.of())) {
+                if (!provider.equals(definition.getPluginName())) {
+                    expanded.add(provider);
+                }
+            }
+        }
+        return List.copyOf(expanded);
+    }
+
+    private static List<String> expandBefore(PluginDefinition definition, Map<String, List<String>> capabilityProviders) {
+        Set<String> expanded = new LinkedHashSet<>();
+        for (String ref : definition.getBefore()) {
+            addOrderRef(expanded, ref, definition.getPluginName(), capabilityProviders);
+        }
+        return List.copyOf(expanded);
+    }
+
+    private static void addOrderRef(Set<String> target, String ref, String selfName,
+            Map<String, List<String>> capabilityProviders) {
+        if (ref.startsWith(PluginDefinition.CAPABILITY_PREFIX)) {
+            String cap = ref.substring(PluginDefinition.CAPABILITY_PREFIX.length());
+            for (String provider : capabilityProviders.getOrDefault(cap, List.of())) {
+                if (!provider.equals(selfName)) {
+                    target.add(provider);
+                }
+            }
+        } else {
+            target.add(ref);
+        }
+    }
+
     private void verifyGrailsVersionCompatibility(Environment environment) {
         String targetGrailsVersion = applicationMeta != null ? applicationMeta.getGrailsVersion() : null;
         if (targetGrailsVersion == null || targetGrailsVersion.isBlank()) {
@@ -478,6 +584,14 @@ public class DefaultPluginDiscovery implements PluginDiscovery {
                         "dependency [" + name + "] with required version [" + requiredVersion + "] is missing: " +
                                 "add a dependency that provides it, or, if [" + plugin.getName() + "] only has to " +
                                 "come after [" + name + "] when it is present, name it in after instead of dependsOn"
+                );
+            }
+        }
+        for (var capability : plugin.getDefinition().getRequires()) {
+            if (!hasCapability(capability)) {
+                unresolvedDependencies.add(
+                        "required capability [" + capability + "] is not provided by any active plugin: " +
+                                "add a plugin that declares provides = ['" + capability + "']"
                 );
             }
         }

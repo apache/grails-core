@@ -60,6 +60,7 @@ import grails.plugins.exceptions.PluginException;
 final class PluginConditionEvaluator {
 
     private static final String CONDITIONAL_ANNOTATION = Conditional.class.getName();
+    private static final String ON_PLUGIN_CONDITION = OnPluginCondition.class.getName();
 
     private PluginConditionEvaluator() {
     }
@@ -89,7 +90,7 @@ final class PluginConditionEvaluator {
             // Class bytecode is missing; let ClasspathPluginFinder report the standard missing-class error.
             return null;
         }
-        return evaluateMetadata(pluginName, pluginClassName, metadata, environment, resourceLoader, classLoader);
+        return evaluateMetadata(pluginName, pluginClassName, metadata, environment, resourceLoader, classLoader, null, false);
     }
 
     /**
@@ -110,7 +111,29 @@ final class PluginConditionEvaluator {
         catch (IOException e) {
             metadata = AnnotationMetadata.introspect(pluginClass);
         }
-        return evaluateMetadata(pluginName, pluginClass.getName(), metadata, environment, resourceLoader, classLoader);
+        return evaluateMetadata(pluginName, pluginClass.getName(), metadata, environment, resourceLoader, classLoader, null, false);
+    }
+
+    /**
+     * Evaluates deferred plugin-presence conditions ({@code @ConditionalOnPlugin} and
+     * {@code @ConditionalOnMissingPlugin}) against the current candidate plugin set.
+     */
+    static Evaluation evaluatePluginPresence(
+            PluginInfo plugin,
+            PluginDiscovery activeView,
+            MetadataReaderFactory metadataReaderFactory,
+            Environment environment,
+            ResourceLoader resourceLoader,
+            ClassLoader classLoader) {
+        AnnotationMetadata metadata;
+        try {
+            metadata = metadataReaderFactory.getMetadataReader(plugin.getPluginClass().getName()).getAnnotationMetadata();
+        }
+        catch (IOException e) {
+            metadata = AnnotationMetadata.introspect(plugin.getPluginClass());
+        }
+        return evaluateMetadata(plugin.getName(), plugin.getPluginClass().getName(), metadata,
+                environment, resourceLoader, classLoader, activeView, true);
     }
 
     private static Evaluation evaluateMetadata(
@@ -119,7 +142,9 @@ final class PluginConditionEvaluator {
             AnnotationMetadata metadata,
             Environment environment,
             ResourceLoader resourceLoader,
-            ClassLoader classLoader) {
+            ClassLoader classLoader,
+            @Nullable PluginDiscovery activeView,
+            boolean pluginPresenceOnly) {
         if (!metadata.isAnnotated(CONDITIONAL_ANNOTATION)) {
             return Evaluation.MATCHED;
         }
@@ -128,8 +153,12 @@ final class PluginConditionEvaluator {
             return Evaluation.MATCHED;
         }
         AnnotationAwareOrderComparator.sort(conditions);
-        PluginConditionContext context = new PluginConditionContext(environment, resourceLoader, classLoader);
+        PluginConditionContext context = new PluginConditionContext(environment, resourceLoader, classLoader, activeView);
         for (Condition condition : conditions) {
+            boolean isPluginPresence = ON_PLUGIN_CONDITION.equals(condition.getClass().getName());
+            if (pluginPresenceOnly != isPluginPresence) {
+                continue;
+            }
             if (condition instanceof ConfigurationCondition configCondition &&
                     configCondition.getConfigurationPhase() == ConfigurationCondition.ConfigurationPhase.REGISTER_BEAN) {
                 throw new PluginException(
@@ -205,13 +234,17 @@ final class PluginConditionEvaluator {
         private final ClassLoader classLoader;
         private final DefaultListableBeanFactory beanFactory;
 
-        PluginConditionContext(Environment environment, ResourceLoader resourceLoader, ClassLoader classLoader) {
+        PluginConditionContext(Environment environment, ResourceLoader resourceLoader, ClassLoader classLoader,
+                @Nullable PluginDiscovery activeView) {
             this.environment = environment;
             this.resourceLoader = resourceLoader;
             this.classLoader = classLoader;
             this.beanFactory = new DefaultListableBeanFactory();
             this.beanFactory.setBeanClassLoader(classLoader);
             this.beanFactory.setBeanExpressionResolver(new StandardBeanExpressionResolver(classLoader));
+            if (activeView != null) {
+                this.beanFactory.registerSingleton(PluginDiscovery.BEAN_NAME, activeView);
+            }
         }
 
         @Override

@@ -1038,20 +1038,28 @@ class PluginDiscoverySpec extends Specification {
         e.message.contains('dependency [absent] with required version [*] is missing')
     }
 
-    def 'a dependency its environments leave out of the current environment stops discovery'() {
-        given: 'a dependency that does not support the current environment'
+    def 'a dependency left out by @ConditionalOnGrailsEnv stops discovery'() {
+        given: 'a dependency that excludes the current environment via @ConditionalOnGrailsEnv'
         def current = grails.util.Environment.current.name
-        def classes = dependencyAndDependent('OtherEnvironmentDependency', 'EnvironmentDependent',
-                "environmentsExcludes = ['${current}']")
+        def gcl = new GroovyClassLoader()
+        def dependency = gcl.parseClass("""
+            @grails.plugins.metadata.GrailsPluginDescriptor
+            @grails.compiler.beans.ConditionalOnGrailsEnv(exclude = ['${current}'])
+            class OtherEnvironmentDependencyGrailsPlugin extends grails.plugins.Plugin { }
+        """)
+        def dependent = gcl.parseClass('''
+            @grails.plugins.metadata.GrailsPluginDescriptor(dependsOn = ['otherEnvironmentDependency'])
+            class EnvironmentDependentGrailsPlugin extends grails.plugins.Plugin { }
+        ''')
 
         when:
-        directDiscovery(classes).init(new StandardEnvironment())
+        directDiscovery(dependency, dependent).init(new StandardEnvironment())
 
-        then: 'the dependent cannot be loaded, and the message says why and what to do'
+        then: 'the dependent cannot be loaded, and the message explains why'
         def e = thrown(PluginException)
-        e.message.contains("Grails plug-in [environmentDependent] cannot be loaded: dependency " +
-                "[otherEnvironmentDependency] does not support the [${current}] environment; leave " +
-                '[environmentDependent] out of that environment too, with its environmentsIncludes or environmentsExcludes')
+        e.message.contains('Grails plug-in [environmentDependent] cannot be loaded')
+        e.message.contains('otherEnvironmentDependency')
+        e.message.contains('@Conditional')
     }
 
     def 'a plugin left out of the current environment with its dependency loads neither, and is not reported'() {
@@ -1059,11 +1067,13 @@ class PluginDiscoverySpec extends Specification {
         def current = grails.util.Environment.current.name
         def gcl = new GroovyClassLoader()
         def dependency = gcl.parseClass("""
-            @grails.plugins.metadata.GrailsPluginDescriptor(environmentsExcludes = ['${current}'])
+            @grails.plugins.metadata.GrailsPluginDescriptor
+            @grails.compiler.beans.ConditionalOnGrailsEnv(exclude = ['${current}'])
             class SkippedDependencyGrailsPlugin extends grails.plugins.Plugin { }
         """)
         def dependent = gcl.parseClass("""
-            @grails.plugins.metadata.GrailsPluginDescriptor(dependsOn = ['skippedDependency'], environmentsExcludes = ['${current}'])
+            @grails.plugins.metadata.GrailsPluginDescriptor(dependsOn = ['skippedDependency'])
+            @grails.compiler.beans.ConditionalOnGrailsEnv(exclude = ['${current}'])
             class SkippedDependentGrailsPlugin extends grails.plugins.Plugin { }
         """)
         def discovery = directDiscovery(dependent, dependency)

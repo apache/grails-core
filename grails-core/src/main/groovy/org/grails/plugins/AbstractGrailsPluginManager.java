@@ -148,6 +148,20 @@ public abstract class AbstractGrailsPluginManager implements GrailsPluginManager
         return pluginDiscovery.hasPlugin(name);
     }
 
+    @Override
+    public boolean hasCapability(String capability) {
+        return pluginDiscovery.hasCapability(capability);
+    }
+
+    @Override
+    public List<GrailsPlugin> getPluginsProviding(String capability) {
+        return pluginDiscovery.findPluginsProviding(capability).stream()
+                .map(PluginInfo::getName)
+                .map(plugins::get)
+                .filter(Objects::nonNull)
+                .toList();
+    }
+
     public void setApplicationContext(ApplicationContext applicationContext) throws BeansException {
         this.applicationContext = applicationContext;
         if (applicationContext != null) {

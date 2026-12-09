@@ -92,6 +92,28 @@ public interface PluginDiscovery {
     boolean hasPlugin(String name);
 
     /**
+     * Determines whether at least one active plugin provides the given capability.
+     *
+     * @param capability the logical capability identifier
+     * @return {@code true} if an active plugin provides the capability
+     * @since 9.0
+     */
+    default boolean hasCapability(String capability) {
+        return !findPluginsProviding(capability).isEmpty();
+    }
+
+    /**
+     * Returns all active plugins providing the given capability, in topological plugin order.
+     *
+     * @param capability the logical capability identifier
+     * @return plugins providing the capability
+     * @since 9.0
+     */
+    default List<PluginInfo> findPluginsProviding(String capability) {
+        return List.of();
+    }
+
+    /**
      * Finds plugins that observe the supplied plugin.
      *
      * @param plugin the plugin to get the observers for

@@ -462,12 +462,14 @@ class PluginConditionalSpec extends Specification {
         '''
         envSrc.text = """
             package com.example
+            import grails.compiler.beans.ConditionalOnGrailsEnv
             import grails.plugins.Plugin
             import grails.plugins.metadata.GrailsPluginDescriptor
             import org.springframework.boot.autoconfigure.AutoConfiguration
 
             @AutoConfiguration
-            @GrailsPluginDescriptor(environmentsExcludes = ['${grails.util.Environment.current.name}'])
+            @GrailsPluginDescriptor
+            @ConditionalOnGrailsEnv(exclude = ['${grails.util.Environment.current.name}'])
             class EnvExcludedBeansGrailsPlugin extends Plugin {
                 def beans = { bean('envExcludedPluginBean', String) { 'env' } }
             }

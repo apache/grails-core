@@ -48,6 +48,11 @@ class GrailsPluginTests {
                 "@grails.plugins.metadata.GrailsPluginDescriptor${annotation} class ${className} extends grails.plugins.Plugin { }")
     }
 
+    private Class<?> versionedPluginWithAnnotation(String className, String extraAnnotation) {
+        PluginClassFixtures.versionedPluginLoader(temp, [(className): '0.1']).parseClass(
+                "@grails.plugins.metadata.GrailsPluginDescriptor ${extraAnnotation} class ${className} extends grails.plugins.Plugin { }")
+    }
+
     @Test
     void testPluginPath() {
         def plugin = new DefaultGrailsPlugin(versionedPlugin('TestOneGrailsPlugin'), new DefaultGrailsApplication())
@@ -99,7 +104,7 @@ class GrailsPluginTests {
 
     @Test
     void testSimpleEnvironmentEvaluation() {
-        def test1 = versionedPlugin('TestGrailsPlugin', "(environmentsIncludes = ['dev'])")
+        def test1 = versionedPluginWithAnnotation('TestGrailsPlugin', "@grails.compiler.beans.ConditionalOnGrailsEnv(['dev'])")
 
         def plugin = new DefaultGrailsPlugin(test1, new DefaultGrailsApplication())
 
@@ -109,7 +114,7 @@ class GrailsPluginTests {
 
     @Test
     void testListEnvironmentEvaluation() {
-        def test1 = versionedPlugin('TestGrailsPlugin', "(environmentsIncludes = ['test', 'dev'])")
+        def test1 = versionedPluginWithAnnotation('TestGrailsPlugin', "@grails.compiler.beans.ConditionalOnGrailsEnv(['test', 'dev'])")
 
         def plugin = new DefaultGrailsPlugin(test1, new DefaultGrailsApplication())
 
@@ -120,7 +125,7 @@ class GrailsPluginTests {
 
     @Test
     void testExcludedEnvironmentEvaluation() {
-        def test1 = versionedPlugin('TestGrailsPlugin', "(environmentsExcludes = ['prod'])")
+        def test1 = versionedPluginWithAnnotation('TestGrailsPlugin', "@grails.compiler.beans.ConditionalOnGrailsEnv(exclude = ['prod'])")
 
         def plugin = new DefaultGrailsPlugin(test1, new DefaultGrailsApplication())
 
@@ -131,7 +136,7 @@ class GrailsPluginTests {
 
     @Test
     void testEnvironmentsAndLoadIntoPluginManager() {
-        def test1 = versionedPlugin('TestGrailsPlugin', "(environmentsIncludes = ['test', 'dev'])")
+        def test1 = versionedPluginWithAnnotation('TestGrailsPlugin', "@grails.compiler.beans.ConditionalOnGrailsEnv(['test', 'dev'])")
 
         DefaultGrailsApplication application = new DefaultGrailsApplication()
 
