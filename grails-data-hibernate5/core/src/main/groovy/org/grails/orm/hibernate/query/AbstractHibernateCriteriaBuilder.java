@@ -66,6 +66,7 @@ import org.hibernate.criterion.SimpleExpression;
 import org.hibernate.criterion.Subqueries;
 import org.hibernate.engine.spi.SessionFactoryImplementor;
 import org.hibernate.internal.CriteriaImpl;
+import org.hibernate.metamodel.spi.MetamodelImplementor;
 import org.hibernate.persister.entity.EntityPersister;
 import org.hibernate.persister.entity.PropertyMapping;
 import org.hibernate.transform.ResultTransformer;
@@ -1663,11 +1664,15 @@ public abstract class AbstractHibernateCriteriaBuilder extends GroovyObjectSuppo
         }
         PersistentEntity associatedEntity = ((ToOne) property).getAssociatedEntity();
         PersistentProperty identity = associatedEntity != null ? associatedEntity.getIdentity() : null;
-        if (identity == null || !identity.getName().equals(tokens[2]) &&
-                !(EntityPersister.ENTITY_ID.equals(tokens[2]) && associatedEntity.getPropertyByName(EntityPersister.ENTITY_ID) == null)) {
+        if (identity == null) {
             return false;
         }
-        EntityPersister persister = ((SessionFactoryImplementor) sessionFactory).getMetamodel().entityPersister(entity.getName());
+        MetamodelImplementor metamodel = ((SessionFactoryImplementor) sessionFactory).getMetamodel();
+        if (!identity.getName().equals(tokens[2]) && !(EntityPersister.ENTITY_ID.equals(tokens[2]) &&
+                !Arrays.asList(metamodel.entityPersister(associatedEntity.getName()).getPropertyNames()).contains(EntityPersister.ENTITY_ID))) {
+            return false;
+        }
+        EntityPersister persister = metamodel.entityPersister(entity.getName());
         Type type = persister.getPropertyType(tokens[1]);
         if (!(type instanceof ManyToOneType) || !((ManyToOneType) type).isReferenceToPrimaryKey() || !(persister instanceof PropertyMapping)) {
             return false;

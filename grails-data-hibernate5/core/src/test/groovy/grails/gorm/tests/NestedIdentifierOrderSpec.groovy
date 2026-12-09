@@ -51,8 +51,8 @@ class NestedIdentifierOrderSpec extends GrailsDataTckSpec<GrailsDataHibernate5Tc
         final second = new NestedIdRelease(name: 'R2').save(failOnError: true)
         final firstKeyed = new NestedIdKeyedRelease(name: 'K1').save(failOnError: true)
         final secondKeyed = new NestedIdKeyedRelease(name: 'K2').save(failOnError: true)
-        new NestedIdQuote(name: 'A', status: 'OK', offer: new NestedIdOffer(state: 'OK', release: second, keyedRelease: secondKeyed).save(failOnError: true)).save(failOnError: true)
-        new NestedIdQuote(name: 'B', status: 'OK', offer: new NestedIdOffer(state: 'OK', release: first, keyedRelease: firstKeyed).save(failOnError: true)).save(failOnError: true)
+        new NestedIdQuote(name: 'A', status: 'OK', offer: new NestedIdOffer(state: 'OK', release: second, keyedRelease: secondKeyed, renamedRelease: secondKeyed).save(failOnError: true)).save(failOnError: true)
+        new NestedIdQuote(name: 'B', status: 'OK', offer: new NestedIdOffer(state: 'OK', release: first, keyedRelease: firstKeyed, renamedRelease: firstKeyed).save(failOnError: true)).save(failOnError: true)
         new NestedIdQuote(name: 'C', status: 'OK', offer: new NestedIdOffer(state: 'OK').save(failOnError: true)).save(failOnError: true)
         new NestedIdQuote(name: 'D', status: 'OK').save(failOnError: true, flush: true)
         manager.session.clear()
@@ -86,6 +86,10 @@ class NestedIdentifierOrderSpec extends GrailsDataTckSpec<GrailsDataHibernate5Tc
         'with a Hibernate left join alias o sorted by o.release.id'             | { NestedIdQuote.createCriteria().list(sort: 'o.release.id', max: 10) { createAlias('offer', 'o', org.hibernate.sql.JoinType.LEFT_OUTER_JOIN) } }                     || ['B', 'A']           | ['C', 'D', 'B', 'A']
         'with a Hibernate left join alias offer and order(offer.keyedRelease.releaseKey)' | { NestedIdQuote.createCriteria().list { createAlias('offer', 'offer', org.hibernate.sql.JoinType.LEFT_OUTER_JOIN); order('offer.keyedRelease.releaseKey') } } || ['B', 'A'] | ['C', 'D', 'B', 'A']
         'with a Hibernate left join alias offer, max and order(offer.keyedRelease.releaseKey)' | { NestedIdQuote.createCriteria().list(max: 10, offset: 0) { createAlias('offer', 'offer', org.hibernate.sql.JoinType.LEFT_OUTER_JOIN); order('offer.keyedRelease.releaseKey') } } || ['B', 'A'] | ['C', 'D', 'B', 'A']
+        'with a Hibernate left join alias offer and order(offer.renamedRelease.id)' | { NestedIdQuote.createCriteria().list { createAlias('offer', 'offer', org.hibernate.sql.JoinType.LEFT_OUTER_JOIN); order('offer.renamedRelease.id') } } || ['C', 'D', 'B', 'A'] | ['C', 'D', 'B', 'A']
+        'with a Hibernate left join alias offer, max and order(offer.renamedRelease.id)' | { NestedIdQuote.createCriteria().list(max: 10, offset: 0) { createAlias('offer', 'offer', org.hibernate.sql.JoinType.LEFT_OUTER_JOIN); order('offer.renamedRelease.id') } } || ['C', 'D', 'B', 'A'] | ['C', 'D', 'B', 'A']
+        'with a Hibernate left join alias offer and order(offer.renamedRelease.releaseKey)' | { NestedIdQuote.createCriteria().list { createAlias('offer', 'offer', org.hibernate.sql.JoinType.LEFT_OUTER_JOIN); order('offer.renamedRelease.releaseKey') } } || ['C', 'D', 'B', 'A'] | ['C', 'D', 'B', 'A']
+        'with a Hibernate left join alias offer, max and order(offer.renamedRelease.releaseKey)' | { NestedIdQuote.createCriteria().list(max: 10, offset: 0) { createAlias('offer', 'offer', org.hibernate.sql.JoinType.LEFT_OUTER_JOIN); order('offer.renamedRelease.releaseKey') } } || ['C', 'D', 'B', 'A'] | ['C', 'D', 'B', 'A']
         'with an offer block and order(offer.release.id)'                       | { NestedIdQuote.createCriteria().list { offer { }; order('offer.release.id') } }                                                                                       || ['B', 'A']           | ['C', 'B', 'A']
         'with an offer block, max and order(offer.release.id)'                  | { NestedIdQuote.createCriteria().list(max: 10, offset: 0) { offer { }; order('offer.release.id') } }                                                                  || ['B', 'A']           | ['C', 'B', 'A']
         'with an offer block sorted by offer.release.id'                        | { NestedIdQuote.createCriteria().list(sort: 'offer.release.id', max: 10) { offer { } } }                                                                              || ['B', 'A']           | ['C', 'B', 'A']
@@ -205,10 +209,12 @@ class NestedIdOffer {
     String state
     NestedIdRelease release
     NestedIdKeyedRelease keyedRelease
+    NestedIdKeyedRelease renamedRelease
 
     static constraints = {
         release nullable: true
         keyedRelease nullable: true
+        renamedRelease nullable: true
     }
 
     static mapping = {
