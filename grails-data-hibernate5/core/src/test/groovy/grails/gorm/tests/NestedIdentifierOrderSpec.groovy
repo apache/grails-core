@@ -44,7 +44,7 @@ class NestedIdentifierOrderSpec extends GrailsDataTckSpec<GrailsDataHibernate5Tc
 
     void setupSpec() {
         manager.configuration['grails.gorm.leftJoinAssociationSort'] = leftJoinSort
-        manager.domainClasses.addAll([NestedIdQuote, NestedIdOffer, NestedIdRelease, NestedIdKeyedRelease, NestedIdCompositeRelease])
+        manager.registerDomainClasses(NestedIdQuote, NestedIdOffer, NestedIdRelease, NestedIdKeyedRelease, NestedIdCompositeRelease)
     }
 
     void setup() {
