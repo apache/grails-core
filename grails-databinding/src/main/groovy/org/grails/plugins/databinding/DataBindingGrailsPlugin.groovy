@@ -61,7 +61,7 @@ import org.grails.web.databinding.bindingsource.JsonDataBindingSourceCreator
 @AutoConfigureOrder
 @EnableConfigurationProperties(DataBindingConfigurationProperties)
 @ImportAutoConfiguration(DefaultConvertersConfiguration)
-@GrailsPluginDescriptor
+@GrailsPluginDescriptor(provides = ['data-binding'])
 class DataBindingGrailsPlugin extends Plugin {
 
     def beans = {

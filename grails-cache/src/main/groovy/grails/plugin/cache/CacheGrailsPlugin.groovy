@@ -58,6 +58,7 @@ import org.grails.plugin.cache.GrailsCacheManagerDependencyRegistrar
 @AutoConfiguration
 @ConditionalOnBooleanProperty(name = 'grails.cache.enabled', matchIfMissing = true)
 @GrailsPluginDescriptor(
+        provides = ['caching'],
         after = ['controllers', 'services'],
         observe = ['controllers', 'services'])
 class CacheGrailsPlugin extends Plugin {

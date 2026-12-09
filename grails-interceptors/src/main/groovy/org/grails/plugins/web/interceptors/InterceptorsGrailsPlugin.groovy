@@ -40,6 +40,7 @@ import grails.plugins.metadata.GrailsPluginDescriptor
  */
 @CompileStatic
 @GrailsPluginDescriptor(
+        provides = ['interceptors'],
         after = ['domainClass', 'hibernate'],
         dependsOn = ['controllers:${plugin.version}', 'urlMappings:${plugin.version}'],
         watchedResources = ['file:./grails-app/controllers/**/*Interceptor.groovy'])

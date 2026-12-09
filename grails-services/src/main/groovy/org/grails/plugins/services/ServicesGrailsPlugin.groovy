@@ -42,6 +42,7 @@ import org.grails.core.exceptions.GrailsConfigurationException
  */
 @CompileStatic
 @GrailsPluginDescriptor(
+        provides = ['services'],
         after = ['hibernate'],
         watchedResources = ['file:./grails-app/services/**/*Service.groovy',
                                 'file:./plugins/*/grails-app/services/**/*Service.groovy'])

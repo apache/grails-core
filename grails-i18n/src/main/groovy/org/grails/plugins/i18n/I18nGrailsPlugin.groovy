@@ -58,7 +58,9 @@ import org.grails.web.i18n.ParamsAwareLocaleChangeInterceptor
 @CompileStatic
 @AutoConfiguration(before = WebMvcAutoConfiguration)
 @ConditionalOnWebApplication(type = ConditionalOnWebApplication.Type.SERVLET)
-@GrailsPluginDescriptor(watchedResources = ['file:./grails-app/i18n/**/*.properties'])
+@GrailsPluginDescriptor(
+        provides = ['i18n'],
+        watchedResources = ['file:./grails-app/i18n/**/*.properties'])
 class I18nGrailsPlugin extends Plugin {
 
     String baseDir = 'grails-app/i18n'

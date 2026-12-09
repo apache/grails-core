@@ -34,7 +34,7 @@ import grails.views.mvc.SmartViewResolver
 import grails.views.resolve.PluginAwareTemplateResolver
 
 @CompileStatic
-@GrailsPluginDescriptor
+@GrailsPluginDescriptor(provides = ['views', 'json-views'])
 class JsonViewGrailsPlugin extends Plugin {
 
     // Extra (optional) plugin metadata

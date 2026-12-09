@@ -44,7 +44,7 @@ import grails.plugins.Plugin
 import grails.plugins.metadata.GrailsPluginDescriptor
 
 @SuppressWarnings('GroovyUnusedDeclaration')
-@GrailsPluginDescriptor(after = ['springSecurityCore'])
+@GrailsPluginDescriptor(provides = ['security-ldap'], after = ['springSecurityCore'])
 class SpringSecurityLdapGrailsPlugin extends Plugin {
 
     /**

@@ -3,6 +3,9 @@
   "name": "core",
   "class": "org.grails.plugins.CoreGrailsPlugin",
   "version": "@grails.version@",
+  "provides": [
+    "core"
+  ],
   "watchedResources": [
     "file:./grails-app/conf/spring/resources.xml",
     "file:./grails-app/conf/spring/resources.groovy",

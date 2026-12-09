@@ -37,6 +37,7 @@ import org.grails.plugins.web.taglib.RenderGrailsLayoutTagLib
  */
 @CompileStatic
 @GrailsPluginDescriptor(
+        provides = ['layout'],
         after = ['groovyPages', 'i18n'],
         dependsOn = ['core:${plugin.version}'],
         observe = ['controllers'],

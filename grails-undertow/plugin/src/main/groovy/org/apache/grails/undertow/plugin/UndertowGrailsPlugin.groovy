@@ -34,5 +34,5 @@ import grails.plugins.metadata.GrailsPluginDescriptor
  * @since 8.0
  */
 @CompileStatic
-@GrailsPluginDescriptor
+@GrailsPluginDescriptor(provides = ['servlet-container'])
 class UndertowGrailsPlugin extends Plugin {}

@@ -30,6 +30,7 @@ import grails.plugins.Plugin
 import grails.plugins.metadata.GrailsPluginDescriptor
 
 @GrailsPluginDescriptor(
+        provides = ['security-token-storage'],
         after = ['springSecurityRest'])
 class SpringSecurityRestRedisGrailsPlugin extends Plugin {
 

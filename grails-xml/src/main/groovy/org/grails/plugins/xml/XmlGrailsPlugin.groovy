@@ -44,6 +44,7 @@ import org.grails.web.databinding.bindingsource.XmlDataBindingSourceCreator
  */
 @CompileStatic
 @GrailsPluginDescriptor(
+        provides = ['xml'],
         dependsOn = ['converters:${plugin.version}', 'dataBinding:${plugin.version}', 'restResponder:${plugin.version}'])
 class XmlGrailsPlugin extends Plugin {
 

@@ -35,6 +35,7 @@ import org.grails.plugins.databasemigration.liquibase.GrailsLiquibaseFactory
 import org.grails.plugins.databasemigration.liquibase.GroovyChangeLogParser
 
 @GrailsPluginDescriptor(
+        provides = ['database-migration'],
         pluginExcludes = ['**/testapp/**'])
 class DatabaseMigrationGrailsPlugin extends Plugin {
 

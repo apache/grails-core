@@ -41,7 +41,7 @@ import grails.plugins.metadata.GrailsPluginDescriptor
  * @author Burt Beckwith
  */
 @Slf4j
-@GrailsPluginDescriptor(after = ['springSecurityCore', 'springSecurityAcl'])
+@GrailsPluginDescriptor(provides = ['security-ui'], after = ['springSecurityCore', 'springSecurityAcl'])
 class SpringSecurityUiGrailsPlugin extends Plugin {
 
     /**

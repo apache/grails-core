@@ -73,6 +73,7 @@ import grails.plugins.metadata.GrailsPluginDescriptor
 
 @Slf4j
 @GrailsPluginDescriptor(
+        provides = ['security-rest'],
         after = ['springSecurityCore'])
 class SpringSecurityRestGrailsPlugin extends Plugin {
 

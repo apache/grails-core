@@ -91,7 +91,10 @@ import org.grails.spring.context.support.MapBasedSmartPropertyOverrideConfigurer
 @ConditionalOnBean(GrailsApplication)
 // grails-core is compiled before the compiler that writes plugin descriptors, so this plugin's is
 // checked in: src/main/resources/META-INF/grails/plugins/core/plugin.properties. Keep the two in step.
-@GrailsPluginDescriptor(name = 'core', watchedResources = [
+@GrailsPluginDescriptor(
+        name = 'core',
+        provides = ['core'],
+        watchedResources = [
         'file:./grails-app/conf/spring/resources.xml',
         'file:./grails-app/conf/spring/resources.groovy',
         'file:./grails-app/conf/application.groovy',

@@ -46,6 +46,7 @@ import org.grails.plugins.web.rest.render.SpringMessageConverters
  */
 @CompileStatic
 @GrailsPluginDescriptor(
+        provides = ['rest'],
         before = ['controllers'],
         observe = ['domainClass'])
 class RestResponderGrailsPlugin extends Plugin {

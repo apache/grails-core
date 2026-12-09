@@ -36,7 +36,7 @@ import org.springframework.mail.javamail.JavaMailSenderImpl
 @CompileStatic
 @AutoConfiguration
 @EnableConfigurationProperties(MailConfigurationProperties)
-@GrailsPluginDescriptor(providedArtefacts = [PlainTextMailTagLib])
+@GrailsPluginDescriptor(provides = ['mail'], providedArtefacts = [PlainTextMailTagLib])
 class MailGrailsPlugin extends Plugin {
 
     def beans = {

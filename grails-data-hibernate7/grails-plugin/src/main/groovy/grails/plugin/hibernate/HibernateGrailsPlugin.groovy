@@ -48,6 +48,7 @@ import org.grails.spring.BeanBuilderRegistryPostProcessor
  */
 @CompileStatic
 @GrailsPluginDescriptor(
+        provides = ['gorm', 'datastore', 'jpa'],
         after = ['controllers', 'domainClass'],
         observe = ['domainClass'],
         watchedResources = ['file:./grails-app/conf/hibernate/**.xml'])

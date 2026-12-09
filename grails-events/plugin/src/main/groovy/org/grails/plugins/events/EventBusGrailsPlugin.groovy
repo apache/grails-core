@@ -39,7 +39,7 @@ import org.grails.events.spring.SpringEventTranslator
  * @since 3.0
  */
 @CompileStatic
-@GrailsPluginDescriptor
+@GrailsPluginDescriptor(provides = ['events'])
 class EventBusGrailsPlugin extends Plugin {
 
     /**

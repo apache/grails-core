@@ -72,6 +72,8 @@ class AuditTrailGrailsPlugin extends Plugin {}
 
 Any active plugin declaring `provides = ['gorm']` satisfies `requires = ['gorm']`, and consumer plugins are automatically ordered after every active provider of their required capabilities. For optional ordering against a capability without making it required, use the `capability:` prefix in `after` or `before` (for example, `after = ['capability:gorm']`). Active capabilities can be inspected at runtime via `GrailsPluginManager.hasCapability(String)` and `GrailsPluginManager.getPluginsProviding(String)`.
 
+Grails ships canonical capability constants on `grails.plugins.PluginCapabilities` declared by all built-in framework plugins — including shared multi-implementation capabilities such as `gorm` / `datastore` (`hibernate`, `mongodb`, `neo4j`), `database-migration`, `views` (`gsp`, `json-views`, `markup-views`), `layout` (`layout`, `sitemesh3`), `security` / `security-token-storage`, `web-mvc`, `caching`, `events`, `scheduling`, `mail`, `redis`, `ai`, `graphql`, and `openapi`.
+
 ==== Ordering Extension Points
 
 When multiple plugins and the application contribute Spring beans implementing a shared extension interface, use `grails.plugins.PluginExtensionPoints.ordered(provider, pluginManager)` to sort an `ObjectProvider<T>` or `Collection<T>` in plugin topological order (earliest plugin first, breaking ties with `@Order`, and application beans last), or `PluginExtensionPoints.reversed(provider, pluginManager)` for override chains where application beans and later plugins take precedence.

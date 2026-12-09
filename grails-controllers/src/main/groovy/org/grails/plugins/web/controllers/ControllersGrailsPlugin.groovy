@@ -46,6 +46,7 @@ import org.grails.web.servlet.view.CompositeViewResolver
 @Slf4j
 @CompileStatic
 @GrailsPluginDescriptor(
+        provides = ['web-mvc'],
         dependsOn = ['core:${plugin.version}', 'i18n:${plugin.version}'],
         observe = ['domainClass'],
         watchedResources = [

@@ -42,6 +42,7 @@ import org.grails.datastore.mapping.mongo.MongoDatastore
 import org.grails.spring.BeanBuilderRegistryPostProcessor
 
 @GrailsPluginDescriptor(
+        provides = ['gorm', 'datastore'],
         after = ['domainClass', 'hibernate', 'services'],
         observe = ['services', 'domainClass'])
 class MongodbGrailsPlugin extends Plugin {

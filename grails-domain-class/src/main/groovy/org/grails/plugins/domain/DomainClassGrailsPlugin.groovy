@@ -46,6 +46,7 @@ import org.grails.plugins.domain.support.ValidatorRegistryFactoryBean
 @AutoConfiguration
 @ConditionalOnWebApplication(type = ConditionalOnWebApplication.Type.SERVLET)
 @GrailsPluginDescriptor(
+        provides = ['domain-class'],
         after = ['controllers', 'dataSource'],
         dependsOn = ['i18n:${plugin.version}'],
         watchedResources = ['file:./grails-app/domain/**/*.groovy',

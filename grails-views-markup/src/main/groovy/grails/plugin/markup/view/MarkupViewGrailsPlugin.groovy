@@ -39,7 +39,7 @@ import grails.views.resolve.PluginAwareTemplateResolver
  * @since 1.0
  */
 @CompileStatic
-@GrailsPluginDescriptor
+@GrailsPluginDescriptor(provides = ['views', 'markup-views'])
 class MarkupViewGrailsPlugin extends Plugin {
 
     // Extra (optional) plugin metadata

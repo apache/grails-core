@@ -37,6 +37,7 @@ import grails.plugins.metadata.GrailsPluginDescriptor
  */
 @CompileStatic
 @GrailsPluginDescriptor(
+        provides = ['scaffolding'],
         after = ['groovyPages'])
 class ScaffoldingGrailsPlugin extends Plugin {
 

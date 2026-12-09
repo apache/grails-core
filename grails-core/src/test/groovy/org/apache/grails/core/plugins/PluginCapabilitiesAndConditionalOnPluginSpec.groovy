@@ -27,9 +27,11 @@ import org.springframework.core.env.StandardEnvironment
 
 import grails.core.DefaultGrailsApplication
 import grails.plugins.DefaultGrailsPluginManager
+import grails.plugins.PluginCapabilities
 import grails.plugins.condition.ConditionalOnMissingPlugin
 import grails.plugins.condition.ConditionalOnPlugin
 import grails.plugins.exceptions.PluginException
+import org.grails.plugins.CoreGrailsPlugin
 
 /**
  * Verifies plugin capability contracts ({@code provides}/{@code requires}/{@code capability:} ordering)
@@ -181,6 +183,22 @@ class PluginCapabilitiesAndConditionalOnPluginSpec extends Specification {
         cleanup:
         ctx?.close()
         gcl.close()
+    }
+
+    def 'CoreGrailsPlugin provides the canonical core capability and all PluginCapabilities constants are unique kebab-case'() {
+        when:
+        def discovery = directDiscovery(CoreGrailsPlugin)
+        discovery.init(new StandardEnvironment())
+        def values = PluginCapabilities.declaredFields
+                .findAll { it.type == String && java.lang.reflect.Modifier.isStatic(it.modifiers) }
+                .collect { (String) it.get(null) }
+
+        then:
+        discovery.hasCapability(PluginCapabilities.CORE)
+        discovery.findPluginsProviding(PluginCapabilities.CORE)*.name == ['core']
+        !values.isEmpty()
+        values.every { it ==~ /[a-z0-9]+(-[a-z0-9]+)*/ }
+        values.size() == values.toSet().size()
     }
 
     private static DefaultPluginDiscovery directDiscovery(Class<?>... classes) {

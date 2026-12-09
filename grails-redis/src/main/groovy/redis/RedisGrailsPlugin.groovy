@@ -27,7 +27,7 @@ import grails.plugins.Plugin
 import grails.plugins.metadata.GrailsPluginDescriptor
 import grails.plugins.redis.RedisBeanDefinitionsPostProcessor
 
-@GrailsPluginDescriptor
+@GrailsPluginDescriptor(provides = ['redis'])
 class RedisGrailsPlugin extends Plugin {
 
     @Override

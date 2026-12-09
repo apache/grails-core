@@ -27,5 +27,5 @@ import grails.plugins.metadata.PluginSource
 
 @PluginSource
 @CompileStatic
-@GrailsPluginDescriptor
+@GrailsPluginDescriptor(provides = ['functional-testing'])
 class GebGrailsPlugin extends Plugin {}

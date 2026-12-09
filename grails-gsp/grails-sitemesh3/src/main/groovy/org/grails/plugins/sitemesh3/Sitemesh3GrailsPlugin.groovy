@@ -104,6 +104,7 @@ import org.grails.web.gsp.io.GrailsConventionGroovyPageLocator
 @ConditionalOnClass(SiteMeshViewResolverBeanPostProcessor)
 @ConditionalOnSiteMeshIntegration(Integration.VIEW_RESOLVER)
 @GrailsPluginDescriptor(
+        provides = ['layout'],
         before = ['groovyPages'],
         providedArtefacts = [
                 RenderSitemeshTagLib,

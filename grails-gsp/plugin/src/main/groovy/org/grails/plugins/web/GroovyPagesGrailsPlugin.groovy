@@ -51,6 +51,7 @@ import org.grails.web.pages.FilteringCodecsByContentTypeSettings
  * @since 1.1
  */
 @GrailsPluginDescriptor(
+        provides = ['views', 'gsp'],
         dependsOn = ['core:${plugin.version}'],
         after = ['i18n'],
         observe = ['controllers'],

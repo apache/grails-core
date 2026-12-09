@@ -40,6 +40,7 @@ import org.grails.openapi.springdoc.SpringdocRegistrations
  */
 @CompileStatic
 @GrailsPluginDescriptor(
+        provides = ['openapi'],
         dependsOn = ['urlMappings:${plugin.version}'],
         providedArtefacts = [OpenApiUrlMappings])
 class OpenApiGrailsPlugin extends Plugin {

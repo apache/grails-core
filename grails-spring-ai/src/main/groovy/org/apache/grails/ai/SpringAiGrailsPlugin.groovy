@@ -38,7 +38,7 @@ import org.apache.grails.ai.async.ChatResponseStreamItemRenderer
  */
 @CompileStatic
 @AutoConfiguration
-@GrailsPluginDescriptor
+@GrailsPluginDescriptor(provides = ['ai'])
 class SpringAiGrailsPlugin extends Plugin {
 
     def beans = {

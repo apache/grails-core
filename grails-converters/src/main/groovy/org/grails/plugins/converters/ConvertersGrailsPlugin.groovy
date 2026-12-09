@@ -56,6 +56,7 @@ import org.grails.web.converters.marshaller.json.ValidationErrorsMarshaller as J
  */
 @CompileStatic
 @GrailsPluginDescriptor(
+        provides = ['converters'],
         dependsOn = ['core:${plugin.version}'],
         after = ['controllers', 'domainClass'],
         providedArtefacts = [

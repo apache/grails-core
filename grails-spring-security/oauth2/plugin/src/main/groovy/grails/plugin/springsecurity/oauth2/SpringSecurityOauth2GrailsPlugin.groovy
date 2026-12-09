@@ -30,7 +30,7 @@ import grails.plugins.Plugin
 import grails.plugins.metadata.GrailsPluginDescriptor
 
 @Slf4j
-@GrailsPluginDescriptor(after = ['spring-security-core'])
+@GrailsPluginDescriptor(provides = ['security-oauth2'], after = ['spring-security-core'])
 class SpringSecurityOauth2GrailsPlugin extends Plugin {
 
     /**
