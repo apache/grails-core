@@ -166,9 +166,11 @@ class PropertyCriterionHandler implements InternalCriterionHandler<Query.Propert
         }
         if (value instanceof QueryableCriteria qc) {
             Subquery<?> subquery = buildSubquery(context, propertyPath, qc, pc.getProperty());
-            return criteriaBuilder.notEqual(propertyPath, subquery);
+            return criteriaBuilder.or(criteriaBuilder.notEqual(propertyPath, subquery), criteriaBuilder.isNull(propertyPath));
         }
-        return criteriaBuilder.notEqual(propertyPath, context.convertComparisonValue(pc.getProperty(), value, propertyPath));
+        Predicate notEqual = criteriaBuilder.notEqual(propertyPath, context.convertComparisonValue(pc.getProperty(), value, propertyPath));
+        // a list matches the entries whose property is null, the statement of an update or a delete does not
+        return context.isComparedAsStatement() ? notEqual : criteriaBuilder.or(notEqual, criteriaBuilder.isNull(propertyPath));
     }
 
     @SuppressWarnings("unchecked")
