@@ -43,6 +43,7 @@ import org.springframework.core.type.classreading.MetadataReaderFactory;
 import grails.plugins.GrailsPluginSorter;
 import grails.plugins.GrailsVersionUtils;
 import grails.plugins.exceptions.PluginException;
+import grails.plugins.metadata.PluginDefinition;
 import grails.util.Metadata;
 import org.apache.grails.core.plugins.filters.PluginFilter;
 import org.apache.grails.core.plugins.filters.PluginFilterRetriever;
@@ -266,15 +267,13 @@ public class DefaultPluginDiscovery implements PluginDiscovery {
 
         conditionExcluded.forEach((name, exclusion) -> {
             conditionExcludedReasons.putIfAbsent(name, exclusion.reason());
-            String sibling = exclusion.definition().getAutoConfiguration();
-            if (sibling != null && !sibling.isEmpty()) {
-                excludedAutoConfigurations.add(sibling);
-            }
+            excludeAutoConfiguration(exclusion.definition());
         });
 
         for (var plugin : allPlugins) {
             if (!filteredPlugins.contains(plugin)) {
                 filteredOutPlugins.putIfAbsent(plugin.getName(), plugin);
+                excludeAutoConfiguration(plugin.getDefinition());
             }
         }
         var candidates = supportedInCurrentEnvironment(filteredPlugins);
@@ -316,6 +315,7 @@ public class DefaultPluginDiscovery implements PluginDiscovery {
                 supported.add(plugin);
             } else {
                 environmentExcludedPlugins.putIfAbsent(plugin.getName(), plugin);
+                excludeAutoConfiguration(plugin.getDefinition());
                 LOG.info("Grails plugin {} does not support the [{}] environment and was not loaded", plugin, current.getName());
             }
         }
@@ -367,11 +367,24 @@ public class DefaultPluginDiscovery implements PluginDiscovery {
         evictions.forEach((evictor, names) -> {
             for (var name : names) {
                 var evicted = plugins.remove(PluginUtils.normalizePluginName(name));
-                if (evicted != null && LOG.isInfoEnabled()) {
-                    LOG.info("Grails plug-in {} was evicted by {}", evicted, evictor);
+                if (evicted != null) {
+                    excludeAutoConfiguration(evicted.getDefinition());
+                    if (LOG.isInfoEnabled()) {
+                        LOG.info("Grails plug-in {} was evicted by {}", evicted, evictor);
+                    }
                 }
             }
         });
+    }
+
+    private void excludeAutoConfiguration(PluginDefinition definition) {
+        if (definition == null) {
+            return;
+        }
+        String sibling = definition.getAutoConfiguration();
+        if (sibling != null && !sibling.isEmpty()) {
+            excludedAutoConfigurations.add(sibling);
+        }
     }
 
     /**

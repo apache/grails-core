@@ -108,19 +108,20 @@ class PluginDescriptorTransformation implements ASTTransformation, CompilationUn
                     source.addErrorAndContinue(new SyntaxException(removedBeanHookMessage(type.name), at.lineNumber, at.columnNumber))
                 }
             }
-            for (AnnotationNode annotation : type.annotations) {
-                String annotationName = annotation.classNode?.name
-                if (annotationName && UNSUPPORTED_BEAN_CONDITIONS.contains(annotationName)) {
-                    source.addErrorAndContinue(new SyntaxException(
-                            unsupportedBeanConditionMessage(type.name, annotationName),
-                            annotation.lineNumber, annotation.columnNumber))
-                }
-            }
             declaresPlugin = true
             // once every source unit has created its siblings, so another plugin's is known by then
+            // and GrailsBeansASTTransformation has moved any bean-level conditions onto the sibling
             ClassNode plugin = type
             compilationUnit.addPhaseOperation({ SourceUnit unit ->
                 if (unit.is(source)) {
+                    for (AnnotationNode annotation : plugin.annotations) {
+                        String annotationName = annotation.classNode?.name
+                        if (annotationName && UNSUPPORTED_BEAN_CONDITIONS.contains(annotationName)) {
+                            source.addErrorAndContinue(new SyntaxException(
+                                    unsupportedBeanConditionMessage(plugin.name, annotationName),
+                                    annotation.lineNumber, annotation.columnNumber))
+                        }
+                    }
                     PluginAutoConfigurationOrder.apply(plugin, source, compilationUnit)
                 }
             } as CompilationUnit.ISourceUnitOperation, Phases.INSTRUCTION_SELECTION)

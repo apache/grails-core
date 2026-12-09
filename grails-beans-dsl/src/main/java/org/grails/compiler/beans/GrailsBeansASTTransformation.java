@@ -564,18 +564,31 @@ public class GrailsBeansASTTransformation implements ASTTransformation, Compilat
     // Annotations that only make sense on whatever class Spring Boot actually evaluates as an
     // auto-configuration - meaningless on a Plugin subclass, which is instantiated by
     // DefaultGrailsPlugin via plain reflection and never processed by Spring as a bean. Matching
-    // is transitive through meta-annotations (see belongsOnSibling), so this list only needs the
+    // is transitive through meta-annotations (see matchesAnyAnnotation), so this list only needs the
     // "root" annotations - a composed annotation built on top of any of these (e.g. a custom
-    // @ConditionalOnFeature meta-annotated with Spring Boot's own @ConditionalOnProperty, or a
-    // custom @EnableSomething meta-annotated with @Import) is found automatically.
+    // @EnableSomething meta-annotated with @Import) is found automatically.
     private static final Set<String> SIBLING_ONLY_ANNOTATION_NAMES = Set.of(
             AutoConfiguration.class.getName(), AutoConfigureOrder.class.getName(),
             AutoConfigureBefore.class.getName(), AutoConfigureAfter.class.getName(),
             Import.class.getName(), ImportAutoConfiguration.class.getName(), ImportResource.class.getName(),
             ComponentScan.class.getName(), ComponentScans.class.getName(),
             EnableConfigurationProperties.class.getName(),
-            PropertySource.class.getName(), PropertySources.class.getName(),
-            Conditional.class.getName());
+            PropertySource.class.getName(), PropertySources.class.getName());
+
+    // Bean-factory and web-context conditions cannot be evaluated during early plugin discovery, so
+    // when declared on a Plugin with a beans block they move off the Plugin class onto its sibling
+    // @AutoConfiguration. All other @Conditional* annotations (such as @ConditionalOnProperty,
+    // @ConditionalOnClass, @Profile, @ConditionalOnResource, @ConditionalOnExpression, or custom
+    // Condition implementations) stay on the Plugin class so discovery evaluates them AND are copied
+    // onto the sibling so the auto-configuration remains self-contained in plain Spring Boot apps.
+    private static final Set<String> SIBLING_ONLY_CONDITIONAL_NAMES = Set.of(
+            ConditionalOnBean.class.getName(),
+            ConditionalOnMissingBean.class.getName(),
+            "org.springframework.boot.autoconfigure.condition.ConditionalOnSingleCandidate",
+            "org.springframework.boot.autoconfigure.condition.ConditionalOnWebApplication",
+            "org.springframework.boot.autoconfigure.condition.ConditionalOnNotWebApplication");
+
+    private static final Set<String> CONDITIONAL_ROOT_ANNOTATION = Set.of(Conditional.class.getName());
 
     private ClassNode createAutoConfigurationSibling(ClassNode pluginClass, AnnotationNode grailsBeansAnnotation, SourceUnit source) {
         List<AnnotationNode> autoConfigurationAnnotations = pluginClass.getAnnotations(ClassHelper.make(AutoConfiguration.class));
@@ -593,17 +606,24 @@ public class GrailsBeansASTTransformation implements ASTTransformation, Compilat
         sibling.setSourcePosition(pluginClass);
         source.getAST().addClass(sibling);
 
-        // Matching annotations move entirely rather than being merely copied - they have no effect
-        // where the author wrote them (see SIBLING_ONLY_ANNOTATION_NAMES).
+        // Configuration-only and bean/web-context-level conditional annotations move entirely off the
+        // Plugin class onto the sibling. Discovery-level @Conditional* annotations stay on the Plugin
+        // class (so plugin discovery evaluates them before loading the plugin) and are also copied onto
+        // the sibling (so standalone Spring Boot consumers still honor them).
         Set<String> moveAnnotationNames = parseMoveAnnotations(grailsBeansAnnotation, source);
-        List<AnnotationNode> siblingAnnotations = new ArrayList<>();
+        List<AnnotationNode> movedAnnotations = new ArrayList<>();
+        List<AnnotationNode> copiedAnnotations = new ArrayList<>();
         for (AnnotationNode annotation : pluginClass.getAnnotations()) {
-            if (belongsOnSibling(annotation.getClassNode(), moveAnnotationNames)) {
-                siblingAnnotations.add(annotation);
+            ClassNode annotationType = annotation.getClassNode();
+            if (shouldMoveToSibling(annotationType, moveAnnotationNames)) {
+                movedAnnotations.add(annotation);
+            } else if (matchesAnyAnnotation(annotationType, CONDITIONAL_ROOT_ANNOTATION, new HashSet<>())) {
+                copiedAnnotations.add(annotation);
             }
         }
-        sibling.addAnnotations(siblingAnnotations);
-        pluginClass.getAnnotations().removeAll(siblingAnnotations);
+        sibling.addAnnotations(movedAnnotations);
+        sibling.addAnnotations(copiedAnnotations);
+        pluginClass.getAnnotations().removeAll(movedAnnotations);
 
         // The name is settled here and nowhere else, so this is where it is registered.
         AutoConfigurationImportsWriter.register(
@@ -714,8 +734,13 @@ public class GrailsBeansASTTransformation implements ASTTransformation, Compilat
         return (packageName == null || packageName.isEmpty()) ? simpleName : packageName + "." + simpleName;
     }
 
-    private boolean belongsOnSibling(ClassNode annotationType, Set<String> moveAnnotationNames) {
-        return belongsOnSibling(annotationType, moveAnnotationNames, new HashSet<>());
+    private boolean shouldMoveToSibling(ClassNode annotationType, Set<String> moveAnnotationNames) {
+        if (matchesAnyAnnotation(annotationType, SIBLING_ONLY_ANNOTATION_NAMES, new HashSet<>()) ||
+                matchesAnyAnnotation(annotationType, SIBLING_ONLY_CONDITIONAL_NAMES, new HashSet<>())) {
+            return true;
+        }
+        return !moveAnnotationNames.isEmpty() &&
+                matchesAnyAnnotation(annotationType, moveAnnotationNames, new HashSet<>());
     }
 
     // Recurses through meta-annotations rather than checking only one level, since Spring's own
@@ -724,16 +749,15 @@ public class GrailsBeansASTTransformation implements ASTTransformation, Compilat
     // meta-annotated @Conditional), not with @Conditional directly. `visited` guards against cycles
     // and, since every annotation type transitively reaches common JDK meta-annotations
     // (@Retention, @Target, @Documented) from multiple paths, avoids redundant re-exploration.
-    private boolean belongsOnSibling(ClassNode annotationType, Set<String> moveAnnotationNames, Set<String> visited) {
+    private boolean matchesAnyAnnotation(ClassNode annotationType, Set<String> targetNames, Set<String> visited) {
         if (!visited.add(annotationType.getName())) {
             return false;
         }
-        if (SIBLING_ONLY_ANNOTATION_NAMES.contains(annotationType.getName()) ||
-                moveAnnotationNames.contains(annotationType.getName())) {
+        if (targetNames.contains(annotationType.getName())) {
             return true;
         }
         for (AnnotationNode metaAnnotation : annotationType.getAnnotations()) {
-            if (belongsOnSibling(metaAnnotation.getClassNode(), moveAnnotationNames, visited)) {
+            if (matchesAnyAnnotation(metaAnnotation.getClassNode(), targetNames, visited)) {
                 return true;
             }
         }

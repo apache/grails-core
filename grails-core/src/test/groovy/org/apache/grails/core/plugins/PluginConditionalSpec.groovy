@@ -364,6 +364,182 @@ class PluginConditionalSpec extends Specification {
         loader?.close()
     }
 
+    def 'a plugin with both a compiled beans block and @ConditionalOnProperty deactivates BOTH the plugin and its generated sibling'() {
+        given: 'a real compiled plugin declaring both @ConditionalOnProperty and a beans block'
+        File pluginDir = new File(tempDir, 'compiled-gated-beans')
+        File pluginSrc = new File(tempDir, 'src-compiled-gated/com/example/RealGatedGrailsPlugin.groovy')
+        pluginSrc.parentFile.mkdirs()
+        pluginSrc.text = '''
+            package com.example
+            import grails.plugins.Plugin
+            import grails.plugins.metadata.GrailsPluginDescriptor
+            import org.springframework.boot.autoconfigure.AutoConfiguration
+            import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty
+
+            @AutoConfiguration
+            @GrailsPluginDescriptor
+            @ConditionalOnProperty(name = 'real.gated.enabled', havingValue = 'true')
+            class RealGatedGrailsPlugin extends Plugin {
+                def beans = {
+                    bean('realGatedBean', String) { 'real-active' }
+                }
+            }
+        '''
+        compileGroovy(pluginDir, [pluginSrc], [])
+        def loader = new URLClassLoader([pluginDir.toURI().toURL()] as URL[], Plugin.classLoader)
+
+        when: 'evaluated with property absent'
+        def disabledResult = withContextClassLoader(loader) {
+            def env = new StandardEnvironment()
+            def discovery = new DefaultPluginDiscovery()
+            discovery.setClasspathPluginsRequired(false)
+            discovery.init(env)
+            def ctx = new AnnotationConfigApplicationContext()
+            ctx.classLoader = loader
+            ctx.environment = env
+            ctx.beanFactory.registerSingleton(PluginDiscovery.BEAN_NAME, discovery)
+            ctx.register(AutoConfigTestApp)
+            try {
+                ctx.refresh()
+                [plugins: discovery.pluginsInTopologicalOrder*.name, hasBean: ctx.containsBean('realGatedBean')]
+            } finally {
+                ctx.close()
+            }
+        }
+
+        and: 'evaluated with property enabled'
+        def enabledResult = withContextClassLoader(loader) {
+            def env = new StandardEnvironment()
+            env.propertySources.addFirst(new MapPropertySource('test', ['real.gated.enabled': 'true']))
+            def discovery = new DefaultPluginDiscovery()
+            discovery.setClasspathPluginsRequired(false)
+            discovery.init(env)
+            def ctx = new AnnotationConfigApplicationContext()
+            ctx.classLoader = loader
+            ctx.environment = env
+            ctx.beanFactory.registerSingleton(PluginDiscovery.BEAN_NAME, discovery)
+            ctx.register(AutoConfigTestApp)
+            try {
+                ctx.refresh()
+                [plugins: discovery.pluginsInTopologicalOrder*.name, hasBean: ctx.containsBean('realGatedBean')]
+            } finally {
+                ctx.close()
+            }
+        }
+
+        then: 'when disabled, neither the plugin nor its generated auto-configuration bean loads'
+        !disabledResult.plugins.contains('realGated')
+        !disabledResult.hasBean
+
+        and: 'when enabled, both the plugin and its generated auto-configuration bean load'
+        enabledResult.plugins.contains('realGated')
+        enabledResult.hasBean
+
+        cleanup:
+        loader?.close()
+    }
+
+    def 'excludes sibling auto-configurations for filtered, environment-excluded, and evicted plugins'() {
+        given: 'three compiled plugins with beans blocks: one excluded by filter, one by environment, one evicted'
+        File pluginDir = new File(tempDir, 'inactive-siblings')
+        File filteredSrc = new File(tempDir, 'src-inactive/com/example/FilteredBeansGrailsPlugin.groovy')
+        File envSrc = new File(tempDir, 'src-inactive/com/example/EnvExcludedBeansGrailsPlugin.groovy')
+        File evictedSrc = new File(tempDir, 'src-inactive/com/example/EvictedBeansGrailsPlugin.groovy')
+        File evictorSrc = new File(tempDir, 'src-inactive/com/example/EvictorBeansGrailsPlugin.groovy')
+        [filteredSrc, envSrc, evictedSrc, evictorSrc].each { it.parentFile.mkdirs() }
+
+        filteredSrc.text = '''
+            package com.example
+            import grails.plugins.Plugin
+            import grails.plugins.metadata.GrailsPluginDescriptor
+            import org.springframework.boot.autoconfigure.AutoConfiguration
+
+            @AutoConfiguration
+            @GrailsPluginDescriptor
+            class FilteredBeansGrailsPlugin extends Plugin {
+                def beans = { bean('filteredPluginBean', String) { 'filtered' } }
+            }
+        '''
+        envSrc.text = """
+            package com.example
+            import grails.plugins.Plugin
+            import grails.plugins.metadata.GrailsPluginDescriptor
+            import org.springframework.boot.autoconfigure.AutoConfiguration
+
+            @AutoConfiguration
+            @GrailsPluginDescriptor(environmentsExcludes = ['${grails.util.Environment.current.name}'])
+            class EnvExcludedBeansGrailsPlugin extends Plugin {
+                def beans = { bean('envExcludedPluginBean', String) { 'env' } }
+            }
+        """
+        evictedSrc.text = '''
+            package com.example
+            import grails.plugins.Plugin
+            import grails.plugins.metadata.GrailsPluginDescriptor
+            import org.springframework.boot.autoconfigure.AutoConfiguration
+
+            @AutoConfiguration
+            @GrailsPluginDescriptor
+            class EvictedBeansGrailsPlugin extends Plugin {
+                def beans = { bean('evictedPluginBean', String) { 'evicted' } }
+            }
+        '''
+        evictorSrc.text = '''
+            package com.example
+            import grails.plugins.Plugin
+            import grails.plugins.metadata.GrailsPluginDescriptor
+            import org.springframework.boot.autoconfigure.AutoConfiguration
+
+            @AutoConfiguration
+            @GrailsPluginDescriptor(evict = ['evictedBeans'])
+            class EvictorBeansGrailsPlugin extends Plugin {
+                def beans = { bean('evictorPluginBean', String) { 'evictor' } }
+            }
+        '''
+        compileGroovy(pluginDir, [filteredSrc, envSrc, evictedSrc, evictorSrc], [])
+        def loader = new URLClassLoader([pluginDir.toURI().toURL()] as URL[], Plugin.classLoader)
+
+        when: 'a context starts with filteredBeans excluded via grails.plugin.excludes'
+        def result = withContextClassLoader(loader) {
+            def env = new StandardEnvironment()
+            env.propertySources.addFirst(new MapPropertySource('test', ['grails.plugin.excludes': 'filteredBeans']))
+            def discovery = new DefaultPluginDiscovery()
+            discovery.setClasspathPluginsRequired(false)
+            discovery.init(env)
+            def ctx = new AnnotationConfigApplicationContext()
+            ctx.classLoader = loader
+            ctx.environment = env
+            ctx.beanFactory.registerSingleton(PluginDiscovery.BEAN_NAME, discovery)
+            ctx.register(AutoConfigTestApp)
+            try {
+                ctx.refresh()
+                [
+                        excludedAutoConfigs: discovery.excludedAutoConfigurations,
+                        hasFiltered        : ctx.containsBean('filteredPluginBean'),
+                        hasEnvExcluded     : ctx.containsBean('envExcludedPluginBean'),
+                        hasEvicted         : ctx.containsBean('evictedPluginBean'),
+                        hasEvictor         : ctx.containsBean('evictorPluginBean')
+                ]
+            } finally {
+                ctx.close()
+            }
+        }
+
+        then: 'none of the inactive plugins register their sibling beans, while the active evictor does'
+        !result.hasFiltered
+        !result.hasEnvExcluded
+        !result.hasEvicted
+        result.hasEvictor
+        result.excludedAutoConfigs.containsAll([
+                'com.example.FilteredBeansAutoConfiguration',
+                'com.example.EnvExcludedBeansAutoConfiguration',
+                'com.example.EvictedBeansAutoConfiguration'
+        ])
+
+        cleanup:
+        loader?.close()
+    }
+
     private static Class<?> parsePlugin(String source) {
         new GroovyClassLoader(Plugin.classLoader).parseClass(source)
     }
