@@ -1,6 +1,6 @@
 ---
 name: grails-upgrade
-description: "Upgrades a Grails application to Grails 9.0 (releases 9.0.0-M1 and 9.0.0). Base version: Grails 8; use it for an application on Grails 8 or on an earlier Grails 9.0 release. An application on Grails 7 or earlier first upgrades to the last Grails 8 release. Covers Groovy 6, Spring Boot 4.2 and Spring Framework 7.1, graphql-java 26, the GPars deprecation in favour of groovy.concurrent, invokedynamic compilation, the separate grails-xml module, the opt-in settings for Spring JSON rendering, Jackson request binding, Spring MVC exception handlers and response bodies, the Jackson-backed JSON converter and domain class rendering, RFC 9457 validation problems, format resolution, web unit tests, generated GORM id and version properties, RxGORM on RxJava 3, the deprecated RxJava 1 and 2 modules, the character encoding filter, configuration keys below a value that is not a map, JLine 4, and the command lines of application commands"
+description: "Upgrades a Grails application to Grails 9.1 (releases 9.0.0-M1, 9.0.0 and 9.1.0). Base version: Grails 8; use it for an application on Grails 8, Grails 9.0, or an earlier Grails 9.1 release. An application on Grails 7 or earlier first upgrades to the last Grails 8 release. Covers Groovy 6, Spring Boot 4.2 and Spring Framework 7.1, graphql-java 26, the GPars deprecation in favour of groovy.concurrent, invokedynamic compilation, the separate grails-xml module, the opt-in settings for Spring JSON rendering, Jackson request binding, Spring MVC exception handlers and response bodies, the Jackson-backed JSON converter and domain class rendering, RFC 9457 validation problems, format resolution, web unit tests, generated GORM id and version properties, RxGORM on RxJava 3, the deprecated RxJava 1 and 2 modules, the character encoding filter, configuration keys below a value that is not a map, JLine 4, and the command lines of application commands"
 license: Apache-2.0
 ---
 
@@ -24,7 +24,7 @@ Licensed to the Apache Software Foundation (ASF) under one or more contributor l
 Activate this skill when:
 
 - Updating an application to Grails 9.
-- Updating a Grails 9 application to a later Grails 9 release.
+- Updating a Grails 9 application to a later Grails 9 release, such as from Grails 9.0 to Grails 9.1.
 - Reviewing a Grails 9 upgrade branch or pull request.
 - Fixing tests, build failures, runtime failures, or behavior changes after moving from Grails 8.x to Grails 9.
 - Fixing what Spring Boot 4.2 and Spring Framework 7.1 change: forwarded headers behind a reverse proxy, relative redirect locations, `TestRestTemplate`, the `instance` of a problem, `bootBuildImage`, HTTP server metrics, the RabbitMQ starter, and the Spring Security plugin's saved requests, Digest authentication and `fii.alwaysReauthenticate`.
@@ -45,10 +45,11 @@ The base version of this skill is Grails 8. After these introductory sections, e
 
 - Apply the part of every release after the application's current version, up to and including the target version.
 - An application on Grails 8 starts at [Grails 9.0.0-M1](#grails-900-m1).
+- Grails 9.1.0 carries the changes of every Grails 9.0 release up to 9.0.0, so an application on Grails 9.0.0 going to Grails 9.1.0 applies [Grails 9.1.0](#grails-910).
 - An application on Grails 7 or earlier first upgrades to the last Grails 8 release, with the `grails-upgrade` skill of that release.
 - Finish with [After the Upgrade](#after-the-upgrade), whatever the version the application started from.
 
-Each change is listed under the release that first carried it. A change that adds a configuration setting names the setting and its default. Where there is a way to keep the previous result, the entry gives it. A later release gets a part of its own after `# Grails 9.0.0-M1` when it has upgrade notes.
+Each change is listed under the release that first carried it. A change that adds a configuration setting names the setting and its default. Where there is a way to keep the previous result, the entry gives it. A later release gets a part of its own after `# Grails 9.0.0` when it has upgrade notes.
 
 ## Primary Sources
 
@@ -57,6 +58,7 @@ Use the published Grails documentation as the source of truth before changing an
 | URL | Use for |
 |-----|---------|
 | `https://grails.apache.org/docs/<version>/guide/upgrading.html#upgrading90x` | Main Grails 8 to Grails 9 upgrade guide |
+| `https://grails.apache.org/docs/<version>/guide/upgrading.html#upgrading91x` | Grails 9.0 to Grails 9.1 upgrade guide, for an application upgrading to 9.1 or later |
 | `https://grails.apache.org/docs/<version>/guide/introduction.html#whatsNew` | Grails 9 feature and platform overview |
 | `https://grails.apache.org/docs/<version>/guide/introduction.html#dependencyUpgrades` | Platform dependency baseline |
 | `https://grails.apache.org/docs/<version>/guide/theWebLayer.html` | Controllers, JSON and XML rendering, the converters, Spring MVC responses and exception handlers, command objects |
@@ -662,6 +664,10 @@ With GORM for Hibernate 5 and Hibernate 7, a sort by a property of an associatio
 - Where those instances come first or last depends on how the database sorts nulls, so a paged list, `first` or a `findBy` finder with such a sort can now return one of them.
 - With GORM for Hibernate 5, a sort by a property of a collection keeps the instances whose collection is empty, and fetches the sorted collection when the query asks for it. On a page of a query other than a static `list`, with `max` or `offset`, a `'join'` fetch of the sorted collection holds only the elements on that page; request `JoinType.LEFT` for it, or leave the fetch out, to load the whole collection when it is first read. A static `list` is the exception, and a left join does not change what it returns. With `max`, as in `Author.list(max: 10, sort: 'books.title', fetch: [books: 'join'])`, it pages through the authors and fetches all of their books, unless the books are a bag (a `Collection`) and the sort also names another collection: the bag is then loaded after the query, and `max` and `totalCount` go through the rows of the join of the sort. With an `offset` and no `max`, it counts rows of the join, not authors, so it can skip some of the books of an author and return the rest.
 - With GORM for Hibernate 7, a sort by a collection still joins it with an inner join, unless the query fetches the collection (`'join'` or `JoinType.LEFT`), whose left join the sort then uses. Such a query that sorts by an association of the elements, such as `books.publisher.name`, joins that association with a left join too, so it also returns the authors without books, and a static `list` with a `'join'` fetch keeps the books without a publisher in the collection. Grails 8.1 did the same by default; Grails 8.0 left both out.
+
+# Grails 9.1.0
+
+Grails 9.1.0 carries the changes of every Grails 9.0 release up to Grails 9.0.0. It has no upgrade notes of its own.
 
 # After the Upgrade
 
