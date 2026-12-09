@@ -25,10 +25,15 @@ import groovy.transform.CompileStatic
 import jakarta.servlet.ServletRequestEvent
 import jakarta.servlet.ServletRequestListener
 
+import io.undertow.servlet.Servlets
+import io.undertow.servlet.api.DeploymentInfo
+
+import org.apache.grails.undertow.core.servlet.UndertowDeploymentInfoCustomizer
+
 /**
  * Releases the latch a request holds once the container has ended a dispatch of it and has told the other request
- * listeners, such as the one of the async plugin: it is registered before them, and the container tells the listeners
- * that a dispatch has ended in the reverse order.
+ * listeners, such as the one of the async plugin: {@link Registration} adds it to Undertow ahead of the listeners that
+ * Spring Boot registers, and Undertow tells the listeners that a dispatch has ended in the reverse order.
  */
 @CompileStatic
 class DispatchEndedListener implements ServletRequestListener {
@@ -38,5 +43,16 @@ class DispatchEndedListener implements ServletRequestListener {
     @Override
     void requestDestroyed(ServletRequestEvent event) {
         (event.servletRequest.getAttribute(LATCH) as CountDownLatch)?.countDown()
+    }
+
+    /**
+     * Adds the listener to the deployment, whose listeners Undertow creates before Spring Boot registers its own.
+     */
+    static class Registration implements UndertowDeploymentInfoCustomizer {
+
+        @Override
+        void customize(DeploymentInfo deploymentInfo) {
+            deploymentInfo.addListener(Servlets.listener(DispatchEndedListener))
+        }
     }
 }

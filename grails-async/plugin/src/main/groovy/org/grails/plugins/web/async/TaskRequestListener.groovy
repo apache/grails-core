@@ -30,7 +30,9 @@ import grails.async.web.AsyncGrailsWebRequest
 /**
  * Tells the tasks started during a request when the container is done with it, before it recycles the request, so
  * their web requests are detached from then on. It puts the completion that the tasks share on the request when the
- * request comes in, so starting a task only reads the request. The async plugin registers it.
+ * request comes in, so starting a task only reads the request. The async plugin registers it ahead of the other
+ * request listeners, so the container tells it last that a dispatch has ended, and work that another listener hands
+ * the request to then still has it.
  *
  * <p>Every container notifies it when a dispatch of the request ends. That is the end of the request unless the
  * container dispatches it again, which it may do after asynchronous processing has started, and which Jetty does

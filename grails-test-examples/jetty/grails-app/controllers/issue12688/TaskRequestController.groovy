@@ -65,6 +65,13 @@ class TaskRequestController {
         render(status: 418, text: 'answered by the error page')
     }
 
+    // Queues a task, which a listener of the application lets read the request once Jetty has ended the request
+    def readDuringCleanup() {
+        request.setAttribute('model', 'books')
+        taskRequestService.readDuringCleanup(params.run, request)
+        render 'queued'
+    }
+
     def seen() {
         render(contentType: 'application/json', text: JsonOutput.toJson(taskRequestService.seen))
     }

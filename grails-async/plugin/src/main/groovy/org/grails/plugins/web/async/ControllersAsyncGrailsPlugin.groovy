@@ -31,6 +31,7 @@ import org.springframework.beans.factory.BeanRegistry
 import org.springframework.beans.factory.NoSuchBeanDefinitionException
 import org.springframework.boot.web.servlet.FilterRegistrationBean
 import org.springframework.boot.web.servlet.ServletListenerRegistrationBean
+import org.springframework.core.Ordered
 import org.springframework.core.env.Environment
 import org.springframework.core.task.AsyncTaskExecutor
 import org.springframework.core.task.TaskDecorator
@@ -66,11 +67,18 @@ class ControllersAsyncGrailsPlugin extends Plugin {
             registry.registerBean('grailsWebRequestTaskDecorator', TaskDecorator) {
                 it.supplier { new GrailsWebRequestTaskDecorator() }
             }
-            registry.registerBean('grailsTaskRequestListener', ServletListenerRegistrationBean) {
-                it.supplier { new ServletListenerRegistrationBean<TaskRequestListener>(new TaskRequestListener()) }
-            }
+            // Defined ahead of the listener, which has the same order, so Spring Boot still registers the filters first
             registry.registerBean('grailsJettyExceptionFilterRegistration', FilterRegistrationBean) {
                 it.supplier { context -> new JettyExceptionFilter.Registration(context.beanProvider(ServletContext)) }
+            }
+            // Registered ahead of the other request listeners, so the container tells it last that a dispatch has ended,
+            // once the listeners of the application, which can still use the request then, have been told
+            registry.registerBean('grailsTaskRequestListener', ServletListenerRegistrationBean) {
+                it.supplier {
+                    new ServletListenerRegistrationBean<TaskRequestListener>(new TaskRequestListener()).tap {
+                        order = Ordered.HIGHEST_PRECEDENCE
+                    }
+                }
             }
             registry.registerBean('grailsPromiseExecutor', AsyncTaskExecutor) {
                 it.fallback()

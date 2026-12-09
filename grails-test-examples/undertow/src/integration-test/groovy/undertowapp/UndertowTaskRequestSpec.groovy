@@ -93,4 +93,19 @@ class UndertowTaskRequestSpec extends Specification implements HttpClientSupport
             ]
         }
     }
+
+    @Issue('https://github.com/apache/grails-core/issues/15851')
+    void 'a task has the request while a listener of the application cleans up after it, and runs outside it once that is done'() {
+        when: 'the request queues a task, which a listener ordered ahead of the default lets read the request once Undertow has ended the request'
+        final response = http('/taskRequest/readDuringCleanup?run=readDuringCleanup')
+
+        then:
+        response.assertEquals(200, 'queued')
+
+        and: 'the task read the request while the listener cleaned up, and runs outside it once the listener is done'
+        new PollingConditions(timeout: 30).eventually {
+            final seen = http('/taskRequest/seen').json()
+            assert seen.readDuringCleanup == [cleanup: true, live: 'books', detached: true]
+        }
+    }
 }

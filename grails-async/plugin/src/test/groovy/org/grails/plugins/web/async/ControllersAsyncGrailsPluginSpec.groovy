@@ -26,12 +26,14 @@ import java.util.concurrent.atomic.AtomicInteger
 
 import jakarta.servlet.Filter
 import jakarta.servlet.ServletContext
+import jakarta.servlet.ServletRequestListener
 
 import org.springframework.beans.factory.support.BeanRegistryAdapter
 import org.springframework.beans.factory.support.DefaultListableBeanFactory
 import org.springframework.boot.web.servlet.FilterRegistrationBean
 import org.springframework.boot.web.servlet.ServletContextInitializer
 import org.springframework.boot.web.servlet.ServletContextInitializerBeans
+import org.springframework.boot.web.servlet.ServletListenerRegistrationBean
 import org.springframework.core.env.StandardEnvironment
 import org.springframework.core.task.AsyncTaskExecutor
 import org.springframework.core.task.TaskDecorator
@@ -101,6 +103,34 @@ class ControllersAsyncGrailsPluginSpec extends Specification {
 
         and: 'the container is not Jetty'
         !exceptionFilter.enabled
+    }
+
+    @Issue('https://github.com/apache/grails-core/issues/15851')
+    void 'the request listener goes ahead of the listeners of the application, so the container tells it last that a dispatch has ended'() {
+        given: 'a listener registration of the application ordered ahead of those whose order is not set, and a listener bean'
+        final beanFactory = new DefaultListableBeanFactory()
+        beanFactory.registerSingleton('servletContext', new MockServletContext())
+        final applicationListener = new ServletListenerRegistrationBean<ServletRequestListener>(new ServletRequestListener() {}).tap {
+            order = 0
+        }
+        beanFactory.registerSingleton('applicationListener', applicationListener)
+        final applicationListenerBean = new ServletRequestListener() {}
+        beanFactory.registerSingleton('applicationListenerBean', applicationListenerBean)
+        final registrar = new ControllersAsyncGrailsPlugin().beanRegistrar()
+        new BeanRegistryAdapter(beanFactory, new StandardEnvironment(), registrar.getClass()).register(registrar)
+
+        when: 'Spring Boot puts the initializers in the order it runs them'
+        final initializers = new ServletContextInitializerBeans(beanFactory).toList()
+        final listeners = initializers.findAll { it instanceof ServletListenerRegistrationBean }*.listener
+
+        then: 'the listener of the plugin is registered first'
+        listeners.size() == 3
+        listeners[0] instanceof TaskRequestListener
+        listeners[1].is(applicationListener.listener)
+        listeners[2].is(applicationListenerBean)
+
+        and: 'the exception filter is still registered ahead of it'
+        initializers.indexOf(beanFactory.getBean('grailsJettyExceptionFilterRegistration')) == 0
     }
 
     void 'promise factory uses the application task executor'() {

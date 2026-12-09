@@ -114,6 +114,22 @@ class TaskRequestService {
         run.read.await(10, TimeUnit.SECONDS)
     }
 
+    // A task the request queues: a listener of the application lets it read the request while it cleans up after the
+    // request, then it waits until the container is done with the request
+    void readDuringCleanup(String name, HttpServletRequest request) {
+        final cleanup = new CountDownLatch(1)
+        final read = new CountDownLatch(1)
+        request.setAttribute(RequestCleanupListener.CLEANUP, cleanup)
+        request.setAttribute(RequestCleanupListener.READ, read)
+        Promises.task {
+            final result = [cleanup: cleanup.await(10, TimeUnit.SECONDS)] as Map<String, Object>
+            result.live = GrailsWebRequest.lookup()?.currentRequest?.getAttribute('model')
+            read.countDown()
+            result.detached = awaitCompletion()
+            seen[name] = result
+        }
+    }
+
     private static Map<String, Object> readThenAwaitCompletion(CountDownLatch read) {
         final result = [live: GrailsWebRequest.lookup()?.currentRequest?.getAttribute('model')] as Map<String, Object>
         read.countDown()

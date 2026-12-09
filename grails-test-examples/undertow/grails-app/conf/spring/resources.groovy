@@ -19,9 +19,9 @@
 
 import org.springframework.boot.web.servlet.FilterRegistrationBean
 import org.springframework.boot.web.servlet.ServletListenerRegistrationBean
-import org.springframework.core.Ordered
 
 import undertowapp.DispatchEndedListener
+import undertowapp.RequestCleanupListener
 import undertowapp.SpringMvcHandlers
 import undertowapp.StaticInitFailureFilter
 import undertowapp.TaskRequestFailureFilter
@@ -32,9 +32,12 @@ beans = {
         urlPatterns = ['/staticInitFailure/*']
     }
     springMvcHandlers(SpringMvcHandlers)
-    // Registered before the listener of the async plugin, so Undertow tells it that a dispatch has ended after that one
-    dispatchEndedListener(ServletListenerRegistrationBean, new DispatchEndedListener()) {
-        order = Ordered.HIGHEST_PRECEDENCE
+    // Added to Undertow ahead of the listeners that Spring Boot registers, the one of the async plugin included, so
+    // Undertow tells it that a dispatch has ended after them
+    dispatchEndedListener(DispatchEndedListener.Registration)
+    // Ordered ahead of the listeners whose order is not set, as an application can order its listeners
+    requestCleanupListener(ServletListenerRegistrationBean, new RequestCleanupListener()) {
+        order = 0
     }
     taskRequestFailureFilter(FilterRegistrationBean) {
         filter = { TaskRequestFailureFilter filter ->

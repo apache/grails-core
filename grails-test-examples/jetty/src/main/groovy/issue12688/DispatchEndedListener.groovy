@@ -26,12 +26,16 @@ import groovy.transform.CompileStatic
 import jakarta.servlet.ServletRequestEvent
 import jakarta.servlet.ServletRequestListener
 
+import org.eclipse.jetty.ee11.servlet.ServletContextHandler
+import org.eclipse.jetty.server.Server
+import org.springframework.boot.jetty.JettyServerCustomizer
+
 /**
  * Releases the latch a request holds once the container has ended a dispatch of it and has told the other request
- * listeners, such as the one of the async plugin: it is registered before them, and the container tells the listeners
- * that a dispatch has ended in the reverse order. When the request also holds a latch of a task that waits for that,
- * it holds the container until the task has started, once, and records whether the task started before it let the
- * container go on.
+ * listeners, such as the one of the async plugin: {@link Registration} adds it to Jetty ahead of the listeners that
+ * Spring Boot registers, and Jetty tells the listeners that a dispatch has ended in the reverse order. When the
+ * request also holds a latch of a task that waits for that, it holds the container until the task has started, once,
+ * and records whether the task started before it let the container go on.
  */
 @CompileStatic
 class DispatchEndedListener implements ServletRequestListener {
@@ -51,6 +55,18 @@ class DispatchEndedListener implements ServletRequestListener {
             // Removed first, so the end of a later dispatch, once the task has started, does not record it again
             request.removeAttribute(TASK_STARTED)
             request.setAttribute(HELD_UNTIL_TASK_STARTED, taskStarted.await(10, TimeUnit.SECONDS))
+        }
+    }
+
+    /**
+     * Adds the listener to the context before Jetty starts it, so ahead of the listeners that Spring Boot registers
+     * while the context starts.
+     */
+    static class Registration implements JettyServerCustomizer {
+
+        @Override
+        void customize(Server server) {
+            server.getDescendant(ServletContextHandler).addEventListener(new DispatchEndedListener())
         }
     }
 }
