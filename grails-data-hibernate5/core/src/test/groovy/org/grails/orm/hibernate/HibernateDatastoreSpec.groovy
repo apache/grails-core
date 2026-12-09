@@ -25,6 +25,7 @@ import org.hibernate.Session
 import spock.lang.AutoCleanup
 import spock.lang.Specification
 
+import org.grails.datastore.gorm.GormEnhancer
 import org.grails.orm.hibernate.AbstractHibernateDatastore.FlushMode as GormFlushMode
 import org.grails.orm.hibernate.cfg.Settings
 
@@ -35,6 +36,63 @@ class HibernateDatastoreSpec extends Specification {
 
     @AutoCleanup
     HibernateDatastore datastore
+
+    void 'startup warns about the removal of an explicitly disabled association-sort setting'() {
+        given:
+        final config = [(Settings.SETTING_DB_CREATE): 'create-drop']
+        if (setting != null) {
+            config['grails.gorm.leftJoinAssociationSort'] = setting
+        }
+        final previousErrorStream = System.err
+        final output = new ByteArrayOutputStream()
+        final errorStream = new PrintStream(output, true, 'UTF-8')
+        System.setErr(errorStream)
+
+        when:
+        try {
+            datastore = new HibernateDatastore(config, Book)
+        }
+        finally {
+            System.setErr(previousErrorStream)
+            errorStream.close()
+        }
+
+        then:
+        output.toString('UTF-8').contains('Grails 9 removes this compatibility setting') == warns
+
+        where:
+        setting | warns
+        null    | false
+        true    | false
+        false   | true
+    }
+
+    void 'a closed datastore is no longer found for its entities'() {
+        given: 'a datastore for Book'
+        final closed = new HibernateDatastore(Collections.singletonMap(Settings.SETTING_DB_CREATE, 'create-drop'), Book)
+
+        expect:
+        GormEnhancer.findDatastore(Book).is(closed)
+
+        when: 'it is closed'
+        closed.close()
+        GormEnhancer.findDatastore(Book)
+
+        then: 'GORM keeps no reference to it'
+        thrown(IllegalStateException)
+    }
+
+    void 'closing a datastore keeps the datastore that registered its entities after it'() {
+        given: 'a datastore for Book, and a second one that registers Book after it'
+        final first = new HibernateDatastore(Collections.singletonMap(Settings.SETTING_DB_CREATE, 'create-drop'), Book)
+        datastore = new HibernateDatastore(Collections.singletonMap(Settings.SETTING_DB_CREATE, 'create-drop'), Book)
+
+        when: 'the first one is closed'
+        first.close()
+
+        then: 'the second one is still found for Book'
+        GormEnhancer.findDatastore(Book).is(datastore)
+    }
 
     void "test configure via map"() {
         when:"The map constructor is used"

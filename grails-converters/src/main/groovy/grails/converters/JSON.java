@@ -232,13 +232,13 @@ public class JSON extends AbstractConverter<JSONWriter> implements IncludeExclud
      * Performs the conversion and returns the resulting JSON as String
      *
      * @param prettyPrint true, if the output should be indented, otherwise false
-     * @return a JSON String
+     * @return a JSON String, with its numbers as the converter wrote them, whatever their length
      * @throws JSONException
      */
     public String toString(boolean prettyPrint) throws JSONException {
         String json = super.toString();
         if (prettyPrint) {
-            Object jsonObject = new JSONTokener(json).nextValue();
+            Object jsonObject = new JSONTokener(json, true).nextValue();
             if (jsonObject instanceof JSONObject) {
                 return ((JSONObject) jsonObject).toString(3);
             }

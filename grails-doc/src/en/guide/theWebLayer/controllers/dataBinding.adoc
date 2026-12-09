@@ -545,6 +545,8 @@ if (b.hasErrors()) {
 }
 ----
 
+A text of more than 1,000 characters, such as a form field or a quoted value in a JSON request body, is not converted to a `BigDecimal`, a `BigInteger` or a `Number` property, or to an array of one of these types, either. The property gets a type mismatch error, as it does for a text that is not a number. This also holds when the text is one value of a repeated form field or one element of a JSON array, even where the property would have been given another of the values, and, for an array property, when it is one part of a text whose parts are separated by commas. Shorter texts are converted as before.
+
 Although we have not yet covered error codes (for more information see the section on link:validation.html[validation]), for type conversion errors you would want a message from the `grails-app/i18n/messages.properties` file to use for the error. You can use a generic error message handler such as:
 
 [source,groovy]
@@ -558,6 +560,8 @@ Or a more specific one:
 ----
 typeMismatch.Book.publisherURL=The publisher URL you specified is not a valid URL
 ----
+
+A number whose `BigDecimal` scale is beyond 1,000 either way, such as `1e-1001` (scale 1,001) or `1e1001` (scale -1,001) in a JSON request body, is not bound to a property of any type either, and neither is a list, an array or a map that holds one at any depth, such as the list `[{"id": 1e-1001}]`. The property gets a type mismatch error, as for `a-bad-url` above. Nor is a domain class instance looked up by such a number: a domain class action argument whose request body has one as its `id` is `null`, as when the lookup fails.
 
 
 ==== The BindUsing Annotation

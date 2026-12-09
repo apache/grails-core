@@ -38,6 +38,12 @@ tasks.withType(Test).configureEach {
     }
 
     useJUnitPlatform()
+    // Off CI, the forks and heap test-config.gradle gives the other modules. CI keeps one fork:
+    // on its 4-vCPU runners the forks only delayed the job's other test tasks (#17224).
+    if (!isCiBuild) {
+        maxParallelForks = rootProject.ext.configuredTestParallel
+        maxHeapSize = '1024m'
+    }
     systemProperty('hibernate5.gorm.suite', System.getProperty('hibernate5.gorm.suite') ?: true)
     reports.html.required = !isCiBuild
     reports.junitXml.required = !isCiBuild
