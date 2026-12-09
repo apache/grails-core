@@ -29,7 +29,6 @@ import groovy.lang.Closure;
 import org.springframework.beans.BeanUtils;
 
 import org.apache.grails.datastore.core.json.JsonValueCodec;
-
 import org.grails.datastore.mapping.config.groovy.DefaultMappingConfigurationBuilder;
 import org.grails.datastore.mapping.config.groovy.MappingConfigurationBuilder;
 import org.grails.datastore.mapping.keyvalue.mapping.config.Family;

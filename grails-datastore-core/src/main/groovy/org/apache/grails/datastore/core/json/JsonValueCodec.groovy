@@ -151,6 +151,26 @@ class JsonValueCodec {
         }
     }
 
+    /**
+     * The JSON document of a value as maps, lists, texts, numbers and booleans, whatever classes the value
+     * is made of. A query reads the value at a {@link JsonPropertyPath} from it.
+     *
+     * @param value the value of the property, which may be {@code null}
+     * @param type the declared type of the property
+     * @return the document, or {@code null} for a {@code null} value
+     */
+    Object tree(Object value, Type type) {
+        String json = write(value, type)
+        if (json == null) {
+            return null
+        }
+        try {
+            return mapper.readValue(json, Object)
+        } catch (JacksonException e) {
+            throw new IllegalArgumentException("Could not read JSON: ${e.message}", e)
+        }
+    }
+
     private static Object readElement(String json, Class<?> type) {
         Class<?> elementType = type
         if (type.isInterface()) {
