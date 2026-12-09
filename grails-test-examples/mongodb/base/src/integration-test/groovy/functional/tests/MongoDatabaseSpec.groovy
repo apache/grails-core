@@ -19,6 +19,8 @@
 
 package functional.tests
 
+import com.mongodb.client.MongoClients
+import com.mongodb.client.model.Filters
 import grails.testing.mixin.integration.Integration
 import org.apache.grails.testing.mongo.StartMongoGrailsIntegrationExtension
 import org.springframework.beans.factory.annotation.Value
@@ -36,10 +38,25 @@ class MongoDatabaseSpec extends Specification {
     String url
 
     void 'the tests use the database of the configuration, on the server of the test run'() {
-        expect: 'the database of grails.mongodb.url in application.yml'
-        Book.collection.namespace.databaseName == 'mydb'
+        given: 'a book with a title of its own'
+        var title = "MongoDatabaseSpec ${UUID.randomUUID()}" as String
 
-        and: 'the server that grails-testing-support-mongodb provides'
+        when: 'GORM saves it'
+        new Book(title: title).save(flush: true)
+
+        then: 'a client of the server that grails-testing-support-mongodb provides finds it in the database of grails.mongodb.url in application.yml'
+        countBooks(StartMongoGrailsIntegrationExtension.connectionString, 'mydb', title) == 1
+
+        and: 'the application is given the URL of that database on that server'
         url == "${StartMongoGrailsIntegrationExtension.connectionString}/mydb"
+
+        cleanup:
+        Book.findByTitle(title)?.delete(flush: true)
+    }
+
+    private static long countBooks(String server, String database, String title) {
+        MongoClients.create(server).withCloseable {
+            it.getDatabase(database).getCollection('book').countDocuments(Filters.eq('title', title))
+        }
     }
 }

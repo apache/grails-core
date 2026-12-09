@@ -98,6 +98,13 @@ tasks.named('integrationTest') {
 }
 ----
 
+For a single run, give it on the command line with the `grails.` prefix, which the Grails Gradle plugin forwards to the test JVMs without the prefix. Without the prefix, the system property stays in the Gradle JVM.
+
+[source,shell]
+----
+./gradlew integrationTest -Dgrails.mongodbUseRunningServer=true
+----
+
 Since Grails 7.0.18, if the container cannot be started, for example because Docker is not available, every specification annotated with `@Integration` fails with the reason, and the other specifications still run.
 
 == MongoDB Container Version

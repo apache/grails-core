@@ -31,10 +31,15 @@ import org.springframework.core.env.ConfigurableEnvironment
 import org.springframework.core.env.MapPropertySource
 import org.springframework.core.env.PropertySourcesPropertyResolver
 
+import grails.util.Environment
+
 /**
  * Points the {@code grails.mongodb.url} of the application's configuration at the MongoDB server that
  * {@link StartMongoGrailsIntegrationExtension} provides for the integration tests, and keeps the database of that URL.
  * The hosts, credentials and options of the configured URL are not used, and a placeholder in them need not be set.
+ * Where no source sets {@code grails.mongodb.url}, the URL set for the environment the tests run in, such as
+ * {@code environments.test.grails.mongodb.url} in {@code application.properties}, is the configured one, as it is for
+ * Grails.
  *
  * <p>When the integration tests use the MongoDB listening on {@code localhost:27017}, as the
  * {@code mongodbUseRunningServer} system property asks, a configured URL that names that server among its hosts, such
@@ -89,7 +94,7 @@ class MongoIntegrationTestEnvironmentPostProcessor implements EnvironmentPostPro
         val resolver = new PropertySourcesPropertyResolver(environment.propertySources).tap {
             ignoreUnresolvableNestedPlaceholders = true
         }
-        val url = resolver.getProperty(URL_PROPERTY) ?: ''
+        val url = resolver.getProperty(URL_PROPERTY) ?: resolver.getProperty(environmentUrlProperty()) ?: ''
         val matcher = CONNECTION_STRING.matcher(withPlaceholdersBlanked(url))
         if (!matcher.find()) {
             // GORM ignores a URL that is not a connection string, such as a placeholder that is not set, and without a
@@ -103,6 +108,17 @@ class MongoIntegrationTestEnvironmentPostProcessor implements EnvironmentPostPro
             return
         }
         useUrl(environment, server + part(url, matcher, 2))
+    }
+
+    /**
+     * The key of the URL in the configuration of the environment the tests run in, such as
+     * {@code environments.test.grails.mongodb.url} in {@code application.properties}. Grails reads that key as
+     * {@code grails.mongodb.url} only after this post-processor has run, and only where no source sets
+     * {@code grails.mongodb.url} itself, unlike an {@code environments} block of {@code application.yml} or
+     * {@code application.groovy}, which is read as {@code grails.mongodb.url} when the file is loaded.
+     */
+    private static String environmentUrlProperty() {
+        "environments.${Environment.current.name}.${URL_PROPERTY}"
     }
 
     /**

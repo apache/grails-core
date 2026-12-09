@@ -53,6 +53,10 @@ dependencies {
         // comp: EnvironmentPostProcessor, SpringApplication. Only Spring Boot loads the post-processor, from the
         // application that runs the integration tests, so this module carries no Spring Boot of its own.
     }
+    compileOnly project(':grails-bootstrap'), {
+        // comp: Environment, which names the environments block of application.properties that the post-processor
+        // reads. The Grails application that runs the integration tests provides it.
+    }
 
     // EmbeddedReplicaSetSpec serves the specifications that need transactions, which a standalone
     // server refuses. The server it starts belongs to whoever extends it, so this module compiles
