@@ -51,7 +51,7 @@ import org.grails.datastore.mapping.model.PersistentProperty
  * <p>An instance keeps the serializers of the classes it has written and read, so it belongs to the
  * datastore that uses it and is not shared between class loaders.</p>
  *
- * @since 9.1.0
+ * @since 10.0.0
  */
 @CompileStatic
 class JsonValueCodec {

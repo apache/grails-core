@@ -25,7 +25,7 @@ import grails.gorm.annotation.Entity
  * The entity of the behaviour chart of criteria on a path into a property stored as JSON: each instance holds one
  * kind of value at {@code attributes.v}.
  *
- * @since 9.1.0
+ * @since 10.0.0
  */
 @Entity
 class JsonPathChartItem {

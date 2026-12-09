@@ -22,7 +22,7 @@ package org.apache.grails.data.testing.tck.domains
 /**
  * An enum whose value a criterion of the behaviour chart compares, by its name, with a text in a JSON document.
  *
- * @since 9.1.0
+ * @since 10.0.0
  */
 enum JsonPathChartSize {
 

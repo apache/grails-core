@@ -359,7 +359,7 @@ public class SimpleMapDatastore extends AbstractDatastore implements Closeable, 
      * life of the datastore.
      *
      * @return the codec of this datastore
-     * @since 9.1.0
+     * @since 10.0.0
      */
     public JsonValueCodec getJsonValueCodec() {
         JsonValueCodec codec = jsonValueCodec;

@@ -38,7 +38,7 @@ import org.grails.datastore.mapping.model.types.Association
  * {@code isNull}. Every datastore compares the scalar the same way, by the type of the value of the
  * criterion ({@link #comparisonValue(Object)}): with a number as a number, and with anything else as text.</p>
  *
- * @since 9.1.0
+ * @since 10.0.0
  */
 @CompileStatic
 final class JsonPropertyPath {

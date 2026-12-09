@@ -25,7 +25,7 @@ import grails.gorm.annotation.Entity
  * An entity with properties stored as JSON, through which the datastores are compared beyond the behaviour chart:
  * where queries, associations, ordering, an embedded component and the storage of the values.
  *
- * @since 9.1.0
+ * @since 10.0.0
  */
 @Entity
 class JsonParityItem {

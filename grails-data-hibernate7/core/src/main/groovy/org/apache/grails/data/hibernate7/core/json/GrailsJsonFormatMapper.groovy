@@ -33,7 +33,7 @@ import org.apache.grails.datastore.core.json.JsonValueCodec
  * <p>It is the JSON format mapper of a session factory unless the configuration names another with
  * {@code hibernate.type.json_format_mapper}.</p>
  *
- * @since 9.1.0
+ * @since 10.0.0
  */
 @CompileStatic
 class GrailsJsonFormatMapper implements FormatMapper {

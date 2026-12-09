@@ -796,7 +796,7 @@ public abstract class NativeEntryEntityPersister<T, K> extends ThirdPartyCacheEn
      * @param property the property, whose mapping stores it as JSON
      * @param value the value of the property, which may be {@code null}
      * @return the value to put in the native entry
-     * @since 9.1.0
+     * @since 10.0.0
      */
     protected Object writeJsonEntryValue(PersistentProperty property, Object value) {
         return value;
@@ -810,7 +810,7 @@ public abstract class NativeEntryEntityPersister<T, K> extends ThirdPartyCacheEn
      * @param entityAccess the access to the entity being loaded
      * @param property the property, whose mapping stores it as JSON
      * @param entryValue the value the native entry holds, which may be {@code null}
-     * @since 9.1.0
+     * @since 10.0.0
      */
     protected void readJsonEntryValue(EntityAccess entityAccess, PersistentProperty property, Object entryValue) {
         entityAccess.setProperty(property.getName(), entryValue);

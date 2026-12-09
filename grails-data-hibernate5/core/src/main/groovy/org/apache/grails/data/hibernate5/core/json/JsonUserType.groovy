@@ -56,7 +56,7 @@ import org.apache.grails.datastore.core.json.JsonValueCodec
  * JSON and reading it back, and two values are equal when they write the same document. A value changed in place,
  * an element added to a list or a field of an object set, is therefore written by the next flush.</p>
  *
- * @since 9.1.0
+ * @since 10.0.0
  */
 @CompileStatic
 class JsonUserType implements UserType, ParameterizedType {

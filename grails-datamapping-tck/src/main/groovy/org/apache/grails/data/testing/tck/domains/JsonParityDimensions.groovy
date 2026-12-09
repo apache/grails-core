@@ -22,7 +22,7 @@ package org.apache.grails.data.testing.tck.domains
 /**
  * A plain class that {@link JsonParityItem} stores as one JSON document.
  *
- * @since 9.1.0
+ * @since 10.0.0
  */
 class JsonParityDimensions {
 

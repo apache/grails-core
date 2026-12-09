@@ -22,7 +22,7 @@ package org.apache.grails.data.testing.tck.domains
 /**
  * A component that {@link JsonParityItem} embeds, with a property of its own stored as JSON.
  *
- * @since 9.1.0
+ * @since 10.0.0
  */
 class JsonParityAddress {
 

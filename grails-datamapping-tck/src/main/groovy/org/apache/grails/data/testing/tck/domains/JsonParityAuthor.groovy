@@ -24,7 +24,7 @@ import grails.gorm.annotation.Entity
 /**
  * An author whose profile is stored as JSON, which a query of {@link JsonParityItem} reaches through an association.
  *
- * @since 9.1.0
+ * @since 10.0.0
  */
 @Entity
 class JsonParityAuthor {

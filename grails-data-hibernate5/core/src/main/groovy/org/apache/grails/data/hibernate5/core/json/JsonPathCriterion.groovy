@@ -56,7 +56,7 @@ import org.grails.datastore.mapping.query.api.QueryableCriteria
  * and the path itself on MySQL, MariaDB and SQL Server. H2 and Oracle only read a path written in the SQL: H2 as
  * quoted identifiers and Oracle as a text literal, each quoted from the validated members of the path.</p>
  *
- * @since 9.1.0
+ * @since 10.0.0
  */
 @CompileStatic
 class JsonPathCriterion implements Criterion {

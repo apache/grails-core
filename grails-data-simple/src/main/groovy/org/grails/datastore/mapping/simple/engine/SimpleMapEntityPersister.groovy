@@ -437,7 +437,7 @@ class SimpleMapEntityPersister extends AbstractKeyValueEntityPersister<Map, Obje
      * @param property the property
      * @param value the value
      * @return the value as an entry holds it
-     * @since 9.1.0
+     * @since 10.0.0
      */
     Object entryValueOf(PersistentProperty property, Object value) {
         isStoredAsJson(property) ? writeJsonEntryValue(property, value) : value
@@ -488,7 +488,7 @@ class SimpleMapEntityPersister extends AbstractKeyValueEntityPersister<Map, Obje
     /**
      * @param property the property
      * @return whether its value is stored as one JSON document
-     * @since 9.1.0
+     * @since 10.0.0
      */
     boolean isStoredAsJson(PersistentProperty property) {
         Property mappedForm = property?.mapping?.mappedForm

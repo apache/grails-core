@@ -32,7 +32,7 @@ import org.hibernate.type.spi.TypeConfiguration
  * the entity would be updated by every flush; two values are therefore also equal when they are written
  * as the same JSON document.
  *
- * @since 9.1.0
+ * @since 10.0.0
  */
 @CompileStatic
 class GrailsJsonJavaType<T> extends JsonJavaType<T> {

@@ -44,7 +44,7 @@ import org.grails.orm.hibernate.query.GrailsRLikeFunctionContributor
  * other scalar has no number there. A path without a scalar, as one that leads to nothing, to the JSON {@code null}, to
  * an object or to an array, is {@code null}, so it matches no comparison but {@code isNull}.</p>
  *
- * @since 9.1.0
+ * @since 10.0.0
  */
 @CompileStatic
 class JsonPathPredicates {

@@ -49,7 +49,7 @@ import org.apache.grails.data.testing.tck.domains.JsonPathChartSize
  * code point on every database, and H2, MySQL and the in-memory datastore compare them by code point.</li>
  * </ul>
  *
- * @since 9.1.0
+ * @since 10.0.0
  */
 class JsonPathChart {
 
