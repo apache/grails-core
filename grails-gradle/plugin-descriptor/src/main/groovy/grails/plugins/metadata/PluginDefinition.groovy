@@ -321,7 +321,7 @@ final class PluginDefinition {
         REMOVED_ORDER_KEYS.each { String removed, String replacement ->
             if (root.containsKey(removed)) {
                 throw new IllegalArgumentException("The descriptor of Grails plugin ${importedName} declares '${removed}', " +
-                        "which Grails 9 no longer reads: rebuild the plugin with '${replacement}' on @GrailsPluginDescriptor")
+                        "which Grails 10 no longer reads: rebuild the plugin with '${replacement}' on @GrailsPluginDescriptor")
             }
         }
         Builder builder = new Builder()
@@ -377,7 +377,7 @@ final class PluginDefinition {
         REMOVED_ORDER_KEYS.each { String removed, String replacement ->
             if (values.getProperty(removed) != null) {
                 throw new IllegalArgumentException("The descriptor of Grails plugin ${importedName} declares '${removed}', " +
-                        "which Grails 9 no longer reads: rebuild the plugin with '${replacement}' on @GrailsPluginDescriptor")
+                        "which Grails 10 no longer reads: rebuild the plugin with '${replacement}' on @GrailsPluginDescriptor")
             }
         }
         Builder builder = new Builder()

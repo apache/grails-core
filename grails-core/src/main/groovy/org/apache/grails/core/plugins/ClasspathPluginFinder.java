@@ -59,7 +59,7 @@ public class ClasspathPluginFinder {
 
     private static final Logger LOG = LoggerFactory.getLogger(ClasspathPluginFinder.class);
 
-    /** Where a plugin built for Grails 8 or earlier is described. */
+    /** Where a plugin built for Grails 9 or earlier is described. */
     static final String EARLIER_GRAILS_DESCRIPTOR_PATH = "META-INF/grails-plugin.xml";
 
     /** A classpath plugin excluded before class loading because its {@code @Conditional} annotations did not match. */

@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://grails.apache.org/schemas/plugin-descriptor-v1.schema.json",
   "title": "Apache Grails Plugin Descriptor",
-  "description": "Compiler-generated descriptor for a Grails 9+ plugin at META-INF/grails/plugins/<name>/plugin.json.",
+  "description": "Compiler-generated descriptor for a Grails 10+ plugin at META-INF/grails/plugins/<name>/plugin.json.",
   "type": "object",
   "required": ["schemaVersion", "name", "class"],
   "additionalProperties": false,
