@@ -136,7 +136,7 @@ Presence-based flags (property **present**, value optional) match `skipFunctiona
 
 ## Gradle Version Sync (Hard Rule)
 
-Current line: **Gradle 9.9.2** (`distributionUrl` + `gradleToolingApiVersion=9.9.2`). Upstream may already ship a newer 9.9.x patch - this repo rides close to latest **only after** a deliberate multi-location bump PR. Do not "helpfully" jump one wrapper ahead of the rest.
+Current line: **Gradle 9.9.3** (`distributionUrl` + `gradleToolingApiVersion=9.9.3`). Upstream may already ship a newer 9.9.x patch - this repo rides close to latest **only after** a deliberate multi-location bump PR. Do not "helpfully" jump one wrapper ahead of the rest.
 
 **Two Groovy stacks:** Gradle itself embeds **Groovy 4** for build logic. Application/runtime code on 8.0.x is **Groovy 5**. That is why `dependencies.gradle` keeps separate maps:
 
@@ -294,7 +294,7 @@ For POM property generation, **map key must be the dependency name prefix**:
 
 ```groovy
 bomDependencyVersions = [
-    'groovy.version': '5.1.3',
+    'groovy.version': '5.1.4',
 ]
 bomDependencies = [
     'groovy': "org.apache.groovy:groovy:${bomDependencyVersions['groovy.version']}",
@@ -665,16 +665,16 @@ Develocity: `https://develocity.apache.org` - build scans publish when authentic
 
 Use official docs for API signatures and deprecations (pin URLs to the version you are bumping toward):
 
-- [Gradle 9.9 release notes](https://docs.gradle.org/9.9.2/release-notes.html)
-- [Upgrading major version 9](https://docs.gradle.org/9.9.2/userguide/upgrading_major_version_9.html)
-- [Upgrading within Gradle 9.x](https://docs.gradle.org/9.9.2/userguide/upgrading_version_9.html)
-- [Java Library plugin](https://docs.gradle.org/9.9.2/userguide/java_library_plugin.html)
-- [Java Platform / BOM](https://docs.gradle.org/9.9.2/userguide/java_platform_plugin.html)
-- [Platforms](https://docs.gradle.org/9.9.2/userguide/platforms.html)
-- [Sharing build logic via included builds](https://docs.gradle.org/9.9.2/userguide/sharing_build_logic_between_subprojects.html)
-- [Task configuration avoidance](https://docs.gradle.org/9.9.2/userguide/task_configuration_avoidance.html)
-- [Configuration cache](https://docs.gradle.org/9.9.2/userguide/configuration_cache.html) and its [requirements](https://docs.gradle.org/9.9.2/userguide/configuration_cache_requirements.html)
-- [Version catalogs](https://docs.gradle.org/9.9.2/userguide/version_catalogs.html) (docs like them - **this repo does not**)
+- [Gradle 9.9 release notes](https://docs.gradle.org/9.9.3/release-notes.html)
+- [Upgrading major version 9](https://docs.gradle.org/9.9.3/userguide/upgrading_major_version_9.html)
+- [Upgrading within Gradle 9.x](https://docs.gradle.org/9.9.3/userguide/upgrading_version_9.html)
+- [Java Library plugin](https://docs.gradle.org/9.9.3/userguide/java_library_plugin.html)
+- [Java Platform / BOM](https://docs.gradle.org/9.9.3/userguide/java_platform_plugin.html)
+- [Platforms](https://docs.gradle.org/9.9.3/userguide/platforms.html)
+- [Sharing build logic via included builds](https://docs.gradle.org/9.9.3/userguide/sharing_build_logic_between_subprojects.html)
+- [Task configuration avoidance](https://docs.gradle.org/9.9.3/userguide/task_configuration_avoidance.html)
+- [Configuration cache](https://docs.gradle.org/9.9.3/userguide/configuration_cache.html) and its [requirements](https://docs.gradle.org/9.9.3/userguide/configuration_cache_requirements.html)
+- [Version catalogs](https://docs.gradle.org/9.9.3/userguide/version_catalogs.html) (docs like them - **this repo does not**)
 
 ### Docs say X - we do Y
 

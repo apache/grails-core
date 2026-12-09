@@ -159,7 +159,6 @@ public class HibernateDatastore extends AbstractHibernateDatastore implements Me
         initializeConverters(this.mappingContext);
 
         if (!(connectionSources instanceof SingletonConnectionSources)) {
-
             final HibernateDatastore parent = this;
             Iterable<ConnectionSource<SessionFactory, HibernateConnectionSourceSettings>> allConnectionSources = connectionSources.getAllConnectionSources();
             for (ConnectionSource<SessionFactory, HibernateConnectionSourceSettings> connectionSource : allConnectionSources) {

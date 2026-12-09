@@ -38,6 +38,7 @@ gettingStarted:
 upgrading:
   title: Upgrading from the previous versions
   upgrading100x: Upgrading from Grails 9 to Grails 10
+  upgrading91x: Upgrading from Grails 9.0 to Grails 9.1
   upgrading90x: Upgrading from Grails 8 to Grails 9
   upgrading81x: Upgrading from Grails 8.0 to Grails 8.1
   upgrading80x: Upgrading from Grails 7 to Grails 8
@@ -47,6 +48,7 @@ upgrading:
   upgrading60x: Upgrading from Grails 5 to Grails 6
   upgrading50x: Upgrading from Grails 4 to Grails 5
   upgrading40x: Upgrading from Grails 3.3.x to Grails 4
+  compatibilitySettings: Compatibility Settings
 conf:
   title: Configuration
   config:

@@ -17,6 +17,7 @@
 package org.grails.gradle.plugin.scaffolding
 
 import java.util.jar.JarEntry
+import java.util.jar.JarFile
 import java.util.jar.JarOutputStream
 
 import groovyjarjarasm.asm.AnnotationVisitor
@@ -454,6 +455,60 @@ class GenerateScaffoldedViewsTaskSpec extends Specification {
             handed(task) == ['com.example.User/show': ['show ${className}']]
     }
 
+    void 'a superclass read from a jar leaves that jar open for the rest of the build'() {
+        given: 'a controller whose superclass, declaring a namespace, is in a jar the JVM shares between its readers'
+            writeTemplateJar(templateJar, [show: 'show ${className}', 'admin/show': 'admin show ${className}'])
+            File library = new File(projectDir, 'library.jar')
+            writeJar(library, ['com/library/AdminController.class': plain('com/library/AdminController', 'java/lang/Object') { ClassWriter writer ->
+                writer.visitField(Opcodes.ACC_STATIC, 'namespace', 'Ljava/lang/String;', null, null).visitEnd()
+            }])
+            writeClass(classesDir, 'com/example/UserController',
+                    scaffolded('com/example/UserController', 'com/example/User', 'com/library/AdminController'))
+            def task = task()
+            task.runtimeClasspath.from(library)
+            URLConnection connection = new URL("jar:${library.toURI()}!/com/library/AdminController.class").openConnection()
+            connection.useCaches = true
+            JarFile shared = ((JarURLConnection) connection).jarFile
+
+        when: 'the task is fingerprinted, and the pages are expanded'
+            List<String> declarations = task.namespaceDeclarations
+            task.generate()
+
+        then: 'the namespace is declared in the jar, which the runtime classpath compares by content, and not among the classes'
+            declarations == []
+
+        and: 'it is seen, and the jar is still open for another task of the build reading it'
+            handed(task).containsKey('com.example.User/admin/show')
+            shared.getInputStream(shared.getEntry('com/library/AdminController.class')).withCloseable { InputStream input -> input.bytes }
+
+        cleanup:
+            shared?.close()
+    }
+
+    void 'every declaration of a namespace among the classes is an input, a private one and one no controller makes included'() {
+        given:
+            File other = new File(projectDir, 'other-classes')
+            writeClass(classesDir, 'com/example/Base', plain('com/example/Base', 'java/lang/Object') { ClassWriter writer ->
+                writer.visitField(Opcodes.ACC_PRIVATE | Opcodes.ACC_STATIC, 'namespace', 'Ljava/lang/String;', null, null).visitEnd()
+            })
+            writeClass(classesDir, 'com/example/Area', plain('com/example/Area', 'java/lang/Object') { ClassWriter writer ->
+                writer.visitMethod(Opcodes.ACC_PUBLIC | Opcodes.ACC_STATIC, 'getNamespace', '()Ljava/lang/String;', null, null).visitEnd()
+            })
+            writeClass(classesDir, 'com/example/Plain', plain('com/example/Plain', 'java/lang/Object') { })
+            writeNamespacedController('com/example/UserController', 'com/example/User')
+            new File(other, 'com/example').mkdirs()
+            new File(other, 'com/example/Damaged.class').bytes = ([0xCA, 0xFE, 0xBA, 0xBE] + ('namespace'.bytes as List)) as byte[]
+            def task = task()
+            task.classesDirs.from(other)
+
+        expect: 'each by the place of its directory among them, and the path in it'
+            task.namespaceDeclarations == [
+                    '0 com/example/Area.class accessor public',
+                    '0 com/example/Base.class field private',
+                    '0 com/example/UserController.class field package',
+                    '1 com/example/Damaged.class unreadable']
+    }
+
     void 'the templates the application packages are read from where they are packaged'() {
         given: 'the output of the application, where a template is kept under META-INF/templates/scaffolding'
             File output = new File(projectDir, 'resources-output')
@@ -772,6 +827,81 @@ class GenerateScaffoldedViewsTaskSpec extends Specification {
             task.generate()
 
         then:
+            handed(task)['com.example.User/show'] == ['show ${className}']
+    }
+
+    /** The servlet API's marker class, as a plugin compiles against it and its container provides it. */
+    private static byte[] servletRequest() {
+        ClassWriter writer = new ClassWriter(0)
+        writer.visit(Opcodes.V21, Opcodes.ACC_PUBLIC | Opcodes.ACC_INTERFACE | Opcodes.ACC_ABSTRACT, 'jakarta/servlet/ServletRequest', null,
+                'java/lang/Object', null)
+        writer.visitEnd()
+        writer.toByteArray()
+    }
+
+    private File servletApiJar(String name) {
+        File jar = new File(projectDir, name)
+        writeJar(jar, ['jakarta/servlet/ServletRequest.class': servletRequest()])
+        jar
+    }
+
+    /** The classpath the generator ran on, an entry a line as the stand-in records it. */
+    private static List<File> generatorClasspathOf(GenerateScaffoldedViewsTask task) {
+        new File(task.outputDirectory.get().asFile, 'classpath.txt').readLines('UTF-8').collect { String entry ->
+            new File(entry).canonicalFile
+        }
+    }
+
+    void 'the servlet API the pages are compiled against follows the runtime classpath when that has none, as a plugin\'s has none'() {
+        given:
+            writeController('UserController', 'User')
+            File notes = new File(projectDir, 'notes.txt')
+            notes.text = 'not an archive'
+            File library = new File(projectDir, 'library.jar')
+            writeJar(library, ['com/example/Library.class': plain('com/example/Library', 'java/lang/Object') {}])
+            File servletApi = servletApiJar('servlet-api.jar')
+            def task = task()
+            task.pageClasspath.from(notes, new File(projectDir, 'missing.jar'), library, servletApi, servletApiJar('tomcat-embed-core.jar'))
+
+        when:
+            task.generate()
+
+        then: 'the first copy of the API is added after every runtime entry, and nothing else from the page classpath'
+            generatorClasspathOf(task) == (task.runtimeClasspath.files.toList() + servletApi)*.canonicalFile
+
+        and: 'the pages are expanded as before'
+            handed(task)['com.example.User/show'] == ['show ${className}']
+    }
+
+    void 'a runtime classpath that has the servlet API is all the generator runs on'() {
+        given: 'the API in a classes directory on the runtime classpath, as well as on the page classpath'
+            writeController('UserController', 'User')
+            File container = new File(projectDir, 'container-classes')
+            writeClass(container, 'jakarta/servlet/ServletRequest', servletRequest())
+            def task = task()
+            task.runtimeClasspath.from(container)
+            task.pageClasspath.from(servletApiJar('servlet-api.jar'))
+
+        when:
+            task.generate()
+
+        then:
+            generatorClasspathOf(task) == task.runtimeClasspath.files*.canonicalFile
+    }
+
+    void 'with no servlet API on either classpath the generator runs on the runtime classpath'() {
+        given:
+            writeController('UserController', 'User')
+            File library = new File(projectDir, 'library.jar')
+            writeJar(library, ['com/example/Library.class': plain('com/example/Library', 'java/lang/Object') {}])
+            def task = task()
+            task.pageClasspath.from(library)
+
+        when:
+            task.generate()
+
+        then:
+            generatorClasspathOf(task) == task.runtimeClasspath.files*.canonicalFile
             handed(task)['com.example.User/show'] == ['show ${className}']
     }
 
