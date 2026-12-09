@@ -29,7 +29,8 @@ import grails.async.web.AsyncGrailsWebRequest
 
 /**
  * Tells the tasks started during a request when the container is done with it, before it recycles the request, so
- * their web requests are detached from then on. The async plugin registers it.
+ * their web requests are detached from then on. It puts the completion that the tasks share on the request when the
+ * request comes in, so starting a task only reads the request. The async plugin registers it.
  *
  * <p>Every container notifies it when a dispatch of the request ends. That is the end of the request unless the
  * container dispatches it again, which it may do after asynchronous processing has started, and which Jetty does
@@ -49,12 +50,13 @@ class TaskRequestListener implements ServletRequestListener {
     @Override
     void requestInitialized(ServletRequestEvent event) {
         ServletRequest request = event.servletRequest
+        TaskRequestCompletion.attach(request)
         if (request.getAttribute(JETTY_ERROR_CONTEXT) != null) {
             // Jetty dispatches the error page. When an exception that the exception filter didn't see, as a filter
             // ahead of it can throw, ended the dispatch before it, nothing told that the error page would follow, so
             // the request counted as completed until now
             request.setAttribute(ERROR_PAGE_DISPATCH, Boolean.TRUE)
-            TaskRequestCompletion.find(request)?.reopen()
+            TaskRequestCompletion.find(request).reopen()
         }
     }
 

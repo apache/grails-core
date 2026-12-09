@@ -26,9 +26,9 @@ import jakarta.servlet.ServletRequest
 import org.grails.web.servlet.mvc.GrailsWebRequest
 
 /**
- * Whether the container is done with the request that tasks were started during. The tasks share it through the
- * request, and {@link TaskRequestListener} completes it, so the web requests of the tasks are detached from then on,
- * unless the container dispatches the request again.
+ * Whether the container is done with the request that tasks were started during. {@link TaskRequestListener} puts it
+ * on the request when the request comes in, the tasks share it through the request, and the listener completes it, so
+ * the web requests of the tasks are detached from then on, unless the container dispatches the request again.
  */
 @PackageScope
 @CompileStatic
@@ -47,29 +47,33 @@ class TaskRequestCompletion {
 
     /**
      * The completion of the request a web request was created for, which a task started with it shares with the
-     * other tasks of that request.
+     * other tasks of that request. Finding it only reads the request.
      *
      * @param webRequest the web request a task is started with, while its request is live
-     * @return the completion of its request
+     * @return the completion of its request, or one that never completes when the listener was not told that the
+     *         request came in, as when the async plugin is not active
      */
     static TaskRequestCompletion of(GrailsWebRequest webRequest) {
         if (webRequest instanceof TaskWebRequest) {
             return webRequest.completion
         }
-        ServletRequest request = webRequest.currentRequest
-        synchronized (TaskRequestCompletion) {
-            TaskRequestCompletion completion = (TaskRequestCompletion) request.getAttribute(ATTRIBUTE)
-            if (completion == null) {
-                completion = new TaskRequestCompletion()
-                request.setAttribute(ATTRIBUTE, completion)
-            }
-            return completion
+        return find(webRequest.currentRequest) ?: new TaskRequestCompletion()
+    }
+
+    /**
+     * Puts a completion on a request that comes in, unless an earlier dispatch of the request has put one on it.
+     *
+     * @param request the request
+     */
+    static void attach(ServletRequest request) {
+        if (find(request) == null) {
+            request.setAttribute(ATTRIBUTE, new TaskRequestCompletion())
         }
     }
 
     /**
      * @param request a request
-     * @return the completion that the tasks started during the request share, or {@code null} when none has started
+     * @return the completion of the request, or {@code null} when the listener was not told that it came in
      */
     static TaskRequestCompletion find(ServletRequest request) {
         return (TaskRequestCompletion) request.getAttribute(ATTRIBUTE)

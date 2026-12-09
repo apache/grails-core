@@ -210,6 +210,52 @@ class GrailsWebRequestTaskDecoratorSpec extends Specification {
     }
 
     @Issue('https://github.com/apache/grails-core/issues/15851')
+    void 'starting a task only reads the request, and the task shares the completion the listener put on it'() {
+        given: 'a request the container has told the listener of'
+        RecyclableRequest request = bindRecyclableWebRequest()
+        request.attributesSet.clear()
+        Map seen = [:]
+
+        when: 'a task is started during the request, and runs once the container is done with the request'
+        Runnable decorated = new GrailsWebRequestTaskDecorator().decorate {
+            seen.webRequest = GrailsWebRequest.lookup()
+        }
+        List<String> setByStarting = request.attributesSet.toList()
+        destroy(request)
+        runOnAnotherThread(decorated)
+
+        then: 'starting it set nothing on the request, so no attribute listener of the application ran'
+        setByStarting == []
+
+        and: 'it runs outside the request'
+        seen == [webRequest: null]
+    }
+
+    @Issue('https://github.com/apache/grails-core/issues/15851')
+    void 'a task keeps its web request once the request has completed when the listener was not told that it came in, as without the async plugin'() {
+        given: 'a task started during a request that the listener was not told of, as when WebPromises are used without the async plugin'
+        RecyclableRequest request = new RecyclableRequest(new MockServletContext())
+        GrailsWebMockUtil.bindMockWebRequest(request.servletContext, request, new MockHttpServletResponse())
+        CountDownLatch started = new CountDownLatch(1)
+        CountDownLatch completed = new CountDownLatch(1)
+        Map seen = [:]
+        CompletableFuture<Void> running = CompletableFuture.runAsync(new GrailsWebRequestTaskDecorator().decorate {
+            started.countDown()
+            completed.await(10, TimeUnit.SECONDS)
+            seen.request = GrailsWebRequest.lookup()?.currentRequest
+        })
+        started.await(10, TimeUnit.SECONDS)
+
+        when: 'the container recycles the request while the task runs'
+        request.recycled = true
+        completed.countDown()
+        running.get(10, TimeUnit.SECONDS)
+
+        then: 'the task still finds its web request, as in Grails 8.0.0'
+        seen.request.is(request)
+    }
+
+    @Issue('https://github.com/apache/grails-core/issues/15851')
     void 'a task that starts once its request has completed runs without a web request'() {
         given:
         RecyclableRequest request = bindRecyclableWebRequest()
@@ -513,9 +559,11 @@ class GrailsWebRequestTaskDecoratorSpec extends Specification {
         seen == [request: null]
     }
 
-    // Binds a web request of a request that, like Tomcat's, can no longer be used once it is recycled
+    // Binds a web request of a request that, like Tomcat's, can no longer be used once it is recycled, once the
+    // container has told the listener that the request came in, as it does before the filters bind the web request
     private static RecyclableRequest bindRecyclableWebRequest() {
         RecyclableRequest request = new RecyclableRequest(new MockServletContext())
+        new TaskRequestListener().requestInitialized(new ServletRequestEvent(request.servletContext, request))
         GrailsWebMockUtil.bindMockWebRequest(request.servletContext, request, new MockHttpServletResponse())
         return request
     }
@@ -547,6 +595,7 @@ class GrailsWebRequestTaskDecoratorSpec extends Specification {
 
         boolean recycled
         boolean asyncStateUnavailable
+        final List<String> attributesSet = []
 
         RecyclableRequest(MockServletContext servletContext) {
             super(servletContext)
@@ -569,6 +618,7 @@ class GrailsWebRequestTaskDecoratorSpec extends Specification {
         @Override
         void setAttribute(String name, Object value) {
             checkNotRecycled()
+            attributesSet << name
             super.setAttribute(name, value)
         }
 
