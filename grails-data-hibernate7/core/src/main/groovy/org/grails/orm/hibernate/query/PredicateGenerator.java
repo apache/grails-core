@@ -27,17 +27,20 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.ServiceLoader;
 import java.util.concurrent.ConcurrentHashMap;
-import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.stream.Collectors;
+
+import groovy.lang.Closure;
 
 import jakarta.persistence.criteria.AbstractQuery;
 import jakarta.persistence.criteria.CriteriaBuilder;
+import jakarta.persistence.criteria.CriteriaQuery;
 import jakarta.persistence.criteria.Expression;
 import jakarta.persistence.criteria.From;
 import jakarta.persistence.criteria.Join;
 import jakarta.persistence.criteria.ParameterExpression;
 import jakarta.persistence.criteria.Path;
 import jakarta.persistence.criteria.Predicate;
+import jakarta.persistence.criteria.Root;
 import jakarta.persistence.criteria.Subquery;
 
 import org.hibernate.query.criteria.HibernateCriteriaBuilder;
@@ -90,6 +93,123 @@ public class PredicateGenerator {
             HibernateCriteriaBuilder criteriaBuilder,
             Query.Criterion criterion
         );
+
+        /**
+         * Converts a criterion with the context of the query it belongs to. The context resolves a property path
+         * the way the built-in criteria do: {@link QueryPathContext#getFullyQualifiedPath(String)} turns
+         * {@code alias.property}, for an alias created with {@code createAlias}, or {@code association.property}
+         * into a path on the join GORM created for that association, so a custom criterion and a GORM criterion on
+         * the same association restrict the same row instead of each joining the association again. This default
+         * ignores the context and calls {@link #handle(AbstractQuery, From, HibernateCriteriaBuilder, Query.Criterion)};
+         * a handler that needs the context implements {@link ContextualCriterionHandler}.
+         *
+         * @param criteriaQuery the query or subquery the predicate is for
+         * @param root the root of that query
+         * @param criteriaBuilder the criteria builder
+         * @param criterion the criterion to convert
+         * @param context the context of the query: its root, its joins and its aliases
+         * @return the predicate, or {@code null} to add none
+         * @since 8.1
+         */
+        default Predicate handle(
+            AbstractQuery<?> criteriaQuery,
+            From<?, ?> root,
+            HibernateCriteriaBuilder criteriaBuilder,
+            Query.Criterion criterion,
+            QueryPathContext context
+        ) {
+            return handle(criteriaQuery, root, criteriaBuilder, criterion);
+        }
+    }
+
+    /**
+     * A {@link CriterionHandler} that is given the context of the query, through which it resolves property paths
+     * with {@link QueryPathContext#getFullyQualifiedPath(String)}. A closure with five parameters registered with
+     * {@link #registerCriterionHandler(Class, Closure)} becomes one, with no {@code as}:
+     * <pre>
+     *     PredicateGenerator.registerCriterionHandler(MyCriterion) { query, root, cb, criterion, context -&gt;
+     *         def c = criterion as MyCriterion
+     *         cb.like(context.getFullyQualifiedPath(c.property) as Expression&lt;String&gt;, c.value as String)
+     *     }
+     * </pre>
+     *
+     * @since 8.1
+     */
+    @FunctionalInterface
+    public interface ContextualCriterionHandler extends CriterionHandler {
+
+        @Override
+        Predicate handle(
+            AbstractQuery<?> criteriaQuery,
+            From<?, ?> root,
+            HibernateCriteriaBuilder criteriaBuilder,
+            Query.Criterion criterion,
+            QueryPathContext context
+        );
+
+        /**
+         * Called by code that has no context to give; the handler then receives {@code null} for it.
+         */
+        @Override
+        default Predicate handle(
+            AbstractQuery<?> criteriaQuery,
+            From<?, ?> root,
+            HibernateCriteriaBuilder criteriaBuilder,
+            Query.Criterion criterion
+        ) {
+            return handle(criteriaQuery, root, criteriaBuilder, criterion, null);
+        }
+    }
+
+    /**
+     * Extension point for ordering a criteria query by something other than a property. Register a handler for a
+     * {@link Query.Order} subclass to have it converted to a JPA {@link jakarta.persistence.criteria.Order}, in
+     * the place the order has among the query's orders. The order reaches the query through
+     * {@code order(Query.Order)} of the criteria builder or of a detached criteria.
+     *
+     * <pre>
+     *     class ByRandom extends Query.Order {
+     *         ByRandom() { super('random') }
+     *     }
+     *     PredicateGenerator.registerOrderHandler(ByRandom) { query, root, cb, order, context -&gt;
+     *         cb.asc(cb.function('random', Double))
+     *     }
+     * </pre>
+     *
+     * @since 8.1
+     */
+    @FunctionalInterface
+    public interface OrderHandler {
+
+        /**
+         * @param criteriaQuery the query, whose result type tells a query for the entity from a projection
+         * @param root the root of the query
+         * @param criteriaBuilder the criteria builder
+         * @param order the order to convert
+         * @param context the context of the query: its root, its joins and its aliases
+         * @return the JPA order, or {@code null} to leave this order out of the query
+         */
+        jakarta.persistence.criteria.Order handle(
+            CriteriaQuery<?> criteriaQuery,
+            From<?, ?> root,
+            HibernateCriteriaBuilder criteriaBuilder,
+            Query.Order order,
+            QueryPathContext context
+        );
+    }
+
+    /**
+     * SPI for contributing an {@link OrderHandler} via {@link ServiceLoader}. Register an implementation in
+     * {@code META-INF/services/org.grails.orm.hibernate.query.PredicateGenerator$OrderHandlerProvider}; it is
+     * discovered on first query execution, like a {@link CriterionHandlerProvider}.
+     *
+     * @since 8.1
+     */
+    public interface OrderHandlerProvider {
+
+        Class<? extends Query.Order> orderType();
+
+        OrderHandler orderHandler();
     }
 
     /**
@@ -119,13 +239,69 @@ public class PredicateGenerator {
     public static final Map<Class<? extends Query.Criterion>, CriterionHandler> CUSTOM_HANDLERS =
         new ConcurrentHashMap<>();
 
-    private static final AtomicBoolean SERVICE_LOADERS_INITIALIZED = new AtomicBoolean(false);
+    private static final Map<Class<? extends Query.Order>, OrderHandler> CUSTOM_ORDER_HANDLERS =
+        new ConcurrentHashMap<>();
 
+    private static final Object SERVICE_LOADER_LOCK = new Object();
+
+    private static volatile boolean serviceLoadersInitialized = false;
+
+    /**
+     * Loads the handler providers once. A caller that arrives while another thread is loading them waits until the
+     * loading is complete, so no query decides on a handler before the discovered ones are registered. Discovery uses
+     * {@code putIfAbsent}, so a discovered handler does not replace one that is already registered; registering in
+     * code uses {@code put}, so a handler registered in code replaces a discovered one.
+     */
     private static void loadServiceProviders() {
-        if (SERVICE_LOADERS_INITIALIZED.compareAndSet(false, true)) {
-            ServiceLoader.load(CriterionHandlerProvider.class,
-                    Thread.currentThread().getContextClassLoader())
+        if (serviceLoadersInitialized) {
+            return;
+        }
+        synchronized (SERVICE_LOADER_LOCK) {
+            if (serviceLoadersInitialized) {
+                return;
+            }
+            ClassLoader classLoader = Thread.currentThread().getContextClassLoader();
+            ServiceLoader.load(CriterionHandlerProvider.class, classLoader)
                 .forEach(p -> CUSTOM_HANDLERS.putIfAbsent(p.criterionType(), p.criterionHandler()));
+            ServiceLoader.load(OrderHandlerProvider.class, classLoader)
+                .forEach(p -> CUSTOM_ORDER_HANDLERS.putIfAbsent(p.orderType(), p.orderHandler()));
+            serviceLoadersInitialized = true;
+        }
+    }
+
+    /**
+     * Registers an {@link OrderHandler} for the given order type. The handler converts every order of exactly
+     * that type; programmatic registration takes precedence over a {@link ServiceLoader}-discovered handler.
+     *
+     * @param type the exact order class to handle
+     * @param handler the handler that converts the order to a JPA order
+     * @since 8.1
+     */
+    public static void registerOrderHandler(Class<? extends Query.Order> type, OrderHandler handler) {
+        CUSTOM_ORDER_HANDLERS.put(type, handler);
+    }
+
+    /**
+     * Returns the handler registered for an order type, loading the {@link ServiceLoader} providers first.
+     *
+     * @param type the exact order class
+     * @return the handler, or {@code null} when the type is ordered by its property as usual
+     * @since 8.1
+     */
+    public static OrderHandler orderHandler(Class<? extends Query.Order> type) {
+        loadServiceProviders();
+        return CUSTOM_ORDER_HANDLERS.get(type);
+    }
+
+    /**
+     * Removes all registered custom order handlers and resets the ServiceLoader flag. Useful for test cleanup.
+     *
+     * @since 8.1
+     */
+    public static void clearCustomOrderHandlers() {
+        synchronized (SERVICE_LOADER_LOCK) {
+            CUSTOM_ORDER_HANDLERS.clear();
+            serviceLoadersInitialized = false;
         }
     }
 
@@ -142,12 +318,35 @@ public class PredicateGenerator {
     }
 
     /**
+     * Registers a closure as the {@link CriterionHandler} for the given criterion type. A closure with five
+     * parameters, {@code query, root, criteriaBuilder, criterion, context}, becomes a
+     * {@link ContextualCriterionHandler}; any other closure becomes a {@link CriterionHandler} and is called with
+     * four arguments. This is what makes the two shapes work without {@code as}, as {@link #registerOrderHandler} does
+     * for an order handler.
+     *
+     * @param type    the exact criterion class to handle
+     * @param handler the closure that converts the criterion to a JPA {@link Predicate}
+     * @since 8.1
+     */
+    public static void registerCriterionHandler(Class<? extends Query.Criterion> type, Closure<?> handler) {
+        if (handler.getMaximumNumberOfParameters() == 5) {
+            registerCriterionHandler(type, (ContextualCriterionHandler) (query, root, criteriaBuilder, criterion, context) ->
+                (Predicate) handler.call(query, root, criteriaBuilder, criterion, context));
+        } else {
+            registerCriterionHandler(type, (CriterionHandler) (query, root, criteriaBuilder, criterion) ->
+                (Predicate) handler.call(query, root, criteriaBuilder, criterion));
+        }
+    }
+
+    /**
      * Removes all registered custom criterion handlers and resets the ServiceLoader flag.
      * Useful for test cleanup.
      */
     public static void clearCustomCriterionHandlers() {
-        CUSTOM_HANDLERS.clear();
-        SERVICE_LOADERS_INITIALIZED.set(false);
+        synchronized (SERVICE_LOADER_LOCK) {
+            CUSTOM_HANDLERS.clear();
+            serviceLoadersInitialized = false;
+        }
     }
 
     private final HibernateCriteriaBuilder criteriaBuilder;
@@ -156,6 +355,40 @@ public class PredicateGenerator {
     public PredicateGenerator(HibernateCriteriaBuilder criteriaBuilder, ConversionService conversionService) {
         this.criteriaBuilder = criteriaBuilder;
         this.conversionService = conversionService;
+    }
+
+    private boolean comparedAsStatement;
+
+    /**
+     * Sets whether the criteria compare as the statement of an update or a delete does, also in their subqueries: a
+     * property that is not equal to a value does not match a null, a comparison with {@code null}, such as a property
+     * that is equal, not equal, greater or less than {@code null}, and a {@code null} in a list of values match
+     * nothing, also where the criteria negate them, and a subquery without a projection selects its instances. In
+     * a query that lists instances, a property that is not equal to a value also matches when it is null, a property
+     * that is equal, greater or less than {@code null} is rejected, and a subquery without a projection selects the
+     * property that it is compared with.
+     */
+    void setComparedAsStatement(boolean comparedAsStatement) {
+        this.comparedAsStatement = comparedAsStatement;
+    }
+
+    /**
+     * Creates the query of a subquery, which compares as the query that it belongs to does.
+     */
+    private JpaCriteriaQueryCreator<?> subqueryCreator(Query.ProjectionList projections, QueryableCriteria<?> subquery) {
+        var creator = new JpaCriteriaQueryCreator<>(projections, criteriaBuilder,
+                (GrailsHibernatePersistentEntity) subquery.getPersistentEntity(), (DetachedCriteria<?>) subquery, conversionService);
+        creator.setComparedAsStatement(comparedAsStatement);
+        return creator;
+    }
+
+    /**
+     * Selects the instances of a subquery that has no projection, as the statement of an update or a delete does.
+     */
+    @SuppressWarnings("unchecked")
+    private static void selectInstances(Subquery<?> subquery) {
+        Root<?> root = subquery.getRoots().iterator().next();
+        ((Subquery<Object>) subquery).select((Expression<Object>) (Expression<?>) root);
     }
 
     public Predicate[] getPredicates(
@@ -190,7 +423,7 @@ public class PredicateGenerator {
         if (criterion instanceof Query.Criterion c) {
             CriterionHandler customHandler = CUSTOM_HANDLERS.get(c.getClass());
             if (customHandler != null) {
-                return customHandler.handle(criteriaQuery, root, criteriaBuilder, c);
+                return customHandler.handle(criteriaQuery, root, criteriaBuilder, c, fromsByProvider);
             }
         }
 
@@ -236,8 +469,10 @@ public class PredicateGenerator {
         // If it's a comparison criterion, we expect the subquery to return the same type as the property
         Class<?> expectedType = propertyPath != null ? propertyPath.getJavaType() : qc.getPersistentEntity().getJavaClass();
 
+        // the statement of an update or a delete compares with the instances of a subquery without a projection
+        boolean selectsInstances = comparedAsStatement && qc.getProjections().isEmpty();
         // If the subquery has no projections, we default to projecting the SAME property name if available on the subquery entity
-        if (qc.getProjections().isEmpty()) {
+        if (qc.getProjections().isEmpty() && !selectsInstances) {
             PersistentProperty prop = qc.getPersistentEntity().getPropertyByName(c.getProperty());
             if (prop != null) {
                 ((QueryableCriteria) qc).getProjections().add(Projections.property(c.getProperty()));
@@ -250,10 +485,13 @@ public class PredicateGenerator {
         }
 
         Subquery<?> subquery = criteriaQuery.subquery(expectedType);
-        var creator = new JpaCriteriaQueryCreator(projectionList, criteriaBuilder, (GrailsHibernatePersistentEntity) qc.getPersistentEntity(), (DetachedCriteria) qc, conversionService);
+        var creator = subqueryCreator(projectionList, qc);
         creator.setParentContext(fromsByProvider);
 
         creator.populateSubquery((JpaSubQuery) subquery);
+        if (selectsInstances) {
+            selectInstances(subquery);
+        }
 
         if (c instanceof Query.EqualsAll) {
             return criteriaBuilder.equal(propertyPath, (Expression) criteriaBuilder.all(subquery));
@@ -384,8 +622,10 @@ public class PredicateGenerator {
             if (value instanceof QueryableCriteria qc) {
                 Class<?> expectedType = propertyPath != null ? propertyPath.getJavaType() : qc.getPersistentEntity().getJavaClass();
 
+                // the statement of an update or a delete compares with the instances of a subquery without a projection
+                boolean selectsInstances = comparedAsStatement && qc.getProjections().isEmpty();
                 // If the subquery has no projections, we default to projecting the SAME property name if available on the subquery entity
-                if (qc.getProjections().isEmpty() && propertyPath != null) {
+                if (qc.getProjections().isEmpty() && propertyPath != null && !selectsInstances) {
                     PersistentProperty prop = qc.getPersistentEntity().getPropertyByName(propertyName);
                     if (prop != null) {
                         ((QueryableCriteria) qc).getProjections().add(Projections.property(propertyName));
@@ -398,17 +638,30 @@ public class PredicateGenerator {
                 }
 
                 Subquery<?> subquery = criteriaQuery.subquery(expectedType);
-                var creator = new JpaCriteriaQueryCreator(projectionList, criteriaBuilder, (GrailsHibernatePersistentEntity) qc.getPersistentEntity(), (DetachedCriteria) qc, conversionService);
+                var creator = subqueryCreator(projectionList, qc);
                 creator.setParentContext(fromsByProvider);
 
                 creator.populateSubquery((JpaSubQuery) subquery);
+                if (selectsInstances) {
+                    selectInstances(subquery);
+                }
                 return propertyPath.in(subquery);
             }
 
             Collection<?> collection = value instanceof Collection ? (Collection<?>) value : Collections.singletonList(value);
+            boolean comparedWithNull = comparedAsStatement && collection.stream().anyMatch(Objects::isNull);
+            if (comparedWithNull) {
+                // the statement of an update or a delete binds a null of the list as it is, which a conversion rejects
+                collection = collection.stream().filter(Objects::nonNull).toList();
+            }
             List<Object> converted = collection.stream()
                 .map(v -> convertValue(entity, propertyName, v, propertyPath))
-                .collect(Collectors.toList());
+                .collect(Collectors.toCollection(ArrayList::new));
+            if (comparedWithNull && !isCollectionPath(propertyPath)) {
+                // the comparison with the null is unknown, as in the statement, so that it matches no row, also where
+                // the criteria negate the list
+                converted.add(null);
+            }
 
             if (isCollectionPath(propertyPath)) {
                 // For collection properties, we use "member of" for each value joined with OR
@@ -559,7 +812,7 @@ public class PredicateGenerator {
         if (pc.getValue() instanceof QueryableCriteria qc) {
             Class<?> expectedType = propertyPath != null ? propertyPath.getJavaType() : qc.getPersistentEntity().getJavaClass();
             Subquery<?> subquery = criteriaQuery.subquery(expectedType);
-            var creator = new JpaCriteriaQueryCreator(new Query.ProjectionList(), criteriaBuilder, (GrailsHibernatePersistentEntity) qc.getPersistentEntity(), (DetachedCriteria) qc, conversionService);
+            var creator = subqueryCreator(new Query.ProjectionList(), qc);
             creator.setParentContext(fromsByProvider);
 
             if (qc.getProjections().isEmpty() && propertyPath != null) {
@@ -604,12 +857,14 @@ public class PredicateGenerator {
         GrailsHibernatePersistentEntity entity) {
         Object value = pc.getValue();
         if (value == null) {
-            return criteriaBuilder.isNotNull(propertyPath);
+            // the statement of an update or a delete binds the null, and the comparison with it is unknown, so that it
+            // matches no row, also where the criteria negate it
+            return comparedAsStatement ? criteriaBuilder.notEqual(propertyPath, (Object) null) : criteriaBuilder.isNotNull(propertyPath);
         }
         if (value instanceof QueryableCriteria qc) {
             Class<?> expectedType = propertyPath != null ? propertyPath.getJavaType() : qc.getPersistentEntity().getJavaClass();
             Subquery<?> subquery = criteriaQuery.subquery(expectedType);
-            var creator = new JpaCriteriaQueryCreator(new Query.ProjectionList(), criteriaBuilder, (GrailsHibernatePersistentEntity) qc.getPersistentEntity(), (DetachedCriteria) qc, conversionService);
+            var creator = subqueryCreator(new Query.ProjectionList(), qc);
             creator.setParentContext(fromsByProvider);
 
             if (qc.getProjections().isEmpty() && propertyPath != null) {
@@ -626,9 +881,8 @@ public class PredicateGenerator {
             creator.populateSubquery((JpaSubQuery) subquery);
             return criteriaBuilder.or(criteriaBuilder.notEqual(propertyPath, subquery), criteriaBuilder.isNull(propertyPath));
         }
-        return criteriaBuilder.or(
-            criteriaBuilder.notEqual(propertyPath, convertComparisonValue(entity, pc.getProperty(), value, fromsByProvider, propertyPath)),
-            criteriaBuilder.isNull(propertyPath));
+        Predicate notEqual = criteriaBuilder.notEqual(propertyPath, convertComparisonValue(entity, pc.getProperty(), value, fromsByProvider, propertyPath));
+        return comparedAsStatement ? notEqual : criteriaBuilder.or(notEqual, criteriaBuilder.isNull(propertyPath));
     }
 
     @SuppressWarnings("unchecked")
@@ -639,7 +893,7 @@ public class PredicateGenerator {
         QueryableCriteria subqueryCriteria = exists.getSubquery();
         GrailsHibernatePersistentEntity subqueryEntity = (GrailsHibernatePersistentEntity) subqueryCriteria.getPersistentEntity();
         Subquery<?> subquery = criteriaQuery.subquery(subqueryEntity.getJavaClass());
-        var creator = new JpaCriteriaQueryCreator(new Query.ProjectionList(), criteriaBuilder, subqueryEntity, (DetachedCriteria) subqueryCriteria, conversionService);
+        var creator = subqueryCreator(new Query.ProjectionList(), subqueryCriteria);
         creator.setParentContext(fromsByProvider);
         creator.populateSubquery((JpaSubQuery) subquery);
         return criteriaBuilder.exists(subquery);
@@ -647,6 +901,11 @@ public class PredicateGenerator {
 
     private Object convertValue(GrailsHibernatePersistentEntity entity, String propertyName, Object value, Expression<?> propertyPath) {
         if (value == null) {
+            if (comparedAsStatement) {
+                // the statement of an update or a delete binds the null, and the comparison with it is unknown, so that
+                // it matches no row, also where the criteria negate it
+                return null;
+            }
             throw new ConfigurationException("Null value for property [" + propertyName + "] is not allowed in comparison criteria.");
         }
 

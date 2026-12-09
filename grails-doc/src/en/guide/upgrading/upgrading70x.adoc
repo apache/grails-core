@@ -1419,6 +1419,20 @@ With GORM for Hibernate, a where query, a detached criteria or a dynamic finder 
 * An unpaged criteria query whose `fetch` argument now fetches a collection can return an instance once per collection element. Previously a join type in that argument fetched nothing and did not multiply those rows. Its `totalCount` counts root instances when the requested collection join is applied through a subquery, so it can differ from the number of unpaged fetched rows.
 * A sort stored on the query with `sort()`, as in `Book.where { ... }.sort('author.name').list(fetch: [author: JoinType.LEFT])`, now uses the join type requested by the `fetch` argument. It also returns books without an author. The same holds for a nested association path. Request `JoinType.INNER` to keep leaving those books out.
 
+==== A dynamic finder refuses text after its operator
+
+A dynamic finder name with text after its last operator that the finder does not understand used to run as if the text
+were not there: `findAllByAgeGreaterThanOrderByName(18)` ran as `findAllByAgeGreaterThan(18)` and returned the rows
+unsorted, with no error. The finder now throws an `IllegalArgumentException` whose message names the `sort` and `order`
+arguments, which is how a finder is sorted: `findAllByAgeGreaterThan(18, [sort: 'name'])`. Search the application for
+finders that carry an `OrderBy` or other trailing text and move the sort into the arguments. A name that ends with
+`And` or `Or` after another expression, such as `findAllByNameAndAgeInListAnd`, ran as if the last operator were
+absent, and one that ends with the other operator, such as `findAllByNameAndAgeOr`, searched a property named `ageOr`;
+both are refused now, unless the entity has a property with that name, such as `bitwiseOr`, and a name that ends with the operator the finder joins with no longer matches a finder in a data service interface. Remove the operator. A finder that
+joins with one operator and has the other inside an expression, such as `findAllByNameAndAgeOrTitle`, searched a property named
+`ageOrTitle`; it is refused now unless the entity has a property of that name. Use only `And` or only `Or`, or a `where`
+query. Finder names without trailing text or a second operator are unchanged.
+
 ==== More GSP tags HTML-encode the attribute values they write
 
 These tags now HTML-encode the values they write into attributes, as `<g:link>` and `<g:textField>` already did and as these tags already encoded their other attributes:
@@ -1493,3 +1507,130 @@ one at any depth, such as the list `[{"id": 1e-1001}]`. The property gets a type
 a value that cannot be converted. Previously such a number was bound, or converted to the type of the property. A domain
 class action argument whose request body has such a number as its `id` is not looked up either, and is `null`, as when the
 lookup fails. Numbers with a scale of up to 1,000 either way are bound and looked up as before.
+
+==== Query arguments reach where queries and dynamic finders with Hibernate 5
+
+`findAll(Map queryParams, Closure whereCriteria)`, the dynamic finders and the `where` queries document the `readOnly`, `fetchSize`, `timeout` and `flushMode` arguments, but Hibernate 5 ignored them for these queries: `Person.where { age > 18 }.list(readOnly: true)`, `Person.findAll(readOnly: true) { age > 18 }` and `Person.findAllByAgeGreaterThan(18, [readOnly: true])` loaded modifiable entities (issue https://github.com/apache/grails-core/issues/16808[#16808]). They now apply, as they already did for `list(args)` and `createCriteria().list(args)`. For these queries and for `createCriteria().list(args)`, a `fetchSize` or `timeout` that is not a whole number, or a `flushMode` that is not the name of a Hibernate `FlushMode`, throws an `IllegalArgumentException` that names the argument, and the total of a paged list is read with the `flushMode` and `timeout` of the call, so a page read with `flushMode: 'MANUAL'` does not flush for its `totalCount` either. `list(args)` is unchanged: it still accepts a `timeout` such as `0.5`, and the total of `list(max: 10, flushMode: 'MANUAL')` is read with the default flush mode.
+
+To keep the earlier result, remove `readOnly`, `fetchSize`, `timeout` or `flushMode` from the call.
+
+==== A finder with `lock: false` no longer locks
+
+Before, with Hibernate 5, `findBy*`, `findAllBy*` and the other finders that take a `lock` argument ended in `for update` when the argument was `false`, as they did when it was `true`. A finder called with `[lock: params.boolean('lock')]`, for example, took a write lock for every request, whatever the parameter said.
+
+Now `lock: false` takes no lock, also after `lock(true)` on a query, and `lock: true` still takes a write lock. A query that was cached before it was asked to lock is cached again when it is asked not to.
+
+To keep the lock, pass `lock: true`. An application that relied on `lock: false` to lock has to say so.
+
+==== Enums, interfaces, traits and nested classes are not domain classes because they are under `grails-app/domain`
+
+As of Grails 7.0.18, an enum, an interface, a trait or a nested class is no longer treated as a domain class at compile time because its source file is under `grails-app/domain`. Such a class never became an entity there, but while it was compiled together with a domain class that has a property of its type, the property was taken for an association, and the domain class got an association id getter, such as `getStatusId()` for a `status` property. Compiled against the already compiled type, as in an incremental build or when the type comes from another module, the same domain class did not get the getter. The getter is no longer generated in either case, so the domain class is the same however it is compiled.
+
+A nested class that implements `GormEntity` or carries an entity annotation, such as `jakarta.persistence.Entity`, and an interface or a trait that extends `GormEntity`, are still domain classes, wherever they are declared.
+
+* Code that calls such a getter no longer compiles when it is statically compiled, and fails at runtime otherwise. The getter returned nothing useful for a type that is not an entity: read the property itself.
+
+==== A layout name cannot reach above grails-app/views
+
+A layout name that reaches above `grails-app/views` with `..` segments, such as `../../main`, or whose path still
+contains `%` once its `..` segments are applied, now names no layout, as a layout that does not exist does, and the
+page is rendered without one. This applies to a name from `<meta name="layout">`, the `layout` argument of `render`,
+`<g:applyLayout>` and a controller's `layout` property. Previously such a name was resolved as a view path. A name
+that uses `..` and stays in `grails-app/views`, such as `../shared/main` for `grails-app/views/shared/main.gsp`, works
+as before.
+
+==== A view or template name cannot reach above the directory it is looked up in
+
+A view, template or layout is looked up as a path in `grails-app/views` and, where it is not found there, at the root of
+the application (the project directory in development, the web application in a WAR). A name whose path reaches above
+that directory with `..` segments, such as the view `../../../main` given to `render`, or that contains `%`, now names
+no view, as a view that does not exist does. Nor does a name that a resource loader would read as a location of its own,
+such as `file:` or `classpath:` followed by a path, rather than as a path in the application, also once `/WEB-INF` or
+`grails-app/views` is removed from its start. A name that uses `..` and stays within it, such as `../shared/main`, works
+as before.
+
+==== A JSON or markup view name cannot reach above grails-app/views
+
+A JSON (`.gson`) or markup (`.gml`) view or template is resolved as a path in `grails-app/views`, or in the views
+directory of a binary plugin. A name whose path reaches above that directory with `..` segments, such as the view
+`../../../main` given to `render`, now names no view, as a view that does not exist does. A name that uses `..` and
+stays within it, such as `../shared/_item`, works as before.
+
+==== Log4j 2.25.6 serializes log events and messages in a new form
+
+Grails 7.0.18 manages Log4j 2.25.6, which changes the Java serialized form of `Log4jLogEvent`, `ParameterizedMessage`
+and some other log event and message classes. A log event or message serialized by Log4j 2.25.5 or earlier cannot be
+deserialized by 2.25.6, and one serialized by 2.25.6 cannot be deserialized by 2.25.5 or earlier.
+
+This affects only an application that has `log4j-core` on its classpath, for example through
+`spring-boot-starter-log4j2`, and serializes log events or messages with Java serialization: with the deprecated
+`SerializedLayout`, as a `SocketAppender` that sends events to another JVM can, or in its own code, with an
+`ObjectOutputStream` that writes them to a file, a database, a cache or a message queue. Logging with the default setup
+of a Grails application is not affected: it logs with Logback, and has only `log4j-api` and `log4j-to-slf4j` from
+Log4j, which pass log calls to SLF4J and serialize nothing.
+
+An affected application has to:
+
+* upgrade the applications that serialize the log events or messages together with those that deserialize them, since
+neither version reads the form of the other,
+* let the applications that deserialize them process the events and messages that are still queued, or delete those,
+before it upgrades, and
+* read serialized events and messages that it has stored and still needs with Log4j 2.25.5 or earlier before it
+upgrades, for example to write them out with a text or JSON layout.
+
+==== The `@info.app.*@` tokens are replaced in the integration test resources
+
+`grails-app/conf` is also a resource directory of the integration tests, and `processIntegrationTestResources` copied
+its `application.yml` without replacing the `@info.app.name@`, `@info.app.version@` and `@info.app.grailsVersion@`
+tokens, which `processResources` replaces in the main resources. That copy comes first on the classpath of the
+integration tests, so `info.app.name`, `info.app.version` and `info.app.grailsVersion`, and the name, version and
+Grails version of `grailsApplication.metadata`, were the tokens there, and whenever the application started, every
+plugin was logged as possibly not compatible with the Grails version `@info.app.grailsVersion@`.
+
+`processIntegrationTestResources` now replaces these tokens as `processResources` does, in the `*.groovy`, `*.yml` and
+`*.xml` files of the integration test resources that contain one, so the integration tests read the values of the
+application. The other files are copied unchanged. `grails-app/conf` stays a resource directory of the integration
+tests, so they get the same files as before, including the `spring/resources.groovy` of a plugin, which
+`processResources` of a plugin leaves out. `processResources` and `processIntegrationTestResources` run again when the
+name or version of the project or the Grails version changes. Before, `processResources` could stay up to date and keep
+the old values in `application.yml`.
+
+No setting keeps the tokens: a test that expects them gets the values of the application instead.
+
+==== The `@info.app.*@` tokens get the version that the build script sets, however early their task is realized
+
+`processResources` read the name and version of the project for the `@info.app.*@` tokens when the task was configured,
+which is when the build first realizes it. A build script that realized the task before it set `version`, for example
+with `tasks.withType(ProcessResources) { ... }` or `tasks.named('processResources').get()` above
+`version = '1.2.3'`, got `unspecified` as `info.app.version` in `application.yml`, and so as the version of
+`grailsApplication.metadata`.
+
+`processResources` now reads the tokens when it runs, so it gets the version that the build script sets, however early
+the build realizes it. `processIntegrationTestResources`, which replaces the tokens as of 7.0.18 (see above), reads
+them in the same way. A build that sets `version` in `gradle.properties`, as a generated application does, or before it
+realizes `processResources`, gets the same values as before. No setting keeps the old value.
+
+==== The database cleanup settings given to Gradle reach the tests
+
+The guide turns on the cleanup report and the placement check of `@DatabaseCleanup` with
+`./gradlew integrationTest -Dgrails.testing.cleanup.debug=true -Dgrails.testing.cleanup.validate=true`. The Grails
+Gradle plugin passes a `grails.` system property given to Gradle on to the tests without that prefix, here as
+`testing.cleanup.debug` and `testing.cleanup.validate`, but the cleanup read only the full names, so the command printed
+no report and checked nothing. As of Grails 7.0.18 the cleanup also reads the names without the prefix, when the tests
+do not get the property under its full name.
+
+* With `-Dgrails.testing.cleanup.validate=true` given to Gradle, a specification that has `@DatabaseCleanup` on a method
+that is not a feature method, such as `setup()` or `cleanupSpec()`, and not on its class, now fails with an
+`IllegalStateException` that names the method. Previously it ran, and the annotation on that method had no effect.
+Move the annotation to the feature methods that need the cleanup, or to the class.
+* With `-Dgrails.testing.cleanup.debug=true` given to Gradle, the tests now print the cleanup report after each cleanup.
+* A property that the tests get under its full name decides, as before, whatever is given to Gradle: one that a test
+task sets with `systemProperty('grails.testing.cleanup.validate', 'false')`, or one given to an IDE's test runner as a
+JVM option. To keep the earlier result, leave the property out of the Gradle command, or set it to `false` on the test
+task.
+* With the validation on, a feature method annotated with `@DatabaseCleanup` is now accepted. The check compared the
+names of the features with the names of the methods that Spock generates for them, so it rejected every annotated
+feature method, also when the validation was turned on under the full name.
+
+No compatibility setting is needed to keep the earlier result: the two properties already turn the report and the check
+on and off, and a test task that sets one to `false` under its full name keeps it off.
