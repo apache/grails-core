@@ -52,7 +52,7 @@ class NestedIdentifierOrderSqlSpec extends Specification {
                 'grails.gorm.leftJoinAssociationSort'          : leftJoinSort,
         ]
         final datastore = new HibernateDatastore(DatastoreUtils.createPropertyResolver(config),
-                NestedIdQuote, NestedIdOffer, NestedIdRelease, NestedIdJpaQuote, NestedIdJpaOffer, NestedIdJpaRelease, NestedIdJpaEdition)
+                NestedIdQuote, NestedIdOffer, NestedIdRelease, NestedIdKeyedRelease, NestedIdJpaQuote, NestedIdJpaOffer, NestedIdJpaRelease, NestedIdJpaEdition)
         NestedIdQuote.withTransaction {
             final first = new NestedIdRelease(name: 'R1').save(failOnError: true)
             final second = new NestedIdRelease(name: 'R2').save(failOnError: true)

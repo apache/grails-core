@@ -45,6 +45,7 @@ import org.hibernate.Criteria;
 import org.hibernate.FetchMode;
 import org.hibernate.LockMode;
 import org.hibernate.Metamodel;
+import org.hibernate.QueryException;
 import org.hibernate.Session;
 import org.hibernate.SessionFactory;
 import org.hibernate.TypeHelper;
@@ -66,6 +67,7 @@ import org.hibernate.criterion.Subqueries;
 import org.hibernate.engine.spi.SessionFactoryImplementor;
 import org.hibernate.internal.CriteriaImpl;
 import org.hibernate.persister.entity.EntityPersister;
+import org.hibernate.persister.entity.PropertyMapping;
 import org.hibernate.transform.ResultTransformer;
 import org.hibernate.type.ManyToOneType;
 import org.hibernate.type.Type;
@@ -1638,7 +1640,10 @@ public abstract class AbstractHibernateCriteriaBuilder extends GroovyObjectSuppo
      * as for an alias that the builder records. Hibernate also reads the identifier under the name
      * <code>id</code>, whatever the name of the identifier property, unless the associated class has
      * another property of that name. A foreign key that refers to a unique key of the associated class,
-     * not to its identifier, does not hold the identifier, so such an association is joined.
+     * not to its identifier, does not hold the identifier, so such an association is joined. So is an
+     * association for which Hibernate does not map the path, such as one that ignores a missing target
+     * for the name of its identifier property. An association that the criteria already join is ordered
+     * by the identifier of that join, which a distinct projection of the join selects.
      */
     private boolean isIdentifierThroughUnrecordedAlias(RequestedOrder requested) {
         String[] tokens = requested.tokens;
@@ -1646,7 +1651,7 @@ public abstract class AbstractHibernateCriteriaBuilder extends GroovyObjectSuppo
             return false;
         }
         String joinPath = GrailsHibernateUtil.getJoinPath(criteria, tokens[0]);
-        if (joinPath == null) {
+        if (joinPath == null || GrailsHibernateUtil.getJoinAlias(criteria, joinPath + '.' + tokens[1]) != null) {
             return false;
         }
         PersistentEntity entity = datastore.getMappingContext().getPersistentEntity(targetClass.getName());
@@ -1664,8 +1669,18 @@ public abstract class AbstractHibernateCriteriaBuilder extends GroovyObjectSuppo
                 !(EntityPersister.ENTITY_ID.equals(tokens[2]) && associatedEntity.getPropertyByName(EntityPersister.ENTITY_ID) == null)) {
             return false;
         }
-        Type type = ((SessionFactoryImplementor) sessionFactory).getMetamodel().entityPersister(entity.getName()).getPropertyType(tokens[1]);
-        return type instanceof ManyToOneType && ((ManyToOneType) type).isReferenceToPrimaryKey();
+        EntityPersister persister = ((SessionFactoryImplementor) sessionFactory).getMetamodel().entityPersister(entity.getName());
+        Type type = persister.getPropertyType(tokens[1]);
+        if (!(type instanceof ManyToOneType) || !((ManyToOneType) type).isReferenceToPrimaryKey() || !(persister instanceof PropertyMapping)) {
+            return false;
+        }
+        try {
+            ((PropertyMapping) persister).toType(tokens[1] + '.' + tokens[2]);
+            return true;
+        }
+        catch (QueryException e) {
+            return false;
+        }
     }
 
     /**
