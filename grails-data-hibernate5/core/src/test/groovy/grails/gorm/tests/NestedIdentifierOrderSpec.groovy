@@ -191,8 +191,10 @@ class NestedIdentifierOrderSpec extends GrailsDataTckSpec<GrailsDataHibernate5Tc
             order('offer.release.id')
         }
 
-        then:
-        thrown(SQLGrammarException)
+        then: 'the database refuses the order by the foreign key of the backup offer, the join with the alias offer'
+        final refused = thrown(SQLGrammarException)
+        refused.SQLException.errorCode == 90068
+        refused.SQLException.message =~ /(?i)Order by expression "OFFER\d+_\.RELEASE_ID" must be in the result list/
     }
 
     void 'a criteria query #form returns the quotes in the order of their offer'() {

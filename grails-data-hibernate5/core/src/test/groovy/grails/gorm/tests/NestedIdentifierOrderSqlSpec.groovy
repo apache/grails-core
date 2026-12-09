@@ -115,6 +115,30 @@ class NestedIdentifierOrderSqlSpec extends Specification {
         column = path.startsWith('offer.release.') ? 'release_id' : 'renamed_release_id'
     }
 
+    void 'with leftJoinAssociationSort #leftJoinSort, a criteria query with order(composite.id) reads both foreign key columns of the composite identifier and does not join the association'() {
+        given:
+        final datastore = createDatastore(leftJoinSort)
+        sqlCapture.statements.clear()
+
+        when:
+        NestedIdQuote.withTransaction {
+            NestedIdQuote.createCriteria().list {
+                order('composite.id')
+            }
+        }
+        final select = sqlCapture.statements*.toLowerCase().find { it.contains(' order by ') }
+
+        then:
+        (select =~ /order by this_\.\w*code asc, this_\.\w*revision asc/).find()
+        !select.contains(' join ')
+
+        cleanup:
+        datastore?.close()
+
+        where:
+        leftJoinSort << [false, true]
+    }
+
     void 'with leftJoinAssociationSort #leftJoinSort, a criteria query on JPA entities with a Hibernate left join alias offer, the arguments #arguments and order(#path) reads #reads'() {
         given:
         final datastore = createDatastore(leftJoinSort)
