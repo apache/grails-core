@@ -419,6 +419,12 @@ now brings Boot's `JsonMapper`, which Spring MVC's JSON converter then writes wi
 | Values of actions annotated `@ResponseBody`, written by Spring MVC as the body (see section 18)
 | `false`
 | `true` in Grails 10
+
+| `grails.mime.negotiation.spring`
+| `request.format`, `response.format`, `withFormat` and the format `respond` writes in, resolved with Spring MVC's
+content negotiation manager (see section 31)
+| `false`
+| `true` in Grails 10
 |===
 
 `request.JSON` and data binding parse a request body under different settings, so set
