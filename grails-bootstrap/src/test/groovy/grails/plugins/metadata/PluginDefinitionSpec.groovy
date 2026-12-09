@@ -48,12 +48,19 @@ class PluginDefinitionSpec extends Specification {
     void 'tools read immutable metadata without loading the implementation or its artefacts'() {
         when:
         def definition = PluginDefinition.read('catalog-probe', new StringReader('''
-            name=catalogProbe
-            class=missing.CatalogPlugin
-            version=3.7
-            grailsVersion=9.0 > *
-            dependsOn.other-plugin=2.0 > *
-            artefacts.Service=missing.ExampleService
+            {
+                "schemaVersion": 1,
+                "name": "catalogProbe",
+                "class": "missing.CatalogPlugin",
+                "version": "3.7",
+                "grailsVersion": "10.0 > *",
+                "dependsOn": {
+                    "other-plugin": "2.0 > *"
+                },
+                "artefacts": {
+                    "Service": ["missing.ExampleService"]
+                }
+            }
         '''))
 
         then:
@@ -62,7 +69,7 @@ class PluginDefinitionSpec extends Specification {
         definition.pluginVersion == '3.7'
         definition.providedClasses == ['missing.ExampleService']
         definition.dependsOn == [otherPlugin: '2.0 > *']
-        definition.grailsVersionRange == '9.0 > *'
+        definition.grailsVersionRange == '10.0 > *'
 
         when:
         definition.artefactsByType.Service.clear()
@@ -80,12 +87,13 @@ class PluginDefinitionSpec extends Specification {
         error.message.contains(field)
 
         where:
-        line                      | field
-        'format.version=2'        | 'format'
-        'name=probe'              | 'names no plugin class'
-        'name=mistake'            | 'name'
-        'loadAfter=other'         | "declares 'loadAfter', which Grails 10 no longer reads: rebuild the plugin with 'after'"
-        'loadBefore=other'        | "declares 'loadBefore', which Grails 10 no longer reads: rebuild the plugin with 'before'"
+        line                                                                      | field
+        '{"schemaVersion": 2, "name": "probe", "class": "p.ProbeGrailsPlugin"}'   | 'format'
+        '{"schemaVersion": 1, "name": "probe"}'                                   | 'names no plugin class'
+        '{"schemaVersion": 1, "name": "mistake", "class": "p.ProbeGrailsPlugin"}' | 'name'
+        '{"schemaVersion": 1, "name": "probe", "class": "p.P", "loadAfter": ["other"]}'  | "declares 'loadAfter', which Grails 10 no longer reads: rebuild the plugin with 'after'"
+        '{"schemaVersion": 1, "name": "probe", "class": "p.P", "loadBefore": ["other"]}' | "declares 'loadBefore', which Grails 10 no longer reads: rebuild the plugin with 'before'"
+        'format.version=1\nname=probe\n'                                          | 'JSON object'
     }
 
     void 'pluginExcludes are patterns of artefact class names'() {

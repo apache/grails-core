@@ -35,7 +35,7 @@ import grails.util.Environment;
  * A discovered Grails plugin: its {@link PluginDefinition}, its {@link Plugin} class, and the resources it was
  * found with. Discovery filters and orders plugins by these records, without creating them.
  *
- * <p>A plugin found on the class path has the {@code META-INF/grails/plugins/<name>/plugin.properties} it was
+ * <p>A plugin found on the class path has the {@code META-INF/grails/plugins/<name>/plugin.json} it was
  * read from as its descriptor resource; a plugin class registered directly has none, and its definition comes
  * from its {@link grails.plugins.metadata.GrailsPluginDescriptor}.</p>
  *
@@ -52,7 +52,7 @@ public final class PluginInfo {
     /**
      * @param definition the plugin's definition
      * @param pluginClass the class the definition names
-     * @param descriptorResource the {@code plugin.properties} the definition was read from, or {@code null} for a
+     * @param descriptorResource the {@code plugin.json} the definition was read from, or {@code null} for a
      *        plugin class registered directly
      * @param configResource the plugin's {@code plugin.yml} or {@code plugin.groovy}, or {@code null}
      * @throws PluginException if the class is not the {@code grails.plugins.Plugin} the definition names
@@ -83,7 +83,7 @@ public final class PluginInfo {
     }
 
     /**
-     * @return the {@code plugin.properties} the definition was read from, or {@code null} for a plugin class
+     * @return the {@code plugin.json} the definition was read from, or {@code null} for a plugin class
      *         registered directly
      */
     public @Nullable Resource getDescriptorResource() {

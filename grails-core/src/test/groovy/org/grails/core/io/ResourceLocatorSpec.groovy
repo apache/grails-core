@@ -75,19 +75,19 @@ class ResourceLocatorSpec extends Specification {
     }
 
     private static DefaultGrailsPlugin getBinaryPlugin() {
-        def pluginProps = '''
-            format.version=1
-            name=testBinary
-            version=1.0
-            class=org.grails.plugins.TestBinaryGrailsPlugin
+        def pluginJson = '''
+            {
+                "schemaVersion": 1,
+                "name": "testBinary",
+                "version": "1.0",
+                "class": "org.grails.plugins.TestBinaryGrailsPlugin"
+            }
         '''.stripIndent()
-        def resource = new MockBinaryPluginResource(pluginProps.bytes).tap {
+        def resource = new MockBinaryPluginResource(pluginJson.bytes).tap {
             relativesResources['static/css/main.css'] = new ByteArrayResource(''.bytes)
         }
-        def properties = new Properties()
-        properties.load(new StringReader(pluginProps))
         new DefaultGrailsPlugin(
-                new PluginInfo(PluginDefinition.fromProperties('testBinary', properties), TestBinaryGrailsPlugin, resource, null),
+                new PluginInfo(PluginDefinition.fromJson('testBinary', pluginJson), TestBinaryGrailsPlugin, resource, null),
                 new DefaultGrailsApplication().tap {
                     mainContext = new GenericApplicationContext()
                 }

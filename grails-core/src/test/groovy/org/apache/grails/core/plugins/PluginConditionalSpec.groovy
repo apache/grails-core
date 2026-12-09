@@ -306,10 +306,12 @@ class PluginConditionalSpec extends Specification {
         '''
         compileGroovy(pluginDir, [pluginSrc], [])
         writeDescriptor(pluginDir, 'gatedBeans', """
-            format.version=1
-            name=gatedBeans
-            class=com.example.GatedBeansGrailsPlugin
-            autoConfiguration=${GatedBeansSiblingAutoConfiguration.name}
+            {
+                "schemaVersion": 1,
+                "name": "gatedBeans",
+                "class": "com.example.GatedBeansGrailsPlugin",
+                "autoConfiguration": "${GatedBeansSiblingAutoConfiguration.name}"
+            }
         """)
         File imports = new File(pluginDir, 'META-INF/spring/org.springframework.boot.autoconfigure.AutoConfiguration.imports')
         imports.parentFile.mkdirs()

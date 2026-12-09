@@ -33,7 +33,7 @@ import java.lang.annotation.Target;
  * methods; everything known before the plugin runs is declared here, as constants.</p>
  *
  * <p>The compiler writes the annotation, with the plugin's version and the artefacts compiled with it,
- * to {@code META-INF/grails/plugins/<name>/plugin.properties} and lists the name in
+ * to {@code META-INF/grails/plugins/<name>/plugin.json} and lists the name in
  * {@code META-INF/grails/plugins.imports}. Discovery reads those files, so plugins are filtered and
  * ordered without being loaded or created.</p>
  *

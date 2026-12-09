@@ -242,7 +242,7 @@ class ClassEditorGrailsPlugin extends grails.plugins.Plugin {
         given: 'a plugin class whose class path holds a descriptor recording version 1.1, as a plugin jar does'
         Path descriptor = temp.resolve(PluginUtils.getPluginDescriptorPath('versioned'))
         Files.createDirectories(descriptor.parent)
-        Files.writeString(descriptor, 'format.version=1\nname=versioned\nclass=VersionedGrailsPlugin\nversion=1.1\n')
+        Files.writeString(descriptor, '{"schemaVersion":1,"name":"versioned","class":"VersionedGrailsPlugin","version":"1.1"}\n')
         Path imports = temp.resolve(PluginUtils.PLUGINS_IMPORTS_PATH)
         Files.writeString(imports, 'versioned\n')
         def loader = new GroovyClassLoader(new URLClassLoader([temp.toUri().toURL()] as URL[], GrailsPluginManagerTests.classLoader))

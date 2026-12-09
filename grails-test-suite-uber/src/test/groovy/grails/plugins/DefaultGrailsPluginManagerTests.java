@@ -175,10 +175,10 @@ public class DefaultGrailsPluginManagerTests {
         for (var entry : versionsByPrefix.entrySet()) {
             var name = entry.getKey().substring(0, 1).toLowerCase(Locale.ROOT) + entry.getKey().substring(1);
             imports.append(name).append('\n');
-            var descriptor = root.resolve("META-INF/grails/plugins/" + name + "/plugin.properties");
+            var descriptor = root.resolve("META-INF/grails/plugins/" + name + "/plugin.json");
             Files.createDirectories(descriptor.getParent());
-            Files.writeString(descriptor, "format.version=1\nname=" + name + "\nclass=" + entry.getKey() +
-                    "GrailsPlugin\nversion=" + entry.getValue() + "\n");
+            Files.writeString(descriptor, "{\"schemaVersion\":1,\"name\":\"" + name + "\",\"class\":\"" + entry.getKey() +
+                    "GrailsPlugin\",\"version\":\"" + entry.getValue() + "\"}\n");
         }
         Files.writeString(root.resolve("META-INF/grails/plugins.imports"), imports);
         return new GroovyClassLoader(new URLClassLoader(new URL[]{root.toUri().toURL()},

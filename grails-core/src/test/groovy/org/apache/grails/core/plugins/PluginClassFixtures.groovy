@@ -73,7 +73,7 @@ class PluginClassFixtures {
             Files.createDirectories(imports.parent)
             Files.writeString(imports, name + '\n', StandardOpenOption.CREATE, StandardOpenOption.APPEND)
             write(root, PluginUtils.getPluginDescriptorPath(name),
-                    "format.version=1\nname=${name}\nclass=${className}\nversion=${version}\n")
+                    """{"schemaVersion":1,"name":"${name}","class":"${className}","version":"${version}"}\n""")
         }
         new GroovyClassLoader(loaderOver(root))
     }

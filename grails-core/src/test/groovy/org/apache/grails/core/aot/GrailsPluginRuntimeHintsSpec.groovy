@@ -30,7 +30,7 @@ import org.grails.plugins.CoreGrailsPlugin
 
 /**
  * Covers the plugins being found in an image via {@code META-INF/grails/plugins.imports}
- * and per-plugin {@code META-INF/grails/plugins/<name>/plugin.properties} descriptors.
+ * and per-plugin {@code META-INF/grails/plugins/<name>/plugin.json} descriptors.
  */
 class GrailsPluginRuntimeHintsSpec extends Specification {
 
@@ -46,10 +46,11 @@ class GrailsPluginRuntimeHintsSpec extends Specification {
 
         def descriptor = new File(classpathRoot, PluginUtils.getPluginDescriptorPath(pluginName))
         descriptor.parentFile.mkdirs()
-        def content = new StringBuilder("format.version=1\nname=${pluginName}\nversion=1.0.0\n")
+        def content = new StringBuilder("""{"schemaVersion":1,"name":"${pluginName}","version":"1.0.0\"""")
         if (pluginClass) {
-            content.append("class=${pluginClass}\n")
+            content.append(""","class":"${pluginClass}\"""")
         }
+        content.append('}\n')
         descriptor.text = content.toString()
 
         if (withConfig) {
@@ -66,7 +67,7 @@ class GrailsPluginRuntimeHintsSpec extends Specification {
         new URLClassLoader([classpathRoot.toURI().toURL()] as URL[], getClass().classLoader)
     }
 
-    void 'the plugins.imports index and discovered plugin.properties descriptors are carried'() {
+    void 'the plugins.imports index and discovered plugin.json descriptors are carried'() {
         given:
             def loader = withDescriptor('example', CoreGrailsPlugin.name, true, true)
 
@@ -148,7 +149,7 @@ class GrailsPluginRuntimeHintsSpec extends Specification {
             imports.text = 'my-plugin\n'
             def descriptor = new File(classpathRoot, PluginUtils.getPluginDescriptorPath('myPlugin'))
             descriptor.parentFile.mkdirs()
-            descriptor.text = "format.version=1\nname=customAlias\nversion=1.0.0\nclass=${CoreGrailsPlugin.name}\n"
+            descriptor.text = """{"schemaVersion":1,"name":"customAlias","version":"1.0.0","class":"${CoreGrailsPlugin.name}"}\n"""
             def aliasedConfig = new File(classpathRoot, PluginUtils.getPluginConfigPath('customAlias', PluginUtils.PLUGIN_YML_CONFIG))
             aliasedConfig.parentFile.mkdirs()
             aliasedConfig.text = 'custom:\n  enabled: true\n'

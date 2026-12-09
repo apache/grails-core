@@ -53,7 +53,7 @@ import org.grails.compiler.beans.AutoConfigurationImportsWriter
  *
  * <p>An annotated class that is not a concrete {@code grails.plugins.Plugin} subclass is reported as an
  * error, as is a plugin that declares {@code doWithSpring}. Collected {@code @Artefact} classes compiled
- * in the same compilation are recorded in each plugin's {@code plugin.properties} subject to
+ * in the same compilation are recorded in each plugin's {@code plugin.json} subject to
  * {@code pluginExcludes}. The plugin version and optional configuration directory come from the
  * {@code grails.plugin.version} and {@code grails.plugin.configDir} processor options.</p>
  */

@@ -113,8 +113,8 @@ public class DefaultGrailsPluginTests extends AbstractGrailsMockTests {
                 imports.append(name).append('\n');
                 Path descriptor = temp.resolve(PluginUtils.getPluginDescriptorPath(name));
                 Files.createDirectories(descriptor.getParent());
-                Files.writeString(descriptor, "format.version=1\nname=" + name + "\nclass=" + className +
-                        "\nversion=" + classNameNameVersion[i + 2] + "\n");
+                Files.writeString(descriptor, "{\"schemaVersion\":1,\"name\":\"" + name + "\",\"class\":\"" + className +
+                        "\",\"version\":\"" + classNameNameVersion[i + 2] + "\"}\n");
             }
             Path importsFile = temp.resolve(PluginUtils.PLUGINS_IMPORTS_PATH);
             Files.createDirectories(importsFile.getParent());

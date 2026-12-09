@@ -108,7 +108,7 @@ class GrailsPluginGradlePlugin extends GrailsGradlePlugin {
 
     /**
      * Publishes no {@code grails-plugin.xml} sidecar. A Grails 9 plugin is described by the
-     * {@code META-INF/grails/plugins.imports} and {@code META-INF/grails/plugins/<name>/plugin.properties}
+     * {@code META-INF/grails/plugins.imports} and {@code META-INF/grails/plugins/<name>/plugin.json}
      * inside its jar.
      *
      * @since 9.0

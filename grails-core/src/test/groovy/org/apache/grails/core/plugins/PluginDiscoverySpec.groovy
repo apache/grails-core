@@ -36,14 +36,14 @@ import org.apache.grails.core.testing.support.LogCapture
 
 class PluginDiscoverySpec extends Specification {
 
-    private static File writePluginDescriptor(File root, String name, String propertiesContent) {
+    private static File writePluginDescriptor(File root, String name, String jsonContent) {
         File imports = new File(root, PluginUtils.PLUGINS_IMPORTS_PATH)
         imports.parentFile.mkdirs()
         imports.append("${name}\n")
 
         File descriptor = new File(root, PluginUtils.getPluginDescriptorPath(name))
         descriptor.parentFile.mkdirs()
-        descriptor.setText(propertiesContent.stripIndent(), 'UTF-8')
+        descriptor.setText(jsonContent.stripIndent(), 'UTF-8')
         descriptor
     }
 
@@ -71,16 +71,20 @@ class PluginDiscoverySpec extends Specification {
         descriptors.isEmpty()
     }
 
-    def 'captures the plugin class and provided class names grouped by artefact type from plugin.properties'() {
-        given: 'a plugin.properties descriptor with class and grouped artefact entries'
+    def 'captures the plugin class and provided class names grouped by artefact type from plugin.json'() {
+        given: 'a plugin.json descriptor with class and grouped artefact entries'
         def tempDir = File.createTempDir()
         writePluginDescriptor(tempDir, 'test', '''
-            format.version=1
-            name=test
-            version=1.0.0
-            class=com.example.TestGrailsPlugin
-            artefacts.Domain=com.example.MyDomainClass
-            artefacts.Service=com.example.MyService
+            {
+                "schemaVersion": 1,
+                "name": "test",
+                "version": "1.0.0",
+                "class": "com.example.TestGrailsPlugin",
+                "artefacts": {
+                    "Domain": ["com.example.MyDomainClass"],
+                    "Service": ["com.example.MyService"]
+                }
+            }
         ''')
         def classLoader = new URLClassLoader([tempDir.toURI().toURL()] as URL[], (ClassLoader) null)
 
@@ -106,14 +110,16 @@ class PluginDiscoverySpec extends Specification {
         tempDir.deleteDir()
     }
 
-    def 'fails on a plugin descriptor with an unsupported format.version'() {
-        given: 'a descriptor with an unsupported format version'
+    def 'fails on a plugin descriptor with an unsupported schemaVersion'() {
+        given: 'a descriptor with an unsupported schema version'
         def badDir = File.createTempDir()
         writePluginDescriptor(badDir, 'future', '''
-            format.version=99
-            name=future
-            version=1.0.0
-            class=com.example.FutureGrailsPlugin
+            {
+                "schemaVersion": 99,
+                "name": "future",
+                "version": "1.0.0",
+                "class": "com.example.FutureGrailsPlugin"
+            }
         ''')
         def classLoader = new URLClassLoader([badDir.toURI().toURL()] as URL[], (ClassLoader) null)
 
@@ -133,9 +139,11 @@ class PluginDiscoverySpec extends Specification {
         given: 'a classless descriptor, which a starter plugin used to be'
         def tempDir = File.createTempDir()
         writePluginDescriptor(tempDir, 'starterMetrics', '''
-            format.version=1
-            name=starterMetrics
-            version=2.1.0
+            {
+                "schemaVersion": 1,
+                "name": "starterMetrics",
+                "version": "2.1.0"
+            }
         ''')
         def classLoader = new URLClassLoader([tempDir.toURI().toURL()] as URL[], (ClassLoader) null)
 
@@ -162,7 +170,7 @@ class PluginDiscoverySpec extends Specification {
             jar.closeEntry()
         }
         File current = new File(tempDir, 'current')
-        writePluginDescriptor(current, 'current', 'format.version=1\nname=current\nclass=com.example.CurrentGrailsPlugin\n')
+        writePluginDescriptor(current, 'current', '{"schemaVersion":1,"name":"current","class":"com.example.CurrentGrailsPlugin"}\n')
         def classLoader = new URLClassLoader([current, earlierJar]*.toURI()*.toURL() as URL[], (ClassLoader) null)
 
         when:
@@ -183,7 +191,7 @@ class PluginDiscoverySpec extends Specification {
     def 'a grails-plugin.xml beside a plugins.imports does not stop discovery'() {
         given: 'a class path root with both, such as a jar built for Grails 9 that still carries the old file'
         def tempDir = File.createTempDir()
-        writePluginDescriptor(tempDir, 'both', 'format.version=1\nname=both\nclass=com.example.AbsentGrailsPlugin\n')
+        writePluginDescriptor(tempDir, 'both', '{"schemaVersion":1,"name":"both","class":"com.example.AbsentGrailsPlugin"}\n')
         new File(tempDir, 'META-INF/grails-plugin.xml').text = '<plugin name="both"/>'
         def classLoader = new URLClassLoader([tempDir.toURI().toURL()] as URL[], (ClassLoader) null)
 
@@ -203,7 +211,7 @@ class PluginDiscoverySpec extends Specification {
     def 'fails on a plugin descriptor whose plugin class is not on the class path'() {
         given:
         def tempDir = File.createTempDir()
-        writePluginDescriptor(tempDir, 'absent', 'format.version=1\nname=absent\nversion=1.0\nclass=com.example.AbsentGrailsPlugin\n')
+        writePluginDescriptor(tempDir, 'absent', '{"schemaVersion":1,"name":"absent","version":"1.0","class":"com.example.AbsentGrailsPlugin"}\n')
         def classLoader = new URLClassLoader([tempDir.toURI().toURL()] as URL[], (ClassLoader) null)
 
         when:
@@ -222,7 +230,7 @@ class PluginDiscoverySpec extends Specification {
     def 'fails on a plugin descriptor whose class is not a grails.plugins.Plugin'() {
         given: 'a descriptor naming a class that does not extend Plugin'
         def tempDir = File.createTempDir()
-        writePluginDescriptor(tempDir, 'notAPlugin', 'format.version=1\nname=notAPlugin\nversion=1.0\nclass=java.lang.String\n')
+        writePluginDescriptor(tempDir, 'notAPlugin', '{"schemaVersion":1,"name":"notAPlugin","version":"1.0","class":"java.lang.String"}\n')
         def classLoader = new URLClassLoader([tempDir.toURI().toURL()] as URL[], PluginDiscoverySpec.classLoader)
 
         when:
@@ -315,13 +323,17 @@ class PluginDiscoverySpec extends Specification {
         ''')
         def tempDir = File.createTempDir()
         writePluginDescriptor(tempDir, 'edgeMeta', '''
-            format.version=1
-            name=edgeMeta
-            version=1.0.0
-            class=EdgeMetaGrailsPlugin
-            grailsVersion=9.0.0 > *
-            dependsOn.core=
-            observe=spring-security-core, *,  
+            {
+                "schemaVersion": 1,
+                "name": "edgeMeta",
+                "version": "1.0.0",
+                "class": "EdgeMetaGrailsPlugin",
+                "grailsVersion": "10.0.0 > *",
+                "dependsOn": {
+                    "core": ""
+                },
+                "observe": ["spring-security-core", "*", " "]
+            }
         ''')
         def classLoader = new URLClassLoader([tempDir.toURI().toURL()] as URL[], gcl)
 
@@ -366,23 +378,23 @@ class PluginDiscoverySpec extends Specification {
             @grails.plugins.metadata.GrailsPluginDescriptor(after = ['fromAnnotation'])
             class DescribedGrailsPlugin extends grails.plugins.Plugin { }
         ''')
-        def props = new Properties()
-        props.load(new StringReader('''
-            format.version=1
-            name=described
-            version=1.0.0
-            grailsVersion=9.0.0 > *
-            class=DescribedGrailsPlugin
-            after=fromDescriptor
-        '''.stripIndent()))
-        def definition = PluginDefinition.fromProperties('described', props)
+        def definition = PluginDefinition.fromJson('described', '''
+            {
+                "schemaVersion": 1,
+                "name": "described",
+                "version": "1.0.0",
+                "grailsVersion": "10.0.0 > *",
+                "class": "DescribedGrailsPlugin",
+                "after": ["fromDescriptor"]
+            }
+        '''.stripIndent())
 
         when:
         def metadata = PluginUtils.createPluginInfo(pluginClass, definition, null)
 
         then: 'the compiled descriptor is the single source of the metadata'
         metadata.pluginVersion == '1.0.0'
-        metadata.grailsVersionRange == '9.0.0 > *'
+        metadata.grailsVersionRange == '10.0.0 > *'
         metadata.afterNames as List == ['fromDescriptor']
     }
 
@@ -407,7 +419,7 @@ class PluginDiscoverySpec extends Specification {
         given: 'a plugin with namespaced plugin.groovy, in the class path root of its class'
         def groovyDir = File.createTempDir()
         writePluginDescriptor(groovyDir, 'groovyConfigured',
-                'format.version=1\nname=groovyConfigured\nversion=1.0.0\nclass=GroovyConfiguredGrailsPlugin\n')
+                '{"schemaVersion":1,"name":"groovyConfigured","version":"1.0.0","class":"GroovyConfiguredGrailsPlugin"}\n')
         new File(groovyDir, PluginUtils.getPluginConfigPath('groovyConfigured', PluginUtils.PLUGIN_GROOVY_CONFIG)).text = 'starter.flag = true\n'
         def groovyLoader = new GroovyClassLoader(new URLClassLoader([groovyDir.toURI().toURL()] as URL[], PluginDiscoverySpec.classLoader))
         groovyLoader.parseClass('''
@@ -418,7 +430,7 @@ class PluginDiscoverySpec extends Specification {
         and: 'a plugin with both plugin.yml and plugin.groovy'
         def bothDir = File.createTempDir()
         writePluginDescriptor(bothDir, 'clashConfigured',
-                'format.version=1\nname=clashConfigured\nversion=1.0.0\nclass=ClashConfiguredGrailsPlugin\n')
+                '{"schemaVersion":1,"name":"clashConfigured","version":"1.0.0","class":"ClashConfiguredGrailsPlugin"}\n')
         new File(bothDir, PluginUtils.getPluginConfigPath('clashConfigured', PluginUtils.PLUGIN_YML_CONFIG)).text = 'starter:\n  flag: true\n'
         new File(bothDir, PluginUtils.getPluginConfigPath('clashConfigured', PluginUtils.PLUGIN_GROOVY_CONFIG)).text = 'starter.flag = true\n'
         def bothLoader = new GroovyClassLoader(new URLClassLoader([bothDir.toURI().toURL()] as URL[], PluginDiscoverySpec.classLoader))
@@ -459,10 +471,12 @@ class PluginDiscoverySpec extends Specification {
         given: 'a plugin class whose annotation declares the logical name bar, with its descriptor and plugin.yml'
         def tempDir = File.createTempDir()
         writePluginDescriptor(tempDir, 'bar', '''
-            format.version=1
-            name=bar
-            version=1.0.0
-            class=com.example.RenamedSourceGrailsPlugin
+            {
+                "schemaVersion": 1,
+                "name": "bar",
+                "version": "1.0.0",
+                "class": "com.example.RenamedSourceGrailsPlugin"
+            }
         ''')
         new File(tempDir, PluginUtils.getPluginConfigPath('bar', PluginUtils.PLUGIN_YML_CONFIG)).text = 'bar:\n  enabled: true\n'
         def classLoader = new GroovyClassLoader(new URLClassLoader([tempDir.toURI().toURL()] as URL[], PluginDiscoverySpec.classLoader))
@@ -501,10 +515,10 @@ class PluginDiscoverySpec extends Specification {
         '''.stripIndent()
         def alphaDesc = new File(tempDir, PluginUtils.getPluginDescriptorPath('alpha'))
         alphaDesc.parentFile.mkdirs()
-        alphaDesc.text = 'format.version=1\nname=alpha\nversion=1.0\nclass=com.example.AlphaGrailsPlugin\n'
+        alphaDesc.text = '{"schemaVersion":1,"name":"alpha","version":"1.0","class":"com.example.AlphaGrailsPlugin"}\n'
         def betaDesc = new File(tempDir, PluginUtils.getPluginDescriptorPath('betaStarter'))
         betaDesc.parentFile.mkdirs()
-        betaDesc.text = 'format.version=1\nname=betaStarter\nversion=1.0\nclass=com.example.BetaStarterGrailsPlugin\n'
+        betaDesc.text = '{"schemaVersion":1,"name":"betaStarter","version":"1.0","class":"com.example.BetaStarterGrailsPlugin"}\n'
         def classLoader = new URLClassLoader([tempDir.toURI().toURL()] as URL[], (ClassLoader) null)
 
         when: 'plugin descriptors are scanned'
@@ -690,7 +704,6 @@ class PluginDiscoverySpec extends Specification {
             PLUGINS_IMPORTS_PATH == 'META-INF/grails/plugins.imports'
             PLUGIN_DESCRIPTORS_PREFIX == 'META-INF/grails/plugins/'
             PLUGIN_JSON_FILE == 'plugin.json'
-            PLUGIN_PROPERTIES_FILE == 'plugin.properties'
             PLUGIN_VIEWS_FILE == 'views.properties'
             PLUGIN_YML_CONFIG == 'plugin.yml'
             PLUGIN_GROOVY_CONFIG == 'plugin.groovy'
@@ -709,7 +722,7 @@ class PluginDiscoverySpec extends Specification {
         }
         def roots = ['First', 'Second'].collect {
             def dir = File.createTempDir()
-            writePluginDescriptor(dir, 'conflictingId', "name=conflictingId\nversion=1\nclass=${it}ConflictGrailsPlugin\n")
+            writePluginDescriptor(dir, 'conflictingId', """{"schemaVersion":1,"name":"conflictingId","version":"1","class":"${it}ConflictGrailsPlugin"}\n""")
             dir
         }
         def loader = new URLClassLoader(roots*.toURI()*.toURL() as URL[], gcl)
@@ -739,10 +752,12 @@ class PluginDiscoverySpec extends Specification {
         def tempDirs = (1..2).collect { index ->
             def tempDir = File.createTempDir()
             writePluginDescriptor(tempDir, 'duplicateDescriptorProbe', '''
-                format.version=1
-                name=duplicateDescriptorProbe
-                version=1.0.0
-                class=DuplicateDescriptorProbeGrailsPlugin
+                {
+                    "schemaVersion": 1,
+                    "name": "duplicateDescriptorProbe",
+                    "version": "1.0.0",
+                    "class": "DuplicateDescriptorProbeGrailsPlugin"
+                }
             ''')
             tempDir
         }

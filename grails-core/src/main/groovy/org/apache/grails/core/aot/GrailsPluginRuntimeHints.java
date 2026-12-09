@@ -41,7 +41,7 @@ import org.apache.grails.core.plugins.PluginUtils;
 
 /**
  * Registers what finding and initializing plugins reads: the {@code META-INF/grails/plugins.imports}
- * index, each plugin's {@code META-INF/grails/plugins/<name>/plugin.properties} descriptor, its
+ * index, each plugin's {@code META-INF/grails/plugins/<name>/plugin.json} descriptor, its
  * namespaced configuration and view manifest when present, reflection hints for class-backed plugins
  * and their {@code @Conditional} condition implementations, and bytecode resources for meta-annotations
  * traversed during discovery.
@@ -129,7 +129,6 @@ public class GrailsPluginRuntimeHints implements RuntimeHintsRegistrar {
 
     private static void registerPluginResources(RuntimeHints hints, ClassLoader loader, String pluginName) {
         registerResourceIfPresent(hints, loader, PluginUtils.getPluginDescriptorPath(pluginName));
-        registerResourceIfPresent(hints, loader, PluginUtils.getLegacyPluginPropertiesPath(pluginName));
         registerResourceIfPresent(hints, loader, PluginUtils.getPluginConfigPath(pluginName, PluginUtils.PLUGIN_YML_CONFIG));
         registerResourceIfPresent(hints, loader, PluginUtils.getPluginConfigPath(pluginName, PluginUtils.PLUGIN_GROOVY_CONFIG));
         registerResourceIfPresent(hints, loader, PluginUtils.getPluginViewsPath(pluginName));

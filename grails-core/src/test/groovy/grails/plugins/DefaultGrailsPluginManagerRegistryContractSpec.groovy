@@ -110,7 +110,7 @@ class DefaultGrailsPluginManagerRegistryContractSpec extends Specification {
             imports << "${name}\n"
             File descriptor = new File(root, PluginUtils.getPluginDescriptorPath(name))
             descriptor.parentFile.mkdirs()
-            descriptor.text = "format.version=1\nname=${name}\nclass=${className}\nversion=1.0.0\n"
+            descriptor.text = """{"schemaVersion":1,"name":"${name}","class":"${className}","version":"1.0.0"}\n"""
         }
         def classLoader = new GroovyClassLoader(new URLClassLoader([root.toURI().toURL()] as URL[],
                 DefaultGrailsPluginManagerRegistryContractSpec.classLoader))

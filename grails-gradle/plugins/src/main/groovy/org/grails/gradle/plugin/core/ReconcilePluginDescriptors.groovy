@@ -34,7 +34,7 @@ import org.apache.grails.plugin.descriptor.PluginDescriptorWriter
 
 /**
  * Reconciles compiler-written plugin descriptors ({@code META-INF/grails/plugins.imports} and
- * {@code META-INF/grails/plugins/<name>/plugin.properties}) after incremental compilation.
+ * {@code META-INF/grails/plugins/<name>/plugin.json}) after incremental compilation.
  *
  * <p>When the only change is a deleted plugin or artefact source file that nothing else depends on,
  * Gradle's incremental Groovy compiler deletes the {@code .class} file and returns without invoking
@@ -117,9 +117,6 @@ class ReconcilePluginDescriptors implements Action<Task> {
         for (String name : pluginNames) {
             String prefix = PluginDescriptorWriter.PLUGIN_DESCRIPTORS_PREFIX + name + '/'
             File descriptorFile = new File(classesDir, prefix + PluginDescriptorWriter.PLUGIN_JSON_FILE)
-            if (!descriptorFile.isFile()) {
-                descriptorFile = new File(classesDir, prefix + PluginDescriptorWriter.PLUGIN_PROPERTIES_FILE)
-            }
             if (!descriptorFile.isFile()) {
                 return true
             }

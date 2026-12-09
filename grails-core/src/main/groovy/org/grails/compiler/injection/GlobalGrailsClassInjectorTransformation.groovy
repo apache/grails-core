@@ -63,7 +63,7 @@ import org.grails.io.support.UrlResource
  * injectors in {@code META-INF/grails.factories}.</p>
  *
  * <p>Plugin descriptors ({@code META-INF/grails/plugins.imports} and
- * {@code META-INF/grails/plugins/<name>/plugin.properties}) are written by
+ * {@code META-INF/grails/plugins/<name>/plugin.json}) are written by
  * {@link PluginDescriptorTransformation} once the compilation has written its classes.</p>
  *
  * @since 3.0

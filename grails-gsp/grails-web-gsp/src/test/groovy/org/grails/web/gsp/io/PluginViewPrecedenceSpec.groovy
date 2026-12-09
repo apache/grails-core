@@ -148,12 +148,10 @@ class PluginViewPrecedenceSpec extends Specification {
     }
 
     private DefaultGrailsPlugin binaryPlugin(String name) {
-        def text = "format.version=1\nname=${name}\nversion=1.0\nclass=org.grails.web.gsp.io.TestBinaryGrailsPlugin\n"
-        def properties = new Properties()
-        properties.load(new StringReader(text))
+        def text = """{"schemaVersion":1,"name":"${name}","version":"1.0","class":"org.grails.web.gsp.io.TestBinaryGrailsPlugin"}\n"""
         def descriptor = new MockBinaryPluginResource(text.bytes)
         descriptors[name] = descriptor
-        def info = new PluginInfo(PluginDefinition.fromProperties(name, properties), TestBinaryGrailsPlugin, descriptor, null)
+        def info = new PluginInfo(PluginDefinition.fromJson(name, text), TestBinaryGrailsPlugin, descriptor, null)
         new DefaultGrailsPlugin(info, new DefaultGrailsApplication())
     }
 

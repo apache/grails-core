@@ -227,17 +227,19 @@ class GrailsConventionGroovyPageLocatorSpec extends Specification {
 
     GrailsConventionGroovyPageLocator getPageLocator() {
         GrailsConventionGroovyPageLocator locator = new GrailsConventionGroovyPageLocator()
-        def str = '''format.version=1
-name=testBinary
-version=1.0
-class=org.grails.web.gsp.io.TestBinaryGrailsPlugin
-artefacts.Resource=org.grails.web.gsp.io.TestBinaryResource
+        def str = '''{
+  "schemaVersion": 1,
+  "name": "testBinary",
+  "version": "1.0",
+  "class": "org.grails.web.gsp.io.TestBinaryGrailsPlugin",
+  "artefacts": {
+    "Resource": ["org.grails.web.gsp.io.TestBinaryResource"]
+  }
+}
 '''
 
         def resource = new MockBinaryPluginResource(str.bytes)
-        def properties = new Properties()
-        properties.load(new StringReader(str))
-        def descriptor = new PluginInfo(grails.plugins.metadata.PluginDefinition.fromProperties('testBinary', properties), TestBinaryGrailsPlugin, resource, null)
+        def descriptor = new PluginInfo(grails.plugins.metadata.PluginDefinition.fromJson('testBinary', str), TestBinaryGrailsPlugin, resource, null)
         resource.relativesResources['static/css/main.css'] = new ByteArrayResource(''.bytes)
         def binaryPlugin = new DefaultGrailsPlugin(descriptor, new DefaultGrailsApplication())
         GroovyPageParser gpp = new GroovyPageParser("binaryView", "/test/binaryView.gsp", "/test/binaryView.gsp", new ByteArrayInputStream("hello world".bytes), "UTF-8", "HTML", null)

@@ -109,9 +109,6 @@ final class PluginAutoConfigurationOrder {
             String prefix = PluginDescriptorWriter.PLUGIN_DESCRIPTORS_PREFIX + name + '/'
             URL url = classLoader?.getResource(prefix + PluginDescriptorWriter.PLUGIN_JSON_FILE)
             if (url == null) {
-                url = classLoader?.getResource(prefix + PluginDescriptorWriter.PLUGIN_PROPERTIES_FILE)
-            }
-            if (url == null) {
                 return null
             }
             try {

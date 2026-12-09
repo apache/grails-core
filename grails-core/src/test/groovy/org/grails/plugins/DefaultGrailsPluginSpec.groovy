@@ -52,11 +52,15 @@ class DefaultGrailsPluginSpec extends Specification {
 
     @Shared
     String testBinary = '''
-    format.version=1
-    name=testBinary
-    version=1.0
-    class=org.grails.plugins.TestBinaryGrailsPlugin
-    artefacts.Domain=org.grails.plugins.TestBinaryResource
+    {
+        "schemaVersion": 1,
+        "name": "testBinary",
+        "version": "1.0",
+        "class": "org.grails.plugins.TestBinaryGrailsPlugin",
+        "artefacts": {
+            "Domain": ["org.grails.plugins.TestBinaryResource"]
+        }
+    }
     '''
 
     /** The plugin a descriptor on the class path describes, as discovery finds it. */
@@ -320,11 +324,15 @@ class DefaultGrailsPluginSpec extends Specification {
         PluginClassFixtures.compilePlugin(root.toPath(), 'fixture.manager.ManagerProbeGrailsPlugin')
         File descFile = new File(root, PluginUtils.getPluginDescriptorPath('managerProbe'))
         descFile.text = '''
-            format.version=1
-            name=managerProbe
-            version=1.2.0
-            class=fixture.manager.ManagerProbeGrailsPlugin
-            artefacts.Service=org.grails.plugins.TestBinaryResource
+            {
+                "schemaVersion": 1,
+                "name": "managerProbe",
+                "version": "1.2.0",
+                "class": "fixture.manager.ManagerProbeGrailsPlugin",
+                "artefacts": {
+                    "Service": ["org.grails.plugins.TestBinaryResource"]
+                }
+            }
         '''.stripIndent()
 
         def loader = PluginClassFixtures.loaderOver(root.toPath())
@@ -354,10 +362,15 @@ class DefaultGrailsPluginSpec extends Specification {
     def "activation uses the same complete definition as discovery"() {
         given:
         def descriptor = descriptorOf('''
-            name=testBinary
-            version=98.7
-            class=org.grails.plugins.TestBinaryGrailsPlugin
-            dependsOn.core=98.7
+            {
+                "schemaVersion": 1,
+                "name": "testBinary",
+                "version": "98.7",
+                "class": "org.grails.plugins.TestBinaryGrailsPlugin",
+                "dependsOn": {
+                    "core": "98.7"
+                }
+            }
         ''', null)
 
         when:
@@ -374,10 +387,12 @@ class DefaultGrailsPluginSpec extends Specification {
         File descFile = new File(root, PluginUtils.getPluginDescriptorPath('bar'))
         descFile.parentFile.mkdirs()
         descFile.text = '''
-            format.version=1
-            name=bar
-            version=1.0.0
-            class=org.grails.plugins.TestBinaryGrailsPlugin
+            {
+                "schemaVersion": 1,
+                "name": "bar",
+                "version": "1.0.0",
+                "class": "org.grails.plugins.TestBinaryGrailsPlugin"
+            }
         '''.stripIndent()
         File viewsFile = new File(root, PluginUtils.getPluginViewsPath('bar'))
         viewsFile.text = "/bar/index.gsp=${MyView.name}\n"

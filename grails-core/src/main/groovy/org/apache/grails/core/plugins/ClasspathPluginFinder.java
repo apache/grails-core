@@ -44,7 +44,7 @@ import grails.plugins.metadata.PluginDefinition;
 
 /**
  * Finds the Grails plugins on a class path: every name listed in a {@code META-INF/grails/plugins.imports},
- * read from its {@code META-INF/grails/plugins/<name>/plugin.properties}.
+ * read from its {@code META-INF/grails/plugins/<name>/plugin.json}.
  *
  * <p>A descriptor that cannot be read, that names a class which is not on the class path, or a class that
  * is not a {@code grails.plugins.Plugin}, fails discovery: the jar it came from is broken. The same plugin
