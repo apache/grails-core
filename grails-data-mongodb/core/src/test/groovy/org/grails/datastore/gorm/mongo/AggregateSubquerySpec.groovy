@@ -395,6 +395,43 @@ class AggregateSubquerySpec extends GrailsDataTckSpec<GrailsDataMongoTckManager>
         'notIn'  | { it.deleteAll() }
     }
 
+    void "a comparison of an embedded value with a subquery other than == is refused, in a read, an updateAll and a deleteAll, and changes no row"() {
+        given:
+        new AggSubHolder(name: 'Source', place: new AggSubPlace(postCode: '10000')).save(flush: true, failOnError: true)
+        new AggSubHolder(name: 'Missing').save(flush: true, failOnError: true)
+        manager.session.clear()
+        def selected = { -> new DetachedCriteria(AggSubHolder).build { eq('name', 'Source') }.property('place') }
+
+        when:
+        operation.call(new DetachedCriteria(AggSubHolder).build { ne('place', selected()) })
+
+        then:
+        InvalidDataAccessResourceUsageException e = thrown()
+        e.message.contains("'place'")
+        AggSubHolder.count() == 2
+
+        where:
+        operation << [{ it.list() }, { it.updateAll(name: 'Changed') }, { it.deleteAll() }]
+    }
+
+    void "a groupProperty subquery is rejected by name, as it would select no value and a notIn would match every row"() {
+        given:
+        seed()
+        def grouped = new DetachedCriteria(AggSubPerson).build { projections { groupProperty('age') } }
+        int before = AggSubPerson.count()
+
+        when:
+        operation.call(new DetachedCriteria(AggSubPerson).build { notIn('age', grouped) })
+
+        then:
+        InvalidDataAccessResourceUsageException e = thrown()
+        e.message.contains('groupProperty subquery form is not supported by MongoQuery')
+        AggSubPerson.count() == before
+
+        where:
+        operation << [{ it.list() }, { it.updateAll(firstName: 'Changed') }, { it.deleteAll() }]
+    }
+
     void "a membership in a subquery leaves out the row without a value, as SQL does, also inside a negation"() {
         given: 'two people with an age and one without, and a subquery that selects the age of the younger one'
         new AggSubPerson(firstName: 'Homer', age: 10).save(flush: true, failOnError: true)

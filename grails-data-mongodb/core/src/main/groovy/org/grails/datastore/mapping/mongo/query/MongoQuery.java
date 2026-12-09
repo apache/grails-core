@@ -521,7 +521,12 @@ public class MongoQuery extends BsonQuery implements QueryArgumentsAware {
             // an entity is compared by its identifier, as it is when it is given as the value of the comparison, but an
             // embedded value is the value itself: it has no identifier of its own to stand for it
             Object selected = rows.get(0);
-            Object value = entity.getPropertyByName(property.getProperty()) instanceof Embedded ? selected : resolveIdIfEntity(selected);
+            boolean embedded = entity.getPropertyByName(property.getProperty()) instanceof Embedded;
+            if (embedded && !(criterion instanceof Equals)) {
+                throw new InvalidDataAccessResourceUsageException("The embedded property '" + property.getProperty() +
+                        "' can be compared with a subquery by == only: an embedded value has no order, and != is not supported for it");
+            }
+            Object value = embedded ? selected : resolveIdIfEntity(selected);
             // a row without a value of the property is neither equal to the value nor different from it: the comparison is
             // unknown in SQL, and MongoDB matches such a row with != and with any comparison under a negation
             if (criterion instanceof Equals) {
@@ -582,12 +587,12 @@ public class MongoQuery extends BsonQuery implements QueryArgumentsAware {
     /**
      * An embedded value has no identifier of its own to stand for it in a list of values, and the query turns it into
      * one, so a membership of it in a subquery selects the wrong rows. The comparison of an embedded value with
-     * {@code ==} and {@code !=} is supported.
+     * {@code ==} is supported.
      */
     private void rejectEmbeddedMembership(String property) {
         if (entity.getPropertyByName(property) instanceof Embedded) {
             throw new InvalidDataAccessResourceUsageException("The embedded property '" + property + "' cannot be tested for " +
-                    "membership in a subquery: an embedded value has no identifier to compare. Compare it with == or !=");
+                    "membership in a subquery: an embedded value has no identifier to compare. Compare it with ==");
         }
     }
 
@@ -616,6 +621,10 @@ public class MongoQuery extends BsonQuery implements QueryArgumentsAware {
         if (projections != null && projections.size() == 1 &&
                 (projections.get(0) instanceof CountProjection || projections.get(0) instanceof CountDistinctProjection)) {
             throw unsupportedSubquery("count");
+        }
+        if (projections != null && projections.size() == 1 && projections.get(0) instanceof GroupPropertyProjection) {
+            // the pipeline has no stage for it, so the subquery would select nothing and a negated membership every row
+            throw unsupportedSubquery("groupProperty");
         }
     }
 
