@@ -5460,3 +5460,20 @@ feature method, also when the validation was turned on under the full name.
 
 No compatibility setting is needed to keep the earlier result: the two properties already turn the report and the check
 on and off, and a test task that sets one to `false` under its full name keeps it off.
+
+==== An incremental compile keeps every artefact of a plugin in `grails-plugin.xml`
+
+When a plugin is compiled incrementally, in an IDE or with Gradle's incremental Groovy compilation, or when a module
+with more than one plugin descriptor is built, Grails updates the `META-INF/grails-plugin.xml` that an earlier
+compilation wrote. That update could leave artefacts out. An artefact compiled after a descriptor that was written
+without any artefacts was not added, because the descriptor had no `<resources>` element to add it to. When one update
+added several artefacts, every entry it wrote named the last of them, so the others were missing. Grails registers the
+artefacts that the `<resource>` elements list, so such an artefact was not registered at runtime until a clean build.
+
+As of Grails 8.0.1 the update lists every artefact, as a clean build does. It also writes list values such as
+`loadAfter` and the layout as a clean build writes them, and keeps elements, attributes and namespace declarations
+that were added to the descriptor by hand.
+
+* A plugin built from clean is unaffected.
+* A build that cleaned the plugin to get all of its artefacts registered no longer needs to.
+* No setting keeps the earlier result, which differed from a clean build of the same sources.
