@@ -183,8 +183,8 @@ ext {
             'spock.version'                 : '2.3-groovy-4.0',
             'scribejava.version'            : '8.3.3',
             'sitemesh.version'              : '2.6.0',
-            'starter-sitemesh.version'      : '3.2.3',
-            'spring-webmvc-sitemesh.version': '3.2.3',
+            'starter-sitemesh.version'      : '3.2.4',
+            'spring-webmvc-sitemesh.version': '3.2.4',
             // Security: overrides spring-boot-dependencies (10.1.55). 10.1.62 fixes the Important CVE-2026-116600 (OWB
             // memory leak), CVE-2026-116830 (HTTP/2 frame size DoS), CVE-2026-118028 (RewriteValve rules that do not
             // stop processing) and CVE-2026-121649 (ExpiresFilter drops Cache-Control: private) and six Moderate or
