@@ -42,6 +42,9 @@ import spock.lang.Specification
 
 class GrailsWebRequestTaskDecoratorSpec extends Specification {
 
+    // The attribute Jetty sets on a request from the moment an error is sent until it has answered the error
+    private static final String JETTY_ERROR_CONTEXT = 'org.eclipse.jetty.server.error_context'
+
     void cleanup() {
         RequestContextHolder.resetRequestAttributes()
     }
@@ -196,8 +199,7 @@ class GrailsWebRequestTaskDecoratorSpec extends Specification {
         running.get(10, TimeUnit.SECONDS)
 
         then: 'the task had the request while it was live, and finds no web request once it has completed'
-        seen.live.is(request)
-        seen.detached == null
+        seen == [live: request, detached: null]
     }
 
     @Issue('https://github.com/apache/grails-core/issues/15851')
@@ -215,8 +217,7 @@ class GrailsWebRequestTaskDecoratorSpec extends Specification {
         runOnAnotherThread(decorated)
 
         then: 'it runs as outside a request, without reading the recycled request'
-        seen.webRequest == null
-        seen.attributes == null
+        seen == [webRequest: null, attributes: null]
     }
 
     @Issue('https://github.com/apache/grails-core/issues/15851')
@@ -235,7 +236,7 @@ class GrailsWebRequestTaskDecoratorSpec extends Specification {
         runOnAnotherThread(inner[0])
 
         then:
-        seen.webRequest == null
+        seen == [webRequest: null]
     }
 
     @Issue('https://github.com/apache/grails-core/issues/15851')
@@ -262,7 +263,7 @@ class GrailsWebRequestTaskDecoratorSpec extends Specification {
         runOnAnotherThread(decorated)
 
         then:
-        seen.request == null
+        seen == [request: null]
     }
 
     @Issue('https://github.com/apache/grails-core/issues/15851')
@@ -284,7 +285,7 @@ class GrailsWebRequestTaskDecoratorSpec extends Specification {
 
         then:
         request.asyncStarted
-        seen.webRequest == null
+        seen == [webRequest: null]
     }
 
     @Issue('https://github.com/apache/grails-core/issues/15851')
@@ -306,7 +307,7 @@ class GrailsWebRequestTaskDecoratorSpec extends Specification {
 
         then:
         request.asyncStarted
-        seen.webRequest == null
+        seen == [webRequest: null]
     }
 
     @Issue('https://github.com/apache/grails-core/issues/15851')
@@ -330,7 +331,68 @@ class GrailsWebRequestTaskDecoratorSpec extends Specification {
 
         then:
         noExceptionThrown()
-        seen.webRequest == null
+        seen == [webRequest: null]
+    }
+
+    @Issue('https://github.com/apache/grails-core/issues/15851')
+    void 'a task keeps its request while Jetty answers an error the request sent with the error page'() {
+        given: 'a task started before the request sends an error'
+        final request = bindRecyclableWebRequest()
+        final decorator = new GrailsWebRequestTaskDecorator()
+        final seen = [:]
+        final beforeError = decorator.decorate { seen.beforeError = GrailsWebRequest.lookup()?.currentRequest }
+
+        when: 'Jetty ends the dispatch that sent the error, before it answers the error'
+        request.setAttribute(JETTY_ERROR_CONTEXT, request.servletContext)
+        new TaskRequestListener().requestDestroyed(new ServletRequestEvent(request.servletContext, request))
+        runOnAnotherThread(beforeError)
+
+        then:
+        seen.beforeError.is(request)
+
+        when: 'it dispatches the error page, which starts a task'
+        new TaskRequestListener().requestInitialized(new ServletRequestEvent(request.servletContext, request))
+        final fromErrorPage = decorator.decorate { seen.fromErrorPage = GrailsWebRequest.lookup()?.currentRequest }
+        runOnAnotherThread(beforeError)
+        runOnAnotherThread(fromErrorPage)
+
+        then:
+        seen.beforeError.is(request)
+        seen.fromErrorPage.is(request)
+
+        when: 'Jetty ends the request once the error page has answered'
+        destroy(request)
+        runOnAnotherThread(beforeError)
+        runOnAnotherThread(fromErrorPage)
+
+        then:
+        seen == [beforeError: null, fromErrorPage: null]
+    }
+
+    @Issue('https://github.com/apache/grails-core/issues/15851')
+    void 'a task has its request again while Jetty answers an exception that ended a dispatch with the error page'() {
+        given: 'a task started before an exception ends the dispatch'
+        final request = bindRecyclableWebRequest()
+        final seen = [:]
+        final decorated = new GrailsWebRequestTaskDecorator().decorate {
+            seen.request = GrailsWebRequest.lookup()?.currentRequest
+        }
+
+        when: 'Jetty ends the dispatch, then sends the error for the exception and dispatches the error page'
+        new TaskRequestListener().requestDestroyed(new ServletRequestEvent(request.servletContext, request))
+        request.setAttribute(JETTY_ERROR_CONTEXT, request.servletContext)
+        new TaskRequestListener().requestInitialized(new ServletRequestEvent(request.servletContext, request))
+        runOnAnotherThread(decorated)
+
+        then:
+        seen.request.is(request)
+
+        when: 'Jetty ends the request once the error page has answered'
+        destroy(request)
+        runOnAnotherThread(decorated)
+
+        then:
+        seen == [request: null]
     }
 
     // Binds a web request of a request that, like Tomcat's, can no longer be used once it is recycled

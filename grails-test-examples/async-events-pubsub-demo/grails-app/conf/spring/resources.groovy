@@ -17,6 +17,16 @@
  *  under the License.
  */
 
+import org.springframework.boot.web.servlet.FilterRegistrationBean
+
+import pubsub.demo.TaskRequestFailureFilter
+
 // Place your Spring DSL code here
 beans = {
+    taskRequestFailureFilter(FilterRegistrationBean) {
+        filter = { TaskRequestFailureFilter filter ->
+            taskRequestService = ref('taskRequestService')
+        }
+        urlPatterns = ['/taskRequest/failedInFilter']
+    }
 }

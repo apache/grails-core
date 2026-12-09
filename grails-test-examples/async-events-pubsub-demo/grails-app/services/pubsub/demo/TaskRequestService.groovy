@@ -34,6 +34,8 @@ class TaskRequestService {
 
     final Map<String, Map<String, Object>> seen = new ConcurrentHashMap<>()
 
+    private final Map<String, ErrorRun> errorRuns = new ConcurrentHashMap<>()
+
     // A task that outlives the request: it takes the web request while the request is live, waits until the
     // container is done with the request, then binds a domain class as code outside a request does
     void readOnceCompleted(String name) {
@@ -89,6 +91,36 @@ class TaskRequestService {
         started.await(10, TimeUnit.SECONDS)
     }
 
+    // A task started before the request answers with an error: it reads the request while the error page answers it,
+    // then waits until the container is done with the request
+    void startBeforeError(String name) {
+        final run = new ErrorRun()
+        errorRuns[name] = run
+        seen[name] = run.seen
+        Promises.task {
+            run.answering.await(10, TimeUnit.SECONDS)
+            run.seen.beforeError = readThenAwaitCompletion(run.read)
+        }
+    }
+
+    // Answers the error of a request: lets the task started before the error read the request, and starts a task that
+    // reads it, as an error page that reports the error in the background does
+    void answerError(String name) {
+        final run = errorRuns.remove(name)
+        Promises.task {
+            run.seen.fromErrorPage = readThenAwaitCompletion(run.read)
+        }
+        run.answering.countDown()
+        run.read.await(10, TimeUnit.SECONDS)
+    }
+
+    private static Map<String, Object> readThenAwaitCompletion(CountDownLatch read) {
+        final result = [live: GrailsWebRequest.lookup()?.currentRequest?.getAttribute('model')] as Map<String, Object>
+        read.countDown()
+        result.detached = awaitCompletion()
+        result
+    }
+
     // Waits until the task runs outside the request, as it does once the container is done with the request
     private static boolean awaitCompletion() {
         long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10)
@@ -96,5 +128,12 @@ class TaskRequestService {
             Thread.sleep(10)
         }
         return GrailsWebRequest.lookup() == null
+    }
+
+    private static class ErrorRun {
+
+        final Map<String, Object> seen = new ConcurrentHashMap<>()
+        final CountDownLatch answering = new CountDownLatch(1)
+        final CountDownLatch read = new CountDownLatch(2)
     }
 }

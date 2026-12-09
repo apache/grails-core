@@ -23,12 +23,12 @@ import groovy.transform.PackageScope
 
 import jakarta.servlet.ServletRequest
 
-import grails.async.web.AsyncGrailsWebRequest
 import org.grails.web.servlet.mvc.GrailsWebRequest
 
 /**
  * Whether the container is done with the request that tasks were started during. The tasks share it through the
- * request, and {@link TaskRequestListener} completes it, so the web requests of the tasks are detached from then on.
+ * request, and {@link TaskRequestListener} completes it, so the web requests of the tasks are detached from then on,
+ * unless the container dispatches the request again.
  */
 @PackageScope
 @CompileStatic
@@ -68,36 +68,24 @@ class TaskRequestCompletion {
     }
 
     /**
-     * Completes the request that the container is about to recycle, unless its asynchronous processing may still
-     * be in progress.
-     *
-     * @param request the request the container has finished a dispatch of
+     * @param request a request
+     * @return the completion that the tasks started during the request share, or {@code null} when none has started
      */
-    static void destroyed(ServletRequest request) {
-        TaskRequestCompletion completion = (TaskRequestCompletion) request.getAttribute(ATTRIBUTE)
-        if (completion != null && !completion.completed && isDone(request)) {
-            completion.@completed = true
-        }
+    static TaskRequestCompletion find(ServletRequest request) {
+        return (TaskRequestCompletion) request.getAttribute(ATTRIBUTE)
     }
 
-    // Jetty also ends the dispatch that started asynchronous processing this way, while it is in progress, and
-    // Tomcat ends a request whose asynchronous processing completed before that dispatch returned while it still
-    // reports it as started. Spring's WebAsyncManager leaves the request once the processing completes, but the
-    // async web request of a controller's startAsync() and the processing of a promise leave their completion on
-    // it. When nothing says the processing has completed, the tasks keep the request, as before.
-    private static boolean isDone(ServletRequest request) {
-        boolean asyncStarted
-        try {
-            asyncStarted = request.asyncStarted
-        }
-        catch (IllegalStateException ignored) {
-            // Tomcat no longer tells once an error ended the asynchronous processing, as a timeout does
-            return true
-        }
-        if (!asyncStarted) {
-            return true
-        }
-        AsyncGrailsWebRequest asyncWebRequest = (AsyncGrailsWebRequest) request.getAttribute(AsyncGrailsWebRequest.WEB_REQUEST)
-        return asyncWebRequest?.asyncComplete || AsyncRequestSupport.isComplete(request)
+    /**
+     * Completes the request, as the container is done with it.
+     */
+    void complete() {
+        completed = true
+    }
+
+    /**
+     * Takes the completion back, as the container dispatches the request again.
+     */
+    void reopen() {
+        completed = false
     }
 }

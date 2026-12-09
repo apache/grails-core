@@ -18,9 +18,13 @@
  */
 
 import org.springframework.boot.web.servlet.FilterRegistrationBean
+import org.springframework.boot.web.servlet.ServletListenerRegistrationBean
+import org.springframework.core.Ordered
 
+import undertowapp.DispatchEndedListener
 import undertowapp.SpringMvcHandlers
 import undertowapp.StaticInitFailureFilter
+import undertowapp.TaskRequestFailureFilter
 
 beans = {
     staticInitFailureFilter(FilterRegistrationBean) {
@@ -28,4 +32,14 @@ beans = {
         urlPatterns = ['/staticInitFailure/*']
     }
     springMvcHandlers(SpringMvcHandlers)
+    // Registered before the listener of the async plugin, so Undertow tells it that a dispatch has ended after that one
+    dispatchEndedListener(ServletListenerRegistrationBean, new DispatchEndedListener()) {
+        order = Ordered.HIGHEST_PRECEDENCE
+    }
+    taskRequestFailureFilter(FilterRegistrationBean) {
+        filter = { TaskRequestFailureFilter filter ->
+            taskRequestService = ref('taskRequestService')
+        }
+        urlPatterns = ['/taskRequest/failedInFilter']
+    }
 }

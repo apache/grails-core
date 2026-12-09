@@ -57,6 +57,19 @@ class TaskRequestController {
         }
     }
 
+    // Answers with an error, which Tomcat answers with the error page before it ends this dispatch
+    def answeredByErrorPage() {
+        request.setAttribute('model', 'books')
+        request.setAttribute('run', params.run)
+        taskRequestService.startBeforeError(params.run)
+        render(status: 418)
+    }
+
+    def errorPage() {
+        taskRequestService.answerError((String) request.getAttribute('run'))
+        render(status: 418, text: 'answered by the error page')
+    }
+
     def seen() {
         render(contentType: 'application/json', text: JsonOutput.toJson(taskRequestService.seen))
     }

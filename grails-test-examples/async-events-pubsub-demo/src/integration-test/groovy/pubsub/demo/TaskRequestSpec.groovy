@@ -87,4 +87,40 @@ class TaskRequestSpec extends Specification implements HttpClientSupport {
             assert seen.startOnceCompleted == [detached: true, outside: true, title: 'Grails', bindingErrors: []]
         }
     }
+
+    @Issue('https://github.com/apache/grails-core/issues/15851')
+    void 'tasks keep the request while the error page answers an error the action sent, and run outside it once it has completed'() {
+        when: 'the action sends an error, which Tomcat answers with the error page before it ends the dispatch of the action'
+        final response = http('/taskRequest/answeredByErrorPage?run=answeredByErrorPage')
+
+        then:
+        response.assertEquals(418, 'answered by the error page')
+
+        and: 'a task started before the error and a task the error page started read the request while the error page answered'
+        new PollingConditions(timeout: 30).eventually {
+            final seen = http('/taskRequest/seen').json()
+            assert seen.answeredByErrorPage == [
+                    beforeError: [live: 'books', detached: true],
+                    fromErrorPage: [live: 'books', detached: true]
+            ]
+        }
+    }
+
+    @Issue('https://github.com/apache/grails-core/issues/15851')
+    void 'tasks keep the request while the error page answers an exception, and run outside it once it has completed'() {
+        when: 'a filter fails once it has started a task, and Tomcat answers the exception with the error page before it ends the dispatch'
+        final response = http('/taskRequest/failedInFilter?run=failedInFilter')
+
+        then:
+        response.assertEquals(418, 'answered by the error page')
+
+        and: 'a task started before the exception and a task the error page started read the request while the error page answered'
+        new PollingConditions(timeout: 30).eventually {
+            final seen = http('/taskRequest/seen').json()
+            assert seen.failedInFilter == [
+                    beforeError: [live: 'books', detached: true],
+                    fromErrorPage: [live: 'books', detached: true]
+            ]
+        }
+    }
 }

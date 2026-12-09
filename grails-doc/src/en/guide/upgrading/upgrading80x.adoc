@@ -5426,4 +5426,7 @@ As of Grails 8.0.1, once the container is done with the request, `GrailsWebReque
 
 * Work that runs while the request is live, or while its asynchronous processing is in progress, still has the request.
 * The request and the response themselves, and what the work took from them, can still not be used once the request has completed. Neither can the web request that `RequestContextHolder` holds, which stays bound until the work ends.
+* A workaround that drops the request at the start of such work, such as `RequestContextHolder.resetRequestAttributes()` in a task or a subscriber, is no longer needed for code that finds the request through `lookup()`, such as data binding. Keep it for work started during a request that Grails cannot tell has completed, which keeps its web request as in 8.0.0:
+** a request whose asynchronous processing ends with `complete()` rather than with a dispatch: on Jetty, processing started by a controller's `startAsync()` or by the servlet API's `request.startAsync()`, and on Tomcat, processing started by `request.startAsync()` that completes before the dispatch that started it returns;
+** on Jetty, a request that sends an error that no error page answers.
 * No setting keeps the earlier result: the web request that `lookup()` returned could no longer reach its request.

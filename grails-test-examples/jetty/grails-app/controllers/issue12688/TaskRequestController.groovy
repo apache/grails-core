@@ -18,6 +18,9 @@
  */
 package issue12688
 
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+
 import groovy.json.JsonOutput
 
 import grails.async.web.WebPromises
@@ -36,15 +39,30 @@ class TaskRequestController {
         render 'started'
     }
 
-    // Asynchronous processing: the task renders the response once the action has returned, and Jetty has ended
-    // the dispatch that started it
+    // Asynchronous processing: the task renders the response once Jetty has ended the dispatch that started it, and
+    // has told the listener of the async plugin
     def asynchronous() {
         request.setAttribute('model', 'books')
+        final dispatchEnded = new CountDownLatch(1)
+        request.setAttribute(DispatchEndedListener.LATCH, dispatchEnded)
         WebPromises.task {
-            sleep(300)
+            final ended = dispatchEnded.await(10, TimeUnit.SECONDS)
             GrailsWebRequest webRequest = GrailsWebRequest.lookup()
-            render "web request: ${webRequest != null}, model: ${request.getAttribute('model')}, run: ${params.run}"
+            render "dispatch ended: ${ended}, web request: ${webRequest != null}, model: ${request.getAttribute('model')}, run: ${params.run}"
         }
+    }
+
+    // Answers with an error, which Jetty answers with the error page once it has ended this dispatch
+    def answeredByErrorPage() {
+        request.setAttribute('model', 'books')
+        request.setAttribute('run', params.run)
+        taskRequestService.startBeforeError(params.run)
+        render(status: 418)
+    }
+
+    def errorPage() {
+        taskRequestService.answerError((String) request.getAttribute('run'))
+        render(status: 418, text: 'answered by the error page')
     }
 
     def seen() {
