@@ -367,6 +367,11 @@ A fix that changes a result on a maintenance branch or the next minor branch:
   an issue for each of those two steps, on the milestone of the release that makes the step. Each step adds its own
   note and updates the row.
 
+The notes and the skill entry compare releases. When the result a fix changes is one that only the branch has had
+since its last release, and the release that carries the fix gives the same result as that last release, no release
+differs from another: the fix adds no note to the release notes or the upgrade guide and no entry to the upgrade
+skill, and its pull request description names the unreleased change it undoes.
+
 A fix that goes only to the next major branch is a breaking change like any other there. It has one reviewer, and
 its description, its note in the upgrade guide and its entry in the upgrade skill say which results change.
 
