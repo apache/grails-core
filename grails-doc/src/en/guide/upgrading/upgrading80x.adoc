@@ -880,9 +880,6 @@ A GORM datastore implementation outside the Grails repository whose transaction 
 * **`bindData` can clear omitted included fields.**
 `bindData(target, source, [include: [...], clearMissing: true])` now clears included properties that are absent from the binding source. The behavior is opt-in, requires an `include` list, and does not apply globally. Existing `bindData` calls without `clearMissing: true` keep omitted fields unchanged.
 
-* **Data binding reads only the constraint accessors a class has.**
-To find the properties an object constrains `bindable: false`, Grails 8.0.0 also read a `constraintsMap` or `getConstraintsMap()` that only `propertyMissing` or `methodMissing` provides, and a `getMetaConstraintValue` method that only `methodMissing` provides on a constrained property. As of Grails 8.0.1, data binding reads these accessors only when the class declares or inherits them, or adds them through its metaclass, so a property that such an accessor marks `bindable: false` can now be bound. To keep it out of a bind, declare the accessor.
-
 * **GORM for MongoDB builds its indexes when the datastore starts, not when it is created.**
 Creating a `MongoDatastore` no longer connects to MongoDB or builds the declared indexes, whichever constructor creates it, including one given an application's own `MongoClient`. In an application Spring starts the datastore before `BootStrap` runs, so nothing changes there; code that creates a `MongoDatastore` itself and expects its indexes once the constructor returns has to call `start()`, although the first GORM query or save on a datastore nothing has started also starts it. See link:{mongodb5Guide}index.html#upgradeNotes[Upgrade Notes] in the GORM for MongoDB guide.
 
@@ -4929,6 +4926,14 @@ As of Grails 8.0.1, and 7.0.18 on the 7.0.x line, the lists of bindable properti
 * `bindData` with an `exclude` list, including the `bindData(target, source, List excludes)` overloads, keeps the generated list in effect in the permissive mode too and removes the excluded properties from it. Previously, in the permissive mode, an `exclude` list without an `include` list set the generated list aside, so that only the excluded properties were kept out.
 * A class that gets the lists now carries them as new `public static final` fields. A class that implements `Serializable` without declaring a `serialVersionUID`, such as a `Validateable` object kept in a persisted HTTP session or in a distributed cache, therefore gets a new default `serialVersionUID`, and instances serialized before the upgrade do not deserialize after it. Declare a `serialVersionUID` on such a class.
 * A controller compiled against a command object that was compiled without the lists, by an earlier version of Grails or without the data binding library, warns that the command object is bound without restriction and should be recompiled.
+
+==== Data binding reads only the constraint accessors a class has
+
+To find the properties an object constrains `bindable: false`, Grails 8.0.0 also read accessors that only `propertyMissing` or `methodMissing` provides: a `constraintsMap` or `constraints` property or a `getConstraintsMap()` method of the bound object, and a `metaConstraints` or `property` property or a `getMetaConstraintValue` method of each of its constrained properties. Grails 7 read none of these accessors when it bound an object. As of Grails 8.0.1, data binding reads them only when the class declares or inherits them, or adds them through its metaclass, so a property that only such a dynamically provided accessor marks `bindable: false` is bound again, as it was in Grails 7. Only an application that runs on Grails 8.0.0 sees a change.
+
+* Search the classes that are bound from request data for `propertyMissing` or `methodMissing` implementations that answer `constraintsMap`, `constraints`, `getConstraintsMap`, `metaConstraints`, `property` or `getMetaConstraintValue`.
+* To keep such a property out of a bind, declare the accessor in the class, or add it through the class's metaclass.
+* No setting keeps the 8.0.0 result, as the change restores the result of Grails 7.
 
 ==== An Exception Mapping Matches the Exception That Was Thrown Before Its Root Cause
 
