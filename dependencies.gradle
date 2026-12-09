@@ -41,7 +41,7 @@ ext {
             'jna.version'                   : '5.17.0',
             'jquery.version'                : '3.7.1',
             // Security: overrides spring-boot-dependencies (2.24.3). 2.25.5 fixes CVE-2026-49844 flagged against log4j-api.
-            'log4j2.version'                : '2.25.5',
+            'log4j2.version'                : '2.25.6',
             // Security: 3.6 fixes CVE-2026-116486, instantiators cached by class name, so that a shared instance on a
             // parent class loader returned an instance of a same-named class from another class loader.
             'objenesis.version'             : '3.6',
