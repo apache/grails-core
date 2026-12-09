@@ -1886,6 +1886,15 @@ When a plugin is compiled incrementally (in an IDE or with Gradle's incremental 
 
 # After the Upgrade
 
+## GORM for Hibernate 7: a not-equal comparison leaves out null rows, and an unresolved property is refused
+
+From 8.0.1 a comparison that says a property is not equal to a value does not return the rows whose property is `null`, whichever way the query is run. On Hibernate 7 this restores the result of Hibernate 5 and of Grails 7, which always left them out; Hibernate 5 is not changed. `where { qty != 2 }`, `ne('qty', 2)`, `findAllByQtyNotEqual(2)` and the negations `!(qty == 2)`, `not { eq('qty', 2) }`, `!(qty in [2])` and `findAllByQtyNotInList([2])` return the rows whose `qty` is something other than 2, as SQL does. The same holds inside `||`. Before, the same where query returned the rows with a `null` when it was read with `list()` or `count()` and left them out when it ran as `updateAll` or `deleteAll`; all the forms and operations now agree.
+
+- Search Hibernate 7 code for `!=`, `ne(...)`, `NotEqual` and `NotInList` on properties that can be `null`.
+- To keep the rows with a `null`, add an explicit test: `Item.where { qty != 2 || qty == null }.list()` or `Item.createCriteria().list { or { ne('qty', 2); isNull('qty') } }`.
+- A comparison in a subquery that names a property the query cannot resolve, a misspelling or a path through an association the entity does not have, was dropped from the query, so it restricted nothing. It now throws a `ConfigurationException` that names the property and the class: correct the name or the path, or remove the criterion.
+- No setting keeps the earlier results: the old ones differed between a read and a bulk write, or contradicted the call.
+
 ## Verification Checklist
 
 Run verification through public application behavior, not only compilation.
