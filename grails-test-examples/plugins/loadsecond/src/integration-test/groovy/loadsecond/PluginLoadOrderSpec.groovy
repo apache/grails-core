@@ -125,7 +125,7 @@ class PluginLoadOrderSpec extends Specification {
         def definition = pluginDiscovery.findPlugin('loadsecond').definition
 
         then: "the grails version constraint is the compiling Grails version or later"
-        definition.grailsVersionRange == "${GrailsUtil.grailsVersion} > *"
+        definition.grailsVersionRange == ">=${GrailsUtil.grailsVersion}"
     }
 
     // ========== Plugin Configuration Tests ==========

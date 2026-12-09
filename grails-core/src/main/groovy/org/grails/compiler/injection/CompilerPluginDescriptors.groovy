@@ -60,7 +60,7 @@ final class CompilerPluginDescriptors {
         String version = pluginVersion?.trim() ?: System.getProperty(BuildSettings.PLUGIN_VERSION)?.trim() ?: null
         String grailsVersion = Environment.grailsVersion
         List<PluginDefinition> definitions = PluginDescriptorWriter.scan(Collections.singleton(directory))
-                .definitions(version, grailsVersion, grailsVersion ? grailsVersion + ' > *' : null)
+                .definitions(version, grailsVersion, grailsVersion ? '>=' + grailsVersion : null)
         List<String> names = definitions ?
                 PluginDescriptorWriter.writeDescriptors(definitions, configFiles(), directory) : List.<String>of()
         for (String line : previous.drop(1)) {

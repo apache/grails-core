@@ -286,6 +286,7 @@ public class DefaultPluginDiscovery implements PluginDiscovery {
         for (var candidate : candidates) {
             registerPlugin(candidate);
         }
+        verifyGrailsVersionCompatibility(environment);
         removePluginsWithUnmetDependencies();
         if (!unmetDependencies.isEmpty()) {
             initialized = false;
@@ -405,6 +406,36 @@ public class DefaultPluginDiscovery implements PluginDiscovery {
         return message.toString();
     }
 
+    private void verifyGrailsVersionCompatibility(Environment environment) {
+        String targetGrailsVersion = applicationMeta != null ? applicationMeta.getGrailsVersion() : null;
+        if (targetGrailsVersion == null || targetGrailsVersion.isBlank()) {
+            targetGrailsVersion = grails.util.Environment.getGrailsVersion();
+        }
+        if (targetGrailsVersion == null || targetGrailsVersion.isBlank()) {
+            return;
+        }
+        boolean ignoreMismatch = Boolean.parseBoolean(
+                environment.getProperty("grails.plugin.ignoreVersionMismatch", "false"));
+        List<String> incompatible = new ArrayList<>();
+        for (var plugin : plugins.values()) {
+            if (!plugin.isGrailsVersionCompatible(targetGrailsVersion)) {
+                StringBuilder entry = new StringBuilder("- Grails plug-in [").append(plugin.getName()).append(']');
+                if (plugin.getPluginVersion() != null) {
+                    entry.append(" with version [").append(plugin.getPluginVersion()).append(']');
+                }
+                entry.append(" requires Grails version [").append(plugin.getGrailsVersionRange())
+                        .append("] but application runs Grails [").append(targetGrailsVersion).append(']');
+                incompatible.add(entry.toString());
+            }
+        }
+        if (!incompatible.isEmpty() && !ignoreMismatch) {
+            initialized = false;
+            throw new PluginException(
+                    "Grails plug-ins are incompatible with Grails version [" + targetGrailsVersion + "]:" +
+                            System.lineSeparator() + String.join(System.lineSeparator(), incompatible));
+        }
+    }
+
     private List<String> unresolvedDependencies(PluginInfo plugin) {
         var unresolvedDependencies = new ArrayList<String>();
         for (var name : plugin.getDependsOnNames()) {
@@ -517,7 +548,6 @@ public class DefaultPluginDiscovery implements PluginDiscovery {
                         new ClasspathPluginFinder.ConditionExclusion(pluginInfo.getDefinition(), reason));
                 continue;
             }
-            pluginInfo.isGrailsVersionCompatible(applicationMeta.getGrailsVersion());
             registered.add(pluginInfo);
         }
         return registered;

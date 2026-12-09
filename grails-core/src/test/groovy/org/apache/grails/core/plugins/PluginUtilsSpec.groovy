@@ -62,9 +62,18 @@ class PluginUtilsSpec extends Specification {
         '7.0.0'       | '7.0.0-RC1 > *'            || true
         '7.0.0-RC1'   | '7.0.0 > *'                || false
         '7.0.0-SNAPSHOT' | '7.0.0-SNAPSHOT > *'    || true
-        '7.0.5-M1'    | '7.0.3 > *'                || true
-        '7.0.0-M1'    | '7.0.0-M1'                 || true
-        '7.0.0-M2'    | '7.0.0-M1'                 || false
+        '7.0.5-M1'       | '7.0.3 > *'                || true
+        '7.0.0-M1'       | '7.0.0-M1'                 || true
+        '7.0.0-M2'       | '7.0.0-M1'                 || false
+        '9.0.0'          | '>=9.0.0 <10.0.0'          || true
+        '10.0.0'         | '>=9.0.0 <10.0.0'          || false
+        '9.5.0'          | '^9.0.0'                   || true
+        '10.0.0'         | '^9.0.0'                   || false
+        '9.1.3'          | '~9.1.0'                   || true
+        '9.2.0'          | '~9.1.0'                   || false
+        '9.5.0'          | '[9.0.0,10.0.0)'           || true
+        '10.0.0'         | '[9.0.0,10.0.0)'           || false
+        '10.5.0'         | '9.0.0 > 10.0.0'           || false
     }
 
     def "isPluginVersionCompatible handles null grailsVersion"() {

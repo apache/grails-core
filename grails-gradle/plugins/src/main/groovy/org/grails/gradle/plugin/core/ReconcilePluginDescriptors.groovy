@@ -90,7 +90,7 @@ class ReconcilePluginDescriptors implements Action<Task> {
 
         String version = pluginVersion?.orNull?.trim() ?: null
         String grailsVersion = Environment.grailsVersion
-        String defaultGrailsVersion = grailsVersion ? grailsVersion + ' > *' : null
+        String defaultGrailsVersion = grailsVersion ? '>=' + grailsVersion : null
         List<PluginDefinition> definitions = PluginDescriptorWriter.scan(Collections.singleton(classesDir))
                 .definitions(version, grailsVersion, defaultGrailsVersion)
         List<File> configFiles = configDirectory != null

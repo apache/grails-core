@@ -18,100 +18,287 @@
  */
 package grails.plugins
 
+import java.util.regex.Matcher
 import java.util.regex.Pattern
 
 import groovy.transform.CompileStatic
 
+/**
+ * Evaluates SemVer 2.0 version range expressions for Grails plugins and {@code grailsVersion}
+ * compatibility checks.
+ *
+ * <p>Supported expressions:</p>
+ * <ul>
+ *     <li>{@code *} — matches any version (including unversioned plugins)</li>
+ *     <li>Exact version: {@code 9.0.0}, {@code 9.0.0-RC1}</li>
+ *     <li>Comparators (space-separated AND): {@code >=9.0.0}, {@code >=9.0.0 <10.0.0}, {@code >9.0.0 <=9.5.0}</li>
+ *     <li>Disjunction (OR): {@code >=9.0.0 <10.0.0 || >=10.2.0}</li>
+ *     <li>Caret range: {@code ^9.1.2} ({@code >=9.1.2 <10.0.0}), {@code ^0.2.3} ({@code >=0.2.3 <0.3.0})</li>
+ *     <li>Tilde range: {@code ~9.1.2} ({@code >=9.1.2 <9.2.0}), {@code ~9} ({@code >=9.0.0 <10.0.0})</li>
+ *     <li>Interval notation: {@code [9.0.0,10.0.0)}, {@code [9.0.0,10.0.0]}, {@code (9.0.0,10.0.0)}, {@code [9.0.0,)}</li>
+ * </ul>
+ *
+ * <p>Pre-release qualifiers follow {@link VersionComparator} ordering
+ * ({@code M1 < M2 < RC1 < SNAPSHOT < final}) rather than stripping qualifiers.</p>
+ */
 @CompileStatic
 class GrailsVersionUtils {
 
-    private static final Pattern DIGITS_PATTERN = ~/\d+/
+    private static final Pattern INTERVAL_PATTERN = ~/^([\[\(])\s*([^,]*)\s*,\s*([^\)\]]*)\s*([\)\]])$/
+    private static final Pattern COMPARATOR_PATTERN = ~/^(>=|<=|==|>|<|=|\^|~)\s*(.+)$/
+    private static final Pattern LEGACY_RANGE_PATTERN = ~/^(\S+)\s+>\s+(\S+)$/
+    private static final Pattern NUMERIC_PART = ~/^(\d+)/
 
     /**
-     * Check if the required version is a valid for the given plugin version.
+     * Check if the candidate version satisfies the required version range expression.
      *
      * <p>A required version of {@code *}, which a dependency declared by name alone requires, accepts every
      * version. A plugin without a version, one compiled outside a build that sets it, cannot be checked against
      * any other range, so it meets only {@code *}.</p>
      *
-     * @param pluginVersion The plugin version, or {@code null} when it is unknown
-     * @param requiredVersion The required version
-     * @return true if it is valid
+     * @param pluginVersion The actual version, or {@code null} when unknown
+     * @param requiredVersion The required SemVer version range expression
+     * @return {@code true} if {@code pluginVersion} satisfies {@code requiredVersion}
      */
     static boolean isValidVersion(String pluginVersion, String requiredVersion) {
-        if (requiredVersion?.trim() == '*') {
-            return true
-        }
-        if (pluginVersion == null) {
+        if (requiredVersion == null) {
             return false
         }
-        def vc = new VersionComparator()
-        pluginVersion = trimTag(pluginVersion)
+        String trimmedRange = requiredVersion.trim()
+        if (trimmedRange == '*') {
+            return true
+        }
+        if (pluginVersion == null || pluginVersion.trim().isEmpty()) {
+            return false
+        }
+        String candidate = pluginVersion.trim()
+        VersionComparator comparator = new VersionComparator()
 
-        if (requiredVersion.indexOf('>') > -1) {
-            def tokens = requiredVersion.split('>')*.trim()
-            tokens = tokens.stream().collect({ String it -> trimTag(it) })
-            tokens << pluginVersion
-            tokens.sort(true, vc)
-
-            if (tokens[1] == pluginVersion) {
+        // Disjunction (OR): any branch satisfying the candidate matches
+        String[] branches = trimmedRange.split(/\s*\|\|\s*/)
+        for (String branch : branches) {
+            String expr = branch.trim()
+            if (expr && matchesBranch(candidate, expr, comparator)) {
                 return true
             }
         }
-        else if (pluginVersion.equals(trimTag(requiredVersion))) {
-            return true
-        }
-
         return false
     }
 
-    /**
-     * Returns true if rightVersion is greater than leftVersion
-     * @param leftVersion
-     * @param rightVersion
-     * @return
-     */
-    static boolean isVersionGreaterThan(String leftVersion, String rightVersion) {
-        if (leftVersion == rightVersion) return false
-        def versions = [leftVersion, rightVersion]
-        versions.sort(true, new VersionComparator())
-        return versions[1] == rightVersion
+    private static boolean matchesBranch(String candidate, String branch, VersionComparator comparator) {
+        if (branch == '*') {
+            return true
+        }
+        Matcher interval = INTERVAL_PATTERN.matcher(branch)
+        if (interval.matches()) {
+            return matchesInterval(candidate, interval.group(1) == '[', interval.group(2).trim(),
+                    interval.group(3).trim(), interval.group(4) == ']', comparator)
+        }
+        Matcher legacy = LEGACY_RANGE_PATTERN.matcher(branch)
+        if (legacy.matches()) {
+            String lower = legacy.group(1).trim()
+            String upper = legacy.group(2).trim()
+            boolean lowerOk = lower == '*' || comparator.compare(candidate, lower) >= 0
+            boolean upperOk = upper == '*' || comparator.compare(candidate, upper) <= 0
+            return lowerOk && upperOk
+        }
+
+        // Conjunction (AND): space-separated comparators (normalizing operator + space + version)
+        List<String> tokens = tokenizeComparators(branch)
+        if (tokens.isEmpty()) {
+            return false
+        }
+        for (String token : tokens) {
+            if (!matchesSingleToken(candidate, token, comparator)) {
+                return false
+            }
+        }
+        return true
     }
-    /**
-     * Returns the upper version of a Grails version number expression in a plugin
-     */
-    static String getUpperVersion(String pluginVersion) {
-        return getPluginVersionInternal(pluginVersion, 1)
+
+    private static List<String> tokenizeComparators(String branch) {
+        String[] raw = branch.split(/\s+/)
+        List<String> tokens = []
+        int i = 0
+        while (i < raw.length) {
+            String part = raw[i]
+            if (part in ['>=', '<=', '==', '>', '<', '=', '^', '~'] && i + 1 < raw.length) {
+                tokens.add(part + raw[i + 1])
+                i += 2
+            } else {
+                tokens.add(part)
+                i++
+            }
+        }
+        return tokens
+    }
+
+    private static boolean matchesSingleToken(String candidate, String token, VersionComparator comparator) {
+        if (token == '*') {
+            return true
+        }
+        Matcher m = COMPARATOR_PATTERN.matcher(token)
+        if (m.matches()) {
+            String op = m.group(1)
+            String target = m.group(2).trim()
+            if (target == '*') {
+                return true
+            }
+            switch (op) {
+                case '>=':
+                    return comparator.compare(candidate, target) >= 0
+                case '>':
+                    return comparator.compare(candidate, target) > 0
+                case '<=':
+                    return comparator.compare(candidate, target) <= 0
+                case '<':
+                    return comparator.compare(candidate, target) < 0
+                case '=':
+                case '==':
+                    return comparator.compare(candidate, target) == 0
+                case '^':
+                    return matchesCaret(candidate, target, comparator)
+                case '~':
+                    return matchesTilde(candidate, target, comparator)
+            }
+        }
+        return comparator.compare(candidate, token) == 0
+    }
+
+    private static boolean matchesInterval(String candidate, boolean lowerInclusive, String lower,
+            String upper, boolean upperInclusive, VersionComparator comparator) {
+        if (lower && lower != '*') {
+            int cmp = comparator.compare(candidate, lower)
+            if (lowerInclusive ? cmp < 0 : cmp <= 0) {
+                return false
+            }
+        }
+        if (upper && upper != '*') {
+            int cmp = comparator.compare(candidate, upper)
+            if (upperInclusive ? cmp > 0 : cmp >= 0) {
+                return false
+            }
+        }
+        return true
+    }
+
+    private static boolean matchesCaret(String candidate, String base, VersionComparator comparator) {
+        if (comparator.compare(candidate, base) < 0) {
+            return false
+        }
+        int[] parts = parseCoreParts(base)
+        String upperBound
+        if (parts[0] > 0) {
+            upperBound = "${parts[0] + 1}.0.0-M0"
+        } else if (parts[1] > 0) {
+            upperBound = "0.${parts[1] + 1}.0-M0"
+        } else {
+            upperBound = "0.0.${parts[2] + 1}-M0"
+        }
+        return comparator.compare(candidate, upperBound) < 0
+    }
+
+    private static boolean matchesTilde(String candidate, String base, VersionComparator comparator) {
+        if (comparator.compare(candidate, base) < 0) {
+            return false
+        }
+        String core = base.contains('-') ? base.substring(0, base.indexOf('-')) : base
+        String[] rawParts = core.split(/\./)
+        int[] parts = parseCoreParts(base)
+        String upperBound = rawParts.length == 1
+                ? "${parts[0] + 1}.0.0-M0"
+                : "${parts[0]}.${parts[1] + 1}.0-M0"
+        return comparator.compare(candidate, upperBound) < 0
+    }
+
+    private static int[] parseCoreParts(String version) {
+        String core = version.contains('-') ? version.substring(0, version.indexOf('-')) : version
+        String[] tokens = core.split(/\./)
+        int[] parts = [0, 0, 0] as int[]
+        for (int i = 0; i < Math.min(3, tokens.length); i++) {
+            Matcher m = NUMERIC_PART.matcher(tokens[i])
+            if (m.find()) {
+                parts[i] = Integer.parseInt(m.group(1))
+            }
+        }
+        return parts
     }
 
     /**
-     * Returns the lower version of a Grails version number expression in a plugin
+     * Returns true if rightVersion is greater than leftVersion.
+     */
+    static boolean isVersionGreaterThan(String leftVersion, String rightVersion) {
+        if (leftVersion == rightVersion) {
+            return false
+        }
+        return new VersionComparator().compare(leftVersion, rightVersion) < 0
+    }
+
+    /**
+     * Returns the upper version bound of a range expression, or {@code *} when unbounded.
+     */
+    static String getUpperVersion(String pluginVersion) {
+        if (!pluginVersion) {
+            return '*'
+        }
+        String trimmed = pluginVersion.trim()
+        Matcher interval = INTERVAL_PATTERN.matcher(trimmed)
+        if (interval.matches()) {
+            return interval.group(3).trim() ?: '*'
+        }
+        Matcher legacy = LEGACY_RANGE_PATTERN.matcher(trimmed)
+        if (legacy.matches()) {
+            return legacy.group(2).trim()
+        }
+        for (String token : tokenizeComparators(trimmed)) {
+            if (token.startsWith('<=')) {
+                return token.substring(2).trim()
+            }
+            if (token.startsWith('<')) {
+                return token.substring(1).trim()
+            }
+        }
+        if (trimmed.startsWith('>=')) {
+            return '*'
+        }
+        if (trimmed.startsWith('>')) {
+            return '*'
+        }
+        return trimmed
+    }
+
+    /**
+     * Returns the lower version bound of a range expression.
      */
     static String getLowerVersion(String pluginVersion) {
-        return getPluginVersionInternal(pluginVersion, 0)
+        if (!pluginVersion) {
+            return '*'
+        }
+        String trimmed = pluginVersion.trim()
+        Matcher interval = INTERVAL_PATTERN.matcher(trimmed)
+        if (interval.matches()) {
+            return interval.group(2).trim() ?: '*'
+        }
+        Matcher legacy = LEGACY_RANGE_PATTERN.matcher(trimmed)
+        if (legacy.matches()) {
+            return legacy.group(1).trim()
+        }
+        for (String token : tokenizeComparators(trimmed)) {
+            if (token.startsWith('>=')) {
+                return token.substring(2).trim()
+            }
+            if (token.startsWith('>')) {
+                return token.substring(1).trim()
+            }
+            if (token.startsWith('^') || token.startsWith('~')) {
+                return token.substring(1).trim()
+            }
+        }
+        return trimmed
     }
 
     static boolean supportsAtLeastVersion(String pluginVersion, String requiredVersion) {
-        def lowerVersion = getLowerVersion(pluginVersion)
-        lowerVersion != '*' && isValidVersion(lowerVersion, "$requiredVersion > *")
-    }
-
-    private static getPluginVersionInternal(String pluginVersion, Integer index) {
-        if (pluginVersion.indexOf('>') > -1) {
-            def tokens = pluginVersion.split('>')*.trim()
-            return tokens[index].trim()
-        }
-
-        return pluginVersion.trim()
-    }
-
-    private static String trimTag(String pluginVersion) {
-        def i = pluginVersion.indexOf('-')
-        if (i > -1) {
-            pluginVersion = pluginVersion[0..i - 1]
-        }
-        def tokens = pluginVersion.split(/\./)
-
-        return tokens.findAll { String it -> DIGITS_PATTERN.matcher(it).matches() || it == '*' }.join('.')
+        String lowerVersion = getLowerVersion(pluginVersion)
+        lowerVersion != '*' && isValidVersion(lowerVersion, ">=${requiredVersion}")
     }
 }

@@ -1156,6 +1156,44 @@ class PluginDiscoverySpec extends Specification {
         discovery.findPluginObservers(discovery.findPlugin('watchAll')).empty
     }
 
+    def 'enforces grailsVersion compatibility during discovery and allows opt-out via property'() {
+        given: 'a plugin requiring a future Grails major version'
+        def gcl = new GroovyClassLoader()
+        def futurePlugin = gcl.parseClass('''
+            @grails.plugins.metadata.GrailsPluginDescriptor(grailsVersion = '>=99.0.0 <100.0.0')
+            class FutureVersionGrailsPlugin extends grails.plugins.Plugin { }
+        ''')
+
+        when: 'discovery runs normally'
+        directDiscovery(futurePlugin).init(new StandardEnvironment())
+
+        then: 'discovery fails with a clear incompatibility error naming the plugin and range'
+        def e = thrown(PluginException)
+        e.message.contains('futureVersion')
+        e.message.contains('>=99.0.0 <100.0.0')
+
+        when: 'discovery runs with grails.plugin.ignoreVersionMismatch=true'
+        def env = new StandardEnvironment()
+        env.propertySources.addFirst(new MapPropertySource('test', ['grails.plugin.ignoreVersionMismatch': 'true']))
+        def allowed = directDiscovery(futurePlugin)
+        allowed.init(env)
+
+        then: 'the plugin loads when mismatch enforcement is explicitly disabled'
+        allowed.pluginsInTopologicalOrder*.name == ['futureVersion']
+
+        when: 'the incompatible plugin is excluded via grails.plugin.excludes'
+        def excludedEnv = new StandardEnvironment()
+        excludedEnv.propertySources.addFirst(new MapPropertySource('test', ['grails.plugin.excludes': 'futureVersion']))
+        def excluded = directDiscovery(futurePlugin)
+        excluded.init(excludedEnv)
+
+        then: 'an inactive incompatible plugin does not stop startup'
+        excluded.pluginsInTopologicalOrder.empty
+
+        cleanup:
+        gcl.close()
+    }
+
     private static DefaultPluginDiscovery directDiscovery(Class<?>... pluginClasses) {
         new DefaultPluginDiscovery(pluginClasses).tap {
             loadPluginsFromClasspath = false

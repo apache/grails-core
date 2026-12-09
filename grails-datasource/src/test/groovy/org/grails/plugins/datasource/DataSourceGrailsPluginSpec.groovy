@@ -55,7 +55,7 @@ class DataSourceGrailsPluginSpec extends Specification {
         then:
         definition.pluginClass == DataSourceGrailsPlugin.name
         definition.pluginVersion
-        definition.grailsVersionRange == definition.pluginVersion + ' > *'
+        definition.grailsVersionRange == '>=' + definition.pluginVersion
         definition.dependsOn == [core: definition.pluginVersion]
         new DefaultGrailsPlugin(DataSourceGrailsPlugin, new DefaultGrailsApplication()).getDependentVersion('core') == definition.pluginVersion
     }

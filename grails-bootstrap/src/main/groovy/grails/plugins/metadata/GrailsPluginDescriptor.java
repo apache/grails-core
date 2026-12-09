@@ -41,8 +41,8 @@ import java.lang.annotation.Target;
  * version range in {@link #dependsOn()} or {@link #grailsVersion()} may refer to it as
  * {@code ${plugin.version}} (for example {@code dependsOn = "core:${plugin.version}"} for a plugin
  * released with the Grails version it requires) or to the Grails version compiled against as
- * {@code ${grails.version}} (for example {@code dependsOn = "core:${grails.version} > *"} or
- * {@code grailsVersion = "${grails.version} > 10.0"}).</p>
+ * {@code ${grails.version}} (for example {@code dependsOn = "core:>=${grails.version}"} or
+ * {@code grailsVersion = ">=${grails.version} <10.0.0"}).</p>
  *
  * <p>Spring {@code @Conditional} annotations that depend on the environment, classpath, or resources
  * (such as {@code @ConditionalOnProperty}, {@code @ConditionalOnClass}, {@code @Profile},
@@ -69,7 +69,8 @@ public @interface GrailsPluginDescriptor {
     String name() default "";
 
     /**
-     * The supported Grails version range expression (for example {@code "9.0.0 > *"}).
+     * The supported Grails version range expression in SemVer range syntax (for example
+     * {@code ">=9.0.0"}, {@code ">=9.0.0 <10.0.0"}, {@code "^9.0.0"}, or {@code "[9.0.0,10.0.0)"}).
      *
      * @return the Grails version range, or an empty string for the version of Grails the plugin is
      *         compiled against and any later version
@@ -101,7 +102,7 @@ public @interface GrailsPluginDescriptor {
 
     /**
      * Required plugin dependencies, formatted as {@code "<pluginName>:<versionRange>"}
-     * (for example {@code "core:9.0.0 > *"}) or {@code "<pluginName>"} when any version is accepted.
+     * (for example {@code "core:>=9.0.0"} or {@code "core:^9.0.0"}) or {@code "<pluginName>"} when any version is accepted.
      *
      * <p>A dependency means the plugin cannot work without the other one: the application does not
      * start when it is missing, outside the version range, or left out. The plugin also comes after

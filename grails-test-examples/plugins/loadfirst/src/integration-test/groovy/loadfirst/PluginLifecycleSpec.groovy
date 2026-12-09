@@ -86,7 +86,7 @@ class PluginLifecycleSpec extends Specification {
         def definition = pluginDiscovery.findPlugin('loadfirst').definition
 
         then: "the grails version constraint is the compiling Grails version or later"
-        definition.grailsVersionRange == "${GrailsUtil.grailsVersion} > *"
+        definition.grailsVersionRange == ">=${GrailsUtil.grailsVersion}"
     }
 
     def "plugin version is the build version"() {

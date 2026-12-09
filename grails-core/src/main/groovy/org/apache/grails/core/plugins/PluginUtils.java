@@ -47,7 +47,6 @@ import org.springframework.core.io.UrlResource;
 
 import grails.plugins.GrailsVersionUtils;
 import grails.plugins.Plugin;
-import grails.plugins.VersionComparator;
 import grails.plugins.exceptions.PluginException;
 import grails.plugins.metadata.GrailsPluginDescriptor;
 import grails.plugins.metadata.PluginDefinition;
@@ -349,59 +348,25 @@ public final class PluginUtils {
     }
 
     /**
-     * Whether a plugin supports a Grails version. A plugin without a range supports every version; one that
-     * does not support this version is reported, and the caller decides what to do with it.
+     * Whether a plugin supports a Grails version, evaluated with SemVer 2.0 range semantics via
+     * {@link GrailsVersionUtils#isValidVersion(String, String)}. A plugin without a range (or with an
+     * unresolved {@code @...@} placeholder) supports every version.
      */
     public static boolean isPluginVersionCompatible(String pluginVersion, String pluginSupportedVersionRange, String grailsVersion, String pluginDescription) {
-        if (pluginSupportedVersionRange == null || pluginSupportedVersionRange.contains("@")) {
+        if (pluginSupportedVersionRange == null || pluginSupportedVersionRange.isBlank() ||
+                pluginSupportedVersionRange.contains("@")) {
             LOG.debug("Plugin grails version is null or containing '@'. Compatibility check skipped.");
             return true;
         }
-
-        var pluginMinGrailsVersion = GrailsVersionUtils.getLowerVersion(pluginSupportedVersionRange);
-        var pluginMaxGrailsVersion = GrailsVersionUtils.getUpperVersion(pluginSupportedVersionRange);
-        if (grailsVersion == null) {
+        if (grailsVersion == null || grailsVersion.isBlank() || grailsVersion.contains("@")) {
             return true;
         }
 
-        if (pluginMinGrailsVersion.equals("*")) {
-            LOG.error("grailsVersion not formatted as expected, unable to determine compatibility.");
-            return false;
+        boolean compatible = GrailsVersionUtils.isValidVersion(grailsVersion, pluginSupportedVersionRange);
+        if (!compatible) {
+            LOG.warn("Plugin [{}:{}] is not compatible with this application's Grails version [{}] (plugin requires [{}])",
+                    pluginDescription, pluginVersion, grailsVersion, pluginSupportedVersionRange);
         }
-
-        var comparator = new VersionComparator();
-
-        if (pluginMinGrailsVersion.equals(pluginMaxGrailsVersion)) {
-            if (!grailsVersion.equals(pluginMinGrailsVersion)) {
-                LOG.warn("Plugin [{}:{}] may not be compatible with this application as the application Grails version is not equal" +
-                                " to the one that plugin requires. Plugin is compatible with Grails version {} but app is {}",
-                        pluginDescription, pluginVersion, pluginSupportedVersionRange, grailsVersion);
-                return false;
-            }
-        }
-        if (!pluginMaxGrailsVersion.equals("*")) {
-            if (comparator.compare(pluginMinGrailsVersion, grailsVersion) > 0) {
-                LOG.warn("Plugin [{}:{}] may not be compatible with this application as the application Grails version is less" +
-                                " than the plugin requires. Plugin is compatible with Grails version {} but app is {}",
-                        pluginDescription, pluginVersion, pluginSupportedVersionRange, grailsVersion);
-                return false;
-            }
-        } else {
-            if (comparator.compare(pluginMinGrailsVersion, grailsVersion) > 0) {
-                LOG.warn("Plugin [{}:{}] may not be compatible with this application as the application Grails version is less" +
-                                " than the plugin requires. Plugin is compatible with Grails version {} but app is {}",
-                        pluginDescription, pluginVersion, pluginSupportedVersionRange, grailsVersion);
-                return false;
-            }
-
-            if (comparator.compare(pluginMaxGrailsVersion, grailsVersion) < 0) {
-                LOG.warn("Plugin [{}:{}] may not be compatible with this application as the application Grails version is greater" +
-                                " than the plugins max specified. Plugin is compatible with Grails versions {} but app is {}",
-                        pluginDescription, pluginVersion, pluginSupportedVersionRange, grailsVersion);
-                return false;
-            }
-        }
-
-        return true;
+        return compatible;
     }
 }

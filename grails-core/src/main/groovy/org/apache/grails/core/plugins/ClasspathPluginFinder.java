@@ -104,7 +104,6 @@ public class ClasspathPluginFinder {
             }
             Class<?> pluginClass = loadPluginClass(definition, resource, classLoader);
             PluginInfo candidate = PluginUtils.createPluginInfo(pluginClass, definition, resource);
-            candidate.isGrailsVersionCompatible(targetGrailsVersion);
             PluginInfo previous = byName.putIfAbsent(candidate.getName(), candidate);
             if (previous != null && previous.getPluginClass() != candidate.getPluginClass()) {
                 throw new PluginException("Conflicting definitions for Grails plugin [" + candidate.getName() + "]: " +
