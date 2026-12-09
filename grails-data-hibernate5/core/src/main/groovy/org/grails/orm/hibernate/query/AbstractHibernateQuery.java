@@ -120,7 +120,7 @@ public abstract class AbstractHibernateQuery extends Query {
      * name a property of an association of the enclosing query's alias, such as {@code t.club.name}, and the join it
      * needs is made in the enclosing query.
      */
-    protected AbstractHibernateQuery enclosingQuery;
+    private AbstractHibernateQuery enclosingQuery;
     /**
      * The joins of the query by their association path from the root entity. {@link #createdAssociationPaths}
      * also holds each join under its alias, so an alias named like an association, as in
