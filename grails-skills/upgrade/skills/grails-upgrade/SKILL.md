@@ -650,7 +650,7 @@ grails:
             - Trident
   urlmapping:
     cache:
-      maxsize: 1000 # Attention! framework default: 5000
+      maxsize: 1000 # already framework default
   views:
     default:
       codec: html # redundant because GSP expressions already default to html encoding
@@ -662,8 +662,8 @@ grails:
 ```
 
 - An existing application is not changed by this. The entries matter when comparing the application with a freshly generated one.
-- Most entries restate framework defaults. Removing them does not change behavior.
-- `grails.urlmapping.cache.maxsize` is the exception. Older generated applications set it to `1000`; the framework default is `5000`. Keep the property to keep the older cache size.
+- The entries restate framework defaults or are redundant. Removing them does not change behavior.
+- `grails.urlmapping.cache.maxsize` was generated as `1000`, which is also the framework default.
 - Search `application.yml` for these keys. Keep any that the application sets to a custom value.
 
 ## Micronaut needs grails-micronaut-bom as an enforced platform
@@ -1207,7 +1207,7 @@ URL mappings have a greedy extension marker.
 
 Scaffolding can prefer namespace-specific scaffolded templates.
 
-- New setting: `grails.scaffolding.enableNamespaceViewDefaults`. The default is `false`, which keeps the previous view resolution.
+- New setting: `grails.scaffolding.enableNamespaceViewDefaults`. The default is `false`, which keeps the previous view resolution. It is listed in the guide's compatibility settings; check the target release's default there before upgrading.
 - When it is `true`, a namespace controller resolves a view in this order: the namespace-specific view (`grails-app/views/admin/event/index.gsp`), the namespace-specific scaffolded template (`src/main/templates/scaffolding/admin/index.gsp`), the non-namespaced view (`grails-app/views/event/index.gsp`), the non-namespaced scaffolded template (`src/main/templates/scaffolding/index.gsp`).
 - Previously a scaffolded view was generated only when no view existed at all, so the non-namespaced view won over the namespace-specific scaffolded template.
 
