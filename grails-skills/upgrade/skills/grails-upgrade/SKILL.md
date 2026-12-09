@@ -1886,6 +1886,14 @@ When a plugin is compiled incrementally (in an IDE or with Gradle's incremental 
 
 # After the Upgrade
 
+## Configuration: a name with dots merged over a block that holds it as a key
+
+A configuration name can be written as a path, `logging.level.org.hibernate.SQL: info` in `application.yml`, or as a key that holds the dots inside a map, as `application.groovy` writes it: `logging.level = ['org.hibernate.SQL': 'debug']`. A nested map merged over a block that held the name as a key with dots used to leave two entries, the key with the old value and a nested one with the new value, so reading the block as a map and reading the name with `getProperty` disagreed. As of 8.0.1 the value of the source with the higher precedence is written into the key that the block holds, so the block holds one entry.
+
+- Search the configuration for names written with dots inside a map in one source and as a path or a nested map in a source with higher precedence, and for code that reads such a block as a map, such as a plugin that hands `grails.mail.props` to another library.
+- Such a map read now returns the higher-precedence value, where it returned the lower-precedence one. A `getProperty` read of the whole name and Spring Boot binding already returned the higher-precedence value, so no setting keeps the earlier result: it was the one that disagreed with them.
+- A name written as a path in one source and as a key with dots in a source merged after it is still held in both forms, as are the names written below a subscript. To keep one form in every case, write the name the same way in each source, as a path or as a key in brackets, `grails.mail.props[mail.smtp.auth]: true`.
+
 ## Verification Checklist
 
 Run verification through public application behavior, not only compilation.
