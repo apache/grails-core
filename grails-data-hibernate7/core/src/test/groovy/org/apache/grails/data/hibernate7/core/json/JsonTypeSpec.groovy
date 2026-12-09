@@ -19,8 +19,12 @@
 package org.apache.grails.data.hibernate7.core.json
 
 import grails.gorm.annotation.Entity
+import grails.gorm.tests.DatabaseContainers
 import grails.gorm.tests.HibernateGormDatastoreSpec
+import groovy.json.JsonSlurper
+import org.testcontainers.containers.GenericContainer
 import spock.lang.Issue
+import spock.lang.Requires
 import spock.lang.Unroll
 
 import org.grails.web.json.JSONArray
@@ -95,7 +99,7 @@ class JsonTypeSpec extends HibernateGormDatastoreSpec {
         given:
         H7JsonProduct saved = new H7JsonProduct(name: 'a',
                 dimensions: new H7JsonDimensions(width: 1.5, height: 2, unit: new H7JsonUnit(name: 'cm')),
-                lines: [new H7JsonDimensions(width: 3, height: 4)],
+                parts: [new H7JsonDimensions(width: 3, height: 4)],
                 byCode: [x: new H7JsonDimensions(width: 5, height: 6)]).save(flush: true, failOnError: true)
 
         when:
@@ -105,8 +109,8 @@ class JsonTypeSpec extends HibernateGormDatastoreSpec {
         loaded.dimensions.width == 1.5
         loaded.dimensions.height == 2
         loaded.dimensions.unit.name == 'cm'
-        loaded.lines[0] instanceof H7JsonDimensions
-        loaded.lines[0].width == 3
+        loaded.parts[0] instanceof H7JsonDimensions
+        loaded.parts[0].width == 3
         loaded.byCode.x instanceof H7JsonDimensions
         loaded.byCode.x.height == 6
     }
@@ -146,7 +150,7 @@ class JsonTypeSpec extends HibernateGormDatastoreSpec {
         Object[] members = nativeRows('select (attributes)."color", (attributes)."nested"."x", (tags)[2], (dimensions)."width" from h7_json_product')[0]
 
         then:
-        ['ATTRIBUTES', 'TAGS', 'LABELS', 'DIMENSIONS', 'LINES', 'BY_CODE', 'RAW'].every { types[it] == 'JSON' }
+        ['ATTRIBUTES', 'TAGS', 'LABELS', 'DIMENSIONS', 'PARTS', 'BY_CODE', 'RAW'].every { types[it] == 'JSON' }
         types.NAME == 'CHARACTER VARYING'
         members.collect { it as String } == ['"red"', '1', '"b"', '1']
     }
@@ -176,7 +180,7 @@ class JsonTypeSpec extends HibernateGormDatastoreSpec {
         given:
         H7JsonProduct saved = new H7JsonProduct(name: 'a', attributes: [color: 'red', nested: [x: 1]], tags: ['a'],
                 labels: ['a'] as Set, dimensions: new H7JsonDimensions(width: 1, height: 2),
-                lines: [new H7JsonDimensions(width: 3, height: 4)]).save(flush: true, failOnError: true)
+                parts: [new H7JsonDimensions(width: 3, height: 4)]).save(flush: true, failOnError: true)
         H7JsonProduct loaded = reload(saved)
 
         when:
@@ -185,7 +189,7 @@ class JsonTypeSpec extends HibernateGormDatastoreSpec {
         loaded.tags << 'b'
         loaded.labels << 'b'
         loaded.dimensions.width = 9
-        loaded.lines[0].height = 8
+        loaded.parts[0].height = 8
         if (save) {
             loaded.save(failOnError: true)
         }
@@ -196,7 +200,7 @@ class JsonTypeSpec extends HibernateGormDatastoreSpec {
         again.tags == ['a', 'b']
         again.labels == ['a', 'b'] as Set
         again.dimensions.width == 9
-        again.lines[0].height == 8
+        again.parts[0].height == 8
         again.version == 1
 
         where:
@@ -209,7 +213,7 @@ class JsonTypeSpec extends HibernateGormDatastoreSpec {
         given:
         H7JsonProduct saved = new H7JsonProduct(name: 'a', attributes: [color: 'red', nested: [x: 1]], tags: ['a'],
                 labels: ['a', 'b'] as Set, dimensions: new H7JsonDimensions(width: 1, height: 2),
-                lines: [new H7JsonDimensions(width: 3, height: 4)], byCode: [x: new H7JsonDimensions(width: 5, height: 6)],
+                parts: [new H7JsonDimensions(width: 3, height: 4)], byCode: [x: new H7JsonDimensions(width: 5, height: 6)],
                 raw: '{"k":1}').save(flush: true, failOnError: true)
 
         when:
@@ -363,6 +367,80 @@ class JsonTypeSpec extends HibernateGormDatastoreSpec {
         outcome = changed ? 'written' : 'not updated'
     }
 
+    @Unroll
+    @Requires({ HibernateGormDatastoreSpec.isDockerAvailable() })
+    void "#db stores json values in a #columnType column, reads them back and writes a change made in place"() {
+        given:
+        Map h2Config = manager.grailsConfig
+        useDatabase(container)
+        H7JsonProduct saved = new H7JsonProduct(name: 'a', attributes: [color: 'red', size: 3, nested: [x: 1.5]],
+                tags: ['a', 'b'], labels: ['a'] as Set, dimensions: new H7JsonDimensions(width: 1, height: 2),
+                parts: [new H7JsonDimensions(width: 3, height: 4)], raw: '{"k":[1,2]}').save(flush: true, failOnError: true)
+        H7JsonDocument document = new H7JsonDocument(payload: new JSONObject('{"a":1,"none":null,"nested":{"c":"d"}}'),
+                items: new JSONArray('[1,"a"]')).save(flush: true, failOnError: true)
+        session.clear()
+
+        when:
+        H7JsonProduct loaded = H7JsonProduct.get(saved.id)
+        H7JsonDocument loadedDocument = H7JsonDocument.get(document.id)
+        List<Object[]> types = nativeRows("select column_name, data_type from information_schema.columns where lower(table_name) = 'h7_json_product' and lower(column_name) in ('attributes', 'tags', 'dimensions', 'raw')")
+        Object member = nativeRows(memberQuery)[0][0]
+
+        then:
+        loaded.attributes == [color: 'red', size: 3, nested: [x: 1.5d]]
+        loaded.tags == ['a', 'b']
+        loaded.labels == ['a'] as Set
+        loaded.dimensions.width == 1
+        loaded.parts[0].height == 4
+        new JsonSlurper().parseText(loaded.raw) == [k: [1, 2]]
+        loadedDocument.payload == new JSONObject('{"a":1,"none":null,"nested":{"c":"d"}}')
+        loadedDocument.payload.nested instanceof JSONObject
+        loadedDocument.items == new JSONArray('[1,"a"]')
+        types.size() == 4
+        types.every { (it[1] as String).toLowerCase() == columnType }
+        member as String == 'red'
+
+        when:
+        session.flush()
+        session.clear()
+        loaded = H7JsonProduct.get(saved.id)
+        long versionUntouched = loaded.version
+        loaded.attributes.color = 'blue'
+        loaded.dimensions.width = 9
+        session.flush()
+        session.clear()
+        H7JsonProduct again = H7JsonProduct.get(saved.id)
+
+        then:
+        versionUntouched == 0
+        again.attributes.color == 'blue'
+        again.dimensions.width == 9
+        again.version == 1
+
+        cleanup:
+        manager.destroy()
+        manager.grailsConfig = h2Config
+        manager.setup(this.class)
+
+        where:
+        db           | container                  | columnType | memberQuery
+        'PostgreSQL' | DatabaseContainers.POSTGRES | 'jsonb'    | "select attributes->>'color' from h7_json_product"
+        'MySQL'      | DatabaseContainers.MYSQL    | 'json'     | "select json_unquote(json_extract(attributes, '\$.color')) from h7_json_product"
+    }
+
+    private void useDatabase(GenericContainer container) {
+        DatabaseContainers.start(container)
+        manager.destroy()
+        manager.grailsConfig = [
+                'dataSource.url'            : container.jdbcUrl,
+                'dataSource.driverClassName': container.driverClassName,
+                'dataSource.username'       : container.username,
+                'dataSource.password'       : container.password,
+                'dataSource.dbCreate'       : 'create-drop'
+        ]
+        manager.setup(this.class)
+    }
+
     void "the JSON types of Grails are stored as JSON without a mapping and read back as such elements"() {
         given:
         H7JsonDocument saved = new H7JsonDocument(
@@ -430,7 +508,7 @@ class H7JsonProduct {
     List<String> tags
     Set<String> labels
     H7JsonDimensions dimensions
-    List<H7JsonDimensions> lines
+    List<H7JsonDimensions> parts
     Map<String, H7JsonDimensions> byCode
     String raw
 
@@ -439,7 +517,7 @@ class H7JsonProduct {
         tags type: 'json'
         labels type: 'json'
         dimensions type: 'json'
-        lines type: 'json'
+        parts type: 'json'
         byCode type: 'json'
         raw type: 'json'
     }
@@ -448,7 +526,7 @@ class H7JsonProduct {
         tags nullable: true
         labels nullable: true
         dimensions nullable: true
-        lines nullable: true
+        parts nullable: true
         byCode nullable: true
         raw nullable: true
     }

@@ -105,14 +105,6 @@ dependencies {
     testImplementation 'org.jsr107.ri:cache-ri-impl'
 
     testImplementation 'org.objenesis:objenesis'
-    testImplementation project(':grails-web-common'), {
-        // JSONObject, which is stored as JSON without a mapping
-        transitive = false
-    }
-    testRuntimeOnly project(':grails-encoder'), {
-        // JSONObject writes itself through the streaming encoders
-        transitive = false
-    }
 
 
     testImplementation 'com.h2database:h2'
