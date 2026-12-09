@@ -38,7 +38,8 @@ import jakarta.persistence.ManyToOne
  * join the association, with and without the {@code grails.gorm.leftJoinAssociationSort} setting. Hibernate reads
  * the identifier from the foreign key under the name of the identifier property and under the name {@code id}, also
  * for a GORM entity that gives its identifier another name. A foreign key that refers to a unique key of the
- * associated class does not hold the identifier, so that association is joined for the order.
+ * associated class does not hold the identifier, so that association is joined for the order. It holds that unique
+ * key, which an order reads from it without a join.
  */
 class NestedIdentifierOrderSqlSpec extends Specification {
 
@@ -140,6 +141,7 @@ class NestedIdentifierOrderSqlSpec extends Specification {
                 [
                         ['order(renamed.id)', { order('renamed.id') }, /order by this_\.renamed_id asc/],
                         ['order(composite.id)', { order('composite.id') }, /order by this_\.\w*code asc, this_\.\w*revision asc/],
+                        ['order(composite.code)', { order('composite.code') }, /order by this_\.\w*code asc$/],
                         ['a left join alias o and order(o.renamedRelease.id)', { createAlias('offer', 'o', 1); order('o.renamedRelease.id') }, /order by o1_\.renamed_release_id asc/],
                         ['a left join alias o and order(o.composite.id)', { createAlias('offer', 'o', 1); order('o.composite.id') }, /order by o1_\.\w*code asc, o1_\.\w*revision asc/]
                 ]
@@ -194,6 +196,37 @@ class NestedIdentifierOrderSqlSpec extends Specification {
         true         | 'offer.release.releaseKey' | [:]                    | 'nestedidjparelease' || 'the foreign key' | ['C', 'D', 'B', 'A']
         true         | 'offer.edition.id'         | [:]                    | 'nestedidjpaedition' || 'the joined class' | ['C', 'D', 'B', 'A']
         true         | 'offer.edition.id'         | [max: 10, offset: 0]   | 'nestedidjpaedition' || 'the joined class' | ['C', 'D', 'B', 'A']
+    }
+
+    void 'with leftJoinAssociationSort #leftJoinSort, a criteria query on a JPA entity with the arguments #arguments and order(edition.code) reads the unique key from the foreign key and does not join the edition'() {
+        given:
+        final datastore = createDatastore(leftJoinSort)
+        sqlCapture.statements.clear()
+
+        when:
+        List<String> codes = null
+        Integer total = null
+        NestedIdJpaOffer.withTransaction {
+            final Closure criteria = {
+                order('edition.code')
+            }
+            final List<NestedIdJpaOffer> offers = arguments ? NestedIdJpaOffer.createCriteria().list(arguments, criteria) : NestedIdJpaOffer.createCriteria().list(criteria)
+            total = arguments ? offers.totalCount : offers.size()
+            codes = offers.collect { it.edition?.code }
+        }
+        final select = sqlCapture.statements*.toLowerCase().find { it.contains(' order by ') }
+
+        then: 'the offer without an edition is in the result'
+        codes == [null, 'E1', 'E2']
+        total == 3
+        (select =~ /order by this_\.edition_code asc/).find()
+        !select.contains(' join ')
+
+        cleanup:
+        datastore?.close()
+
+        where:
+        [leftJoinSort, arguments] << [[false, true], [[:], [max: 10]]].combinations()
     }
 
     static class SqlCapture implements StatementInspector {

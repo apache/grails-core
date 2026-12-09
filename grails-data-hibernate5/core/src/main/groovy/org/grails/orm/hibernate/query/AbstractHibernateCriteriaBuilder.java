@@ -1609,8 +1609,8 @@ public abstract class AbstractHibernateCriteriaBuilder extends GroovyObjectSuppo
 
     /**
      * Whether Hibernate maps the path for the class of the persister, and so resolves it without a
-     * join. Below an association to a single instance it maps only the identifier that the foreign
-     * key holds.
+     * join. Below an association to a single instance it maps only what the foreign key holds: the
+     * identifier, or the unique key that the foreign key refers to.
      */
     private static boolean isMappedPath(EntityPersister persister, String path) {
         if (!(persister instanceof PropertyMapping)) {
