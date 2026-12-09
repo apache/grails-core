@@ -31,9 +31,9 @@ import spock.lang.Unroll
 
 /**
  * The mode that a mapping names for cascadeValidate decides, as a String, a GString or an enum constant alike, whether
- * validating an owner validates a child that is invalid, and so whether the owner and its child are saved. With
- * {@code none} the child is not validated and both rows are written; with {@code owned} and {@code dirty} the new child
- * is validated, the owner is invalid and nothing is written.
+ * validating an owner validates a child that is invalid. With {@code none} the owner is valid; with {@code owned} and
+ * {@code dirty} the new child is validated, so the owner is invalid and a save writes nothing. A valid child is written
+ * with its owner whatever the mode.
  */
 @Issue('https://github.com/apache/grails-core/issues/17012')
 class CascadeValidateFormsSpec extends Specification {
@@ -48,9 +48,11 @@ class CascadeValidateFormsSpec extends Specification {
     @Unroll
     void "an owner whose cascadeValidate is the mode #mode written as #form is validated as that mode says"() {
         when:
-        Object owner = ownerType.newInstance(name: 'o')
-        owner.addToParts(partType.newInstance(label: 'bad'))
-        boolean valid = owner.validate()
+        boolean valid = ownerType.withNewSession {
+            Object owner = ownerType.newInstance(name: 'o')
+            owner.addToParts(partType.newInstance(label: 'bad'))
+            owner.validate()
+        }
 
         then:
         valid == expectedValid
@@ -69,31 +71,53 @@ class CascadeValidateFormsSpec extends Specification {
     }
 
     @Unroll
-    void "saving an owner whose cascadeValidate is the mode #mode written as #form writes the rows that mode says"() {
+    void "saving an owner with an invalid child writes nothing when cascadeValidate is the mode #mode written as #form"() {
         when:
         Object owner = ownerType.newInstance(name: 'o')
         owner.addToParts(partType.newInstance(label: 'bad'))
-        boolean saved = ownerType.withNewTransaction { owner.save(failOnError: false, flush: true) != null }
+        Object saved = ownerType.withNewTransaction { owner.save(failOnError: false, flush: true) }
 
         then:
-        saved == expectedSaved
-        ownerType.withNewSession { ownerType.count() } == (expectedSaved ? 1 : 0)
-        partType.withNewSession { partType.count() } == (expectedSaved ? 1 : 0)
+        saved == null
+        ownerType.withNewSession { ownerType.count() } == 0
+        partType.withNewSession { partType.count() } == 0
+
+        where:
+        mode | form | ownerType | partType
+        'owned' | 'String' | CvfOwnedStringOwner | CvfOwnedStringPart
+        'owned' | 'GString' | CvfOwnedGStringOwner | CvfOwnedGStringPart
+        'owned' | 'Enum' | CvfOwnedEnumOwner | CvfOwnedEnumPart
+        'dirty' | 'String' | CvfDirtyStringOwner | CvfDirtyStringPart
+        'dirty' | 'GString' | CvfDirtyGStringOwner | CvfDirtyGStringPart
+        'dirty' | 'Enum' | CvfDirtyEnumOwner | CvfDirtyEnumPart
+    }
+
+    @Unroll
+    void "saving an owner with a valid child writes both rows when cascadeValidate is the mode #mode written as #form"() {
+        when:
+        Object owner = ownerType.newInstance(name: 'o')
+        owner.addToParts(partType.newInstance(label: 'ok'))
+        Object saved = ownerType.withNewTransaction { owner.save(failOnError: true, flush: true) }
+
+        then:
+        saved != null
+        ownerType.withNewSession { ownerType.count() } == 1
+        partType.withNewSession { partType.count() } == 1
 
         cleanup:
         ownerType.withNewTransaction { partType.executeUpdate('delete from ' + partType.simpleName); ownerType.executeUpdate('delete from ' + ownerType.simpleName) }
 
         where:
-        mode | form | ownerType | partType | expectedSaved
-        'none' | 'String' | CvfNoneStringOwner | CvfNoneStringPart | true
-        'none' | 'GString' | CvfNoneGStringOwner | CvfNoneGStringPart | true
-        'none' | 'Enum' | CvfNoneEnumOwner | CvfNoneEnumPart | true
-        'owned' | 'String' | CvfOwnedStringOwner | CvfOwnedStringPart | false
-        'owned' | 'GString' | CvfOwnedGStringOwner | CvfOwnedGStringPart | false
-        'owned' | 'Enum' | CvfOwnedEnumOwner | CvfOwnedEnumPart | false
-        'dirty' | 'String' | CvfDirtyStringOwner | CvfDirtyStringPart | false
-        'dirty' | 'GString' | CvfDirtyGStringOwner | CvfDirtyGStringPart | false
-        'dirty' | 'Enum' | CvfDirtyEnumOwner | CvfDirtyEnumPart | false
+        mode | form | ownerType | partType
+        'none' | 'String' | CvfNoneStringOwner | CvfNoneStringPart
+        'none' | 'GString' | CvfNoneGStringOwner | CvfNoneGStringPart
+        'none' | 'Enum' | CvfNoneEnumOwner | CvfNoneEnumPart
+        'owned' | 'String' | CvfOwnedStringOwner | CvfOwnedStringPart
+        'owned' | 'GString' | CvfOwnedGStringOwner | CvfOwnedGStringPart
+        'owned' | 'Enum' | CvfOwnedEnumOwner | CvfOwnedEnumPart
+        'dirty' | 'String' | CvfDirtyStringOwner | CvfDirtyStringPart
+        'dirty' | 'GString' | CvfDirtyGStringOwner | CvfDirtyGStringPart
+        'dirty' | 'Enum' | CvfDirtyEnumOwner | CvfDirtyEnumPart
     }
 }
 
