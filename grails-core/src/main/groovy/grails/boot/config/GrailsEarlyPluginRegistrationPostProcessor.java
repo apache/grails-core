@@ -39,6 +39,8 @@ import org.springframework.context.event.ContextRefreshedEvent;
 import org.springframework.core.convert.support.ConfigurableConversionService;
 import org.springframework.core.env.AbstractEnvironment;
 import org.springframework.core.env.ConfigurableEnvironment;
+import org.springframework.core.metrics.ApplicationStartup;
+import org.springframework.core.metrics.StartupStep;
 import org.springframework.util.ClassUtils;
 
 import grails.core.DefaultGrailsApplication;
@@ -49,6 +51,7 @@ import grails.plugins.GrailsPlugin;
 import grails.plugins.GrailsPluginManager;
 import grails.util.Environment;
 import grails.util.Holders;
+import org.apache.grails.core.plugins.PluginConditionEvaluationReporter;
 import org.apache.grails.core.plugins.PluginDiscovery;
 import org.grails.config.PropertySourcesConfig;
 
@@ -157,15 +160,24 @@ public class GrailsEarlyPluginRegistrationPostProcessor
         // The initializing flag is a system property, so a leak on failure poisons every subsequent
         // context in the same JVM (test forks especially). Reset it if anything below throws; the
         // success path leaves it set and resets on refresh via the listener added at the end.
+        ApplicationStartup startup = applicationContext.getApplicationStartup();
         Environment.setInitializing(true);
         try {
+            PluginConditionEvaluationReporter.record(applicationContext.getBeanFactory(), pluginDiscovery);
             DefaultGrailsApplication grailsApplication = new DefaultGrailsApplication();
             grailsApplication.setConfig(buildConfig());
             grailsApplication.setApplicationContext(applicationContext);
             grailsApplication.setMainContext(applicationContext);
 
             DefaultGrailsPluginManager pluginManager = new DefaultGrailsPluginManager(grailsApplication, pluginDiscovery);
-            pluginManager.loadPlugins();
+            StartupStep loadStep = startup.start("grails.plugins.load");
+            try {
+                pluginManager.loadPlugins();
+                loadStep.tag("count", String.valueOf(pluginManager.getAllPlugins().length));
+            }
+            finally {
+                loadStep.end();
+            }
             pluginManager.setApplicationContext(applicationContext);
 
             grailsApplication.initialise();
@@ -180,7 +192,13 @@ public class GrailsEarlyPluginRegistrationPostProcessor
             }
 
             GrailsConversionServiceConverters.registerOnBeanFactory(applicationContext.getBeanFactory());
-            applyBeanRegistrars(pluginManager, registry);
+            StartupStep registrarsStep = startup.start("grails.plugins.registrars");
+            try {
+                applyBeanRegistrars(pluginManager, registry);
+            }
+            finally {
+                registrarsStep.end();
+            }
 
             ConfigurableListableBeanFactory beanFactory = applicationContext.getBeanFactory();
             beanFactory.registerSingleton(GrailsApplication.APPLICATION_ID, grailsApplication);

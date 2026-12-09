@@ -86,6 +86,7 @@ public class DefaultPluginDiscovery implements PluginDiscovery {
     protected Map<String, PluginInfo> filteredOutPlugins;
     protected Map<String, PluginInfo> environmentExcludedPlugins;
     protected Map<String, String> conditionExcludedReasons;
+    protected List<ExcludedPlugin> excludedPlugins;
     protected Set<String> excludedAutoConfigurations;
     protected PluginFilter pluginFilter;
     protected boolean loadClasspathPlugins = true;
@@ -215,6 +216,12 @@ public class DefaultPluginDiscovery implements PluginDiscovery {
                 Collections.unmodifiableSet(excludedAutoConfigurations) : Set.of();
     }
 
+    @Override
+    public List<ExcludedPlugin> getExcludedPlugins() {
+        return excludedPlugins != null ?
+                Collections.unmodifiableList(excludedPlugins) : List.of();
+    }
+
     /**
      * Resets all derived discovery state so plugin discovery can be performed again.
      *
@@ -230,6 +237,7 @@ public class DefaultPluginDiscovery implements PluginDiscovery {
         filteredOutPlugins = new HashMap<>();
         environmentExcludedPlugins = new HashMap<>();
         conditionExcludedReasons = new LinkedHashMap<>();
+        excludedPlugins = new ArrayList<>();
         excludedAutoConfigurations = new LinkedHashSet<>();
     }
 
@@ -293,12 +301,24 @@ public class DefaultPluginDiscovery implements PluginDiscovery {
 
         conditionExcluded.forEach((name, exclusion) -> {
             conditionExcludedReasons.putIfAbsent(name, exclusion.reason());
+            excludedPlugins.add(new ExcludedPlugin(
+                    name,
+                    exclusion.definition().getPluginClass(),
+                    exclusion.definition().getPluginVersion(),
+                    "conditional",
+                    exclusion.reason()));
             excludeAutoConfiguration(exclusion.definition());
         });
 
         for (var plugin : allPlugins) {
             if (!filteredPlugins.contains(plugin)) {
                 filteredOutPlugins.putIfAbsent(plugin.getName(), plugin);
+                excludedPlugins.add(new ExcludedPlugin(
+                        plugin.getName(),
+                        plugin.getPluginClass().getName(),
+                        plugin.getPluginVersion(),
+                        "filtered",
+                        "excluded by plugin filter (grails.plugin.excludes / grails.plugin.includes)"));
                 excludeAutoConfiguration(plugin.getDefinition());
             }
         }
@@ -345,6 +365,12 @@ public class DefaultPluginDiscovery implements PluginDiscovery {
                 supported.add(plugin);
             } else {
                 environmentExcludedPlugins.putIfAbsent(plugin.getName(), plugin);
+                excludedPlugins.add(new ExcludedPlugin(
+                        plugin.getName(),
+                        plugin.getPluginClass().getName(),
+                        plugin.getPluginVersion(),
+                        "environment",
+                        "does not support the [" + current.getName() + "] environment"));
                 excludeAutoConfiguration(plugin.getDefinition());
                 LOG.info("Grails plugin {} does not support the [{}] environment and was not loaded", plugin, current.getName());
             }
@@ -398,6 +424,12 @@ public class DefaultPluginDiscovery implements PluginDiscovery {
             for (var name : names) {
                 var evicted = plugins.remove(PluginUtils.normalizePluginName(name));
                 if (evicted != null) {
+                    excludedPlugins.add(new ExcludedPlugin(
+                            evicted.getName(),
+                            evicted.getPluginClass().getName(),
+                            evicted.getPluginVersion(),
+                            "evicted",
+                            "evicted by plugin [" + evictor.getName() + "]"));
                     excludeAutoConfiguration(evicted.getDefinition());
                     if (LOG.isInfoEnabled()) {
                         LOG.info("Grails plug-in {} was evicted by {}", evicted, evictor);
@@ -455,6 +487,12 @@ public class DefaultPluginDiscovery implements PluginDiscovery {
                             plugin.getName(), reason);
                     plugins.remove(plugin.getName());
                     conditionExcludedReasons.putIfAbsent(plugin.getName(), reason);
+                    excludedPlugins.add(new ExcludedPlugin(
+                            plugin.getName(),
+                            plugin.getPluginClass().getName(),
+                            plugin.getPluginVersion(),
+                            "conditional",
+                            reason));
                     excludeAutoConfiguration(plugin.getDefinition());
                     changed = true;
                 }

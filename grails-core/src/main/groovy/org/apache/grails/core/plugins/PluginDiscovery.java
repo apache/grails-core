@@ -164,6 +164,27 @@ public interface PluginDiscovery {
     }
 
     /**
+     * Returns structured records describing every discovered plugin that was not activated
+     * (excluded by {@code @Conditional*}, {@code grails.plugin.excludes}/{@code includes},
+     * environment rules, or {@code evict}).
+     *
+     * @return excluded plugin records
+     * @since 9.0
+     */
+    default List<ExcludedPlugin> getExcludedPlugins() {
+        return List.of();
+    }
+
+    /**
+     * Immutable description of a plugin discovered on the classpath or registered directly
+     * that was excluded from activation.
+     *
+     * @since 9.0
+     */
+    record ExcludedPlugin(String name, String pluginClass, String version, String category, String reason) {
+    }
+
+    /**
      * Resets the discovery state so plugins can be discovered again.
      *
      * <p><strong>Warning:</strong> This should only be done in controlled environments, usually during testing.</p>
