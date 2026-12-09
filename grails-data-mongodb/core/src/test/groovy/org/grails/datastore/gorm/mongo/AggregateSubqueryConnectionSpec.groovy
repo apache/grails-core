@@ -29,8 +29,9 @@ import spock.lang.Shared
 
 /**
  * The value that a comparison with an aggregate subquery selects is read on the connection that the subquery names, also when
- * the aggregate is the sum of a property that no row of the connection has a value of: that sum is null, as SQL sums no value, and
- * the comparison selects nobody, while the sum of the other connection, which does have values, is a value to compare with.
+ * the aggregate is the sum of a property that no row of the connection has a value of: that sum is the 0 that MongoDB returns, as
+ * for the same sum read directly, and with no row at all there is no sum, so the comparison selects nobody, while the sum of the
+ * other connection, which does have values, is a value to compare with.
  */
 class AggregateSubqueryConnectionSpec extends AutoStartedMongoSpec {
 
@@ -109,8 +110,8 @@ class AggregateSubqueryConnectionSpec extends AutoStartedMongoSpec {
             [['the first connection', 'nothing at all'], ['the second connection', 'ages'], ['the second connection', 'no age'],
              ['the second connection', 'nothing at all']],
             OPERATORS.keySet().toList(), [false, true]].combinations().collect { List row -> [row[0][0], row[0][1], row[1], row[2]] }
-        // the sum of the first connection is 110 and the one of the second is 50 with ages; no age and no row sum to nothing, which no age is compared with
-        expectedSum = connection == 'the first connection' ? 110 : (secondData == 'ages' ? 50 : null)
+        // the sum of the first connection is 110 and the one of the second is 50 with ages, and 0 for rows with no age, as MongoDB sums them; no row at all has no sum
+        expectedSum = connection == 'the first connection' ? 110 : (secondData == 'ages' ? 50 : (secondData == 'no age' ? 0 : null))
         negation = negated ? 'negated' : 'plain'
         expected = expectedSum == null ? [] : OUTER_AGES.findAll { int age -> TESTS[operator].call(age, expectedSum) != negated }
     }

@@ -536,10 +536,10 @@ class AggregateSubquerySpec extends GrailsDataTckSpec<GrailsDataMongoTckManager>
     ]
 
     private static final Map<String, Number> SUBQUERY_VALUES = [
-        'the maximum': 30, 'the minimum': 0, 'the average': 15, 'the sum': 60, 'the sum of no value': null,
-        'the sum limited to rows with no age': null, 'the sum limited to age equal to null': null,
-        'the sum limited to the row with no age or none at all': null, 'the sum limited to the first row by age': null,
-        'the sum limited to the person with no age by name in a list': null,
+        'the maximum': 30, 'the minimum': 0, 'the average': 15, 'the sum': 60, 'the sum of no value': 0,
+        'the sum limited to rows with no age': 0, 'the sum limited to age equal to null': 0,
+        'the sum limited to the row with no age or none at all': 0, 'the sum limited to the first row by age': 0,
+        'the sum limited to the person with no age by name in a list': 0,
         'the sum limited to the first two rows by age': 0, 'the sum limited to the last row by age': 30,
     ]
 
@@ -561,36 +561,7 @@ class AggregateSubquerySpec extends GrailsDataTckSpec<GrailsDataMongoTckManager>
         manager.session.clear()
     }
 
-    void "a sum limited to one of several rows that share the sort key is compared as the sum of the row the limit kept: #label, #operator, #negation"() {
-        given: 'rows that share the key the subquery is ordered by, one with an age and one without'
-        rows.each { new AggSubPerson(firstName: it[0], age: it[1]).save(flush: true, failOnError: true) }
-        manager.session.clear()
-        DetachedCriteria<AggSubPerson> sub = new DetachedCriteria<AggSubPerson>(AggSubPerson).build { order('firstName'); projections { sum('age') } }.max(1)
-        String op = operator
-        DetachedCriteria<AggSubPerson> query = new DetachedCriteria<AggSubPerson>(AggSubPerson).build(negation == 'plain' ?
-                { "$op"('age', sub) } : { not { "$op"('age', sub) } })
-        // the limit keeps one of the rows that share the first key: the comparison is with its age, or with none
-        List<Integer> ties = rows.findAll { it[0] == rows.min { r -> r[0] }[0] }.collect { it[1] as Integer }
-
-        when:
-        Set<String> selected = query.list()*.firstName as Set
-
-        then: 'the outcome is the one for an age of the kept row, so the sum and the check of it read the same row'
-        ties.collect { Integer kept ->
-            rows.findAll { r ->
-                r[1] != null && kept != null && (negation == 'plain' ? OPERATORS[operator].call(r[1], kept) : !OPERATORS[operator].call(r[1], kept))
-            }.collect { it[0] } as Set
-        }.contains(selected)
-
-        where:
-        [label, rows, operator, negation] << [
-            [['null first', [['twin', null], ['twin', 0], ['zzz', 7]]],
-             ['zero first', [['twin', 0], ['twin', null], ['zzz', 7]]],
-             ['two nulls', [['twin', null], ['twin', 5], ['twin', null], ['zzz', 0]]]],
-            OPERATORS.keySet().toList(), ['plain', 'negated']].combinations().collect { [it[0][0], it[0][1], it[1], it[2]] }
-    }
-
-    void "a comparison against #subquery with #operator, #negation, is #form as SQL compares: the person with no age is never selected, and a sum of no value selects nobody"() {
+    void "a comparison against #subquery with #operator, #negation, is #form as SQL compares: the person with no age is never selected, and a sum of no value is the 0 that MongoDB returns"() {
         given:
         seedTable()
         Number value = SUBQUERY_VALUES[subquery]

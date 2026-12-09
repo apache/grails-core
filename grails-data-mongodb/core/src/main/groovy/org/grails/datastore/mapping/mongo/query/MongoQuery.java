@@ -46,7 +46,6 @@ import org.bson.codecs.configuration.CodecRegistry;
 import org.springframework.dao.InvalidDataAccessResourceUsageException;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
 
-import grails.gorm.DetachedCriteria;
 import grails.mongodb.geo.Box;
 import grails.mongodb.geo.Circle;
 import grails.mongodb.geo.Distance;
@@ -60,7 +59,6 @@ import org.grails.datastore.bson.query.BsonQuery;
 import org.grails.datastore.bson.query.EmbeddedQueryEncoder;
 import org.grails.datastore.gorm.mongo.geo.GeoJSONType;
 import org.grails.datastore.gorm.query.AbstractResultList;
-import org.grails.datastore.gorm.query.criteria.AbstractDetachedCriteria;
 import org.grails.datastore.mapping.core.SessionImplementor;
 import org.grails.datastore.mapping.engine.EntityAccess;
 import org.grails.datastore.mapping.engine.EntityPersister;
@@ -83,7 +81,6 @@ import org.grails.datastore.mapping.mongo.engine.MongoCodecEntityPersister;
 import org.grails.datastore.mapping.mongo.engine.MongoEntityPersister;
 import org.grails.datastore.mapping.mongo.engine.codecs.PersistentEntityCodec;
 import org.grails.datastore.mapping.query.AssociationQuery;
-import org.grails.datastore.mapping.query.Projections;
 import org.grails.datastore.mapping.query.Query;
 import org.grails.datastore.mapping.query.api.QueryArgumentsAware;
 import org.grails.datastore.mapping.query.api.QueryableCriteria;
@@ -500,7 +497,7 @@ public class MongoQuery extends BsonQuery implements QueryArgumentsAware {
                     criterion instanceof LessThanEquals)) {
                 throw unsupportedSubquery(criterion.getClass().getSimpleName());
             }
-            List<?> rows = subqueryRows(subquery);
+            List<?> rows = subquery.list();
             if (rows == null || rows.isEmpty() || (rows.size() == 1 && rows.get(0) == null)) {
                 // a comparison with the value of an empty subquery, or of one that returns a single null, such as the
                 // average of no rows, is unknown in SQL, and so is its negation: a row is
@@ -544,45 +541,6 @@ public class MongoQuery extends BsonQuery implements QueryArgumentsAware {
             return known(property.getProperty(), new LessThanEquals(property.getProperty(), value), negated);
         }
         return criterion;
-    }
-
-    /**
-     * The rows of a subquery. The sum of a property that no row has a value of is null in SQL, so a comparison with it is
-     * unknown; MongoDB sums the missing values to zero, which would match a row whose value is zero. That sum is
-     * returned as a single null, as the average of no rows is.
-     *
-     * <p>The sum and the maximum of the property are read together, in one aggregation, so that both are over the very
-     * rows the limit and the offset leave, also when rows share the key the subquery is ordered by. The maximum ignores a
-     * missing value as the sum does, and MongoDB leaves a null out of the values an aggregation returns, while a sum is
-     * never null: one value back is a sum of no value, two are the sum and the maximum.</p>
-     */
-    private List<?> subqueryRows(QueryableCriteria<?> subquery) {
-        List<Projection> projections = subquery.getProjections();
-        if (projections == null || projections.size() != 1 || !(projections.get(0) instanceof SumProjection sum) ||
-                !(subquery instanceof DetachedCriteria<?> detached)) {
-            return subquery.list();
-        }
-        String property = sum.getPropertyName();
-        // the subquery derived to read the sum and the maximum of the property: it keeps the connection, the criteria, the
-        // order, the limit and the offset of the subquery
-        Closure<Object> sumAndMaximum = new Closure<Object>(subquery) {
-            public Object doCall(Object derived) {
-                List<Projection> own = ((AbstractDetachedCriteria<?>) getDelegate()).getProjections();
-                own.clear();
-                own.add(Projections.sum(property));
-                own.add(Projections.max(property));
-                return null;
-            }
-        };
-        List<?> read = detached.where(sumAndMaximum).list();
-        if (read != null && read.size() == 1) {
-            return Collections.singletonList(null);
-        }
-        if (read != null && read.size() == 2) {
-            return Collections.singletonList(read.get(0));
-        }
-        // no row at all: an aggregation over no row returns nothing, not a sum, so the subquery is read as it is, which returns no row
-        return subquery.list();
     }
 
     /**
@@ -633,7 +591,7 @@ public class MongoQuery extends BsonQuery implements QueryArgumentsAware {
     }
 
     private Collection<?> subqueryValues(QueryableCriteria<?> subquery) {
-        List<?> rows = subqueryRows(subquery);
+        List<?> rows = subquery.list();
         if ((rows == null || rows.isEmpty()) && selectsOneAggregateRow(subquery)) {
             // the average, maximum, minimum or sum of no value is one null in SQL, which the reader of an aggregate
             // projection leaves out: a null among the values makes a negated membership unknown, an empty list does not
