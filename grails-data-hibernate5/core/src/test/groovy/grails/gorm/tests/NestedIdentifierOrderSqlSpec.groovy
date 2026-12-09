@@ -83,10 +83,11 @@ class NestedIdentifierOrderSqlSpec extends Specification {
         List<String> names = null
         Integer total = null
         NestedIdQuote.withTransaction {
-            final List<NestedIdQuote> quotes = NestedIdQuote.createCriteria().list(arguments) {
+            final Closure criteria = {
                 createAlias('offer', 'offer', org.hibernate.sql.JoinType.LEFT_OUTER_JOIN)
                 order('offer.release.id')
             }
+            final List<NestedIdQuote> quotes = arguments ? NestedIdQuote.createCriteria().list(arguments, criteria) : NestedIdQuote.createCriteria().list(criteria)
             total = arguments ? quotes.totalCount : quotes.size()
             names = quotes*.name
         }
@@ -120,10 +121,11 @@ class NestedIdentifierOrderSqlSpec extends Specification {
         List<String> releases = null
         Integer total = null
         NestedIdJpaQuote.withTransaction {
-            final List<NestedIdJpaQuote> quotes = NestedIdJpaQuote.createCriteria().list(arguments) {
+            final Closure criteria = {
                 createAlias('offer', 'offer', org.hibernate.sql.JoinType.LEFT_OUTER_JOIN)
                 order(path)
             }
+            final List<NestedIdJpaQuote> quotes = arguments ? NestedIdJpaQuote.createCriteria().list(arguments, criteria) : NestedIdJpaQuote.createCriteria().list(criteria)
             total = arguments ? quotes.totalCount : quotes.size()
             releases = quotes.collect { it.offer?.release?.name ?: '' }
             names = quotes.sort(false) { NestedIdJpaQuote quote -> "${quote.offer?.release?.name ?: ''} ${quote.name}".toString() }*.name
@@ -136,7 +138,7 @@ class NestedIdentifierOrderSqlSpec extends Specification {
         total == expected.size()
 
         and: 'the order reads the foreign key of the offer, without a join, when the foreign key holds the identifier'
-        (select =~ /order by offer\d+_\.\w+ asc/).find() == (reads == 'the foreign key')
+        (select =~ /order by offer\d+_\.release_key asc/).find() == (reads == 'the foreign key')
         select.contains(" join ${joined} ") == (reads != 'the foreign key')
 
         and: 'and the identifier of the joined class, not the unique key that the foreign key holds, when it does not'
@@ -187,6 +189,7 @@ class NestedIdJpaOffer implements HibernateEntity<NestedIdJpaOffer> {
     @GeneratedValue
     Long id
     @ManyToOne(fetch = FetchType.LAZY)
+    @JoinColumn(name = 'release_key')
     NestedIdJpaRelease release
     @ManyToOne(fetch = FetchType.LAZY)
     @JoinColumn(name = 'edition_code', referencedColumnName = 'code')
