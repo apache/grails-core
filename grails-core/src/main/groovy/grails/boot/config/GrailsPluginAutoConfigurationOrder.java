@@ -100,18 +100,22 @@ public final class GrailsPluginAutoConfigurationOrder {
         }
         Map<String, SiblingOrder> result = new LinkedHashMap<>();
         for (PluginDefinition definition : definitions) {
-            String sibling = definition.getAutoConfiguration();
-            if (sibling == null || sibling.isEmpty()) {
+            List<String> autoConfigs = definition.getAllAutoConfigurations();
+            if (autoConfigs.isEmpty()) {
                 continue;
             }
             Set<String> after = collectSiblings(definition.getOrderedAfter(), byName, true, new LinkedHashSet<>(List.of(definition.getPluginName())));
             Set<String> before = collectSiblings(definition.getBefore(), byName, false, new LinkedHashSet<>(List.of(definition.getPluginName())));
-            after.remove(sibling);
-            before.remove(sibling);
-            if (!after.isEmpty() || !before.isEmpty()) {
-                result.put(sibling, new SiblingOrder(
-                        Collections.unmodifiableSet(new LinkedHashSet<>(after)),
-                        Collections.unmodifiableSet(new LinkedHashSet<>(before))));
+            for (String sibling : autoConfigs) {
+                Set<String> siblingAfter = new LinkedHashSet<>(after);
+                Set<String> siblingBefore = new LinkedHashSet<>(before);
+                siblingAfter.removeAll(autoConfigs);
+                siblingBefore.removeAll(autoConfigs);
+                if (!siblingAfter.isEmpty() || !siblingBefore.isEmpty()) {
+                    result.put(sibling, new SiblingOrder(
+                            Collections.unmodifiableSet(siblingAfter),
+                            Collections.unmodifiableSet(siblingBefore)));
+                }
             }
         }
         return Collections.unmodifiableMap(result);
@@ -131,9 +135,9 @@ public final class GrailsPluginAutoConfigurationOrder {
             if (other == null) {
                 continue;
             }
-            String sibling = other.getAutoConfiguration();
-            if (sibling != null && !sibling.isEmpty()) {
-                found.add(sibling);
+            List<String> siblings = other.getAllAutoConfigurations();
+            if (!siblings.isEmpty()) {
+                found.addAll(siblings);
             }
             else {
                 found.addAll(collectSiblings(after ? other.getOrderedAfter() : other.getBefore(), byName, after, visited));

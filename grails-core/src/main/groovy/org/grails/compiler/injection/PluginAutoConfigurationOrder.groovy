@@ -106,8 +106,11 @@ final class PluginAutoConfigurationOrder {
         }
 
         private OrderedPlugin read(String name) {
-            URL url = classLoader?.getResource(PluginDescriptorWriter.PLUGIN_DESCRIPTORS_PREFIX + name + '/' +
-                    PluginDescriptorWriter.PLUGIN_PROPERTIES_FILE)
+            String prefix = PluginDescriptorWriter.PLUGIN_DESCRIPTORS_PREFIX + name + '/'
+            URL url = classLoader?.getResource(prefix + PluginDescriptorWriter.PLUGIN_JSON_FILE)
+            if (url == null) {
+                url = classLoader?.getResource(prefix + PluginDescriptorWriter.PLUGIN_PROPERTIES_FILE)
+            }
             if (url == null) {
                 return null
             }

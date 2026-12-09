@@ -689,12 +689,13 @@ class PluginDiscoverySpec extends Specification {
         with(PluginUtils) {
             PLUGINS_IMPORTS_PATH == 'META-INF/grails/plugins.imports'
             PLUGIN_DESCRIPTORS_PREFIX == 'META-INF/grails/plugins/'
+            PLUGIN_JSON_FILE == 'plugin.json'
             PLUGIN_PROPERTIES_FILE == 'plugin.properties'
             PLUGIN_VIEWS_FILE == 'views.properties'
             PLUGIN_YML_CONFIG == 'plugin.yml'
             PLUGIN_GROOVY_CONFIG == 'plugin.groovy'
             DEFAULT_CONFIG_IGNORE_LIST == ['dataSource', 'hibernate']
-            getPluginDescriptorPath('spring-security-core') == 'META-INF/grails/plugins/springSecurityCore/plugin.properties'
+            getPluginDescriptorPath('spring-security-core') == 'META-INF/grails/plugins/springSecurityCore/plugin.json'
             getPluginConfigPath('spring-security-core', 'plugin.yml') == 'META-INF/grails/plugins/springSecurityCore/plugin.yml'
             getPluginViewsPath('spring-security-core') == 'META-INF/grails/plugins/springSecurityCore/views.properties'
         }

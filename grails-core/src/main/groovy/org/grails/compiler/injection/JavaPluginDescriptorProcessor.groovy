@@ -179,9 +179,13 @@ class JavaPluginDescriptorProcessor extends AbstractProcessor {
             TypeElement type = pluginElements.get(className)
             Map<String, Object> attrs = pluginAttributes.get(className)
             List<String> excludes = (List<String>) attrs.get('pluginExcludes') ?: List.<String>of()
+            List<String> basePackages = (List<String>) attrs.get('basePackages') ?: List.<String>of()
             Map<String, List<String>> includedArtefacts = new TreeMap<>()
             artefactsByType.each { String artefactType, SortedSet<String> names ->
-                List<String> included = names.findAll { String name -> !PluginDescriptorWriter.isExcluded(name, excludes) }.toList()
+                List<String> included = names.findAll { String name ->
+                    PluginDescriptorWriter.matchesBasePackages(name, basePackages) &&
+                            !PluginDescriptorWriter.isExcluded(name, excludes)
+                }.toList()
                 if (included) {
                     includedArtefacts.put(artefactType, included)
                 }
@@ -217,7 +221,7 @@ class JavaPluginDescriptorProcessor extends AbstractProcessor {
             for (PluginDefinition definition : byName.values()) {
                 String prefix = PluginDescriptorWriter.PLUGIN_DESCRIPTORS_PREFIX + definition.pluginName + '/'
                 FileObject propsResource = processingEnv.filer.createResource(
-                        StandardLocation.CLASS_OUTPUT, '', prefix + PluginDescriptorWriter.PLUGIN_PROPERTIES_FILE, originArray)
+                        StandardLocation.CLASS_OUTPUT, '', prefix + PluginDescriptorWriter.PLUGIN_JSON_FILE, originArray)
                 propsResource.openWriter().withCloseable { Writer writer ->
                     definition.write(writer)
                 }

@@ -75,7 +75,7 @@ class GrailsPluginRuntimeHintsSpec extends Specification {
 
         then:
             RuntimeHintsPredicates.resource().forResource(PluginUtils.PLUGINS_IMPORTS_PATH).test(hints)
-            RuntimeHintsPredicates.resource().forResource('META-INF/grails/plugins/example/plugin.properties').test(hints)
+            RuntimeHintsPredicates.resource().forResource('META-INF/grails/plugins/example/plugin.json').test(hints)
             RuntimeHintsPredicates.resource().forResource('META-INF/grails/plugins/example/plugin.yml').test(hints)
             RuntimeHintsPredicates.resource().forResource('META-INF/grails/plugins/example/views.properties').test(hints)
     }

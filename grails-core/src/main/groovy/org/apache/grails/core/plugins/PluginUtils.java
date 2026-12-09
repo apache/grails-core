@@ -34,7 +34,6 @@ import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
-import java.util.Properties;
 import java.util.Set;
 import java.util.regex.Pattern;
 
@@ -67,6 +66,7 @@ public final class PluginUtils {
     public static final String WILDCARD_OBSERVER_PATTERN = "*";
     public static final String PLUGINS_IMPORTS_PATH = "META-INF/grails/plugins.imports";
     public static final String PLUGIN_DESCRIPTORS_PREFIX = "META-INF/grails/plugins/";
+    public static final String PLUGIN_JSON_FILE = "plugin.json";
     public static final String PLUGIN_PROPERTIES_FILE = "plugin.properties";
     public static final String PLUGIN_VIEWS_FILE = "views.properties";
     public static final String PLUGIN_YML_CONFIG = "plugin.yml";
@@ -107,8 +107,13 @@ public final class PluginUtils {
         return configFileName;
     }
 
-    /** @return {@code META-INF/grails/plugins/<name>/plugin.properties} */
+    /** @return {@code META-INF/grails/plugins/<name>/plugin.json} */
     public static String getPluginDescriptorPath(String pluginName) {
+        return PLUGIN_DESCRIPTORS_PREFIX + validateNormalizedPluginName(pluginName) + "/" + PLUGIN_JSON_FILE;
+    }
+
+    /** @return {@code META-INF/grails/plugins/<name>/plugin.properties} */
+    public static String getLegacyPluginPropertiesPath(String pluginName) {
         return PLUGIN_DESCRIPTORS_PREFIX + validateNormalizedPluginName(pluginName) + "/" + PLUGIN_PROPERTIES_FILE;
     }
 
@@ -187,11 +192,14 @@ public final class PluginUtils {
     public static Map<Resource, PluginDefinition> scanPluginDescriptorResources(ClassLoader classLoader) {
         Map<Resource, PluginDefinition> descriptors = new LinkedHashMap<>();
         for (String pluginName : scanPluginImports(classLoader)) {
-            String descriptorPath = getPluginDescriptorPath(pluginName);
-            List<URL> urls = resources(classLoader, descriptorPath);
+            String jsonPath = getPluginDescriptorPath(pluginName);
+            List<URL> urls = resources(classLoader, jsonPath);
+            if (urls.isEmpty()) {
+                urls = resources(classLoader, getLegacyPluginPropertiesPath(pluginName));
+            }
             if (urls.isEmpty()) {
                 throw new PluginException("Grails plugin [" + pluginName + "] is listed in " + PLUGINS_IMPORTS_PATH +
-                        " but has no " + descriptorPath);
+                        " but has no " + jsonPath);
             }
             for (URL url : urls) {
                 descriptors.put(new UrlResource(url), readDefinition(pluginName, url));
@@ -203,9 +211,7 @@ public final class PluginUtils {
     private static PluginDefinition readDefinition(String pluginName, URL url) {
         try (InputStream input = url.openStream();
              InputStreamReader reader = new InputStreamReader(input, StandardCharsets.UTF_8)) {
-            Properties properties = new Properties();
-            properties.load(reader);
-            return PluginDefinition.fromProperties(pluginName, properties);
+            return PluginDefinition.read(pluginName, reader);
         }
         catch (IOException | IllegalArgumentException e) {
             throw new PluginException("Invalid Grails plugin descriptor " + url + ": " + e.getMessage(), e);
@@ -249,8 +255,10 @@ public final class PluginUtils {
         attributes.put("environmentsIncludes", List.of(annotation.environmentsIncludes()));
         attributes.put("environmentsExcludes", List.of(annotation.environmentsExcludes()));
         attributes.put("watchedResources", List.of(annotation.watchedResources()));
+        attributes.put("basePackages", List.of(annotation.basePackages()));
         attributes.put("pluginExcludes", List.of(annotation.pluginExcludes()));
         attributes.put("providedArtefacts", Arrays.stream(annotation.providedArtefacts()).map(Class::getName).toList());
+        attributes.put("autoConfigurations", Arrays.stream(annotation.autoConfigurations()).map(Class::getName).toList());
         return PluginDefinition.fromDeclaration(
                 pluginClass.getName(), attributes, publishedVersion(pluginClass), Environment.getGrailsVersion(), null, Map.of());
     }
@@ -262,6 +270,9 @@ public final class PluginUtils {
         }
         String name = getLogicalPluginName(pluginClass);
         URL url = loader.getResource(getPluginDescriptorPath(name));
+        if (url == null) {
+            url = loader.getResource(getLegacyPluginPropertiesPath(name));
+        }
         if (url == null) {
             return null;
         }

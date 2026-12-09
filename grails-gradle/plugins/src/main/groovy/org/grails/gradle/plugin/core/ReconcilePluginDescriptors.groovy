@@ -115,14 +115,17 @@ class ReconcilePluginDescriptors implements Action<Task> {
             return true
         }
         for (String name : pluginNames) {
-            File propsFile = new File(classesDir, PluginDescriptorWriter.PLUGIN_DESCRIPTORS_PREFIX + name + '/' +
-                    PluginDescriptorWriter.PLUGIN_PROPERTIES_FILE)
-            if (!propsFile.isFile()) {
+            String prefix = PluginDescriptorWriter.PLUGIN_DESCRIPTORS_PREFIX + name + '/'
+            File descriptorFile = new File(classesDir, prefix + PluginDescriptorWriter.PLUGIN_JSON_FILE)
+            if (!descriptorFile.isFile()) {
+                descriptorFile = new File(classesDir, prefix + PluginDescriptorWriter.PLUGIN_PROPERTIES_FILE)
+            }
+            if (!descriptorFile.isFile()) {
                 return true
             }
             PluginDefinition definition
             try {
-                definition = propsFile.withReader('UTF-8') { Reader reader ->
+                definition = descriptorFile.withReader('UTF-8') { Reader reader ->
                     PluginDefinition.read(name, reader)
                 }
             }

@@ -111,4 +111,33 @@ class PluginDefinitionSpec extends Specification {
         where:
         pattern << ['grails-app/views/error.gsp', 'grails-app/views/**', 'src/templates/**', '**/*.gsp', 'codenarc.properties']
     }
+
+    void 'plugin.json round-trips globs containing commas, basePackages, and autoConfigurations losslessly'() {
+        given:
+        def definition = new PluginDefinition.Builder(
+                pluginName: 'views-extra',
+                pluginClass: 'com.example.ViewsExtraGrailsPlugin',
+                pluginVersion: '2.0.0',
+                grailsVersionRange: '>=9.0.0 <10.0.0',
+                watchedResources: ['file:./grails-app/views/**/*.{gsp,gson}'],
+                basePackages: ['com.example.views'],
+                autoConfigurations: ['com.example.ViewsExtraAutoConfiguration'],
+                dependsOn: [core: '^9.0.0'],
+                artefactsByType: [Service: ['com.example.views.RenderService']]
+        ).build()
+        def out = new StringWriter()
+
+        when:
+        definition.write(out)
+        String json = out.toString()
+        def restored = PluginDefinition.read('viewsExtra', new StringReader(json))
+
+        then:
+        json.trim().startsWith('{')
+        json.contains('"schemaVersion": 1')
+        restored == definition
+        restored.watchedResources == ['file:./grails-app/views/**/*.{gsp,gson}']
+        restored.basePackages == ['com.example.views']
+        restored.allAutoConfigurations == ['com.example.ViewsExtraAutoConfiguration']
+    }
 }

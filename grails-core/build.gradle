@@ -138,7 +138,7 @@ tasks.named('processResources', ProcessResources) {
     // The checked-in descriptor of CoreGrailsPlugin records the version it is built at, as a compiled one does
     def grailsVersion = project.version.toString()
     inputs.property('grailsVersion', grailsVersion)
-    filesMatching('META-INF/grails/plugins/core/plugin.properties') {
+    filesMatching('META-INF/grails/plugins/core/plugin.json') {
         filter(org.apache.tools.ant.filters.ReplaceTokens, tokens: ['grails.version': grailsVersion])
     }
 }

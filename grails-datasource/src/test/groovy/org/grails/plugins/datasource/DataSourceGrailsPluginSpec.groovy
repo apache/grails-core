@@ -47,7 +47,7 @@ class DataSourceGrailsPluginSpec extends Specification {
 
     void 'published dataSource definition binds core to the framework version'() {
         given:
-        def resource = DataSourceGrailsPlugin.classLoader.getResource('META-INF/grails/plugins/dataSource/plugin.properties')
+        def resource = DataSourceGrailsPlugin.classLoader.getResource('META-INF/grails/plugins/dataSource/plugin.json')
 
         when:
         PluginDefinition definition = resource.withReader('UTF-8') { PluginDefinition.read('dataSource', it) }

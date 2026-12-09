@@ -129,6 +129,7 @@ public class GrailsPluginRuntimeHints implements RuntimeHintsRegistrar {
 
     private static void registerPluginResources(RuntimeHints hints, ClassLoader loader, String pluginName) {
         registerResourceIfPresent(hints, loader, PluginUtils.getPluginDescriptorPath(pluginName));
+        registerResourceIfPresent(hints, loader, PluginUtils.getLegacyPluginPropertiesPath(pluginName));
         registerResourceIfPresent(hints, loader, PluginUtils.getPluginConfigPath(pluginName, PluginUtils.PLUGIN_YML_CONFIG));
         registerResourceIfPresent(hints, loader, PluginUtils.getPluginConfigPath(pluginName, PluginUtils.PLUGIN_GROOVY_CONFIG));
         registerResourceIfPresent(hints, loader, PluginUtils.getPluginViewsPath(pluginName));

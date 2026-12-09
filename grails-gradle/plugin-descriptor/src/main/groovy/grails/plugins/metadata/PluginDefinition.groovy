@@ -23,7 +23,7 @@ import groovy.transform.EqualsAndHashCode
 
 /**
  * The metadata of one Grails plugin, as its {@link GrailsPluginDescriptor} declares it and the compiler
- * publishes it in {@code META-INF/grails/plugins/<name>/plugin.properties}. Class names are symbolic, so
+ * publishes it in {@code META-INF/grails/plugins/<name>/plugin.json}. Class names are symbolic, so
  * tools read a plugin without loading it or its dependencies, and discovery filters and orders plugins
  * without creating them.
  *
@@ -34,6 +34,7 @@ import groovy.transform.EqualsAndHashCode
 final class PluginDefinition {
 
     static final String FORMAT_VERSION = '1'
+    static final int SCHEMA_VERSION = 1
 
     /** The {@code ${plugin.version}} placeholder a version range may use for the plugin's own version. */
     static final String PLUGIN_VERSION_PLACEHOLDER = '${plugin.version}'
@@ -42,7 +43,7 @@ final class PluginDefinition {
     static final String GRAILS_VERSION_PLACEHOLDER = '${grails.version}'
 
     /**
-     * The key of the generated auto-configuration in {@code plugin.properties}, and the attribute the compiler
+     * The key of the generated auto-configuration in {@code plugin.json}, and the attribute the compiler
      * passes it under to {@link #fromDeclaration}: it is not an attribute of the annotation.
      */
     static final String AUTO_CONFIGURATION_ATTRIBUTE = 'autoConfiguration'
@@ -58,9 +59,13 @@ final class PluginDefinition {
     final String pluginClass
     /**
      * The generated auto-configuration that holds the plugin's {@code beans} block (its sibling), or
-     * {@code null} when the plugin has none. Another plugin's sibling is ordered against it.
+     * {@code null} when the plugin has none.
      */
     final String autoConfiguration
+    /**
+     * Explicit Spring Boot {@code @AutoConfiguration} classes declared on {@code @GrailsPluginDescriptor}.
+     */
+    final List<String> autoConfigurations
     final List<String> after
     final List<String> before
     final List<String> evict
@@ -68,6 +73,7 @@ final class PluginDefinition {
     final List<String> environmentsIncludes
     final List<String> environmentsExcludes
     final List<String> watchedResources
+    final List<String> basePackages
     final List<String> pluginExcludes
     final List<String> providedArtefacts
     final Map<String, List<String>> artefactsByType
@@ -81,6 +87,7 @@ final class PluginDefinition {
         String grailsVersionRange
         String pluginClass
         String autoConfiguration
+        List<String> autoConfigurations
         List<String> after
         List<String> before
         List<String> evict
@@ -88,6 +95,7 @@ final class PluginDefinition {
         List<String> environmentsIncludes
         List<String> environmentsExcludes
         List<String> watchedResources
+        List<String> basePackages
         List<String> pluginExcludes
         List<String> providedArtefacts
         Map<String, List<String>> artefactsByType
@@ -111,6 +119,7 @@ final class PluginDefinition {
         String buildGrailsVersion = source.grailsVersion?.trim() ?: null
         grailsVersionRange = resolveVersion(source.grailsVersionRange?.trim(), buildGrailsVersion, null)
         autoConfiguration = source.autoConfiguration?.trim() ?: null
+        autoConfigurations = copyEntries(source.autoConfigurations)
         after = names(source.after)
         before = names(source.before)
         observe = names(source.observe)
@@ -118,6 +127,7 @@ final class PluginDefinition {
         environmentsIncludes = copyEntries(source.environmentsIncludes)
         environmentsExcludes = copyEntries(source.environmentsExcludes)
         watchedResources = copyEntries(source.watchedResources)
+        basePackages = copyEntries(source.basePackages)
         pluginExcludes = copyEntries(source.pluginExcludes)
         String sourcePath = pluginExcludes.find { String pattern ->
             pattern.startsWith('grails-app/') || pattern.startsWith('src/') || pattern.contains('.')
@@ -148,6 +158,19 @@ final class PluginDefinition {
     }
 
     /**
+     * All Spring Boot auto-configuration classes owned by this plugin: its generated {@code beans} sibling
+     * (if any) followed by any explicitly declared {@code autoConfigurations}.
+     */
+    List<String> getAllAutoConfigurations() {
+        Set<String> all = new LinkedHashSet<>()
+        if (autoConfiguration) {
+            all.add(autoConfiguration)
+        }
+        all.addAll(autoConfigurations)
+        List.copyOf(all)
+    }
+
+    /**
      * The artefact classes the plugin contributes: those compiled with it, by type, and those its
      * descriptor names in {@code providedArtefacts}.
      */
@@ -175,8 +198,6 @@ final class PluginDefinition {
         String resolved = value
         if (resolved.contains(PLUGIN_VERSION_PLACEHOLDER)) {
             if (!pluginVersion) {
-                // Without a version (a class compiled outside a build) the plugin's own version is unknown,
-                // and a range written against it cannot be checked.
                 return unknownFallback
             }
             resolved = resolved.replace(PLUGIN_VERSION_PLACEHOLDER, pluginVersion)
@@ -190,19 +211,6 @@ final class PluginDefinition {
         resolved
     }
 
-    /**
-     * Builds the definition a {@link GrailsPluginDescriptor} declares. The compiler reads the
-     * annotation from bytecode and the runtime by reflection; both hand its attributes here, keyed by
-     * attribute name, so the two agree on every default.
-     *
-     * @param pluginClass the annotated class
-     * @param attributes the annotation attributes that are set: {@code String} or a
-     *        {@code List<String>} of values (class names for {@code providedArtefacts}), and the
-     *        {@value #AUTO_CONFIGURATION_ATTRIBUTE} the compiler generated, when there is one
-     * @param pluginVersion the plugin's version (the build's project version), or {@code null}
-     * @param defaultGrailsVersion the Grails range used when the descriptor declares none, or {@code null}
-     * @param artefactsByType the artefact classes compiled with the plugin, by artefact type
-     */
     static PluginDefinition fromDeclaration(
             String pluginClass,
             Map<String, Object> attributes,
@@ -212,17 +220,6 @@ final class PluginDefinition {
         fromDeclaration(pluginClass, attributes, pluginVersion, null, defaultGrailsVersion, artefactsByType)
     }
 
-    /**
-     * Builds the definition a {@link GrailsPluginDescriptor} declares, resolving both
-     * {@value #PLUGIN_VERSION_PLACEHOLDER} and {@value #GRAILS_VERSION_PLACEHOLDER}.
-     *
-     * @param pluginClass the annotated class
-     * @param attributes the annotation attributes that are set
-     * @param pluginVersion the plugin's version (the build's project version), or {@code null}
-     * @param grailsVersion the Grails version compiled against (for {@code ${grails.version}}), or {@code null}
-     * @param defaultGrailsVersion the Grails range used when the descriptor declares none, or {@code null}
-     * @param artefactsByType the artefact classes compiled with the plugin, by artefact type
-     */
     static PluginDefinition fromDeclaration(
             String pluginClass,
             Map<String, Object> attributes,
@@ -237,6 +234,7 @@ final class PluginDefinition {
         builder.grailsVersion = grailsVersion
         builder.grailsVersionRange = ((String) attributes.get('grailsVersion'))?.trim() ?: defaultGrailsVersion
         builder.autoConfiguration = (String) attributes.get(AUTO_CONFIGURATION_ATTRIBUTE)
+        builder.autoConfigurations = list(attributes, 'autoConfigurations')
         builder.after = list(attributes, 'after')
         builder.before = list(attributes, 'before')
         builder.evict = list(attributes, 'evict')
@@ -244,6 +242,7 @@ final class PluginDefinition {
         builder.environmentsIncludes = list(attributes, 'environmentsIncludes')
         builder.environmentsExcludes = list(attributes, 'environmentsExcludes')
         builder.watchedResources = list(attributes, 'watchedResources')
+        builder.basePackages = list(attributes, 'basePackages')
         builder.pluginExcludes = list(attributes, 'pluginExcludes')
         builder.providedArtefacts = list(attributes, 'providedArtefacts')
         builder.dependsOn = parseDependencies(list(attributes, 'dependsOn'))
@@ -256,10 +255,6 @@ final class PluginDefinition {
         (List<String>) attributes.get(name) ?: List.<String>of()
     }
 
-    /**
-     * The logical name of a plugin: the declared name, or else the simple class name without a
-     * {@code GrailsPlugin} suffix, in property-name form ({@code FooBarGrailsPlugin} is {@code fooBar}).
-     */
     static String deriveName(String pluginClass, String declaredName) {
         if (declaredName?.trim()) {
             return normalizePluginName(declaredName)
@@ -290,11 +285,76 @@ final class PluginDefinition {
         dependencies
     }
 
-    /** Reads a UTF-8 plugin.properties file. The caller owns the reader. */
+    /**
+     * Reads a UTF-8 {@code plugin.json} (or legacy {@code plugin.properties}) descriptor.
+     * The caller owns the reader.
+     */
     static PluginDefinition read(String importedName, Reader reader) {
+        String content = reader.text
+        String trimmed = content.trim()
+        if (trimmed.startsWith('{')) {
+            return fromJson(importedName, trimmed)
+        }
         Properties values = new Properties()
-        values.load(reader)
+        values.load(new StringReader(content))
         fromProperties(importedName, values)
+    }
+
+    @SuppressWarnings('unchecked')
+    static PluginDefinition fromJson(String importedName, String json) {
+        Object parsed = new JsonParser(json).parseObject()
+        Map<String, Object> root = (Map<String, Object>) parsed
+        Object schemaVal = root.containsKey('schemaVersion') ? root.get('schemaVersion') : SCHEMA_VERSION
+        if (String.valueOf(schemaVal) != FORMAT_VERSION) {
+            throw new IllegalArgumentException("Unsupported plugin descriptor format ${schemaVal} for ${importedName}")
+        }
+        REMOVED_ORDER_KEYS.each { String removed, String replacement ->
+            if (root.containsKey(removed)) {
+                throw new IllegalArgumentException("The descriptor of Grails plugin ${importedName} declares '${removed}', " +
+                        "which Grails 9 no longer reads: rebuild the plugin with '${replacement}' on @GrailsPluginDescriptor")
+            }
+        }
+        Builder builder = new Builder()
+        builder.pluginName = stringVal(root.get('name')) ?: importedName
+        if (importedName && normalizePluginName(builder.pluginName) != normalizePluginName(importedName)) {
+            throw new IllegalArgumentException("Plugin ${importedName} declares a conflicting name ${builder.pluginName}")
+        }
+        builder.pluginClass = stringVal(root.get('class'))
+        builder.pluginVersion = stringVal(root.get('version'))
+        builder.grailsVersionRange = stringVal(root.get('grailsVersion'))
+        builder.autoConfiguration = stringVal(root.get(AUTO_CONFIGURATION_ATTRIBUTE))
+        builder.autoConfigurations = stringList(root.get('autoConfigurations'))
+        builder.after = stringList(root.get('after'))
+        builder.before = stringList(root.get('before'))
+        builder.evict = stringList(root.get('evict'))
+        builder.observe = stringList(root.get('observe'))
+        Object envsObj = root.get('environments')
+        if (envsObj instanceof Map) {
+            Map<String, Object> envs = (Map<String, Object>) envsObj
+            builder.environmentsIncludes = stringList(envs.get('includes'))
+            builder.environmentsExcludes = stringList(envs.get('excludes'))
+        }
+        builder.watchedResources = stringList(root.get('watchedResources'))
+        builder.basePackages = stringList(root.get('basePackages'))
+        builder.pluginExcludes = stringList(root.get('pluginExcludes'))
+        builder.providedArtefacts = stringList(root.get('providedArtefacts'))
+        Map<String, String> deps = new LinkedHashMap<>()
+        Object depsObj = root.get('dependsOn')
+        if (depsObj instanceof Map) {
+            ((Map<String, Object>) depsObj).each { String k, Object v ->
+                deps.put(k, v != null ? String.valueOf(v) : '*')
+            }
+        }
+        builder.dependsOn = deps
+        Map<String, List<String>> artefacts = new LinkedHashMap<>()
+        Object artefactsObj = root.get('artefacts')
+        if (artefactsObj instanceof Map) {
+            ((Map<String, Object>) artefactsObj).each { String k, Object v ->
+                artefacts.put(k, stringList(v))
+            }
+        }
+        builder.artefactsByType = artefacts
+        builder.build()
     }
 
     static PluginDefinition fromProperties(String importedName, Properties values) {
@@ -317,6 +377,7 @@ final class PluginDefinition {
         builder.pluginVersion = values.getProperty('version')
         builder.grailsVersionRange = values.getProperty('grailsVersion')
         builder.autoConfiguration = values.getProperty(AUTO_CONFIGURATION_ATTRIBUTE)
+        builder.autoConfigurations = entries(values.getProperty('autoConfigurations'))
         builder.after = entries(values.getProperty('after'))
         builder.before = entries(values.getProperty('before'))
         builder.evict = entries(values.getProperty('evict'))
@@ -324,6 +385,7 @@ final class PluginDefinition {
         builder.environmentsIncludes = entries(values.getProperty('environments.includes'))
         builder.environmentsExcludes = entries(values.getProperty('environments.excludes'))
         builder.watchedResources = entries(values.getProperty('watchedResources'))
+        builder.basePackages = entries(values.getProperty('basePackages'))
         builder.pluginExcludes = entries(values.getProperty('pluginExcludes'))
         builder.providedArtefacts = entries(values.getProperty('providedArtefacts'))
         builder.dependsOn = new LinkedHashMap<>()
@@ -338,40 +400,88 @@ final class PluginDefinition {
         builder.build()
     }
 
-    /** Writes reproducible UTF-8 properties without timestamps. */
+    /** Writes reproducible UTF-8 JSON without timestamps. */
     void write(Writer writer) {
-        Map<String, String> entries = new TreeMap<>()
-        entries.put('format.version', FORMAT_VERSION)
-        entries.put('name', pluginName)
-        entries.put('class', pluginClass)
+        Map<String, Object> doc = new LinkedHashMap<>()
+        doc.put('schemaVersion', SCHEMA_VERSION)
+        doc.put('name', pluginName)
+        doc.put('class', pluginClass)
         if (pluginVersion) {
-            entries.put('version', pluginVersion)
+            doc.put('version', pluginVersion)
         }
         if (grailsVersionRange) {
-            entries.put('grailsVersion', grailsVersionRange)
+            doc.put('grailsVersion', grailsVersionRange)
         }
         if (autoConfiguration) {
-            entries.put(AUTO_CONFIGURATION_ATTRIBUTE, autoConfiguration)
+            doc.put(AUTO_CONFIGURATION_ATTRIBUTE, autoConfiguration)
         }
-        addList(entries, 'after', after)
-        addList(entries, 'before', before)
-        addList(entries, 'evict', evict)
-        addList(entries, 'observe', observe)
-        addList(entries, 'environments.includes', environmentsIncludes)
-        addList(entries, 'environments.excludes', environmentsExcludes)
-        addList(entries, 'watchedResources', watchedResources)
-        addList(entries, 'pluginExcludes', pluginExcludes)
-        addList(entries, 'providedArtefacts', providedArtefacts)
-        dependsOn.each { String key, String value -> entries.put('dependsOn.' + key, value) }
-        artefactsByType.each { String key, List<String> values -> addList(entries, 'artefacts.' + key, values) }
-        writer.write('# Generated by the Grails compiler. Do not edit.\n')
-        entries.each { String key, String value -> writer.write(escapeKey(key) + '=' + escapeValue(value) + '\n') }
+        if (autoConfigurations) {
+            doc.put('autoConfigurations', autoConfigurations)
+        }
+        if (after) {
+            doc.put('after', after)
+        }
+        if (before) {
+            doc.put('before', before)
+        }
+        if (dependsOn) {
+            doc.put('dependsOn', new TreeMap<>(dependsOn))
+        }
+        if (evict) {
+            doc.put('evict', evict)
+        }
+        if (observe) {
+            doc.put('observe', observe)
+        }
+        if (environmentsIncludes || environmentsExcludes) {
+            Map<String, Object> envs = new LinkedHashMap<>()
+            if (environmentsIncludes) {
+                envs.put('includes', environmentsIncludes)
+            }
+            if (environmentsExcludes) {
+                envs.put('excludes', environmentsExcludes)
+            }
+            doc.put('environments', envs)
+        }
+        if (watchedResources) {
+            doc.put('watchedResources', watchedResources)
+        }
+        if (basePackages) {
+            doc.put('basePackages', basePackages)
+        }
+        if (pluginExcludes) {
+            doc.put('pluginExcludes', pluginExcludes)
+        }
+        if (providedArtefacts) {
+            doc.put('providedArtefacts', providedArtefacts)
+        }
+        if (artefactsByType) {
+            doc.put('artefacts', new TreeMap<>(artefactsByType))
+        }
+        StringBuilder sb = new StringBuilder(512)
+        writeJsonObject(doc, sb, 0)
+        sb.append('\n')
+        writer.write(sb.toString())
     }
 
-    private static void addList(Map<String, String> entries, String key, Collection<String> values) {
-        if (values) {
-            entries.put(key, values.join(','))
+    private static String stringVal(Object value) {
+        value != null ? String.valueOf(value).trim() ?: null : null
+    }
+
+    private static List<String> stringList(Object value) {
+        if (value instanceof Collection) {
+            List<String> result = []
+            for (Object item : (Collection) value) {
+                if (item != null) {
+                    String s = String.valueOf(item).trim()
+                    if (s) {
+                        result.add(s)
+                    }
+                }
+            }
+            return result
         }
+        List.of()
     }
 
     private static List<String> entries(String value) {
@@ -412,74 +522,278 @@ final class PluginDefinition {
         Character.toLowerCase(pascal.charAt(0)).toString() + pascal.substring(1)
     }
 
-    private static String escapeKey(String key) {
-        StringBuilder sb = new StringBuilder(key.length())
-        for (int i = 0; i < key.length(); i++) {
-            char ch = key.charAt(i)
-            if (ch == ('\\' as char)) {
-                sb.append('\\\\')
-            }
-            else if (ch == ('=' as char)) {
-                sb.append('\\=')
-            }
-            else if (ch == (':' as char)) {
-                sb.append('\\:')
-            }
-            else if (ch == (' ' as char)) {
-                sb.append('\\ ')
-            }
-            else if (ch == ('\t' as char)) {
-                sb.append('\\t')
-            }
-            else if (ch == ('\n' as char)) {
-                sb.append('\\n')
-            }
-            else if (ch == ('\r' as char)) {
-                sb.append('\\r')
-            }
-            else if (ch == ('\f' as char)) {
-                sb.append('\\f')
-            }
-            else {
-                sb.append(ch)
-            }
+    @SuppressWarnings('unchecked')
+    private static void writeJsonValue(Object value, StringBuilder sb, int indent) {
+        if (value == null) {
+            sb.append('null')
+        } else if (value instanceof Number || value instanceof Boolean) {
+            sb.append(value.toString())
+        } else if (value instanceof String) {
+            writeJsonString((String) value, sb)
+        } else if (value instanceof List) {
+            writeJsonList((List<Object>) value, sb, indent)
+        } else if (value instanceof Map) {
+            writeJsonObject((Map<String, Object>) value, sb, indent)
+        } else {
+            writeJsonString(value.toString(), sb)
         }
-        sb.toString()
     }
 
-    private static String escapeValue(String value) {
-        StringBuilder sb = new StringBuilder(value.length())
-        boolean leading = true
+    private static void writeJsonObject(Map<String, Object> map, StringBuilder sb, int indent) {
+        if (map.isEmpty()) {
+            sb.append('{}')
+            return
+        }
+        sb.append('{\n')
+        int i = 0
+        int size = map.size()
+        for (Map.Entry<String, Object> entry : map.entrySet()) {
+            appendIndent(sb, indent + 2)
+            writeJsonString(entry.key, sb)
+            sb.append(': ')
+            writeJsonValue(entry.value, sb, indent + 2)
+            if (++i < size) {
+                sb.append(',')
+            }
+            sb.append('\n')
+        }
+        appendIndent(sb, indent)
+        sb.append('}')
+    }
+
+    private static void writeJsonList(List<Object> list, StringBuilder sb, int indent) {
+        if (list.isEmpty()) {
+            sb.append('[]')
+            return
+        }
+        sb.append('[\n')
+        for (int i = 0; i < list.size(); i++) {
+            appendIndent(sb, indent + 2)
+            writeJsonValue(list.get(i), sb, indent + 2)
+            if (i + 1 < list.size()) {
+                sb.append(',')
+            }
+            sb.append('\n')
+        }
+        appendIndent(sb, indent)
+        sb.append(']')
+    }
+
+    private static void appendIndent(StringBuilder sb, int count) {
+        for (int i = 0; i < count; i++) {
+            sb.append(' ')
+        }
+    }
+
+    private static void writeJsonString(String value, StringBuilder sb) {
+        sb.append('"')
         for (int i = 0; i < value.length(); i++) {
             char ch = value.charAt(i)
-            if (ch == (' ' as char)) {
-                sb.append(leading ? '\\ ' : ' ')
-            }
-            else if (ch == ('\\' as char)) {
-                sb.append('\\\\')
-                leading = false
-            }
-            else if (ch == ('\t' as char)) {
-                sb.append('\\t')
-                leading = false
-            }
-            else if (ch == ('\n' as char)) {
-                sb.append('\\n')
-                leading = false
-            }
-            else if (ch == ('\r' as char)) {
-                sb.append('\\r')
-                leading = false
-            }
-            else if (ch == ('\f' as char)) {
-                sb.append('\\f')
-                leading = false
-            }
-            else {
-                sb.append(ch)
-                leading = false
+            switch (ch) {
+                case '"' as char:
+                    sb.append('\\"')
+                    break
+                case '\\' as char:
+                    sb.append('\\\\')
+                    break
+                case '\b' as char:
+                    sb.append('\\b')
+                    break
+                case '\f' as char:
+                    sb.append('\\f')
+                    break
+                case '\n' as char:
+                    sb.append('\\n')
+                    break
+                case '\r' as char:
+                    sb.append('\\r')
+                    break
+                case '\t' as char:
+                    sb.append('\\t')
+                    break
+                default:
+                    if (ch < 0x20) {
+                        sb.append(String.format('\\u%04x', (int) ch))
+                    } else {
+                        sb.append(ch)
+                    }
             }
         }
-        sb.toString()
+        sb.append('"')
+    }
+
+    /** Zero-dependency RFC 8259 JSON parser for plugin descriptors. */
+    @CompileStatic
+    private static final class JsonParser {
+        private final String input
+        private int pos = 0
+
+        JsonParser(String input) {
+            this.input = input
+        }
+
+        Map<String, Object> parseObject() {
+            skipWhitespace()
+            expect('{' as char)
+            Map<String, Object> map = new LinkedHashMap<>()
+            skipWhitespace()
+            if (peek() == ('}' as char)) {
+                pos++
+                return map
+            }
+            while (true) {
+                skipWhitespace()
+                String key = parseString()
+                skipWhitespace()
+                expect(':' as char)
+                Object val = parseValue()
+                map.put(key, val)
+                skipWhitespace()
+                char next = peek()
+                if (next == (',' as char)) {
+                    pos++
+                } else if (next == ('}' as char)) {
+                    pos++
+                    break
+                } else {
+                    throw new IllegalArgumentException("Unexpected character '${next}' at position ${pos} in plugin.json")
+                }
+            }
+            map
+        }
+
+        private Object parseValue() {
+            skipWhitespace()
+            char ch = peek()
+            if (ch == ('"' as char)) {
+                return parseString()
+            }
+            if (ch == ('{' as char)) {
+                return parseObject()
+            }
+            if (ch == ('[' as char)) {
+                return parseArray()
+            }
+            if (ch == ('t' as char) && input.startsWith('true', pos)) {
+                pos += 4
+                return Boolean.TRUE
+            }
+            if (ch == ('f' as char) && input.startsWith('false', pos)) {
+                pos += 5
+                return Boolean.FALSE
+            }
+            if (ch == ('n' as char) && input.startsWith('null', pos)) {
+                pos += 4
+                return null
+            }
+            if (ch == ('-' as char) || (ch >= ('0' as char) && ch <= ('9' as char))) {
+                return parseNumber()
+            }
+            throw new IllegalArgumentException("Unexpected JSON token '${ch}' at position ${pos}")
+        }
+
+        private List<Object> parseArray() {
+            expect('[' as char)
+            List<Object> list = []
+            skipWhitespace()
+            if (peek() == (']' as char)) {
+                pos++
+                return list
+            }
+            while (true) {
+                list.add(parseValue())
+                skipWhitespace()
+                char next = peek()
+                if (next == (',' as char)) {
+                    pos++
+                } else if (next == (']' as char)) {
+                    pos++
+                    break
+                } else {
+                    throw new IllegalArgumentException("Unexpected character '${next}' at position ${pos} in JSON array")
+                }
+            }
+            list
+        }
+
+        private String parseString() {
+            expect('"' as char)
+            StringBuilder sb = new StringBuilder()
+            while (pos < input.length()) {
+                char ch = input.charAt(pos++)
+                if (ch == ('"' as char)) {
+                    return sb.toString()
+                }
+                if (ch == ('\\' as char)) {
+                    if (pos >= input.length()) {
+                        throw new IllegalArgumentException('Unterminated escape sequence in plugin.json')
+                    }
+                    char esc = input.charAt(pos++)
+                    switch (esc) {
+                        case '"' as char: sb.append('"'); break
+                        case '\\' as char: sb.append('\\'); break
+                        case '/' as char: sb.append('/'); break
+                        case 'b' as char: sb.append('\b'); break
+                        case 'f' as char: sb.append('\f'); break
+                        case 'n' as char: sb.append('\n'); break
+                        case 'r' as char: sb.append('\r'); break
+                        case 't' as char: sb.append('\t'); break
+                        case 'u' as char:
+                            if (pos + 4 > input.length()) {
+                                throw new IllegalArgumentException('Invalid unicode escape in plugin.json')
+                            }
+                            sb.append((char) Integer.parseInt(input.substring(pos, pos + 4), 16))
+                            pos += 4
+                            break
+                        default:
+                            throw new IllegalArgumentException("Invalid escape '\\${esc}' in plugin.json")
+                    }
+                } else {
+                    sb.append(ch)
+                }
+            }
+            throw new IllegalArgumentException('Unterminated string literal in plugin.json')
+        }
+
+        private Number parseNumber() {
+            int start = pos
+            if (input.charAt(pos) == ('-' as char)) {
+                pos++
+            }
+            while (pos < input.length() && Character.isDigit(input.charAt(pos))) {
+                pos++
+            }
+            boolean decimal = false
+            if (pos < input.length() && input.charAt(pos) == ('.' as char)) {
+                decimal = true
+                pos++
+                while (pos < input.length() && Character.isDigit(input.charAt(pos))) {
+                    pos++
+                }
+            }
+            String token = input.substring(start, pos)
+            decimal ? Double.valueOf(token) : Integer.valueOf(token)
+        }
+
+        private void skipWhitespace() {
+            while (pos < input.length() && Character.isWhitespace(input.charAt(pos))) {
+                pos++
+            }
+        }
+
+        private char peek() {
+            if (pos >= input.length()) {
+                throw new IllegalArgumentException('Unexpected end of plugin.json')
+            }
+            input.charAt(pos)
+        }
+
+        private void expect(char expected) {
+            char actual = peek()
+            if (actual != expected) {
+                throw new IllegalArgumentException("Expected '${expected}' but found '${actual}' at position ${pos} in plugin.json")
+            }
+            pos++
+        }
     }
 }

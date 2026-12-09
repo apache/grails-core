@@ -65,7 +65,7 @@ class ReconcilePluginDescriptorsSpec extends Specification {
         }.get()
     }
 
-    void 'prunes a deleted artefact from plugin.properties and deletes descriptors when the last plugin is removed'() {
+    void 'prunes a deleted artefact from plugin.json and deletes descriptors when the last plugin is removed'() {
         given:
         compilePluginClass('example.AlphaPlugin', '@grails.plugins.metadata.GrailsPluginDescriptor(name="alpha")')
         compileArtefactClass('example.KeepService', 'Service')
@@ -77,18 +77,18 @@ class ReconcilePluginDescriptorsSpec extends Specification {
                 compileGroovy.destinationDirectory, project.provider { '1.2.3' }, null)
 
         when: 'nothing was deleted, the action leaves descriptors untouched'
-        long beforeModified = new File(classesDir, 'META-INF/grails/plugins/alpha/plugin.properties').lastModified()
+        long beforeModified = new File(classesDir, 'META-INF/grails/plugins/alpha/plugin.json').lastModified()
         action.execute(project.tasks.register('otherTask').get())
 
         then:
-        new File(classesDir, 'META-INF/grails/plugins/alpha/plugin.properties').lastModified() == beforeModified
+        new File(classesDir, 'META-INF/grails/plugins/alpha/plugin.json').lastModified() == beforeModified
 
         when: 'an artefact class is deleted without recompiling'
         Files.delete(new File(classesDir, 'example/GoneService.class').toPath())
         action.execute(project.tasks.register('nonAbstractCompileTask').get())
 
-        then: 'plugin.properties is reconciled without requiring the task to be an AbstractCompile'
-        def updated = new File(classesDir, 'META-INF/grails/plugins/alpha/plugin.properties').withReader('UTF-8') {
+        then: 'plugin.json is reconciled without requiring the task to be an AbstractCompile'
+        def updated = new File(classesDir, 'META-INF/grails/plugins/alpha/plugin.json').withReader('UTF-8') {
             PluginDefinition.read('alpha', it)
         }
         updated.pluginVersion == '1.2.3'

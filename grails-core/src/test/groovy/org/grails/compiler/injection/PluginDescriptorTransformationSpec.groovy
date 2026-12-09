@@ -66,7 +66,7 @@ class PluginDescriptorTransformationSpec extends Specification {
         compile(clean, beta)
         descriptors(output) == descriptors(clean)
         descriptors(output) == [beta: ['RenamedService']]
-        !new File(output, 'META-INF/grails/plugins/alpha/plugin.properties').exists()
+        !new File(output, 'META-INF/grails/plugins/alpha/plugin.json').exists()
 
         when:
         Files.delete(new File(output, 'BetaGrailsPlugin.class').toPath())
@@ -77,7 +77,7 @@ class PluginDescriptorTransformationSpec extends Specification {
         then:
         descriptors(output).isEmpty()
         !new File(output, 'META-INF/grails/plugins.imports').exists()
-        !new File(output, 'META-INF/grails/plugins/beta/plugin.properties').exists()
+        !new File(output, 'META-INF/grails/plugins/beta/plugin.json').exists()
     }
 
     void 'a Plugin subclass is not a plugin unless annotated, whatever its name'() {
@@ -100,7 +100,7 @@ class PluginDescriptorTransformationSpec extends Specification {
 
         then: 'only the annotated ones are registered, so the helper is not discovered by every test'
         descriptors(output).keySet() == ['declared', 'noSuffix'] as Set
-        !new File(output, 'META-INF/grails/plugins/helper/plugin.properties').exists()
+        !new File(output, 'META-INF/grails/plugins/helper/plugin.json').exists()
     }
 
     void 'an annotated class that is not a concrete Plugin fails the compilation: #description'() {
@@ -352,9 +352,50 @@ class PluginDescriptorTransformationSpec extends Specification {
         task
     }
 
+    void 'basePackages scopes artefacts per plugin in a multi-plugin module and autoConfigurations are recorded in plugin.json'() {
+        given:
+        File output = new File(project, 'scoped-classes')
+        File sources = new File(project, 'src-scoped')
+        sources.mkdirs()
+        File auditPlugin = new File(sources, 'AuditGrailsPlugin.groovy')
+        auditPlugin.text = '''
+            package com.example.audit
+            import org.springframework.boot.autoconfigure.AutoConfiguration
+            @AutoConfiguration
+            class AuditCustomAutoConfiguration {}
+            @grails.plugins.metadata.GrailsPluginDescriptor(
+                    basePackages = ['com.example.audit'],
+                    autoConfigurations = [AuditCustomAutoConfiguration])
+            class AuditGrailsPlugin extends grails.plugins.Plugin {}
+        '''
+        File metricsPlugin = new File(sources, 'MetricsGrailsPlugin.groovy')
+        metricsPlugin.text = '''
+            package com.example.metrics
+            @grails.plugins.metadata.GrailsPluginDescriptor(basePackages = ['com.example.metrics'])
+            class MetricsGrailsPlugin extends grails.plugins.Plugin {}
+        '''
+        writeService(output, 'com.example.audit.AuditService')
+        writeService(output, 'com.example.metrics.MetricsService')
+
+        when:
+        compile(output, auditPlugin, metricsPlugin)
+        def defs = definitionsOf(output)
+
+        then:
+        new File(output, 'META-INF/grails/plugins/audit/plugin.json').isFile()
+        new File(output, 'META-INF/grails/plugins/metrics/plugin.json').isFile()
+        defs.audit.providedClasses == ['com.example.audit.AuditService']
+        defs.metrics.providedClasses == ['com.example.metrics.MetricsService']
+        defs.audit.allAutoConfigurations == ['com.example.audit.AuditCustomAutoConfiguration']
+    }
+
     private void writeService(File output, String name) {
-        File source = new File(project, name + '.java')
-        source.text = "@grails.artefact.Artefact(\"Service\") public class ${name} {}"
+        int lastDot = name.lastIndexOf('.')
+        String pkg = lastDot > 0 ? name.substring(0, lastDot) : null
+        String simpleName = lastDot > 0 ? name.substring(lastDot + 1) : name
+        File source = pkg ? new File(project, pkg.replace('.', '/') + '/' + simpleName + '.java') : new File(project, simpleName + '.java')
+        source.parentFile.mkdirs()
+        source.text = (pkg ? "package ${pkg};\n" : '') + "@grails.artefact.Artefact(\"Service\") public class ${simpleName} {}"
         output.mkdirs()
         String classpath = new File(grails.artefact.Artefact.protectionDomain.codeSource.location.toURI()).path
         assert javax.tools.ToolProvider.systemJavaCompiler.run(null, null, null,

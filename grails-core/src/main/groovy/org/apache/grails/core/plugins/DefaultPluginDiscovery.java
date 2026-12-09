@@ -382,10 +382,7 @@ public class DefaultPluginDiscovery implements PluginDiscovery {
         if (definition == null) {
             return;
         }
-        String sibling = definition.getAutoConfiguration();
-        if (sibling != null && !sibling.isEmpty()) {
-            excludedAutoConfigurations.add(sibling);
-        }
+        excludedAutoConfigurations.addAll(definition.getAllAutoConfigurations());
     }
 
     /**

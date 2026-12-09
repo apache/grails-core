@@ -168,4 +168,23 @@ public @interface GrailsPluginDescriptor {
      * @return excluded artefact path patterns
      */
     String[] pluginExcludes() default {};
+
+    /**
+     * Optional package prefixes scoping which compiled {@code @Artefact} classes in the same module belong to
+     * this plugin (for example {@code "com.example.audit"}). When empty, all compiled artefacts in the module
+     * not matched by {@link #pluginExcludes()} are attributed to this plugin. Particularly useful when a single
+     * module declares multiple plugins.
+     *
+     * @return base package prefixes for artefact ownership
+     */
+    String[] basePackages() default {};
+
+    /**
+     * Spring Boot {@code @AutoConfiguration} classes owned by this plugin (in addition to any sibling
+     * auto-configuration generated from a {@code beans} block). Listed classes participate automatically in
+     * Grails plugin load ordering and are suppressed whenever the plugin is deactivated or excluded.
+     *
+     * @return owned auto-configuration classes
+     */
+    Class<?>[] autoConfigurations() default {};
 }

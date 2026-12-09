@@ -59,10 +59,8 @@ class DefaultGrailsPluginSpec extends Specification {
     '''
 
     /** The plugin a descriptor on the class path describes, as discovery finds it. */
-    private static PluginInfo descriptorOf(String properties, Resource resource, Class<?> pluginClass = TestBinaryGrailsPlugin) {
-        Properties props = new Properties()
-        props.load(new StringReader(properties.stripIndent()))
-        new PluginInfo(PluginDefinition.fromProperties(props.getProperty('name'), props), pluginClass, resource, null)
+    private static PluginInfo descriptorOf(String descriptorText, Resource resource, Class<?> pluginClass = TestBinaryGrailsPlugin) {
+        new PluginInfo(PluginDefinition.read(null, new StringReader(descriptorText.stripIndent())), pluginClass, resource, null)
     }
 
     private PluginInfo testBinaryDescriptor(Resource resource = new ByteArrayResource(testBinary.getBytes('UTF-8'))) {
