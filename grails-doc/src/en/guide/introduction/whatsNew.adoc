@@ -795,3 +795,7 @@ grails:
 both are set. It now also replaces a `from` set in the `sendMail` closure. See
 link:mail.html#mailConfiguration[Mail Configuration], and the link:upgrading.html#upgrading80x[upgrade guide]
 for what this means for an application that sets `overrideAddress`.
+
+==== Criteria Closures Type-Check Under @CompileStatic
+
+The closures that `where`, `whereLazy`, `whereAny` and `findAll` take on a domain class are annotated with `@DelegatesTo(DetachedCriteria)`, so `eq`, `gt` and the other criteria methods type-check inside `@CompileStatic` code instead of needing `@CompileDynamic`. The change adds no result changes and no setting; see xref:upgrading#upgrading81x[the upgrade guide].
