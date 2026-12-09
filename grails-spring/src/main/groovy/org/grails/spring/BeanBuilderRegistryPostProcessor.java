@@ -46,7 +46,7 @@ import grails.spring.BeanBuilder;
  * {@code @ConditionalOnMissingBean} then backs off from the beans it registers. Post-processors of the
  * same order run in the order their beans were registered.</p>
  *
- * @since 9.0
+ * @since 10.0
  */
 public class BeanBuilderRegistryPostProcessor implements BeanDefinitionRegistryPostProcessor, PriorityOrdered {
 

@@ -58,7 +58,7 @@ import quartz.QuartzGrailsPlugin
  * loaded before this one, is replaced. Running on artifacts generated ahead of time, a definition the
  * generator wrote is kept.</p>
  *
- * @since 9.0
+ * @since 10.0
  */
 @Slf4j
 @CompileStatic

@@ -30,7 +30,7 @@ import grails.core.GrailsApplication;
  * @param plugin the {@link GrailsPlugin} descriptor handle for this plugin
  * @param application the {@link GrailsApplication} instance, if available
  * @param pluginManager the {@link GrailsPluginManager} instance, if available
- * @since 9.0
+ * @since 10.0
  */
 public record PluginContext(
         GrailsPlugin plugin,

@@ -107,11 +107,11 @@ class GrailsPluginGradlePlugin extends GrailsGradlePlugin {
     }
 
     /**
-     * Publishes no {@code grails-plugin.xml} sidecar. A Grails 9 plugin is described by the
+     * Publishes no {@code grails-plugin.xml} sidecar. A Grails 10 plugin is described by the
      * {@code META-INF/grails/plugins.imports} and {@code META-INF/grails/plugins/<name>/plugin.json}
      * inside its jar.
      *
-     * @since 9.0
+     * @since 10.0
      */
     protected void configurePluginPublishing(Project project) {
         project.pluginManager.withPlugin('org.apache.grails.gradle.grails-publish') {
@@ -127,7 +127,7 @@ class GrailsPluginGradlePlugin extends GrailsGradlePlugin {
      * javac gets the version as the {@code grails.plugin.version} processor option when the project runs
      * the Grails annotation processor.
      *
-     * @since 9.0
+     * @since 10.0
      */
     protected void configurePluginCompilation(Project project) {
         SourceSet mainSourceSet = SourceSets.findMainSourceSet(project)
@@ -164,7 +164,7 @@ class GrailsPluginGradlePlugin extends GrailsGradlePlugin {
      * The resources are read at their source, so a task that {@code processResources} packages may depend on
      * this without a cycle.
      *
-     * @since 9.0
+     * @since 10.0
      */
     static FileCollection pluginImportsFiles(Project project) {
         SourceSet mainSourceSet = SourceSets.findMainSourceSet(project)

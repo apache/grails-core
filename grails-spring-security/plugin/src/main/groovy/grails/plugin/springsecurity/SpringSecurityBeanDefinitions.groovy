@@ -43,7 +43,7 @@ import org.grails.spring.BeanBuilderRegistryPostProcessor
  * <p>The closure finds the variables the plugin bean builder bound: {@code application} and
  * {@code grailsApplication}, {@code manager}, {@code plugin}, {@code parentCtx} and {@code resolver}.</p>
  *
- * @since 9.0
+ * @since 10.0
  */
 @CompileStatic
 final class SpringSecurityBeanDefinitions {

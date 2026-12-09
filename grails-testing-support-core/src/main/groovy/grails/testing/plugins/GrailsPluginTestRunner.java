@@ -61,7 +61,7 @@ import org.grails.plugins.DefaultGrailsPlugin;
  * <p>Every {@code with*} method returns a new immutable runner instance, so a base runner can be
  * shared safely across multiple test methods.</p>
  *
- * @since 9.0
+ * @since 10.0
  */
 public final class GrailsPluginTestRunner {
 

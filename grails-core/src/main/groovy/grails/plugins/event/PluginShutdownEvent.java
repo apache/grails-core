@@ -38,7 +38,7 @@ import grails.plugins.GrailsPluginManager;
  * @param application the Grails application
  * @param applicationContext the Spring application context
  * @param pluginManager the active plugin manager
- * @since 9.0
+ * @since 10.0
  */
 public record PluginShutdownEvent(
         @Nullable Object source,

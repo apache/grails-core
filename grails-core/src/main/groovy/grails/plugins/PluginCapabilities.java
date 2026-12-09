@@ -27,7 +27,7 @@ package grails.plugins;
  * {@code @GrailsPluginDescriptor(requires = {PluginCapabilities.GORM})} or
  * {@code @ConditionalOnPlugin(capabilities = PluginCapabilities.SECURITY)}).</p>
  *
- * @since 9.0
+ * @since 10.0
  */
 public final class PluginCapabilities {
 

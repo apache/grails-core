@@ -51,7 +51,7 @@ import org.grails.core.cfg.GroovyConfigPropertySourceLoader;
  * Grails Gradle plugin runs it, in a JVM of the project's toolchain, with the application's runtime class
  * path.</p>
  *
- * @since 9.0
+ * @since 10.0
  */
 public final class PluginVerification {
 

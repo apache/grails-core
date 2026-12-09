@@ -46,7 +46,7 @@ import org.apache.grails.plugin.descriptor.PluginDescriptorWriter
  * <p>On ordinary incremental builds where every listed class still exists, this action performs only
  * file-existence checks and avoids rescanning bytecode.</p>
  *
- * @since 9.0
+ * @since 10.0
  */
 @CompileStatic
 class ReconcilePluginDescriptors implements Action<Task> {

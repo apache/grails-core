@@ -39,7 +39,7 @@ import grails.util.BuildSettings
  * processor options. Nothing is passed when the compilation runs no annotation processor, so javac never
  * warns about options no processor recognized.
  *
- * @since 9.0
+ * @since 10.0
  */
 @CompileStatic
 class JavacPluginVersionProvider implements CommandLineArgumentProvider {

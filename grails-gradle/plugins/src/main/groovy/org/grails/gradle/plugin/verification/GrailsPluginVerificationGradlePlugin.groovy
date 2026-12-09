@@ -36,7 +36,7 @@ import org.gradle.language.base.plugins.LifecycleBasePlugin
  * application and plugin build applies it; a project that compiles Grails plugins without the Grails Gradle
  * plugin applies it by itself.
  *
- * @since 9.0
+ * @since 10.0
  */
 @CompileStatic
 class GrailsPluginVerificationGradlePlugin implements Plugin<Project> {

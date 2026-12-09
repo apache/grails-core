@@ -40,7 +40,7 @@ import org.grails.plugins.DefaultGrailsPlugin;
  * active plugins in topological order, capabilities, auto-configurations, artefact counts, and excluded plugins
  * with their reasons.
  *
- * @since 9.0
+ * @since 10.0
  */
 @Endpoint(id = "grailsplugins")
 public class GrailsPluginsEndpoint {

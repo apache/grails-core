@@ -47,7 +47,7 @@ import org.grails.plugins.DefaultGrailsPlugin;
  * directly from this manifest without classpath resource scanning, ASM bytecode condition parsing, or
  * topological graph sorting at startup.</p>
  *
- * @since 9.0
+ * @since 10.0
  */
 public class PluginRegistryBeanFactoryInitializationAotProcessor implements BeanFactoryInitializationAotProcessor {
 

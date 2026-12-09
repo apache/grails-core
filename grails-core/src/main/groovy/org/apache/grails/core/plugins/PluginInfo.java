@@ -39,7 +39,7 @@ import grails.util.Environment;
  * read from as its descriptor resource; a plugin class registered directly has none, and its definition comes
  * from its {@link grails.plugins.metadata.GrailsPluginDescriptor}.</p>
  *
- * @since 9.0
+ * @since 10.0
  */
 public final class PluginInfo {
 

@@ -43,7 +43,7 @@ import org.apache.grails.core.plugins.PluginDiscovery;
  * can load all active {@link PluginDefinition}s in their pre-resolved topological order directly from this
  * single manifest without classpath resource scanning, ASM bytecode condition evaluation, or graph sorting.</p>
  *
- * @since 9.0
+ * @since 10.0
  */
 public final class AotPluginRegistry {
 

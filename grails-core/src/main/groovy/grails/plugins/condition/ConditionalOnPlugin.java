@@ -35,7 +35,7 @@ import org.apache.grails.core.plugins.OnPluginCondition;
  * initial candidate discovery), on a Spring Boot {@code @AutoConfiguration}/{@code @Configuration} class,
  * or on an individual {@code @Bean} method.</p>
  *
- * @since 9.0
+ * @since 10.0
  * @see ConditionalOnMissingPlugin
  */
 @Retention(RetentionPolicy.RUNTIME)
@@ -60,7 +60,7 @@ public @interface ConditionalOnPlugin {
     String[] capabilities() default {};
 
     /**
-     * Optional SemVer version range (e.g. {@code ">=9.0.0"} or {@code "^9.0.0"}) checked against
+     * Optional SemVer version range (e.g. {@code ">=10.0.0"} or {@code "^10.0.0"}) checked against
      * every plugin listed in {@link #value()}. Defaults to {@code "*"} (any version).
      *
      * @return required SemVer version range

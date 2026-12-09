@@ -44,7 +44,7 @@ import org.grails.plugins.DefaultGrailsPlugin;
  * plugin extensions in {@link #ordered(Collection, GrailsPluginManager)}, or <em>first</em> in
  * {@link #reversed(Collection, GrailsPluginManager)} so application overrides win.</p>
  *
- * @since 9.0
+ * @since 10.0
  */
 public final class PluginExtensionPoints {
 

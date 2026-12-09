@@ -65,7 +65,7 @@ abstract class Plugin implements GrailsApplicationLifeCycle, GrailsApplicationAw
      * at construction time rather than via mutable field setters.
      *
      * @param context the immutable plugin context
-     * @since 9.0
+     * @since 10.0
      */
     protected Plugin(PluginContext context) {
         if (context != null) {
@@ -168,7 +168,7 @@ abstract class Plugin implements GrailsApplicationLifeCycle, GrailsApplicationAw
      * Delegates to {@link #onChange(Map)} by default.
      *
      * @param event The typed resource change event
-     * @since 9.0
+     * @since 10.0
      */
     void onChange(ResourceChangeEvent event) {
         onChange(event.toMap())
@@ -190,7 +190,7 @@ abstract class Plugin implements GrailsApplicationLifeCycle, GrailsApplicationAw
      * Delegates to {@link #onConfigChange(Map)} by default.
      *
      * @param event The typed config change event
-     * @since 9.0
+     * @since 10.0
      */
     void onConfigChange(ConfigChangeEvent event) {
         onConfigChange(event.toMap())
@@ -206,7 +206,7 @@ abstract class Plugin implements GrailsApplicationLifeCycle, GrailsApplicationAw
      * Delegates to {@link #onStartup(Map)} by default.
      *
      * @param event The typed startup event
-     * @since 9.0
+     * @since 10.0
      */
     void onStartup(PluginStartupEvent event) {
         onStartup(event.toMap())
@@ -228,7 +228,7 @@ abstract class Plugin implements GrailsApplicationLifeCycle, GrailsApplicationAw
      * Delegates to {@link #onShutdown(Map)} by default.
      *
      * @param event The typed shutdown event
-     * @since 9.0
+     * @since 10.0
      */
     void onShutdown(PluginShutdownEvent event) {
         onShutdown(event.toMap())

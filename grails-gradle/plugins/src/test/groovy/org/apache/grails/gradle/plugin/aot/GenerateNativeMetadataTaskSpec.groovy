@@ -148,7 +148,7 @@ class GenerateNativeMetadataTaskSpec extends Specification {
     }
 
     void 'the pages a plugin contributes via namespaced META-INF/grails/plugins/<name>/views.properties are recorded'() {
-        given: 'a Grails 9 plugin jar with a namespaced view manifest'
+        given: 'a Grails 10 plugin jar with a namespaced view manifest'
             File pluginJar = new File(projectDir, 'modern-plugin.jar')
             Properties properties = new Properties()
             properties.setProperty('/WEB-INF/grails-app/views/modern/_widget.gsp', 'gsp_modern_widget_gsp')

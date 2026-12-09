@@ -105,7 +105,7 @@ class BuildSettings {
      * Gradle plugin sets it to the project version for the main source set; a plugin compiled without it
      * has no version.
      *
-     * @since 9.0
+     * @since 10.0
      */
     public static final String PLUGIN_VERSION = 'grails.plugin.version'
 
@@ -114,7 +114,7 @@ class BuildSettings {
      * {@code plugin.groovy}, which the compiler copies beside the plugin's descriptor. The Grails Gradle
      * plugin sets it to {@code grails-app/conf} for the main source set.
      *
-     * @since 9.0
+     * @since 10.0
      */
     public static final String PLUGIN_CONFIG_DIR = 'grails.plugin.config.dir'
     /**
@@ -252,7 +252,7 @@ class BuildSettings {
      * plugins write to {@code META-INF/grails/plugins/<name>/views.properties} so plugin manifests never
      * collide across JARs, fat archives, or native images.
      *
-     * @since 9.0
+     * @since 10.0
      */
     public static final String GSP_VIEWS_MANIFEST_PATH = 'grails.views.gsp.viewsManifestPath'
 

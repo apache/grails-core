@@ -34,7 +34,7 @@ import org.apache.grails.core.plugins.PluginDiscovery;
  * Spring Boot auto-configuration that exposes {@link GrailsPluginsEndpoint} at
  * {@code /actuator/grailsplugins} when Spring Boot Actuator and {@link GrailsPluginManager} are present.
  *
- * @since 9.0
+ * @since 10.0
  */
 @AutoConfiguration
 @ConditionalOnClass({Endpoint.class, ConditionalOnAvailableEndpoint.class})

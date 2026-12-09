@@ -34,7 +34,7 @@ import org.apache.grails.core.plugins.OnPluginCondition;
  * <p>May be placed on a {@code grails.plugins.Plugin} class, a Spring Boot
  * {@code @AutoConfiguration}/{@code @Configuration} class, or an individual {@code @Bean} method.</p>
  *
- * @since 9.0
+ * @since 10.0
  * @see ConditionalOnPlugin
  */
 @Retention(RetentionPolicy.RUNTIME)

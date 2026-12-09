@@ -21,7 +21,7 @@ package grails.plugins.event;
 /**
  * Strongly-typed lifecycle and reload event kinds dispatched to {@link grails.plugins.GrailsPlugin} instances.
  *
- * @since 9.0
+ * @since 10.0
  */
 public enum PluginEventType {
     /** A watched class or resource changed during development reload. */

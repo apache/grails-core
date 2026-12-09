@@ -45,7 +45,7 @@ import grails.plugins.exceptions.PluginException;
  * depends on nothing else; a different set of plugins is reported instead of running with beans of another
  * order.</p>
  *
- * @since 9.0
+ * @since 10.0
  */
 public class PluginOrderBeanFactoryInitializationAotProcessor implements BeanFactoryInitializationAotProcessor {
 

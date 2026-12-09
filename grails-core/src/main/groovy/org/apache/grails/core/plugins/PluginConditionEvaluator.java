@@ -55,7 +55,7 @@ import grails.plugins.exceptions.PluginException;
  * such as {@code @ConditionalOnBean} or {@code @ConditionalOnMissingBean}) are rejected with a
  * {@link PluginException} because discovery runs before the bean factory is populated.</p>
  *
- * @since 9.0
+ * @since 10.0
  */
 final class PluginConditionEvaluator {
 

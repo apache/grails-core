@@ -27,7 +27,7 @@ import groovy.transform.EqualsAndHashCode
  * tools read a plugin without loading it or its dependencies, and discovery filters and orders plugins
  * without creating them.
  *
- * @since 9.0
+ * @since 10.0
  */
 @CompileStatic
 @EqualsAndHashCode

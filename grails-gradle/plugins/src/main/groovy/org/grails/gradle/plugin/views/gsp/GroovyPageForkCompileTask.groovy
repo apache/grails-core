@@ -286,7 +286,7 @@ abstract class GroovyPageForkCompileTask extends AbstractCompile {
      * project, derived at execution time from {@link #pluginImportsFiles} as
      * {@code META-INF/grails/plugins/<name>/views.properties}.
      *
-     * @since 9.0
+     * @since 10.0
      */
     @Input
     @Optional
@@ -297,7 +297,7 @@ abstract class GroovyPageForkCompileTask extends AbstractCompile {
      * Read at execution time when {@link #viewsManifestPath} is not explicitly set so that the manifest
      * namespace matches the compiled plugin's logical name even on clean builds with the configuration cache.
      *
-     * @since 9.0
+     * @since 10.0
      */
     @InputFiles
     @Optional

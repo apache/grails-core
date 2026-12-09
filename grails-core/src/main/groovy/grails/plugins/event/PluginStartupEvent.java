@@ -37,7 +37,7 @@ import grails.plugins.GrailsPluginManager;
  * @param applicationContext the refreshed Spring application context, if available
  * @param pluginManager the active plugin manager, if available
  * @param attributes additional startup event attributes supplied by the caller
- * @since 9.0
+ * @since 10.0
  */
 public record PluginStartupEvent(
         @Nullable GrailsApplication application,

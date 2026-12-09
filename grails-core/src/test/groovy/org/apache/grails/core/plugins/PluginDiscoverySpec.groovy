@@ -161,7 +161,7 @@ class PluginDiscoverySpec extends Specification {
     }
 
     def 'fails, naming the jar, on a plugin built for an earlier Grails instead of leaving it out'() {
-        given: 'a jar described only by the grails-plugin.xml of Grails 8, beside a Grails 9 plugin'
+        given: 'a jar described only by the grails-plugin.xml of Grails 9 or earlier, beside a Grails 10 plugin'
         def tempDir = File.createTempDir()
         File earlierJar = new File(tempDir, 'asset-pipeline-grails-5.2.3.jar')
         new JarOutputStream(new FileOutputStream(earlierJar)).withCloseable { jar ->
@@ -189,7 +189,7 @@ class PluginDiscoverySpec extends Specification {
     }
 
     def 'a grails-plugin.xml beside a plugins.imports does not stop discovery'() {
-        given: 'a class path root with both, such as a jar built for Grails 9 that still carries the old file'
+        given: 'a class path root with both, such as a jar built for Grails 10 that still carries the old file'
         def tempDir = File.createTempDir()
         writePluginDescriptor(tempDir, 'both', '{"schemaVersion":1,"name":"both","class":"com.example.AbsentGrailsPlugin"}\n')
         new File(tempDir, 'META-INF/grails-plugin.xml').text = '<plugin name="both"/>'
@@ -198,7 +198,7 @@ class PluginDiscoverySpec extends Specification {
         when:
         new ClasspathPluginFinder().findClasspathPlugins(classLoader, '9.0.0')
 
-        then: 'discovery reads the Grails 9 descriptor, and fails only on its absent class'
+        then: 'discovery reads the Grails 10 descriptor, and fails only on its absent class'
         def e = thrown(PluginException)
         !e.message.contains('earlier Grails')
         e.message.contains('cannot be loaded')

@@ -39,7 +39,7 @@ import grails.plugins.condition.ConditionalOnPlugin;
  * <p>Resolves active plugins and capabilities from the {@link PluginDiscovery} singleton promoted into the
  * bean factory (or from {@link GrailsPluginManager} when present).</p>
  *
- * @since 9.0
+ * @since 10.0
  */
 public class OnPluginCondition extends SpringBootCondition {
 

@@ -38,7 +38,7 @@ import org.apache.grails.core.plugins.PluginDiscovery;
  * asserting active plugins, topological ordering, capabilities, exclusions, beans, Spring
  * {@link ConditionEvaluationReport} entries, or startup failures.
  *
- * @since 9.0
+ * @since 10.0
  */
 public final class AssertablePluginContext {
 

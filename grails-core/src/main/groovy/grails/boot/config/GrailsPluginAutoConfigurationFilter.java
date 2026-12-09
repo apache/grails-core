@@ -35,7 +35,7 @@ import org.apache.grails.core.plugins.PluginDiscovery;
  * Excludes generated Grails plugin {@code beans} sibling auto-configurations whose declaring
  * {@code Plugin} class was deactivated by {@code @Conditional} annotations during plugin discovery.
  *
- * @since 9.0
+ * @since 10.0
  */
 public class GrailsPluginAutoConfigurationFilter implements AutoConfigurationImportFilter, BeanFactoryAware {
 

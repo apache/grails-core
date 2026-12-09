@@ -150,7 +150,7 @@ public class DefaultGrailsPlugin implements GrailsPlugin {
      * @param application the Grails application
      * @param manager the owning plugin manager, if available
      * @throws PluginException if the plugin cannot be created or its definition names classes that cannot be loaded
-     * @since 9.0
+     * @since 10.0
      */
     public DefaultGrailsPlugin(PluginInfo pluginInfo, GrailsApplication application, @Nullable GrailsPluginManager manager) {
         Assert.notNull(pluginInfo, "Argument [pluginInfo] cannot be null");

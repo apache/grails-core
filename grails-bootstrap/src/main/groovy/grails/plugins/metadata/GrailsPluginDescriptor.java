@@ -42,10 +42,11 @@ import java.lang.annotation.Target;
  * {@code ${plugin.version}} (for example {@code dependsOn = "core:${plugin.version}"} for a plugin
  * released with the Grails version it requires) or to the Grails version compiled against as
  * {@code ${grails.version}} (for example {@code dependsOn = "core:>=${grails.version}"} or
- * {@code grailsVersion = ">=${grails.version} <10.0.0"}).</p>
+ * {@code grailsVersion = ">=${grails.version} <11.0.0"}).</p>
  *
  * <p>Spring {@code @Conditional} annotations that depend on the environment, classpath, or resources
- * (such as {@code @ConditionalOnProperty}, {@code @ConditionalOnClass}, {@code @Profile},
+ * (such as {@code @ConditionalOnProperty}, {@code @ConditionalOnClass}, {@code @ConditionalOnGrailsEnv},
+ * {@code @ConditionalOnPlugin}, {@code @ConditionalOnMissingPlugin}, {@code @Profile},
  * {@code @ConditionalOnResource}, {@code @ConditionalOnExpression}, or a custom {@code Condition})
  * may be placed directly on the {@code Plugin} class to activate or deactivate the plugin — along with
  * its generated {@code beans} auto-configuration — at startup. Bean-level conditions
@@ -53,7 +54,7 @@ import java.lang.annotation.Target;
  * are rejected on {@code Plugin} classes because discovery runs before the bean factory is populated;
  * place those on the plugin's {@code beans} block or {@code @AutoConfiguration} class instead.</p>
  *
- * @since 9.0
+ * @since 10.0
  */
 @Documented
 @Retention(RetentionPolicy.RUNTIME)
@@ -70,7 +71,7 @@ public @interface GrailsPluginDescriptor {
 
     /**
      * The supported Grails version range expression in SemVer range syntax (for example
-     * {@code ">=9.0.0"}, {@code ">=9.0.0 <10.0.0"}, {@code "^9.0.0"}, or {@code "[9.0.0,10.0.0)"}).
+     * {@code ">=10.0.0"}, {@code ">=10.0.0 <11.0.0"}, {@code "^10.0.0"}, or {@code "[10.0.0,11.0.0)"}).
      *
      * @return the Grails version range, or an empty string for the version of Grails the plugin is
      *         compiled against and any later version
@@ -102,7 +103,7 @@ public @interface GrailsPluginDescriptor {
 
     /**
      * Required plugin dependencies, formatted as {@code "<pluginName>:<versionRange>"}
-     * (for example {@code "core:>=9.0.0"} or {@code "core:^9.0.0"}) or {@code "<pluginName>"} when any version is accepted.
+     * (for example {@code "core:>=10.0.0"} or {@code "core:^10.0.0"}) or {@code "<pluginName>"} when any version is accepted.
      *
      * <p>A dependency means the plugin cannot work without the other one: the application does not
      * start when it is missing, outside the version range, or left out. The plugin also comes after

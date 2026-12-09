@@ -28,7 +28,7 @@
     },
     "grailsVersion": {
       "type": "string",
-      "description": "SemVer 2.0 version range of compatible Grails versions (e.g. '>=9.0.0 <10.0.0', '^9.0.0')."
+      "description": "SemVer 2.0 version range of compatible Grails versions (e.g. '>=10.0.0 <11.0.0', '^10.0.0')."
     },
     "autoConfiguration": {
       "type": "string",

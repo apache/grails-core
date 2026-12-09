@@ -67,7 +67,7 @@ import org.apache.grails.core.plugins.PluginUtils;
  * {@code AutoConfigurationSorter} observes the live plugin ordering edges computed from the
  * discovered {@link PluginDefinition}s.</p>
  *
- * @since 9.0
+ * @since 10.0
  */
 public final class GrailsPluginAutoConfigurationOrder {
 

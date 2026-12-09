@@ -34,7 +34,7 @@ import org.springframework.core.type.AnnotatedTypeMetadata;
  * Actuator's {@code /actuator/conditions} endpoint explain why every Grails plugin was activated
  * or excluded.
  *
- * @since 9.0
+ * @since 10.0
  */
 public final class PluginConditionEvaluationReporter {
 

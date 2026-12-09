@@ -43,7 +43,7 @@ import org.gradle.process.CommandLineArgumentProvider
  * and {@code application.groovy}. The plugin order of each environment is written to
  * {@link #getReport() the report}.</p>
  *
- * @since 9.0
+ * @since 10.0
  */
 @CompileStatic
 @CacheableTask

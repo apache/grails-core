@@ -19,7 +19,7 @@
 package org.grails.gradle.plugin.core
 
 /**
- * Tests that {@link GrailsPluginGradlePlugin} publishes no {@code grails-plugin.xml} sidecar: a Grails 9 plugin is
+ * Tests that {@link GrailsPluginGradlePlugin} publishes no {@code grails-plugin.xml} sidecar: a Grails 10 plugin is
  * described by the descriptors inside its jar.
  */
 class GrailsPluginGradlePluginPublishingSpec extends GradleSpecification {

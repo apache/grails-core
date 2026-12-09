@@ -40,7 +40,7 @@ import grails.util.BuildSettings
  * <p>Both reach the compiler worker as system properties. The configuration files are inputs, so
  * editing, adding or removing one recompiles the source set, and the descriptors are written again.</p>
  *
- * @since 9.0
+ * @since 10.0
  */
 @CompileStatic
 abstract class GrailsPluginDescriptorProvider implements CommandLineArgumentProvider {

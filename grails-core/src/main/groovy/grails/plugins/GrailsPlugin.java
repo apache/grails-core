@@ -142,7 +142,7 @@ public interface GrailsPlugin extends ApplicationContextAware {
     /**
      * Retrieves the instance of the plugin's {@link Plugin} subclass.
      * @return The plugin instance
-     * @since 9.0
+     * @since 10.0
      */
     Plugin getPluginInstance();
 
@@ -171,7 +171,7 @@ public interface GrailsPlugin extends ApplicationContextAware {
      * @param eventType The typed event kind
      * @param source The source of the event
      * @return a Map representation of the dispatched event
-     * @since 9.0
+     * @since 10.0
      */
     Map<String, Object> notifyOfEvent(PluginEventType eventType, Object source);
 

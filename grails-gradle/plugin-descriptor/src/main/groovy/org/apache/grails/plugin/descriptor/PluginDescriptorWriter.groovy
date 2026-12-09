@@ -41,7 +41,7 @@ import grails.plugins.metadata.PluginDefinition
  * {@code beans} block compiled onto, when it has one; the names are listed in
  * {@code META-INF/grails/plugins.imports}.</p>
  *
- * @since 9.0
+ * @since 10.0
  */
 @CompileStatic
 final class PluginDescriptorWriter {

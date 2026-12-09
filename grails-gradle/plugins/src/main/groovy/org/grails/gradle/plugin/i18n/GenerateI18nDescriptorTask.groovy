@@ -105,7 +105,7 @@ abstract class GenerateI18nDescriptorTask extends DefaultTask {
      * The {@code META-INF/grails/plugins.imports} the compiler wrote beside a plugin's classes. The plugin's
      * name is declared in code, by {@code @GrailsPluginDescriptor}, so it is read from there.
      *
-     * @since 9.0
+     * @since 10.0
      */
     @InputFiles
     @Optional

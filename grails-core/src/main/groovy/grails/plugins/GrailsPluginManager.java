@@ -71,7 +71,7 @@ public interface GrailsPluginManager extends ApplicationContextAware {
      * Returns all loaded plugins as an unmodifiable list in topological plugin order.
      *
      * @return All loaded plugins in topological order
-     * @since 9.0
+     * @since 10.0
      */
     default List<GrailsPlugin> getPlugins() {
         return List.of(getAllPlugins());
@@ -82,7 +82,7 @@ public interface GrailsPluginManager extends ApplicationContextAware {
      *
      * @param name The name of the plugin
      * @return An {@link Optional} containing the plugin if loaded
-     * @since 9.0
+     * @since 10.0
      */
     default Optional<GrailsPlugin> findPlugin(String name) {
         return Optional.ofNullable(getGrailsPlugin(name));
@@ -93,7 +93,7 @@ public interface GrailsPluginManager extends ApplicationContextAware {
      *
      * @param name The logical name of the plugin
      * @return 0-based topological index, or {@code -1} if absent
-     * @since 9.0
+     * @since 10.0
      */
     default int getPluginOrder(String name) {
         List<GrailsPlugin> ordered = getPlugins();
@@ -156,7 +156,7 @@ public interface GrailsPluginManager extends ApplicationContextAware {
      *
      * @param capability logical capability name (e.g. {@code "gorm"})
      * @return {@code true} if at least one active plugin provides the capability
-     * @since 9.0
+     * @since 10.0
      */
     default boolean hasCapability(String capability) {
         return !getPluginsProviding(capability).isEmpty();
@@ -167,7 +167,7 @@ public interface GrailsPluginManager extends ApplicationContextAware {
      *
      * @param capability logical capability name
      * @return plugins providing the capability
-     * @since 9.0
+     * @since 10.0
      */
     default List<GrailsPlugin> getPluginsProviding(String capability) {
         return List.of();

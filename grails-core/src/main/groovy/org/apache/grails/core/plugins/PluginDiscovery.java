@@ -96,7 +96,7 @@ public interface PluginDiscovery {
      *
      * @param capability the logical capability identifier
      * @return {@code true} if an active plugin provides the capability
-     * @since 9.0
+     * @since 10.0
      */
     default boolean hasCapability(String capability) {
         return !findPluginsProviding(capability).isEmpty();
@@ -107,7 +107,7 @@ public interface PluginDiscovery {
      *
      * @param capability the logical capability identifier
      * @return plugins providing the capability
-     * @since 9.0
+     * @since 10.0
      */
     default List<PluginInfo> findPluginsProviding(String capability) {
         return List.of();
@@ -157,7 +157,7 @@ public interface PluginDiscovery {
      * discovered but excluded by {@code @Conditional} annotations, so Spring Boot does not import them.
      *
      * @return excluded plugin auto-configuration class names
-     * @since 9.0
+     * @since 10.0
      */
     default Set<String> getExcludedAutoConfigurations() {
         return Set.of();
@@ -169,7 +169,7 @@ public interface PluginDiscovery {
      * environment rules, or {@code evict}).
      *
      * @return excluded plugin records
-     * @since 9.0
+     * @since 10.0
      */
     default List<ExcludedPlugin> getExcludedPlugins() {
         return List.of();
@@ -179,7 +179,7 @@ public interface PluginDiscovery {
      * Immutable description of a plugin discovered on the classpath or registered directly
      * that was excluded from activation.
      *
-     * @since 9.0
+     * @since 10.0
      */
     record ExcludedPlugin(String name, String pluginClass, String version, String category, String reason) {
     }
