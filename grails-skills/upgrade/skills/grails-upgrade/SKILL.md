@@ -1,6 +1,6 @@
 ---
 name: grails-upgrade
-description: "Upgrades a Grails application to Grails 9.0 (release 9.0.0-M1). Base version: Grails 8; use it for an application on Grails 8 or on an earlier Grails 9.0 release. An application on Grails 7 or earlier first upgrades to the last Grails 8 release. Covers Groovy 6, Spring Boot 4.2 and Spring Framework 7.1, graphql-java 26, the GPars deprecation in favour of groovy.concurrent, invokedynamic compilation, the separate grails-xml module, the opt-in settings for Spring JSON rendering, Jackson request binding, Spring MVC exception handlers and response bodies, the Jackson-backed JSON converter and domain class rendering, RFC 9457 validation problems, format resolution, web unit tests, generated GORM id and version properties, RxGORM on RxJava 3, the deprecated RxJava 1 and 2 modules, the character encoding filter, configuration keys below a value that is not a map, JLine 4, and the command lines of application commands"
+description: "Upgrades a Grails application to Grails 9.0 (releases 9.0.0-M1 and 9.0.0). Base version: Grails 8; use it for an application on Grails 8 or on an earlier Grails 9.0 release. An application on Grails 7 or earlier first upgrades to the last Grails 8 release. Covers Groovy 6, Spring Boot 4.2 and Spring Framework 7.1, graphql-java 26, the GPars deprecation in favour of groovy.concurrent, invokedynamic compilation, the separate grails-xml module, the opt-in settings for Spring JSON rendering, Jackson request binding, Spring MVC exception handlers and response bodies, the Jackson-backed JSON converter and domain class rendering, RFC 9457 validation problems, format resolution, web unit tests, generated GORM id and version properties, RxGORM on RxJava 3, the deprecated RxJava 1 and 2 modules, the character encoding filter, configuration keys below a value that is not a map, JLine 4, and the command lines of application commands"
 license: Apache-2.0
 ---
 
@@ -69,6 +69,7 @@ Use the published Grails documentation as the source of truth before changing an
 | `https://github.com/spring-projects/spring-boot/wiki/Spring-Boot-4.2-Release-Notes` | Spring Boot 4.2 changes |
 | `https://github.com/spring-projects/spring-framework/wiki/Spring-Framework-7.1-Release-Notes` | Spring Framework 7.1 changes |
 | `https://github.com/graphql-java/graphql-java/releases/tag/v26.0` | graphql-java 26.0 breaking changes, for applications using the GraphQL plugin |
+| `https://docs.spring.io/spring-ai/reference/2.1/upgrade-notes.html` | Spring AI 2.0.2, 2.0.3 and 2.1.0 changes, for applications using Spring AI |
 | `https://github.com/ReactiveX/RxJava/wiki/What's-different-in-3.0` | RxJava 3 API differences, with the RxJava 1 to 2 differences it links to |
 
 # Grails 9.0.0-M1
@@ -81,6 +82,7 @@ Verify these before touching application code; `gradle.properties`, the Gradle w
 - Groovy moves from 5.x to 6.0, and Spock to the `groovy-6.0` variant. Do not pin `groovy-all` or Spock yourself; the Grails BOM manages both.
 - Spring Boot moves from 4.1 to 4.2 and Spring Framework from 7.0 to 7.1; the Grails BOM manages the exact versions. The managed versions that change include Spring Security 7.2, Spring Data 2026.1, Micrometer 1.18 and Reactor 2026.0. Spring Boot 4.2 renames configuration properties, so a Grails 8 application's Boot configuration needs review; see [Spring Boot 4.2 and Spring Framework 7.1](#spring-boot-42-and-spring-framework-71).
 - Applications using the GraphQL plugin (`grails-data-graphql`) move from graphql-java 25 to graphql-java 26, which Spring Boot 4.2 manages.
+- Applications using Spring AI (`grails-spring-ai`) move from Spring AI 2.0.1 to 2.1.0, the Spring Boot 4.2 line, which the Grails BOM manages. In the test environment `grails-testing-support-ai` also defaults the new `spring.ai.model.decision` selection to `none`.
 - Gradle 9.7 or later, the minimum Grails 8 already required. The requirements page of the guide names the Gradle version Grails 9 generates applications with.
 - RxGORM (`grails-datamapping-rx`) depends on `io.reactivex.rxjava3:rxjava`. The RxJava 1 artifact `io.reactivex:rxjava` is no longer transitively available through it.
 - Groovy source sets compile with invokedynamic by default; `grails { indy = false }` was the Grails 8 default and is now unset.
@@ -641,6 +643,35 @@ The cache annotations and `GrailsCacheAdminService` cache with the bean named `g
 - Without a `grailsCacheManager`, as with `grails.cache.enabled: false`, the annotated methods run uncached, where Grails 8 used the only or primary cache manager, such as Spring Security's `cacheUsers` one.
 - A `grailsCacheManager` created from a bean with cached methods no longer starts; create it from that bean's dependencies.
 - Plugins compiled against Grails 8 keep the Grails 8.0.1 behaviour until they are compiled against Grails 9.
+
+## Pages Are Compiled Again Only for Changes They Can See
+
+`compileGroovyPages` and `compileWebappGroovyPages` compare the application's own classes by their ABI, so a change to a method body or a private member no longer compiles every page again, and `generateScaffoldedViews` no longer expands every scaffolded page again. Libraries, Groovy and the page compiler are still compared by content, as is the whole output of the `ast` source set (its classes, and the resources that register its transformations and extension modules), every file of the application's classes directories other than a class, and so are all of the application's classes when it has a `grails-app/conf/application.groovy`.
+
+- Search the main sources for classes implementing `ASTTransformation` that the pages apply. Move them to `src/ast` or a library to have the pages compiled again when only what they do changes; one in the main sources is compared by its ABI only, and its pages keep the previous result until a change they can see, or a `clean`.
+- A `GroovyPageForkCompileTask` the build registers itself still compares its whole `classpath` by content unless it sets `projectClasses`.
+
+# Grails 9.0.0
+
+## The `grails.gorm.leftJoinAssociationSort` Setting Is Removed
+
+With GORM for Hibernate 5 and Hibernate 7, a sort by a property of an association to a single instance, such as `Book.list(sort: 'author.name')`, always joins the association with a left join, so `list`, `findWhere`, `findAllWhere`, dynamic finders, criteria queries (including `order('author.name')`), where queries and detached criteria return and count the books without an author. That is what `grails.gorm.leftJoinAssociationSort: true` selected; Grails 8.1 and 9.0.0-M1 turned it on by default, and Grails 8.0 had it off. The setting is removed, and a value configured for it is ignored.
+
+- Remove `grails.gorm.leftJoinAssociationSort` from `application.yml` and `application.groovy`. An application that set it to `false`, and one coming from Grails 8.0 that did not set it, now gets the instances without the association.
+- Search for `sort:` arguments, `.sort(` calls and `order(` calls whose property contains a `.`. Where the instances without the association must stay out, add a criterion that the association is not `null`, such as `Book.where { author != null }.list(sort: 'author.name')`, or request an inner join, such as `fetch: [author: JoinType.INNER]`.
+- Where those instances come first or last depends on how the database sorts nulls, so a paged list, `first` or a `findBy` finder with such a sort can now return one of them.
+- With GORM for Hibernate 5, a sort by a property of a collection keeps the instances whose collection is empty, and fetches the sorted collection when the query asks for it. On a page of a query other than a static `list`, with `max` or `offset`, a `'join'` fetch of the sorted collection holds only the elements on that page; request `JoinType.LEFT` for it, or leave the fetch out, to load the whole collection when it is first read. A static `list` is the exception, and a left join does not change what it returns. With `max`, as in `Author.list(max: 10, sort: 'books.title', fetch: [books: 'join'])`, it pages through the authors and fetches all of their books, unless the books are a bag (a `Collection`) and the sort also names another collection: the bag is then loaded after the query, and `max` and `totalCount` go through the rows of the join of the sort. With an `offset` and no `max`, it counts rows of the join, not authors, so it can skip some of the books of an author and return the rest.
+- With GORM for Hibernate 7, a sort by a collection still joins it with an inner join, unless the query fetches the collection (`'join'` or `JoinType.LEFT`), whose left join the sort then uses. Such a query that sorts by an association of the elements, such as `books.publisher.name`, joins that association with a left join too, so it also returns the authors without books, and a static `list` with a `'join'` fetch keeps the books without a publisher in the collection. Grails 8.1 did the same by default; Grails 8.0 left both out.
+
+## Bean Validation Annotated Domain Classes
+
+A domain class carrying Jakarta Bean Validation annotations, such as `@NotNull` or `@Size`, is validated against its `constraints` block as well as its annotations. Until now one annotation turned the block off for validation, although the block still defined the database schema, a `null` value was never reported by `@NotNull`, `@NotBlank` or `@NotEmpty`, validation cascading into an annotated associated domain class checked nothing, and its `constrainedProperties` were empty. There is no setting to keep the previous result.
+
+- Search the domain classes, and their superclasses, for `jakarta.validation` imports. A domain class counts as annotated when the Bean Validation provider considers it constrained, which includes a subclass inheriting its annotations, a class level constraint, and a class whose only annotations are `@Valid` and `@ConvertGroup`.
+- Review the `constraints` block of each such class and the global `grails.gorm.default.constraints`: `validator`, `matches`, `inList`, `min`, `max`, `email` and `blank` are enforced on it for the first time, and may reject data that Grails 8 saved. With GORM for Hibernate, a `nullable`, `unique` or `maxSize` failure moves from the flush to `validate()`; with GORM for MongoDB and GORM for Neo4j, `nullable` and `maxSize` are enforced for the first time, including the `nullable: false` that `grails.gorm.default.nullable = false` gives every property declaring no nullability of its own.
+- A property with a nullability annotation of the default group (`@NotNull`, `@NotBlank`, `@NotEmpty` or `@Null`) takes its nullability from the annotation alone; an annotation of another group leaves the `nullable` constraint of the block in force.
+- An associated instance is validated with the rules of its own domain class, a subclass of the declared type included, under the path of the association (`lines[0].label`), and in the groups of its owner, converted as `@ConvertGroup` declares, when the association is marked `@Valid`. Each associated instance is validated, whatever it compares equal to. The subclass rule and the equal instances apply to every domain class, annotated or not.
+- Unit tests that mock such a class with `DataTest` or `DomainUnitTest` validate the annotations too, and scaffolding, the fields plugin and the OpenAPI descriptions see the annotated properties as constrained. Review tests and views that relied on an instance with a missing required property being valid.
 
 # After the Upgrade
 

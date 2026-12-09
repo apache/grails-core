@@ -136,6 +136,12 @@ Undertow left a request reading as a forward once a forward to a path had return
 Spring Framework 7.1's observation filter then took an asynchronous request that had forwarded, for example to an error controller, for a plain one, and reported its failure twice.
 `grails-undertow` now restores the dispatcher type when the forward returns, so a filter that reads `getDispatcherType()` once its chain has returned sees `REQUEST` or `ASYNC` rather than `FORWARD`, as it does on Tomcat and Jetty.
 
+* *On Undertow, asynchronous processing ends once the error its dispatch sent has been answered.*
+A request or asynchronous dispatch that started asynchronous processing and then sent an error that no error page maps to left that processing to the asynchronous timeout, as Tomcat does: its listeners heard `onTimeout`, and then `onComplete`, only once the timeout had passed.
+`grails-undertow` now completes such processing once the error has been sent, as Jetty does, so its listeners hear `onComplete` when the response is out and do not hear `onTimeout`, and `ServerHttpObservationFilter` ends the observation of the request then rather than at the timeout.
+An `AsyncListener` that handles such a request in `onTimeout` handles it in `onComplete` instead.
+Processing whose error an error page answers is completed once the error page has run, as in Grails 8.
+
 * *`http.server.requests.active` is no longer registered by default.*
 Spring Boot 4.2 makes this long task timer opt-in.
 A dashboard or alert that reads it sets `management.metrics.observations.include-active-long-task-timer` to `true`, which replaces `management.metrics.observations.ignored-meters`.
@@ -411,6 +417,12 @@ now brings Boot's `JsonMapper`, which Spring MVC's JSON converter then writes wi
 
 | `grails.controllers.responseBody`
 | Values of actions annotated `@ResponseBody`, written by Spring MVC as the body (see section 18)
+| `false`
+| `true` in Grails 10
+
+| `grails.mime.negotiation.spring`
+| `request.format`, `response.format`, `withFormat` and the format `respond` writes in, resolved with Spring MVC's
+content negotiation manager (see section 31)
 | `false`
 | `true` in Grails 10
 |===
@@ -1646,7 +1658,54 @@ API that Hibernate Validator 9 uses. This fixes message interpolation in standal
 If the application replaces GORM's default EL implementation, supply an EL 6-compatible implementation and remove
 explicit EL 5 version overrides. Applications using the default dependencies need no code changes.
 
-==== 35. Bean Validation Annotated Domain Classes
+==== 35. Spring AI 2.1 for Applications Using Spring AI
+
+Spring AI 2.1 is the Spring AI line for Spring Boot 4.2, so the Grails BOM moves applications that use the `grails-spring-ai` plugin, or Spring AI directly, from Spring AI 2.0.1 to 2.1.0.
+The {springAiReference}upgrade-notes.html[Spring AI upgrade notes] list the changes of 2.0.2, 2.0.3 and 2.1.0, provider by provider and for the `ChatClient`, chat memory and advisors.
+
+Spring AI 2.1 adds decision models, which pick among known outcomes and report how likely each is; the OpenAI and Ollama starters auto-configure one.
+The provider of the decision model is selected with `spring.ai.model.decision`, and in the test environment `grails-testing-support-ai` defaults it to `none`, like the other selection properties, so a test needs no credentials for it.
+
+===== Required Actions
+
+* An application that takes the Spring AI version from the Grails BOM changes nothing in its build; follow the Spring AI upgrade notes for the provider APIs it calls.
+* An application that pins `spring-ai-bom` itself moves the pin to 2.1, the line for Spring Boot 4.2.
+
+==== 36. Pages Are Compiled Again Only for Changes They Can See
+
+`compileGroovyPages` and `compileWebappGroovyPages` compare the project's own classes by their ABI, as Gradle compares the classpath of a Java compilation: the classes, their members and signatures, and their annotations. A change to a method body or a private member of an application class leaves the compiled pages up to date, where every change to any class of the project compiled every page again. The libraries the pages are compiled against, the Groovy and the page compiler among them, are still compared by content, and so is the output of the project's `ast` source set, whose transformations run while the pages are compiled: its classes, and the resources that register its transformations and extension modules. Every file of the project's classes directories other than a class, such as a registration a build copies there, is compared by content as well; the ones Grails writes there, such as `META-INF/grails.factories`, change only with the classes they list. An application with a `grails-app/conf/application.groovy` keeps all of its classes compared by content, since that configuration runs with them and sets the codecs and other settings of the pages; one configured by `application.yml` alone has the whole gain. `generateScaffoldedViews` reads only the annotations and declarations of the controllers, compares the classes the same way, and has every declaration of a namespace among the application's classes, private ones included, which the ABI leaves out and a plugin's controller can inherit, as an input of its own, so a change to a scaffolded controller's code no longer expands its pages again.
+
+===== Required Actions
+
+* To have the pages compiled again when an AST transformation they apply changes what it does, keep it in the `ast` source set, as a plugin's build does, or in a library. One compiled with the application's main sources is compared by its ABI only, so the pages keep what its previous version did until a change they can see, or a `clean`, compiles them again.
+* A `GroovyPageForkCompileTask` the build registers itself compares its whole `classpath` by content, as before, unless it sets `projectClasses`.
+
+==== 37. URL Validation Accepts Single-Word Hosts
+
+The `url: true` constraint now accepts URLs with valid single-word (single-label) hostnames, such as `http://foo`, `http://localhost`, and `http://intranet`.
+It also accepts local hostnames with multiple labels, such as `http://foo.localhost` and `http://foo.localdomain`.
+This is a behavior change from Grails 8.0.0, which rejected these URLs, and also applies to constraints copied with `importFrom`.
+Applications that relied on `url: true` to reject single-word or other local hosts must add their own host check, for example with a custom `validator` constraint.
+Hostname syntax and port validation still apply; accepting a URL does not mean its hostname resolves or the destination is reachable.
+The string and list forms of the constraint, such as `url: /pattern/`, also accept these hosts, because a URL that does not match the pattern is still validated as a hostname.
+
+[[grails-9-0-0]]
+=== Grails 9.0.0
+
+==== 1. The `grails.gorm.leftJoinAssociationSort` Setting Is Removed
+
+A sort by a property of an association to a single instance, such as `Book.list(sort: 'author.name')`, always joins the association with a left join, with GORM for Hibernate 5 and with GORM for Hibernate 7, so the query returns and counts the books without an author. That is what the `grails.gorm.leftJoinAssociationSort` setting selected, which Grails 7.0.18 and 8.0.1 added and Grails 8.1 and 9.0.0-M1 turned on by default. The setting is removed, and a value configured for it is ignored. This applies to `list`, to `findWhere` and `findAllWhere`, to dynamic finders, to criteria queries, including `order('author.name')`, and to where queries and detached criteria.
+
+* The instances whose association is `null` are returned, and `count` and the `totalCount` of a paged list count them. Whether they come first or last depends on how the database sorts nulls. Where they come first, they are on the first page of a paged list, and one of them is what `first` or a `findBy` finder with such a sort returns.
+* A join type that a query requests for the association, such as `join('author', JoinType.INNER)` or `fetch: [author: JoinType.INNER]`, still applies, and so does an inner join that criteria on the association make. Such a query still leaves out the books without an author.
+* With GORM for Hibernate 5, a sort by a property of a collection, such as `Author.list(sort: 'books.title')`, keeps the instances whose collection is empty, and a query that asks for the sorted collection to be fetched fetches it. On a page of a query other than a static `list`, with `max` or `offset`, a `'join'` fetch of the sorted collection is filled from the rows of the page, so it holds only the elements on that page; request a left join for it instead, as in `fetch: [books: JoinType.LEFT]`, or leave the fetch out, to have the whole collection loaded when it is first read. A static `list` is the exception, and a left join does not change what it returns. With `max`, as in `Author.list(max: 10, sort: 'books.title', fetch: [books: 'join'])`, it pages through the authors and fetches all of their books, unless the books are a bag, a collection declared as a `Collection`, and the sort also names another collection: the bag is then loaded after the query, and `max` and `totalCount` go through the rows of the join of the sort. With an `offset` and no `max`, it counts rows of the join, not authors, so it can skip some of the books of an author and return the rest.
+* With GORM for Hibernate 7, a sort by a property of a collection still joins it with an inner join, unless the query fetches the collection, as with `fetch: [books: 'join']` or `fetch: [books: JoinType.LEFT]`, whose left join the sort then uses. Such a query that sorts by an association of the books, such as `books.publisher.name`, joins that association with a left join too, so it also returns the authors that have no books, and a static `list` that fetches the books with `'join'` keeps the books without a publisher in the collection. Grails 8.1 did the same by default; Grails 8.0 left both out.
+
+===== Required Actions
+
+Remove `grails.gorm.leftJoinAssociationSort` from the configuration of the application. An application that set it to `false` kept the results of Grails 8.0 and got a warning at startup; its sorts now keep the instances without the association. So do the sorts of an application upgrading from Grails 8.0, which joined such an association with an inner join unless the setting was `true`. Search the application for `sort:` arguments, `.sort(` calls and `order(` calls whose property contains a `.`, such as `sort: 'author.name'`. Where a query has to leave out the instances without the association, add a criterion that the association is not `null`, such as `Book.where { author != null }.list(sort: 'author.name')`, or request an inner join for it, such as `fetch: [author: JoinType.INNER]`. See link:upgrading.html#compatibilitySettings[Compatibility Settings].
+
+==== 2. Bean Validation Annotated Domain Classes
 
 As of Grails 9, a domain class carrying Jakarta Bean Validation annotations (such as `@NotNull` or `@Size`) is validated against its `constraints` block as well as its annotations. Previously the presence of a single annotation disabled the `constraints` block for validation, although the block still defined the database schema, so an instance could pass `validate()` and then fail on a `NOT NULL` column. A domain class is validated with the Bean Validation provider when the provider considers it constrained, rather than when one of its own properties carries a constraint annotation: a subclass inheriting its annotations from a superclass, a domain class whose only constraint is a class level one, and one whose only Bean Validation annotations are `@Valid` and `@ConvertGroup` are now validated with the provider too, and with their `constraints` block as any domain class. The nullability of a property that has a nullability annotation of the default group (`@NotNull`, `@NotBlank`, `@NotEmpty` or `@Null`) is decided by the annotation alone, so a `null` value is reported once; an annotation restricted to another group leaves the `nullable` constraint of the block in force.
 
