@@ -480,8 +480,15 @@ Product.withCriteria { eq 'tags[0]', 'new' }
 ----
 
 This works with Hibernate 5, with Hibernate 7, and in unit tests that mock the domain class, which store and
-read the value as JSON as a database does. See the JSON Properties section of the GORM for Hibernate guide for
-the types a value is read back with, the criteria a path supports, and what differs between databases.
+read the value as JSON as a database does. Values are written and read with the application's Jackson
+`JsonMapper`, the one Spring Boot configures from the `spring.jackson.*` properties and the application's Jackson
+modules, so they are stored as the application writes JSON elsewhere. Changing that configuration changes how new
+values are written, while the documents already stored stay as they are, so a setting that changes the shape of a
+document, such as a property naming strategy, leaving out `null` values or the format of dates, must still read
+the documents written before it. Without an application context, as with GORM used on its own, and in unit tests
+that mock the domain class without such a bean, a mapper with the defaults of Jackson 2 is used. See the JSON
+Properties section of the GORM for Hibernate guide for the types a value is read back with, the criteria a path
+supports, and what differs between databases.
 
 ==== GORM Domain Classes Can Take Their Identity Type from the Datastore
 

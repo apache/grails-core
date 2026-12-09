@@ -77,11 +77,11 @@ A `null` value is stored as SQL `NULL`. An empty map or collection is stored as 
 A value is written to JSON when the entity is saved and read from JSON when it is loaded, so it comes back with the types JSON has:
 
 * A property declared with type arguments reads back as declared: a `List<Line>` holds `Line` instances, a `Map<String, Dimensions>` holds `Dimensions`, and a `Set<String>` is a set. The typed properties of a class keep their types, including dates and `BigDecimal`.
-* In a `Map<String, Object>` or another untyped place, a whole number reads back as an `Integer`, a `Long` or a `BigInteger`, depending on its size, and a decimal number as a `Double`. A `BigDecimal` therefore comes back as a `Double`, a `Date` as the number of milliseconds since 1970, an enum as its name, and a `Set` as a list.
-* The keys of a map keep their order.
+* In a `Map<String, Object>` or another untyped place, a whole number reads back as an `Integer`, a `Long` or a `BigInteger`, depending on its size, and a decimal number as a `Double`. A `BigDecimal` therefore comes back as a `Double` and a `Set` as a list. A date or an enum comes back as the text or number the mapper wrote for it. With Spring Boot's default settings, a `Date` or a `LocalDate` is written as ISO-8601 text, such as `2023-11-14T22:13:20.000Z` or `2020-01-02`, and an enum with its `toString()`, which is its name unless the enum overrides it. The mapper used without an application context writes a `Date` as the number of milliseconds since 1970, a `LocalDate` as an array such as `[2020,1,2]`, and an enum as its name.
+* The keys of a map keep their order, unless the mapper sorts them, as `spring.jackson.serialization.order-map-entries-by-keys` makes it do.
 * A `String` property returns the document as the database holds it. A database with a JSON column type rewrites the text: it may drop white space, and PostgreSQL also reorders the members of an object.
 
-Values are written and read with Jackson 3 (`tools.jackson.core:jackson-databind`), which Grails applications already have, with every Jackson module found on the class path. To write and read them another way, name a Hibernate `FormatMapper` with the Hibernate setting `hibernate.type.json_format_mapper`.
+Values are written and read with the application's Jackson `JsonMapper`, the one Spring Boot configures from the `spring.jackson.*` properties and the application's Jackson modules, so they are stored as the application writes JSON elsewhere. Where the application has more than one `JsonMapper`, the primary one is used, or else Spring Boot's `jacksonJsonMapper`. Changing that configuration changes how new values are written, while the documents already stored stay as they are, so a setting that changes the shape of a document, such as a property naming strategy, leaving out `null` values or the format of dates, must still read the documents written before it. Without an application context, as with GORM used on its own, or without one of these mappers, as in unit tests that mock the domain class without such a bean, a mapper with the defaults of Jackson 2 is used, with every Jackson module found on the class path. To write and read the values another way, name a Hibernate `FormatMapper` with the Hibernate setting `hibernate.type.json_format_mapper`.
 
 === Changing a Value
 
@@ -103,7 +103,7 @@ JSON properties also work in an embedded object, in the subclasses of a table-pe
 
 === Querying a Value Inside a Document
 
-A criterion can name a value inside a JSON property by its path: the property, then the members that lead to the value, separated by dots. An element of an array is named by its index in brackets, starting at 0.
+A criterion can name a value inside a JSON property by its path: the property, then the members that lead to the value, separated by dots. An element of an array is named by its index in brackets, starting at 0. A member is named as the mapper writes it: with the property naming strategy `SNAKE_CASE`, the property `unitWidth` of a class is the member `unit_width`, while the keys of a map keep their names.
 
 [source,groovy]
 ----
@@ -187,6 +187,6 @@ A criterion on a path cannot use an ordinary index of the column.
 
 === Unit Tests
 
-A unit test that mocks the domain class (`DataTest`) stores a JSON property as JSON too, and reads it from JSON each time the entity is loaded. A test therefore sees the types a database would give back, and never the object it saved. Criteria and where queries on a path give the same results as described above, ordered as text.
+A unit test that mocks the domain class (`DataTest`) stores a JSON property as JSON too, and reads it from JSON each time the entity is loaded. It writes and reads the values with a `JsonMapper` bean the test declares, as an application does with its own, and else with the mapper used without an application context. A test therefore sees the types a database would give back, and never the object it saved. Criteria and where queries on a path give the same results as described above, ordered as text.
 
 The in-memory datastore of unit tests writes an entity only when `save()` is called, as it does for every property: a value changed in place is saved by `save()`, not by a flush alone, and `isDirty()` reports the change only after `save()`.
