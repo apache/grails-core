@@ -26,6 +26,8 @@ import org.springframework.util.Assert
 
 import org.apache.grails.data.simple.querytail.SimpleMapQueryTail
 import org.apache.grails.data.simple.querytail.SimpleMapStatements
+import org.apache.grails.datastore.core.json.JsonPropertyPath
+import org.apache.grails.datastore.core.json.JsonValueCodec
 import org.grails.datastore.mapping.engine.types.CustomTypeMarshaller
 import org.grails.datastore.mapping.keyvalue.mapping.config.KeyValue
 import org.grails.datastore.mapping.model.PersistentEntity
@@ -56,6 +58,14 @@ class SimpleMapQuery extends Query {
      */
     private static final Set<Class> JSON_DOCUMENT_CRITERIA = [
             Query.Equals, Query.NotEquals, Query.In, Query.IsNull, Query.IsNotNull, Query.Like, Query.ILike, Query.RLike
+    ] as Set<Class>
+
+    /**
+     * The criteria that compare the scalar at a path into a property stored as JSON.
+     */
+    private static final Set<Class> JSON_PATH_CRITERIA = [
+            Query.Equals, Query.NotEquals, Query.GreaterThan, Query.GreaterThanEquals, Query.LessThan, Query.LessThanEquals,
+            Query.Between, Query.Like, Query.ILike, Query.In, Query.IsNull, Query.IsNotNull
     ] as Set<Class>
 
     Map<String, Map> datastore
@@ -108,8 +118,15 @@ class SimpleMapQuery extends Query {
         if (orderBy) {
             orderBy.reverseEach { Query.Order order ->
                 boolean desc = order.direction == Query.Order.Direction.DESC
+                JsonPropertyPath path = JsonPropertyPath.resolve(entity, order.property)
+                // a path into a JSON document orders by the text of the scalar there, as SQL orders json_value
+                Map<Object, Object> texts = path == null ? null : entityMap.collectEntries { key, instance ->
+                    [(key): JsonPropertyPath.comparableScalar(scalarsAt(path, instance).find { it != null }, false)]
+                }
                 entityMap = entityMap.sort { a, b ->
-                    int cmp = (a.value."${order.property}" <=> b.value."${order.property}")
+                    int cmp = path != null
+                            ? (texts[a.key] <=> texts[b.key])
+                            : (a.value."${order.property}" <=> b.value."${order.property}")
                     return desc ? -cmp : cmp
                 }
             }
@@ -367,6 +384,15 @@ class SimpleMapQuery extends Query {
     def executeAssociationSubQuery(allEntities, PersistentEntity associatedEntity, Query.Junction queryCriteria, PersistentProperty property) {
         List resultList = []
         for (Query.Criterion criterion in queryCriteria.getCriteria()) {
+            JsonPropertyPath path = jsonPathOf(associatedEntity, criterion)
+            if (path != null) {
+                requireJsonPathCriterion(associatedEntity, criterion)
+                Closure<Boolean> test = jsonPathTest(criterion)
+                resultList << queryAssociation(allEntities, (Association) property) { associated ->
+                    acceptsJsonPath(test, scalarsAt(path, associated), false)
+                }
+                continue
+            }
             def handler = associationQueryHandlers[criterion.getClass()]
 
             if (handler) {
@@ -714,6 +740,168 @@ class SimpleMapQuery extends Query {
         return result.toList()
     }
 
+    /**
+     * @param queried the entity the criterion is for
+     * @param criterion the criterion
+     * @return the path into a property stored as JSON that the criterion names, or {@code null} when it names none
+     */
+    protected JsonPropertyPath jsonPathOf(PersistentEntity queried, Query.Criterion criterion) {
+        criterion instanceof Query.PropertyNameCriterion ? JsonPropertyPath.resolve(queried, ((Query.PropertyNameCriterion) criterion).property) : null
+    }
+
+    /**
+     * The entries whose document holds a scalar at the path that the criterion matches. Under a negation an entry
+     * is kept when the criterion does not fail for it, so that the negation drops the entries SQL would not know a
+     * result for.
+     */
+    protected List queryJsonPath(JsonPropertyPath path, Query.Criterion criterion, boolean negated) {
+        requireJsonPathCriterion(entity, criterion)
+        Closure<Boolean> test = jsonPathTest(criterion)
+        datastore[family].findAll { key, entry ->
+            acceptsJsonPath(test, path.associationPath ? scalarsAt(path, session.retrieve(entity.javaClass, (Serializable) key)) : [readScalar(path, entry)], negated)
+        }.collect { it.key }
+    }
+
+    protected void requireJsonPathCriterion(PersistentEntity queried, Query.Criterion criterion) {
+        if (!JSON_PATH_CRITERIA.contains(criterion.getClass())) {
+            throw new InvalidDataAccessResourceUsageException("Cannot query [${((Query.PropertyNameCriterion) criterion).property}] of class " +
+                    "[${queried.name}] with [${criterion.getClass().simpleName}]: a path into a property stored as JSON is compared " +
+                    'with eq, ne, gt, ge, lt, le, between, like, ilike, in, isNull and isNotNull')
+        }
+    }
+
+    /**
+     * The scalars at the path for an entity, one for each entity its associations lead to, or an entry of an
+     * embedded entity.
+     */
+    protected List<Object> scalarsAt(JsonPropertyPath path, Object owner) {
+        List<Object> owners = [owner]
+        for (String association : path.associationPath.tokenize('.')) {
+            owners = owners.collectMany { Object current ->
+                Object value = current instanceof Map ? ((Map) current).get(association) : current?."${association}"
+                value instanceof Collection ? ((Collection) value).toList() : (value == null ? [] : [value])
+            }
+        }
+        owners.collect { Object current -> readScalar(path, current) }
+    }
+
+    /**
+     * The scalar at the path in the document of an entity, or of an entry, which holds the JSON text.
+     */
+    protected Object readScalar(JsonPropertyPath path, Object owner) {
+        String name = path.property.name
+        JsonValueCodec codec = ((SimpleMapDatastore) session.datastore).jsonValueCodec
+        Object document = owner instanceof Map
+                ? codec.tree(((Map) owner).get(name), String)
+                : codec.tree(owner?."${name}", JsonValueCodec.typeOf(path.property))
+        path.readScalar(document)
+    }
+
+    /**
+     * Whether an entity, with the scalars its path leads to, matches: one of them holds the criterion, or under a
+     * negation none of them fails it.
+     */
+    protected static boolean acceptsJsonPath(Closure<Boolean> test, List<Object> scalars, boolean negated) {
+        negated
+                ? scalars.every { Object scalar -> test.call(scalar) != Boolean.FALSE }
+                : scalars.any { Object scalar -> test.call(scalar) == Boolean.TRUE }
+    }
+
+    /**
+     * The test of a criterion on the scalar at a path, which answers true, false, or {@code null} when SQL would not
+     * know: there is no scalar, or it cannot be compared with the value as {@link JsonPropertyPath} defines.
+     */
+    protected Closure<Boolean> jsonPathTest(Query.Criterion criterion) {
+        if (criterion instanceof Query.IsNull) {
+            return { Object scalar -> scalar == null }
+        }
+        if (criterion instanceof Query.IsNotNull) {
+            return { Object scalar -> scalar != null }
+        }
+        if (criterion instanceof Query.In) {
+            Query.In inList = (Query.In) criterion
+            Collection values = inList.subquery != null ? inList.subquery.list() : inList.values
+            return { Object scalar ->
+                Boolean result = Boolean.FALSE
+                for (Object value : values) {
+                    Boolean equal = compareAt(scalar, value) { int c -> c == 0 }
+                    if (equal == Boolean.TRUE) {
+                        return Boolean.TRUE
+                    }
+                    if (equal == null) {
+                        result = null
+                    }
+                }
+                result
+            }
+        }
+        if (criterion instanceof Query.Between) {
+            Query.Between between = (Query.Between) criterion
+            return { Object scalar ->
+                Boolean from = compareAt(scalar, between.from) { int c -> c >= 0 }
+                Boolean to = compareAt(scalar, between.to) { int c -> c <= 0 }
+                from == Boolean.FALSE || to == Boolean.FALSE ? Boolean.FALSE : (from == null || to == null ? null : Boolean.TRUE)
+            }
+        }
+        Object value = subqueryIfNecessary((Query.PropertyCriterion) criterion)
+        if (criterion instanceof Query.Like) {
+            Pattern pattern = value == null ? null : likePattern(value.toString(), criterion instanceof Query.ILike)
+            return { Object scalar ->
+                Object text = JsonPropertyPath.comparableScalar(scalar, false)
+                pattern == null || text == null ? null : pattern.matcher((String) text).matches()
+            }
+        }
+        if (value == null && (criterion instanceof Query.Equals || criterion instanceof Query.NotEquals)) {
+            boolean equals = criterion instanceof Query.Equals
+            return { Object scalar -> (scalar == null) == equals }
+        }
+        Closure<Boolean> outcome
+        switch (criterion) {
+            case Query.Equals: outcome = { int c -> c == 0 }; break
+            case Query.NotEquals: outcome = { int c -> c != 0 }; break
+            case Query.GreaterThan: outcome = { int c -> c > 0 }; break
+            case Query.GreaterThanEquals: outcome = { int c -> c >= 0 }; break
+            case Query.LessThan: outcome = { int c -> c < 0 }; break
+            default: outcome = { int c -> c <= 0 }
+        }
+        return { Object scalar -> compareAt(scalar, value, outcome) }
+    }
+
+    /**
+     * Compares the scalar with the value of a criterion as {@link JsonPropertyPath#comparisonValue} and
+     * {@link JsonPropertyPath#comparableScalar} define, or answers {@code null} when they cannot be compared.
+     */
+    protected static Boolean compareAt(Object scalar, Object value, Closure<Boolean> outcome) {
+        Object expected = JsonPropertyPath.comparisonValue(value)
+        Object actual = JsonPropertyPath.comparableScalar(scalar, expected instanceof Double)
+        expected == null || actual == null ? null : outcome.call(((Comparable) actual) <=> expected)
+    }
+
+    /**
+     * The pattern of SQL {@code like}: {@code %} for any text, {@code _} for any one character, and every other
+     * character for itself.
+     */
+    protected static Pattern likePattern(String like, boolean ignoreCase) {
+        StringBuilder regex = new StringBuilder()
+        StringBuilder literal = new StringBuilder()
+        for (char c : like.toCharArray()) {
+            if (c == ('%' as char) || c == ('_' as char)) {
+                if (literal.length() > 0) {
+                    regex.append(Pattern.quote(literal.toString()))
+                    literal.setLength(0)
+                }
+                regex.append(c == ('%' as char) ? '.*' : '.')
+            }
+            else {
+                literal.append(c)
+            }
+        }
+        if (literal.length() > 0) {
+            regex.append(Pattern.quote(literal.toString()))
+        }
+        Pattern.compile(regex.toString(), Pattern.DOTALL | (ignoreCase ? Pattern.CASE_INSENSITIVE | Pattern.UNICODE_CASE : 0))
+    }
+
     private ArrayList negateResults(List results) {
         def entityMap = datastore[family]
         def allIds = new ArrayList(entityMap.keySet())
@@ -730,13 +918,24 @@ class SimpleMapQuery extends Query {
         return queryResult
     }
 
-    Collection executeSubQueryInternal(criteria, criteriaList) {
+    /**
+     * @param negated whether the criteria are under an odd number of negations, where a criterion on a path into a
+     * JSON document that SQL would neither hold nor reject, for want of a scalar to compare, must not end up negated
+     * into a match
+     */
+    Collection executeSubQueryInternal(criteria, criteriaList, boolean negated = false) {
+        boolean criterionNegated = negated ^ (criteria instanceof Query.Negation)
         SimpleMapResultList resultList = new SimpleMapResultList(this)
         for (Query.Criterion criterion in criteriaList) {
             if (criterion instanceof Query.Junction) {
-                resultList.results << executeSubQueryInternal(criterion, criterion.criteria)
+                resultList.results << executeSubQueryInternal(criterion, criterion.criteria, criterionNegated)
             }
             else {
+                JsonPropertyPath path = jsonPathOf(entity, criterion)
+                if (path != null) {
+                    resultList.results << queryJsonPath(path, criterion, criterionNegated)
+                    continue
+                }
                 PersistentProperty property = getValidProperty(criterion)
                 if (entityPersister.isStoredAsJson(property) && !JSON_DOCUMENT_CRITERIA.contains(criterion.getClass())) {
                     throw new InvalidDataAccessResourceUsageException("Cannot query property [${property.name}] of class [${entity.name}] " +

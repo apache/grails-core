@@ -78,4 +78,26 @@ class JsonPropertyDataTestSpec extends Specification implements DataTest {
         JsonDataTestProduct.withNewSession { JsonDataTestProduct.countByAttributesIsNull() } == 1
         JsonDataTestProduct.withNewSession { JsonDataTestProduct.findAllByAttributesIsNotNull()*.id } == [product.id]
     }
+
+    void 'a mocked domain class answers a query on a path into a JSON property, as a criterion or a where expression'() {
+        given:
+        JsonDataTestProduct.withNewSession {
+            new JsonDataTestProduct(attributes: [color: 'red', size: 3], tags: ['a'],
+                    dimensions: new JsonDataTestDimensions(width: 3, height: 1), doc: new JSONObject('{"a":1}')).save(flush: true, failOnError: true)
+            new JsonDataTestProduct(attributes: [color: 'blue', size: 1], tags: ['b'],
+                    dimensions: new JsonDataTestDimensions(width: 1, height: 1), doc: new JSONObject('{"a":2}')).save(flush: true, failOnError: true)
+            new JsonDataTestProduct().save(flush: true, failOnError: true)
+        }
+
+        expect:
+        colors { JsonDataTestProduct.withCriteria { eq('attributes.color', 'red') } } == ['red']
+        colors { JsonDataTestProduct.where { attributes.size > 2 }.list() } == ['red']
+        colors { JsonDataTestProduct.where { dimensions.width < 2 && tags[0] == 'b' && doc.a == 2 }.list() } == ['blue']
+        colors { JsonDataTestProduct.where { attributes.color =~ 'bl%' }.list() } == ['blue']
+        JsonDataTestProduct.withNewSession { JsonDataTestProduct.where { attributes.size == null }.count() } == 1
+    }
+
+    private static List<String> colors(Closure<List<JsonDataTestProduct>> query) {
+        JsonDataTestProduct.withNewSession { query.call()*.attributes*.color }
+    }
 }
