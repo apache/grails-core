@@ -66,7 +66,6 @@ import org.hibernate.criterion.SimpleExpression;
 import org.hibernate.criterion.Subqueries;
 import org.hibernate.engine.spi.SessionFactoryImplementor;
 import org.hibernate.internal.CriteriaImpl;
-import org.hibernate.metamodel.spi.MetamodelImplementor;
 import org.hibernate.persister.entity.EntityPersister;
 import org.hibernate.persister.entity.PropertyMapping;
 import org.hibernate.transform.ResultTransformer;
@@ -1583,7 +1582,9 @@ public abstract class AbstractHibernateCriteriaBuilder extends GroovyObjectSuppo
      * Whether the path is the identifier of an association to a single instance whose foreign key the
      * queried class has. Hibernate reads it from the foreign key, so the association is not joined for
      * an order by it. A projection that groups by the same path, or is distinct on it, reads the foreign
-     * key as well, and a database only accepts an order by what such a projection selects. The foreign
+     * key as well, and a database only accepts an order by what such a projection selects. Hibernate
+     * also reads the identifier under the name <code>id</code>, whatever the name of the identifier
+     * property, and reads a composite identifier and each of its properties. The foreign
      * key of a one-to-one that the other class refers back with, such as a {@code hasOne}, is in the
      * table of the other class, so such an association is joined.
      */
@@ -1596,13 +1597,31 @@ public abstract class AbstractHibernateCriteriaBuilder extends GroovyObjectSuppo
         if (!(property instanceof ToOne) || property instanceof Embedded) {
             return false;
         }
-        PersistentEntity associatedEntity = ((ToOne) property).getAssociatedEntity();
-        PersistentProperty identity = associatedEntity != null ? associatedEntity.getIdentity() : null;
-        if (identity == null || !identity.getName().equals(tokens[1])) {
+        EntityPersister persister = ((SessionFactoryImplementor) sessionFactory).getMetamodel().entityPersister(owner.getName());
+        if (!(persister.getPropertyType(tokens[0]) instanceof ManyToOneType)) {
             return false;
         }
-        Type type = ((SessionFactoryImplementor) sessionFactory).getMetamodel().entityPersister(owner.getName()).getPropertyType(tokens[0]);
-        return type instanceof ManyToOneType;
+        PersistentEntity associatedEntity = ((ToOne) property).getAssociatedEntity();
+        PersistentProperty identity = associatedEntity != null ? associatedEntity.getIdentity() : null;
+        return identity != null && identity.getName().equals(tokens[1]) || isMappedPath(persister, tokens[0] + '.' + tokens[1]);
+    }
+
+    /**
+     * Whether Hibernate maps the path for the class of the persister, and so resolves it without a
+     * join. Below an association to a single instance it maps only the identifier that the foreign
+     * key holds.
+     */
+    private static boolean isMappedPath(EntityPersister persister, String path) {
+        if (!(persister instanceof PropertyMapping)) {
+            return false;
+        }
+        try {
+            ((PropertyMapping) persister).toType(path);
+            return true;
+        }
+        catch (QueryException e) {
+            return false;
+        }
     }
 
     /**
@@ -1618,7 +1637,7 @@ public abstract class AbstractHibernateCriteriaBuilder extends GroovyObjectSuppo
             if (requested.order != null) {
                 order = requested.order;
             }
-            else if (isIdentifierThroughUnrecordedAlias(requested)) {
+            else if (isResolvedThroughCriteriaAlias(requested)) {
                 order = requested.orderFactory.apply(String.join(".", requested.tokens));
             }
             else {
@@ -1630,60 +1649,35 @@ public abstract class AbstractHibernateCriteriaBuilder extends GroovyObjectSuppo
     }
 
     /**
-     * Whether an order of the queried class starts with the alias of a join that the criteria made
-     * with the <code>createAlias</code> methods of the Hibernate criteria, such as the one that takes
-     * a Hibernate <code>JoinType</code>, which the builder does not record, when the alias has the
-     * name of the association that it joins, and goes on to the identifier of an association whose
-     * foreign key the aliased class has, as in <code>order('author.publisher.id')</code> after
-     * <code>createAlias('author', 'author', JoinType.LEFT_OUTER_JOIN)</code>. Hibernate resolves such a
-     * path through the alias and reads the identifier from the foreign key, so the order does not join
-     * the association, as for an alias that the builder records. Hibernate also reads the identifier
-     * under the name <code>id</code>, whatever the name of the identifier property, unless the
-     * associated class has another property of that name. A foreign key that refers to a unique key of
-     * the associated class, not to its identifier, does not hold the identifier, so such an association
-     * is joined. So is an association for which Hibernate does not map the path, such as one that
-     * ignores a missing target for the name of its identifier property. An association that the
-     * criteria already join is ordered by the identifier of that join, which a distinct projection of
-     * the join selects.
+     * Whether Hibernate resolves an order of the queried class through the alias that the path starts
+     * with: the alias of a join that the criteria made with the <code>createAlias</code> methods of the
+     * Hibernate criteria, such as the one that takes a Hibernate <code>JoinType</code>, which the builder
+     * does not record. Hibernate reads the first part of a path as such an alias, whatever association
+     * the alias joins, and resolves the rest when it maps it for the aliased class: a property, or the
+     * identifier of an association whose foreign key the aliased class has, as in
+     * <code>order('author.publisher.id')</code> after
+     * <code>createAlias('author', 'author', JoinType.LEFT_OUTER_JOIN)</code>, which it reads from the
+     * foreign key without a join of the association. A path that Hibernate does not map for the aliased
+     * class, such as a property of another association, is resolved by the builder, which joins the
+     * association. So is the identifier of an association that the criteria already join, which is
+     * ordered by the identifier of that join, as a distinct projection of the join selects it.
      */
-    private boolean isIdentifierThroughUnrecordedAlias(RequestedOrder requested) {
+    private boolean isResolvedThroughCriteriaAlias(RequestedOrder requested) {
         String[] tokens = requested.tokens;
-        if (tokens.length != 3 || requested.alias != null || !requested.associationPath.isEmpty() || aliasMap.containsValue(tokens[0])) {
+        if (requested.alias != null || !requested.associationPath.isEmpty() || aliasMap.containsValue(tokens[0])) {
             return false;
         }
-        if (!tokens[0].equals(GrailsHibernateUtil.getJoinAlias(criteria, tokens[0])) ||
-                GrailsHibernateUtil.getJoinAlias(criteria, tokens[0] + '.' + tokens[1]) != null) {
+        String joinPath = GrailsHibernateUtil.getJoinPath(criteria, tokens[0]);
+        if (joinPath == null || tokens.length > 2 && GrailsHibernateUtil.getJoinAlias(criteria, joinPath + '.' + tokens[1]) != null) {
             return false;
         }
         PersistentEntity entity = datastore.getMappingContext().getPersistentEntity(targetClass.getName());
-        PersistentProperty aliased = entity != null ? entity.getPropertyByName(tokens[0]) : null;
-        entity = aliased instanceof Association ? ((Association) aliased).getAssociatedEntity() : null;
-        PersistentProperty property = entity != null ? entity.getPropertyByName(tokens[1]) : null;
-        if (!(property instanceof ToOne) || property instanceof Embedded) {
-            return false;
+        for (String association : joinPath.split("\\.")) {
+            PersistentProperty property = entity != null ? entity.getPropertyByName(association) : null;
+            entity = property instanceof Association ? ((Association) property).getAssociatedEntity() : null;
         }
-        PersistentEntity associatedEntity = ((ToOne) property).getAssociatedEntity();
-        PersistentProperty identity = associatedEntity != null ? associatedEntity.getIdentity() : null;
-        if (identity == null) {
-            return false;
-        }
-        MetamodelImplementor metamodel = ((SessionFactoryImplementor) sessionFactory).getMetamodel();
-        if (!identity.getName().equals(tokens[2]) && !(EntityPersister.ENTITY_ID.equals(tokens[2]) &&
-                !Arrays.asList(metamodel.entityPersister(associatedEntity.getName()).getPropertyNames()).contains(EntityPersister.ENTITY_ID))) {
-            return false;
-        }
-        EntityPersister persister = metamodel.entityPersister(entity.getName());
-        Type type = persister.getPropertyType(tokens[1]);
-        if (!(type instanceof ManyToOneType) || !((ManyToOneType) type).isReferenceToPrimaryKey() || !(persister instanceof PropertyMapping)) {
-            return false;
-        }
-        try {
-            ((PropertyMapping) persister).toType(tokens[1] + '.' + tokens[2]);
-            return true;
-        }
-        catch (QueryException e) {
-            return false;
-        }
+        return entity != null && isMappedPath(((SessionFactoryImplementor) sessionFactory).getMetamodel().entityPersister(entity.getName()),
+                String.join(".", Arrays.copyOfRange(tokens, 1, tokens.length)));
     }
 
     /**
