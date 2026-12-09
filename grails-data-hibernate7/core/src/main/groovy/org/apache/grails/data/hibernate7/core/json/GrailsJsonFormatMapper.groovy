@@ -31,7 +31,8 @@ import org.apache.grails.datastore.core.json.JsonValueCodec
  * that a value reads back the same from each of them, and a JSON element of Grails as such an element.
  *
  * <p>It is the JSON format mapper of a session factory unless the configuration names another with
- * {@code hibernate.type.json_format_mapper}.</p>
+ * {@code hibernate.type.json_format_mapper}. The session factory of an application gets one with a codec that
+ * writes and reads with the application's {@code JsonMapper}.</p>
  *
  * @since 10.0.0
  */
@@ -40,10 +41,16 @@ class GrailsJsonFormatMapper implements FormatMapper {
 
     private final JsonValueCodec codec
 
+    /**
+     * A format mapper with a mapper of its own, as Hibernate creates one that a configuration names by its class.
+     */
     GrailsJsonFormatMapper() {
         this(new JsonValueCodec())
     }
 
+    /**
+     * @param codec the codec that writes and reads the values
+     */
     GrailsJsonFormatMapper(JsonValueCodec codec) {
         this.codec = codec
     }

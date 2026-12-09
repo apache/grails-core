@@ -78,6 +78,9 @@ dependencies {
         // JSONObject writes itself through the streaming encoders
         transitive = false
     }
+    testImplementation 'tools.jackson.core:jackson-databind', {
+        // the JsonMapper beans of an application
+    }
     testImplementation 'org.junit.platform:junit-platform-suite', {
         // api: SelectClasses, Suite
     }

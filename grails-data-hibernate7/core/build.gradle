@@ -120,6 +120,9 @@ dependencies {
         // JSONObject writes itself through the streaming encoders
         transitive = false
     }
+    testImplementation 'tools.jackson.core:jackson-databind', {
+        // the JsonMapper beans of an application
+    }
     testImplementation 'org.apache.groovy:groovy-json'
     testImplementation 'org.hibernate.orm:hibernate-jcache'
     testImplementation 'org.spockframework:spock-core'

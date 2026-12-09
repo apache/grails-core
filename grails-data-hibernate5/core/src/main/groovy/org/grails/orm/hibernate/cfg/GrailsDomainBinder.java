@@ -203,6 +203,13 @@ public class GrailsDomainBinder implements MetadataContributor {
         this.namingStrategy = namingStrategy;
     }
 
+    /**
+     * @param jsonValueCodec the codec that writes and reads the values of the properties stored as JSON
+     */
+    void setJsonValueCodec(JsonValueCodec jsonValueCodec) {
+        this.jsonValueCodec = jsonValueCodec;
+    }
+
     @Override
     public void contribute(InFlightMetadataCollector metadataCollector, IndexView jandexIndex) {
         MetadataBuildingOptions options = metadataCollector.getMetadataBuildingOptions();
