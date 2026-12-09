@@ -429,6 +429,7 @@ public class HibernateCriteriaBuilder extends GroovyObjectSupport implements Bui
             // are not fetched together. The query still makes an inner join of a to-one association, which leaves
             // out the instances without one
             CriteriaMethodInvoker.joinWithoutFetch(hibernateQuery.getDetachedCriteria(), property, joinType);
+            criteriaMethodInvoker.joinRequestedInJunction(hibernateQuery.getDetachedCriteria(), property);
             hibernateQuery.joinedInJunction(property, joinType);
         } else {
             hibernateQuery.join(property, joinType);
