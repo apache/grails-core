@@ -57,7 +57,7 @@ import org.springframework.context.annotation.ScopedProxyMode
 import org.springframework.core.annotation.Order
 import org.springframework.core.env.MapPropertySource
 import org.springframework.context.annotation.Conditional
-import org.springframework.core.type.AnnotatedTypeMetadata
+import org.springframework.core.type.AnnotationMetadata
 import org.springframework.context.annotation.ConditionContext
 import spock.lang.Specification
 import spock.lang.TempDir
@@ -6699,7 +6699,8 @@ class GrailsBeansASTTransformationSpec extends Specification {
         def context = new AnnotationConfigApplicationContext()
         context.environment.propertySources.addFirst(new MapPropertySource('empty', [:]))
         def condition = new OnGrailsEnvCondition()
-        def metadata = Mock(AnnotatedTypeMetadata)
+        def metadata = Mock(AnnotationMetadata)
+        metadata.getClassName() >> 'TestConfig'
         metadata.getAnnotationAttributes(ConditionalOnGrailsEnv.name) >> [value: names as String[]]
         def conditionContext = Mock(ConditionContext)
         conditionContext.getClassLoader() >> getClass().classLoader

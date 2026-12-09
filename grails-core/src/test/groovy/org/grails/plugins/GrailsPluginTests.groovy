@@ -68,20 +68,6 @@ class GrailsPluginTests {
     }
 
     @Test
-    void testPluginPathCamelCase() {
-        def plugin = new DefaultGrailsPlugin(versionedPlugin('TestOneGrailsPlugin'), new DefaultGrailsApplication())
-
-        assertEquals "/plugins/testOne-0.1", plugin.pluginPathCamelCase
-    }
-
-    @Test
-    void testPluginPathCamelCaseLongName() {
-        def plugin = new DefaultGrailsPlugin(versionedPlugin('TestOnetwoThreeFourfiveGrailsPlugin'), new DefaultGrailsApplication())
-
-        assertEquals "/plugins/testOnetwoThreeFourfive-0.1", plugin.pluginPathCamelCase
-    }
-
-    @Test
     void testFileSystemName() {
         def plugin = new DefaultGrailsPlugin(versionedPlugin('TestOneGrailsPlugin'), new DefaultGrailsApplication())
 
@@ -97,7 +83,6 @@ class GrailsPluginTests {
 
         assertNull plugin.version
         assertEquals "/plugins/test-two", plugin.pluginPath
-        assertEquals "/plugins/testTwo", plugin.pluginPathCamelCase
         assertEquals "test-two", plugin.fileSystemName
         assertEquals "testTwo", plugin.fullName
     }
