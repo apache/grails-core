@@ -30,6 +30,7 @@ import grails.core.support.proxy.DefaultProxyHandler
 import grails.plugins.GrailsPlugin
 import grails.plugins.GrailsPluginManager
 import grails.plugins.event.PluginEventType
+import grails.plugins.event.ResourceChangeEvent
 import grails.web.servlet.plugins.GrailsWebPluginManager
 import org.apache.grails.core.plugins.DefaultPluginDiscovery
 import org.grails.config.PropertySourcesConfig
@@ -168,7 +169,7 @@ class CoreGrailsPluginTests extends AbstractGrailsMockTests {
         assertEquals(2, appCtx.getBean('nonTransactionalService').i)
 
         // test that the overrides are applied on a reload - GRAILS-5763
-        plugin.manager = [informObservers: { String pluginName, Map event -> }] as GrailsPluginManager
+        plugin.manager = [informObservers: { String pluginName, ResourceChangeEvent event -> }] as GrailsPluginManager
         plugin.applicationContext = appCtx
 
         ["SomeTransactionalService", "NonTransactionalService"].each {

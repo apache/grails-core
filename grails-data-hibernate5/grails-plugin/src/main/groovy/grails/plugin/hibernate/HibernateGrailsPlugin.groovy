@@ -35,6 +35,7 @@ import grails.core.GrailsClass
 import grails.orm.bootstrap.HibernateDatastoreSpringInitializer
 import grails.plugins.Plugin
 import grails.plugins.PluginCapabilities
+import grails.plugins.event.ResourceChangeEvent
 import grails.plugins.metadata.GrailsPluginDescriptor
 import grails.util.Environment
 import org.grails.core.artefact.DomainClassArtefactHandler
@@ -100,7 +101,7 @@ class HibernateGrailsPlugin extends Plugin {
     }
 
     @Override
-    void onChange(Map<String, Object> event) {
+    void onChange(ResourceChangeEvent event) {
         // TODO: rewrite onChange handling
     }
 

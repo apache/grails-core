@@ -129,8 +129,8 @@ class DevelopmentModeWatchSpec extends Specification {
             class WatchedResourcesGrailsPlugin extends grails.plugins.Plugin {
                 String fileIsChanged = ""
 
-                void onChange(Map<String, Object> event) {
-                    fileIsChanged = event.source.path.toString()
+                void onChange(grails.plugins.event.ResourceChangeEvent event) {
+                    fileIsChanged = event.source().path.toString()
                 }
             }
         ''')

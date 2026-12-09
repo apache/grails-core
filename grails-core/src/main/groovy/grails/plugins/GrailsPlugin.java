@@ -19,7 +19,6 @@
 package grails.plugins;
 
 import java.util.List;
-import java.util.Map;
 
 import org.springframework.beans.factory.BeanRegistrar;
 import org.springframework.context.ApplicationContext;
@@ -27,6 +26,7 @@ import org.springframework.context.ApplicationContextAware;
 
 import grails.core.GrailsApplication;
 import grails.plugins.event.PluginEventType;
+import grails.plugins.event.ResourceChangeEvent;
 import grails.util.Environment;
 import org.grails.plugins.support.WatchPattern;
 
@@ -75,7 +75,7 @@ public interface GrailsPlugin extends ApplicationContextAware {
 
     /**
      * Returns the {@link BeanRegistrar} exposed by this plugin's
-     * {@link grails.core.GrailsApplicationLifeCycle#beanRegistrar()} hook, if any. The registrar
+     * {@link Plugin#beanRegistrar()} hook, if any. The registrar
      * is applied to the bean definition registry before Spring Boot auto-configuration is
      * processed, plugin by plugin in load order, so its beans take precedence over Boot's
      * {@code @ConditionalOnMissingBean} defaults and over a bean of the same name that an earlier
@@ -182,19 +182,21 @@ public interface GrailsPlugin extends ApplicationContextAware {
     String[] getObservedPluginNames();
 
     /**
-     * Notifies this plugin of the specified Event calling the onChange listener
-     * @param event The event to listen for
+     * Notifies this plugin of a watched resource or class change, invoking {@link Plugin#onChange(ResourceChangeEvent)}.
+     *
+     * @param event The typed resource change event
+     * @since 10.0
      */
-    void notifyOfEvent(Map<String, Object> event);
+    void notifyOfEvent(ResourceChangeEvent event);
 
     /**
      * Notifies the plugin of a specific lifecycle or reload event.
+     *
      * @param eventType The typed event kind
      * @param source The source of the event
-     * @return a Map representation of the dispatched event
      * @since 10.0
      */
-    Map<String, Object> notifyOfEvent(PluginEventType eventType, Object source);
+    void notifyOfEvent(PluginEventType eventType, Object source);
 
     /**
      * Retrieves an array of provided Artefacts that are pre-compiled additions to the GrailsApplication object

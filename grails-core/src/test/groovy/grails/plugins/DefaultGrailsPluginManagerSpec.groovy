@@ -30,6 +30,7 @@ import org.springframework.core.env.StandardEnvironment
 
 import grails.core.DefaultGrailsApplication
 import grails.core.GrailsApplication
+import grails.plugins.event.ResourceChangeEvent
 import org.apache.grails.core.plugins.DefaultPluginDiscovery
 import org.apache.grails.core.plugins.PluginClassFixtures
 import org.apache.grails.core.plugins.PluginDiscovery
@@ -225,14 +226,15 @@ class DefaultGrailsPluginManagerSpec extends Specification {
         def observerClass = gcl.parseClass('''
             import grails.plugins.Plugin
             import grails.plugins.PluginCapabilities
+            import grails.plugins.event.ResourceChangeEvent
             import grails.plugins.metadata.GrailsPluginDescriptor
 
             @GrailsPluginDescriptor(requires = [PluginCapabilities.CACHING], observe = ['cacheProvider'])
             class CacheObserverGrailsPlugin extends Plugin {
-                List<Map<String, Object>> observed = []
+                List<ResourceChangeEvent> observed = []
 
                 @Override
-                void onChange(Map<String, Object> event) {
+                void onChange(ResourceChangeEvent event) {
                     observed << event
                 }
             }
@@ -258,12 +260,13 @@ class DefaultGrailsPluginManagerSpec extends Specification {
         manager.getPluginObservers(manager.getGrailsPlugin('cacheProvider'))*.name == ['cacheObserver']
 
         when:
-        manager.informObservers('cacheProvider', [source: 'reloaded'])
+        def changeEvent = new ResourceChangeEvent('reloaded', manager.getGrailsPlugin('cacheProvider'), application, null, manager)
+        manager.informObservers('cacheProvider', changeEvent)
         manager.onStartup([:])
         manager.shutdown()
 
         then:
-        manager.getGrailsPlugin('cacheObserver').pluginInstance.observed == [[source: 'reloaded']]
+        manager.getGrailsPlugin('cacheObserver').pluginInstance.observed == [changeEvent]
         manager.getGrailsPlugin('cacheProvider').pluginInstance.started
         manager.getGrailsPlugin('cacheProvider').pluginInstance.stopped
 

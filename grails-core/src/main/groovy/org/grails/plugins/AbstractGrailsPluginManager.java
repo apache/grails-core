@@ -43,7 +43,6 @@ import org.springframework.util.StringUtils;
 
 import grails.artefact.Enhanced;
 import grails.core.GrailsApplication;
-import grails.core.GrailsApplicationLifeCycle;
 import grails.plugins.GrailsPlugin;
 import grails.plugins.GrailsPluginManager;
 import grails.plugins.Plugin;
@@ -234,12 +233,9 @@ public abstract class AbstractGrailsPluginManager implements GrailsPluginManager
             if (!plugin.supportsCurrentScopeAndEnvironment()) {
                 continue;
             }
-            Object instance = plugin.getPluginInstance();
-            if (instance instanceof Plugin p) {
-                p.onStartup(startupEvent);
-            }
-            else if (instance instanceof GrailsApplicationLifeCycle lifeCycle) {
-                lifeCycle.onStartup(event);
+            Plugin pluginInstance = plugin.getPluginInstance();
+            if (pluginInstance != null) {
+                pluginInstance.onStartup(startupEvent);
             }
         }
     }

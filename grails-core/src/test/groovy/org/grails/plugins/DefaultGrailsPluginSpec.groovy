@@ -28,6 +28,7 @@ import grails.plugins.DefaultGrailsPluginManager
 import grails.plugins.Plugin
 import grails.plugins.PluginCapabilities
 import grails.plugins.event.PluginEventType
+import grails.plugins.event.ResourceChangeEvent
 import grails.plugins.exceptions.PluginException
 import grails.plugins.metadata.PluginDefinition
 import org.springframework.context.support.GenericApplicationContext
@@ -234,6 +235,9 @@ class DefaultGrailsPluginSpec extends Specification {
         given:
         def pluginClass = compilePlugin('LifecycleStarterPlugin', '''
             import grails.plugins.Plugin
+            import grails.plugins.event.ConfigChangeEvent
+            import grails.plugins.event.PluginShutdownEvent
+            import grails.plugins.event.PluginStartupEvent
             import org.springframework.beans.factory.BeanRegistrar
 
             @grails.plugins.metadata.GrailsPluginDescriptor(name = 'lifecycle-starter')
@@ -252,17 +256,17 @@ class DefaultGrailsPluginSpec extends Specification {
                 }
 
                 @Override
-                void onConfigChange(Map<String, Object> event) {
+                void onConfigChange(ConfigChangeEvent event) {
                     events << 'onConfigChange'
                 }
 
                 @Override
-                void onStartup(Map<String, Object> event) {
+                void onStartup(PluginStartupEvent event) {
                     events << 'onStartup'
                 }
 
                 @Override
-                void onShutdown(Map<String, Object> event) {
+                void onShutdown(PluginShutdownEvent event) {
                     events << 'onShutdown'
                 }
             }
@@ -625,10 +629,10 @@ class DefaultGrailsPluginSpec extends Specification {
         plugin.notifyOfEvent(null, 'B')
         plugin.notifyOfEvent(PluginEventType.CONFIG_CHANGE, 'C')
         plugin.notifyOfEvent(PluginEventType.SHUTDOWN, 'D')
-        plugin.notifyOfEvent([source: 'E'])
+        plugin.notifyOfEvent(new ResourceChangeEvent('E', plugin, null, null, null))
 
         then:
-        plugin.pluginInstance.events == ['change:A', 'change:B', 'config:C', 'shutdown:D']
+        plugin.pluginInstance.events == ['change:A', 'change:B', 'config:C', 'shutdown:D', 'change:E']
 
         cleanup:
         gcl.close()

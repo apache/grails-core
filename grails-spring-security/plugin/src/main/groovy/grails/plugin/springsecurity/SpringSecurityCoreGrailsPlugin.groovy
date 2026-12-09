@@ -63,6 +63,8 @@ import grails.plugin.springsecurity.web.filter.IpAddressFilter
 import grails.plugin.springsecurity.web.filter.StartupGateFilter
 import grails.plugins.Plugin
 import grails.plugins.PluginCapabilities
+import grails.plugins.event.ConfigChangeEvent
+import grails.plugins.event.ResourceChangeEvent
 import grails.plugins.metadata.GrailsPluginDescriptor
 import groovy.util.logging.Slf4j
 import org.grails.web.config.http.GrailsFilters
@@ -780,15 +782,17 @@ class SpringSecurityCoreGrailsPlugin extends Plugin {
         }
     }
 
-    void onChange(Map<String, Object> event) {
+    @Override
+    void onChange(ResourceChangeEvent event) {
         def conf = SpringSecurityUtils.securityConfig
         if (!conf || !conf.active) {
             return
         }
 
-        if (event.source && grailsApplication.isControllerClass(event.source)) {
+        Object source = event.source()
+        if (source && grailsApplication.isControllerClass(source)) {
 
-            log.trace 'onChange for controller {}', event.source.name
+            log.trace 'onChange for controller {}', source.name
 
             if (SpringSecurityUtils.securityConfigType == 'Annotation') {
                 initializeFromAnnotations conf
@@ -796,7 +800,8 @@ class SpringSecurityCoreGrailsPlugin extends Plugin {
         }
     }
 
-    void onConfigChange(Map<String, Object> event) {
+    @Override
+    void onConfigChange(ConfigChangeEvent event) {
         SpringSecurityUtils.resetSecurityConfig()
 
         def conf = SpringSecurityUtils.securityConfig
@@ -811,7 +816,7 @@ class SpringSecurityCoreGrailsPlugin extends Plugin {
             initializeFromAnnotations conf
         }
         else if (SpringSecurityUtils.securityConfigType == 'InterceptUrlMap') {
-            event.ctx.objectDefinitionSource.reset()
+            event.applicationContext().objectDefinitionSource.reset()
         }
     }
 

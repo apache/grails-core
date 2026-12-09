@@ -35,6 +35,7 @@ import grails.core.GrailsClass
 import grails.mongodb.bootstrap.MongoDbDataStoreSpringInitializer
 import grails.plugins.Plugin
 import grails.plugins.PluginCapabilities
+import grails.plugins.event.ResourceChangeEvent
 import grails.plugins.metadata.GrailsPluginDescriptor
 import grails.util.Metadata
 import org.grails.core.artefact.DomainClassArtefactHandler
@@ -95,12 +96,8 @@ class MongodbGrailsPlugin extends Plugin {
 
     @Override
     @CompileStatic
-    void onChange(Map<String, Object> event) {
-
+    void onChange(ResourceChangeEvent event) {
         def ctx = applicationContext
-        event.application = grailsApplication
-        event.ctx = applicationContext
-
         def mongoDatastore = ctx.getBean(MongoDatastore)
         def mongoTransactionManager = ctx.getBean('mongoTransactionManager', PlatformTransactionManager)
     }

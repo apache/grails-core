@@ -21,7 +21,6 @@ package grails.plugins;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.List;
-import java.util.Map;
 import java.util.Objects;
 
 import org.apache.commons.logging.Log;
@@ -31,6 +30,7 @@ import org.springframework.beans.BeansException;
 import org.springframework.context.ApplicationContext;
 
 import grails.core.GrailsApplication;
+import grails.plugins.event.ResourceChangeEvent;
 import grails.plugins.exceptions.PluginException;
 import org.apache.grails.core.aot.PluginOrderBeanFactoryInitializationAotProcessor;
 import org.apache.grails.core.plugins.PluginDiscovery;
@@ -63,7 +63,7 @@ public class DefaultGrailsPluginManager extends AbstractGrailsPluginManager {
     }
 
     @Override
-    public void informObservers(String pluginName, Map<String, Object> event) {
+    public void informObservers(String pluginName, ResourceChangeEvent event) {
         GrailsPlugin plugin = getGrailsPlugin(pluginName);
         if (plugin == null) {
             return;

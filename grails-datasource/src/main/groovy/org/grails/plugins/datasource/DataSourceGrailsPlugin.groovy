@@ -33,6 +33,7 @@ import org.springframework.util.ClassUtils
 
 import grails.plugins.Plugin
 import grails.plugins.PluginCapabilities
+import grails.plugins.event.PluginShutdownEvent
 import grails.plugins.metadata.GrailsPluginDescriptor
 import org.grails.transaction.ChainedTransactionManagerPostProcessor
 
@@ -120,7 +121,7 @@ class DataSourceGrailsPlugin extends Plugin {
 
     @Override
     @CompileStatic
-    void onShutdown(Map<String, Object> event) {
+    void onShutdown(PluginShutdownEvent event) {
         if (!grails.util.Environment.developmentEnvironmentAvailable || !grails.util.Environment.isReloadingAgentEnabled()) {
             try {
                 DataSourceUtils.clearJdbcDriverRegistrations()

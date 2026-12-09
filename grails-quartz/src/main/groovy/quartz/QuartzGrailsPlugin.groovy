@@ -17,6 +17,9 @@ package quartz
 
 import grails.plugins.Plugin
 import grails.plugins.PluginCapabilities
+import grails.plugins.event.PluginShutdownEvent
+import grails.plugins.event.PluginStartupEvent
+import grails.plugins.event.ResourceChangeEvent
 import grails.plugins.metadata.GrailsPluginDescriptor
 import grails.plugins.quartz.CustomTriggerFactoryBean
 import grails.plugins.quartz.GrailsJobClass
@@ -176,13 +179,15 @@ class QuartzGrailsPlugin extends Plugin {
         quartzProperties
     }
 
-    void onChange(Map<String, Object> event) {
+    @Override
+    void onChange(ResourceChangeEvent event) {
         if (!isPluginEnabled()) {
             return
         }
 
-        if (event.source) {
-            def jobClass = (GrailsJobClass) grailsApplication.addArtefact(JobArtefactHandler.TYPE, event.source)
+        Object source = event.source()
+        if (source) {
+            def jobClass = (GrailsJobClass) grailsApplication.addArtefact(JobArtefactHandler.TYPE, source)
             QuartzBeanDefinitionsPostProcessor.registerJobBeans((BeanDefinitionRegistry) applicationContext, jobClass)
             new MapBasedSmartPropertyOverrideConfigurer(grailsApplication: grailsApplication)
                     .postProcessBeanFactory(applicationContext.beanFactory)
@@ -331,7 +336,8 @@ class QuartzGrailsPlugin extends Plugin {
         }
     }
 
-    void onStartup(Map<String, Object> event) {
+    @Override
+    void onStartup(PluginStartupEvent event) {
         if (isPluginEnabled()) {
             if (isJdbcStore() && !isApplicationNamed()) {
                 log.warn('The application does not name itself, so it registers its jobs under the default ' +
@@ -347,7 +353,8 @@ class QuartzGrailsPlugin extends Plugin {
         log.debug('Scheduled Job Classes count: ' + grailsApplication.jobClasses.size())
     }
 
-    void onShutdown(Map<String, Object> event) {
+    @Override
+    void onShutdown(PluginShutdownEvent event) {
         if (isPluginEnabled()) {
             applicationContext.quartzScheduler.shutdown(isWaitForJobsToCompleteOnShutdown())
         }

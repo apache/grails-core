@@ -52,6 +52,7 @@ import grails.core.GrailsApplication
 import grails.core.support.proxy.DefaultProxyHandler
 import grails.plugins.Plugin
 import grails.plugins.PluginCapabilities
+import grails.plugins.event.ResourceChangeEvent
 import grails.plugins.metadata.GrailsPluginDescriptor
 import grails.util.BuildSettings
 import grails.util.Environment as GrailsEnvironment
@@ -284,10 +285,11 @@ class CoreGrailsPlugin extends Plugin {
 
     @Override
     @CompileStatic
-    void onChange(Map<String, Object> event) {
+    void onChange(ResourceChangeEvent event) {
         GenericApplicationContext applicationContext = (GenericApplicationContext) this.applicationContext
-        if (event.source instanceof Resource) {
-            Resource res = (Resource) event.source
+        Object source = event.source()
+        if (source instanceof Resource) {
+            Resource res = (Resource) source
             if (res.filename.endsWith('.xml')) {
                 def xmlBeans = new DefaultListableBeanFactory()
                 new XmlBeanDefinitionReader(xmlBeans).loadBeanDefinitions(res)
@@ -296,8 +298,8 @@ class CoreGrailsPlugin extends Plugin {
                 }
             }
         }
-        else if (event.source instanceof Class) {
-            def clazz = (Class) event.source
+        else if (source instanceof Class) {
+            def clazz = (Class) source
             if (Script.isAssignableFrom(clazz)) {
                 RuntimeSpringConfiguration springConfig = new DefaultRuntimeSpringConfiguration(applicationContext)
                 RuntimeSpringConfigUtilities.reloadSpringResourcesConfig(springConfig, grailsApplication, clazz)

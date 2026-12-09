@@ -32,6 +32,7 @@ import grails.config.Settings
 import grails.core.GrailsClass
 import grails.plugins.Plugin
 import grails.plugins.PluginCapabilities
+import grails.plugins.event.ResourceChangeEvent
 import grails.plugins.metadata.GrailsPluginDescriptor
 
 /**
@@ -76,9 +77,8 @@ class InterceptorsGrailsPlugin extends Plugin {
     }
 
     @Override
-    void onChange(Map<String, Object> event) {
-
-        def source = event.source
+    void onChange(ResourceChangeEvent event) {
+        def source = event.source()
         if (source instanceof Class) {
             def enableJsessionId = config.getProperty(Settings.GRAILS_VIEWS_ENABLE_JSESSIONID, Boolean, false)
 

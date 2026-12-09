@@ -18,9 +18,6 @@
  */
 package grails.plugins.event;
 
-import java.util.LinkedHashMap;
-import java.util.Map;
-
 import org.jspecify.annotations.Nullable;
 
 import org.springframework.context.ApplicationContext;
@@ -34,7 +31,7 @@ import grails.plugins.GrailsPluginManager;
  * watched class or resource changes during development reload.
  *
  * @param source the changed class or {@link org.springframework.core.io.Resource}
- * @param plugin the plugin receiving the change notification
+ * @param plugin the plugin receiving the change notification, if available
  * @param application the Grails application
  * @param applicationContext the Spring application context
  * @param pluginManager the active plugin manager
@@ -42,22 +39,8 @@ import grails.plugins.GrailsPluginManager;
  */
 public record ResourceChangeEvent(
         @Nullable Object source,
-        GrailsPlugin plugin,
+        @Nullable GrailsPlugin plugin,
         @Nullable GrailsApplication application,
         @Nullable ApplicationContext applicationContext,
         @Nullable GrailsPluginManager pluginManager) {
-
-    /**
-     * Converts this typed event into the legacy {@code Map} representation for plugins overriding
-     * {@link grails.plugins.Plugin#onChange(Map)}.
-     */
-    public Map<String, Object> toMap() {
-        Map<String, Object> map = new LinkedHashMap<>();
-        map.put("source", source);
-        map.put("plugin", plugin.getPluginInstance());
-        map.put("application", application);
-        map.put("manager", pluginManager);
-        map.put("ctx", applicationContext);
-        return map;
-    }
 }

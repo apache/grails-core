@@ -31,6 +31,7 @@ import org.springframework.core.env.StandardEnvironment
 import grails.core.DefaultGrailsApplication
 import grails.core.GrailsApplication
 import grails.plugins.DefaultGrailsPluginManager
+import grails.plugins.event.ResourceChangeEvent
 import grails.plugins.exceptions.PluginException
 import org.apache.grails.core.plugins.DefaultPluginDiscovery
 import org.apache.grails.core.plugins.PluginUtils
@@ -57,6 +58,8 @@ import org.springframework.core.env.Environment
 import org.springframework.web.servlet.i18n.CookieLocaleResolver
 
 import grails.plugins.Plugin
+import grails.plugins.event.PluginShutdownEvent
+import grails.plugins.event.ResourceChangeEvent
 import grails.plugins.metadata.GrailsPluginDescriptor
 
 @GrailsPluginDescriptor(dependsOn = ['another'])
@@ -70,7 +73,7 @@ class MyGrailsPlugin extends Plugin {
         } as BeanRegistrar
     }
 
-    void onShutdown(Map<String, Object> event) {
+    void onShutdown(PluginShutdownEvent event) {
         SHUTDOWN_FIELD = 'updated'
     }
 }
@@ -98,9 +101,11 @@ class ShouldEvictSomeOtherGrailsPlugin extends Plugin {
 @GrailsPluginDescriptor(observe = ['another'])
 class ObservingGrailsPlugin extends Plugin {
 
-    void onChange(Map<String, Object> event) {
-        assert event.source != null
-        event.source = 'bar'
+    Object observedSource
+
+    void onChange(ResourceChangeEvent event) {
+        assert event.source() != null
+        observedSource = event.source()
     }
 }
 
@@ -156,11 +161,11 @@ class OtherEnvironmentGrailsPlugin extends Plugin {
         observers.empty
 
         when: 'notifying the "another" plugin of an event'
-        def event = [source: 'foo']
+        def event = new ResourceChangeEvent('foo', plugin, grailsApplication, ctx, pluginManager)
         pluginManager.informObservers('another', event)
 
-        then: 'the "another" plugin should have been notified and modified the event object'
-        event.source == 'bar'
+        then: 'the observing plugin should have been notified with the typed event'
+        pluginManager.getGrailsPlugin('observing').pluginInstance.observedSource == 'foo'
     }
 
     def 'wildcard observers do not observe themselves'() {

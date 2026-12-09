@@ -32,6 +32,7 @@ import grails.config.Settings
 import grails.core.GrailsServiceClass
 import grails.plugins.Plugin
 import grails.plugins.PluginCapabilities
+import grails.plugins.event.ResourceChangeEvent
 import grails.plugins.metadata.GrailsPluginDescriptor
 import org.grails.core.artefact.ServiceArtefactHandler
 import org.grails.core.exceptions.GrailsConfigurationException
@@ -71,14 +72,15 @@ class ServicesGrailsPlugin extends Plugin  {
     }
 
     @Override
-    void onChange(Map<String, Object> event) {
-        if (!event.source || !applicationContext) {
+    void onChange(ResourceChangeEvent event) {
+        Object source = event.source()
+        if (!source || !applicationContext) {
             return
         }
 
-        if (event.source instanceof Class) {
+        if (source instanceof Class) {
             def application = grailsApplication
-            Class<?> javaClass = (Class<?>) event.source
+            Class<?> javaClass = (Class<?>) source
             // do nothing for abstract classes
             if (Modifier.isAbstract(javaClass.modifiers)) {
                 return

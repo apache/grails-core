@@ -20,6 +20,7 @@ package grails.plugin.hibernate
 
 import grails.core.DefaultGrailsApplication
 import grails.gorm.annotation.Entity
+import grails.plugins.event.ResourceChangeEvent
 import org.grails.config.PropertySourcesConfig
 import org.grails.datastore.mapping.core.connections.ConnectionSource
 import org.grails.plugins.DefaultGrailsPlugin
@@ -86,7 +87,7 @@ class HibernateGrailsPluginSpec extends Specification {
         HibernateGrailsPlugin plugin = new HibernateGrailsPlugin()
 
         when:
-        plugin.onChange([:])
+        plugin.onChange(new ResourceChangeEvent('test', null, null, null, null))
 
         then:
         noExceptionThrown()

@@ -23,6 +23,7 @@ import grails.artefact.Artefact
 import grails.core.DefaultGrailsApplication
 import grails.core.GrailsApplication
 import grails.plugins.GrailsPluginManager
+import grails.plugins.event.PluginStartupEvent
 import grails.plugins.quartz.DefaultGrailsJobClass
 import grails.plugins.quartz.JobArtefactHandler
 import grails.plugins.quartz.JobDetailFactoryBean
@@ -65,13 +66,13 @@ class QuartzJobStoreCleanupSpec extends Specification {
 
     void 'a job the application registered is removed once its artefact is gone'() {
         given: 'an application which registered two jobs'
-            pluginFor(KeptJob, RemovedJob).onStartup([:])
+            pluginFor(KeptJob, RemovedJob).onStartup(new PluginStartupEvent(null, null, null, [:]))
 
         expect:
             scheduler.checkExists(JobKey.jobKey(RemovedJob.name, JOBS_GROUP))
 
         when: 'it starts again without one of them'
-            pluginFor(KeptJob).onStartup([:])
+            pluginFor(KeptJob).onStartup(new PluginStartupEvent(null, null, null, [:]))
 
         then: 'the job it no longer declares is removed, along with its triggers'
             !scheduler.checkExists(JobKey.jobKey(RemovedJob.name, JOBS_GROUP))
@@ -91,7 +92,7 @@ class QuartzJobStoreCleanupSpec extends Specification {
             scheduler.checkExists(JobKey.jobKey(DisabledArtefactJob.name, JOBS_GROUP))
 
         when:
-            plugin.onStartup([:])
+            plugin.onStartup(new PluginStartupEvent(null, null, null, [:]))
 
         then:
             !scheduler.checkExists(JobKey.jobKey(DisabledArtefactJob.name, JOBS_GROUP))
@@ -99,13 +100,13 @@ class QuartzJobStoreCleanupSpec extends Specification {
 
     void 'the jobs of another application sharing the job store are left alone'() {
         given: 'an application which registered a job of its own in the shared job store'
-            pluginFor('reporting', RemovedJob).onStartup([:])
+            pluginFor('reporting', RemovedJob).onStartup(new PluginStartupEvent(null, null, null, [:]))
 
         expect:
             scheduler.checkExists(JobKey.jobKey(RemovedJob.name, JOBS_GROUP))
 
         when: 'another application, which does not declare that job, starts against the same store'
-            pluginFor('scheduling', KeptJob).onStartup([:])
+            pluginFor('scheduling', KeptJob).onStartup(new PluginStartupEvent(null, null, null, [:]))
 
         then: 'the job of the first application is still scheduled'
             scheduler.checkExists(JobKey.jobKey(RemovedJob.name, JOBS_GROUP))
@@ -117,11 +118,11 @@ class QuartzJobStoreCleanupSpec extends Specification {
 
     void 'an application only removes the jobs it registered itself when it starts again'() {
         given: 'two applications which each registered a job in the shared job store'
-            pluginFor('reporting', RemovedJob).onStartup([:])
-            pluginFor('scheduling', KeptJob, DroppedJob).onStartup([:])
+            pluginFor('reporting', RemovedJob).onStartup(new PluginStartupEvent(null, null, null, [:]))
+            pluginFor('scheduling', KeptJob, DroppedJob).onStartup(new PluginStartupEvent(null, null, null, [:]))
 
         when: 'the second application starts again without one of its jobs'
-            pluginFor('scheduling', KeptJob).onStartup([:])
+            pluginFor('scheduling', KeptJob).onStartup(new PluginStartupEvent(null, null, null, [:]))
 
         then: 'only its own job is gone'
             !scheduler.checkExists(JobKey.jobKey(DroppedJob.name, JOBS_GROUP))
@@ -139,7 +140,7 @@ class QuartzJobStoreCleanupSpec extends Specification {
             scheduler.scheduleJob(triggerFor(native_, 'nativeTrigger'))
 
         when:
-            pluginFor(KeptJob).onStartup([:])
+            pluginFor(KeptJob).onStartup(new PluginStartupEvent(null, null, null, [:]))
 
         then:
             scheduler.checkExists(native_.key)
@@ -151,7 +152,7 @@ class QuartzJobStoreCleanupSpec extends Specification {
             QuartzGrailsPlugin plugin = pluginFor(KeptJob)
 
         when:
-            plugin.onStartup([:])
+            plugin.onStartup(new PluginStartupEvent(null, null, null, [:]))
 
         then:
             JobDetail jobDetail = scheduler.getJobDetail(JobKey.jobKey(KeptJob.name, JOBS_GROUP))

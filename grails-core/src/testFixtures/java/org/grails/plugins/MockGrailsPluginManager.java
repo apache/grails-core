@@ -20,13 +20,13 @@ package org.grails.plugins;
 
 import java.math.BigDecimal;
 import java.util.Collection;
-import java.util.Map;
 
 import groovy.lang.GroovyClassLoader;
 
 import grails.core.DefaultGrailsApplication;
 import grails.core.GrailsApplication;
 import grails.plugins.GrailsPlugin;
+import grails.plugins.event.ResourceChangeEvent;
 import grails.plugins.exceptions.PluginException;
 import org.apache.grails.core.plugins.PluginDiscovery;
 
@@ -95,7 +95,7 @@ public class MockGrailsPluginManager extends AbstractGrailsPluginManager {
     }
 
     @Override
-    public void informObservers(String pluginName, Map<String, Object> event) {
+    public void informObservers(String pluginName, ResourceChangeEvent event) {
         // do nothing
     }
 

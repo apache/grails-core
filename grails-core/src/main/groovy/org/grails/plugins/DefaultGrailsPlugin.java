@@ -493,37 +493,33 @@ public class DefaultGrailsPlugin implements GrailsPlugin {
     }
 
     @Override
-    public void notifyOfEvent(Map<String, Object> event) {
+    public void notifyOfEvent(ResourceChangeEvent event) {
         plugin.onChange(event);
     }
 
     @Override
-    public Map<String, Object> notifyOfEvent(PluginEventType eventType, final Object source) {
+    public void notifyOfEvent(PluginEventType eventType, final Object source) {
         PluginEventType kind = eventType != null ? eventType : PluginEventType.CHANGE;
-        return switch (kind) {
+        switch (kind) {
             case CHANGE -> {
                 ResourceChangeEvent changeEvent = new ResourceChangeEvent(
                         source, this, grailsApplication, applicationContext, getManager());
-                Map<String, Object> map = changeEvent.toMap();
                 plugin.onChange(changeEvent);
                 if (getManager() != null) {
-                    getManager().informObservers(getName(), map);
+                    getManager().informObservers(getName(), changeEvent);
                 }
-                yield map;
             }
             case SHUTDOWN -> {
                 PluginShutdownEvent shutdownEvent = new PluginShutdownEvent(
                         source, this, grailsApplication, applicationContext, getManager());
                 plugin.onShutdown(shutdownEvent);
-                yield shutdownEvent.toMap();
             }
             case CONFIG_CHANGE -> {
                 ConfigChangeEvent configEvent = new ConfigChangeEvent(
                         source, this, grailsApplication, applicationContext, getManager());
                 plugin.onConfigChange(configEvent);
-                yield configEvent.toMap();
             }
-        };
+        }
     }
 
     /**

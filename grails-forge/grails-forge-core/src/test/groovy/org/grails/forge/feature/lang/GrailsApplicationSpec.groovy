@@ -84,7 +84,7 @@ class GrailsApplicationSpec extends ApplicationContextSpec implements CommandOut
         pluginGroovy.contains("@GrailsPluginDescriptor(\n        // Plugins this one comes after, or needs: after = ['controllers'], dependsOn = ['core']\n")
         pluginGroovy.contains('class FooGrailsPlugin extends Plugin {')
         pluginGroovy.contains('BeanRegistrar beanRegistrar() {')
-        pluginGroovy.contains('void onShutdown(Map<String, Object> event) {')
+        pluginGroovy.contains('void onShutdown(PluginShutdownEvent event) {')
 
         and: 'no reflective metadata property or closure-valued hook is generated'
         !pluginGroovy.contains('def version')

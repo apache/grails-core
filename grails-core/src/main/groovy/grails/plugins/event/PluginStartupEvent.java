@@ -50,22 +50,4 @@ public record PluginStartupEvent(
                 Collections.emptyMap() :
                 Collections.unmodifiableMap(new LinkedHashMap<>(attributes));
     }
-
-    /**
-     * Converts this typed event into the legacy {@code Map} representation for plugins overriding
-     * {@link grails.plugins.Plugin#onStartup(Map)}.
-     */
-    public Map<String, Object> toMap() {
-        Map<String, Object> map = new LinkedHashMap<>(attributes);
-        if (application != null && !map.containsKey("application")) {
-            map.put("application", application);
-        }
-        if (applicationContext != null && !map.containsKey("ctx")) {
-            map.put("ctx", applicationContext);
-        }
-        if (pluginManager != null && !map.containsKey("manager")) {
-            map.put("manager", pluginManager);
-        }
-        return map;
-    }
 }

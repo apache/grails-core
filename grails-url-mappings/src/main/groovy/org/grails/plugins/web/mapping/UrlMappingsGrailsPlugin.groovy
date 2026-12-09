@@ -37,6 +37,7 @@ import org.springframework.web.filter.CorsFilter
 import grails.config.Settings
 import grails.plugins.Plugin
 import grails.plugins.PluginCapabilities
+import grails.plugins.event.ResourceChangeEvent
 import grails.plugins.metadata.GrailsPluginDescriptor
 import grails.util.Environment as GrailsEnvironment
 import grails.web.CamelCaseUrlConverter
@@ -152,13 +153,14 @@ class UrlMappingsGrailsPlugin extends Plugin {
 
     @Override
     @CompileDynamic
-    void onChange(Map<String, Object> event) {
+    void onChange(ResourceChangeEvent event) {
         def application = grailsApplication
-        if (!application.isArtefactOfType(UrlMappingsArtefactHandler.TYPE, event.source)) {
+        Object source = event.source()
+        if (!application.isArtefactOfType(UrlMappingsArtefactHandler.TYPE, source)) {
             return
         }
 
-        application.addArtefact(UrlMappingsArtefactHandler.TYPE, event.source)
+        application.addArtefact(UrlMappingsArtefactHandler.TYPE, source)
 
         ApplicationContext ctx = applicationContext
         UrlMappingsHolder urlMappingsHolder = createUrlMappingsHolder(applicationContext)

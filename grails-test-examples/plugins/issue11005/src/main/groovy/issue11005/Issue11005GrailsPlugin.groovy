@@ -19,8 +19,10 @@
 
 package issue11005
 
-import grails.plugins.*
-
+import grails.plugins.Plugin
+import grails.plugins.event.ConfigChangeEvent
+import grails.plugins.event.PluginShutdownEvent
+import grails.plugins.event.ResourceChangeEvent
 import grails.plugins.metadata.GrailsPluginDescriptor
 
 @GrailsPluginDescriptor
@@ -47,18 +49,19 @@ class Issue11005GrailsPlugin extends Plugin {
         // TODO Implement post initialization spring config, such as registering dynamic methods (optional)
     }
 
-    void onChange(Map<String, Object> event) {
+    void onChange(ResourceChangeEvent event) {
         // TODO Implement code that is executed when any artefact that this plugin is
-        // watching is modified and reloaded. The event contains: event.source,
-        // event.application, event.manager, event.ctx, and event.plugin.
+        // watching is modified and reloaded. The event contains: event.source(),
+        // event.application(), event.manager(), event.applicationContext(), and event.plugin().
     }
 
-    void onConfigChange(Map<String, Object> event) {
+    void onConfigChange(ConfigChangeEvent event) {
         // TODO Implement code that is executed when the project configuration changes.
-        // The event is the same as for 'onChange'.
+        // The event contains: event.source(), event.application(), event.manager(),
+        // event.applicationContext(), and event.plugin().
     }
 
-    void onShutdown(Map<String, Object> event) {
+    void onShutdown(PluginShutdownEvent event) {
         // TODO Implement code that is executed when the application shuts down (optional)
     }
 }

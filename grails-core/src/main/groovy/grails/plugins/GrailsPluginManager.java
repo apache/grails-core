@@ -28,6 +28,7 @@ import org.springframework.context.ApplicationContext;
 import org.springframework.context.ApplicationContextAware;
 
 import grails.core.GrailsApplication;
+import grails.plugins.event.ResourceChangeEvent;
 import grails.plugins.exceptions.PluginException;
 
 /**
@@ -38,8 +39,9 @@ import grails.plugins.exceptions.PluginException;
  * The manager creates a {@link GrailsPlugin} for each plugin discovery finds, and drives it through the
  * application's lifecycle: {@link Plugin#beanRegistrar() beanRegistrar} contributes beans,
  * {@link Plugin#doWithApplicationContext() doWithApplicationContext} runs once the
- * {@link ApplicationContext} is refreshed, and {@link Plugin#onChange(Map) onChange},
- * {@link Plugin#onConfigChange(Map) onConfigChange} and {@link Plugin#onShutdown(Map) onShutdown} react to events.
+ * {@link ApplicationContext} is refreshed, and {@link Plugin#onChange(ResourceChangeEvent) onChange},
+ * {@link Plugin#onConfigChange(grails.plugins.event.ConfigChangeEvent) onConfigChange} and
+ * {@link Plugin#onShutdown(grails.plugins.event.PluginShutdownEvent) onShutdown} react to events.
  * <p>
  * Example:
  * <pre>
@@ -121,9 +123,9 @@ public interface GrailsPluginManager extends ApplicationContextAware {
     void doPostProcessing(ApplicationContext applicationContext);
 
     /**
-     * Executes the {@link Plugin#onStartup(Map)} hook for all plugins.
+     * Executes the {@link Plugin#onStartup(grails.plugins.event.PluginStartupEvent)} hook for all plugins.
      *
-     * @param event the Event
+     * @param event additional startup event attributes
      */
     void onStartup(Map<String, Object> event);
 
@@ -205,12 +207,13 @@ public interface GrailsPluginManager extends ApplicationContextAware {
 
     /**
      * Notify observers of the {@link GrailsPlugin plugin} with the given name
-     * of the event described by the given {@link Map}.
+     * of the typed {@link ResourceChangeEvent}.
      *
      * @param pluginName The name of the plugin
-     * @param event The event
+     * @param event The typed resource change event
+     * @since 10.0
      */
-    void informObservers(String pluginName, Map<String, Object> event);
+    void informObservers(String pluginName, ResourceChangeEvent event);
 
     /**
      * Registers pre-compiled artefacts with the {@link GrailsApplication} instance,

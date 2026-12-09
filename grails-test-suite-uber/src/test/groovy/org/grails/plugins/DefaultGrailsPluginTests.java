@@ -78,7 +78,7 @@ public class DefaultGrailsPluginTests extends AbstractGrailsMockTests {
                 "void doWithApplicationContext() {" +
                 "assert applicationContext != null" +
                 "}\n" +
-                "void onChange(Map<String, Object> event) {" +
+                "void onChange(grails.plugins.event.ResourceChangeEvent event) {" +
                 "assert event != null" +
                 "}\n" +
                 "}");

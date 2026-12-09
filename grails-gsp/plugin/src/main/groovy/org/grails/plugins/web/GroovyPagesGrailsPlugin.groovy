@@ -28,6 +28,8 @@ import org.springframework.beans.factory.support.GenericBeanDefinition
 import grails.core.gsp.GrailsTagLibClass
 import grails.plugins.Plugin
 import grails.plugins.PluginCapabilities
+import grails.plugins.event.ConfigChangeEvent
+import grails.plugins.event.ResourceChangeEvent
 import grails.plugins.metadata.GrailsPluginDescriptor
 import grails.util.Metadata
 import grails.web.pages.GroovyPagesUriService
@@ -137,12 +139,13 @@ class GroovyPagesGrailsPlugin extends Plugin {
     }
 
     @Override
-    void onChange(Map<String, Object> event) {
+    void onChange(ResourceChangeEvent event) {
         def application = grailsApplication
         def ctx = applicationContext
+        Object source = event.source()
 
-        if (application.isArtefactOfType(TagLibArtefactHandler.TYPE, event.source)) {
-            GrailsTagLibClass taglibClass = (GrailsTagLibClass) application.addArtefact(TagLibArtefactHandler.TYPE, event.source)
+        if (application.isArtefactOfType(TagLibArtefactHandler.TYPE, source)) {
+            GrailsTagLibClass taglibClass = (GrailsTagLibClass) application.addArtefact(TagLibArtefactHandler.TYPE, source)
             if (taglibClass) {
                 // replace tag library bean
                 String beanName = taglibClass.fullName
@@ -162,8 +165,9 @@ class GroovyPagesGrailsPlugin extends Plugin {
         ctx.getBean('groovyPagesUriService', GroovyPagesUriService).clear()
     }
 
+    @Override
     @CompileStatic
-    void onConfigChange(Map<String, Object> event) {
+    void onConfigChange(ConfigChangeEvent event) {
         applicationContext.getBean('filteringCodecsByContentTypeSettings', FilteringCodecsByContentTypeSettings).initialize(grailsApplication)
     }
 

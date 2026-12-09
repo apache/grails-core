@@ -21,6 +21,9 @@ package quartz
 import grails.core.DefaultGrailsApplication
 import grails.core.GrailsApplication
 import grails.plugins.GrailsPluginManager
+import grails.plugins.event.PluginShutdownEvent
+import grails.plugins.event.PluginStartupEvent
+import grails.plugins.event.ResourceChangeEvent
 import grails.plugins.quartz.JobArtefactHandler
 import grails.plugins.quartz.listeners.ExceptionPrinterJobListener
 import grails.plugins.quartz.listeners.SessionBinderJobListener
@@ -312,7 +315,7 @@ class QuartzGrailsPluginSpec extends Specification {
             QuartzGrailsPlugin plugin = pluginFor([:], false, scheduler)
 
         when:
-            plugin.onStartup([:])
+            plugin.onStartup(new PluginStartupEvent(null, null, null, [:]))
 
         then:
             1 * scheduler.getJobKeys(_ as GroupMatcher) >> ([] as Set)
@@ -325,7 +328,7 @@ class QuartzGrailsPluginSpec extends Specification {
             QuartzGrailsPlugin plugin = pluginFor(['quartz.autoStartup': false], false, scheduler)
 
         when:
-            plugin.onStartup([:])
+            plugin.onStartup(new PluginStartupEvent(null, null, null, [:]))
 
         then:
             1 * scheduler.getJobKeys(_ as GroupMatcher) >> ([] as Set)
@@ -338,7 +341,7 @@ class QuartzGrailsPluginSpec extends Specification {
             QuartzGrailsPlugin plugin = pluginFor(['quartz.pluginEnabled': false], false, scheduler)
 
         when:
-            plugin.onStartup([:])
+            plugin.onStartup(new PluginStartupEvent(null, null, null, [:]))
 
         then:
             0 * scheduler._
@@ -350,7 +353,7 @@ class QuartzGrailsPluginSpec extends Specification {
             QuartzGrailsPlugin plugin = pluginFor(config, false, scheduler)
 
         when:
-            plugin.onShutdown([:])
+            plugin.onShutdown(new PluginShutdownEvent(null, null, null, null, null))
 
         then:
             1 * scheduler.shutdown(waitForJobs)
@@ -368,7 +371,7 @@ class QuartzGrailsPluginSpec extends Specification {
             QuartzGrailsPlugin plugin = pluginFor(['quartz.pluginEnabled': false], false, scheduler)
 
         when:
-            plugin.onShutdown([:])
+            plugin.onShutdown(new PluginShutdownEvent(null, null, null, null, null))
 
         then:
             0 * scheduler._
@@ -380,7 +383,7 @@ class QuartzGrailsPluginSpec extends Specification {
             QuartzGrailsPlugin plugin = pluginFor(['quartz.pluginEnabled': false], false, scheduler)
 
         when:
-            plugin.onChange([:])
+            plugin.onChange(new ResourceChangeEvent(null, null, null, null, null))
 
         then:
             0 * scheduler._

@@ -33,6 +33,7 @@ import grails.core.GrailsApplication
 import grails.core.GrailsClass
 import grails.plugins.Plugin
 import grails.plugins.PluginCapabilities
+import grails.plugins.event.ResourceChangeEvent
 import grails.plugins.metadata.GrailsPluginDescriptor
 import grails.rest.Resource
 import grails.rest.render.errors.ValidationProblemDetailFactory
@@ -91,7 +92,7 @@ class RestResponderGrailsPlugin extends Plugin {
     }
 
     @Override
-    void onChange(Map<String, Object> event) {
+    void onChange(ResourceChangeEvent event) {
         RestResponderGrailsPlugin.registryResourceControllers(grailsApplication)
     }
 

@@ -32,6 +32,7 @@ import grails.config.Settings
 import grails.core.GrailsControllerClass
 import grails.plugins.Plugin
 import grails.plugins.PluginCapabilities
+import grails.plugins.event.ResourceChangeEvent
 import grails.plugins.metadata.GrailsPluginDescriptor
 import org.grails.core.artefact.ControllerArtefactHandler
 import org.grails.plugins.web.servlet.context.BootStrapClassRunner
@@ -84,19 +85,20 @@ class ControllersGrailsPlugin extends Plugin {
     }
 
     @Override
-    void onChange(Map<String, Object> event) {
-        if (!(event.source instanceof Class)) {
+    void onChange(ResourceChangeEvent event) {
+        Object source = event.source()
+        if (!(source instanceof Class)) {
             return
         }
         def application = grailsApplication
-        if (application.isArtefactOfType(ControllerArtefactHandler.TYPE, (Class) event.source)) {
+        if (application.isArtefactOfType(ControllerArtefactHandler.TYPE, (Class) source)) {
             ApplicationContext context = applicationContext
             if (!context) {
                 log.debug("Application context not found. Can't reload")
                 return
             }
 
-            GrailsControllerClass controllerClass = (GrailsControllerClass) application.addArtefact(ControllerArtefactHandler.TYPE, (Class) event.source)
+            GrailsControllerClass controllerClass = (GrailsControllerClass) application.addArtefact(ControllerArtefactHandler.TYPE, (Class) source)
             String beanScope = controllerClass.getScope()
             registerReloadedBean(controllerClass.fullName, controllerClass.clazz) { GenericBeanDefinition bean ->
                 bean.scope = beanScope

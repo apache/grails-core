@@ -32,7 +32,6 @@ import org.springframework.context.ConfigurableApplicationContext
 
 import grails.config.Config
 import grails.core.GrailsApplication
-import grails.core.GrailsApplicationLifeCycle
 import grails.core.support.GrailsApplicationAware
 import grails.plugins.event.ConfigChangeEvent
 import grails.plugins.event.PluginShutdownEvent
@@ -45,14 +44,14 @@ import org.grails.spring.context.support.MapBasedSmartPropertyOverrideConfigurer
  * The super class of every Grails plugin. A plugin is a concrete subclass annotated with
  * {@link grails.plugins.metadata.GrailsPluginDescriptor}, which declares its name, ordering and other
  * metadata; the subclass overrides the hooks it needs ({@link #beanRegistrar()},
- * {@link #doWithApplicationContext()}, {@link #onChange(Map)} and the rest), and declares its beans with
- * {@link #beanRegistrar()} or a {@code beans} block.
+ * {@link #doWithApplicationContext()}, {@link #onChange(ResourceChangeEvent)} and the rest), and
+ * declares its beans with {@link #beanRegistrar()} or a {@code beans} block.
  *
  * @author Graeme Rocher
  * @since 3.0
  */
 @CompileStatic
-abstract class Plugin implements GrailsApplicationLifeCycle, GrailsApplicationAware, ApplicationContextAware, PluginManagerAware {
+abstract class Plugin implements GrailsApplicationAware, ApplicationContextAware, PluginManagerAware {
 
     /**
      * Default no-argument constructor.
@@ -140,7 +139,6 @@ abstract class Plugin implements GrailsApplicationLifeCycle, GrailsApplicationAw
      * or {@code null} if none (the default)
      * @since 8.0
      */
-    @Override
     BeanRegistrar beanRegistrar() { null }
 
     /**
@@ -148,90 +146,48 @@ abstract class Plugin implements GrailsApplicationLifeCycle, GrailsApplicationAw
      * where a plugin adds dynamic methods or properties and works with the beans of the refreshed context.
      * Subclasses should override.
      */
-    @Override
     void doWithApplicationContext() {
         // no-op
     }
 
     /**
-     * Invoked when an object this plugin is watching changes.
-     * Prefer overriding {@link #onChange(ResourceChangeEvent)} in new plugins.
-     *
-     * @param event The event
-     */
-    void onChange(Map<String, Object> event) {
-        // no-op
-    }
-
-    /**
-     * Strongly-typed hook invoked when a watched class or resource changes.
-     * Delegates to {@link #onChange(Map)} by default.
+     * Invoked when a watched class or resource changes during development reload.
      *
      * @param event The typed resource change event
      * @since 10.0
      */
     void onChange(ResourceChangeEvent event) {
-        onChange(event.toMap())
-    }
-
-    /**
-     * Invoked when the application configuration changes.
-     * Prefer overriding {@link #onConfigChange(ConfigChangeEvent)} in new plugins.
-     *
-     * @param event The event
-     */
-    @Override
-    void onConfigChange(Map<String, Object> event) {
         // no-op
     }
 
     /**
-     * Strongly-typed hook invoked when the application configuration changes.
-     * Delegates to {@link #onConfigChange(Map)} by default.
+     * Invoked when the application configuration changes.
      *
      * @param event The typed config change event
      * @since 10.0
      */
     void onConfigChange(ConfigChangeEvent event) {
-        onConfigChange(event.toMap())
-    }
-
-    @Override
-    void onStartup(Map<String, Object> event) {
         // no-op
     }
 
     /**
-     * Strongly-typed hook invoked when the Grails application finishes starting up.
-     * Delegates to {@link #onStartup(Map)} by default.
+     * Invoked when the Grails application finishes starting up.
      *
      * @param event The typed startup event
      * @since 10.0
      */
     void onStartup(PluginStartupEvent event) {
-        onStartup(event.toMap())
-    }
-
-    /**
-     * Invoked when the {@link ApplicationContext} is closed.
-     * Prefer overriding {@link #onShutdown(PluginShutdownEvent)} in new plugins.
-     *
-     * @param event The event
-     */
-    @Override
-    void onShutdown(Map<String, Object> event) {
         // no-op
     }
 
     /**
-     * Strongly-typed hook invoked when the {@link ApplicationContext} is closed.
-     * Delegates to {@link #onShutdown(Map)} by default.
+     * Invoked when the {@link ApplicationContext} is closed (in reverse plugin order).
      *
      * @param event The typed shutdown event
      * @since 10.0
      */
     void onShutdown(PluginShutdownEvent event) {
-        onShutdown(event.toMap())
+        // no-op
     }
 
     /**

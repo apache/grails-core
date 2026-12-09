@@ -70,28 +70,13 @@ class PluginTypedLifecycleAndExtensionPointsSpec extends Specification {
         }
     }
 
-    @GrailsPluginDescriptor(dependsOn = ['constructorInjectedTyped'])
-    static class MapHookLegacyGrailsPlugin extends Plugin {
-        final List<String> mapEvents = []
+    @GrailsPluginDescriptor(dependsOn = ['constructorInjectedTyped'], observe = ['constructorInjectedTyped'])
+    static class TypedObserverGrailsPlugin extends Plugin {
+        final List<ResourceChangeEvent> observedChanges = []
 
         @Override
-        void onStartup(Map<String, Object> event) {
-            mapEvents << "startup:${event.marker}"
-        }
-
-        @Override
-        void onChange(Map<String, Object> event) {
-            mapEvents << "change:${event.source}"
-        }
-
-        @Override
-        void onConfigChange(Map<String, Object> event) {
-            mapEvents << "config:${event.source}"
-        }
-
-        @Override
-        void onShutdown(Map<String, Object> event) {
-            mapEvents << 'shutdown'
+        void onChange(ResourceChangeEvent event) {
+            observedChanges << event
         }
     }
 
@@ -99,10 +84,10 @@ class PluginTypedLifecycleAndExtensionPointsSpec extends Specification {
         String label()
     }
 
-    void 'PluginContext constructor injection and typed lifecycle events work alongside Map hooks'() {
+    void 'PluginContext constructor injection, typed lifecycle events, and typed observer notifications work'() {
         given:
         DefaultPluginDiscovery discovery = new DefaultPluginDiscovery(
-                MapHookLegacyGrailsPlugin, ConstructorInjectedTypedGrailsPlugin)
+                TypedObserverGrailsPlugin, ConstructorInjectedTypedGrailsPlugin)
         discovery.loadPluginsFromClasspath = false
         discovery.init(new MockEnvironment())
 
@@ -116,13 +101,12 @@ class PluginTypedLifecycleAndExtensionPointsSpec extends Specification {
 
         when:
         def typedHandle = manager.findPlugin('constructorInjectedTyped').orElseThrow()
-        def legacyHandle = manager.findPlugin('mapHookLegacy').orElseThrow()
+        def observerHandle = manager.findPlugin('typedObserver').orElseThrow()
         ConstructorInjectedTypedGrailsPlugin typed = (ConstructorInjectedTypedGrailsPlugin) typedHandle.pluginInstance
-        MapHookLegacyGrailsPlugin legacy = (MapHookLegacyGrailsPlugin) legacyHandle.pluginInstance
+        TypedObserverGrailsPlugin observer = (TypedObserverGrailsPlugin) observerHandle.pluginInstance
 
         manager.onStartup([marker: 'boot'])
         typedHandle.notifyOfEvent(PluginEventType.CHANGE, 'Demo.groovy')
-        legacyHandle.notifyOfEvent(PluginEventType.CHANGE, 'Legacy.groovy')
         manager.informPluginsOfConfigChange()
         manager.shutdown()
 
@@ -153,14 +137,16 @@ class PluginTypedLifecycleAndExtensionPointsSpec extends Specification {
         typed.receivedEvents[3] instanceof PluginShutdownEvent
         ((PluginShutdownEvent) typed.receivedEvents[3]).plugin() == typedHandle
 
-        and: 'plugins overriding Map hooks still receive delegated Map events'
-        legacy.mapEvents == ['startup:boot', 'change:Legacy.groovy', "config:${app.config}", 'shutdown']
+        and: 'observing plugins received the same typed ResourceChangeEvent'
+        observer.observedChanges.size() == 1
+        observer.observedChanges[0].source() == 'Demo.groovy'
+        observer.observedChanges[0].plugin() == typedHandle
 
         and: 'modern GrailsPluginManager list/optional/order APIs work'
-        manager.plugins*.name == ['constructorInjectedTyped', 'mapHookLegacy']
+        manager.plugins*.name == ['constructorInjectedTyped', 'typedObserver']
         manager.findPlugin('missing').isEmpty()
         manager.getPluginOrder('constructorInjectedTyped') == 0
-        manager.getPluginOrder('mapHookLegacy') == 1
+        manager.getPluginOrder('typedObserver') == 1
         manager.getPluginOrder('missing') == -1
 
         cleanup:

@@ -45,6 +45,7 @@ import grails.core.GrailsApplication
 import grails.plugins.GrailsPluginManager
 import grails.plugins.Plugin
 import grails.plugins.PluginCapabilities
+import grails.plugins.event.ResourceChangeEvent
 import grails.plugins.metadata.GrailsPluginDescriptor
 import grails.util.BuildSettings
 import org.grails.web.i18n.ParamsAwareLocaleChangeInterceptor
@@ -171,7 +172,7 @@ class I18nGrailsPlugin extends Plugin {
     }
 
     @Override
-    void onChange(Map<String, Object> event) {
+    void onChange(ResourceChangeEvent event) {
         def ctx = applicationContext
         def application = grailsApplication
         if (!ctx) {
@@ -184,9 +185,10 @@ class I18nGrailsPlugin extends Plugin {
         def classesDir = BuildSettings.CLASSES_DIR
 
         // RESOURCES_DIR is null outside a Grails build (e.g. unit tests); nothing to copy then
-        if (resourcesDir?.exists() && event.source instanceof FileSystemResource) {
+        Object source = event.source()
+        if (resourcesDir?.exists() && source instanceof FileSystemResource) {
             // this MUST be getFile() because there's also a isFile() on this class
-            File eventFile = (event.source as FileSystemResource).getFile().canonicalFile
+            File eventFile = (source as FileSystemResource).getFile().canonicalFile
             File i18nDir = eventFile.parentFile
             if (isChildOfFile(eventFile, i18nDir)) {
                 if (i18nDir.name == 'i18n' && i18nDir.parentFile.name == 'grails-app') {
