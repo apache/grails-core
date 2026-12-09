@@ -24,6 +24,7 @@ You can refer to the link:../api/org/grails/orm/hibernate/connections/HibernateC
 name,description,default value
 `grails.gorm.flushMode`, The flush mode to use, `COMMIT`
 `grails.gorm.failOnError`, Whether to throw an exception on validation error, `false`
+`grails.gorm.leftJoinAssociationSort`, Whether a sort by a property of an association to a single instance joins the association with a left join and so keeps the instances whose association is `null`, `true` (`false` before Grails 8.1)
 `grails.gorm.default.mapping`,The default mapping to apply to all classes, `null`
 `grails.gorm.default.constraints`,The default constraints to apply to all classes, `null`
 `grails.gorm.multiTenancy.mode`,The multi tenancy mode, `NONE`
@@ -69,7 +70,7 @@ In addition, any additional settings that start with `hibernate.` are passed thr
 ==== Proxies and toString()
 
 
-Grails proxies answer identifier access (`id`, `getId()`, `ident()`) and `metaClass` access without initializing the proxy. By default, calling `toString()` on an uninitialized proxy initializes it and delegates to the domain class's own `toString()` implementation.
+Grails proxies answer identifier access (`id`, `getId()`, `ident()`) and `metaClass` access without initializing the proxy. When `hibernate.jpa.compliance.proxy` is enabled, identifier access initializes the proxy, as JPA requires, while `metaClass` access, `Hibernate.isInitialized()` and `ProxyHandler.getIdentifier()` still do not. By default, calling `toString()` on an uninitialized proxy initializes it and delegates to the domain class's own `toString()` implementation.
 
 If you prefer `toString()` to also avoid initialization — for example to keep log statements from triggering database access — enable lazy `toString()` in `application.yml`:
 
