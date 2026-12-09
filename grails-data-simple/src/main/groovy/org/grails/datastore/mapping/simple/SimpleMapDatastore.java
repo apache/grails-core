@@ -35,6 +35,7 @@ import org.springframework.core.env.PropertyResolver;
 import org.springframework.transaction.PlatformTransactionManager;
 
 import org.apache.grails.data.simple.querytail.SimpleMapQueryTail;
+import org.apache.grails.datastore.core.json.JsonValueCodec;
 import org.grails.datastore.gorm.GormEnhancer;
 import org.grails.datastore.gorm.GormInstanceApi;
 import org.grails.datastore.gorm.GormStaticApi;
@@ -96,6 +97,7 @@ public class SimpleMapDatastore extends AbstractDatastore implements Closeable, 
     protected final boolean failOnError;
     private final SimpleMapQueryTail queryTail;
     private final AutoTimestampEventListener autoTimestampEventListener;
+    private volatile JsonValueCodec jsonValueCodec;
 
     public SimpleMapDatastore(ConnectionSources<Map<String, Map>, ConnectionSourceSettings> connectionSources, MappingContext mappingContext, ConfigurableApplicationEventPublisher eventPublisher) {
         super(mappingContext);
@@ -349,6 +351,28 @@ public class SimpleMapDatastore extends AbstractDatastore implements Closeable, 
 
     public Map<String, Map> getBackingMap() {
         return inmemoryData;
+    }
+
+    /**
+     * The codec that writes the value of a property stored as JSON to the document an entry of this datastore
+     * holds, and reads it back. It is created when first needed and kept, with the serializers it builds, for the
+     * life of the datastore.
+     *
+     * @return the codec of this datastore
+     * @since 9.1.0
+     */
+    public JsonValueCodec getJsonValueCodec() {
+        JsonValueCodec codec = jsonValueCodec;
+        if (codec == null) {
+            synchronized (this) {
+                codec = jsonValueCodec;
+                if (codec == null) {
+                    codec = new JsonValueCodec();
+                    jsonValueCodec = codec;
+                }
+            }
+        }
+        return codec;
     }
 
     public void clearData() {

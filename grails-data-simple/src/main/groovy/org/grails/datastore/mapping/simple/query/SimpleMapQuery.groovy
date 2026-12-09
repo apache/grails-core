@@ -51,6 +51,13 @@ import org.grails.datastore.mapping.simple.engine.SimpleMapEntityPersister
  */
 class SimpleMapQuery extends Query {
 
+    /**
+     * The criteria that apply to a property stored as JSON, whose entries hold the document as text.
+     */
+    private static final Set<Class> JSON_DOCUMENT_CRITERIA = [
+            Query.Equals, Query.NotEquals, Query.In, Query.IsNull, Query.IsNotNull, Query.Like, Query.ILike, Query.RLike
+    ] as Set<Class>
+
     Map<String, Map> datastore
     private String family
     private SimpleMapEntityPersister entityPersister
@@ -473,6 +480,10 @@ class SimpleMapQuery extends Query {
             if (value && property instanceof ToOne && property.type.isInstance(value)) {
                value = entityPersister.getObjectIdentifier(value)
             }
+            if (value != null && function == null) {
+                // a property stored as JSON is compared as the document its entries hold
+                value = entityPersister.entryValueOf(property, value)
+            }
 
             if (function != null) {
                 def allEntities = datastore[family]
@@ -727,6 +738,11 @@ class SimpleMapQuery extends Query {
             }
             else {
                 PersistentProperty property = getValidProperty(criterion)
+                if (entityPersister.isStoredAsJson(property) && !JSON_DOCUMENT_CRITERIA.contains(criterion.getClass())) {
+                    throw new InvalidDataAccessResourceUsageException("Cannot query property [${property.name}] of class [${entity.name}] " +
+                            "with [${criterion.getClass().simpleName}]: it is stored as one JSON document, which a query compares as a whole " +
+                            'with eq, ne, in, isNull and isNotNull, or matches as text with like, ilike and rlike')
+                }
 
                 if ((property instanceof Custom) && (criterion instanceof Query.PropertyCriterion)) {
                     CustomTypeMarshaller customTypeMarshaller = ((Custom) property).getCustomTypeMarshaller()
