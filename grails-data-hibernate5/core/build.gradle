@@ -70,6 +70,14 @@ dependencies {
     }
 
     testImplementation 'com.h2database:h2'
+    testImplementation project(':grails-web-common'), {
+        // JSONObject and JSONArray, which are stored as JSON without a mapping
+        transitive = false
+    }
+    testRuntimeOnly project(':grails-encoder'), {
+        // JSONObject writes itself through the streaming encoders
+        transitive = false
+    }
     testImplementation 'org.junit.platform:junit-platform-suite', {
         // api: SelectClasses, Suite
     }
