@@ -211,8 +211,8 @@ public class DefaultGroovyPageLocator implements GroovyPageLocator, ResourceLoad
             }
         }
 
-        if (scriptSource == null && !uriReachesAboveRoot) {
-            scriptSource = findBinaryScriptSource(uri);
+        if (scriptSource == null) {
+            scriptSource = uriReachesAboveRoot ? findPageInPluginProjectDirectories(uri) : findBinaryScriptSource(uri);
         }
 
         return scriptSource;
@@ -384,10 +384,10 @@ public class DefaultGroovyPageLocator implements GroovyPageLocator, ResourceLoad
     }
 
     /**
-     * Whether a page URI reaches above the directory it is looked up in. A URI may use {@code ..} to name a page elsewhere in the application, such as
-     * {@code /book/../shared/main}, but a URI such as {@code /../main} names no page. Nor does a URI that contains
-     * {@code %}, or one that a resource loader would read as a location of its own, such as {@code file:/x} or
-     * {@code classpath:x}, rather than as a path in the application.
+     * Whether a page URI reaches above the directory it is looked up in. A URI may use {@code ..} to name a page
+     * elsewhere in the application, such as {@code /book/../shared/main}, but a URI such as {@code /../main} names no
+     * page. Nor does a URI that contains {@code %}, or one that a resource loader would read as a location of its own,
+     * such as {@code file:/x} or {@code classpath:x}, rather than as a path in the application.
      *
      * <p>The URI is checked as given and, where {@link #removesViewLocationPrefixes()}, with its view location
      * prefixes removed, as {@link #resolveSearchPaths(String)} removes them before looking the URI up: every search
@@ -442,12 +442,18 @@ public class DefaultGroovyPageLocator implements GroovyPageLocator, ResourceLoad
     }
 
     /**
-     * Whether a {@code ..} segment of the URI climbs above its start, with its segments separated by {@code /}, as a
-     * file is looked up on Unix, or by {@code /} and {@code \}, as a resource loader and Windows separate them. A
-     * {@code \} is part of a file name on Unix, so a directory named {@code a\b} is one directory there, not two. An
-     * empty or {@code .} segment is not a directory, so a {@code ..} after one climbs out of the directory before it.
+     * Whether a {@code ..} segment of the URI climbs above its start. On Windows the file system, and so every
+     * resource that resolves a {@code ..} in a URI, separates its segments at {@code /} and {@code \}, so the URI is
+     * read that way there, and {@code /book\chapter/../../shared/main} stays where it starts. On Unix a {@code \} may be
+     * part of a file name: a resource that cleans its path, as Spring's URL, class path and servlet context resources
+     * do, reads {@code a\b} as two directories, but one that opens the path as given, such as a
+     * {@link FileSystemResource}, reads it as one, so the URI must stay where it starts read either way. An empty or
+     * {@code .} segment is not a directory, so a {@code ..} after one climbs out of the directory before it.
      */
     private static boolean hasParentSegment(String uri) {
+        if (File.separatorChar == '\\') {
+            return climbsAboveStart(SEPARATORS.split(uri));
+        }
         return climbsAboveStart(uri.split("/")) || climbsAboveStart(SEPARATORS.split(uri));
     }
 
