@@ -16,16 +16,29 @@
  *  specific language governing permissions and limitations
  *  under the License.
  */
-package grails.gorm.tests
+package hello;
+
+import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.boot.test.context.SpringBootTest;
+
+import static org.assertj.core.api.Assertions.assertThat;
 
 /**
- * Runs {@link AssociationSortSpec} with the {@code grails.gorm.leftJoinAssociationSort} setting, with which a sort by a
- * property of an association joins the association with a left join.
+ * A Spring Boot application that sets no codec writes expressions as they are, as it did before it
+ * had the codecs a Grails application has.
  */
-class AssociationSortLeftJoinSpec extends AssociationSortSpec {
+@SpringBootTest(classes = Application.class, webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
+class ExpressionWithoutCodecTest {
 
-    @Override
-    protected boolean isLeftJoinSort() {
-        true
+    @Value("${local.server.port}")
+    int port;
+
+    @Test
+    void anExpressionIsWrittenAsItIs() throws Exception {
+        String body = FormSubmission.submit(port, "<i>Ada</i>");
+
+        assertThat(body).contains("Congratulations <i>Ada</i>!");
+        assertThat(body).doesNotContain("&lt;i&gt;");
     }
 }
