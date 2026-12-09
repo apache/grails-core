@@ -1494,9 +1494,24 @@ lookup fails. Numbers with a scale of up to 1,000 either way are bound and looke
 
 ==== A cascadeValidate that names no mode is refused when the mapping is read
 
-`cascadeValidate` is one of `default`, `none`, `owned` or `dirty`, in any letter case. As of Grails 7.0.18 a value that names none of them, such as `true`, `false` or a misspelling, is refused when the mapping is read: the application fails to start with `cascadeValidate must be one of default, none, owned or dirty, but was 'true'`, in a `mapping` block, in a mapping map and as the global default.
+`cascadeValidate` is one of `default`, `none`, `owned` or `dirty`, in any letter case. As of Grails 7.0.18 a value that names none of them, such as `true`, `false` or a misspelling, is refused when the mapping is read: the application fails to start with `cascadeValidate must be one of default, none, owned or dirty, but was 'true'`, in a `mapping` block, in a mapping map and as the global default. A mode written as a GString or as a `CascadeValidateType` constant is now applied where the mapping reader ignored it.
 
-Previously such a value was accepted when the mapping was read, and `validate()` failed with `No enum constant ...CascadeValidateType.TRUE` the first time it reached the association, so an application that relied on it was already failing on its first validation of that association and now fails at startup instead. Name one of the four modes, or remove the option to get the default.
+What the mapping reader did with each value before, and does now, for `Property.configureExisting` and the Hibernate readers:
+
+[cols="3,3,3"]
+|===
+| Value | Before | Now
+
+| a String that names a mode, such as `'none'` | the mode | the mode
+| a GString that names a mode, such as `"${'none'}"` | ignored, the default stayed | the mode
+| a `CascadeValidateType` constant, such as `CascadeValidateType.NONE` | ignored, the default stayed | the mode
+| a String that names no mode, such as `'sometimes'` | stored | refused at startup
+| a GString that names no mode | ignored, the default stayed | refused at startup
+| a Boolean | stored | refused at startup
+| `null` | the default | the default
+|===
+
+A String or a Boolean that names no mode was stored, and `validate()` failed with `No enum constant ...CascadeValidateType.TRUE` the first time it reached the association, so an application that used one was already failing on its first validation of that association and now fails at startup instead. An invalid GString was ignored, so an application that used one ran with the default mode, and now fails at startup. A GString or an enum constant that names a mode was ignored too, so that association used the default mode, and now uses the mode that the mapping names: an association mapped with `"${'none'}"` or `CascadeValidateType.NONE` no longer validates its children when the owner is validated. Name one of the four modes as a plain String, or remove the option to get the default. No setting keeps the earlier result: the mode that the mapping names is the mode the application asked for.
 
 ==== Query arguments reach where queries and dynamic finders with Hibernate 5
 

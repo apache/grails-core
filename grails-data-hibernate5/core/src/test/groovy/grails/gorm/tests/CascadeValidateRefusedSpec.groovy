@@ -87,6 +87,31 @@ class CascadeValidateRefusedSpec extends Specification {
     }
 
     @Unroll
+    void "the Hibernate readers give #expected for a cascadeValidate named as #kind #value"() {
+        expect:
+        resultOf { PropertyConfig.configureNew([cascadeValidate: value]) } == expected
+        resultOf { MappingBuilder.define { parts cascadeValidate: value }.build().getPropertyConfig('parts') } == expected
+        resultOf { new HibernateMappingBuilder('Foo').evaluate { parts cascadeValidate: value }.getPropertyConfig('parts') } == expected
+
+        where:
+        kind               | value                    || expected
+        'a plain String'   | 'none'                   || 'none'
+        'a GString'        | "${'none'}"              || 'none'
+        'an enum constant' | CascadeValidateType.NONE || 'none'
+        'a plain String'   | 'sometimes'              || 'refused'
+        'a GString'        | "${'sometimes'}"         || 'refused'
+        'a Boolean'        | true                     || 'refused'
+    }
+
+    private static String resultOf(Closure<PropertyConfig> read) {
+        try {
+            return read.call().cascadeValidate?.toLowerCase()
+        } catch (IllegalArgumentException ignored) {
+            return 'refused'
+        }
+    }
+
+    @Unroll
     void "#scope cascadeValidate #given is refused when the datastore starts"() {
         when:
         HibernateDatastore datastore = new HibernateDatastore(DatastoreUtils.createPropertyResolver(settings(name, extra)), *classes)

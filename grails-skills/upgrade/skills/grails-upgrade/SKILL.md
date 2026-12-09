@@ -801,6 +801,15 @@ A where query, a detached criteria or a dynamic finder that requests a left join
 - Search for `JoinType.LEFT` in calls to `join` and in `fetch` arguments of queries that also sort by a property of the same association.
 - To leave out the instances without the association, as before, request `JoinType.INNER`, or add a criterion such as `owner != null`.
 
+## GORM: a cascadeValidate that names no mode is refused when the mapping is read
+
+`cascadeValidate` is one of `default`, `none`, `owned` or `dirty`, in any letter case. As of 7.0.18 a value that names none of them, such as `true`, `false` or a misspelling, is refused when the mapping is read: the application fails to start with `cascadeValidate must be one of default, none, owned or dirty, but was 'true'`. This holds in a `mapping` block, in a mapping map, with `MappingBuilder.define` and as the global default in `grails.gorm.default.mapping`.
+
+- Search domain classes, `grails.gorm.default.mapping` and shared mapping blocks for `cascadeValidate`.
+- A String or a Boolean that names no mode was stored, and `validate()` failed with `No enum constant ...CascadeValidateType.TRUE` the first time it reached the association, so such an application now fails at startup instead. An invalid GString was ignored and the application ran with the default mode; it now fails at startup.
+- A mode written as a GString, such as `"${'none'}"`, or as a `CascadeValidateType` constant, was ignored and the association used the default mode. It now uses the mode the mapping names, so an association mapped with `none` this way no longer validates its children when the owner is validated.
+- Write one of the four modes as a plain String, or remove the option to get the default. No setting keeps the earlier result: the mode the mapping names is the mode the application asked for.
+
 ## Data binding white lists
 
 Data binding white lists apply wherever a class is compiled.

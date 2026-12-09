@@ -160,6 +160,30 @@ class PropertyCascadeValidateSpec extends Specification {
         'an empty GString'          | "${''}"
     }
 
+    @Unroll
+    void "configureExisting of cascadeValidate #kind #value gives #expected"() {
+        when:
+        String result
+        try {
+            result = Property.configureExisting(new Property(), [cascadeValidate: value]).cascadeValidate
+        } catch (IllegalArgumentException e) {
+            result = 'refused'
+        }
+
+        then:
+        result?.toLowerCase() == expected
+
+        where:
+        kind                  | value                            || expected
+        'a plain String'      | 'none'                           || 'none'
+        'a GString'           | "${'none'}"                      || 'none'
+        'an enum constant'    | CascadeValidateType.NONE         || 'none'
+        'a plain String'      | 'sometimes'                      || 'refused'
+        'a GString'           | "${'sometimes'}"                 || 'refused'
+        'a Boolean'           | true                             || 'refused'
+        'an explicit null'    | null                             || null
+    }
+
     void "a mapping map that names a mode in capitals as a GString is kept"() {
         expect:
         Property.configureExisting(new Property(), [cascadeValidate: "${'OWNED'}"]).cascadeValidate.toLowerCase() == 'owned'
