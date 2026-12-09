@@ -106,8 +106,15 @@ class NestedIdentifierOrderSpec extends GrailsDataTckSpec<GrailsDataHibernate5Tc
     }
 
     void 'a paged criteria query with a Hibernate left join alias of offer, other criteria and order(offer.release.id) keeps the quote whose offer has no release'() {
+        given: 'a quote that only the status excludes, one that only the state of its offer excludes, and one on the release of quote B'
+        final first = NestedIdRelease.findByName('R1')
+        new NestedIdQuote(name: 'E', status: 'DRAFT', offer: new NestedIdOffer(state: 'OK', release: first).save(failOnError: true)).save(failOnError: true)
+        new NestedIdQuote(name: 'F', status: 'OK', offer: new NestedIdOffer(state: 'REJECTED', release: first).save(failOnError: true)).save(failOnError: true)
+        new NestedIdQuote(name: 'G', status: 'OK', offer: new NestedIdOffer(state: 'OK', release: first).save(failOnError: true)).save(failOnError: true, flush: true)
+        manager.session.clear()
+
         when:
-        final page = NestedIdQuote.createCriteria().list(max: 10, offset: 0) {
+        final page = NestedIdQuote.createCriteria().list(max: 3, offset: 0) {
             createAlias('offer', 'offer', org.hibernate.sql.JoinType.LEFT_OUTER_JOIN)
             eq('status', 'OK')
             'in'('offer.state', ['OK'])
@@ -115,9 +122,11 @@ class NestedIdentifierOrderSpec extends GrailsDataTckSpec<GrailsDataHibernate5Tc
             order('id', 'desc')
         }
 
-        then:
-        page*.name == ['C', 'B', 'A']
-        page.totalCount == 3
+        then: 'the page has the quote without a release first, and the two quotes of one release in the order of the second order'
+        page*.name == ['C', 'G', 'B']
+
+        and: 'the count has the quote that the page leaves out'
+        page.totalCount == 4
     }
 
     void 'a criteria query with a distinct projection of the identifier of a release that it joins, #form and order(offer.release.id) orders by the identifier that it selects'() {
