@@ -1881,6 +1881,13 @@ The Grails Gradle plugin passes each `grails.` system property given to Gradle o
 - With validation on, feature methods annotated with `@DatabaseCleanup` are now accepted. The check rejected all of them before, also when it was turned on under the full name.
 - No setting is needed to keep the earlier result: the two properties already turn the check and the report on and off.
 
+## Plugin descriptors after an incremental compile
+
+When a plugin is compiled incrementally (in an IDE or with Gradle's incremental Groovy compilation), or a module with more than one plugin descriptor is built, Grails updates the `META-INF/grails-plugin.xml` an earlier compilation wrote. In 8.0.0 an artefact compiled after a descriptor written without artefacts was left out, and when one update added several artefacts every entry named the last of them, so those artefacts were not registered until a clean build. As of 8.0.1 the update lists every artefact, writes list values such as `loadAfter` and the layout as a clean build does, and keeps elements, attributes and namespace declarations added to the descriptor by hand.
+
+- A plugin built from clean is unaffected. Search build scripts and CI jobs for a `clean` task or a deleted `grails-plugin.xml` that was added only to get every artefact of a plugin registered; it is no longer needed.
+- Nothing in the application has to change, and no setting keeps the earlier result.
+
 # Grails 8.1.0
 
 Apply this part when the application is on Grails 7 or on a Grails 8.0 release.
