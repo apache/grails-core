@@ -382,6 +382,10 @@ loaded from. The public APIs that described the old model are removed:
 * Raw `int` event constants (`EVENT_ON_CHANGE`, `EVENT_ON_CONFIG_CHANGE`, `EVENT_ON_SHUTDOWN`) and `getPluginPathCamelCase()`
   are removed from `GrailsPlugin`: use `grails.plugins.event.PluginEventType` (`CHANGE`, `CONFIG_CHANGE`, `SHUTDOWN`) and
   strongly-typed event records (`ResourceChangeEvent`, `ConfigChangeEvent`, `PluginStartupEvent`, `PluginShutdownEvent`).
+* Untyped `Map<String, Object>` lifecycle hooks (`onChange(Map)`, `onConfigChange(Map)`, `onStartup(Map)`, `onShutdown(Map)`)
+  are removed from `Plugin`, and `Plugin` no longer implements `GrailsApplicationLifeCycle` (applications still implement
+  `GrailsApplicationLifeCycle`). `GrailsPlugin.notifyOfEvent(Map)` and `GrailsPluginManager.informObservers(String, Map)`
+  now take `ResourceChangeEvent` directly, and `GrailsPlugin.notifyOfEvent(PluginEventType, Object)` returns `void`.
 * `GrailsPlugin.getInstance()` is removed; `getPluginInstance()` returns the plugin's `Plugin` instance. `refresh()`,
   `getProperties()`, `getDescriptor()`, `getPluginDir()`, `setDescriptor`, `setBasePlugin`, `addExclude` and
   `getEvictionNames()` are removed, `GrailsPlugin` is no longer `Comparable`, and `grails.plugins.GrailsPluginInfo` is
@@ -421,7 +425,9 @@ loaded from. The public APIs that described the old model are removed:
 
 * Annotate each plugin class with `@GrailsPluginDescriptor`, make it extend `grails.plugins.Plugin`, move its metadata
   properties into the annotation, and delete `version`, the informational properties and `profiles`.
-* Replace closure-valued hooks with the `Plugin` methods they stand for.
+* Replace closure-valued hooks and untyped `Map<String, Object>` lifecycle methods with the strongly-typed `Plugin`
+  methods (`onChange(ResourceChangeEvent)`, `onConfigChange(ConfigChangeEvent)`, `onStartup(PluginStartupEvent)`, and
+  `onShutdown(PluginShutdownEvent)`).
 * Move the beans of `doWithSpring` to `beanRegistrar()`, to a post-processor it registers, to a `beans` block, or to
   declared `autoConfigurations`.
 * Write `dependsOn` as a list of `'name'` or `'name:range'` SemVer 2.0 strings rather than a map.

@@ -77,7 +77,7 @@ A Grails plugin now has one way to say what it is: a `Plugin` subclass annotated
 [source,groovy]
 ----
 @GrailsPluginDescriptor(
-        after = ['controllers', 'services'],
+        after = ['capability:gorm', 'services'],
         dependsOn = ['core:${plugin.version}'],
         watchedResources = ['file:./grails-app/jobs/**/*Job.groovy'])
 class QuartzGrailsPlugin extends Plugin {

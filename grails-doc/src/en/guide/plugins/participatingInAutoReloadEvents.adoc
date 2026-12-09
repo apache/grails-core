@@ -42,7 +42,7 @@ class ServicesGrailsPlugin extends Plugin {
 }
 ----
 
-First its descriptor declares the `watchedResources`: the references or patterns of the resources to watch. If the watched resources specify a Groovy file, when it is changed it will automatically be reloaded and passed to the `onChange(ResourceChangeEvent)` method (which delegates to `onChange(Map<String, Object>)` by default for existing plugins).
+First its descriptor declares the `watchedResources`: the references or patterns of the resources to watch. If the watched resources specify a Groovy file, when it is changed it will automatically be reloaded and passed to the `onChange(ResourceChangeEvent)` method.
 
 The `ResourceChangeEvent` record exposes strongly-typed accessors:
 
@@ -52,7 +52,7 @@ The `ResourceChangeEvent` record exposes strongly-typed accessors:
 * `event.application()` - The `GrailsApplication` instance
 * `event.pluginManager()` - The `GrailsPluginManager` instance
 
-Similarly, `Plugin` provides strongly-typed `onConfigChange(ConfigChangeEvent)`, `onStartup(PluginStartupEvent)`, and `onShutdown(PluginShutdownEvent)` hooks alongside the `Map`-based overloads.
+Similarly, `Plugin` provides strongly-typed `onConfigChange(ConfigChangeEvent)`, `onStartup(PluginStartupEvent)`, and `onShutdown(PluginShutdownEvent)` hooks.
 
 
 ==== Observing other plugins
