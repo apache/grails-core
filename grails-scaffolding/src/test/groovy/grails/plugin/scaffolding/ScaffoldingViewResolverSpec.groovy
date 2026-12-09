@@ -34,6 +34,7 @@ import org.grails.gsp.io.GroovyPageScriptSource
 import org.grails.web.gsp.io.GrailsConventionGroovyPageLocator
 import org.grails.web.servlet.mvc.GrailsWebRequest
 import org.grails.web.servlet.view.GroovyPageView
+import org.grails.web.util.GrailsApplicationAttributes
 import org.springframework.aot.AotDetector
 import org.springframework.core.io.ByteArrayResource
 import org.springframework.core.io.Resource
@@ -128,9 +129,105 @@ class ScaffoldingViewResolverSpec extends Specification {
         return view
     }
 
-    void "test enableNamespaceViewDefaults defaults to false"() {
+    /** A view of the controller's views directory that the page locator finds for {@link #LIST_VIEW_NAME}. */
+    void declaredView(String uri) {
+        def page = Stub(GroovyPageScriptSource) {
+            getURI() >> uri
+        }
+        // no controller instance in the request, so the view is located by its path
+        mockWebRequest.attributes >> Stub(GrailsApplicationAttributes) {
+            getController(_) >> null
+        }
+        mockPageLocator.findView(_, LIST_VIEW_NAME) >> page
+        mockPageLocator.findViewByPath(LIST_VIEW_NAME) >> page
+    }
+
+    /** A namespaced scaffolded controller with a list template of its own and a general one. */
+    String namespacedControllerWithTemplates() {
+        setupScaffoldController(TestScaffoldController, TestDomain)
+        setupNamespaceController()
+        mockPageLocator.resolveViewFormat(_ as String) >> { String name -> name }
+        resolver.resourceLoader = templates(list: LIST_TEMPLATE, 'admin/list': 'admin list ${className}')
+        String namespaced = pageFor('admin/list', 'admin list ${className}')
+        mockPageLocator.findPage(namespaced) >> Stub(GroovyPageScriptSource)
+        namespaced
+    }
+
+    void "test enableNamespaceViewDefaults defaults to true"() {
         expect:
-        !resolver.enableNamespaceViewDefaults
+        resolver.enableNamespaceViewDefaults
+    }
+
+    void "by default a namespaced controller with no view in its namespace renders its namespace's scaffolded template, not the view outside the namespace"() {
+        given:
+        String namespaced = namespacedControllerWithTemplates()
+        declaredView('/event/list.gsp')
+
+        when:
+        def view = resolver.resolveViewName(LIST_VIEW_NAME, Locale.ENGLISH)
+
+        then:
+        view instanceof GroovyPageView
+        (view as GroovyPageView).url == namespaced
+    }
+
+    void "with namespace view defaults set to false a namespaced controller renders the view outside its namespace"() {
+        given:
+        resolver.enableNamespaceViewDefaults = false
+        namespacedControllerWithTemplates()
+        declaredView('/event/list.gsp')
+
+        when:
+        def view = resolver.resolveViewName(LIST_VIEW_NAME, Locale.ENGLISH)
+
+        then:
+        view instanceof GroovyPageView
+        (view as GroovyPageView).url == '/event/list.gsp'
+    }
+
+    void "a namespaced controller's own view wins over its namespace's scaffolded template"() {
+        given:
+        namespacedControllerWithTemplates()
+        declaredView("/${TEST_NAMESPACE}/event/list.gsp")
+
+        when:
+        def view = resolver.resolveViewName(LIST_VIEW_NAME, Locale.ENGLISH)
+
+        then:
+        (view as GroovyPageView).url == "/${TEST_NAMESPACE}/event/list.gsp"
+    }
+
+    void "a namespaced controller with no template of its namespace renders the view outside the namespace"() {
+        given:
+        setupScaffoldController(TestScaffoldController, TestDomain)
+        setupNamespaceController()
+        mockPageLocator.resolveViewFormat(_ as String) >> { String name -> name }
+        resolver.resourceLoader = templates(list: LIST_TEMPLATE)
+        declaredView('/event/list.gsp')
+
+        when:
+        def view = resolver.resolveViewName(LIST_VIEW_NAME, Locale.ENGLISH)
+
+        then:
+        (view as GroovyPageView).url == '/event/list.gsp'
+    }
+
+    void "a controller without a namespace renders its view whatever the namespace view defaults"() {
+        given:
+        resolver.enableNamespaceViewDefaults = enabled
+        setupScaffoldController(TestScaffoldController, TestDomain)
+        mockPageLocator.resolveViewFormat(_ as String) >> { String name -> name }
+        resolver.resourceLoader = templates(list: LIST_TEMPLATE)
+        declaredView('/event/list.gsp')
+
+        when:
+        def view = resolver.resolveViewName(LIST_VIEW_NAME, Locale.ENGLISH)
+
+        then:
+        (view as GroovyPageView).url == '/event/list.gsp'
+
+        where:
+        enabled << [true, false]
     }
 
     void "test scaffold value cache stores null values for non-scaffold controllers"() {

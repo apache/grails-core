@@ -19,6 +19,8 @@
 package grails.plugin.scaffolding
 
 import groovy.transform.CompileStatic
+import org.slf4j.Logger
+import org.slf4j.LoggerFactory
 
 import org.springframework.beans.BeansException
 import org.springframework.beans.MutablePropertyValues
@@ -55,6 +57,10 @@ class ScaffoldingViewResolverDefinitionPostProcessor implements BeanDefinitionRe
 
     private static final String JSP_VIEW_RESOLVER_BEAN_NAME = 'jspViewResolver'
 
+    private static final String NAMESPACE_VIEW_DEFAULTS = 'grails.scaffolding.enableNamespaceViewDefaults'
+
+    private static final Logger LOG = LoggerFactory.getLogger(ScaffoldingViewResolverDefinitionPostProcessor)
+
     private Environment environment
 
     @Override
@@ -73,9 +79,23 @@ class ScaffoldingViewResolverDefinitionPostProcessor implements BeanDefinitionRe
         definition.lazyInit = true
         MutablePropertyValues properties = definition.propertyValues
         properties.addPropertyValue('enableReload', isReloadEnabled())
-        properties.addPropertyValue('enableNamespaceViewDefaults', this.environment != null &&
-                this.environment.getProperty('grails.scaffolding.enableNamespaceViewDefaults', Boolean, false))
+        properties.addPropertyValue('enableNamespaceViewDefaults', isNamespaceViewDefaultsEnabled())
         registry.registerBeanDefinition(JSP_VIEW_RESOLVER_BEAN_NAME, definition)
+    }
+
+    /**
+     * Whether namespace view defaults are on: they are unless the application sets
+     * {@code grails.scaffolding.enableNamespaceViewDefaults} to {@code false}, which keeps the
+     * earlier view resolution and is warned about, since Grails 10 removes the setting.
+     */
+    private boolean isNamespaceViewDefaultsEnabled() {
+        Boolean enabled = this.environment?.getProperty(NAMESPACE_VIEW_DEFAULTS, Boolean)
+        if (enabled == Boolean.FALSE) {
+            LOG.warn('{} is explicitly false. Grails 10 removes this compatibility setting; remove it and check ' +
+                    'the views of scaffolded controllers with a namespace before upgrading.', NAMESPACE_VIEW_DEFAULTS)
+            return false
+        }
+        return true
     }
 
     private static boolean isReloadEnabled() {

@@ -98,7 +98,13 @@ class ScaffoldingViewResolver extends GroovyPageViewResolver implements Resource
     protected boolean enableReload = false
     /** The pages already reported as having no compiled page, so each is reported once. */
     protected final Set<String> reportedPages = ConcurrentHashMap.newKeySet()
-    protected boolean enableNamespaceViewDefaults = false
+    /**
+     * Whether a controller with a namespace that has no view in its namespace gets the scaffolded
+     * template of its namespace, when there is one, rather than the view of the same name outside
+     * the namespace. On by default since Grails 9.0; {@code grails.scaffolding.enableNamespaceViewDefaults}
+     * set to {@code false} keeps the earlier resolution until Grails 10 removes the setting.
+     */
+    protected boolean enableNamespaceViewDefaults = true
 
     void setEnableReload(boolean enableReload) {
         this.enableReload = enableReload
