@@ -290,21 +290,32 @@ public abstract class AbstractGrailsPluginManager implements GrailsPluginManager
     private Map<String, GrailsPlugin> artefactIndex() {
         ArtefactIndex index = artefactIndex;
         if (index == null || !index.describes(plugins)) {
-            index = new ArtefactIndex(plugins);
+            index = new ArtefactIndex(plugins, getOrderedPlugins());
             artefactIndex = index;
         }
         return index.pluginsByArtefact;
     }
 
-    /** The plugins' artefacts by class name, with the plugins it was built from to tell when it is stale. */
+    /**
+     * The plugins' artefacts by class name, built in reverse topological plugin order so that where two plugins
+     * claim the same artefact class, the later plugin wins deterministically.
+     */
     private static final class ArtefactIndex {
 
         private final Map<String, GrailsPlugin> plugins;
         private final Map<String, GrailsPlugin> pluginsByArtefact;
 
-        ArtefactIndex(Map<String, GrailsPlugin> plugins) {
+        ArtefactIndex(Map<String, GrailsPlugin> plugins, List<GrailsPlugin> orderedPlugins) {
             this.plugins = Map.copyOf(plugins);
             Map<String, GrailsPlugin> byArtefact = new HashMap<>();
+            List<GrailsPlugin> reversed = new ArrayList<>(orderedPlugins);
+            Collections.reverse(reversed);
+            for (GrailsPlugin plugin : reversed) {
+                for (Class<?> artefact : plugin.getProvidedArtefacts()) {
+                    byArtefact.putIfAbsent(artefact.getName(), plugin);
+                }
+            }
+            // Include any plugin registered directly in the map outside topological discovery (e.g. mock managers)
             for (GrailsPlugin plugin : this.plugins.values()) {
                 for (Class<?> artefact : plugin.getProvidedArtefacts()) {
                     byArtefact.putIfAbsent(artefact.getName(), plugin);

@@ -143,6 +143,35 @@ class PluginVerificationSpec extends Specification {
         orders.values().every { !it.contains('needy') }
     }
 
+    void 'reads application.properties and environment-specific configuration files for @ConditionalOnProperty and excludes'() {
+        given: 'a plugin gated by a property set in application.properties and another gated by a profile-specific yml'
+        compile(root, 'PropsGatedVerifiedGrailsPlugin.groovy', '''
+            package verified
+            @grails.plugins.metadata.GrailsPluginDescriptor(name = 'propsGated')
+            @org.springframework.boot.autoconfigure.condition.ConditionalOnProperty(name = 'feature.props.enabled', havingValue = 'true')
+            class PropsGatedVerifiedGrailsPlugin extends grails.plugins.Plugin { }
+        ''')
+        compile(root, 'ProdOnlyProfileVerifiedGrailsPlugin.groovy', '''
+            package verified
+            @grails.plugins.metadata.GrailsPluginDescriptor(name = 'prodProfile')
+            @org.springframework.context.annotation.Profile('production')
+            class ProdOnlyProfileVerifiedGrailsPlugin extends grails.plugins.Plugin { }
+        ''')
+        write(root, 'application.properties', 'feature.props.enabled=true\n')
+        write(root, 'application-test.properties', 'feature.props.enabled=false\n')
+
+        when:
+        Map<String, List<String>> orders = PluginVerification.verify(classPath(), ENVIRONMENTS)
+
+        then: 'application.properties enables propsGated, application-test.properties disables it in test, and @Profile matches active environment'
+        orders.development.contains('propsGated')
+        !orders.test.contains('propsGated')
+        orders.production.contains('propsGated')
+        orders.production.contains('prodProfile')
+        !orders.development.contains('prodProfile')
+        !orders.test.contains('prodProfile')
+    }
+
     void 'fails on a circular plugin order'() {
         given:
         plugin('chicken', "after = ['egg']")

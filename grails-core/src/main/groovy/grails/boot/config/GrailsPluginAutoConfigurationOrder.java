@@ -18,6 +18,7 @@
 package grails.boot.config;
 
 import java.io.IOException;
+import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Collections;
 import java.util.LinkedHashMap;
@@ -37,6 +38,7 @@ import org.springframework.beans.factory.support.RootBeanDefinition;
 import org.springframework.boot.autoconfigure.AutoConfigureAfter;
 import org.springframework.boot.autoconfigure.AutoConfigureBefore;
 import org.springframework.context.ConfigurableApplicationContext;
+import org.springframework.core.annotation.MergedAnnotation;
 import org.springframework.core.annotation.MergedAnnotations;
 import org.springframework.core.io.Resource;
 import org.springframework.core.io.ResourceLoader;
@@ -46,6 +48,7 @@ import org.springframework.core.type.MethodMetadata;
 import org.springframework.core.type.classreading.CachingMetadataReaderFactory;
 import org.springframework.core.type.classreading.MetadataReader;
 import org.springframework.core.type.classreading.MetadataReaderFactory;
+import org.springframework.util.LinkedMultiValueMap;
 import org.springframework.util.MultiValueMap;
 
 import grails.plugins.metadata.PluginDefinition;
@@ -301,10 +304,10 @@ public final class GrailsPluginAutoConfigurationOrder {
         public @Nullable Map<String, Object> getAnnotationAttributes(String annotationName, boolean classValuesAsString) {
             Map<String, Object> attrs = delegate.getAnnotationAttributes(annotationName, classValuesAsString);
             if (AUTO_CONFIGURE_AFTER.equals(annotationName) && !order.after().isEmpty()) {
-                return mergeNames(attrs, order.after());
+                return mergeNames(attrs, order.after(), classValuesAsString);
             }
             if (AUTO_CONFIGURE_BEFORE.equals(annotationName) && !order.before().isEmpty()) {
-                return mergeNames(attrs, order.before());
+                return mergeNames(attrs, order.before(), classValuesAsString);
             }
             return attrs;
         }
@@ -314,9 +317,35 @@ public final class GrailsPluginAutoConfigurationOrder {
             return getAnnotationAttributes(annotationName, false);
         }
 
-        private static Map<String, Object> mergeNames(@Nullable Map<String, Object> existing, Set<String> extraNames) {
+        @Override
+        public MergedAnnotations getAnnotations() {
+            List<MergedAnnotation<?>> merged = new ArrayList<>();
+            delegate.getAnnotations().stream()
+                    .filter(MergedAnnotation::isDirectlyPresent)
+                    .filter(ann -> !shouldReplaceAnnotation(ann.getType().getName()))
+                    .forEach(merged::add);
+            if (!order.after().isEmpty()) {
+                Map<String, Object> afterAttrs = mergeNames(
+                        delegate.getAnnotationAttributes(AUTO_CONFIGURE_AFTER, false), order.after(), false);
+                merged.add(MergedAnnotation.of(AutoConfigureAfter.class, afterAttrs));
+            }
+            if (!order.before().isEmpty()) {
+                Map<String, Object> beforeAttrs = mergeNames(
+                        delegate.getAnnotationAttributes(AUTO_CONFIGURE_BEFORE, false), order.before(), false);
+                merged.add(MergedAnnotation.of(AutoConfigureBefore.class, beforeAttrs));
+            }
+            return MergedAnnotations.of(merged);
+        }
+
+        private boolean shouldReplaceAnnotation(String annotationName) {
+            return (AUTO_CONFIGURE_AFTER.equals(annotationName) && !order.after().isEmpty()) ||
+                    (AUTO_CONFIGURE_BEFORE.equals(annotationName) && !order.before().isEmpty());
+        }
+
+        private static Map<String, Object> mergeNames(@Nullable Map<String, Object> existing, Set<String> extraNames,
+                boolean classValuesAsString) {
             Map<String, Object> merged = existing != null ? new LinkedHashMap<>(existing) : new LinkedHashMap<>();
-            merged.putIfAbsent("value", new String[0]);
+            merged.putIfAbsent("value", classValuesAsString ? new String[0] : new Class<?>[0]);
             Set<String> names = new LinkedHashSet<>();
             Object currentNames = merged.get("name");
             if (currentNames instanceof String[] array) {
@@ -328,13 +357,15 @@ public final class GrailsPluginAutoConfigurationOrder {
         }
 
         @Override
-        public MergedAnnotations getAnnotations() {
-            return delegate.getAnnotations();
-        }
-
-        @Override
         public Set<String> getAnnotationTypes() {
-            return delegate.getAnnotationTypes();
+            Set<String> types = new LinkedHashSet<>(delegate.getAnnotationTypes());
+            if (!order.after().isEmpty()) {
+                types.add(AUTO_CONFIGURE_AFTER);
+            }
+            if (!order.before().isEmpty()) {
+                types.add(AUTO_CONFIGURE_BEFORE);
+            }
+            return Collections.unmodifiableSet(types);
         }
 
         @Override
@@ -344,6 +375,9 @@ public final class GrailsPluginAutoConfigurationOrder {
 
         @Override
         public boolean hasAnnotation(String annotationName) {
+            if (shouldReplaceAnnotation(annotationName)) {
+                return true;
+            }
             return delegate.hasAnnotation(annotationName);
         }
 
@@ -354,11 +388,22 @@ public final class GrailsPluginAutoConfigurationOrder {
 
         @Override
         public boolean isAnnotated(String annotationName) {
+            if (shouldReplaceAnnotation(annotationName)) {
+                return true;
+            }
             return delegate.isAnnotated(annotationName);
         }
 
         @Override
         public @Nullable MultiValueMap<String, Object> getAllAnnotationAttributes(String annotationName, boolean classValuesAsString) {
+            if (shouldReplaceAnnotation(annotationName)) {
+                Map<String, Object> attrs = getAnnotationAttributes(annotationName, classValuesAsString);
+                if (attrs != null) {
+                    MultiValueMap<String, Object> map = new LinkedMultiValueMap<>();
+                    attrs.forEach(map::add);
+                    return map;
+                }
+            }
             return delegate.getAllAnnotationAttributes(annotationName, classValuesAsString);
         }
 

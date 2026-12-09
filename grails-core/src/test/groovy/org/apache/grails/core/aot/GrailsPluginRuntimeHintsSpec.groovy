@@ -176,4 +176,29 @@ class GrailsPluginRuntimeHintsSpec extends Specification {
             noExceptionThrown()
             RuntimeHintsPredicates.resource().forResource(PluginUtils.PLUGINS_IMPORTS_PATH).test(hints)
     }
+
+    void 'registers reflection and bytecode hints for @Conditional conditions declared on plugin classes'() {
+        given: 'a descriptor naming a plugin annotated with @ConditionalOnProperty'
+            def loader = withDescriptor('conditionalProbe', ConditionalProbeGrailsPlugin.name)
+
+        when:
+            new GrailsPluginRuntimeHints().registerHints(hints, loader)
+
+        then: 'both the Condition implementation and annotation bytecode are registered for native-image discovery'
+            RuntimeHintsPredicates.reflection()
+                    .onType(org.springframework.aot.hint.TypeReference.of('org.springframework.boot.autoconfigure.condition.OnPropertyCondition'))
+                    .withMemberCategories(MemberCategory.INVOKE_DECLARED_CONSTRUCTORS, MemberCategory.INVOKE_PUBLIC_METHODS)
+                    .test(hints)
+            RuntimeHintsPredicates.resource()
+                    .forResource('org/springframework/boot/autoconfigure/condition/ConditionalOnProperty.class')
+                    .test(hints)
+
+        cleanup:
+            loader?.close()
+    }
+
+    @grails.plugins.metadata.GrailsPluginDescriptor
+    @org.springframework.boot.autoconfigure.condition.ConditionalOnProperty(name = 'probe.enabled', havingValue = 'true')
+    static class ConditionalProbeGrailsPlugin extends grails.plugins.Plugin {
+    }
 }

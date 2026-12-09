@@ -18,12 +18,22 @@
  */
 package org.apache.grails.core.aot;
 
+import java.io.IOException;
+import java.util.List;
+import java.util.Set;
+
 import org.jspecify.annotations.Nullable;
 
 import org.springframework.aot.hint.MemberCategory;
 import org.springframework.aot.hint.RuntimeHints;
 import org.springframework.aot.hint.RuntimeHintsRegistrar;
+import org.springframework.context.annotation.Conditional;
+import org.springframework.core.io.DefaultResourceLoader;
+import org.springframework.core.type.AnnotationMetadata;
+import org.springframework.core.type.classreading.CachingMetadataReaderFactory;
+import org.springframework.core.type.classreading.MetadataReaderFactory;
 import org.springframework.util.ClassUtils;
+import org.springframework.util.MultiValueMap;
 
 import grails.plugins.metadata.PluginDefinition;
 import org.apache.grails.common.aot.RegistrableTypes;
@@ -32,11 +42,15 @@ import org.apache.grails.core.plugins.PluginUtils;
 /**
  * Registers what finding and initializing plugins reads: the {@code META-INF/grails/plugins.imports}
  * index, each plugin's {@code META-INF/grails/plugins/<name>/plugin.properties} descriptor, its
- * namespaced configuration and view manifest when present, and reflection hints for class-backed plugins.
+ * namespaced configuration and view manifest when present, reflection hints for class-backed plugins
+ * and their {@code @Conditional} condition implementations, and bytecode resources for meta-annotations
+ * traversed during discovery.
  *
  * @since 9.0
  */
 public class GrailsPluginRuntimeHints implements RuntimeHintsRegistrar {
+
+    private static final String CONDITIONAL_ANNOTATION = Conditional.class.getName();
 
     @Override
     public void registerHints(RuntimeHints hints, @Nullable ClassLoader classLoader) {
@@ -45,6 +59,7 @@ public class GrailsPluginRuntimeHints implements RuntimeHintsRegistrar {
         if (loader == null) {
             return;
         }
+        MetadataReaderFactory metadataReaderFactory = new CachingMetadataReaderFactory(new DefaultResourceLoader(loader));
         for (PluginDefinition definition : PluginUtils.scanPluginDescriptorResources(loader).values()) {
             registerPluginResources(hints, loader, definition.getPluginName());
             String pluginClass = definition.getPluginClass();
@@ -56,8 +71,60 @@ public class GrailsPluginRuntimeHints implements RuntimeHintsRegistrar {
                         MemberCategory.ACCESS_DECLARED_FIELDS);
                 hints.resources().registerPattern(ClassUtils.convertClassNameToResourcePath(pluginClass) +
                         ClassUtils.CLASS_FILE_SUFFIX);
+                registerConditionalHints(hints, loader, metadataReaderFactory, pluginClass);
             }
         }
+    }
+
+    private static void registerConditionalHints(
+            RuntimeHints hints,
+            ClassLoader loader,
+            MetadataReaderFactory metadataReaderFactory,
+            String pluginClass) {
+        AnnotationMetadata metadata;
+        try {
+            metadata = metadataReaderFactory.getMetadataReader(pluginClass).getAnnotationMetadata();
+        }
+        catch (IOException e) {
+            return;
+        }
+        if (!metadata.isAnnotated(CONDITIONAL_ANNOTATION)) {
+            return;
+        }
+        Set<String> annotationTypes = metadata.getAnnotationTypes();
+        for (String annotationType : annotationTypes) {
+            registerAnnotationBytecodeResource(hints, loader, annotationType);
+            for (String metaType : metadata.getMetaAnnotationTypes(annotationType)) {
+                registerAnnotationBytecodeResource(hints, loader, metaType);
+            }
+        }
+        MultiValueMap<String, Object> attributes = metadata.getAllAnnotationAttributes(CONDITIONAL_ANNOTATION, true);
+        if (attributes == null) {
+            return;
+        }
+        List<Object> values = attributes.get("value");
+        if (values == null) {
+            return;
+        }
+        for (Object value : values) {
+            if (value instanceof String[] classNames) {
+                for (String conditionClass : classNames) {
+                    if (RegistrableTypes.loads(conditionClass, loader)) {
+                        hints.reflection().registerTypeIfPresent(loader, conditionClass,
+                                MemberCategory.INVOKE_DECLARED_CONSTRUCTORS,
+                                MemberCategory.INVOKE_PUBLIC_METHODS);
+                    }
+                }
+            }
+        }
+    }
+
+    private static void registerAnnotationBytecodeResource(RuntimeHints hints, ClassLoader loader, String annotationType) {
+        if (annotationType.startsWith("java.")) {
+            return;
+        }
+        String resourcePath = ClassUtils.convertClassNameToResourcePath(annotationType) + ClassUtils.CLASS_FILE_SUFFIX;
+        registerResourceIfPresent(hints, loader, resourcePath);
     }
 
     private static void registerPluginResources(RuntimeHints hints, ClassLoader loader, String pluginName) {

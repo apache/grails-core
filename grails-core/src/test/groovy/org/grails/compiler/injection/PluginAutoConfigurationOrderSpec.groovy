@@ -200,6 +200,33 @@ class PluginAutoConfigurationOrderSpec extends Specification {
         classLoader?.close()
     }
 
+    void 'wrapped AnnotationMetadata exposes synthesized plugin ordering through MergedAnnotations, hasAnnotation, isAnnotated, and getAllAnnotationAttributes'() {
+        given:
+        File output = new File(project, 'merged-annotations')
+        compile(output, [], [
+                Alpha: plugin('Alpha', ''),
+                Beta : plugin('Beta', "after = ['alpha']")
+        ])
+        def loader = loader(output)
+        def orderMap = GrailsPluginAutoConfigurationOrder.computeOrder(definitions(loader).values())
+        def readerFactory = GrailsPluginAutoConfigurationOrder.wrap(
+                new CachingMetadataReaderFactory(new DefaultResourceLoader(loader)), orderMap)
+
+        when:
+        def metadata = readerFactory.getMetadataReader('BetaAutoConfiguration').annotationMetadata
+
+        then:
+        metadata.hasAnnotation(AutoConfigureAfter.name)
+        metadata.isAnnotated(AutoConfigureAfter.name)
+        metadata.annotationTypes.contains(AutoConfigureAfter.name)
+        metadata.getAnnotations().isPresent(AutoConfigureAfter)
+        metadata.getAnnotations().get(AutoConfigureAfter).getStringArray('name').toList() == ['AlphaAutoConfiguration']
+        (metadata.getAllAnnotationAttributes(AutoConfigureAfter.name, true).getFirst('name') as String[]).toList() == ['AlphaAutoConfiguration']
+
+        cleanup:
+        loader?.close()
+    }
+
     @org.springframework.boot.autoconfigure.EnableAutoConfiguration
     static class EnableAutoConfigMarker {
     }

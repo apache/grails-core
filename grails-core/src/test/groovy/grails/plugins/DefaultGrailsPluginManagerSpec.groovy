@@ -174,6 +174,32 @@ class DefaultGrailsPluginManagerSpec extends Specification {
         gcl?.close()
     }
 
+    def "getPluginForClass resolves overlapping artefacts deterministically in favor of the later plugin"() {
+        given: 'two plugins in topological order that both provide the same artefact class'
+        def gcl = new GroovyClassLoader(getClass().classLoader)
+        def sharedArtefact = gcl.parseClass('class SharedArtefact {}')
+        def earlier = gcl.parseClass("""
+            @grails.plugins.metadata.GrailsPluginDescriptor(providedArtefacts = [${sharedArtefact.name}])
+            class EarlierArtefactGrailsPlugin extends grails.plugins.Plugin { }
+        """)
+        def later = gcl.parseClass("""
+            @grails.plugins.metadata.GrailsPluginDescriptor(after = ['earlierArtefact'], providedArtefacts = [${sharedArtefact.name}])
+            class LaterArtefactGrailsPlugin extends grails.plugins.Plugin { }
+        """)
+        def discovery = new DefaultPluginDiscovery([later, earlier] as Class<?>[])
+        discovery.loadPluginsFromClasspath = false
+        discovery.init(new StandardEnvironment())
+        def application = new DefaultGrailsApplication(mainContext: new GenericApplicationContext())
+        def pluginManager = new DefaultGrailsPluginManager(application, discovery)
+        pluginManager.loadPlugins()
+
+        expect: 'later plugin always wins regardless of registration order'
+        pluginManager.getPluginForClass(sharedArtefact).name == 'laterArtefact'
+
+        cleanup:
+        gcl.close()
+    }
+
     private static PluginInfo stubPluginWithGrailsVersion(String grailsVersion) {
         def gcl = new GroovyClassLoader()
         PluginUtils.createPluginInfo(

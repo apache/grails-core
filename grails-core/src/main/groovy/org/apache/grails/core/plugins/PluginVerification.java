@@ -28,6 +28,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
+import org.springframework.boot.env.PropertiesPropertySourceLoader;
 import org.springframework.boot.env.PropertySourceLoader;
 import org.springframework.core.env.PropertySource;
 import org.springframework.core.env.StandardEnvironment;
@@ -54,7 +55,7 @@ import org.grails.core.cfg.GroovyConfigPropertySourceLoader;
  */
 public final class PluginVerification {
 
-    private static final String[] CONFIGURATION_FILES = {"application.yml", "application.groovy"};
+    private static final String[] CONFIGURATION_EXTENSIONS = {".yml", ".yaml", ".properties", ".groovy"};
 
     private PluginVerification() {
     }
@@ -75,7 +76,7 @@ public final class PluginVerification {
         System.setProperty(Environment.KEY, environmentName);
         try {
             DefaultPluginDiscovery discovery = new DefaultPluginDiscovery();
-            discovery.init(configuration(classLoader));
+            discovery.init(configuration(classLoader, environmentName));
             return discovery.getPluginsInTopologicalOrder().stream().map(PluginInfo::getName).toList();
         }
         finally {
@@ -154,15 +155,27 @@ public final class PluginVerification {
         }
     }
 
-    private static StandardEnvironment configuration(ClassLoader classLoader) {
+    private static StandardEnvironment configuration(ClassLoader classLoader, String environmentName) {
         StandardEnvironment environment = new StandardEnvironment();
-        for (String file : CONFIGURATION_FILES) {
+        if (environmentName != null && !environmentName.isBlank()) {
+            environment.setActiveProfiles(environmentName);
+        }
+        // Profile/environment-specific configuration files take precedence over base application.* files
+        if (environmentName != null && !environmentName.isBlank()) {
+            loadConfigPrefix(classLoader, environment, "application-" + environmentName);
+        }
+        loadConfigPrefix(classLoader, environment, "application");
+        return environment;
+    }
+
+    private static void loadConfigPrefix(ClassLoader classLoader, StandardEnvironment environment, String baseName) {
+        for (String ext : CONFIGURATION_EXTENSIONS) {
+            String file = baseName + ext;
             Resource resource = new ClassPathResource(file, classLoader);
             if (!resource.exists()) {
                 continue;
             }
-            PropertySourceLoader loader = file.endsWith(".yml") ? new YamlPropertySourceLoader() :
-                    new GroovyConfigPropertySourceLoader();
+            PropertySourceLoader loader = loaderFor(ext);
             try {
                 for (PropertySource<?> source : loader.load(file, resource)) {
                     environment.getPropertySources().addLast(source);
@@ -172,7 +185,14 @@ public final class PluginVerification {
                 throw new PluginException("Could not read the application configuration " + file, e);
             }
         }
-        return environment;
+    }
+
+    private static PropertySourceLoader loaderFor(String extension) {
+        return switch (extension) {
+            case ".yml", ".yaml" -> new YamlPropertySourceLoader();
+            case ".properties" -> new PropertiesPropertySourceLoader();
+            default -> new GroovyConfigPropertySourceLoader();
+        };
     }
 
     private static void write(Path file, String text) {
