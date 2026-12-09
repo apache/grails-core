@@ -42,6 +42,7 @@ import jakarta.persistence.criteria.Path;
 import jakarta.persistence.criteria.Predicate;
 import jakarta.persistence.criteria.Root;
 import jakarta.persistence.criteria.Subquery;
+import jakarta.persistence.metamodel.Bindable;
 
 import org.hibernate.query.criteria.HibernateCriteriaBuilder;
 import org.hibernate.query.criteria.JpaSubQuery;
@@ -407,8 +408,10 @@ public class PredicateGenerator {
     }
 
     private boolean isCollectionPath(Expression<?> expression) {
-        if (expression instanceof jakarta.persistence.criteria.Path<?> path) {
-            return Collection.class.isAssignableFrom(path.getJavaType());
+        if (expression instanceof Path<?> path) {
+            // a collection stored as one JSON document is a singular attribute, compared as a whole
+            return Collection.class.isAssignableFrom(path.getJavaType()) &&
+                    !(path.getModel() != null && path.getModel().getBindableType() == Bindable.BindableType.SINGULAR_ATTRIBUTE);
         }
         return false;
     }

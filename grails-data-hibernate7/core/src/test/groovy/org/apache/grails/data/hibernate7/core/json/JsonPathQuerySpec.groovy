@@ -22,6 +22,8 @@ import grails.gorm.DetachedCriteria
 import grails.gorm.annotation.Entity
 import grails.gorm.tests.DatabaseContainers
 import grails.gorm.tests.HibernateGormDatastoreSpec
+import org.apache.grails.data.testing.tck.domains.JsonPathChartItem
+import org.apache.grails.data.testing.tck.support.JsonPathChart
 import org.grails.web.json.JSONObject
 import org.hibernate.QueryException
 import org.testcontainers.containers.GenericContainer
@@ -30,87 +32,18 @@ import spock.lang.Shared
 
 /**
  * Criteria on a value inside a property stored as JSON, named by a path such as {@code attributes.value},
- * {@code tags[0]} or {@code author.profile.city}, on H2, PostgreSQL and MySQL.
+ * {@code tags[0]} or {@code author.profile.city}, on H2, PostgreSQL and MySQL. The behaviour chart of the criteria is
+ * {@link JsonPathChart} of grails-datamapping-tck, which {@code JsonPathChartSpec} replays on H2, as on Hibernate 5 and
+ * the in-memory datastore, and this specification on PostgreSQL and MySQL.
  */
 class JsonPathQuerySpec extends HibernateGormDatastoreSpec {
-
-    /**
-     * The documents of the behaviour chart, each named after what it holds at {@code attributes.value}.
-     */
-    static final List<Map<String, Object>> DOCUMENTS = [
-            [name: 'text', attributes: [value: 'red']],
-            [name: 'capitalized text', attributes: [value: 'Blue']],
-            [name: 'numeric text', attributes: [value: '3']],
-            [name: 'integer', attributes: [value: 3]],
-            [name: 'decimal', attributes: [value: 1.5]],
-            [name: 'boolean', attributes: [value: true]],
-            [name: 'null', attributes: [value: null]],
-            [name: 'missing', attributes: [other: 'red']],
-            [name: 'object', attributes: [value: [x: 1]]],
-            [name: 'array', attributes: [value: [1, 2]]],
-            [name: 'no document', attributes: null],
-    ]
-
-    /**
-     * The behaviour chart: a criterion on {@code attributes.value} and the names of the documents it matches. A criterion
-     * compares the scalar at the path, with a number as a number and with anything else as text; a document without a
-     * scalar there (null, missing, object, array, no document) matches only {@code isNull}.
-     */
-    static final List<Map<String, Object>> CHART = [
-            [criterion: "eq 'red'", criteria: { eq 'attributes.value', 'red' }, matches: ['text']],
-            [criterion: "eq 'blue'", criteria: { eq 'attributes.value', 'blue' }, matches: []],
-            [criterion: "eq '3'", criteria: { eq 'attributes.value', '3' }, matches: ['numeric text', 'integer']],
-            [criterion: 'eq 3', criteria: { eq 'attributes.value', 3 }, matches: ['numeric text', 'integer']],
-            [criterion: 'eq 3.0', criteria: { eq 'attributes.value', 3.0 }, matches: ['numeric text', 'integer']],
-            [criterion: 'eq 1.5', criteria: { eq 'attributes.value', 1.5 }, matches: ['decimal']],
-            [criterion: "eq '1.5'", criteria: { eq 'attributes.value', '1.5' }, matches: ['decimal']],
-            [criterion: 'eq true', criteria: { eq 'attributes.value', true }, matches: ['boolean']],
-            [criterion: "eq 'true'", criteria: { eq 'attributes.value', 'true' }, matches: ['boolean']],
-            [criterion: 'eq null', criteria: { eq 'attributes.value', null },
-             matches: ['null', 'missing', 'object', 'array', 'no document']],
-            [criterion: "ne 'red'", criteria: { ne 'attributes.value', 'red' },
-             matches: ['capitalized text', 'numeric text', 'integer', 'decimal', 'boolean']],
-            [criterion: 'ne 3', criteria: { ne 'attributes.value', 3 }, matches: ['decimal']],
-            [criterion: 'gt 2', criteria: { gt 'attributes.value', 2 }, matches: ['numeric text', 'integer']],
-            [criterion: 'ge 1.5', criteria: { ge 'attributes.value', 1.5 }, matches: ['numeric text', 'integer', 'decimal']],
-            [criterion: 'lt 3', criteria: { lt 'attributes.value', 3 }, matches: ['decimal']],
-            [criterion: 'le 3', criteria: { le 'attributes.value', 3 }, matches: ['numeric text', 'integer', 'decimal']],
-            [criterion: "gt 'n'", criteria: { gt 'attributes.value', 'n' }, matches: ['text', 'boolean']],
-            [criterion: "lt 'n'", criteria: { lt 'attributes.value', 'n' },
-             matches: ['capitalized text', 'numeric text', 'integer', 'decimal']],
-            [criterion: 'between 1 and 3', criteria: { between 'attributes.value', 1, 3 },
-             matches: ['numeric text', 'integer', 'decimal']],
-            [criterion: "between 'n' and 'z'", criteria: { between 'attributes.value', 'n', 'z' }, matches: ['text', 'boolean']],
-            [criterion: "like 'r%'", criteria: { like 'attributes.value', 'r%' }, matches: ['text']],
-            [criterion: "like '%e%'", criteria: { like 'attributes.value', '%e%' }, matches: ['text', 'capitalized text', 'boolean']],
-            [criterion: "like '%'", criteria: { like 'attributes.value', '%' },
-             matches: ['text', 'capitalized text', 'numeric text', 'integer', 'decimal', 'boolean']],
-            [criterion: "ilike 'b%'", criteria: { ilike 'attributes.value', 'b%' }, matches: ['capitalized text']],
-            [criterion: "in ['red', 3]", criteria: { inList 'attributes.value', ['red', 3] },
-             matches: ['text', 'numeric text', 'integer']],
-            [criterion: "in [1.5, 'true']", criteria: { inList 'attributes.value', [1.5, 'true'] }, matches: ['decimal', 'boolean']],
-            [criterion: "in ['red', null]", criteria: { inList 'attributes.value', ['red', null] }, matches: ['text']],
-            [criterion: 'in []', criteria: { inList 'attributes.value', [] }, matches: []],
-            [criterion: 'isNull', criteria: { isNull 'attributes.value' },
-             matches: ['null', 'missing', 'object', 'array', 'no document']],
-            [criterion: 'isNotNull', criteria: { isNotNull 'attributes.value' },
-             matches: ['text', 'capitalized text', 'numeric text', 'integer', 'decimal', 'boolean']],
-            [criterion: "not { eq 'red' }", criteria: { not { eq 'attributes.value', 'red' } },
-             matches: ['capitalized text', 'numeric text', 'integer', 'decimal', 'boolean']],
-            [criterion: 'not { isNull }', criteria: { not { isNull 'attributes.value' } },
-             matches: ['text', 'capitalized text', 'numeric text', 'integer', 'decimal', 'boolean']],
-            [criterion: "or { eq 'red'; eq 1.5 }", criteria: { or { eq 'attributes.value', 'red'; eq 'attributes.value', 1.5 } },
-             matches: ['text', 'decimal']],
-            [criterion: 'and { gt 1; lt 3 }', criteria: { and { gt 'attributes.value', 1; lt 'attributes.value', 3 } },
-             matches: ['decimal']],
-    ]
 
     static final List<String> DATABASES = ['H2', 'PostgreSQL', 'MySQL']
 
     @Shared Object h2Config
 
     void setupSpec() {
-        manager.registerDomainClasses(H7JsonQueryProduct, H7JsonQueryAuthor, H7JsonQueryMessage)
+        manager.registerDomainClasses(H7JsonQueryProduct, H7JsonQueryAuthor, H7JsonQueryMessage, JsonPathChartItem)
         h2Config = manager.grailsConfig
     }
 
@@ -119,23 +52,22 @@ class JsonPathQuerySpec extends HibernateGormDatastoreSpec {
         manager.grailsConfig = h2Config
     }
 
-    @Requires({ data.db == 'H2' || HibernateGormDatastoreSpec.isDockerAvailable() })
-    void "on #db, #criterion matches #matches"() {
+    @Requires({ HibernateGormDatastoreSpec.isDockerAvailable() })
+    void "on #db, #row.criterion matches #expected"() {
         given:
         useDatabase(db)
-        save(DOCUMENTS)
+        JsonPathChart.save()
 
-        expect: 'a criteria query and a detached criteria list and count the documents of the chart'
-        names(H7JsonQueryProduct.withCriteria(criteria)) == matches.sort()
-        H7JsonQueryProduct.createCriteria().count(criteria) == matches.size()
-        names(new DetachedCriteria(H7JsonQueryProduct).build(criteria).list()) == matches.sort()
-        new DetachedCriteria(H7JsonQueryProduct).build(criteria).count() == matches.size()
+        expect: 'a criteria query, a detached criteria and a where query list and count the documents of the chart'
+        JsonPathChart.withCriteria(row) == expected
+        JsonPathChart.countWithCriteria(row) == expected.size()
+        JsonPathChart.detached(row) == expected
+        JsonPathChart.countDetached(row) == expected.size()
+        row.where == null || JsonPathChart.where(row) == expected
 
         where:
-        [db, row] << [DATABASES, CHART].combinations()
-        criterion = row.criterion
-        criteria = row.criteria as Closure
-        matches = row.matches as List<String>
+        [db, row] << [['PostgreSQL', 'MySQL'], JsonPathChart.ROWS].combinations()
+        expected = JsonPathChart.expected(row, db == 'PostgreSQL' ? JsonPathChart.HIBERNATE7_POSTGRESQL : JsonPathChart.HIBERNATE7_MYSQL)
     }
 
     @Requires({ data.db == 'H2' || HibernateGormDatastoreSpec.isDockerAvailable() })
@@ -337,6 +269,11 @@ class JsonPathQuerySpec extends HibernateGormDatastoreSpec {
         new H7JsonQueryMessage(name: 'red', payload: new JSONObject('{"color":"red","size":3,"nested":{"x":1}}')).save(flush: true, failOnError: true)
         new H7JsonQueryMessage(name: 'blue', payload: new JSONObject('{"color":"blue","size":4}')).save(flush: true, failOnError: true)
         new H7JsonQueryMessage(name: 'empty').save(flush: true, failOnError: true)
+        List<List<String>> wherePaths = [
+                names(H7JsonQueryProduct.where { dimensions.width > 1 }.list()),
+                names(H7JsonQueryMessage.where { payload.color == 'red' }.list()),
+                names(H7JsonQueryMessage.where { payload.nested.x == 1 }.list()),
+        ]
 
         expect:
         names(H7JsonQueryProduct.withCriteria { eq 'dimensions.width', 10 }) == ['wide']
@@ -347,6 +284,9 @@ class JsonPathQuerySpec extends HibernateGormDatastoreSpec {
         names(H7JsonQueryMessage.withCriteria { eq 'payload.nested.x', 1 }) == ['red']
         names(H7JsonQueryMessage.withCriteria { isNull 'payload.color' }) == ['empty']
         names(H7JsonQueryMessage.where { inList 'payload.color', ['blue', 'green'] }.list()) == ['blue']
+
+        and: 'in the syntax of a where query, which is compiled outside the conditions Spock rewrites'
+        wherePaths == [['wide'], ['red'], ['red']]
 
         where:
         db << DATABASES
@@ -369,31 +309,32 @@ class JsonPathQuerySpec extends HibernateGormDatastoreSpec {
 
     void "a text value is compared ignoring case and matched by a regular expression"() {
         given:
-        save(DOCUMENTS)
+        JsonPathChart.save()
 
         expect:
-        names(H7JsonQueryProduct.withCriteria { eq 'attributes.value', 'BLUE', [ignoreCase: true] }) == ['capitalized text']
-        names(H7JsonQueryProduct.withCriteria { eq 'attributes.value', 3, [ignoreCase: true] }) == ['integer', 'numeric text']
-        names(H7JsonQueryProduct.withCriteria { rlike 'attributes.value', '^r.d$' }) == ['text']
+        JsonPathChart.names(JsonPathChartItem.withCriteria { eq 'attributes.v', 'RED', [ignoreCase: true] }) == ['capitalized text', 'text']
+        JsonPathChart.names(JsonPathChartItem.withCriteria { eq 'attributes.v', 3, [ignoreCase: true] }) ==
+                ['integer', 'integral decimal', 'numeric text', 'spaced number']
+        JsonPathChart.names(JsonPathChartItem.withCriteria { rlike 'attributes.v', '^r.d$' }) == ['text']
     }
 
     void "#criterion on a json path is rejected, as it has no meaning for a scalar"() {
         given:
-        save(DOCUMENTS)
+        JsonPathChart.save()
 
         when:
-        H7JsonQueryProduct.withCriteria(criteria)
+        JsonPathChartItem.withCriteria(criteria)
 
         then:
         thrown(UnsupportedOperationException)
 
         where:
         criterion                     | criteria
-        'eqProperty'                  | { eqProperty 'attributes.value', 'name' }
-        'eqProperty with another one' | { eqProperty 'name', 'attributes.value' }
-        'sizeEq'                      | { sizeEq 'attributes.value', 1 }
-        'isEmpty'                     | { isEmpty 'attributes.value' }
-        'in a subquery'               | { inList 'attributes.value', new DetachedCriteria(H7JsonQueryProduct).property('name') }
+        'eqProperty'                  | { eqProperty 'attributes.v', 'name' }
+        'eqProperty with another one' | { eqProperty 'name', 'attributes.v' }
+        'sizeEq'                      | { sizeEq 'attributes.v', 1 }
+        'isEmpty'                     | { isEmpty 'attributes.v' }
+        'in a subquery'               | { inList 'attributes.v', new DetachedCriteria(JsonPathChartItem).property('name') }
     }
 
     private void useDatabase(String db) {

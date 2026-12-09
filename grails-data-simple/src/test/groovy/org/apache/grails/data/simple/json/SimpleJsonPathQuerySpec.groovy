@@ -30,85 +30,14 @@ import org.grails.web.json.JSONObject
 /**
  * Criteria on a path into a property stored as JSON, such as {@code attributes.color} or {@code tags[0]}: a
  * criterion compares the scalar at the path, by the type of its value, and a path without a scalar only matches
- * isNull. The documents of the chart are plain maps, so that the same table can be replayed on every datastore.
+ * isNull. The behaviour chart of the criteria, one document for each kind of value at a path and the documents each
+ * criterion matches, is {@code JsonPathChart} of grails-datamapping-tck, which {@code JsonPathChartSpec} replays on this
+ * datastore in grails-datamapping-core-test, as on Hibernate 5 and Hibernate 7.
  */
 class SimpleJsonPathQuerySpec extends Specification {
 
-    /**
-     * What the chart's documents hold at {@code attributes.v}.
-     */
-    static final List<Map<String, Object>> CHART_DOCUMENTS = [
-            [name: 'text', attributes: [v: 'red']],
-            [name: 'integer', attributes: [v: 3]],
-            [name: 'decimal', attributes: [v: 3.5]],
-            [name: 'integral decimal', attributes: [v: 3.0]],
-            [name: 'boolean', attributes: [v: true]],
-            [name: 'enum name', attributes: [v: 'LARGE']],
-            [name: 'numeric text', attributes: [v: '3']],
-            [name: 'json null', attributes: [v: null]],
-            [name: 'missing', attributes: [other: 1]],
-            [name: 'object', attributes: [v: [x: 1]]],
-            [name: 'array', attributes: [v: [1, 2]]],
-            [name: 'no document', attributes: null],
-    ]
-
-    static final List<String> WITH_SCALAR = ['boolean', 'decimal', 'enum name', 'integer', 'integral decimal', 'numeric text', 'text']
-    static final List<String> WITHOUT_SCALAR = ['array', 'json null', 'missing', 'no document', 'object']
-    static final List<String> NUMBER_THREE = ['integer', 'integral decimal', 'numeric text']
-
     @AutoCleanup
     SimpleMapDatastore datastore = new SimpleMapDatastore(SimpleJsonPathDoc, SimpleJsonPathOwner)
-
-    void 'the chart: #description'() {
-        given:
-        save(CHART_DOCUMENTS)
-
-        expect:
-        names { SimpleJsonPathDoc.withCriteria(criteria) } == expected
-
-        where:
-        description                                    | criteria                                                         || expected
-        'eq an int matches the number and numeric text' | { eq('attributes.v', 3) }                                      || NUMBER_THREE
-        'eq a long'                                    | { eq('attributes.v', 3L) }                                       || NUMBER_THREE
-        'eq a big decimal'                             | { eq('attributes.v', 3.0) }                                      || NUMBER_THREE
-        'eq a double'                                  | { eq('attributes.v', 3.0d) }                                     || NUMBER_THREE
-        'eq a fraction'                                | { eq('attributes.v', 3.5) }                                      || ['decimal']
-        'eq a numeric text compares text'              | { eq('attributes.v', '3') }                                      || ['integer', 'numeric text']
-        'eq a decimal text compares text'              | { eq('attributes.v', '3.0') }                                    || ['integral decimal']
-        'eq a text'                                    | { eq('attributes.v', 'red') }                                    || ['text']
-        'eq a boolean compares its text'               | { eq('attributes.v', true) }                                     || ['boolean']
-        'eq a boolean text'                            | { eq('attributes.v', 'true') }                                   || ['boolean']
-        'eq an enum compares its name'                 | { eq('attributes.v', SimpleJsonKind.LARGE) }                     || ['enum name']
-        'ne a number skips what is not a number'       | { ne('attributes.v', 3) }                                        || ['decimal']
-        'ne a text skips what has no scalar'           | { ne('attributes.v', 'red') }                                    || WITH_SCALAR - ['text']
-        'gt a number'                                  | { gt('attributes.v', 3) }                                        || ['decimal']
-        'ge a number'                                  | { ge('attributes.v', 3) }                                        || ['decimal'] + NUMBER_THREE
-        'lt a number'                                  | { lt('attributes.v', 3.5) }                                      || NUMBER_THREE
-        'le a number'                                  | { le('attributes.v', 3) }                                        || NUMBER_THREE
-        'gt a text'                                    | { gt('attributes.v', 'm') }                                      || ['boolean', 'text']
-        'lt a text'                                    | { lt('attributes.v', 'A') }                                      || ['decimal'] + NUMBER_THREE
-        'between numbers'                              | { between('attributes.v', 3, 4) }                                || ['decimal'] + NUMBER_THREE
-        'between fractions'                            | { between('attributes.v', 3.1, 3.9) }                            || ['decimal']
-        'between texts'                                | { between('attributes.v', 'a', 's') }                            || ['text']
-        'like a prefix'                                | { like('attributes.v', 're%') }                                  || ['text']
-        'like the text of numbers'                     | { like('attributes.v', '3%') }                                   || ['decimal'] + NUMBER_THREE
-        'like with one character'                      | { like('attributes.v', '3._') }                                  || ['decimal', 'integral decimal']
-        'like is case sensitive'                       | { like('attributes.v', 'RE%') }                                  || []
-        'ilike is not'                                 | { ilike('attributes.v', 'RE%') }                                 || ['text']
-        'ilike inside the text'                        | { ilike('attributes.v', '%rg%') }                                || ['enum name']
-        'in numbers and texts'                         | { 'in'('attributes.v', [3, 'red']) }                             || NUMBER_THREE + ['text']
-        'in a boolean text and a fraction'             | { 'in'('attributes.v', ['true', 3.5]) }                          || ['boolean', 'decimal']
-        'isNull'                                       | { isNull('attributes.v') }                                       || WITHOUT_SCALAR
-        'isNotNull'                                    | { isNotNull('attributes.v') }                                    || WITH_SCALAR
-        'not eq a number keeps only the other numbers' | { not { eq('attributes.v', 3) } }                                || ['decimal']
-        'not eq a text keeps the other scalars'        | { not { eq('attributes.v', 'red') } }                            || WITH_SCALAR - ['text']
-        'not ne'                                       | { not { ne('attributes.v', 3) } }                                || NUMBER_THREE
-        'not gt'                                       | { not { gt('attributes.v', 3) } }                                || NUMBER_THREE
-        'not isNull'                                   | { not { isNull('attributes.v') } }                               || WITH_SCALAR
-        'or'                                           | { or { eq('attributes.v', 'red'); eq('attributes.v', 3.5) } }    || ['decimal', 'text']
-        'and'                                          | { and { ge('attributes.v', 3); lt('attributes.v', 3.5) } }       || NUMBER_THREE
-        'not of an or'                                 | { not { or { eq('attributes.v', 'red'); eq('attributes.v', 3) } } } || ['decimal']
-    }
 
     void 'a path to #description: #path'() {
         given:
@@ -215,6 +144,7 @@ class SimpleJsonPathQuerySpec extends Specification {
         'RLike'          | 'item.attributes.size.width'   | SimpleJsonPathOwner | { rlike('item.attributes.size.width', '3') }
         'SizeEquals'     | 'item.tags[0]'                 | SimpleJsonPathOwner | { sizeEq('item.tags[0]', 1) }
         'EqualsProperty' | 'item.attributes.size.width'   | SimpleJsonPathOwner | { eqProperty('item.attributes.size.width', 'label') }
+        'EqualsProperty' | 'item.attributes.size.width'   | SimpleJsonPathOwner | { eqProperty('label', 'item.attributes.size.width') }
         'RLike'          | 'attributes.size.width'        | SimpleJsonPathDoc   | { item { rlike('attributes.size.width', '3') } }
     }
 

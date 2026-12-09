@@ -18,6 +18,8 @@
  */
 package org.apache.grails.datastore.core.json
 
+import java.util.regex.Pattern
+
 import groovy.transform.CompileStatic
 
 import org.grails.datastore.mapping.config.Property
@@ -40,6 +42,13 @@ import org.grails.datastore.mapping.model.types.Association
  */
 @CompileStatic
 final class JsonPropertyPath {
+
+    /**
+     * A text that holds a number: digits with an optional sign, fraction and exponent, between spaces, which the SQL
+     * of a database can cast to a number. The other texts Java reads as a {@code double}, such as {@code NaN},
+     * {@code Infinity} or {@code 1d}, hold no number.
+     */
+    private static final Pattern NUMBER_TEXT = ~/ *[-+]?([0-9]+[.]?[0-9]*|[.][0-9]+)([eE][-+]?[0-9]+)? */
 
     /**
      * The associations that lead to the entity of the property, separated by dots, or an empty text
@@ -220,7 +229,7 @@ final class JsonPropertyPath {
             return ((Number) scalar).doubleValue()
         }
         String text = scalar.toString()
-        text.isDouble() ? text.toDouble() : null
+        text ==~ NUMBER_TEXT ? text.trim().toDouble() : null
     }
 
     @Override

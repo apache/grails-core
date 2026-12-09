@@ -746,7 +746,15 @@ class SimpleMapQuery extends Query {
      * @return the path into a property stored as JSON that the criterion names, or {@code null} when it names none
      */
     protected JsonPropertyPath jsonPathOf(PersistentEntity queried, Query.Criterion criterion) {
-        criterion instanceof Query.PropertyNameCriterion ? JsonPropertyPath.resolve(queried, ((Query.PropertyNameCriterion) criterion).property) : null
+        if (!(criterion instanceof Query.PropertyNameCriterion)) {
+            return null
+        }
+        JsonPropertyPath path = JsonPropertyPath.resolve(queried, ((Query.PropertyNameCriterion) criterion).property)
+        if (path == null && criterion instanceof Query.PropertyComparisonCriterion) {
+            // a property compared with a path, which requireJsonPathCriterion refuses as it refuses the reverse
+            path = JsonPropertyPath.resolve(queried, ((Query.PropertyComparisonCriterion) criterion).otherProperty)
+        }
+        path
     }
 
     /**
@@ -764,7 +772,11 @@ class SimpleMapQuery extends Query {
 
     protected void requireJsonPathCriterion(PersistentEntity queried, Query.Criterion criterion) {
         if (!JSON_PATH_CRITERIA.contains(criterion.getClass())) {
-            throw new InvalidDataAccessResourceUsageException("Cannot query [${((Query.PropertyNameCriterion) criterion).property}] of class " +
+            String name = ((Query.PropertyNameCriterion) criterion).property
+            if (criterion instanceof Query.PropertyComparisonCriterion && JsonPropertyPath.resolve(queried, name) == null) {
+                name = ((Query.PropertyComparisonCriterion) criterion).otherProperty
+            }
+            throw new InvalidDataAccessResourceUsageException("Cannot query [${name}] of class " +
                     "[${queried.name}] with [${criterion.getClass().simpleName}]: a path into a property stored as JSON is compared " +
                     'with eq, ne, gt, ge, lt, le, between, like, ilike, in, isNull and isNotNull')
         }

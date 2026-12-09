@@ -144,18 +144,26 @@ class JsonPropertyPathSpec extends Specification {
         JsonPropertyPath.comparableScalar(scalar, numeric) == expected
 
         where:
-        scalar | numeric || expected
-        3      | true    || 3.0d
-        3.0d   | true    || 3.0d
-        '3'    | true    || 3.0d
-        'abc'  | true    || null
-        true   | true    || null
-        null   | true    || null
-        3      | false   || '3'
-        1.5d   | false   || '1.5'
-        true   | false   || 'true'
-        'red'  | false   || 'red'
-        null   | false   || null
+        scalar     | numeric || expected
+        3          | true    || 3.0d
+        3.0d       | true    || 3.0d
+        '3'        | true    || 3.0d
+        ' 3 '      | true    || 3.0d
+        '-1.5e2'   | true    || -150.0d
+        '.5'       | true    || 0.5d
+        'NaN'      | true    || null
+        'Infinity' | true    || null
+        '1d'       | true    || null
+        '0x10'     | true    || null
+        '3 4'      | true    || null
+        'abc'      | true    || null
+        true       | true    || null
+        null       | true    || null
+        3          | false   || '3'
+        1.5d       | false   || '1.5'
+        true       | false   || 'true'
+        'red'      | false   || 'red'
+        null       | false   || null
 
         mode = numeric ? 'with a number' : 'with a text'
     }

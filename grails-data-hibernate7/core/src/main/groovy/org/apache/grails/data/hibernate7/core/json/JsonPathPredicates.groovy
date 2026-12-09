@@ -50,10 +50,11 @@ import org.grails.orm.hibernate.query.GrailsRLikeFunctionContributor
 class JsonPathPredicates {
 
     /**
-     * The text of a number: every database here reads it with its regular expression operator alike, and it holds no
-     * backslash, which MySQL would read as an escape in a literal.
+     * The text of a number, between spaces as {@link JsonPropertyPath#comparableScalar(Object, boolean)} reads it: every
+     * database here reads it with its regular expression operator alike, and it holds no backslash, which MySQL would
+     * read as an escape in a literal.
      */
-    private static final String NUMBER_PATTERN = '^[-+]?([0-9]+[.]?[0-9]*|[.][0-9]+)([eE][-+]?[0-9]+)?$'
+    private static final String NUMBER_PATTERN = '^ *[-+]?([0-9]+[.]?[0-9]*|[.][0-9]+)([eE][-+]?[0-9]+)? *$'
 
     private final HibernateCriteriaBuilder criteriaBuilder
 
@@ -71,9 +72,11 @@ class JsonPathPredicates {
 
     /**
      * The scalar at a path as text, which a query also sorts by. On some databases, as H2 and MySQL, Hibernate's
-     * {@code json_value} returns the JSON text of an object or an array, which is not a scalar: a text that starts and
-     * ends with the braces of an object or the brackets of an array is therefore read as {@code null}, on every
-     * database alike, and so is a text scalar written that way.
+     * {@code json_value} returns the JSON text of an object or an array, which is not a scalar: a value whose text starts
+     * and ends with the braces of an object or the brackets of an array is therefore read as {@code null}, on every
+     * database alike, when {@code json_query} also finds an object or an array there. A text scalar is a JSON string for
+     * {@code json_query}, which starts with a quote, so a text written as an object or an array is still a text, except
+     * on H2, where Hibernate's emulation of {@code json_query} gives the text without its quotes.
      *
      * @param document the property stored as JSON
      * @param path the path into it
@@ -85,8 +88,10 @@ class JsonPathPredicates {
         Predicate arrayText = criteriaBuilder.and(
                 criteriaBuilder.equal(criteriaBuilder.substring(criteriaBuilder.jsonValue(document, path.jsonPath), 1, 1), '['),
                 criteriaBuilder.like(criteriaBuilder.jsonValue(document, path.jsonPath), '%]'))
+        Expression<String> fragment = criteriaBuilder.jsonQuery(document, path.jsonPath).cast(String)
+        Predicate objectOrArray = criteriaBuilder.substring(fragment, 1, 1).in('{', '[')
         criteriaBuilder.<String> selectCase()
-                .when(criteriaBuilder.or(objectText, arrayText), criteriaBuilder.nullLiteral(String))
+                .when(criteriaBuilder.and(criteriaBuilder.or(objectText, arrayText), objectOrArray), criteriaBuilder.nullLiteral(String))
                 .otherwise(value)
     }
 

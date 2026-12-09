@@ -32,34 +32,16 @@ import org.grails.web.json.JSONObject
 /**
  * Criteria on a value inside a property stored as JSON, named by a path such as {@code attributes.color}.
  *
- * <p>The behaviour chart stores one document for each kind of value at the path {@code attributes.v} and gives
- * the documents each criterion matches. The documents and the chart are plain lists and maps, so that another
- * datastore can store the same documents and replay the same chart. A subclass that overrides
- * {@link #configuration()} replays every feature against another database.</p>
+ * <p>The behaviour chart of the criteria, one document for each kind of value at a path and the documents each
+ * criterion matches, is {@code JsonPathChart} of grails-datamapping-tck, which {@code JsonPathChartSpec} replays on this
+ * datastore as on Hibernate 7 and the in-memory datastore. A subclass that overrides {@link #configuration()} replays
+ * every feature here against another database.</p>
  */
 @Issue('https://github.com/apache/grails-core/issues/14594')
 class H5JsonPathCriteriaSpec extends Specification {
 
     /**
-     * One document for each kind of value at {@code attributes.v}, by the name of its instance.
-     */
-    static final List<Map<String, Object>> CHART_DOCUMENTS = [
-            [name: 'text', attributes: [v: 'red']],
-            [name: 'upper', attributes: [v: 'Red']],
-            [name: 'integer', attributes: [v: 3]],
-            [name: 'decimal', attributes: [v: 3.5]],
-            [name: 'whole', attributes: [v: 3.0]],
-            [name: 'boolean', attributes: [v: true]],
-            [name: 'null', attributes: [v: null]],
-            [name: 'missing', attributes: [w: 1]],
-            [name: 'object', attributes: [v: [a: 1]]],
-            [name: 'array', attributes: [v: [1, 2]]],
-            [name: 'numericText', attributes: [v: '3']],
-            [name: 'noDocument', attributes: null],
-    ].asImmutable()
-
-    /**
-     * The documents of the other features, by the name of their instance.
+     * The documents of the features, by the name of their instance.
      */
     static final List<Map<String, Object>> DOCUMENTS = [
             [name     : 'first',
@@ -82,11 +64,8 @@ class H5JsonPathCriteriaSpec extends Specification {
     void setupSpec() {
         datastore = new HibernateDatastore(DatastoreUtils.createPropertyResolver(configuration() + [
                 'hibernate.session_factory.statement_inspector': sqlCapture,
-        ]), H5JsonPathItem, H5JsonPathDocument, H5JsonPathAuthor, H5JsonPathTextColumn)
-        H5JsonPathItem.withNewTransaction {
-            CHART_DOCUMENTS.each { Map<String, Object> document ->
-                new H5JsonPathItem(document).save(failOnError: true)
-            }
+        ]), H5JsonPathDocument, H5JsonPathAuthor, H5JsonPathTextColumn)
+        H5JsonPathDocument.withNewTransaction {
             DOCUMENTS.each { Map<String, Object> document ->
                 H5JsonPathAuthor author = document.city ? new H5JsonPathAuthor(name: document.name, profile: [city: document.city]).save(failOnError: true) : null
                 new H5JsonPathDocument(
@@ -100,7 +79,7 @@ class H5JsonPathCriteriaSpec extends Specification {
                 ).save(failOnError: true)
                 new H5JsonPathTextColumn(name: document.name, attributes: document.attributes).save(failOnError: true)
             }
-            H5JsonPathItem.withSession { it.flush() }
+            H5JsonPathDocument.withSession { it.flush() }
         }
     }
 
@@ -117,76 +96,6 @@ class H5JsonPathCriteriaSpec extends Specification {
                 'dataSource.dbCreate'   : 'create-drop',
                 'hibernate.hbm2ddl.auto': 'create',
         ]
-    }
-
-    void "#operator #arguments on attributes.v matches #expected"() {
-        expect: 'the criteria builder'
-        names(H5JsonPathItem.withNewSession {
-            H5JsonPathItem.createCriteria().list {
-                delegate."${operator}"('attributes.v', *arguments)
-            }
-        }) == expected
-
-        and: 'a detached criteria'
-        names(H5JsonPathItem.withNewSession {
-            new DetachedCriteria(H5JsonPathItem)."${operator}"('attributes.v', *arguments).list()
-        }) == expected
-
-        where:
-        operator    | arguments        || expected
-        'eq'        | ['red']          || ['text']
-        'eq'        | ['Red']          || ['upper']
-        'eq'        | [3]              || ['integer', 'numericText', 'whole']
-        'eq'        | [3L]             || ['integer', 'numericText', 'whole']
-        'eq'        | [3.0]            || ['integer', 'numericText', 'whole']
-        'eq'        | [3.5]            || ['decimal']
-        'eq'        | [3.5f]           || ['decimal']
-        'eq'        | ['3']            || ['integer', 'numericText']
-        'eq'        | ['3.0']          || ['whole']
-        'eq'        | [true]           || ['boolean']
-        'eq'        | ['true']         || ['boolean']
-        'eq'        | [false]          || []
-        'eq'        | [0]              || []
-        'eq'        | ['{"a":1}']      || []
-        'eq'        | ['[1,2]']        || []
-        'eq'        | [null]           || []
-        'ne'        | ['red']          || ['boolean', 'decimal', 'integer', 'numericText', 'upper', 'whole']
-        'ne'        | [3]              || ['decimal']
-        'gt'        | [3]              || ['decimal']
-        'ge'        | [3]              || ['decimal', 'integer', 'numericText', 'whole']
-        'lt'        | [3.5]            || ['integer', 'numericText', 'whole']
-        'le'        | [3.5]            || ['decimal', 'integer', 'numericText', 'whole']
-        'gt'        | [-1]             || ['decimal', 'integer', 'numericText', 'whole']
-        'gt'        | ['q']            || ['boolean', 'text']
-        'lt'        | ['S']            || ['decimal', 'integer', 'numericText', 'upper', 'whole']
-        'between'   | [3, 3.5]         || ['decimal', 'integer', 'numericText', 'whole']
-        'between'   | ['r', 'u']       || ['boolean', 'text']
-        'in'        | [[3, 'red']]     || ['integer', 'numericText', 'text', 'whole']
-        'in'        | [['Red', true]]  || ['boolean', 'upper']
-        'in'        | [[]]             || []
-        'like'      | ['re%']          || ['text']
-        'like'      | ['R%']           || ['upper']
-        'like'      | ['3%']           || ['decimal', 'integer', 'numericText', 'whole']
-        'like'      | ['_']            || ['integer', 'numericText']
-        'ilike'     | ['RE%']          || ['text', 'upper']
-        'isNull'    | []               || ['array', 'missing', 'noDocument', 'null', 'object']
-        'isNotNull' | []               || ['boolean', 'decimal', 'integer', 'numericText', 'text', 'upper', 'whole']
-    }
-
-    void "#junction on attributes.v matches #expected"() {
-        expect:
-        names(H5JsonPathItem.withNewSession { H5JsonPathItem.createCriteria().list(criteria) }) == expected
-        names(H5JsonPathItem.withNewSession { new DetachedCriteria(H5JsonPathItem).build(criteria).list() }) == expected
-
-        where:
-        junction                                     | criteria                                                                       || expected
-        'not eq'                                     | { not { eq('attributes.v', 'red') } }                                          || ['boolean', 'decimal', 'integer', 'numericText', 'upper', 'whole']
-        'not isNull'                                 | { not { isNull('attributes.v') } }                                             || ['boolean', 'decimal', 'integer', 'numericText', 'text', 'upper', 'whole']
-        'or of eq and isNull'                        | { or { eq('attributes.v', 'red'); isNull('attributes.v') } }                   || ['array', 'missing', 'noDocument', 'null', 'object', 'text']
-        'and of ge and lt'                           | { and { ge('attributes.v', 3); lt('attributes.v', 3.5) } }                     || ['integer', 'numericText', 'whole']
-        'or of a path and an ordinary property'      | { or { eq('attributes.v', 'red'); eq('name', 'decimal') } }                    || ['decimal', 'text']
-        'a path and an ordinary property'            | { ge('attributes.v', 3); ne('name', 'whole') }                                 || ['decimal', 'integer', 'numericText']
-        'not of an or, unknown for a text compared with a number' | { not { or { eq('attributes.v', 3); eq('attributes.v', 'red') } } } || ['decimal']
     }
 
     void "a criterion on #path matches #expected"() {
@@ -410,21 +319,6 @@ class H5JsonPathCriteriaSpec extends Specification {
         void clear() {
             statements.clear()
         }
-    }
-}
-
-@Entity
-class H5JsonPathItem {
-
-    String name
-    Map<String, Object> attributes
-
-    static constraints = {
-        attributes nullable: true
-    }
-
-    static mapping = {
-        attributes type: 'json'
     }
 }
 
