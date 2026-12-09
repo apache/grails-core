@@ -31,7 +31,6 @@ import jakarta.persistence.FetchType
 import org.grails.datastore.mapping.validation.CascadeValidateType
 import org.springframework.beans.MutablePropertyValues
 import org.springframework.validation.DataBinder
-import org.springframework.validation.FieldError
 
 /**
  * Base class for classes returned from {@link org.grails.datastore.mapping.model.PropertyMapping#getMappedForm()}
@@ -352,27 +351,15 @@ class Property implements Cloneable {
      */
     static <T extends Property> T configureExisting(T property, Map config) {
         DataBinder dataBinder = new DataBinder(property)
-        dataBinder.bind(new MutablePropertyValues(config))
-        refuseInvalidCascadeValidate(dataBinder)
+        MutablePropertyValues values = new MutablePropertyValues(config)
+        if (values.contains('cascadeValidate')) {
+            // a binder keeps the exception of a setter in its result, so the mode is set here, where a name that is no mode is refused
+            Object mode = values.getPropertyValue('cascadeValidate').value
+            values.removePropertyValue('cascadeValidate')
+            property.setCascadeValidate(mode == null ? null : String.valueOf(mode))
+        }
+        dataBinder.bind(values)
 
         return property
-    }
-
-    /**
-     * Refuses a mapping whose {@code cascadeValidate} names no mode. A binder collects the exception of a setter in its
-     * binding result instead of throwing it, so a mapping read through one would otherwise succeed and keep the default.
-     *
-     * @param dataBinder A binder that has bound a mapping to a property
-     * @throws IllegalArgumentException when the bound value names no mode
-     */
-    static void refuseInvalidCascadeValidate(DataBinder dataBinder) {
-        FieldError error = dataBinder.bindingResult.getFieldError('cascadeValidate')
-        if (error != null) {
-            String name = error.rejectedValue == null ? null : String.valueOf(error.rejectedValue)
-            CascadeValidateType.fromMappedName(name)
-            // the value names a mode but is not a String, such as a GString or an enum constant, which the binder does not
-            // convert: it is applied by name, as plain assignment applies it
-            ((Property) dataBinder.target).setCascadeValidate(name)
-        }
     }
 }

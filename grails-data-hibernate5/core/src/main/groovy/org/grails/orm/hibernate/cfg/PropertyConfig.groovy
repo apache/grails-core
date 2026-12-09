@@ -312,9 +312,14 @@ class PropertyConfig extends Property {
      */
     static PropertyConfig configureExisting(PropertyConfig property, Map config) {
         DataBinder dataBinder = new DataBinder(property)
-        dataBinder.bind(new MutablePropertyValues(config))
-        // the binder keeps the exception of a setter in its result: a cascadeValidate that names no mode is refused here
-        Property.refuseInvalidCascadeValidate(dataBinder)
+        MutablePropertyValues values = new MutablePropertyValues(config)
+        if (values.contains('cascadeValidate')) {
+            // a binder keeps the exception of a setter in its result, so the mode is set here, where a name that is no mode is refused
+            Object mode = values.getPropertyValue('cascadeValidate').value
+            values.removePropertyValue('cascadeValidate')
+            property.setCascadeValidate(mode == null ? null : String.valueOf(mode))
+        }
+        dataBinder.bind(values)
 
         ColumnConfig cc
         if (property.columns) {

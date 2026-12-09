@@ -82,8 +82,14 @@ class DefaultMappingConfigurationBuilder implements MappingConfigurationBuilder 
                 }
 
                 def binder = new DataBinder(instance)
-                binder.bind(new MutablePropertyValues(args[0]))
-                Property.refuseInvalidCascadeValidate(binder)
+                MutablePropertyValues values = new MutablePropertyValues(args[0])
+                if (values.contains('cascadeValidate')) {
+                    // a binder keeps the exception of a setter in its result, so the mode is set here, where a name that is no mode is refused
+                    Object mode = values.getPropertyValue('cascadeValidate').value
+                    values.removePropertyValue('cascadeValidate')
+                    instance.setCascadeValidate(mode == null ? null : String.valueOf(mode))
+                }
+                binder.bind(values)
                 properties[name] = instance
             }
         }
