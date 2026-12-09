@@ -1192,7 +1192,7 @@ URL mappings have a greedy extension marker.
 
 Scaffolding can prefer namespace-specific scaffolded templates.
 
-- New setting: `grails.scaffolding.enableNamespaceViewDefaults`. The default is `false`, which keeps the previous view resolution.
+- New setting: `grails.scaffolding.enableNamespaceViewDefaults`. The default is `false`, which keeps the previous view resolution. It is listed in the guide's compatibility settings; check the target release's default there before upgrading.
 - When it is `true`, a namespace controller resolves a view in this order: the namespace-specific view (`grails-app/views/admin/event/index.gsp`), the namespace-specific scaffolded template (`src/main/templates/scaffolding/admin/index.gsp`), the non-namespaced view (`grails-app/views/event/index.gsp`), the non-namespaced scaffolded template (`src/main/templates/scaffolding/index.gsp`).
 - Previously a scaffolded view was generated only when no view existed at all, so the non-namespaced view won over the namespace-specific scaffolded template.
 
