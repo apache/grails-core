@@ -34,6 +34,7 @@ import org.apache.tools.ant.filters.ReplaceTokens
 import org.gradle.api.DefaultTask
 import org.gradle.api.GradleException
 import org.gradle.api.JavaVersion
+import org.gradle.api.NamedDomainObjectContainer
 import org.gradle.api.NamedDomainObjectProvider
 import org.gradle.api.Plugin
 import org.gradle.api.Project
@@ -46,6 +47,7 @@ import org.gradle.api.artifacts.ModuleDependency
 import org.gradle.api.attributes.AttributeMatchingStrategy
 import org.gradle.api.file.DuplicatesStrategy
 import org.gradle.api.file.FileCollection
+import org.gradle.api.file.FileCopyDetails
 import org.gradle.api.file.RegularFile
 import org.gradle.api.plugins.ExtraPropertiesExtension
 import org.gradle.api.plugins.GroovyPlugin
@@ -141,6 +143,8 @@ class GrailsGradlePlugin extends GroovyPlugin {
         String grailsVersion = resolveGrailsVersion(project)
 
         enableNative2Ascii(project, grailsVersion)
+
+        configureTestPhaseResources(project, grailsVersion)
 
         configureAssetCompilation(project)
 
@@ -940,6 +944,67 @@ ${importStatements}
     }
 
     /**
+     * The tokens that {@code processResources} replaces in the resources, such as {@code @info.app.version@} in
+     * {@code application.yml}. They are read when the task runs, not when it is configured, so that they have the
+     * version that the build script sets, even if the task was realized before the build script set it.
+     */
+    protected static Provider<Map<String, String>> resolveReplaceTokens(Project project, String grailsVersion) {
+        project.provider {
+            [
+                'info.app.name': project.name,
+                'info.app.version': project.version?.toString(),
+                'info.app.grailsVersion': grailsVersion
+            ] as Map<String, String>
+        }
+    }
+
+    /**
+     * Whether to filter the file to replace the tokens. A file that an earlier filter changes, such as an
+     * {@code expand} of a convention of the build, is filtered without looking for the tokens: Gradle doesn't give its
+     * file, and reading it with {@link FileCopyDetails#open()} would run the earlier filters once more. Those filters
+     * decode and encode it anyway, so a file without tokens is still written as they leave it. Any other file is read
+     * with the charset of the copy and filtered only if it contains a token, so that the others are copied unchanged,
+     * whatever their encoding.
+     */
+    protected static boolean shouldReplaceTokens(FileCopyDetails details, String charset, Map<String, String> replaceTokens) {
+        File file
+        try {
+            file = details.file
+        } catch (UnsupportedOperationException ignored) {
+            return true
+        }
+        String content = new String(file.bytes, charset)
+        return replaceTokens.keySet().any { String token -> content.contains("@${token}@") }
+    }
+
+    /**
+     * The test phases, such as the integration tests, have {@code grails-app/conf} as a resource directory of their
+     * own, which comes before the main resources on their classpath, so replace the tokens in their resources as
+     * {@code processResources} does in the main resources. Otherwise, they read the tokens of {@code application.yml}
+     * instead of the name, version and Grails version of the application. Only the files that contain a token are
+     * filtered, so that the others are copied unchanged, whatever their encoding.
+     */
+    protected void configureTestPhaseResources(Project project, String grailsVersion) {
+        NamedDomainObjectContainer<TestPhase> testPhases = project.extensions.findByName(TestPhasesGradlePlugin.EXTENSION_NAME) as NamedDomainObjectContainer<TestPhase>
+        if (testPhases == null) {
+            return
+        }
+        testPhases.configureEach { TestPhase phase ->
+            SourceSet phaseSourceSet = SourceSets.findSourceSet(project, phase.name)
+            project.tasks.named(phaseSourceSet.processResourcesTaskName, ProcessResources).configure { ProcessResources task ->
+                Provider<Map<String, String>> replaceTokens = resolveReplaceTokens(project, grailsVersion)
+                task.inputs.property('replaceTokens', replaceTokens)
+                task.filesMatching(['**/*.groovy', '**/*.yml', '**/*.xml']) { FileCopyDetails details ->
+                    Map<String, String> tokens = replaceTokens.get()
+                    if (shouldReplaceTokens(details, task.filteringCharset, tokens)) {
+                        details.filter([tokens: tokens], ReplaceTokens)
+                    }
+                }
+            }
+        }
+    }
+
+    /**
      * Enables native2ascii processing of resource bundles
      **/
     @CompileDynamic
@@ -959,11 +1024,8 @@ ${importStatements}
                 }
             }
 
-            Map<String, String> replaceTokens = [
-                'info.app.name': project.name,
-                'info.app.version': project.version?.toString(),
-                'info.app.grailsVersion': grailsVersion
-            ]
+            Provider<Map<String, String>> replaceTokens = resolveReplaceTokens(project, grailsVersion)
+            task.inputs.property('replaceTokens', replaceTokens)
 
             task.from(project.relativePath('src/main/templates')) { spec ->
                 spec.into('META-INF/templates')
@@ -972,18 +1034,24 @@ ${importStatements}
             if (!native2ascii) {
                 task.from(sourceSet.resources) { spec ->
                     spec.include('**/*.properties')
-                    spec.filter(ReplaceTokens, tokens: replaceTokens)
+                    spec.eachFile { FileCopyDetails details ->
+                        details.filter([tokens: replaceTokens.get()], ReplaceTokens)
+                    }
                 }
             } else if (!grailsExt.native2asciiAnt) {
                 task.from(sourceSet.resources) { spec ->
                     spec.include('**/*.properties')
-                    spec.filter(ReplaceTokens, tokens: replaceTokens)
+                    spec.eachFile { FileCopyDetails details ->
+                        details.filter([tokens: replaceTokens.get()], ReplaceTokens)
+                    }
                     spec.filter(EscapeUnicode)
                 }
             }
 
             task.from(sourceSet.resources) { spec ->
-                spec.filter(ReplaceTokens, tokens: replaceTokens)
+                spec.eachFile { FileCopyDetails details ->
+                    details.filter([tokens: replaceTokens.get()], ReplaceTokens)
+                }
                 spec.include('**/*.groovy')
                 spec.include('**/*.yml')
                 spec.include('**/*.xml')

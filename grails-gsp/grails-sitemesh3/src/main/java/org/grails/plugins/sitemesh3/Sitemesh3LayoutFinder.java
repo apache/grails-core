@@ -40,7 +40,6 @@ import grails.util.GrailsClassUtils;
 import grails.util.GrailsNameUtils;
 import grails.util.GrailsStringUtils;
 import org.grails.core.artefact.ControllerArtefactHandler;
-import org.grails.gsp.io.GroovyPageScriptSource;
 import org.grails.io.support.GrailsResourceUtils;
 import org.grails.web.gsp.io.GrailsConventionGroovyPageLocator;
 import org.grails.web.servlet.mvc.GrailsWebRequest;
@@ -70,6 +69,7 @@ public class Sitemesh3LayoutFinder implements DecoratorSelector<SiteMeshContext>
     private static final Logger LOG = LoggerFactory.getLogger(Sitemesh3LayoutFinder.class);
 
     private static final String LAYOUTS_PATH = "/layouts";
+    private static final String VIEW_SUFFIX = ".gsp";
 
     private final GrailsConventionGroovyPageLocator groovyPageLocator;
 
@@ -193,13 +193,14 @@ public class Sitemesh3LayoutFinder implements DecoratorSelector<SiteMeshContext>
             return cached.path;
         }
 
-        String path = pathWithinViews(GrailsResourceUtils.appendPiecesForUri(LAYOUTS_PATH, name));
-        if (path == null || leavesViewsOnceLookedUp(path)) {
+        // The layout is looked up by the path cleanPath makes of the name, the one it was looked up by before, and
+        // only when the locator looks that path up within the views directory.
+        String path = GrailsResourceUtils.cleanPath(GrailsResourceUtils.appendPiecesForUri(LAYOUTS_PATH, name));
+        if (!isLookedUpWithinViews(path)) {
             LOG.debug("Layout name [{}] names no path within the views directory; no layout", name);
             return null;
         }
-        GroovyPageScriptSource view = groovyPageLocator != null ? groovyPageLocator.findViewByPath(path) : null;
-        String resolved = view != null ? path : null;
+        String resolved = groovyPageLocator != null && groovyPageLocator.findViewByPath(path) != null ? path : null;
 
         if (cacheEnabled) {
             namedDecoratorCache.put(name, new LayoutCacheValue(resolved));
@@ -208,19 +209,29 @@ public class Sitemesh3LayoutFinder implements DecoratorSelector<SiteMeshContext>
     }
 
     /**
-     * The layout path with its {@code .} and {@code ..} segments resolved, or {@code null} when it reaches above the
-     * views directory or, once resolved, contains {@code %}. A layout name may use {@code ..} to name a view outside
-     * {@code /layouts}, but not reach above the views directory. The segments are resolved one by one, as the file
-     * system resolves them, a colon included: {@code GrailsResourceUtils.cleanPath} takes whatever precedes a colon
-     * as a prefix it leaves as it is, so a name that steps up and then names a layout within the views directory
-     * would be refused, and one that steps up past a colon would not be resolved at all. A trailing slash is kept, as
-     * {@code cleanPath} keeps it, so {@code main/} does not name {@code main}. The resolved path, not the name, is
-     * what the locator looks up, so {@code theme%/../main} names {@code /layouts/main}, as it did before.
+     * Whether the locator looks a layout path up within the views directory: the path has no {@code %}, which a
+     * resource loader that decodes it would read, as in {@code %2e%2e}, the path with the {@code .gsp} the locator adds
+     * does not step above the views directory once its segments are resolved, as a resource loader resolves them, and
+     * what the locator looks up of that path, which is the path itself unless it starts with a view location prefix,
+     * does not leave the views directory. The locator removes a prefix only from the start of the path it is given, so
+     * {@code /layouts/../WEB-INF2025:main} is looked up as it is, and names {@code WEB-INF2025:main.gsp} in the views
+     * directory.
      */
-    private static String pathWithinViews(String path) {
-        path = path.replace('\\', '/');
+    private static boolean isLookedUpWithinViews(String path) {
+        if (path.indexOf('%') >= 0) {
+            return false;
+        }
+        String lookedUp = path + VIEW_SUFFIX;
+        return resolvedWithinViews(lookedUp) != null && !leavesViewsOnceLookedUp(lookedUp);
+    }
+
+    /**
+     * The path with its {@code .} and {@code ..} segments resolved, as the file system resolves them, or {@code null}
+     * when it steps above the views directory.
+     */
+    private static String resolvedWithinViews(String path) {
         List<String> segments = new ArrayList<>();
-        for (String segment : path.split("/")) {
+        for (String segment : path.replace('\\', '/').split("/")) {
             if (segment.isEmpty() || ".".equals(segment)) {
                 continue;
             }
@@ -233,14 +244,7 @@ public class Sitemesh3LayoutFinder implements DecoratorSelector<SiteMeshContext>
                 segments.add(segment);
             }
         }
-        String resolved = "/" + String.join("/", segments);
-        if (path.endsWith("/") && !segments.isEmpty()) {
-            resolved += "/";
-        }
-        if (resolved.indexOf('%') >= 0) {
-            return null;
-        }
-        return resolved;
+        return "/" + String.join("/", segments);
     }
 
     /**
@@ -249,10 +253,11 @@ public class Sitemesh3LayoutFinder implements DecoratorSelector<SiteMeshContext>
      * of a path such as {@code /WEB-INF../x} or {@code /WEB-INFfile:/x} is no longer a path in the application: it
      * starts with {@code ..}, or has a colon in its first segment, which a resource loader reads as a location of its
      * own, such as {@code file:/x} or {@code classpath:x}. A path that still starts with {@code /}, such as
-     * {@code /layouts/a:b}, is looked up as it is.
+     * {@code /layouts/a:b}, is looked up as it is. The locator adds {@code .gsp} to a path before it removes the
+     * prefixes, so the path is checked with it: {@code /WEB-INF...gsp} is looked up as {@code ...gsp}, a file in the
+     * views directory, while {@code /WEB-INF../x.gsp} is looked up as {@code ../x.gsp}.
      */
-    private static boolean leavesViewsOnceLookedUp(String path) {
-        String lookedUp = path;
+    private static boolean leavesViewsOnceLookedUp(String lookedUp) {
         if (lookedUp.startsWith(GrailsResourceUtils.WEB_INF)) {
             lookedUp = lookedUp.substring(GrailsResourceUtils.WEB_INF.length());
         }
