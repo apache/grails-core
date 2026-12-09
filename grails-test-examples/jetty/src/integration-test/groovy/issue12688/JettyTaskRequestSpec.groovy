@@ -85,12 +85,12 @@ class JettyTaskRequestSpec extends Specification implements HttpClientSupport {
         then:
         response.assertEquals(418, 'answered by the error page')
 
-        and: 'a task started before the exception, a task that only started once Jetty had ended the dispatch, and a task the error page started read the request while the error page answered'
+        and: 'a task started before the exception, a task that only started once Jetty had ended the dispatch, before the error page, and a task the error page started read the request while the error page answered'
         new PollingConditions(timeout: 30).eventually {
             final seen = http('/taskRequest/seen').json()
             assert seen.failedInFilter == [
                     beforeError: [live: 'books', detached: true],
-                    betweenDispatches: [afterDispatchEnded: true, live: 'books', detached: true],
+                    betweenDispatches: [afterDispatchEnded: true, startedBeforeErrorPage: true, live: 'books', detached: true],
                     fromErrorPage: [live: 'books', detached: true]
             ]
         }

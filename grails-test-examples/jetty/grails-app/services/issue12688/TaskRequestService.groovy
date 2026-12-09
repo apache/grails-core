@@ -89,6 +89,8 @@ class TaskRequestService {
             final result = [afterDispatchEnded: dispatchEnded.count == 0] as Map<String, Object>
             taskStarted.countDown()
             run.answering.await(10, TimeUnit.SECONDS)
+            // Whether the listener held Jetty until the task had started, so the task started before the error page
+            result.startedBeforeErrorPage = request.getAttribute(DispatchEndedListener.HELD_UNTIL_TASK_STARTED)
             result.putAll(readThenAwaitCompletion(run.read))
             run.seen.betweenDispatches = result
         }
