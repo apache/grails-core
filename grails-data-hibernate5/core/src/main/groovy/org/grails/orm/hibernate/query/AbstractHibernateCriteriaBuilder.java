@@ -72,6 +72,7 @@ import org.hibernate.type.Type;
 import org.springframework.beans.BeanUtils;
 import org.springframework.core.convert.ConversionService;
 
+import org.apache.grails.data.hibernate5.core.json.JsonPathCriterion;
 import org.grails.datastore.gorm.finders.DynamicFinder;
 import org.grails.datastore.mapping.model.PersistentEntity;
 import org.grails.datastore.mapping.model.PersistentProperty;
@@ -1089,6 +1090,10 @@ public abstract class AbstractHibernateCriteriaBuilder extends GroovyObjectSuppo
                     propertyName + "] and value [" + propertyValue + "] not allowed here."));
         }
 
+        if (addJsonPathCriterion(new Query.GreaterThan(propertyName, propertyValue), null)) {
+            return this;
+        }
+
         propertyName = calculatePropertyName(propertyName);
         propertyValue = calculatePropertyValue(propertyValue);
 
@@ -1119,6 +1124,10 @@ public abstract class AbstractHibernateCriteriaBuilder extends GroovyObjectSuppo
                     propertyName + "] and value [" + propertyValue + "] not allowed here."));
         }
 
+        if (addJsonPathCriterion(new Query.GreaterThanEquals(propertyName, propertyValue), null)) {
+            return this;
+        }
+
         propertyName = calculatePropertyName(propertyName);
         propertyValue = calculatePropertyValue(propertyValue);
 
@@ -1145,6 +1154,10 @@ public abstract class AbstractHibernateCriteriaBuilder extends GroovyObjectSuppo
                     propertyName + "] and value [" + propertyValue + "] not allowed here."));
         }
 
+        if (addJsonPathCriterion(new Query.LessThan(propertyName, propertyValue), null)) {
+            return this;
+        }
+
         propertyName = calculatePropertyName(propertyName);
         propertyValue = calculatePropertyValue(propertyValue);
         Criterion lt;
@@ -1168,6 +1181,10 @@ public abstract class AbstractHibernateCriteriaBuilder extends GroovyObjectSuppo
         if (!validateSimpleExpression()) {
             throwRuntimeException(new IllegalArgumentException("Call to [le] with propertyName [" +
                     propertyName + "] and value [" + propertyValue + "] not allowed here."));
+        }
+
+        if (addJsonPathCriterion(new Query.LessThanEquals(propertyName, propertyValue), null)) {
+            return this;
         }
 
         propertyName = calculatePropertyName(propertyName);
@@ -1212,12 +1229,18 @@ public abstract class AbstractHibernateCriteriaBuilder extends GroovyObjectSuppo
     }
 
     public org.grails.datastore.mapping.query.api.Criteria isNull(String property) {
+        if (addJsonPathCriterion(new Query.IsNull(property), null)) {
+            return this;
+        }
         String propertyName = calculatePropertyName(property);
         addToCriteria(Restrictions.isNull(propertyName));
         return this;
     }
 
     public org.grails.datastore.mapping.query.api.Criteria isNotNull(String property) {
+        if (addJsonPathCriterion(new Query.IsNotNull(property), null)) {
+            return this;
+        }
         String propertyName = calculatePropertyName(property);
         addToCriteria(Restrictions.isNotNull(propertyName));
         return this;
@@ -1296,6 +1319,10 @@ public abstract class AbstractHibernateCriteriaBuilder extends GroovyObjectSuppo
                     propertyName + "] and value [" + propertyValue + "] not allowed here."));
         }
 
+        if (addJsonPathCriterion(new Query.Equals(propertyName, propertyValue), params)) {
+            return this;
+        }
+
         propertyName = calculatePropertyName(propertyName);
         propertyValue = calculatePropertyValue(propertyValue);
         Criterion eq;
@@ -1371,6 +1398,10 @@ public abstract class AbstractHibernateCriteriaBuilder extends GroovyObjectSuppo
                     propertyName + "] and value [" + propertyValue + "] not allowed here."));
         }
 
+        if (addJsonPathCriterion(new Query.Like(propertyName, String.valueOf(propertyValue)), null)) {
+            return this;
+        }
+
         propertyName = calculatePropertyName(propertyName);
         propertyValue = calculatePropertyValue(propertyValue);
         addToCriteria(Restrictions.like(propertyName, propertyValue));
@@ -1399,6 +1430,10 @@ public abstract class AbstractHibernateCriteriaBuilder extends GroovyObjectSuppo
                     propertyName + "] and value [" + propertyValue + "] not allowed here."));
         }
 
+        if (addJsonPathCriterion(new Query.ILike(propertyName, String.valueOf(propertyValue)), null)) {
+            return this;
+        }
+
         propertyName = calculatePropertyName(propertyName);
         propertyValue = calculatePropertyValue(propertyValue);
         addToCriteria(Restrictions.ilike(propertyName, propertyValue));
@@ -1417,6 +1452,10 @@ public abstract class AbstractHibernateCriteriaBuilder extends GroovyObjectSuppo
         if (!validateSimpleExpression()) {
             throwRuntimeException(new IllegalArgumentException("Call to [in] with propertyName [" +
                     propertyName + "] and values [" + values + "] not allowed here."));
+        }
+
+        if (addJsonPathCriterion(new Query.In(propertyName, values == null ? Collections.emptyList() : values), null)) {
+            return this;
         }
 
         // Preserve the original property name before alias prefix is applied,
@@ -1485,6 +1524,10 @@ public abstract class AbstractHibernateCriteriaBuilder extends GroovyObjectSuppo
         if (!validateSimpleExpression()) {
             throwRuntimeException(new IllegalArgumentException("Call to [in] with propertyName [" +
                     propertyName + "] and values [" + values + "] not allowed here."));
+        }
+
+        if (addJsonPathCriterion(new Query.In(propertyName, values == null ? Collections.emptyList() : Arrays.asList(values)), null)) {
+            return this;
         }
 
         // Preserve the original property name before alias prefix is applied,
@@ -1896,6 +1939,10 @@ public abstract class AbstractHibernateCriteriaBuilder extends GroovyObjectSuppo
                     propertyName + "] and value [" + propertyValue + "] not allowed here."));
         }
 
+        if (addJsonPathCriterion(new Query.NotEquals(propertyName, propertyValue), null)) {
+            return this;
+        }
+
         propertyName = calculatePropertyName(propertyName);
         propertyValue = calculatePropertyValue(propertyValue);
         addToCriteria(Restrictions.ne(propertyName, propertyValue));
@@ -1919,6 +1966,10 @@ public abstract class AbstractHibernateCriteriaBuilder extends GroovyObjectSuppo
                     propertyName + "]  not allowed here."));
         }
 
+        if (addJsonPathCriterion(new Query.Between(propertyName, lo, hi), null)) {
+            return this;
+        }
+
         propertyName = calculatePropertyName(propertyName);
         addToCriteria(Restrictions.between(propertyName, lo, hi));
         return this;
@@ -1930,6 +1981,29 @@ public abstract class AbstractHibernateCriteriaBuilder extends GroovyObjectSuppo
 
     protected boolean validateSimpleExpression() {
         return criteria != null;
+    }
+
+    /**
+     * Adds a criterion on the scalar at a path into a property stored as JSON, as in {@code attributes.color},
+     * when the property name of a criterion leads into one.
+     *
+     * @param criterion the criterion
+     * @param params the parameters of the criterion, or {@code null}
+     * @return whether the criterion is on such a path, and was added
+     */
+    @SuppressWarnings("rawtypes")
+    private boolean addJsonPathCriterion(Query.Criterion criterion, Map params) {
+        PersistentEntity entity = datastore == null ? null : datastore.getMappingContext().getPersistentEntity(targetClass.getName());
+        Criterion jsonPathCriterion = JsonPathCriterion.from(entity, criterion, getLastAlias());
+        if (jsonPathCriterion == null) {
+            return false;
+        }
+        if (params != null && Boolean.TRUE.equals(params.get("ignoreCase"))) {
+            throwRuntimeException(new IllegalArgumentException("[ignoreCase] is not supported on the path [" +
+                    ((Query.PropertyNameCriterion) criterion).getProperty() + "] into a property stored as JSON, use [ilike]"));
+        }
+        addToCriteria(jsonPathCriterion);
+        return true;
     }
 
     @Override
@@ -2259,6 +2333,10 @@ public abstract class AbstractHibernateCriteriaBuilder extends GroovyObjectSuppo
                 if (!(value instanceof String)) {
                     throwRuntimeException(new IllegalArgumentException("call to [" + name + "] with value [" +
                             value + "] requires a String value."));
+                }
+                if ((name.equals(IS_NULL) || name.equals(IS_NOT_NULL)) && addJsonPathCriterion(
+                        name.equals(IS_NULL) ? new Query.IsNull((String) value) : new Query.IsNotNull((String) value), null)) {
+                    return name;
                 }
                 String propertyName = calculatePropertyName((String) value);
                 if (name.equals(IS_NULL)) {

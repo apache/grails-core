@@ -82,6 +82,41 @@ class H5JsonDialectColumnSpec extends Specification {
         SQLServer2012Dialect | ';MODE=MSSQLServer' || 'varchar(MAX)'     | 'CHARACTER VARYING 1000000000'
     }
 
+    void "with #dialect.simpleName a criterion on a path into a JSON value fails and names the databases that support one"() {
+        given:
+        HibernateDatastore datastore = new HibernateDatastore(DatastoreUtils.createPropertyResolver([
+                'dataSource.url'        : "jdbc:h2:mem:h5JsonDialectPath${dialect.simpleName}${mode};LOCK_TIMEOUT=10000".toString(),
+                'dataSource.dialect'    : dialect.name,
+                'dataSource.dbCreate'   : 'create-drop',
+                'hibernate.hbm2ddl.auto': 'create',
+        ]), H5JsonDialectThing)
+
+        when:
+        H5JsonDialectThing.withNewSession {
+            H5JsonDialectThing.createCriteria().list { eq('attributes.color', 'red') }
+        }
+
+        then:
+        Exception e = thrown()
+        H5JsonPathCriteriaSpec.messages(e).any {
+            it.contains("A criterion on the path [attributes.color] into a property stored as JSON is not supported with the dialect [${dialect.name}]") &&
+                    it.contains('PostgreSQL, MySQL, MariaDB, H2, Oracle and SQL Server')
+        }
+
+        and: 'a criterion on the whole property is not one on a path'
+        H5JsonDialectThing.withNewSession {
+            H5JsonDialectThing.createCriteria().list { isNotNull('attributes') }
+        } == []
+
+        cleanup:
+        datastore?.close()
+
+        where:
+        dialect     | mode
+        DB2Dialect  | ';MODE=DB2'
+        HSQLDialect | ';MODE=HSQLDB'
+    }
+
     private String columnTypeOf(String column) {
         String type = null
         H5JsonDialectThing.withNewSession { Session session ->

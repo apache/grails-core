@@ -79,6 +79,11 @@ class JsonUserType implements UserType, ParameterizedType {
     public static final String BINDING = 'binding'
 
     /**
+     * The parameter that holds the SQL type of the column, which a criterion on a path into the document reads it by.
+     */
+    public static final String COLUMN_TYPE = 'columnType'
+
+    /**
      * Binds a document as text.
      */
     public static final String BIND_TEXT = 'text'
@@ -104,6 +109,7 @@ class JsonUserType implements UserType, ParameterizedType {
     private JsonValueCodec codec
     private String binding = BIND_TEXT
     private int sqlType = Types.VARCHAR
+    private String columnType
 
     /**
      * The SQL type of a column that stores JSON documents, when the mapping names none.
@@ -170,7 +176,15 @@ class JsonUserType implements UserType, ParameterizedType {
         Object sharedCodec = parameters?.get(CODEC)
         codec = sharedCodec instanceof JsonValueCodec ? (JsonValueCodec) sharedCodec : new JsonValueCodec()
         binding = parameters?.getProperty(BINDING) ?: BIND_TEXT
+        columnType = parameters?.getProperty(COLUMN_TYPE)
         sqlType = binding == BIND_OTHER ? Types.OTHER : binding == BIND_BYTES ? Types.VARBINARY : Types.VARCHAR
+    }
+
+    /**
+     * @return the SQL type of the column, or {@code null} when it is not known
+     */
+    String getColumnType() {
+        columnType
     }
 
     @Override

@@ -31,6 +31,7 @@ import org.hibernate.criterion.Property;
 import org.hibernate.criterion.Restrictions;
 import org.hibernate.criterion.Subqueries;
 
+import org.apache.grails.data.hibernate5.core.json.JsonPathCriterion;
 import org.grails.datastore.gorm.query.criteria.DetachedAssociationCriteria;
 import org.grails.datastore.mapping.model.PersistentEntity;
 import org.grails.datastore.mapping.model.types.Association;
@@ -549,6 +550,11 @@ public abstract class AbstractHibernateCriterionAdapter {
             Junction conjunction, String alias) {
 
         for (Query.Criterion subCriterion : existing) {
+            Criterion jsonPathCriterion = JsonPathCriterion.from(entity, subCriterion, alias);
+            if (jsonPathCriterion != null) {
+                conjunction.add(jsonPathCriterion);
+                continue;
+            }
             if (subCriterion instanceof Query.PropertyCriterion) {
                 Query.PropertyCriterion pc = (Query.PropertyCriterion) subCriterion;
                 if (pc.getValue() instanceof QueryableCriteria) {
@@ -574,6 +580,10 @@ public abstract class AbstractHibernateCriterionAdapter {
     }
 
     public org.hibernate.criterion.Criterion toHibernateCriterion(AbstractHibernateQuery hibernateQuery, Query.Criterion criterion, String alias) {
+        Criterion jsonPathCriterion = JsonPathCriterion.from(hibernateQuery.getEntity(), criterion, alias);
+        if (jsonPathCriterion != null) {
+            return jsonPathCriterion;
+        }
         final CriterionAdaptor criterionAdaptor = criterionAdaptors.get(criterion.getClass());
         if (criterionAdaptor != null) {
             return criterionAdaptor.toHibernateCriterion(hibernateQuery, criterion, alias);

@@ -3120,6 +3120,7 @@ public class GrailsDomainBinder implements MetadataContributor {
         parameters.put(JsonUserType.VALUE_TYPE, JsonValueCodec.typeOf(property));
         parameters.put(JsonUserType.CODEC, jsonValueCodec);
         parameters.setProperty(JsonUserType.BINDING, JsonUserType.bindingOf(dialect, sqlType));
+        parameters.setProperty(JsonUserType.COLUMN_TYPE, sqlType);
         return parameters;
     }
 
