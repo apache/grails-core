@@ -615,7 +615,8 @@ public class DetachedCriteriaTransformer extends ClassCodeVisitorSupport {
      *
      * @param reservedNames The names of the parameters of the method, which the transformation does not use for a variable of its own
      */
-    public void transformClosureExpression(ClassNode classNode, ClosureExpression closureExpression, Collection<String> reservedNames) {
+    // package-private: the data service implementers read it by reflection, as the patch line adds no public member
+    void transformClosureExpression(ClassNode classNode, ClosureExpression closureExpression, Collection<String> reservedNames) {
         Set<String> previous = this.reservedParameterNames;
         try {
             this.reservedParameterNames = new HashSet<>(reservedNames);
@@ -1477,7 +1478,8 @@ public class DetachedCriteriaTransformer extends ClassCodeVisitorSupport {
     }
 
     private ClosureExpression projectionsOnParameter(String functionName, String aggregatePropertyName, VariableScope variableScope) {
-        Parameter criteria = new Parameter(getParameterizedDetachedCriteriaClassNode(null), subqueryParameterName(variableScope));
+        // getProjectionList is declared by AbstractDetachedCriteria, so any criteria that builds the subquery fits the parameter
+        Parameter criteria = new Parameter(ClassHelper.makeWithoutCaching("org.grails.datastore.gorm.query.criteria.AbstractDetachedCriteria"), subqueryParameterName(variableScope));
         VariableScope scope = new VariableScope(variableScope);
         scope.putDeclaredVariable(criteria);
         MethodCallExpression projectionList = new MethodCallExpression(new VariableExpression(criteria), "getProjectionList",
