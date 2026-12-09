@@ -65,6 +65,7 @@ import org.hibernate.criterion.SimpleExpression;
 import org.hibernate.criterion.Subqueries;
 import org.hibernate.engine.spi.SessionFactoryImplementor;
 import org.hibernate.internal.CriteriaImpl;
+import org.hibernate.persister.entity.EntityPersister;
 import org.hibernate.transform.ResultTransformer;
 import org.hibernate.type.ManyToOneType;
 import org.hibernate.type.Type;
@@ -1634,7 +1635,10 @@ public abstract class AbstractHibernateCriteriaBuilder extends GroovyObjectSuppo
      * <code>createAlias('author', 'author', JoinType.LEFT_OUTER_JOIN)</code>. Hibernate resolves such a
      * path through the alias, also when the alias has the name of an association of the queried
      * class, and reads the identifier from the foreign key, so the order does not join the association,
-     * as for an alias that the builder records.
+     * as for an alias that the builder records. Hibernate also reads the identifier under the name
+     * <code>id</code>, whatever the name of the identifier property, unless the associated class has
+     * another property of that name. A foreign key that refers to a unique key of the associated class,
+     * not to its identifier, does not hold the identifier, so such an association is joined.
      */
     private boolean isIdentifierThroughUnrecordedAlias(RequestedOrder requested) {
         String[] tokens = requested.tokens;
@@ -1650,7 +1654,18 @@ public abstract class AbstractHibernateCriteriaBuilder extends GroovyObjectSuppo
             PersistentProperty property = entity != null ? entity.getPropertyByName(association) : null;
             entity = property instanceof Association ? ((Association) property).getAssociatedEntity() : null;
         }
-        return entity != null && isAssociationIdentifier(entity.getJavaClass(), Arrays.copyOfRange(tokens, 1, tokens.length));
+        PersistentProperty property = entity != null ? entity.getPropertyByName(tokens[1]) : null;
+        if (!(property instanceof ToOne) || property instanceof Embedded) {
+            return false;
+        }
+        PersistentEntity associatedEntity = ((ToOne) property).getAssociatedEntity();
+        PersistentProperty identity = associatedEntity != null ? associatedEntity.getIdentity() : null;
+        if (identity == null || !identity.getName().equals(tokens[2]) &&
+                !(EntityPersister.ENTITY_ID.equals(tokens[2]) && associatedEntity.getPropertyByName(EntityPersister.ENTITY_ID) == null)) {
+            return false;
+        }
+        Type type = ((SessionFactoryImplementor) sessionFactory).getMetamodel().entityPersister(entity.getName()).getPropertyType(tokens[1]);
+        return type instanceof ManyToOneType && ((ManyToOneType) type).isReferenceToPrimaryKey();
     }
 
     /**
