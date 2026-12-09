@@ -26,7 +26,11 @@ import jakarta.servlet.Filter
 import grails.core.DefaultGrailsApplication
 import grails.core.GrailsApplication
 
+import org.springframework.boot.ApplicationContextFactory
+import org.springframework.boot.SpringApplication
+import org.springframework.boot.WebApplicationType
 import org.springframework.boot.autoconfigure.AutoConfigurations
+import org.springframework.boot.autoconfigure.ImportAutoConfiguration
 import org.springframework.boot.servlet.autoconfigure.HttpEncodingAutoConfiguration
 import org.springframework.boot.servlet.autoconfigure.MultipartAutoConfiguration
 import org.springframework.boot.test.context.runner.WebApplicationContextRunner
@@ -37,10 +41,13 @@ import org.springframework.boot.webmvc.autoconfigure.DispatcherServletRegistrati
 import org.springframework.boot.webmvc.autoconfigure.WebMvcAutoConfiguration
 import org.springframework.context.ApplicationContext
 import org.springframework.context.ConfigurableApplicationContext
+import org.springframework.context.annotation.Bean
+import org.springframework.context.annotation.Configuration
 import org.springframework.mock.web.MockHttpServletRequest
 import org.springframework.mock.web.MockHttpServletResponse
 import org.springframework.mock.web.MockServletContext
 import org.springframework.web.context.WebApplicationContext
+import org.springframework.web.context.support.GenericWebApplicationContext
 import org.springframework.web.context.support.StaticWebApplicationContext
 import org.springframework.web.filter.CharacterEncodingFilter
 import org.springframework.web.filter.RequestContextFilter
@@ -160,6 +167,27 @@ class ControllersAutoConfigurationSpec extends Specification {
                 }
     }
 
+    void 'an application with a leftover grails.controllers.upload property starts and keeps the Boot multipart limits'() {
+        given: 'an application run the way Spring Boot runs it, with the environment post processors of the classpath'
+        def application = new SpringApplication(MultipartApplication).tap {
+            webApplicationType = WebApplicationType.SERVLET
+            applicationContextFactory = { type -> new GenericWebApplicationContext(new MockServletContext()) } as ApplicationContextFactory
+        }
+
+        when: 'the application is started with the Grails 7 upload settings'
+        def context = application.run(
+                '--grails.controllers.upload.maxFileSize=20000000',
+                '--grails.controllers.upload.maxRequestSize=20000000')
+
+        then: 'startup does not fail and the dispatcher servlet keeps the limits of spring.servlet.multipart'
+        def multipartConfig = context.getBean(DispatcherServletRegistrationBean).multipartConfig
+        multipartConfig.maxFileSize == 1024 * 1024
+        multipartConfig.maxRequestSize == 10 * 1024 * 1024
+
+        cleanup:
+        context?.close()
+    }
+
     void 'a user-defined GrailsWebMvcConfigurer bean makes the auto-configured webMvcConfig back off'() {
         given: 'a user-defined web MVC configurer'
         def userConfigurer = new ControllersAutoConfiguration.GrailsWebMvcConfigurer(0, false, '/custom/**')
@@ -268,5 +296,15 @@ class ControllersAutoConfigurationSpec extends Specification {
         new ServletContextInitializerBeans(context.beanFactory)
                 .findAll { it instanceof AbstractFilterRegistrationBean }
                 .collect { ((AbstractFilterRegistrationBean) it).filter }
+    }
+
+    @Configuration(proxyBeanMethods = false)
+    @ImportAutoConfiguration([ControllersAutoConfiguration, WebMvcAutoConfiguration, MultipartAutoConfiguration])
+    static class MultipartApplication {
+
+        @Bean
+        GrailsApplication grailsApplication() {
+            new DefaultGrailsApplication()
+        }
     }
 }
