@@ -51,6 +51,7 @@ Use the published Grails documentation as the source of truth before changing an
 |-----|---------|
 | `https://grails.apache.org/docs/<version>/guide/upgrading.html#upgrading100x` | Main Grails 9 to Grails 10 upgrade guide |
 | `https://grails.apache.org/docs/<version>/guide/upgrading.html#upgrading90x` | Grails 8 to Grails 9 upgrade guide, which announces the defaults Grails 10 changes |
+| `https://grails.apache.org/docs/<version>/guide/upgrading.html#upgrading91x` | Grails 9.0 to Grails 9.1 upgrade guide, for an application that is not on the last Grails 9 release yet |
 | `https://grails.apache.org/docs/<version>/guide/introduction.html#whatsNew` | Feature and platform overview |
 | `https://grails.apache.org/docs/<version>/guide/introduction.html#dependencyUpgrades` | Platform dependency baseline |
 | `https://grails.apache.org/docs/<version>/ref/Versions/Grails%20BOM.html` | Dependency versions of the Grails BOM |
