@@ -156,8 +156,11 @@ ext {
             // release will move. 4.1.137.Final and later fix CVE-2026-75595 (SNI routing bypass via a fragmented
             // TLS ClientHello) and the SPDY, HTTP/2 and CORS advisories against 4.1.135.Final. 4.1.140.Final adds
             // eight more security fixes, and 4.1.141.Final restores the glibc requirement of the native transports
-            // that 4.1.140.Final raised to 2.33 by mistake.
-            'netty.version'                 : '4.1.141.Final',
+            // that 4.1.140.Final raised to 2.33 by mistake. 4.1.142.Final fixes 15 more advisories, among them HTTP
+            // request smuggling after a rejected Expect (CVE-2026-147420), a buffer overflow in
+            // AdaptivePoolingAllocator (CVE-2026-147409) and CAs that OpenSSL TRUSTED CERTIFICATE restrictions reject
+            // becoming trust anchors (CVE-2026-147407).
+            'netty.version'                 : '4.1.142.Final',
             'nimbus-jose-jwt.version'       : '10.5',
             'opentelemetry.version'         : '1.62.0',
             'plexus-utils.version'          : '4.0.3',
