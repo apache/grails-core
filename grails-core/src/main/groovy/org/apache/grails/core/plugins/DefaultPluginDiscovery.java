@@ -736,14 +736,16 @@ public class DefaultPluginDiscovery implements PluginDiscovery {
         var registered = new ArrayList<PluginInfo>();
         for (var pluginClass : pluginClasses) {
             var pluginInfo = PluginUtils.createPluginInfo(pluginClass);
-            ClassLoader pluginLoader = pluginClass.getClassLoader() != null ? pluginClass.getClassLoader() : classLoader;
-            ResourceLoader pluginResourceLoader = pluginLoader == classLoader ?
-                    resourceLoader : new DefaultResourceLoader(pluginLoader);
-            MetadataReaderFactory pluginMetadataReaderFactory = pluginLoader == classLoader ?
+            ClassLoader pluginClassLoader = pluginClass.getClassLoader();
+            ClassLoader effectiveLoader = (pluginClassLoader != null && isAncestorClassLoader(classLoader, pluginClassLoader)) ?
+                    pluginClassLoader : classLoader;
+            ResourceLoader pluginResourceLoader = effectiveLoader == classLoader ?
+                    resourceLoader : new DefaultResourceLoader(effectiveLoader);
+            MetadataReaderFactory pluginMetadataReaderFactory = effectiveLoader == classLoader ?
                     metadataReaderFactory : new CachingMetadataReaderFactory(pluginResourceLoader);
             PluginConditionEvaluator.Evaluation evaluation = PluginConditionEvaluator.evaluate(
                     pluginInfo.getName(), pluginClass, pluginMetadataReaderFactory, environment,
-                    pluginResourceLoader, pluginLoader);
+                    pluginResourceLoader, effectiveLoader);
             if (!evaluation.matched()) {
                 String reason = evaluation.reason() != null ? evaluation.reason() : "condition did not match";
                 LOG.info("Grails plugin [{}] was not loaded because its @Conditional annotations did not match: {}",
@@ -762,6 +764,17 @@ public class DefaultPluginDiscovery implements PluginDiscovery {
      *
      * @return the thread context class loader, or this class's loader if the thread context loader is not set
      */
+    private static boolean isAncestorClassLoader(ClassLoader candidateAncestor, ClassLoader descendant) {
+        ClassLoader current = descendant;
+        while (current != null) {
+            if (current == candidateAncestor) {
+                return true;
+            }
+            current = current.getParent();
+        }
+        return false;
+    }
+
     private ClassLoader resolveClassLoader() {
         var classLoader = Thread.currentThread().getContextClassLoader();
         if (classLoader == null) {
