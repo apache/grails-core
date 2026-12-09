@@ -27,8 +27,8 @@ import jakarta.servlet.http.HttpServletResponse
 import org.springframework.web.filter.OncePerRequestFilter
 
 /**
- * Starts a task during a request, then fails, as a filter can, so the exception reaches the container, which answers
- * it with the error page.
+ * Starts tasks during a request, then fails, as a filter can, so the exception reaches the container, which answers
+ * it with the error page. One of the tasks only starts once Jetty has ended the dispatch, before the error page.
  */
 @CompileStatic
 class TaskRequestFailureFilter extends OncePerRequestFilter {
@@ -40,8 +40,9 @@ class TaskRequestFailureFilter extends OncePerRequestFilter {
         final run = request.getParameter('run')
         request.setAttribute('model', 'books')
         request.setAttribute('run', run)
-        taskRequestService.startBeforeError(run)
-        throw new TaskRequestFailure('failed once a task has started')
+        taskRequestService.startBeforeError(run, 3)
+        taskRequestService.startBetweenDispatches(run, request)
+        throw new TaskRequestFailure('failed once tasks have started')
     }
 
     static class TaskRequestFailure extends RuntimeException {

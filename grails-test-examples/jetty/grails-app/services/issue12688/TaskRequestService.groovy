@@ -22,6 +22,9 @@ import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 
+import jakarta.servlet.http.HttpServletRequest
+
+import org.springframework.core.task.TaskDecorator
 import org.springframework.validation.BindingResult
 
 import grails.async.Promises
@@ -32,6 +35,8 @@ import org.grails.web.servlet.mvc.GrailsWebRequest
  * Starts tasks during a request and keeps what they saw, while the request is live and once it has completed.
  */
 class TaskRequestService {
+
+    TaskDecorator grailsWebRequestTaskDecorator
 
     final Map<String, Map<String, Object>> seen = new ConcurrentHashMap<>()
 
@@ -61,13 +66,35 @@ class TaskRequestService {
 
     // A task started before the request answers with an error: it reads the request while the error page answers it,
     // then waits until the container is done with the request
-    void startBeforeError(String name) {
-        final run = new ErrorRun()
+    void startBeforeError(String name, int readers = 2) {
+        final run = new ErrorRun(readers)
         errorRuns[name] = run
         seen[name] = run.seen
         Promises.task {
             run.answering.await(10, TimeUnit.SECONDS)
             run.seen.beforeError = readThenAwaitCompletion(run.read)
+        }
+    }
+
+    // A task decorated before an exception ends the dispatch, which only starts once Jetty has ended that dispatch,
+    // before it dispatches the error page: it reads the request while the error page answers it, then waits until the
+    // container is done with the request
+    void startBetweenDispatches(String name, HttpServletRequest request) {
+        final run = errorRuns[name]
+        final dispatchEnded = new CountDownLatch(1)
+        final taskStarted = new CountDownLatch(1)
+        request.setAttribute(DispatchEndedListener.LATCH, dispatchEnded)
+        request.setAttribute(DispatchEndedListener.TASK_STARTED, taskStarted)
+        final task = grailsWebRequestTaskDecorator.decorate {
+            final result = [afterDispatchEnded: dispatchEnded.count == 0] as Map<String, Object>
+            taskStarted.countDown()
+            run.answering.await(10, TimeUnit.SECONDS)
+            result.putAll(readThenAwaitCompletion(run.read))
+            run.seen.betweenDispatches = result
+        }
+        Thread.start {
+            dispatchEnded.await(10, TimeUnit.SECONDS)
+            task.run()
         }
     }
 
@@ -102,6 +129,10 @@ class TaskRequestService {
 
         final Map<String, Object> seen = new ConcurrentHashMap<>()
         final CountDownLatch answering = new CountDownLatch(1)
-        final CountDownLatch read = new CountDownLatch(2)
+        final CountDownLatch read
+
+        ErrorRun(int readers) {
+            read = new CountDownLatch(readers)
+        }
     }
 }

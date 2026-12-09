@@ -27,6 +27,7 @@ import java.util.function.UnaryOperator
 import org.springframework.beans.factory.BeanRegistrar
 import org.springframework.beans.factory.BeanRegistry
 import org.springframework.beans.factory.NoSuchBeanDefinitionException
+import org.springframework.boot.web.servlet.ServletContextInitializer
 import org.springframework.boot.web.servlet.ServletListenerRegistrationBean
 import org.springframework.core.env.Environment
 import org.springframework.core.task.AsyncTaskExecutor
@@ -65,6 +66,9 @@ class ControllersAsyncGrailsPlugin extends Plugin {
             }
             registry.registerBean('grailsTaskRequestListener', ServletListenerRegistrationBean) {
                 it.supplier { new ServletListenerRegistrationBean<TaskRequestListener>(new TaskRequestListener()) }
+            }
+            registry.registerBean('grailsJettyExceptionFilterRegistration', ServletContextInitializer) {
+                it.supplier { new JettyExceptionFilter.Registration() }
             }
             registry.registerBean('grailsPromiseExecutor', AsyncTaskExecutor) {
                 it.fallback()

@@ -23,12 +23,16 @@ import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 
 import jakarta.servlet.AsyncEvent
+import jakarta.servlet.FilterChain
+import jakarta.servlet.ServletRequest
 import jakarta.servlet.ServletRequestEvent
+import jakarta.servlet.ServletResponse
 import jakarta.servlet.http.HttpServletRequest
 import jakarta.servlet.http.HttpServletRequestWrapper
 
 import org.springframework.mock.web.MockHttpServletRequest
 import org.springframework.mock.web.MockHttpServletResponse
+import org.springframework.core.Ordered
 import org.springframework.mock.web.MockServletContext
 import org.springframework.web.context.request.RequestContextHolder
 import org.springframework.web.context.request.async.StandardServletAsyncWebRequest
@@ -370,8 +374,112 @@ class GrailsWebRequestTaskDecoratorSpec extends Specification {
     }
 
     @Issue('https://github.com/apache/grails-core/issues/15851')
-    void 'a task has its request again while Jetty answers an exception that ended a dispatch with the error page'() {
-        given: 'a task started before an exception ends the dispatch'
+    void 'a task that starts once Jetty has ended a dispatch that an exception ended has its request while the error page answers'() {
+        given: 'a task started before an exception ends the dispatch, which only runs its work once the error page answers'
+        final request = bindRecyclableWebRequest()
+        final seen = [:]
+        final started = new CountDownLatch(1)
+        final answering = new CountDownLatch(1)
+        final decorated = new GrailsWebRequestTaskDecorator().decorate {
+            started.countDown()
+            answering.await(10, TimeUnit.SECONDS)
+            seen.request = GrailsWebRequest.lookup()?.currentRequest
+        }
+
+        when: 'the exception leaves the filters, where the exception filter sees it'
+        new JettyExceptionFilter().doFilter(request, new MockHttpServletResponse(), { ServletRequest req, ServletResponse res ->
+            throw new IllegalArgumentException('failed')
+        } as FilterChain)
+
+        then:
+        thrown(IllegalArgumentException)
+
+        when: 'Jetty ends the dispatch, the task starts, and Jetty then sends the error for the exception and dispatches the error page'
+        new TaskRequestListener().requestDestroyed(new ServletRequestEvent(request.servletContext, request))
+        final task = new Thread(decorated)
+        task.start()
+        started.await(10, TimeUnit.SECONDS)
+        request.setAttribute(JETTY_ERROR_CONTEXT, request.servletContext)
+        new TaskRequestListener().requestInitialized(new ServletRequestEvent(request.servletContext, request))
+        answering.countDown()
+        task.join()
+
+        then:
+        seen.request.is(request)
+
+        when: 'Jetty ends the request once the error page has answered'
+        destroy(request)
+        runOnAnotherThread(decorated)
+
+        then:
+        seen == [request: null]
+    }
+
+    @Issue('https://github.com/apache/grails-core/issues/15851')
+    void 'the exception filter marks a request whose dispatch an exception ends only when Jetty answers it with the error page'() {
+        given:
+        final request = new MockHttpServletRequest(asyncSupported: true)
+        final response = new MockHttpServletResponse()
+        final failure = new IllegalArgumentException('failed')
+
+        when:
+        Throwable rethrown = null
+        try {
+            new JettyExceptionFilter().doFilter(request, response, { ServletRequest req, ServletResponse res ->
+                if (committed) {
+                    res.flushBuffer()
+                }
+                if (asyncStarted) {
+                    req.startAsync()
+                }
+                throw failure
+            } as FilterChain)
+        }
+        catch (Throwable t) {
+            rethrown = t
+        }
+
+        then:
+        rethrown.is(failure)
+        (request.getAttribute(JettyExceptionFilter.EXCEPTION) != null) == marked
+
+        where:
+        committed | asyncStarted || marked
+        false     | false        || true
+        true      | false        || false
+        false     | true         || false
+    }
+
+    @Issue('https://github.com/apache/grails-core/issues/15851')
+    void 'the exception filter leaves a request whose dispatch ends without an exception unmarked'() {
+        given:
+        final request = new MockHttpServletRequest()
+
+        when:
+        new JettyExceptionFilter().doFilter(request, new MockHttpServletResponse(), { ServletRequest req, ServletResponse res -> } as FilterChain)
+
+        then:
+        request.getAttribute(JettyExceptionFilter.EXCEPTION) == null
+    }
+
+    @Issue('https://github.com/apache/grails-core/issues/15851')
+    void 'the exception filter is registered ahead of the other filters, and only on Jetty'() {
+        given:
+        final registration = new JettyExceptionFilter.Registration()
+
+        expect:
+        registration.order == Ordered.HIGHEST_PRECEDENCE
+
+        when: 'the container is not Jetty: the mock servlet context fails any filter added to it'
+        registration.onStartup(new MockServletContext())
+
+        then:
+        noExceptionThrown()
+    }
+
+    @Issue('https://github.com/apache/grails-core/issues/15851')
+    void 'a task has its request again while Jetty answers an exception that the exception filter did not see with the error page'() {
+        given: 'a task started before an exception that a filter ahead of the exception filter throws ends the dispatch'
         final request = bindRecyclableWebRequest()
         final seen = [:]
         final decorated = new GrailsWebRequestTaskDecorator().decorate {

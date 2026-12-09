@@ -19,6 +19,7 @@
 package issue12688
 
 import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 
 import groovy.transform.CompileStatic
 
@@ -28,15 +29,19 @@ import jakarta.servlet.ServletRequestListener
 /**
  * Releases the latch a request holds once the container has ended a dispatch of it and has told the other request
  * listeners, such as the one of the async plugin: it is registered before them, and the container tells the listeners
- * that a dispatch has ended in the reverse order.
+ * that a dispatch has ended in the reverse order. When the request also holds a latch of a task that waits for that,
+ * it holds the container until the task has started.
  */
 @CompileStatic
 class DispatchEndedListener implements ServletRequestListener {
 
     static final String LATCH = 'dispatchEnded'
 
+    static final String TASK_STARTED = 'taskStarted'
+
     @Override
     void requestDestroyed(ServletRequestEvent event) {
         (event.servletRequest.getAttribute(LATCH) as CountDownLatch)?.countDown()
+        (event.servletRequest.getAttribute(TASK_STARTED) as CountDownLatch)?.await(10, TimeUnit.SECONDS)
     }
 }

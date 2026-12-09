@@ -33,7 +33,8 @@ import grails.async.web.AsyncGrailsWebRequest
  *
  * <p>Every container notifies it when a dispatch of the request ends. That is the end of the request unless the
  * container dispatches it again, which it may do after asynchronous processing has started, and which Jetty does
- * after it has ended a dispatch that sent an error or that an exception ended: it dispatches the error page.</p>
+ * after it has ended a dispatch that sent an error or that an exception ended: it dispatches the error page. Jetty
+ * tells that an error was sent, and {@link JettyExceptionFilter} that an exception ended the dispatch.</p>
  */
 @PackageScope
 @CompileStatic
@@ -49,8 +50,9 @@ class TaskRequestListener implements ServletRequestListener {
     void requestInitialized(ServletRequestEvent event) {
         ServletRequest request = event.servletRequest
         if (request.getAttribute(JETTY_ERROR_CONTEXT) != null) {
-            // Jetty dispatches the error page. When an exception ended the dispatch before it, nothing told that the
-            // error page would follow, so the request counted as completed until now
+            // Jetty dispatches the error page. When an exception that the exception filter didn't see, as a filter
+            // ahead of it can throw, ended the dispatch before it, nothing told that the error page would follow, so
+            // the request counted as completed until now
             request.setAttribute(ERROR_PAGE_DISPATCH, Boolean.TRUE)
             TaskRequestCompletion.find(request)?.reopen()
         }
@@ -66,8 +68,9 @@ class TaskRequestListener implements ServletRequestListener {
     }
 
     private static boolean isDone(ServletRequest request) {
-        if (request.getAttribute(JETTY_ERROR_CONTEXT) != null && request.getAttribute(ERROR_PAGE_DISPATCH) == null) {
-            // Jetty ended the dispatch that sent an error, and has yet to answer the error
+        if ((request.getAttribute(JETTY_ERROR_CONTEXT) != null || request.getAttribute(JettyExceptionFilter.EXCEPTION) != null)
+                && request.getAttribute(ERROR_PAGE_DISPATCH) == null) {
+            // Jetty ended the dispatch that sent an error, or that an exception ended, and has yet to answer the error
             return false
         }
         boolean asyncStarted

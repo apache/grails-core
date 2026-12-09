@@ -36,7 +36,8 @@ import org.grails.web.servlet.mvc.GrailsWebRequest
  *
  * <p>Once the container is done with the request, the task's web request is detached: {@link GrailsWebRequest#lookup()}
  * returns {@code null} in the task, so code that finds the request through it, such as data binding, behaves as it
- * does outside a request. A task that starts after that runs without a web request.</p>
+ * does outside a request. A task that starts after that runs without a web request, provided it was decorated while the
+ * request was live.</p>
  *
  * @since 8.0
  */
@@ -48,6 +49,14 @@ class GrailsWebRequestTaskDecorator implements TaskDecorator {
         return decorate(task, GrailsWebRequest.lookup())
     }
 
+    /**
+     * Decorates a task with the web request of the request it is started during. Decorate it while that request is
+     * live: decorating it reads the request, which can fail once the container has recycled the request.
+     *
+     * @param task the task
+     * @param captured the web request the task is started with, or {@code null} when it is started outside a request
+     * @return the decorated task
+     */
     Runnable decorate(Runnable task, GrailsWebRequest captured) {
         if (captured == null) {
             return task
