@@ -1631,34 +1631,32 @@ public abstract class AbstractHibernateCriteriaBuilder extends GroovyObjectSuppo
     /**
      * Whether an order of the queried class starts with the alias of a join that the criteria made
      * with the <code>createAlias</code> methods of the Hibernate criteria, such as the one that takes
-     * a Hibernate <code>JoinType</code>, which the builder does not record, and goes on to the
-     * identifier of an association whose foreign key the aliased class has, as in
-     * <code>order('author.publisher.id')</code> after
+     * a Hibernate <code>JoinType</code>, which the builder does not record, when the alias has the
+     * name of the association that it joins, and goes on to the identifier of an association whose
+     * foreign key the aliased class has, as in <code>order('author.publisher.id')</code> after
      * <code>createAlias('author', 'author', JoinType.LEFT_OUTER_JOIN)</code>. Hibernate resolves such a
-     * path through the alias, also when the alias has the name of an association of the queried
-     * class, and reads the identifier from the foreign key, so the order does not join the association,
-     * as for an alias that the builder records. Hibernate also reads the identifier under the name
-     * <code>id</code>, whatever the name of the identifier property, unless the associated class has
-     * another property of that name. A foreign key that refers to a unique key of the associated class,
-     * not to its identifier, does not hold the identifier, so such an association is joined. So is an
-     * association for which Hibernate does not map the path, such as one that ignores a missing target
-     * for the name of its identifier property. An association that the criteria already join is ordered
-     * by the identifier of that join, which a distinct projection of the join selects.
+     * path through the alias and reads the identifier from the foreign key, so the order does not join
+     * the association, as for an alias that the builder records. Hibernate also reads the identifier
+     * under the name <code>id</code>, whatever the name of the identifier property, unless the
+     * associated class has another property of that name. A foreign key that refers to a unique key of
+     * the associated class, not to its identifier, does not hold the identifier, so such an association
+     * is joined. So is an association for which Hibernate does not map the path, such as one that
+     * ignores a missing target for the name of its identifier property. An association that the
+     * criteria already join is ordered by the identifier of that join, which a distinct projection of
+     * the join selects.
      */
     private boolean isIdentifierThroughUnrecordedAlias(RequestedOrder requested) {
         String[] tokens = requested.tokens;
         if (tokens.length != 3 || requested.alias != null || !requested.associationPath.isEmpty() || aliasMap.containsValue(tokens[0])) {
             return false;
         }
-        String joinPath = GrailsHibernateUtil.getJoinPath(criteria, tokens[0]);
-        if (joinPath == null || GrailsHibernateUtil.getJoinAlias(criteria, joinPath + '.' + tokens[1]) != null) {
+        if (!tokens[0].equals(GrailsHibernateUtil.getJoinAlias(criteria, tokens[0])) ||
+                GrailsHibernateUtil.getJoinAlias(criteria, tokens[0] + '.' + tokens[1]) != null) {
             return false;
         }
         PersistentEntity entity = datastore.getMappingContext().getPersistentEntity(targetClass.getName());
-        for (String association : joinPath.split("\\.")) {
-            PersistentProperty property = entity != null ? entity.getPropertyByName(association) : null;
-            entity = property instanceof Association ? ((Association) property).getAssociatedEntity() : null;
-        }
+        PersistentProperty aliased = entity != null ? entity.getPropertyByName(tokens[0]) : null;
+        entity = aliased instanceof Association ? ((Association) aliased).getAssociatedEntity() : null;
         PersistentProperty property = entity != null ? entity.getPropertyByName(tokens[1]) : null;
         if (!(property instanceof ToOne) || property instanceof Embedded) {
             return false;

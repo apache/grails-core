@@ -64,8 +64,8 @@ class NestedIdentifierOrderSqlSpec extends Specification {
         NestedIdJpaQuote.withTransaction {
             final firstRelease = new NestedIdJpaRelease(name: 'R1').save(validate: false, flush: true)
             final secondRelease = new NestedIdJpaRelease(name: 'R2').save(validate: false, flush: true)
-            final firstEdition = new NestedIdJpaEdition(code: 'E1').save(validate: false, flush: true)
-            final secondEdition = new NestedIdJpaEdition(code: 'E2').save(validate: false, flush: true)
+            final firstEdition = new NestedIdJpaEdition(code: 'E2').save(validate: false, flush: true)
+            final secondEdition = new NestedIdJpaEdition(code: 'E1').save(validate: false, flush: true)
             new NestedIdJpaQuote(name: 'A', offer: new NestedIdJpaOffer(release: secondRelease, edition: secondEdition).save(validate: false, flush: true)).save(validate: false, flush: true)
             new NestedIdJpaQuote(name: 'B', offer: new NestedIdJpaOffer(release: firstRelease, edition: firstEdition).save(validate: false, flush: true)).save(validate: false, flush: true)
             new NestedIdJpaQuote(name: 'C', offer: new NestedIdJpaOffer().save(validate: false, flush: true)).save(validate: false, flush: true)
@@ -130,7 +130,7 @@ class NestedIdentifierOrderSqlSpec extends Specification {
         }
         final select = sqlCapture.statements*.toLowerCase().find { it.contains(' order by ') }
 
-        then: 'the quotes come in the order of the release and of the edition of their offer, which is the same'
+        then: 'the quotes come in the order of the identifier of the release and of the edition of their offer, which is the same, and the reverse of the order of the codes of the editions'
         names == expected
         releases == releases.sort(false)
         total == expected.size()
@@ -138,6 +138,9 @@ class NestedIdentifierOrderSqlSpec extends Specification {
         and: 'the order reads the foreign key of the offer, without a join, when the foreign key holds the identifier'
         (select =~ /order by offer\d+_\.\w+ asc/).find() == (reads == 'the foreign key')
         select.contains(" join ${joined} ") == (reads != 'the foreign key')
+
+        and: 'and the identifier of the joined class, not the unique key that the foreign key holds, when it does not'
+        (select =~ /join nestedidjpaedition (\w+) on .* order by \1\.id asc/).find() == (reads != 'the foreign key')
 
         cleanup:
         datastore?.close()

@@ -116,19 +116,38 @@ class NestedIdentifierOrderSpec extends GrailsDataTckSpec<GrailsDataHibernate5Tc
         page.totalCount == 3
     }
 
-    void 'a criteria query with Hibernate left join aliases of offer and of its release, a distinct projection of the identifier of the release and order(offer.release.id) orders by the identifier that it selects'() {
+    void 'a criteria query with a distinct projection of the identifier of a release that it joins, #form and order(offer.release.id) orders by the identifier that it selects'() {
         when:
-        final ids = NestedIdQuote.createCriteria().list {
-            createAlias('offer', 'offer', org.hibernate.sql.JoinType.LEFT_OUTER_JOIN)
-            createAlias('offer.release', 'r', org.hibernate.sql.JoinType.LEFT_OUTER_JOIN)
-            projections {
-                distinct('r.id')
-            }
-            order('offer.release.id')
-        }
+        final ids = query.call()
 
         then:
         ids == [null] + NestedIdRelease.list()*.id.sort()
+
+        where:
+        form << ['a Hibernate left join alias offer of the offer', 'a Hibernate left join alias offer of another association']
+        query << [
+                {
+                    NestedIdQuote.createCriteria().list {
+                        createAlias('offer', 'offer', org.hibernate.sql.JoinType.LEFT_OUTER_JOIN)
+                        createAlias('offer.release', 'r', org.hibernate.sql.JoinType.LEFT_OUTER_JOIN)
+                        projections {
+                            distinct('r.id')
+                        }
+                        order('offer.release.id')
+                    }
+                },
+                {
+                    NestedIdQuote.createCriteria().list {
+                        createAlias('offer', 'actualOffer', org.hibernate.sql.JoinType.LEFT_OUTER_JOIN)
+                        createAlias('actualOffer.release', 'r', org.hibernate.sql.JoinType.LEFT_OUTER_JOIN)
+                        createAlias('backupOffer', 'offer', org.hibernate.sql.JoinType.LEFT_OUTER_JOIN)
+                        projections {
+                            distinct('r.id')
+                        }
+                        order('offer.release.id')
+                    }
+                }
+        ]
     }
 
     void 'a criteria query #form returns the quotes in the order of their offer'() {
@@ -173,9 +192,11 @@ class NestedIdQuote {
     String name
     String status
     NestedIdOffer offer
+    NestedIdOffer backupOffer
 
     static constraints = {
         offer nullable: true
+        backupOffer nullable: true
     }
 }
 
