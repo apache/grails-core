@@ -24,6 +24,7 @@ import java.util.concurrent.ConcurrentHashMap
 
 import groovy.transform.CompileDynamic
 import groovy.transform.CompileStatic
+import groovy.transform.PackageScope
 
 import grails.gorm.MultiTenant
 import grails.gorm.multitenancy.CurrentTenantHolder
@@ -93,7 +94,8 @@ abstract class AbstractGormApi<D> extends AbstractDatastoreApi {
      * reaches another class without naming a connection, reaches the connection that the connection block around the call
      * selected, as it did before.
      */
-    protected <T1> T1 inConnection(Closure<T1> callable) {
+    @PackageScope
+    <T1> T1 inConnection(Closure<T1> callable) {
         String connection = connectionName()
         if (connection == null) {
             return callable.call()

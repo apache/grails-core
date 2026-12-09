@@ -73,7 +73,7 @@ class HibernateGormValidationApi<D> extends GormValidationApi<D> {
     }
 
     boolean validate(D instance, List validatedFieldsList, Map arguments = Collections.emptyMap()) {
-        return inConnection { validateInConnection(instance, validatedFieldsList, arguments) }
+        return ConnectionCheck.inConnection(this) { validateInConnection(instance, validatedFieldsList, arguments) }
     }
 
     private boolean validateInConnection(D instance, List validatedFieldsList, Map arguments) {

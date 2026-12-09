@@ -84,7 +84,7 @@ abstract class AbstractHibernateGormValidationApi<D> extends GormValidationApi<D
             applyManualFlush(session)
             try {
                 // on the connection this API names, which a connection block around the call does not decide
-                inConnection {
+                ConnectionCheck.inConnection(this) {
                     if (validator instanceof CascadingValidator) {
                         ((CascadingValidator) validator).validate(instance, errors, deepValidate)
                     } else if (validator instanceof grails.gorm.validation.CascadingValidator) {

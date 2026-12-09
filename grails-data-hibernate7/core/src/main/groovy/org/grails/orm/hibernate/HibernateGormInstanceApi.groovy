@@ -142,7 +142,7 @@ class HibernateGormInstanceApi<D> extends GormInstanceApi<D> {
                 datastore.applicationEventPublisher?.publishEvent new ValidationEvent(datastore, target)
 
                 // on the connection this API names, which a connection block around the save does not decide
-                inConnection {
+                ConnectionCheck.inConnection(this) {
                     if (validator instanceof CascadingValidator) {
                         ((CascadingValidator) validator).validate target, errors, deepValidate
                     } else if (validator instanceof org.grails.datastore.gorm.validation.CascadingValidator) {

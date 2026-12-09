@@ -22,6 +22,7 @@ import java.util.concurrent.ConcurrentHashMap
 
 import groovy.transform.CompileDynamic
 import groovy.transform.CompileStatic
+import groovy.transform.PackageScope
 import groovy.util.logging.Slf4j
 
 import org.springframework.transaction.PlatformTransactionManager
@@ -616,8 +617,8 @@ class GormRegistry {
      * @param connectionName The connection
      * @param callable What to run
      * @return What the callable returns
-     * @since 8.0.1
      */
+    @PackageScope
     static <T> T withCheckConnection(String connectionName, Closure<T> callable) {
         return runInScope(null, instance.normalizeQualifier(connectionName), true, callable)
     }
@@ -649,7 +650,8 @@ class GormRegistry {
      */
     static boolean insideConnectionScope() {
         Deque<ConnectionScope> scopes = CONNECTION_SCOPES.get()
-        return scopes != null && !scopes.isEmpty()
+        // a check-only scope routes nothing, so the unqualified calls inside it are not inside a connection block
+        return scopes != null && scopes.any { ConnectionScope scope -> !scope.checkOnly }
     }
 
     /**
@@ -658,8 +660,8 @@ class GormRegistry {
      *
      * @param entity The entity
      * @return The name of the connection
-     * @since 8.0.1
      */
+    @PackageScope
     static String currentConnection(Class entity) {
         String scoped = scopedConnection(instance.normalizeEntityKey(entity), true)
         return scoped != null ? scoped : ConnectionSource.DEFAULT

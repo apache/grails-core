@@ -96,6 +96,22 @@ class GormRegistryCoverageSpec extends Specification {
         } == ConnectionSource.DEFAULT
     }
 
+    void "a check connection is not a connection block: insideConnectionScope is false inside it and true inside a block around it"() {
+        when:
+        List<Boolean> seen = []
+        GormRegistry.withCheckConnection('second') {
+            seen << GormRegistry.insideConnectionScope()
+        }
+        GormRegistry.withConnectionScope(GormRegistryCoverageThing, 'second') {
+            GormRegistry.withCheckConnection(ConnectionSource.DEFAULT) {
+                seen << GormRegistry.insideConnectionScope()
+            }
+        }
+
+        then:
+        seen == [false, true]
+    }
+
     void "currentConnection ignores a block that routes another entity"() {
         expect:
         GormRegistry.withConnectionScope(String, 'second') {
