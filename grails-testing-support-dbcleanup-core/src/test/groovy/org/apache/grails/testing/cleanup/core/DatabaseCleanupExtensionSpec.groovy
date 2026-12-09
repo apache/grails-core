@@ -19,7 +19,9 @@
 
 package org.apache.grails.testing.cleanup.core
 
+import spock.lang.Issue
 import spock.lang.Specification
+import spock.util.environment.RestoreSystemProperties
 
 import org.springframework.boot.test.context.SpringBootTest
 
@@ -392,6 +394,109 @@ class DatabaseCleanupExtensionSpec extends Specification {
 
         cleanup:
         System.clearProperty(DatabaseCleanupExtension.VALIDATE_PROPERTY)
+    }
+
+    @RestoreSystemProperties
+    @Issue('https://github.com/apache/grails-core/issues/17301')
+    def "visitSpec accepts @DatabaseCleanup on a feature method when validation is enabled"() {
+        given: 'validation enabled, and a feature named by its source rather than by its method, as Spock names it'
+        System.setProperty(DatabaseCleanupExtension.VALIDATE_PROPERTY, 'true')
+        final extension = createExtensionWithCleaner()
+
+        final annotatedMethod = MethodAnnotatedSpec.getDeclaredMethod('annotatedMethod')
+        final methodInfo = Mock(MethodInfo) {
+            isAnnotationPresent(DatabaseCleanup) >> true
+            getAnnotation(DatabaseCleanup) >> annotatedMethod.getAnnotation(DatabaseCleanup)
+            getReflection() >> annotatedMethod
+        }
+        final feature = Mock(FeatureInfo) {
+            getName() >> 'cleans up after inserting data'
+            getFeatureMethod() >> methodInfo
+        }
+
+        final spec = Mock(SpecInfo) {
+            isAnnotationPresent(SpringBootTest) >> true
+            getAnnotation(SpringBootTest) >> MethodAnnotatedSpec.getAnnotation(SpringBootTest)
+            isAnnotationPresent(DatabaseCleanup) >> false
+            getReflection() >> MethodAnnotatedSpec
+            getFeatures() >> [feature]
+        }
+
+        when:
+        extension.visitSpec(spec)
+
+        then: 'the cleanup is registered rather than the feature method rejected'
+        1 * spec.addSetupInterceptor(_ as DatabaseCleanupInterceptor)
+        1 * spec.addCleanupInterceptor(_ as DatabaseCleanupInterceptor)
+    }
+
+    @RestoreSystemProperties
+    @Issue('https://github.com/apache/grails-core/issues/17301')
+    def "validation is #enabledText by #name=#value"() {
+        given: 'only this name set, the one in the guide or the one the Grails Gradle plugin passes it to the tests under'
+        System.clearProperty(DatabaseCleanupExtension.VALIDATE_PROPERTY)
+        System.clearProperty('testing.cleanup.validate')
+        System.setProperty(name, value)
+
+        expect:
+        DatabaseCleanupExtension.validateEnabled == enabled
+
+        where:
+        name                              | value  || enabled
+        'grails.testing.cleanup.validate' | 'true' || true
+        'testing.cleanup.validate'        | 'true' || true
+        'testing.cleanup.validate'        | 'yes'  || false
+
+        enabledText = enabled ? 'enabled' : 'not enabled'
+    }
+
+    @RestoreSystemProperties
+    @Issue('https://github.com/apache/grails-core/issues/17301')
+    def "grails.testing.cleanup.validate=#taskValue on the test task wins over testing.cleanup.validate=#gradleValue from Gradle"() {
+        given: 'the property set on the test task, and given to Gradle with the other value, which reaches the tests without the grails. prefix'
+        System.setProperty(DatabaseCleanupExtension.VALIDATE_PROPERTY, taskValue)
+        System.setProperty('testing.cleanup.validate', gradleValue)
+
+        expect:
+        DatabaseCleanupExtension.validateEnabled == enabled
+
+        where:
+        taskValue | gradleValue || enabled
+        'false'   | 'true'      || false
+        'true'    | 'false'     || true
+    }
+
+    @RestoreSystemProperties
+    @Issue('https://github.com/apache/grails-core/issues/17301')
+    def "visitSpec does not validate when the test task turns off the validation given to Gradle"() {
+        given: 'validation given to Gradle, which reaches the tests without the grails. prefix, and turned off on the test task'
+        System.setProperty('testing.cleanup.validate', 'true')
+        System.setProperty(DatabaseCleanupExtension.VALIDATE_PROPERTY, 'false')
+        final extension = createExtensionWithCleaner()
+
+        and: 'a spec with @DatabaseCleanup on setup(), which validation rejects'
+        final featureMethod = SpecWithAnnotatedSetup.getDeclaredMethod('featureMethod')
+        final methodInfo = Mock(MethodInfo) {
+            isAnnotationPresent(DatabaseCleanup) >> false
+            getReflection() >> featureMethod
+        }
+        final feature = Mock(FeatureInfo) {
+            getFeatureMethod() >> methodInfo
+        }
+
+        final spec = Mock(SpecInfo) {
+            isAnnotationPresent(SpringBootTest) >> true
+            getAnnotation(SpringBootTest) >> SpecWithAnnotatedSetup.getAnnotation(SpringBootTest)
+            isAnnotationPresent(DatabaseCleanup) >> false
+            getReflection() >> SpecWithAnnotatedSetup
+            getFeatures() >> [feature]
+        }
+
+        when:
+        extension.visitSpec(spec)
+
+        then: 'the spec is not rejected'
+        noExceptionThrown()
     }
 
     private DatabaseCleanupExtension createExtensionWithCleaner() {

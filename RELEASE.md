@@ -162,6 +162,8 @@ After all jar files are verified to be signed by a valid Grails key, we need to 
 
 Further details on the building can be found in the [INSTALL](INSTALL) document.  Otherwise, run the `verify-reproducible.sh` shell script to compare the published jar files to a locally built version of them. 
 
+The release workflow and the verification scripts both build without the Gradle configuration cache (`GRADLE_OPTS` in `release.yml`, `--no-configuration-cache` in the scripts), although `gradle.properties` enables it for every other build. With the configuration cache, Gradle runs the tasks of one project concurrently, so a jar whose content depends on the order of two of its tasks can differ between two builds of the same source. When building a release by hand to compare it, pass `--no-configuration-cache` as well.
+
 If there are any jar file differences, confirm they are relevant by following the following steps: 
 1. Extract the differing jar file using the `etc/bin/extract-build-artifact.sh <jarfilepath from diff.txt>`
 2. In IntelliJ, under `etc/bin/results` there will now be a `firstArtifact` & `secondArtifact` folder. Select them both, right click, and select `Compared Directories`  
@@ -484,8 +486,10 @@ Setup the key for validity:
 The Grails image is officially built on linux in a GitHub action using an Ubuntu container. To run a linux container
 locally, you can use the following command (substitute `<git-tag-of-release>` with the tag name):
 
-The verification container uses the Liberica JDK version pinned by the `FROM` instruction in `etc/bin/Dockerfile`.
-Keep that version synchronized with `$JAVA_VERSION` in `.github/workflows/release.yml`.
+The verification container installs the Liberica JDK build pinned by `LIBERICA_VERSION` in `etc/bin/Dockerfile`, which is
+the archive `actions/setup-java` installs for the release. It changes with the java version in `.sdkmanrc`, whose comment
+lists every file to update with it. Liberica's JDK images are not used, because an image tag can be a later build of the
+same version and the images leave out the JDK sources (`lib/src.zip`).
 
 **macOS/Linux**
 ```bash
@@ -500,6 +504,8 @@ Keep that version synchronized with `$JAVA_VERSION` in `.github/workflows/releas
     cd grails-verify
     verify.sh <git-tag-of-release> .
 ```
+
+Build the image from a checkout of the release tag (`git checkout <git-tag-of-release>`), because the image takes its verification scripts from `etc/bin` and its JDK from `etc/bin/Dockerfile` of the checkout it is built from; an image built from another branch can look for release files that the release does not have, or build the release with a different JDK.
 
 Please note that the argument `-p 8080:8080` is used to expose the port 8080 of the container to the host machine's port 8080 (fromContainerPort:toHostPort). This allows you to access any running Grails application in the container from your host. If you have another application on port 8080, you can change the port mapping to avoid conflicts, e.g., `-p 8080:8081`. 
 

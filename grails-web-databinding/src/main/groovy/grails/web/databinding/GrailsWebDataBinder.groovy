@@ -59,6 +59,7 @@ import grails.validation.ValidationErrors
 import org.grails.core.artefact.AnnotationDomainClassArtefactHandler
 import org.grails.core.artefact.DomainClassArtefactHandler
 import org.grails.core.exceptions.GrailsConfigurationException
+import org.grails.databinding.BigDecimalScaleCheck
 import org.grails.databinding.IndexedPropertyReferenceDescriptor
 import org.grails.databinding.xml.GPathResultMap
 import org.grails.datastore.mapping.model.PersistentEntity
@@ -392,6 +393,10 @@ class GrailsWebDataBinder extends SimpleDataBinder {
 
     protected getPersistentInstance(Class<?> type, id) {
         try {
+            NumberFormatException scaleError = BigDecimalScaleCheck.checkOutsideMaps(id)
+            if (scaleError != null) {
+                throw scaleError
+            }
             InvokerHelper.invokeStaticMethod(type, 'get', id)
         } catch (Exception ignored) {}
     }

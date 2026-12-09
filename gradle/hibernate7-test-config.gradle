@@ -43,6 +43,12 @@ tasks.withType(Test).configureEach {
     onlyIf { !skipped }
 
     useJUnitPlatform()
+    // Off CI, the forks and heap test-config.gradle gives the other modules. CI keeps one fork:
+    // on its 4-vCPU runners the forks only delayed the job's other test tasks (#17224).
+    if (!isCiBuild) {
+        maxParallelForks = rootProject.ext.configuredTestParallel
+        maxHeapSize = "${rootProject.ext.testForkHeapMb}m"
+    }
     // Lets TCK specs gate features on the running suite. Spock evaluates @IgnoreIf/@Requires
     // preconditions before setupSpec() runs, so this must be set at the task level - a
     // TCK-manager System.setProperty would come too late.
