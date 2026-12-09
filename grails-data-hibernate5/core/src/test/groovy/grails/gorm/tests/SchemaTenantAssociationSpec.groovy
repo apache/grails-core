@@ -25,6 +25,7 @@ import org.grails.datastore.mapping.core.exceptions.ConfigurationException
 import org.grails.datastore.mapping.multitenancy.AllTenantsResolver
 import org.grails.orm.hibernate.cfg.Settings
 import org.grails.orm.hibernate.HibernateDatastore
+import org.hibernate.MappingException
 import spock.lang.Issue
 import spock.lang.Specification
 
@@ -54,6 +55,7 @@ class SchemaTenantAssociationSpec extends Specification {
         e.message.contains('could not map the tenant schema')
         e.message.contains('StaShared')
         e.message.contains('DISCRIMINATOR')
+        e.cause instanceof MappingException
     }
 
     void "a to-one association from a multi tenant entity to an entity that is not multi tenant is refused"() {

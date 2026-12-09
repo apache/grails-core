@@ -673,6 +673,10 @@ public class HibernateDatastore extends AbstractHibernateDatastore implements Me
             connectionSource = factory.create(schemaName, dataSourceConnectionSource, tenantSettings);
         }
         catch (org.hibernate.MappingException e) {
+            if (e.getMessage() == null || !e.getMessage().contains("unmapped class")) {
+                // another mapping failure keeps its type and its message
+                throw e;
+            }
             // Hibernate cannot map the entities that the schema holds, as when an association of a MultiTenant entity refers to an
             // entity that no connection mapping the owner maps. The message of Hibernate names the table and the class only.
             throw new ConfigurationException("Multi-tenancy mode SCHEMA could not map the tenant schema [" + schemaName + "]: " + e.getMessage() +

@@ -41,7 +41,7 @@ import java.sql.Types
 
 /**
  * With SCHEMA multi-tenancy a tenant schema maps the multi tenant entities and the others only when they use every
- * connection. The startup check must refuse exactly the associations that have nothing to refer to, so each layout
+ * connection. The refusal must cover exactly the associations that have nothing to refer to, so each layout
  * a mapping can declare for the target is tried: the ones that reach the tenant schemas must start.
  */
 @Issue('https://github.com/apache/grails-core/issues/14345')
@@ -144,7 +144,7 @@ class SchemaTenantAssociationLayoutSpec extends Specification {
     }
 
     void "with the tenant schemas known, an owner pointing at a target that lists only the tenant schema does not start"() {
-        when: 'the default connection also maps the owner, and not the target; Hibernate refuses it before the schema check runs'
+        when: 'the default connection also maps the owner, and not the target; Hibernate refuses it before the tenant schema is built'
         startWithTenants(KnownOwnerTenantOnly, KnownTargetTenantOnly)
 
         then:
@@ -152,7 +152,7 @@ class SchemaTenantAssociationLayoutSpec extends Specification {
     }
 
     void "with the tenant schemas known, an owner pointing at a target that excludes the default connection does not start"() {
-        when: 'the default connection maps the owner, and not the target; Hibernate refuses it before the schema check runs'
+        when: 'the default connection maps the owner, and not the target; Hibernate refuses it before the tenant schema is built'
         startWithTenants(KnownOwnerToDefaultExcluded, KnownDefaultExcludedTarget)
 
         then:

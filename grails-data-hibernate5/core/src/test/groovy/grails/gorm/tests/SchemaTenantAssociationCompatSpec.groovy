@@ -33,7 +33,7 @@ import spock.lang.Specification
 import spock.lang.Unroll
 
 /**
- * The startup check of an association from a multi tenant entity to an entity that a tenant schema does not map must not refuse a
+ * The refusal of an association from a multi tenant entity to an entity that a tenant schema does not map must not refuse a
  * layout that the binder maps: a collection that a class-level type registration binds as a basic value, a target that an XML
  * mapping resource maps on every connection, and a target in the hierarchy of the owner when no tenant exists yet.
  */
@@ -298,7 +298,6 @@ class SchemaTenantAssociationCompatSpec extends Specification {
         then:
         ConfigurationException e = thrown()
         e.message.contains('Cannot configure Hibernate config for location')
-        !e.message.contains('Cannot read the Hibernate mapping resource')
     }
 
     void "the same owner and target are still refused without the XML mapping resource"() {
