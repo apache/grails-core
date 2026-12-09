@@ -83,22 +83,22 @@ abstract class AbstractGormApi<D> extends AbstractDatastoreApi {
     private List<Method> extendedMethods
 
     /**
-     * Runs the callable on the connection this API names, so that what it asks of the connection, such as the
-     * {@code unique} constraint's query, goes to the connection a save or a validation names and not to the connection
+     * Runs the callable with the connection this API names as the connection that the check of a {@code unique}
+     * constraint runs on, so that it goes to the connection a save or a validation names and not to the connection
      * block around it. That holds for every class mapped to the connection, so that a cascaded instance is checked where it
      * is saved, also on the default connection: a block for another connection that is open for the class of a cascaded
      * instance does not decide where it is checked, since it is saved by the session of the instance that cascades.
      *
-     * <p>For as long as the save or the validation runs, every class is routed that way, so a listener or a validator that it calls,
-     * and that reaches another class without naming a connection, reaches the connection of the save too.
+     * <p>Only that check follows the connection. A validator or a listener that the save or the validation calls, and that
+     * reaches another class without naming a connection, reaches the connection that the connection block around the call
+     * selected, as it did before.
      */
     protected <T1> T1 inConnection(Closure<T1> callable) {
         String connection = connectionName()
         if (connection == null) {
             return callable.call()
         }
-        // outside every block the operations are on their default connections already, and this costs nothing
-        return GormRegistry.withConnectionScope(connection, callable)
+        return GormRegistry.withCheckConnection(connection, callable)
     }
 
     /**

@@ -44,7 +44,7 @@ class UniqueConstraintConnectionScopeHibernate7Spec extends Specification {
             'dataSource.dialect'  : H2Dialect.name,
             'dataSources.second'  : [url: 'jdbc:h2:mem:uniqueScopeSecond;LOCK_TIMEOUT=10000'],
             'dataSources.third'   : [url: 'jdbc:h2:mem:uniqueScopeThird;LOCK_TIMEOUT=10000']
-    ]), UnqScopeEntity, UnqScopeAnimal, UnqScopeDog, UnqScopeAuthor, UnqScopeBook)
+    ]), UnqScopeEntity, UnqScopeAnimal, UnqScopeDog, UnqScopeAuthor, UnqScopeBook, UnqScopeLookup, UnqScopeChecked)
 
     void cleanup() {
         [UnqScopeBook, UnqScopeAuthor, UnqScopeAnimal].each { Class type ->
@@ -215,6 +215,35 @@ class UniqueConstraintConnectionScopeHibernate7Spec extends Specification {
                 UnqScopeAuthor.withNewTransaction { UnqScopeBook.second.withNewTransaction(save) }
     }
 
+    void 'a custom validator that queries another class reads the connection of the block around the validation, as before'() {
+        given: 'one lookup row on the second connection only'
+        UnqScopeLookup.second.withNewTransaction {
+            new UnqScopeLookup(code: 'one').second.save(validate: false, flush: true)
+        }
+        UnqScopeChecked.seen = null
+
+        when: 'the default connection API validates inside a block of the second for the lookup class'
+        UnqScopeLookup.withNewSession {
+            UnqScopeLookup.second.withNewSession {
+                new UnqScopeChecked(name: 'a').validate()
+            }
+        }
+
+        then: 'the validator saw the second connection, which holds the row'
+        UnqScopeChecked.seen == 1
+
+        when: 'the same validation runs outside every block'
+        UnqScopeChecked.seen = null
+        UnqScopeLookup.withNewSession { new UnqScopeChecked(name: 'a').validate() }
+
+        then: 'it sees the default connection, which holds none'
+        UnqScopeChecked.seen == 0
+
+        cleanup:
+        UnqScopeLookup.withNewTransaction { UnqScopeLookup.executeUpdate('delete from UnqScopeLookup') }
+        UnqScopeLookup.second.withNewTransaction { UnqScopeLookup.second.executeUpdate('delete from UnqScopeLookup') }
+    }
+
     void "a #entry of an author with a book titled taken, #where, inside #scope of the second connection for the book, is accepted: #accepted"() {
         expect: 'a cascaded book follows the connection of the save that names the default connection, not the block for its class'
         childScopedSave(entry, scope, where) == accepted
@@ -295,6 +324,37 @@ class UnqScopeBook {
     static constraints = {
         title(unique: true)
         author(nullable: true)
+    }
+
+    static mapping = {
+        version false
+        datasource(ConnectionSource.ALL)
+    }
+}
+
+@Entity
+class UnqScopeLookup {
+
+    String code
+
+    static mapping = {
+        version false
+        datasource(ConnectionSource.ALL)
+    }
+}
+
+@Entity
+class UnqScopeChecked {
+
+    static Integer seen
+
+    String name
+
+    static constraints = {
+        name(validator: { String value, UnqScopeChecked checked ->
+            UnqScopeChecked.seen = UnqScopeLookup.count()
+            true
+        })
     }
 
     static mapping = {

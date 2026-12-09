@@ -75,6 +75,27 @@ class GormRegistryCoverageSpec extends Specification {
         seen == ['second', 'third', 'second', ConnectionSource.DEFAULT]
     }
 
+    void "a check connection answers currentConnection over a block that routes the entity, and the block answers again once it ends"() {
+        when:
+        List<String> seen = []
+        GormRegistry.withConnectionScope(GormRegistryCoverageThing, 'second') {
+            GormRegistry.withCheckConnection(ConnectionSource.DEFAULT) {
+                seen << GormRegistry.currentConnection(GormRegistryCoverageThing)
+            }
+            seen << GormRegistry.currentConnection(GormRegistryCoverageThing)
+        }
+
+        then:
+        seen == [ConnectionSource.DEFAULT, 'second']
+    }
+
+    void "a check connection for a connection that the entity is not mapped to leaves the entity on its own"() {
+        expect:
+        GormRegistry.withCheckConnection('second') {
+            GormRegistry.currentConnection(GormRegistryCoverageThing)
+        } == ConnectionSource.DEFAULT
+    }
+
     void "currentConnection ignores a block that routes another entity"() {
         expect:
         GormRegistry.withConnectionScope(String, 'second') {

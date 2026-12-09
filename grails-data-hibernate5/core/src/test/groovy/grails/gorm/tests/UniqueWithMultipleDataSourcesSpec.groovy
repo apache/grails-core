@@ -51,7 +51,7 @@ class UniqueWithMultipleDataSourcesSpec extends Specification {
 
     @Shared
     @AutoCleanup
-    HibernateDatastore hibernateDatastore = new HibernateDatastore(DatastoreUtils.createPropertyResolver(config), Abc, UnqAnimal, UnqDog, UnqAuthor, UnqBook)
+    HibernateDatastore hibernateDatastore = new HibernateDatastore(DatastoreUtils.createPropertyResolver(config), Abc, UnqAnimal, UnqDog, UnqAuthor, UnqBook, UnqLookup, UnqChecked)
     @Shared
     PlatformTransactionManager transactionManager = hibernateDatastore.transactionManager
 
@@ -186,6 +186,36 @@ class UniqueWithMultipleDataSourcesSpec extends Specification {
     }
 
     @Issue('https://github.com/apache/grails-core/issues/16934')
+    void "a custom validator that queries another class reads the connection of the block around the validation, as before"() {
+        given: 'one lookup row on the second connection only'
+        UnqLookup.second.withNewTransaction {
+            new UnqLookup(code: 'one').second.save(validate: false, flush: true)
+        }
+        UnqChecked.seen = null
+
+        when: 'the default connection API validates inside a block of the second for the lookup class'
+        UnqLookup.withNewSession {
+            UnqLookup.second.withNewSession {
+                new UnqChecked(name: 'a').validate()
+            }
+        }
+
+        then: 'the validator saw the second connection, which holds the row'
+        UnqChecked.seen == 1
+
+        when: 'the same validation runs outside every block'
+        UnqChecked.seen = null
+        UnqLookup.withNewSession { new UnqChecked(name: 'a').validate() }
+
+        then: 'it sees the default connection, which holds none'
+        UnqChecked.seen == 0
+
+        cleanup:
+        UnqLookup.withNewTransaction { UnqLookup.executeUpdate('delete from UnqLookup') }
+        UnqLookup.second.withNewTransaction { UnqLookup.second.executeUpdate('delete from UnqLookup') }
+    }
+
+    @Issue('https://github.com/apache/grails-core/issues/16934')
     void "a save through the API of the default connection checks the default connection, not the block around it"() {
         given: 'a value that exists on the second connection only'
         Abc.second.withNewTransaction {
@@ -316,6 +346,35 @@ class UnqBook {
     static constraints = {
         title unique: true
         author nullable: true
+    }
+
+    static mapping = {
+        datasource(ConnectionSource.ALL)
+    }
+}
+
+@Entity
+class UnqLookup {
+
+    String code
+
+    static mapping = {
+        datasource(ConnectionSource.ALL)
+    }
+}
+
+@Entity
+class UnqChecked {
+
+    static Integer seen
+
+    String name
+
+    static constraints = {
+        name(validator: { String value, UnqChecked checked ->
+            UnqChecked.seen = UnqLookup.count()
+            true
+        })
     }
 
     static mapping = {

@@ -590,7 +590,7 @@ class GormRegistry {
      * @return What the callable returns
      */
     static <T> T withConnectionScope(Class entity, String connectionName, Closure<T> callable) {
-        return runInScope(instance.normalizeEntityKey(entity), instance.normalizeQualifier(connectionName), callable)
+        return runInScope(instance.normalizeEntityKey(entity), instance.normalizeQualifier(connectionName), false, callable)
     }
 
     /**
@@ -604,10 +604,25 @@ class GormRegistry {
      * @return What the callable returns
      */
     static <T> T withConnectionScope(String connectionName, Closure<T> callable) {
-        return runInScope(null, instance.normalizeQualifier(connectionName), callable)
+        return runInScope(null, instance.normalizeQualifier(connectionName), false, callable)
     }
 
-    private static <T> T runInScope(String entityKey, String qualifier, Closure<T> callable) {
+    /**
+     * Runs the callable with {@link #currentConnection} answering the named connection for every entity mapped to it, as a
+     * save or a validation on that connection needs for the check of a {@code unique} constraint. Unlike
+     * {@link #withConnectionScope(String, Closure)} it routes nothing: the unqualified operations that a validator or a
+     * listener calls inside it stay on the connection that a connection block around the call selected.
+     *
+     * @param connectionName The connection
+     * @param callable What to run
+     * @return What the callable returns
+     * @since 8.0.1
+     */
+    static <T> T withCheckConnection(String connectionName, Closure<T> callable) {
+        return runInScope(null, instance.normalizeQualifier(connectionName), true, callable)
+    }
+
+    private static <T> T runInScope(String entityKey, String qualifier, boolean checkOnly, Closure<T> callable) {
         Deque<ConnectionScope> scopes = CONNECTION_SCOPES.get()
         if (ConnectionSource.DEFAULT == qualifier && scopes == null) {
             // Nothing to undo: outside every block the operations are on their default connections already.
@@ -617,7 +632,7 @@ class GormRegistry {
             scopes = new ArrayDeque<ConnectionScope>()
             CONNECTION_SCOPES.set(scopes)
         }
-        scopes.push(new ConnectionScope(entityKey, qualifier))
+        scopes.push(new ConnectionScope(entityKey, qualifier, checkOnly))
         try {
             return callable.call()
         }
@@ -646,7 +661,7 @@ class GormRegistry {
      * @since 8.0.1
      */
     static String currentConnection(Class entity) {
-        String scoped = scopedConnection(instance.normalizeEntityKey(entity))
+        String scoped = scopedConnection(instance.normalizeEntityKey(entity), true)
         return scoped != null ? scoped : ConnectionSource.DEFAULT
     }
 
@@ -654,12 +669,15 @@ class GormRegistry {
      * @return the connection that the innermost {@link #withConnectionScope} block applying to the entity routes
      * its unqualified operations to, or {@code null} when none is running for it on this thread
      */
-    private static String scopedConnection(String normalizedClassName) {
+    private static String scopedConnection(String normalizedClassName, boolean includeCheckScopes = false) {
         Deque<ConnectionScope> scopes = CONNECTION_SCOPES.get()
         if (scopes == null) {
             return null
         }
         for (ConnectionScope scope : scopes) {
+            if (scope.checkOnly && !includeCheckScopes) {
+                continue
+            }
             boolean applies = scope.entityKey == null ?
                     instance.isMappedToConnection(normalizedClassName, scope.qualifier) :
                     scope.entityKey == normalizedClassName
@@ -702,9 +720,12 @@ class GormRegistry {
 
         final String qualifier
 
-        ConnectionScope(String entityKey, String qualifier) {
+        final boolean checkOnly
+
+        ConnectionScope(String entityKey, String qualifier, boolean checkOnly) {
             this.entityKey = entityKey
             this.qualifier = qualifier
+            this.checkOnly = checkOnly
         }
     }
 
