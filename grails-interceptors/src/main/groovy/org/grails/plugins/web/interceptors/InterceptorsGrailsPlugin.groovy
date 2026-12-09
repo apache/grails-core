@@ -18,11 +18,12 @@
  */
 package org.grails.plugins.web.interceptors
 
-import groovy.transform.CompileDynamic
 import groovy.transform.CompileStatic
 
 import org.springframework.beans.factory.BeanRegistrar
 import org.springframework.beans.factory.BeanRegistry
+import org.springframework.beans.factory.support.AbstractBeanDefinition
+import org.springframework.beans.factory.support.GenericBeanDefinition
 import org.springframework.core.env.Environment
 import org.springframework.web.servlet.handler.MappedInterceptor
 
@@ -91,14 +92,11 @@ class InterceptorsGrailsPlugin extends Plugin {
         }
     }
 
-    @CompileDynamic
-    private defineInterceptorBean(GrailsClass grailsClass, interceptorClass, enableJsessionId) {
-        beans {
-            "${grailsClass.propertyName}"(interceptorClass) { bean ->
-                bean.autowire = 'byName'
-                if (enableJsessionId) {
-                    useJessionId = enableJsessionId
-                }
+    private void defineInterceptorBean(GrailsClass grailsClass, Class<?> interceptorClass, boolean enableJsessionId) {
+        registerReloadedBean(grailsClass.propertyName, interceptorClass) { GenericBeanDefinition bean ->
+            bean.autowireMode = AbstractBeanDefinition.AUTOWIRE_BY_NAME
+            if (enableJsessionId) {
+                bean.propertyValues.add('useJessionId', enableJsessionId)
             }
         }
     }

@@ -18,13 +18,13 @@
  */
 package org.grails.plugins.web.controllers
 
-import groovy.transform.CompileDynamic
 import groovy.transform.CompileStatic
 import groovy.util.logging.Slf4j
 
 import org.springframework.beans.factory.BeanRegistrar
 import org.springframework.beans.factory.BeanRegistry
 import org.springframework.beans.factory.support.AbstractBeanDefinition
+import org.springframework.beans.factory.support.GenericBeanDefinition
 import org.springframework.context.ApplicationContext
 import org.springframework.core.env.Environment
 
@@ -83,7 +83,6 @@ class ControllersGrailsPlugin extends Plugin {
     }
 
     @Override
-    @CompileDynamic
     void onChange(Map<String, Object> event) {
         if (!(event.source instanceof Class)) {
             return
@@ -96,15 +95,13 @@ class ControllersGrailsPlugin extends Plugin {
                 return
             }
 
-            GrailsControllerClass controllerClass = (GrailsControllerClass) application.addArtefact(ControllerArtefactHandler.TYPE, (Class)event.source)
-            beans {
-                "${controllerClass.fullName}"(controllerClass.clazz) { bean ->
-                    def beanScope = controllerClass.getScope()
-                    bean.scope = beanScope
-                    bean.autowire = 'byName'
-                    if (beanScope == 'prototype') {
-                        bean.beanDefinition.dependencyCheck = AbstractBeanDefinition.DEPENDENCY_CHECK_NONE
-                    }
+            GrailsControllerClass controllerClass = (GrailsControllerClass) application.addArtefact(ControllerArtefactHandler.TYPE, (Class) event.source)
+            String beanScope = controllerClass.getScope()
+            registerReloadedBean(controllerClass.fullName, controllerClass.clazz) { GenericBeanDefinition bean ->
+                bean.scope = beanScope
+                bean.autowireMode = AbstractBeanDefinition.AUTOWIRE_BY_NAME
+                if (beanScope == 'prototype') {
+                    bean.dependencyCheck = AbstractBeanDefinition.DEPENDENCY_CHECK_NONE
                 }
             }
         }

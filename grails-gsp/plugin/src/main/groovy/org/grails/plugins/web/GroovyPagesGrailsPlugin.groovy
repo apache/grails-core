@@ -22,6 +22,8 @@ import groovy.transform.CompileStatic
 
 import org.springframework.beans.factory.BeanRegistry
 import org.springframework.beans.factory.BeanRegistrar
+import org.springframework.beans.factory.support.AbstractBeanDefinition
+import org.springframework.beans.factory.support.GenericBeanDefinition
 
 import grails.core.gsp.GrailsTagLibClass
 import grails.plugins.Plugin
@@ -142,11 +144,9 @@ class GroovyPagesGrailsPlugin extends Plugin {
             GrailsTagLibClass taglibClass = (GrailsTagLibClass) application.addArtefact(TagLibArtefactHandler.TYPE, event.source)
             if (taglibClass) {
                 // replace tag library bean
-                def beanName = taglibClass.fullName
-                beans {
-                    "$beanName"(taglibClass.clazz) { bean ->
-                        bean.autowire = true
-                    }
+                String beanName = taglibClass.fullName
+                registerReloadedBean(beanName, taglibClass.clazz) { GenericBeanDefinition bean ->
+                    bean.autowireMode = AbstractBeanDefinition.AUTOWIRE_BY_NAME
                 }
 
                 // The tag library lookup class caches 'tag -> taglib class'

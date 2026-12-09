@@ -20,11 +20,12 @@ package org.grails.plugins.services
 
 import java.lang.reflect.Modifier
 
-import groovy.transform.CompileDynamic
 import groovy.transform.CompileStatic
 
 import org.springframework.beans.factory.BeanRegistrar
 import org.springframework.beans.factory.BeanRegistry
+import org.springframework.beans.factory.support.AbstractBeanDefinition
+import org.springframework.beans.factory.support.GenericBeanDefinition
 import org.springframework.core.env.Environment
 
 import grails.config.Settings
@@ -68,27 +69,27 @@ class ServicesGrailsPlugin extends Plugin  {
         }
     }
 
-    @CompileDynamic
-    void onChange(Map<String,Object> event) {
+    @Override
+    void onChange(Map<String, Object> event) {
         if (!event.source || !applicationContext) {
             return
         }
 
         if (event.source instanceof Class) {
             def application = grailsApplication
-            Class javaClass = event.source
+            Class<?> javaClass = (Class<?>) event.source
             // do nothing for abstract classes
-            if (Modifier.isAbstract(javaClass.modifiers)) return
-            def serviceClass = (GrailsServiceClass) application.addArtefact(ServiceArtefactHandler.TYPE, (Class) event.source)
-            def serviceName = "${serviceClass.propertyName}"
-            def scope = serviceClass.getPropertyValue('scope')
+            if (Modifier.isAbstract(javaClass.modifiers)) {
+                return
+            }
+            GrailsServiceClass serviceClass = (GrailsServiceClass) application.addArtefact(ServiceArtefactHandler.TYPE, javaClass)
+            String serviceName = serviceClass.propertyName
+            Object scope = serviceClass.getPropertyValue('scope')
 
-            beans {
-                "$serviceName"(serviceClass.getClazz()) { bean ->
-                    bean.autowire = true
-                    if (scope) {
-                        bean.scope = scope
-                    }
+            registerReloadedBean(serviceName, serviceClass.clazz) { GenericBeanDefinition bean ->
+                bean.autowireMode = AbstractBeanDefinition.AUTOWIRE_BY_NAME
+                if (scope) {
+                    bean.scope = scope.toString()
                 }
             }
         }

@@ -18,10 +18,14 @@
  */
 package grails.plugins
 
+import java.util.function.Consumer
+
 import groovy.transform.CompileStatic
 
 import org.springframework.beans.BeansException
 import org.springframework.beans.factory.BeanRegistrar
+import org.springframework.beans.factory.support.BeanDefinitionRegistry
+import org.springframework.beans.factory.support.GenericBeanDefinition
 import org.springframework.context.ApplicationContext
 import org.springframework.context.ApplicationContextAware
 import org.springframework.context.ConfigurableApplicationContext
@@ -35,6 +39,7 @@ import grails.plugins.event.PluginShutdownEvent
 import grails.plugins.event.PluginStartupEvent
 import grails.plugins.event.ResourceChangeEvent
 import grails.util.Environment
+import org.grails.spring.context.support.MapBasedSmartPropertyOverrideConfigurer
 
 /**
  * The super class of every Grails plugin. A plugin is a concrete subclass annotated with
@@ -227,5 +232,30 @@ abstract class Plugin implements GrailsApplicationLifeCycle, GrailsApplicationAw
      */
     void onShutdown(PluginShutdownEvent event) {
         onShutdown(event.toMap())
+    }
+
+    /**
+     * Registers or replaces a bean definition in the live {@link ApplicationContext} during
+     * development-time reloading (for example from {@link #onChange(ResourceChangeEvent)}),
+     * applying Grails configuration bean property overrides afterward.
+     *
+     * @param beanName the Spring bean name to register or replace
+     * @param beanClass the bean implementation class
+     * @param customizer optional customizer for the {@link GenericBeanDefinition}
+     * @since 10.0
+     */
+    protected void registerReloadedBean(String beanName, Class<?> beanClass,
+            Consumer<GenericBeanDefinition> customizer = null) {
+        ConfigurableApplicationContext ctx = getApplicationContext()
+        if (ctx instanceof BeanDefinitionRegistry) {
+            GenericBeanDefinition beanDefinition = new GenericBeanDefinition()
+            beanDefinition.setBeanClass(beanClass)
+            if (customizer != null) {
+                customizer.accept(beanDefinition)
+            }
+            ((BeanDefinitionRegistry) ctx).registerBeanDefinition(beanName, beanDefinition)
+            new MapBasedSmartPropertyOverrideConfigurer(grailsApplication: grailsApplication)
+                    .postProcessBeanFactory(ctx.beanFactory)
+        }
     }
 }
