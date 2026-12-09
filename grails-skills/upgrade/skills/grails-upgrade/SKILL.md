@@ -801,6 +801,14 @@ A where query, a detached criteria or a dynamic finder that requests a left join
 - Search for `JoinType.LEFT` in calls to `join` and in `fetch` arguments of queries that also sort by a property of the same association.
 - To leave out the instances without the association, as before, request `JoinType.INNER`, or add a criterion such as `owner != null`.
 
+## GORM for Hibernate 5: a tenant schema that cannot map an association fails with a message that names it
+
+With `SCHEMA` multi-tenancy, a tenant schema whose `SessionFactory` Hibernate cannot build because an association of a `MultiTenant` entity refers to an entity that the schema does not map fails, as of 7.0.18, with a `ConfigurationException`: `Multi-tenancy mode SCHEMA could not map the tenant schema [t1]: An association from the table ... refers to an unmapped class: ...`, followed by the ways out. Before, the same call failed with Hibernate's `MappingException`. It happens at startup for a schema that the `AllTenantsResolver` returns and from `addTenantForSchema` for a schema added later.
+
+- No application that started stops starting and none that failed starts: only the type and the text of the exception change. No setting is involved.
+- Search for code that catches `MappingException` around the start of the datastore or `addTenantForSchema`: it now sees the `ConfigurationException`, and its `cause` is the `MappingException`.
+- Make the target entity `MultiTenant`, map it on every tenant schema with `datasource 'ALL'` or by naming each schema, or use the `DISCRIMINATOR` mode.
+
 ## Data binding white lists
 
 Data binding white lists apply wherever a class is compiled.
