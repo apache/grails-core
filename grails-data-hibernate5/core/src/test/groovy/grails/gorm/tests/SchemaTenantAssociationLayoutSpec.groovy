@@ -69,7 +69,7 @@ class SchemaTenantAssociationLayoutSpec extends Specification {
 
         then:
         ConfigurationException e = thrown()
-        e.message.contains(classes[0].simpleName)
+        e.message.contains(classes[1].simpleName)
 
         where:
         layout                          | classes
@@ -133,7 +133,7 @@ class SchemaTenantAssociationLayoutSpec extends Specification {
 
         then:
         ConfigurationException e = thrown()
-        e.message.contains(classes[0].simpleName)
+        e.message.contains(classes[1].simpleName)
 
         where:
         layout                                                  | classes

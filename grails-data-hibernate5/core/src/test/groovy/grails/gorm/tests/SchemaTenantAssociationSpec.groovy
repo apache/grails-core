@@ -51,7 +51,8 @@ class SchemaTenantAssociationSpec extends Specification {
 
         then:
         ConfigurationException e = thrown()
-        e.message.contains('StaOwner.shared -> StaShared')
+        e.message.contains('could not map the tenant schema')
+        e.message.contains('StaShared')
         e.message.contains('DISCRIMINATOR')
     }
 
@@ -61,7 +62,8 @@ class SchemaTenantAssociationSpec extends Specification {
 
         then:
         ConfigurationException e = thrown()
-        e.message.contains('StaRef.shared -> StaShared')
+        e.message.contains('could not map the tenant schema')
+        e.message.contains('StaShared')
     }
 
     void "associations between multi tenant entities start when there is no tenant at startup, and a tenant can be added"() {
@@ -76,13 +78,23 @@ class SchemaTenantAssociationSpec extends Specification {
         datastore?.close()
     }
 
-    void "an association to an entity that is not multi tenant is refused when there is no tenant at startup"() {
+    void "an association to an entity that is not multi tenant starts when there is no tenant at startup, as on 7.0.x, and a tenant added later is refused with the clear message"() {
         when:
-        start(StaNoTenantsResolver.name, StaOwner, StaShared)
+        HibernateDatastore datastore = start(StaNoTenantsResolver.name, StaOwner, StaShared)
+
+        then:
+        noExceptionThrown()
+
+        when:
+        datastore.addTenantForSchema('staAddedLater')
 
         then:
         ConfigurationException e = thrown()
-        e.message.contains('StaOwner.shared -> StaShared')
+        e.message.contains('could not map the tenant schema [staAddedLater]')
+        e.message.contains('StaShared')
+
+        cleanup:
+        datastore?.close()
     }
 
     void "associations between multi tenant entities still start"() {

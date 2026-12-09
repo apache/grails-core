@@ -163,7 +163,7 @@ class SchemaTenantAssociationCompatSpec extends Specification {
 
         then:
         (failure != null) == refused
-        !refused || failure.message.contains(owner.simpleName + '.target -> ' + targetClass.simpleName)
+        !refused || (failure.message.contains('could not map the tenant schema') && failure.message.contains(targetClass.simpleName))
 
         cleanup:
         datastore?.close()
@@ -225,13 +225,23 @@ class SchemaTenantAssociationCompatSpec extends Specification {
     }
 
     @Unroll
-    void "with no tenant at startup, an owner pointing at a target of #connections is still refused"() {
+    void "with no tenant at startup, an owner pointing at a target of #connections starts, as on 7.0.x, and a tenant added later is refused"() {
         when:
-        start(StaNoTenantsResolver.name, [:], owner, target)
+        HibernateDatastore datastore = start(StaNoTenantsResolver.name, [:], owner, target)
+
+        then:
+        noExceptionThrown()
+
+        when:
+        datastore.addTenantForSchema('tenant1')
 
         then:
         ConfigurationException e = thrown()
-        e.message.contains(owner.simpleName + '.target -> ' + target.simpleName)
+        e.message.contains('could not map the tenant schema [tenant1]')
+        e.message.contains(target.simpleName)
+
+        cleanup:
+        datastore?.close()
 
         where:
         connections                   | owner                  | target
@@ -264,9 +274,9 @@ class SchemaTenantAssociationCompatSpec extends Specification {
             refused = e
         }
 
-        then: 'a source that this check cannot read with certainty is not a reason to refuse, and one it reads decides'
+        then: 'with no tenant at startup nothing is mapped yet, and with the tenant schemas known a source that maps the target starts and any other is refused by Hibernate'
         (refused == null) == starts
-        refused == null || refused.message.contains('CompatXmlOwner.target -> CompatXmlTarget')
+        refused == null || (refused.message.contains('could not map the tenant schema') && refused.message.contains('CompatXmlTarget'))
 
         cleanup:
         datastore?.close()
@@ -276,7 +286,7 @@ class SchemaTenantAssociationCompatSpec extends Specification {
         // opens it again and fails to load it, with or without this check, so a stream is tried only where no tenant schema is known at startup
         [source, resolver] << [MAPPING_SOURCES.keySet().toList(), [KnownTenantsResolver.name, StaNoTenantsResolver.name]].combinations()
                 .findAll { String sourceName, String resolverName -> !(sourceName.contains('which can be read once') && resolverName == KnownTenantsResolver.name) }
-        starts = MAPPING_SOURCES[source][1]
+        starts = resolver == StaNoTenantsResolver.name || MAPPING_SOURCES[source][1]
         tenants = resolver == KnownTenantsResolver.name ? 'with the tenant schemas known' : 'with no tenant at startup'
     }
 
@@ -297,7 +307,8 @@ class SchemaTenantAssociationCompatSpec extends Specification {
 
         then:
         ConfigurationException e = thrown()
-        e.message.contains('CompatXmlOwner.target -> CompatXmlTarget')
+        e.message.contains('could not map the tenant schema')
+        e.message.contains('CompatXmlTarget')
     }
 
     void "with no tenant at startup, an owner pointing at a default-only root of its own hierarchy starts, and tenants can be added"() {
@@ -313,14 +324,63 @@ class SchemaTenantAssociationCompatSpec extends Specification {
         datastore?.close()
     }
 
-    void "with no tenant at startup, an owner pointing at a default-only entity outside its hierarchy is still refused"() {
+    void "with no tenant at startup, an owner pointing at a default-only entity outside its hierarchy starts, as on 7.0.x, and a tenant added later is refused"() {
         when:
-        start(StaNoTenantsResolver.name, [:], CompatSharedRoot, CompatOutsideOwner, CompatOutsideTarget)
+        HibernateDatastore datastore = start(StaNoTenantsResolver.name, [:], CompatSharedRoot, CompatOutsideOwner, CompatOutsideTarget)
+
+        then:
+        noExceptionThrown()
+
+        when:
+        datastore.addTenantForSchema('tenant1')
 
         then:
         ConfigurationException e = thrown()
-        e.message.contains('CompatOutsideOwner.target -> CompatOutsideTarget')
+        e.message.contains('could not map the tenant schema [tenant1]')
+        e.message.contains('CompatOutsideTarget')
+
+        cleanup:
+        datastore?.close()
     }
+
+    void "with no tenant at startup, a three-level hierarchy whose middle class names only the default connection starts, as on 7.0.x, and tenants can be added"() {
+        when:
+        HibernateDatastore datastore = start(StaNoTenantsResolver.name, [:], CompatHRoot, CompatHMid, CompatHLeaf, CompatHTarget)
+        datastore.addTenantForSchema('tenant1')
+        datastore.addTenantForSchema('tenant2')
+
+        then: 'the binder maps a subclass on a connection only when the class above it is mapped there too, so no tenant schema maps the leaf, and 7.0.x starts'
+        noExceptionThrown()
+
+        cleanup:
+        datastore?.close()
+    }
+}
+
+@Entity
+class CompatHRoot {
+    String name
+
+    static mapping = {
+        datasource 'ALL'
+    }
+}
+
+@Entity
+class CompatHMid extends CompatHRoot {
+    static mapping = {
+        datasource 'DEFAULT'
+    }
+}
+
+@Entity
+class CompatHLeaf extends CompatHMid implements MultiTenant<CompatHLeaf> {
+    CompatHTarget target
+}
+
+@Entity
+class CompatHTarget {
+    String name
 }
 
 class CompatRegisteringConfiguration extends HibernateMappingContextConfiguration {
