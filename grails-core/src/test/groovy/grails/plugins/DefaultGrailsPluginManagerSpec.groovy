@@ -200,6 +200,77 @@ class DefaultGrailsPluginManagerSpec extends Specification {
         gcl.close()
     }
 
+    def "exposes findPlugin, getPluginOrder, capability lookup, observers, startup, and shutdown"() {
+        given:
+        def gcl = new GroovyClassLoader()
+        def providerClass = gcl.parseClass('''
+            import grails.plugins.Plugin
+            import grails.plugins.PluginCapabilities
+            import grails.plugins.event.PluginShutdownEvent
+            import grails.plugins.event.PluginStartupEvent
+            import grails.plugins.metadata.GrailsPluginDescriptor
+
+            @GrailsPluginDescriptor(provides = [PluginCapabilities.CACHING])
+            class CacheProviderGrailsPlugin extends Plugin {
+                boolean started = false
+                boolean stopped = false
+
+                @Override
+                void onStartup(PluginStartupEvent event) { started = true }
+
+                @Override
+                void onShutdown(PluginShutdownEvent event) { stopped = true }
+            }
+        ''')
+        def observerClass = gcl.parseClass('''
+            import grails.plugins.Plugin
+            import grails.plugins.PluginCapabilities
+            import grails.plugins.metadata.GrailsPluginDescriptor
+
+            @GrailsPluginDescriptor(requires = [PluginCapabilities.CACHING], observe = ['cacheProvider'])
+            class CacheObserverGrailsPlugin extends Plugin {
+                List<Map<String, Object>> observed = []
+
+                @Override
+                void onChange(Map<String, Object> event) {
+                    observed << event
+                }
+            }
+        ''')
+        def discovery = new DefaultPluginDiscovery([observerClass, providerClass] as Class[])
+        discovery.loadPluginsFromClasspath = false
+        discovery.init(new StandardEnvironment())
+        def application = new DefaultGrailsApplication(mainContext: new GenericApplicationContext())
+        def manager = new DefaultGrailsPluginManager(application, discovery)
+        manager.loadPlugins()
+
+        expect:
+        manager.findPlugin('cacheProvider').present
+        manager.findPlugin('missing').empty
+        manager.getPluginOrder('cacheProvider') >= 0
+        manager.getPluginOrder('cacheObserver') > manager.getPluginOrder('cacheProvider')
+        manager.getPluginOrder('missing') == -1
+        manager.hasCapability(PluginCapabilities.CACHING)
+        !manager.hasCapability('non-existent')
+        manager.getPluginsProviding(PluginCapabilities.CACHING)*.name == ['cacheProvider']
+        manager.getGrailsPlugin('cacheProvider').providedCapabilities == [PluginCapabilities.CACHING]
+        manager.getGrailsPlugin('cacheObserver').requiredCapabilities == [PluginCapabilities.CACHING]
+        manager.getPluginObservers(manager.getGrailsPlugin('cacheProvider'))*.name == ['cacheObserver']
+
+        when:
+        manager.informObservers('cacheProvider', [source: 'reloaded'])
+        manager.onStartup([:])
+        manager.shutdown()
+
+        then:
+        manager.getGrailsPlugin('cacheObserver').pluginInstance.observed == [[source: 'reloaded']]
+        manager.getGrailsPlugin('cacheProvider').pluginInstance.started
+        manager.getGrailsPlugin('cacheProvider').pluginInstance.stopped
+
+        cleanup:
+        gcl.close()
+    }
+
     private static PluginInfo stubPluginWithGrailsVersion(String grailsVersion) {
         def gcl = new GroovyClassLoader()
         PluginUtils.createPluginInfo(

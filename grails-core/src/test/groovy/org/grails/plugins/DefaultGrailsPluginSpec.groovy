@@ -26,6 +26,7 @@ import org.codehaus.groovy.control.MultipleCompilationErrorsException
 import grails.core.DefaultGrailsApplication
 import grails.plugins.DefaultGrailsPluginManager
 import grails.plugins.Plugin
+import grails.plugins.PluginCapabilities
 import grails.plugins.event.PluginEventType
 import grails.plugins.exceptions.PluginException
 import grails.plugins.metadata.PluginDefinition
@@ -515,6 +516,198 @@ class DefaultGrailsPluginSpec extends Specification {
 
         cleanup:
         project.deleteDir()
+    }
+
+    def "exposes provided and required capabilities declared by the plugin descriptor"() {
+        given:
+        def gcl = new GroovyClassLoader()
+        Class<?> pluginClass = gcl.parseClass('''
+            import grails.plugins.Plugin
+            import grails.plugins.PluginCapabilities
+            import grails.plugins.metadata.GrailsPluginDescriptor
+
+            @GrailsPluginDescriptor(
+                    provides = [PluginCapabilities.CACHING, 'custom-cache'],
+                    requires = [PluginCapabilities.CORE]
+            )
+            class CapabilityProbeGrailsPlugin extends Plugin {}
+        ''')
+
+        when:
+        def plugin = new DefaultGrailsPlugin(pluginClass, new DefaultGrailsApplication())
+
+        then:
+        plugin.providedCapabilities == [PluginCapabilities.CACHING, 'custom-cache']
+        plugin.requiredCapabilities == [PluginCapabilities.CORE]
+
+        cleanup:
+        gcl.close()
+    }
+
+    def "registerReloadedBean replaces bean definition in live context and is a no-op without a context"() {
+        given:
+        def gcl = new GroovyClassLoader()
+        Class<?> pluginClass = gcl.parseClass('''
+            import org.springframework.beans.factory.support.AbstractBeanDefinition
+            import org.springframework.beans.factory.support.GenericBeanDefinition
+            import grails.plugins.Plugin
+            import grails.plugins.metadata.GrailsPluginDescriptor
+
+            @GrailsPluginDescriptor
+            class ReloadableGrailsPlugin extends Plugin {
+                void reloadBean(String name, Class<?> type, String scope) {
+                    registerReloadedBean(name, type) { GenericBeanDefinition bd ->
+                        bd.autowireMode = AbstractBeanDefinition.AUTOWIRE_BY_NAME
+                        bd.scope = scope
+                    }
+                }
+            }
+        ''')
+        def app = new DefaultGrailsApplication()
+        def plugin = new DefaultGrailsPlugin(pluginClass, app)
+        def ctx = new GenericApplicationContext()
+        ctx.refresh()
+
+        when: 'called before an application context is set'
+        plugin.pluginInstance.reloadBean('sampleBean', TestBinaryResource, 'singleton')
+
+        then: 'no exception is thrown'
+        !ctx.containsBeanDefinition('sampleBean')
+
+        when: 'called with a live application context'
+        plugin.applicationContext = ctx
+        plugin.pluginInstance.reloadBean('sampleBean', TestBinaryResource, 'prototype')
+
+        then: 'the customized bean definition is registered'
+        ctx.containsBeanDefinition('sampleBean')
+        ctx.getBeanDefinition('sampleBean').scope == 'prototype'
+        ctx.getBean('sampleBean') instanceof TestBinaryResource
+
+        cleanup:
+        ctx.close()
+        gcl.close()
+    }
+
+    def "notifyOfEvent dispatches CHANGE, CONFIG_CHANGE, SHUTDOWN, and defaults null to CHANGE"() {
+        given:
+        def gcl = new GroovyClassLoader()
+        Class<?> pluginClass = gcl.parseClass('''
+            import grails.plugins.Plugin
+            import grails.plugins.event.ConfigChangeEvent
+            import grails.plugins.event.PluginShutdownEvent
+            import grails.plugins.event.ResourceChangeEvent
+            import grails.plugins.metadata.GrailsPluginDescriptor
+
+            @GrailsPluginDescriptor
+            class EventRecorderGrailsPlugin extends Plugin {
+                List<String> events = []
+
+                @Override
+                void onChange(ResourceChangeEvent event) {
+                    events << "change:${event.source}"
+                }
+
+                @Override
+                void onConfigChange(ConfigChangeEvent event) {
+                    events << "config:${event.source}"
+                }
+
+                @Override
+                void onShutdown(PluginShutdownEvent event) {
+                    events << "shutdown:${event.source}"
+                }
+            }
+        ''')
+        def plugin = new DefaultGrailsPlugin(pluginClass, new DefaultGrailsApplication())
+
+        when:
+        plugin.notifyOfEvent(PluginEventType.CHANGE, 'A')
+        plugin.notifyOfEvent(null, 'B')
+        plugin.notifyOfEvent(PluginEventType.CONFIG_CHANGE, 'C')
+        plugin.notifyOfEvent(PluginEventType.SHUTDOWN, 'D')
+        plugin.notifyOfEvent([source: 'E'])
+
+        then:
+        plugin.pluginInstance.events == ['change:A', 'change:B', 'config:C', 'shutdown:D']
+
+        cleanup:
+        gcl.close()
+    }
+
+    def "constructor failures and missing public constructors raise PluginException"() {
+        given:
+        def gcl = new GroovyClassLoader()
+        Class<?> throwingPlugin = gcl.parseClass('''
+            import grails.plugins.Plugin
+            import grails.plugins.metadata.GrailsPluginDescriptor
+
+            @GrailsPluginDescriptor
+            class ThrowingCtorGrailsPlugin extends Plugin {
+                ThrowingCtorGrailsPlugin() {
+                    throw new IllegalStateException('boom')
+                }
+            }
+        ''')
+        Class<?> argOnlyPlugin = gcl.parseClass('''
+            import grails.plugins.Plugin
+            import grails.plugins.metadata.GrailsPluginDescriptor
+
+            @GrailsPluginDescriptor
+            class ArgOnlyCtorGrailsPlugin extends Plugin {
+                ArgOnlyCtorGrailsPlugin(String ignored) {}
+            }
+        ''')
+
+        when:
+        new DefaultGrailsPlugin(throwingPlugin, new DefaultGrailsApplication())
+
+        then:
+        def e1 = thrown(PluginException)
+        e1.message.contains('boom')
+
+        when:
+        new DefaultGrailsPlugin(argOnlyPlugin, new DefaultGrailsApplication())
+
+        then:
+        def e2 = thrown(PluginException)
+        e2.message.contains('public no-argument constructor')
+
+        cleanup:
+        gcl.close()
+    }
+
+    def "setApplicationContext registers ApplicationListener plugins on the context"() {
+        given:
+        def gcl = new GroovyClassLoader()
+        Class<?> listenerPlugin = gcl.parseClass('''
+            import org.springframework.context.ApplicationEvent
+            import org.springframework.context.ApplicationListener
+            import grails.plugins.Plugin
+            import grails.plugins.metadata.GrailsPluginDescriptor
+
+            @GrailsPluginDescriptor
+            class ListenerGrailsPlugin extends Plugin implements ApplicationListener<ApplicationEvent> {
+                int received = 0
+
+                @Override
+                void onApplicationEvent(ApplicationEvent event) {
+                    received++
+                }
+            }
+        ''')
+        def plugin = new DefaultGrailsPlugin(listenerPlugin, new DefaultGrailsApplication())
+        def ctx = new GenericApplicationContext()
+
+        when:
+        plugin.applicationContext = ctx
+        ctx.refresh()
+
+        then:
+        plugin.pluginInstance.received >= 1
+
+        cleanup:
+        ctx.close()
+        gcl.close()
     }
 
 }
