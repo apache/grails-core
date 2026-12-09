@@ -290,6 +290,38 @@ class AggregateSubquerySpec extends GrailsDataTckSpec<GrailsDataMongoTckManager>
         e.message.contains('Exists subquery form is not supported by MongoQuery')
     }
 
+    void "a count subquery is rejected by name, since the count of no row is 0 where the other aggregates are null"() {
+        given:
+        seed()
+
+        when:
+        AggSubPerson.where { age > count(age).of { firstName == 'nobody' } }.list()
+
+        then:
+        InvalidDataAccessResourceUsageException e = thrown()
+        e.message.contains('count subquery form is not supported by MongoQuery')
+    }
+
+    void "a subquery that selects two values per row is rejected for a comparison and for a membership"() {
+        given:
+        seed()
+        def two = new DetachedCriteria(AggSubPerson).build { projections { avg('age'); max('age') } }
+
+        when:
+        new DetachedCriteria(AggSubPerson).build { gt('age', two) }.list()
+
+        then:
+        InvalidDataAccessResourceUsageException compared = thrown()
+        compared.message.contains('2 values per row')
+
+        when:
+        new DetachedCriteria(AggSubPerson).build { inList('age', two) }.list()
+
+        then:
+        InvalidDataAccessResourceUsageException member = thrown()
+        member.message.contains('2 values per row')
+    }
+
     void "not in a null aggregate matches no row, as in SQL, in a read, an updateAll and a deleteAll"() {
         given: 'two people with an age and one without, and an aggregate of no age at all'
         new AggSubPerson(firstName: 'Homer', age: 10).save(flush: true, failOnError: true)

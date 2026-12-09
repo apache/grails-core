@@ -497,6 +497,7 @@ public class MongoQuery extends BsonQuery implements QueryArgumentsAware {
                     criterion instanceof LessThanEquals)) {
                 throw unsupportedSubquery(criterion.getClass().getSimpleName());
             }
+            rejectUnsupportedProjections(subquery);
             List<?> rows = subquery.list();
             if (rows == null || rows.isEmpty() || (rows.size() == 1 && rows.get(0) == null)) {
                 // a comparison with the value of an empty subquery, or of one that returns a single null, such as the
@@ -591,6 +592,7 @@ public class MongoQuery extends BsonQuery implements QueryArgumentsAware {
     }
 
     private Collection<?> subqueryValues(QueryableCriteria<?> subquery) {
+        rejectUnsupportedProjections(subquery);
         List<?> rows = subquery.list();
         if ((rows == null || rows.isEmpty()) && selectsOneAggregateRow(subquery)) {
             // the average, maximum, minimum or sum of no value is one null in SQL, which the reader of an aggregate
@@ -599,6 +601,22 @@ public class MongoQuery extends BsonQuery implements QueryArgumentsAware {
         }
         // a store may return a list that loads its elements when it is first read: a copy has all of them
         return rows == null ? Collections.emptyList() : new ArrayList<>(rows);
+    }
+
+    /**
+     * A subquery selects one value per row: a count of no row is 0 where the other aggregates are null, which the reader
+     * of an aggregate leaves out, and several projections are several values, which SQL rejects.
+     */
+    private void rejectUnsupportedProjections(QueryableCriteria<?> subquery) {
+        List<Projection> projections = subquery.getProjections();
+        if (projections != null && projections.size() > 1) {
+            throw new InvalidDataAccessResourceUsageException("The subquery selects " + projections.size() +
+                    " values per row, but a comparison or a membership needs exactly one");
+        }
+        if (projections != null && projections.size() == 1 &&
+                (projections.get(0) instanceof CountProjection || projections.get(0) instanceof CountDistinctProjection)) {
+            throw unsupportedSubquery("count");
+        }
     }
 
     private static boolean selectsOneAggregateRow(QueryableCriteria<?> subquery) {
