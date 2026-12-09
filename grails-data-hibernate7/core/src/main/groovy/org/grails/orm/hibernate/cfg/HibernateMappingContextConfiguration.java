@@ -53,6 +53,7 @@ import org.hibernate.cfg.BytecodeSettings;
 import org.hibernate.cfg.Configuration;
 import org.hibernate.cfg.Environment;
 import org.hibernate.cfg.JdbcSettings;
+import org.hibernate.cfg.MappingSettings;
 import org.hibernate.cfg.QuerySettings;
 import org.hibernate.context.spi.CurrentSessionContext;
 import org.hibernate.internal.util.config.ConfigurationHelper;
@@ -74,6 +75,7 @@ import org.springframework.core.type.filter.AnnotationTypeFilter;
 import org.springframework.core.type.filter.TypeFilter;
 import org.springframework.util.ClassUtils;
 
+import org.apache.grails.data.hibernate7.core.json.GrailsJsonFormatMapper;
 import org.apache.grails.data.hibernate7.core.querytail.QueryTailSessionFactoryObserver;
 import org.grails.datastore.gorm.GormEntity;
 import org.grails.datastore.gorm.jdbc.connections.DataSourceSettings;
@@ -378,6 +380,8 @@ public class HibernateMappingContextConfiguration extends Configuration
                 .applyIntegrator(new MetadataIntegrator())
                 .applyClassLoaderService(classLoaderService)
                 .build();
+
+        getProperties().putIfAbsent(MappingSettings.JSON_FORMAT_MAPPER, new GrailsJsonFormatMapper());
 
         StandardServiceRegistryBuilder standardServiceRegistryBuilder =
                 createStandardServiceRegistryBuilder(bootstrapServiceRegistry).applySettings((Map) getProperties());
