@@ -20,6 +20,13 @@ import java.util.regex.Pattern;
 public class JSONTokener {
 
     /**
+     * The length of the longest unquoted value that {@link #nextValue()} converts to a number. A longer value is
+     * kept as a {@code String}, as a value that is not a number is, unless the tokener was constructed to convert
+     * values of any length.
+     */
+    private static final int MAX_NUMBER_LENGTH = 1000;
+
+    /**
      * The index of the next character.
      */
     private int myIndex;
@@ -30,13 +37,32 @@ public class JSONTokener {
     private String mySource;
 
     /**
+     * Whether {@link #nextValue()} converts an unquoted value of any length to a number.
+     */
+    private final boolean anyNumberLength;
+
+    /**
      * Construct a JSONTokener from a string.
      *
      * @param s A source string.
      */
     public JSONTokener(String s) {
+        this(s, false);
+    }
+
+    /**
+     * Construct a JSONTokener from a string, choosing whether it converts unquoted values of any length to numbers.
+     * Grails converts values of any length when it reads JSON text that it wrote itself, such as the output of a
+     * converter that it pretty prints, so that the numbers stay numbers.
+     *
+     * @param s A source string.
+     * @param anyNumberLength true to convert an unquoted value of any length to a number, false to keep a value of
+     *                        more than {@link #MAX_NUMBER_LENGTH} characters as a {@code String}
+     */
+    public JSONTokener(String s, boolean anyNumberLength) {
         this.myIndex = 0;
         this.mySource = s;
+        this.anyNumberLength = anyNumberLength;
     }
 
     /**
@@ -353,9 +379,14 @@ public class JSONTokener {
          * be a string. Note that the 0-, 0x-, plus, and implied string
          * conventions are non-standard. A JSON parser is free to accept
          * non-JSON forms as long as it accepts all correct JSON forms.
+         * A value longer than MAX_NUMBER_LENGTH characters is not converted,
+         * unless anyNumberLength is set.
          */
 
         if ((b >= '0' && b <= '9') || b == '.' || b == '-' || b == '+') {
+            if (!anyNumberLength && s.length() > MAX_NUMBER_LENGTH) {
+                return s;
+            }
             if (b == '0') {
                 if (s.length() > 2 &&
                         (s.charAt(1) == 'x' || s.charAt(1) == 'X')) {

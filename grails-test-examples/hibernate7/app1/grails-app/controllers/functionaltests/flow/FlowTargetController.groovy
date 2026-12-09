@@ -18,6 +18,8 @@
  */
 package functionaltests.flow
 
+import jakarta.servlet.RequestDispatcher
+
 import grails.converters.JSON
 
 /**
@@ -45,8 +47,7 @@ class FlowTargetController {
             controller: 'flowTarget',
             action: 'receiveForward',
             sourceController: request.getAttribute('sourceController'),
-            isForward: request.getAttribute('javax.servlet.forward.request_uri') != null || 
-                       request.getAttribute('sourceController') != null
+            isForward: request.getAttribute(RequestDispatcher.FORWARD_REQUEST_URI) != null
         ] as JSON)
     }
 }

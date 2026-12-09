@@ -31,11 +31,11 @@ mkdir -p "${SCRIPT_DIR}/results"
 build_all() {
   killall -e java || true
   cd grails-gradle
-  ./gradlew build --rerun-tasks -PskipTests --no-build-cache --no-daemon
+  ./gradlew build --rerun-tasks -PskipTests --no-build-cache --no-configuration-cache --no-daemon
   cd ..
-  ./gradlew build --rerun-tasks -PskipTests --no-build-cache --no-daemon
+  ./gradlew build --rerun-tasks -PskipTests --no-build-cache --no-configuration-cache --no-daemon
   cd grails-forge
-  ./gradlew build --rerun-tasks -PskipTests --no-build-cache --no-daemon
+  ./gradlew build --rerun-tasks -PskipTests --no-build-cache --no-configuration-cache --no-daemon
   cd ..
   killall -e java || true
 }

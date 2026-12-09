@@ -19,11 +19,19 @@
 package org.grails.orm.hibernate.proxy;
 
 import java.io.Serializable;
+import java.lang.reflect.Field;
+import java.util.List;
+import java.util.function.Supplier;
 
+import groovy.lang.DelegatingMetaClass;
 import groovy.lang.GroovyObject;
 import groovy.lang.MetaClass;
+import groovy.lang.MetaMethod;
+import groovy.lang.MetaProperty;
+import groovy.lang.Tuple;
 import org.codehaus.groovy.runtime.HandleMetaClass;
 import org.codehaus.groovy.runtime.InvokerHelper;
+import org.codehaus.groovy.runtime.MetaClassHelper;
 
 import org.grails.datastore.gorm.proxy.ProxyInstanceMetaClass;
 
@@ -53,6 +61,64 @@ public class GroovyProxyInterceptorLogic {
     private static final String IS_DIRTY = "isDirty";
     private static final String HAS_CHANGED = "hasChanged";
     private static final String TO_STRING = "toString";
+
+    /**
+     * Answers a call that reads the metaclass of an uninitialized Groovy proxy: the metaclass of the persistent class
+     * the proxy extends, without loading the entity. An initialized proxy answers {@link #entityMetaClass}.
+     *
+     * @param persistentClass the persistent class the proxy extends
+     * @param entity loads the entity behind the proxy, when a change is made through its {@code metaClass} property
+     * @return the metaclass, or {@link #INVOKE_IMPLEMENTATION} when the call does not read it
+     */
+    static Object handleMetaClass(Class<?> persistentClass, Supplier<Object> entity, String methodName,
+            Object... args) {
+        int argumentCount = args == null ? 0 : args.length;
+        if (argumentCount == 0 && (GET_META_CLASS.equals(methodName) || methodName.endsWith("getStaticMetaClass"))) {
+            return InvokerHelper.getMetaClass(persistentClass);
+        }
+        if (argumentCount == 1 && GET_PROPERTY.equals(methodName) && META_CLASS_PROPERTY.equals(args[0])) {
+            return new ProxyMetaClassHandle(InvokerHelper.getMetaClass(persistentClass), entity);
+        }
+        return INVOKE_IMPLEMENTATION;
+    }
+
+    /**
+     * Whether the call is {@code getMetaClass()}.
+     */
+    static boolean isGetMetaClass(String methodName, Object... args) {
+        return (args == null || args.length == 0) && GET_META_CLASS.equals(methodName);
+    }
+
+    /**
+     * The metaclass of an initialized Groovy proxy: that of the entity behind it, which makes on the entity the
+     * calls that the proxy cannot take. The entity's class is a subclass of the persistent class when the association
+     * is typed as the root of a hierarchy, and Groovy would otherwise invoke what only that subclass declares or
+     * implements on the proxy, which is not an instance of it.
+     *
+     * @param proxy the initialized proxy
+     * @param entity the entity behind the proxy
+     * @param previous the metaclass this method last answered for the proxy, or {@code null}
+     * @return {@code previous} while the entity and its metaclass are the same, so that Groovy's call sites keep
+     * what they selected for the proxy, or else a new metaclass
+     */
+    static MetaClass entityMetaClass(GroovyObject proxy, Object entity, MetaClass previous) {
+        MetaClass metaClass = InvokerHelper.getMetaClass(entity);
+        if (previous instanceof EntityMetaClass entityMetaClass && entityMetaClass.entity == entity &&
+                entityMetaClass.getAdaptee() == metaClass) { // NOPMD: identity comparison
+            return previous;
+        }
+        return new EntityMetaClass(metaClass, proxy, entity);
+    }
+
+    /**
+     * Whether the call reads the identifier through the {@code id} property or {@code ident()}. Hibernate loads the
+     * entity to answer it when {@code hibernate.jpa.compliance.proxy} is enabled, as for the identifier getter.
+     */
+    static boolean isIdentifierRequest(String methodName, Object... args) {
+        int argumentCount = args == null ? 0 : args.length;
+        return argumentCount == 0 && IDENT_METHOD.equals(methodName) ||
+                argumentCount == 1 && GET_PROPERTY.equals(methodName) && ID_PROPERTY.equals(args[0]);
+    }
 
     public static Object handleUninitialized(InterceptorState state, String methodName, Object... args) {
         if ((GET_META_CLASS.equals(methodName) || methodName.endsWith("getStaticMetaClass")) &&
@@ -132,6 +198,190 @@ public class GroovyProxyInterceptorLogic {
 
         public InterceptorState(String entityName, Class<?> persistentClass, Object identifier) {
             this(entityName, persistentClass, identifier, false);
+        }
+    }
+
+    /**
+     * The {@code metaClass} property of an uninitialized proxy. Reading it does not load the entity. The first change
+     * made through it loads the entity and makes the change to a metaclass of the entity's own, as Hibernate's own
+     * proxies do and as on an initialized proxy, so that the change stays on that instance, and the initialized proxy
+     * answers it with what the entity's metaclass already has.
+     */
+    private static final class ProxyMetaClassHandle extends HandleMetaClass {
+
+        private final Supplier<Object> entity;
+        private boolean entityMetaClassGiven;
+
+        ProxyMetaClassHandle(MetaClass persistentClassMetaClass, Supplier<Object> entity) {
+            super(persistentClassMetaClass);
+            this.entity = entity;
+        }
+
+        @Override
+        public GroovyObject replaceDelegate() {
+            if (!entityMetaClassGiven) {
+                Object loaded = entity.get();
+                delegate = (MetaClass) new HandleMetaClass(InvokerHelper.getMetaClass(loaded), loaded).replaceDelegate();
+                entityMetaClassGiven = true;
+            }
+            return (GroovyObject) delegate;
+        }
+    }
+
+    /**
+     * The metaclass of an initialized proxy, as {@link #entityMetaClass} describes. A method is selected as for the entity, from the entity's metaclass. It is invoked on the proxy
+     * when the proxy is an instance of the class that declares it, as for any Groovy object, so that the proxy
+     * still answers {@code getClass()}, {@code equals()}, {@code hashCode()} and Groovy's methods on
+     * {@link Object} as itself. Otherwise it is invoked on the entity: it is declared or implemented by the
+     * entity's class alone, or added to its metaclass. A field is read and written on the proxy when a class the
+     * proxy is an instance of declares it, and otherwise on the entity. Properties are read and written on the
+     * entity, as the proxy's {@code getProperty()} and {@code setProperty()} do.
+     */
+    private static final class EntityMetaClass extends DelegatingMetaClass {
+
+        private final GroovyObject proxy;
+        private final Object entity;
+
+        EntityMetaClass(MetaClass entityMetaClass, GroovyObject proxy, Object entity) {
+            super(entityMetaClass);
+            this.proxy = proxy;
+            this.entity = entity;
+        }
+
+        private Object receiver(Object object) {
+            return object == proxy ? entity : object; // NOPMD: identity comparison
+        }
+
+        /**
+         * The object a method call on the proxy is made on: the proxy, when it is an instance of the class that
+         * declares the method selected for the call, or else the entity.
+         */
+        private Object methodReceiver(Object object, String methodName, Object[] arguments) {
+            if (object != proxy) { // NOPMD: identity comparison
+                return object;
+            }
+            MetaMethod method;
+            try {
+                method = delegate.getMetaMethod(methodName, MetaClassHelper.convertToTypeArray(arguments));
+            }
+            catch (RuntimeException ignored) {
+                method = null;
+            }
+            return method != null && method.getDeclaringClass().getTheClass().isInstance(proxy) ? proxy : entity;
+        }
+
+        /**
+         * The object a field of the proxy is read or written on: the proxy, when a class it is an instance of
+         * declares the field, or else the entity.
+         */
+        private Object fieldReceiver(Object object, String attribute) {
+            if (object != proxy) { // NOPMD: identity comparison
+                return object;
+            }
+            for (Class<?> type = proxy.getClass(); type != null; type = type.getSuperclass()) {
+                for (Field field : type.getDeclaredFields()) {
+                    if (field.getName().equals(attribute)) {
+                        return proxy;
+                    }
+                }
+            }
+            return entity;
+        }
+
+        @Override
+        public Object invokeMethod(Object object, String methodName, Object[] arguments) {
+            return delegate.invokeMethod(methodReceiver(object, methodName, arguments), methodName, arguments);
+        }
+
+        @Override
+        public Object invokeMethod(Object object, String methodName, Object arguments) {
+            if (arguments == null) {
+                return invokeMethod(object, methodName, MetaClassHelper.EMPTY_ARRAY);
+            }
+            if (arguments instanceof Tuple<?> tuple) {
+                return invokeMethod(object, methodName, tuple.toArray());
+            }
+            if (arguments instanceof Object[] array) {
+                return invokeMethod(object, methodName, array);
+            }
+            return invokeMethod(object, methodName, new Object[] { arguments });
+        }
+
+        @Override
+        public Object invokeMethod(Class sender, Object receiver, String methodName, Object[] arguments,
+                boolean isCallToSuper, boolean fromInsideClass) {
+            return delegate.invokeMethod(sender, methodReceiver(receiver, methodName, arguments), methodName,
+                    arguments, isCallToSuper, fromInsideClass);
+        }
+
+        @Override
+        public Object invokeMissingMethod(Object instance, String methodName, Object[] arguments) {
+            return delegate.invokeMissingMethod(receiver(instance), methodName, arguments);
+        }
+
+        @Override
+        public Object getProperty(Object object, String property) {
+            return delegate.getProperty(receiver(object), property);
+        }
+
+        @Override
+        public Object getProperty(Class sender, Object receiver, String property, boolean isCallToSuper,
+                boolean fromInsideClass) {
+            return delegate.getProperty(sender, receiver(receiver), property, isCallToSuper, fromInsideClass);
+        }
+
+        @Override
+        public void setProperty(Object object, String property, Object newValue) {
+            delegate.setProperty(receiver(object), property, newValue);
+        }
+
+        @Override
+        public void setProperty(Class sender, Object receiver, String property, Object newValue,
+                boolean isCallToSuper, boolean fromInsideClass) {
+            delegate.setProperty(sender, receiver(receiver), property, newValue, isCallToSuper, fromInsideClass);
+        }
+
+        @Override
+        public Object invokeMissingProperty(Object instance, String propertyName, Object optionalValue,
+                boolean isGetter) {
+            return delegate.invokeMissingProperty(receiver(instance), propertyName, optionalValue, isGetter);
+        }
+
+        @Override
+        public Object getAttribute(Object object, String attribute) {
+            return delegate.getAttribute(fieldReceiver(object, attribute), attribute);
+        }
+
+        @Override
+        public Object getAttribute(Class sender, Object receiver, String attribute, boolean isCallToSuper) {
+            return delegate.getAttribute(sender, fieldReceiver(receiver, attribute), attribute, isCallToSuper);
+        }
+
+        @Override
+        public void setAttribute(Object object, String attribute, Object newValue) {
+            delegate.setAttribute(fieldReceiver(object, attribute), attribute, newValue);
+        }
+
+        @Override
+        public void setAttribute(Class sender, Object receiver, String attribute, Object newValue,
+                boolean isCallToSuper, boolean fromInsideClass) {
+            delegate.setAttribute(sender, fieldReceiver(receiver, attribute), attribute, newValue, isCallToSuper,
+                    fromInsideClass);
+        }
+
+        @Override
+        public MetaProperty hasProperty(Object object, String name) {
+            return delegate.hasProperty(receiver(object), name);
+        }
+
+        @Override
+        public List<MetaMethod> respondsTo(Object object, String name) {
+            return delegate.respondsTo(receiver(object), name);
+        }
+
+        @Override
+        public List<MetaMethod> respondsTo(Object object, String name, Object[] argTypes) {
+            return delegate.respondsTo(receiver(object), name, argTypes);
         }
     }
 }
