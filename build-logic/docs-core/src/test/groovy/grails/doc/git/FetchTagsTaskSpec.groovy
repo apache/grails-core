@@ -98,7 +98,8 @@ class FetchTagsTaskSpec extends Specification {
         Map<String, String> dates = [GIT_AUTHOR_DATE: date, GIT_COMMITTER_DATE: date]
         git(dates, '-c', 'user.name=Test', '-c', 'user.email=test@example.org', '-c', 'commit.gpgsign=false',
                 'commit', '--allow-empty', '-q', '-m', tag)
-        git(dates, 'tag', tag)
+        // a lightweight tag whatever the git configuration of the machine says about signing or annotating tags
+        git(dates, '-c', 'tag.gpgSign=false', '-c', 'tag.forceSignAnnotated=false', 'tag', tag)
     }
 
     private void git(Map<String, String> environment, String... arguments) {
