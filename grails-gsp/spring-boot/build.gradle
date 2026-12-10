@@ -35,6 +35,11 @@ ext {
 dependencies {
     implementation platform(project(':grails-bom'))
     api project(':grails-sitemesh3')
+
+    testImplementation 'net.bytebuddy:byte-buddy' // Stubs BinaryGrailsPlugin, a class
+    testImplementation 'org.objenesis:objenesis'
+    testImplementation 'org.spockframework:spock-core'
+    testRuntimeOnly 'org.slf4j:slf4j-nop'
 }
 
 apply {
