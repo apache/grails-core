@@ -1287,13 +1287,12 @@ public class DetachedCriteriaTransformer extends ClassCodeVisitorSupport {
                             // the closure takes the criteria it builds as its parameter and adds the projection to it, as the
                             // closure of a comparison with an aggregate does: an explicit this in a statically compiled
                             // closure, such as the @Where of a data service, is the service and not the criteria
-                            ClosureExpression projectionsClosure = projectionsOnParameter(aggregateFunctionName, aggregatePropertyName, variableScope);
+                            ClosureExpression projectionsClosure = projectionsOnParameter(aggregateFunctionName, aggregatePropertyName, variableScope, parameterNamesIn(ce.getCode()));
                             BlockStatement bs = new BlockStatement();
-                            Parameter subquery = projectionsClosure.getParameters()[0];
                             if (ce.getCode() != null) {
                                 // the criteria calls that the transformation generated name the criteria this closure builds: the
                                 // owner is searched first, so a call without a receiver is the call of the enclosing criteria
-                                ce.getCode().visit(new CriteriaCallReceiver(subquery));
+                                ce.getCode().visit(new CriteriaCallReceiver());
                             }
                             if (ce.getCode() instanceof BlockStatement userBlock) {
                                 bs.addStatements(userBlock.getStatements());
@@ -1480,9 +1479,9 @@ public class DetachedCriteriaTransformer extends ClassCodeVisitorSupport {
      * delegate, and the subquery is left without a projection. The receiver is the parameter of the closure, which no
      * variable of the application can hide.
      */
-    private String subqueryParameterName(VariableScope variableScope) {
+    private String subqueryParameterName(VariableScope variableScope, Set<String> alsoReserved) {
         String name = SUBQUERY_PARAMETER_NAME;
-        while (reservedParameterNames.contains(name) || isDeclaredInScope(variableScope, name)) {
+        while (reservedParameterNames.contains(name) || alsoReserved.contains(name) || isDeclaredInScope(variableScope, name)) {
             name = name + '$';
         }
         return name;
@@ -1498,8 +1497,15 @@ public class DetachedCriteriaTransformer extends ClassCodeVisitorSupport {
     }
 
     private ClosureExpression projectionsOnParameter(String functionName, String aggregatePropertyName, VariableScope variableScope) {
+        return projectionsOnParameter(functionName, aggregatePropertyName, variableScope, Collections.emptySet());
+    }
+
+    /**
+     * @param alsoReserved names of parameters of closures that the new closure encloses, which it must not repeat
+     */
+    private ClosureExpression projectionsOnParameter(String functionName, String aggregatePropertyName, VariableScope variableScope, Set<String> alsoReserved) {
         // getProjectionList is declared by AbstractDetachedCriteria, so any criteria that builds the subquery fits the parameter
-        Parameter criteria = new Parameter(ClassHelper.makeWithoutCaching("org.grails.datastore.gorm.query.criteria.AbstractDetachedCriteria"), subqueryParameterName(variableScope));
+        Parameter criteria = new Parameter(ClassHelper.makeWithoutCaching("org.grails.datastore.gorm.query.criteria.AbstractDetachedCriteria"), subqueryParameterName(variableScope, alsoReserved));
         VariableScope scope = new VariableScope(variableScope);
         scope.putDeclaredVariable(criteria);
         MethodCallExpression projectionList = new MethodCallExpression(new VariableExpression(criteria), "getProjectionList",
@@ -1521,21 +1527,37 @@ public class DetachedCriteriaTransformer extends ClassCodeVisitorSupport {
     }
 
     /**
-     * Gives the calls that the transformation generated, whose receiver is a variable of its own named this, the parameter
-     * of the closure as their receiver. A call the application wrote has the shared this expression and is left as it is.
+     * The names of the parameters of the closures inside a statement, which a closure that encloses the statement must not repeat.
+     */
+    private static Set<String> parameterNamesIn(Statement code) {
+        Set<String> names = new HashSet<>();
+        if (code != null) {
+            code.visit(new CodeVisitorSupport() {
+                @Override
+                public void visitClosureExpression(ClosureExpression expression) {
+                    if (expression.getParameters() != null) {
+                        for (Parameter parameter : expression.getParameters()) {
+                            names.add(parameter.getName());
+                        }
+                    }
+                    super.visitClosureExpression(expression);
+                }
+            });
+        }
+        return names;
+    }
+
+    /**
+     * Gives the calls that the transformation generated, whose receiver is a variable of its own named this, the delegate
+     * of their closure as their receiver, which is the criteria that the closure is built into, also in the block of a
+     * disjunction inside it. A call the application wrote has the shared this expression and is left as it is.
      */
     private static final class CriteriaCallReceiver extends CodeVisitorSupport {
-        private final Parameter criteria;
-
-        private CriteriaCallReceiver(Parameter criteria) {
-            this.criteria = criteria;
-        }
-
         @Override
         public void visitMethodCallExpression(MethodCallExpression call) {
             Expression receiver = call.getObjectExpression();
             if (receiver instanceof VariableExpression variable && "this".equals(variable.getName()) && variable != VariableExpression.THIS_EXPRESSION) {
-                call.setObjectExpression(new VariableExpression(criteria));
+                call.setObjectExpression(new VariableExpression("delegate"));
                 call.setImplicitThis(false);
             }
             super.visitMethodCallExpression(call);
