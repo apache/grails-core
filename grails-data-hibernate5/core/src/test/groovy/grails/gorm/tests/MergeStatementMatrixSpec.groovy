@@ -266,12 +266,16 @@ class MergeStatementMatrixSpec extends Specification {
     }
 
     /**
-     * The merge was refused because it inserted a second row with the id: a message of the exception or of one of its causes
-     * names the primary key of the table of the entity.
+     * The merge was refused and did not overwrite the row: the insert of a second row broke the primary key of the table of the
+     * entity, or, when the session had loaded the row, the update of the row that the instance without a version stood for
+     * matched no row.
      */
     private static boolean refusedAsDuplicate(Throwable throwable) {
         for (Throwable cause = throwable; cause != null; cause = cause.cause == cause ? null : cause.cause) {
-            if (cause.message?.toUpperCase()?.contains('MX_ASSIGNED_VERSIONED(ID)')) {
+            if (cause.message?.toUpperCase()?.contains('MX_ASSIGNED_VERSIONED(ID)') ||
+                    cause.getClass().simpleName.contains('OptimisticLockingFailure') ||
+                    cause.getClass().simpleName.contains('StaleObjectState') ||
+                    cause.getClass().simpleName.contains('StaleState')) {
                 return true
             }
         }
