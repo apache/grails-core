@@ -158,8 +158,10 @@ abstract class AbstractOuterSessionLifecycleStrategy implements OuterSessionLife
      * not use.
      */
     private boolean holdsTransactionOfItsOwn() {
-        org.hibernate.Transaction transaction = previousHolder.getSession().getTransaction();
-        return transaction != null && transaction.isActive();
+        // the state of the transaction is read without asking for the transaction object, which a session with JTA and the
+        // JPA-compliant transaction access refuses to hand out
+        Session session = previousHolder.getSession();
+        return session instanceof SessionImplementor implementor && implementor.isTransactionInProgress();
     }
 
     protected void disconnectIfConnected() {
