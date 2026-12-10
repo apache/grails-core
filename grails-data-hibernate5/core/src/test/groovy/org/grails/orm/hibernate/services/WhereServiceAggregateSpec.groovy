@@ -91,6 +91,11 @@ class WhereServiceAggregateSpec extends Specification {
         found(listOf(aboveAverageOfAllButTenQuery())) == [3, 4, 10]
     }
 
+    void "a where query keeps a call on this inside the nested criterion on the class that wrote it"() {
+        expect: 'this.below() is 10, so the average of 1, 2, 3 and 4 is 2.5'
+        found(listOf(aboveAverageBelowThisQuery())) == [3, 4, 10]
+    }
+
     void "a data service @Where compares with the maximum of the entity like the same where query"() {
         expect:
         found(service.theMaximum()) == [10]
@@ -201,6 +206,14 @@ class WhereServiceAggregateSpec extends Specification {
 
     static DetachedCriteria<WsaReading> aboveAverageOfAllButTenQuery() {
         WsaReading.where { qty > avg(qty).of { !(qty == 10) } }
+    }
+
+    static DetachedCriteria<WsaReading> aboveAverageBelowThisQuery() {
+        WsaReading.where { qty > avg(qty).of { qty < this.below() } }
+    }
+
+    static int below() {
+        10
     }
 
     static DetachedCriteria<WsaReading> aboveAverageBelowTenQuery() {

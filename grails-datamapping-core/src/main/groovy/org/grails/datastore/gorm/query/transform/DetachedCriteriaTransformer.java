@@ -26,6 +26,7 @@ import java.util.Collection;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.IdentityHashMap;
 import java.util.Iterator;
 import java.util.List;
 import java.util.Map;
@@ -168,6 +169,8 @@ public class DetachedCriteriaTransformer extends ClassCodeVisitorSupport {
     protected Set<Expression> aliasExpressions = new HashSet<>();
     protected ClassNode currentClassNode;
     private Set<String> reservedParameterNames = Collections.emptySet();
+    // the receivers that the transformation made, which tells them from a this that the application wrote
+    private final Set<Expression> generatedReceivers = Collections.newSetFromMap(new IdentityHashMap<>());
 
     public DetachedCriteriaTransformer(SourceUnit sourceUnit) {
         this.sourceUnit = sourceUnit;
@@ -248,6 +251,12 @@ public class DetachedCriteriaTransformer extends ClassCodeVisitorSupport {
         }
 
         super.visitField(node);
+    }
+
+    private VariableExpression generatedThis() {
+        VariableExpression receiver = new VariableExpression("this");
+        generatedReceivers.add(receiver);
+        return receiver;
     }
 
     protected ClassNode getParameterizedDetachedCriteriaClassNode(ClassNode classNode) {
@@ -709,7 +718,7 @@ public class DetachedCriteriaTransformer extends ClassCodeVisitorSupport {
                         String aliasName = leftExpression.getText();
                         aliases.put(aliasName, currentClassNode);
                         arguments.addExpression(new ConstantExpression(aliasName));
-                        MethodCallExpression setAliasMethodCall = new MethodCallExpression(new VariableExpression("this"), "setAlias", arguments);
+                        MethodCallExpression setAliasMethodCall = new MethodCallExpression(generatedThis(), "setAlias", arguments);
                         newCode.addStatement(new ExpressionStatement(setAliasMethodCall));
                     }
                     newCode.addStatement(es);
@@ -722,7 +731,7 @@ public class DetachedCriteriaTransformer extends ClassCodeVisitorSupport {
                         String aliasName = leftExpression.getText();
                         aliases.put(aliasName, referencedProperty);
                         arguments.addExpression(new ConstantExpression(aliasName));
-                        MethodCallExpression createAliasMethodCall = new MethodCallExpression(new VariableExpression("this"), "createAlias", arguments);
+                        MethodCallExpression createAliasMethodCall = new MethodCallExpression(generatedThis(), "createAlias", arguments);
                         newCode.addStatement(new ExpressionStatement(createAliasMethodCall));
                     }
                     newCode.addStatement(es);
@@ -934,7 +943,7 @@ public class DetachedCriteriaTransformer extends ClassCodeVisitorSupport {
             arguments.addExpression(newClosureExpression);
             addBinaryExpressionToNewBody(propertyNames, currentBody, (BinaryExpression) subExpression, false, variableScope);
 
-            newCode.addStatement(new ExpressionStatement(new MethodCallExpression(new VariableExpression("this"), "not", arguments)));
+            newCode.addStatement(new ExpressionStatement(new MethodCallExpression(generatedThis(), "not", arguments)));
         } else {
             sourceUnit.getErrorCollector().addError(new LocatedMessage("You can only negate a binary expressions in queries.", Token.newString(not.getText(), not.getLineNumber(), not.getColumnNumber()), sourceUnit));
         }
@@ -1012,7 +1021,7 @@ public class DetachedCriteriaTransformer extends ClassCodeVisitorSupport {
             newClosureExpression.setVariableScope(variableScope);
             arguments.addExpression(newClosureExpression);
             if (methodNameToCall != null) {
-                newCode.addStatement(new ExpressionStatement(new MethodCallExpression(new VariableExpression("this"), methodNameToCall, arguments)));
+                newCode.addStatement(new ExpressionStatement(new MethodCallExpression(generatedThis(), methodNameToCall, arguments)));
             } else {
                 List<Statement> statements = currentBody.getStatements();
                 for (Statement statement : statements) {
@@ -1051,7 +1060,7 @@ public class DetachedCriteriaTransformer extends ClassCodeVisitorSupport {
             constructorArgs.addExpression(new ConstructorCallExpression(criterionClassNode, criterionConstructorArguments));
             ConstructorCallExpression constructorCallExpression = new ConstructorCallExpression(FUNCTION_CALL_CRITERION, constructorArgs);
             newArgs.addExpression(constructorCallExpression);
-            newCode.addStatement(new ExpressionStatement(new MethodCallExpression(new VariableExpression("this"), "add", newArgs)));
+            newCode.addStatement(new ExpressionStatement(new MethodCallExpression(generatedThis(), "add", newArgs)));
         } else {
             sourceUnit.getErrorCollector().addError(new LocatedMessage("Unsupported operator [" + operator + "] used with function call [" + functionName + "] in query", Token.newString(functionName, rightExpression.getLineNumber(), rightExpression.getColumnNumber()), sourceUnit));
         }
@@ -1222,7 +1231,7 @@ public class DetachedCriteriaTransformer extends ClassCodeVisitorSupport {
                     ArgumentListExpression args = new ArgumentListExpression();
                     args.addExpression(new ConstantExpression(rootReference));
                     args.addExpression(new ConstantExpression(oppositeProperty.getText()));
-                    newCode.addStatement(new ExpressionStatement(new MethodCallExpression(new VariableExpression("this"), methodToCall, args)));
+                    newCode.addStatement(new ExpressionStatement(new MethodCallExpression(generatedThis(), methodToCall, args)));
                 }
 
             } else if (!variableScope.isReferencedLocalVariable(propertyName)) {
@@ -1292,7 +1301,7 @@ public class DetachedCriteriaTransformer extends ClassCodeVisitorSupport {
                             if (ce.getCode() != null) {
                                 // the criteria calls that the transformation generated name the criteria this closure builds: the
                                 // owner is searched first, so a call without a receiver is the call of the enclosing criteria
-                                ce.getCode().visit(new CriteriaCallReceiver());
+                                ce.getCode().visit(new CriteriaCallReceiver(generatedReceivers));
                             }
                             if (ce.getCode() instanceof BlockStatement userBlock) {
                                 bs.addStatements(userBlock.getStatements());
@@ -1455,14 +1464,14 @@ public class DetachedCriteriaTransformer extends ClassCodeVisitorSupport {
             arguments.addExpression(new ConstantExpression(propertyName))
                     .addExpression(rightExpression);
         }
-        newCode.addStatement(new ExpressionStatement(new MethodCallExpression(new VariableExpression("this"), methodToCall, arguments)));
+        newCode.addStatement(new ExpressionStatement(new MethodCallExpression(generatedThis(), methodToCall, arguments)));
     }
 
     private void addProjectionToCurrentBody(BlockStatement currentBody, String functionName, String aggregatePropertyName, VariableScope variableScope) {
         ClosureAndArguments projectionsBody = new ClosureAndArguments(variableScope);
         ArgumentListExpression aggregateArgs = new ArgumentListExpression();
         aggregateArgs.addExpression(new ConstantExpression(aggregatePropertyName));
-        VariableExpression thisExpression = new VariableExpression("this");
+        VariableExpression thisExpression = generatedThis();
         projectionsBody.getCurrentBody().addStatement(new ExpressionStatement(new MethodCallExpression(thisExpression, functionName, aggregateArgs)));
         currentBody.addStatement(new ExpressionStatement(new MethodCallExpression(thisExpression, "projections", projectionsBody.getArguments())));
     }
@@ -1553,13 +1562,19 @@ public class DetachedCriteriaTransformer extends ClassCodeVisitorSupport {
     /**
      * Gives the calls that the transformation generated, whose receiver is a variable of its own named this, the delegate
      * of their closure as their receiver, which is the criteria that the closure is built into, also in the block of a
-     * disjunction inside it. A call the application wrote has the shared this expression and is left as it is.
+     * disjunction inside it. A call the application wrote, a this included, is left as it is.
      */
     private static final class CriteriaCallReceiver extends CodeVisitorSupport {
+        private final Set<Expression> generatedReceivers;
+
+        private CriteriaCallReceiver(Set<Expression> generatedReceivers) {
+            this.generatedReceivers = generatedReceivers;
+        }
+
         @Override
         public void visitMethodCallExpression(MethodCallExpression call) {
             Expression receiver = call.getObjectExpression();
-            if (receiver instanceof VariableExpression variable && "this".equals(variable.getName()) && variable != VariableExpression.THIS_EXPRESSION) {
+            if (generatedReceivers.contains(receiver)) {
                 call.setObjectExpression(new VariableExpression("delegate"));
                 call.setImplicitThis(false);
             }
