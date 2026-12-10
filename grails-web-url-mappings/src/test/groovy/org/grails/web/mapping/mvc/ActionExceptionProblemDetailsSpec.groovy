@@ -31,7 +31,13 @@ import io.micrometer.observation.Observation
 import io.micrometer.observation.ObservationHandler
 import io.micrometer.observation.ObservationRegistry
 
+import org.springframework.context.ApplicationContext
+import org.springframework.context.annotation.AnnotationConfigUtils
+import org.springframework.context.annotation.Bean
+import org.springframework.context.annotation.Configuration
+import org.springframework.context.annotation.Import
 import org.springframework.core.MethodParameter
+import org.springframework.core.env.ConfigurableEnvironment
 import org.springframework.core.env.MapPropertySource
 import org.springframework.http.HttpHeaders
 import org.springframework.http.HttpStatus
@@ -50,21 +56,30 @@ import org.springframework.web.ErrorResponseException
 import org.springframework.web.bind.annotation.ControllerAdvice
 import org.springframework.web.bind.annotation.ExceptionHandler
 import org.springframework.web.bind.annotation.ResponseStatus
+import org.springframework.web.context.WebApplicationContext
+import org.springframework.web.context.request.RequestContextHolder
 import org.springframework.web.context.request.async.AsyncRequestNotUsableException
 import org.springframework.web.context.request.async.AsyncRequestTimeoutException
 import org.springframework.web.context.support.GenericWebApplicationContext
 import org.springframework.web.filter.ServerHttpObservationFilter
 import org.springframework.web.server.ResponseStatusException
+import org.springframework.web.servlet.HandlerMapping
+import org.springframework.web.servlet.config.annotation.ContentNegotiationConfigurer
+import org.springframework.web.servlet.config.annotation.EnableWebMvc
+import org.springframework.web.servlet.config.annotation.WebMvcConfigurer
 import org.springframework.web.servlet.mvc.method.annotation.ExceptionHandlerExceptionResolver
 import org.springframework.web.servlet.mvc.method.annotation.RequestMappingHandlerAdapter
 import org.springframework.web.servlet.mvc.method.annotation.ResponseBodyAdvice
 
+import grails.config.Settings
 import grails.core.DefaultGrailsApplication
 import grails.core.GrailsApplication
 import grails.web.mapping.UrlMappingInfo
 import grails.web.mapping.UrlMappingsHolder
 import org.apache.grails.core.testing.support.LogCapture
+import org.grails.config.PropertySourcesConfig
 import org.grails.core.DefaultGrailsControllerClass
+import org.grails.plugins.web.mime.MimeTypesConfiguration
 import org.grails.support.MockApplicationContext
 import org.grails.web.mapping.DefaultUrlMappingEvaluator
 import org.grails.web.mapping.DefaultUrlMappingsHolder
@@ -81,6 +96,11 @@ import spock.lang.Specification
 class ActionExceptionProblemDetailsSpec extends Specification {
 
     private static final IllegalStateException SERVER_ERROR = new IllegalStateException('secret')
+
+    private static final String CHROME = 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 ' +
+            '(KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36'
+
+    private static final String CHROME_ACCEPT = 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8'
 
     private GenericWebApplicationContext context
 
@@ -101,6 +121,7 @@ class ActionExceptionProblemDetailsSpec extends Specification {
     }
 
     void cleanup() {
+        RequestContextHolder.resetRequestAttributes()
         context?.close()
     }
 
@@ -146,6 +167,59 @@ class ActionExceptionProblemDetailsSpec extends Specification {
 
         where:
         accept << ['text/html', 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8', 'application/json;q=0.5, text/html']
+    }
+
+    void 'the Accept header of a user agent the settings disregard decides between the error page and the problem, with grails.mime.negotiation.spring #spring: #client'() {
+        given: 'an application whose formats are resolved as configured, which disregards the Accept header of WebKit browsers'
+        def resolver = negotiatingResolver((Settings.MIME_NEGOTIATION_SPRING): spring,
+                (Settings.MIME_DISABLE_ACCEPT_HEADER_FOR_USER_AGENTS): ['WebKit'])
+        def info = action(new ProblemController())
+        request.setAttribute(HandlerMapping.BEST_MATCHING_HANDLER_ATTRIBUTE, info)
+        request.addHeader(HttpHeaders.USER_AGENT, userAgent)
+        if (accept) {
+            request.addHeader(HttpHeaders.ACCEPT, accept)
+        }
+
+        when:
+        def modelAndView = resolver.resolveException(request, response, info, new IllegalStateException('secret'))
+
+        then: 'the format Grails resolves is any format, so the header as the client sent it decides'
+        webRequest.response.format == 'all'
+        (modelAndView == null) == errorPage
+        response.contentType == (errorPage ? null : 'application/problem+json')
+
+        where:
+        spring | client                            | userAgent    | accept             || errorPage
+        true   | 'a browser'                       | CHROME       | CHROME_ACCEPT      || true
+        true   | 'a browser that asks for JSON'    | CHROME       | 'application/json' || false
+        true   | 'a browser that accepts any type' | CHROME       | '*/*'              || false
+        true   | 'a client that names no type'     | 'curl/8.7.1' | null               || false
+        true   | 'a client that accepts any type'  | 'curl/8.7.1' | '*/*'              || false
+        false  | 'a browser'                       | CHROME       | CHROME_ACCEPT      || true
+        false  | 'a browser that asks for JSON'    | CHROME       | 'application/json' || false
+        false  | 'a browser that accepts any type' | CHROME       | '*/*'              || false
+        false  | 'a client that names no type'     | 'curl/8.7.1' | null               || false
+        false  | 'a client that accepts any type'  | 'curl/8.7.1' | '*/*'              || false
+    }
+
+    void 'a browser the settings disregard the Accept header of gets the problem where Spring MVC ignores the header, with grails.mime.negotiation.spring #spring'() {
+        given: 'an application that has Spring MVC ignore the Accept header'
+        def resolver = negotiatingResolver([(Settings.MIME_NEGOTIATION_SPRING): spring,
+                (Settings.MIME_DISABLE_ACCEPT_HEADER_FOR_USER_AGENTS): ['WebKit']], AcceptHeaderIgnoredConfiguration)
+        def info = action(new ProblemController())
+        request.setAttribute(HandlerMapping.BEST_MATCHING_HANDLER_ATTRIBUTE, info)
+        request.addHeader(HttpHeaders.USER_AGENT, CHROME)
+        request.addHeader(HttpHeaders.ACCEPT, CHROME_ACCEPT)
+
+        when:
+        resolver.resolveException(request, response, info, new IllegalStateException('secret'))
+
+        then:
+        response.status == 500
+        response.contentType == 'application/problem+json'
+
+        where:
+        spring << [true, false]
     }
 
     void 'without the setting, an exception is left to the other resolvers'() {
@@ -598,11 +672,56 @@ class ActionExceptionProblemDetailsSpec extends Specification {
         context.getBean(ActionExceptionHandlerResolver)
     }
 
+    /**
+     * The resolver of an application that writes problems, with the Grails MIME types, Spring MVC's configuration and the
+     * {@code grails.mime} settings given, as a running application has them.
+     */
+    private ActionExceptionHandlerResolver negotiatingResolver(Map<String, Object> settings, Class<?>... configurations) {
+        context = new GenericWebApplicationContext(request.servletContext)
+        context.environment.propertySources.addFirst(new MapPropertySource('test',
+                [(Settings.SETTING_EXCEPTION_RESOLVER_PROBLEM_DETAILS): true] + settings))
+        AnnotationConfigUtils.registerAnnotationConfigProcessors(context)
+        context.registerBean(NegotiatingConfiguration)
+        configurations.each { Class<?> configuration -> context.registerBean(configuration) }
+        context.registerBean(ActionExceptionHandlerResolver)
+        context.refresh()
+        request.servletContext.setAttribute(WebApplicationContext.ROOT_WEB_APPLICATION_CONTEXT_ATTRIBUTE, context)
+        // as the dispatcher servlet binds the request, which the formats are resolved for
+        RequestContextHolder.requestAttributes = webRequest
+        context.getBean(ActionExceptionHandlerResolver)
+    }
+
     private GrailsControllerUrlMappingInfo action(Object controller) {
         request.setAttribute(GrailsApplicationAttributes.CONTROLLER, controller)
         new GrailsControllerUrlMappingInfo(new DefaultGrailsControllerClass(controller.getClass()), Stub(UrlMappingInfo) {
             getActionName() >> 'index'
         })
+    }
+}
+
+/** Spring MVC's configuration and the Grails MIME types, with what a running application writes problems with. */
+@Configuration(proxyBeanMethods = false)
+@EnableWebMvc
+@Import(MimeTypesConfiguration)
+class NegotiatingConfiguration {
+
+    @Bean
+    GrailsApplication grailsApplication(ApplicationContext applicationContext, ConfigurableEnvironment environment) {
+        def application = new DefaultGrailsApplication()
+        application.config = new PropertySourcesConfig(environment.propertySources)
+        application.applicationContext = applicationContext
+        application.mainContext = applicationContext
+        application
+    }
+}
+
+/** Has Spring MVC negotiate by a request parameter, which the request does not have, and ignore the {@code Accept} header. */
+@Configuration(proxyBeanMethods = false)
+class AcceptHeaderIgnoredConfiguration implements WebMvcConfigurer {
+
+    @Override
+    void configureContentNegotiation(ContentNegotiationConfigurer configurer) {
+        configurer.favorParameter(true).ignoreAcceptHeader(true)
     }
 }
 

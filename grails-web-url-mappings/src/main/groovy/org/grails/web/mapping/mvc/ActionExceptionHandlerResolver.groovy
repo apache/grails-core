@@ -35,6 +35,7 @@ import org.springframework.http.MediaType
 import org.springframework.web.ErrorResponse
 import org.springframework.web.HttpMediaTypeNotAcceptableException
 import org.springframework.web.accept.ContentNegotiationManager
+import org.springframework.web.accept.HeaderContentNegotiationStrategy
 import org.springframework.web.context.request.ServletWebRequest
 import org.springframework.web.context.request.async.AsyncRequestTimeoutException
 import org.springframework.web.filter.ServerHttpObservationFilter
@@ -80,6 +81,9 @@ class ActionExceptionHandlerResolver implements HandlerExceptionResolver, Ordere
 
     /** The name of the bean Spring MVC's content negotiation manager is. */
     private static final String MVC_CONTENT_NEGOTIATION_MANAGER = 'mvcContentNegotiationManager'
+
+    /** Reads the {@code Accept} header as the client sent it. */
+    private static final HeaderContentNegotiationStrategy ACCEPT_HEADER = new HeaderContentNegotiationStrategy()
 
     /** Logs a client that went away while a problem was written, in a category of its own, as Spring MVC does. */
     private static final DisconnectedClientHelper DISCONNECTED_CLIENTS =
@@ -211,7 +215,9 @@ class ActionExceptionHandlerResolver implements HandlerExceptionResolver, Ordere
      * Whether the application's error page is what the client asks for: the format Grails resolves for the response,
      * from a {@code format} parameter or the {@code Accept} header, or else, where that is any format, as for a browser
      * whose {@code Accept} header {@code grails.mime.disable.accept.header.userAgents} disregards, whether the first
-     * concrete type of the {@code Accept} header is HTML, as Spring MVC decides to render a problem as a view.
+     * concrete type of the {@code Accept} header is HTML, as Spring MVC decides to render a problem as a view. The header
+     * is read as the client sent it where Spring MVC's content negotiation manager reads it but finds no concrete type,
+     * since with {@code grails.mime.negotiation.spring} the manager disregards it for such a browser too.
      */
     private boolean prefersHtml(HttpServletRequest request) {
         GrailsWebRequest webRequest = GrailsWebRequest.lookup(request)
@@ -221,13 +227,21 @@ class ActionExceptionHandlerResolver implements HandlerExceptionResolver, Ordere
             return format.extension == MimeType.HTML.extension
         }
         try {
-            MediaType first = contentNegotiationManager().resolveMediaTypes(new ServletWebRequest(request))
-                    .find { MediaType type -> type.concrete }
+            ServletWebRequest servletWebRequest = new ServletWebRequest(request)
+            ContentNegotiationManager manager = contentNegotiationManager()
+            MediaType first = firstConcreteType(manager.resolveMediaTypes(servletWebRequest))
+            if (first == null && manager.getStrategy(HeaderContentNegotiationStrategy) != null) {
+                first = firstConcreteType(ACCEPT_HEADER.resolveMediaTypes(servletWebRequest))
+            }
             return first != null && MediaType.TEXT_HTML.isCompatibleWith(first)
         }
         catch (HttpMediaTypeNotAcceptableException ignored) {
             return false
         }
+    }
+
+    private static MediaType firstConcreteType(List<MediaType> mediaTypes) {
+        return mediaTypes.find { MediaType type -> type.concrete }
     }
 
     private ContentNegotiationManager contentNegotiationManager() {
