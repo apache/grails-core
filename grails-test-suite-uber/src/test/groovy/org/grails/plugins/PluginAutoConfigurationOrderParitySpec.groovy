@@ -23,6 +23,7 @@ import org.springframework.core.env.StandardEnvironment
 import spock.lang.Shared
 import spock.lang.Specification
 
+import grails.boot.config.GrailsPluginAutoConfigurationOrder
 import org.apache.grails.core.plugins.DefaultPluginDiscovery
 import org.apache.grails.core.plugins.PluginInfo
 
@@ -38,12 +39,16 @@ class PluginAutoConfigurationOrderParitySpec extends Specification {
     @Shared
     Map<String, String> pluginBySibling
 
+    @Shared
+    Map<String, GrailsPluginAutoConfigurationOrder.SiblingOrder> runtimeOrder
+
     void setupSpec() {
         def discovery = new DefaultPluginDiscovery()
         discovery.init(new StandardEnvironment())
         plugins = discovery.pluginsInTopologicalOrder
         pluginBySibling = plugins.findAll { it.definition.autoConfiguration }
                 .collectEntries { [(it.definition.autoConfiguration): it.name] }
+        runtimeOrder = GrailsPluginAutoConfigurationOrder.computeOrder(plugins*.definition)
     }
 
     void 'the framework plugins on this class path have generated auto-configurations to compare'() {
@@ -59,12 +64,17 @@ class PluginAutoConfigurationOrderParitySpec extends Specification {
         List<String> contradictions = []
         pluginBySibling.each { String sibling, String plugin ->
             def annotation = getClass().classLoader.loadClass(sibling).getAnnotation(AutoConfiguration)
-            (annotation.afterName() + annotation.after()*.name).each { String other ->
+            GrailsPluginAutoConfigurationOrder.SiblingOrder computed = runtimeOrder[sibling]
+            List<String> afterNames = (annotation.afterName() as List) + annotation.after()*.name +
+                    (computed ? (computed.after() as List) : [])
+            afterNames.each { String other ->
                 if (pluginBySibling[other] && order.indexOf(pluginBySibling[other]) > order.indexOf(plugin)) {
                     contradictions << "${sibling} comes after ${other}, but ${plugin} comes before ${pluginBySibling[other]}"
                 }
             }
-            (annotation.beforeName() + annotation.before()*.name).each { String other ->
+            List<String> beforeNames = (annotation.beforeName() as List) + annotation.before()*.name +
+                    (computed ? (computed.before() as List) : [])
+            beforeNames.each { String other ->
                 if (pluginBySibling[other] && order.indexOf(pluginBySibling[other]) < order.indexOf(plugin)) {
                     contradictions << "${sibling} comes before ${other}, but ${plugin} comes after ${pluginBySibling[other]}"
                 }
@@ -102,11 +112,15 @@ class PluginAutoConfigurationOrderParitySpec extends Specification {
         missing.empty
     }
 
-    /** Whether the auto-configuration first is declared, by either one, to run before second. */
+    /** Whether the auto-configuration first is declared, by annotation or live plugin order, to run before second. */
     private boolean orders(String first, String second) {
         def firstAnnotation = getClass().classLoader.loadClass(first).getAnnotation(AutoConfiguration)
         def secondAnnotation = getClass().classLoader.loadClass(second).getAnnotation(AutoConfiguration)
+        GrailsPluginAutoConfigurationOrder.SiblingOrder firstComputed = runtimeOrder[first]
+        GrailsPluginAutoConfigurationOrder.SiblingOrder secondComputed = runtimeOrder[second]
         second in (firstAnnotation.beforeName() as List) || second in firstAnnotation.before()*.name ||
-                first in (secondAnnotation.afterName() as List) || first in secondAnnotation.after()*.name
+                (firstComputed && second in firstComputed.before()) ||
+                first in (secondAnnotation.afterName() as List) || first in secondAnnotation.after()*.name ||
+                (secondComputed && first in secondComputed.after())
     }
 }
