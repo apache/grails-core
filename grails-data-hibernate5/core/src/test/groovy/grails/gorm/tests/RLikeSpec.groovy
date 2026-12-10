@@ -62,6 +62,8 @@ class RLikeSpec extends GrailsDataTckSpec<GrailsDataHibernate5TckManager> {
         cleanup: 'the datastore is closed first, then the container of this row is stopped, also when an assertion failed'
         manager.cleanup()
         container?.stop()
+        // the next row builds its datastore from this configuration before its own feature runs, so it must not name a stopped container
+        manager.grailsConfig = new ConfigObject()
 
         where:
         db         || expected
