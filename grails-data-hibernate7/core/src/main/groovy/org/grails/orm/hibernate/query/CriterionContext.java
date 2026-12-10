@@ -33,8 +33,10 @@ import org.hibernate.query.criteria.HibernateCriteriaBuilder;
 
 import org.springframework.core.convert.ConversionService;
 
+import grails.gorm.DetachedCriteria;
 import org.grails.datastore.mapping.core.exceptions.ConfigurationException;
 import org.grails.datastore.mapping.query.Query;
+import org.grails.datastore.mapping.query.api.QueryableCriteria;
 import org.grails.orm.hibernate.cfg.domainbinding.hibernate.GrailsHibernatePersistentEntity;
 import org.grails.orm.hibernate.cfg.domainbinding.hibernate.HibernatePersistentProperty;
 import org.grails.orm.hibernate.cfg.domainbinding.hibernate.HibernateToManyProperty;
@@ -101,6 +103,24 @@ class CriterionContext {
         return generator;
     }
 
+    /**
+     * Whether the criteria compare as the statement of an update or a delete does, see
+     * {@link PredicateGenerator#setComparedAsStatement(boolean)}.
+     */
+    public boolean isComparedAsStatement() {
+        return generator.isComparedAsStatement();
+    }
+
+    /**
+     * Creates the query of a subquery, which compares as the query that it belongs to does.
+     */
+    public JpaCriteriaQueryCreator<?> subqueryCreator(Query.ProjectionList projections, QueryableCriteria<?> subquery) {
+        JpaCriteriaQueryCreator<?> creator = new JpaCriteriaQueryCreator<>(projections, criteriaBuilder,
+                (GrailsHibernatePersistentEntity) subquery.getPersistentEntity(), (DetachedCriteria<?>) subquery, conversionService);
+        creator.setComparedAsStatement(isComparedAsStatement());
+        return creator;
+    }
+
     public CriterionContext withRoot(From<?, ?> newRoot, JpaQueryContext newQueryContext, GrailsHibernatePersistentEntity newEntity) {
         return new CriterionContext(criteriaQuery, newRoot, newQueryContext, newEntity, criteriaBuilder, conversionService, generator);
     }
@@ -126,6 +146,11 @@ class CriterionContext {
 
     public Object convertValue(String propertyName, Object value, Expression<?> propertyPath) {
         if (value == null) {
+            if (isComparedAsStatement()) {
+                // the statement of an update or a delete binds the null, and the comparison with it is unknown, so that
+                // it matches no row, also where the criteria negate it
+                return null;
+            }
             throw new ConfigurationException("Null value for property [" + propertyName + "] is not allowed in comparison criteria.");
         }
 

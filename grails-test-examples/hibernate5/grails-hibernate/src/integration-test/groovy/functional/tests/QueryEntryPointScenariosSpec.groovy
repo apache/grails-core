@@ -59,7 +59,6 @@ class QueryEntryPointScenariosSpec extends Specification {
         new QsClub(name: 'c4').save(flush: true, failOnError: true)
     }
 
-    @PendingFeature(reason = 'Hibernate 5 throws "duplicate association path: team.likes" when a where query goes through one path twice (#16905)')
     void "a where query joins an association path once, so one element satisfies both restrictions"() {
         when:
         List<QsClub> clubs = QsClub.where {
@@ -146,7 +145,6 @@ class QueryEntryPointScenariosSpec extends Specification {
         }*.name == ['c1', 'c2', 'c3']
     }
 
-    @PendingFeature(reason = 'Hibernate 5 list(fetch: join) is an inner join and drops the club without a team (#16853)')
     void "a fetch join keeps the club that has no team"() {
         expect:
         QsClub.list(fetch: [team: 'join'], sort: 'name')*.name == ['c1', 'c2', 'c3', 'c4']

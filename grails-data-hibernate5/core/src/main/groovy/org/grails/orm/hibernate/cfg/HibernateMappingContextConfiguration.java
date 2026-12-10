@@ -20,6 +20,7 @@
 package org.grails.orm.hibernate.cfg;
 
 import java.io.IOException;
+import java.lang.reflect.Field;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collection;
@@ -42,12 +43,14 @@ import org.hibernate.SessionFactory;
 import org.hibernate.SessionFactoryObserver;
 import org.hibernate.boot.registry.BootstrapServiceRegistry;
 import org.hibernate.boot.registry.BootstrapServiceRegistryBuilder;
+import org.hibernate.boot.registry.StandardServiceInitiator;
 import org.hibernate.boot.registry.StandardServiceRegistry;
 import org.hibernate.boot.registry.StandardServiceRegistryBuilder;
 import org.hibernate.boot.registry.classloading.internal.ClassLoaderServiceImpl;
 import org.hibernate.boot.registry.classloading.spi.ClassLoaderService;
 import org.hibernate.boot.registry.selector.spi.StrategySelector;
 import org.hibernate.boot.spi.MetadataContributor;
+import org.hibernate.bytecode.internal.ProxyFactoryFactoryInitiator;
 import org.hibernate.bytecode.spi.ProxyFactoryFactory;
 import org.hibernate.cfg.AvailableSettings;
 import org.hibernate.cfg.Configuration;
@@ -56,7 +59,10 @@ import org.hibernate.context.spi.CurrentSessionContext;
 import org.hibernate.internal.util.config.ConfigurationHelper;
 import org.hibernate.property.access.spi.PropertyAccessStrategy;
 import org.hibernate.service.ServiceRegistry;
+import org.hibernate.service.internal.ProvidedService;
 import org.hibernate.service.spi.ServiceRegistryImplementor;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 import org.springframework.beans.BeansException;
 import org.springframework.context.ApplicationContext;
@@ -91,6 +97,8 @@ import org.grails.orm.hibernate.proxy.GrailsBytecodeProvider;
  */
 public class HibernateMappingContextConfiguration extends Configuration implements ApplicationContextAware {
     private static final long serialVersionUID = -7115087342689305517L;
+
+    private static final Logger LOG = LoggerFactory.getLogger(HibernateMappingContextConfiguration.class);
 
     private static final String RESOURCE_PATTERN = "/**/*.class";
 
@@ -318,11 +326,16 @@ public class HibernateMappingContextConfiguration extends Configuration implemen
                                                                                     .applySettings(getProperties());
 
         // Groovy-aware entity proxies: without this, any Groovy MOP dispatch through a proxy
-        // (proxy.id, getMetaClass(), truthy checks) initializes it. PojoEntityTuplizer resolves
-        // the ProxyFactoryFactory from the service registry, so a provided service wins over the
-        // default initiator. Hibernate 7 gets the same behavior via GrailsBytecodeProvider.
-        standardServiceRegistryBuilder.addService(ProxyFactoryFactory.class,
-                new GrailsBytecodeProvider().getProxyFactoryFactory());
+        // (proxy.id, getMetaClass(), truthy checks) initializes it. Hibernate 7 gets the same
+        // behavior via GrailsBytecodeProvider. PojoEntityTuplizer resolves the ProxyFactoryFactory
+        // from the service registry, so a provided service wins over the default initiator, and
+        // over one that a library on the classpath contributes when the registry is built. A
+        // ProxyFactoryFactory that a subclass registered in createStandardServiceRegistryBuilder
+        // is kept, as it was before Grails 8.
+        if (!registersProxyFactoryFactory(standardServiceRegistryBuilder)) {
+            standardServiceRegistryBuilder.addService(ProxyFactoryFactory.class,
+                    new GrailsBytecodeProvider().getProxyFactoryFactory());
+        }
 
         StandardServiceRegistry serviceRegistry = standardServiceRegistryBuilder.build();
         ClassLoader previous = Thread.currentThread().getContextClassLoader();
@@ -358,7 +371,10 @@ public class HibernateMappingContextConfiguration extends Configuration implemen
     }
 
     /**
-     * Creates the standard service registry builder. Subclasses can override to customize the creation of the StandardServiceRegistry
+     * Creates the standard service registry builder. Subclasses can override to customize the creation of the StandardServiceRegistry.
+     * A {@link ProxyFactoryFactory} that a subclass registers on the builder this method returns, with
+     * {@link StandardServiceRegistryBuilder#addInitiator} or {@link StandardServiceRegistryBuilder#addService}, builds the
+     * entity proxies in place of GORM's Groovy-aware one.
      *
      * @param bootstrapServiceRegistry The {@link BootstrapServiceRegistry}
      * @return The {@link StandardServiceRegistryBuilder}
@@ -400,5 +416,36 @@ public class HibernateMappingContextConfiguration extends Configuration implemen
 
     public void setMetadataContributor(MetadataContributor metadataContributor) {
         this.metadataContributor = metadataContributor;
+    }
+
+    /**
+     * Whether a {@link ProxyFactoryFactory} other than Hibernate's default is registered on the builder, as an initiator
+     * or as a provided service. Hibernate does not expose the registrations of a builder, so its fields are read.
+     */
+    private static boolean registersProxyFactoryFactory(StandardServiceRegistryBuilder builder) {
+        try {
+            for (Object initiator : (List<?>) readBuilderField(builder, "initiators")) {
+                if (initiator != ProxyFactoryFactoryInitiator.INSTANCE &&
+                        ProxyFactoryFactory.class.equals(((StandardServiceInitiator<?>) initiator).getServiceInitiated())) {
+                    return true;
+                }
+            }
+            for (Object providedService : (List<?>) readBuilderField(builder, "providedServices")) {
+                if (ProxyFactoryFactory.class.equals(((ProvidedService<?>) providedService).getServiceRole())) {
+                    return true;
+                }
+            }
+        }
+        catch (ReflectiveOperationException | RuntimeException e) {
+            LOG.warn("Could not read the services registered on the Hibernate service registry builder, so GORM's proxy factory " +
+                    "replaces any ProxyFactoryFactory registered there: {}", e.toString());
+        }
+        return false;
+    }
+
+    private static Object readBuilderField(StandardServiceRegistryBuilder builder, String name) throws ReflectiveOperationException {
+        Field field = StandardServiceRegistryBuilder.class.getDeclaredField(name);
+        field.setAccessible(true);
+        return field.get(builder);
     }
 }

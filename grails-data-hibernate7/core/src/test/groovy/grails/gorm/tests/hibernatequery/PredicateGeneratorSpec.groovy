@@ -24,14 +24,22 @@ import grails.gorm.DetachedCriteria
 import grails.gorm.tests.HibernateGormDatastoreSpec
 import jakarta.persistence.criteria.CriteriaQuery
 import jakarta.persistence.criteria.Expression
+import jakarta.persistence.criteria.From
+import jakarta.persistence.criteria.JoinType
 import jakarta.persistence.criteria.Root
 import jakarta.persistence.criteria.Predicate
 import org.hibernate.query.criteria.JpaExpression
 import org.grails.datastore.mapping.core.exceptions.ConfigurationException
+import org.hibernate.query.sqm.tree.domain.SqmPath
+import org.hibernate.query.sqm.tree.predicate.SqmComparisonPredicate
+import org.hibernate.query.sqm.tree.predicate.SqmInListPredicate
+import org.hibernate.query.sqm.tree.predicate.SqmJunctionPredicate
+import org.hibernate.query.sqm.tree.select.SqmSubQuery
 import org.grails.datastore.mapping.model.PersistentEntity
 import org.grails.datastore.mapping.query.Query
 import org.grails.datastore.mapping.query.criteria.FunctionCallingCriterion
 import org.grails.orm.hibernate.cfg.domainbinding.hibernate.GrailsHibernatePersistentEntity
+import org.grails.orm.hibernate.query.HibernateAlias
 import org.grails.orm.hibernate.query.JpaQueryContext
 import org.grails.orm.hibernate.query.PredicateGenerator
 import org.grails.orm.hibernate.query.PropertyArithmetic
@@ -253,32 +261,6 @@ class PredicateGeneratorSpec extends HibernateGormDatastoreSpec {
         predicates[0] instanceof org.hibernate.query.sqm.tree.predicate.SqmInListPredicate
     }
 
-    def "test getPredicates with In on unjoined collection path uses isMember and handles empty collection"() {
-        given:
-        new PredicateGeneratorSpecPerson(firstName: 'Bob', lastName: 'Smith', nicknames: ['Bobby', 'Rob'] as Set).save(failOnError: true)
-        new PredicateGeneratorSpecPerson(firstName: 'Alice', lastName: 'Smith', nicknames: ['Ali'] as Set).save(flush: true, failOnError: true)
-
-        when: "non-empty In on unjoined collection path"
-        CriteriaQuery<String> cQuery = cb.createQuery(String)
-        Root<PredicateGeneratorSpecPerson> cRoot = cQuery.from(PredicateGeneratorSpecPerson)
-        JpaQueryContext cContext = new JpaQueryContext(cRoot)
-        Predicate[] predicates = predicateGenerator.getPredicates(cQuery, cRoot, [new Query.In("nicknames", ["Bobby", "Other"])], cContext, personEntity)
-        cQuery.select(cRoot.get('firstName')).where(predicates)
-        List<String> matched = sessionFactory.currentSession.createQuery(cQuery).resultList
-
-        and: "empty In on unjoined collection path returns disjunction (matches nothing)"
-        CriteriaQuery<String> emptyQuery = cb.createQuery(String)
-        Root<PredicateGeneratorSpecPerson> emptyRoot = emptyQuery.from(PredicateGeneratorSpecPerson)
-        JpaQueryContext emptyContext = new JpaQueryContext(emptyRoot)
-        Predicate[] emptyPredicates = predicateGenerator.getPredicates(emptyQuery, emptyRoot, [new Query.In("nicknames", [])], emptyContext, personEntity)
-        emptyQuery.select(emptyRoot.get('firstName')).where(emptyPredicates)
-        List<String> emptyMatched = sessionFactory.currentSession.createQuery(emptyQuery).resultList
-
-        then:
-        matched == ['Bob']
-        emptyMatched.isEmpty()
-    }
-
     def "test getPredicates with DistinctProjection returns conjunction"() {
         given:
         List criteria = [new Query.DistinctProjection()]
@@ -414,26 +396,6 @@ class PredicateGeneratorSpec extends HibernateGormDatastoreSpec {
 
         then:
         predicates.length == 1
-    }
-
-    def "test getPredicates with NotEquals criterion leaves out null values as SQL does"() {
-        given:
-        new PredicateGeneratorSpecNullableAgeEntity(name: "Null 1", age: null).save(failOnError: true)
-        new PredicateGeneratorSpecNullableAgeEntity(name: "Equal", age: 11).save(failOnError: true)
-        new PredicateGeneratorSpecNullableAgeEntity(name: "Null 2", age: null).save(failOnError: true)
-        new PredicateGeneratorSpecNullableAgeEntity(name: "Other", age: 12).save(flush: true, failOnError: true)
-        CriteriaQuery<Long> countQuery = cb.createQuery(Long)
-        Root<PredicateGeneratorSpecNullableAgeEntity> countRoot = countQuery.from(PredicateGeneratorSpecNullableAgeEntity)
-        GrailsHibernatePersistentEntity nullableAgeEntity = session.datastore.mappingContext.getPersistentEntity(PredicateGeneratorSpecNullableAgeEntity.name) as GrailsHibernatePersistentEntity
-        JpaQueryContext countFromProvider = new JpaQueryContext(countRoot)
-        Predicate[] predicates = predicateGenerator.getPredicates(countQuery, countRoot, [new Query.NotEquals("age", 11)], countFromProvider, nullableAgeEntity)
-
-        when:
-        countQuery.select(cb.count(countRoot)).where(predicates)
-        Long count = sessionFactory.currentSession.createQuery(countQuery).singleResult
-
-        then:
-        count == 1L
     }
 
     def "test getPredicates with SqlRestriction binds the values and replaces {alias}"() {
@@ -574,49 +536,6 @@ class PredicateGeneratorSpec extends HibernateGormDatastoreSpec {
         predicates.length == 13
     }
 
-    def "test getPredicates with DetachedAssociationCriteria and HibernateAssociationQuery"() {
-        given:
-        def owner = new PredicateGeneratorSpecPerson(firstName: 'Bob', lastName: 'Smith', age: 40)
-        owner.addToPets(new PredicateGeneratorSpecPet(name: 'Lucky'))
-        owner.save(failOnError: true)
-        def other = new PredicateGeneratorSpecPerson(firstName: 'Alice', lastName: 'Jones', age: 30)
-        other.addToPets(new PredicateGeneratorSpecPet(name: 'Rex'))
-        other.save(flush: true, failOnError: true)
-
-        def petsAssociation = personEntity.getPropertyByName('pets') as org.grails.datastore.mapping.model.types.Association
-        def petEntity = petsAssociation.associatedEntity as GrailsHibernatePersistentEntity
-
-        when: "DetachedAssociationCriteria is evaluated and executed"
-        def detachedAssoc = new org.grails.datastore.gorm.query.criteria.DetachedAssociationCriteria(PredicateGeneratorSpecPet, petsAssociation, 'pets')
-        detachedAssoc.add(new Query.Equals('name', 'Lucky'))
-        CriteriaQuery<String> dQuery = cb.createQuery(String)
-        Root<PredicateGeneratorSpecPerson> dRoot = dQuery.from(PredicateGeneratorSpecPerson)
-        JpaQueryContext dContext = new JpaQueryContext(dRoot)
-        Predicate[] dPredicates = predicateGenerator.getPredicates(dQuery, dRoot, [detachedAssoc], dContext, personEntity)
-        dQuery.select(dRoot.get('firstName')).where(dPredicates)
-        List<String> dResults = sessionFactory.currentSession.createQuery(dQuery).resultList
-
-        and: "HibernateAssociationQuery is evaluated and executed"
-        def hibernateAssoc = new org.grails.orm.hibernate.query.HibernateAssociationQuery(
-                session as org.grails.orm.hibernate.HibernateSession,
-                petEntity,
-                petsAssociation,
-                'pets',
-                'p'
-        )
-        hibernateAssoc.add(new Query.Equals('name', 'Rex'))
-        CriteriaQuery<String> hQuery = cb.createQuery(String)
-        Root<PredicateGeneratorSpecPerson> hRoot = hQuery.from(PredicateGeneratorSpecPerson)
-        JpaQueryContext hContext = new JpaQueryContext(hRoot)
-        Predicate[] hPredicates = predicateGenerator.getPredicates(hQuery, hRoot, [hibernateAssoc], hContext, personEntity)
-        hQuery.select(hRoot.get('firstName')).where(hPredicates)
-        List<String> hResults = sessionFactory.currentSession.createQuery(hQuery).resultList
-
-        then:
-        dResults == ['Bob']
-        hResults == ['Alice']
-    }
-
     def "test getPredicates with all Size criteria"() {
         given:
         List criteria = [
@@ -659,6 +578,257 @@ class PredicateGeneratorSpec extends HibernateGormDatastoreSpec {
 
         then:
         predicates.length == 1
+    }
+
+    def "test getPredicates joins an association block with the join type of its alias definition"() {
+        given: "the join type JpaCriteriaQueryCreator registers for an association block of the queried entity"
+        fromProvider.registerAlias("pets", new HibernateAlias("pets", "pets", JoinType.LEFT))
+        List criteria = new DetachedCriteria(PredicateGeneratorSpecPerson).build {
+            pets {
+                eq("name", "Lucky")
+            }
+        }.criteria
+
+        when:
+        def predicates = predicateGenerator.getPredicates(query, root, criteria, fromProvider, personEntity)
+
+        then:
+        predicates.length == 1
+        root.joins*.attribute*.name == ["pets"]
+        root.joins*.joinType == [JoinType.LEFT]
+    }
+
+    def "test getPredicates joins a nested association block with the join type recorded on the enclosing block"() {
+        given:
+        List criteria = new DetachedCriteria(PredicateGeneratorSpecPerson).build {
+            pets {
+                join("face", JoinType.LEFT)
+                face {
+                    eq("name", "Funny")
+                }
+            }
+        }.criteria
+
+        when:
+        def predicates = predicateGenerator.getPredicates(query, root, criteria, fromProvider, personEntity)
+        From petsJoin = root.joins.find { it.attribute.name == "pets" }
+
+        then:
+        predicates.length == 1
+        petsJoin.joinType == JoinType.INNER
+        petsJoin.joins*.attribute*.name == ["face"]
+        petsJoin.joins*.joinType == [JoinType.LEFT]
+    }
+
+    def "test getPredicates joins a nested association block without a recorded join type with an inner join"() {
+        given:
+        List criteria = new DetachedCriteria(PredicateGeneratorSpecPerson).build {
+            pets {
+                face {
+                    eq("name", "Funny")
+                }
+            }
+        }.criteria
+
+        when:
+        def predicates = predicateGenerator.getPredicates(query, root, criteria, fromProvider, personEntity)
+        From petsJoin = root.joins.find { it.attribute.name == "pets" }
+
+        then:
+        predicates.length == 1
+        petsJoin.joins*.attribute*.name == ["face"]
+        petsJoin.joins*.joinType == [JoinType.INNER]
+    }
+
+    def "test getPredicates reuses the join its context made for an association block"() {
+        given:
+        From petsJoin = root.join("pets", JoinType.LEFT)
+        fromProvider.addFrom("pets", petsJoin)
+        List criteria = new DetachedCriteria(PredicateGeneratorSpecPerson).build {
+            pets {
+                eq("name", "Lucky")
+            }
+        }.criteria
+
+        when:
+        def predicates = predicateGenerator.getPredicates(query, root, criteria, fromProvider, personEntity)
+
+        then:
+        predicates.length == 1
+        root.joins.size() == 1
+        root.joins.first().is(petsJoin)
+    }
+
+    def "test getPredicates does not reuse the join of an outer association block of the same name"() {
+        given: "a block for the face of the person and one for the face of its pets"
+        List criteria = new DetachedCriteria(PredicateGeneratorSpecPerson).build {
+            face {
+                eq("name", "Funny")
+            }
+            pets {
+                face {
+                    eq("name", "Happy")
+                }
+            }
+        }.criteria
+
+        when:
+        def predicates = predicateGenerator.getPredicates(query, root, criteria, fromProvider, personEntity)
+        From petsJoin = root.joins.find { it.attribute.name == "pets" }
+
+        then: "the face of the pets is joined from the pets"
+        predicates.length == 2
+        root.joins*.attribute*.name.sort() == ["face", "pets"]
+        petsJoin.joins*.attribute*.name == ["face"]
+    }
+
+    def "test getPredicates joins an association block of a subquery from the root of the subquery"() {
+        given: "the outer query already joined pets"
+        fromProvider.addFrom("pets", root.join("pets"))
+        def subCriteria = new DetachedCriteria(PredicateGeneratorSpecPerson).build {
+            pets {
+                eq("name", "Lucky")
+            }
+            projections {
+                property("id")
+            }
+        }
+        List criteria = [new Query.In("id", subCriteria)]
+
+        when:
+        def predicates = predicateGenerator.getPredicates(query, root, criteria, fromProvider, personEntity)
+        SqmSubQuery subquery = (predicates[0] as SqmInListPredicate).listExpressions.first() as SqmSubQuery
+        Root subqueryRoot = subquery.roots.first()
+
+        then:
+        predicates.length == 1
+        root.joins.size() == 1
+        subqueryRoot.joins*.attribute*.name == ["pets"]
+    }
+
+    def "test getPredicates takes a path of a subquery from the root of the subquery when an outer association block joined the same name"() {
+        given: "an association block of the outer query for face, then a subquery projecting the name of its own face"
+        def subCriteria = new DetachedCriteria(PredicateGeneratorSpecPerson).build {
+            projections {
+                property("face.name")
+            }
+        }
+        List criteria = new DetachedCriteria(PredicateGeneratorSpecPerson).build {
+            face {
+                eq("name", "Funny")
+            }
+        }.criteria + [new Query.In("firstName", subCriteria)]
+
+        when:
+        def predicates = predicateGenerator.getPredicates(query, root, criteria, fromProvider, personEntity)
+        From outerFace = root.joins.find { it.attribute.name == "face" }
+        SqmSubQuery subquery = (predicates[1] as SqmInListPredicate).listExpressions.first() as SqmSubQuery
+        SqmPath selection = subquery.selection as SqmPath
+
+        then: "the projected name is the name of the face of the root of the subquery, not of the outer join"
+        predicates.length == 2
+        outerFace != null
+        !selection.lhs.is(outerFace)
+        selection.lhs.lhs.is(subquery.roots.first())
+    }
+
+    /**
+     * Returns the path on the left of each comparison in the predicate.
+     */
+    private static List<SqmPath> comparedPaths(Predicate predicate) {
+        if (predicate instanceof SqmJunctionPredicate) {
+            return predicate.predicates.collectMany { comparedPaths(it) }
+        }
+        predicate instanceof SqmComparisonPredicate ? [predicate.leftHandExpression as SqmPath] : []
+    }
+
+    def "test getPredicates with In on unjoined collection path uses isMember and handles empty collection"() {
+        given:
+        new PredicateGeneratorSpecPerson(firstName: 'Bob', lastName: 'Smith', nicknames: ['Bobby', 'Rob'] as Set).save(failOnError: true)
+        new PredicateGeneratorSpecPerson(firstName: 'Alice', lastName: 'Smith', nicknames: ['Ali'] as Set).save(flush: true, failOnError: true)
+
+        when: "non-empty In on unjoined collection path"
+        CriteriaQuery<String> cQuery = cb.createQuery(String)
+        Root<PredicateGeneratorSpecPerson> cRoot = cQuery.from(PredicateGeneratorSpecPerson)
+        JpaQueryContext cContext = new JpaQueryContext(cRoot)
+        Predicate[] predicates = predicateGenerator.getPredicates(cQuery, cRoot, [new Query.In("nicknames", ["Bobby", "Other"])], cContext, personEntity)
+        cQuery.select(cRoot.get('firstName')).where(predicates)
+        List<String> matched = sessionFactory.currentSession.createQuery(cQuery).resultList
+
+        and: "empty In on unjoined collection path returns disjunction (matches nothing)"
+        CriteriaQuery<String> emptyQuery = cb.createQuery(String)
+        Root<PredicateGeneratorSpecPerson> emptyRoot = emptyQuery.from(PredicateGeneratorSpecPerson)
+        JpaQueryContext emptyContext = new JpaQueryContext(emptyRoot)
+        Predicate[] emptyPredicates = predicateGenerator.getPredicates(emptyQuery, emptyRoot, [new Query.In("nicknames", [])], emptyContext, personEntity)
+        emptyQuery.select(emptyRoot.get('firstName')).where(emptyPredicates)
+        List<String> emptyMatched = sessionFactory.currentSession.createQuery(emptyQuery).resultList
+
+        then:
+        matched == ['Bob']
+        emptyMatched.isEmpty()
+    }
+
+    def "test getPredicates with NotEquals criterion leaves out null values as SQL does"() {
+        given:
+        new PredicateGeneratorSpecNullableAgeEntity(name: "Null 1", age: null).save(failOnError: true)
+        new PredicateGeneratorSpecNullableAgeEntity(name: "Equal", age: 11).save(failOnError: true)
+        new PredicateGeneratorSpecNullableAgeEntity(name: "Null 2", age: null).save(failOnError: true)
+        new PredicateGeneratorSpecNullableAgeEntity(name: "Other", age: 12).save(flush: true, failOnError: true)
+        CriteriaQuery<Long> countQuery = cb.createQuery(Long)
+        Root<PredicateGeneratorSpecNullableAgeEntity> countRoot = countQuery.from(PredicateGeneratorSpecNullableAgeEntity)
+        GrailsHibernatePersistentEntity nullableAgeEntity = session.datastore.mappingContext.getPersistentEntity(PredicateGeneratorSpecNullableAgeEntity.name) as GrailsHibernatePersistentEntity
+        JpaQueryContext countFromProvider = new JpaQueryContext(countRoot)
+        Predicate[] predicates = predicateGenerator.getPredicates(countQuery, countRoot, [new Query.NotEquals("age", 11)], countFromProvider, nullableAgeEntity)
+
+        when:
+        countQuery.select(cb.count(countRoot)).where(predicates)
+        Long count = sessionFactory.currentSession.createQuery(countQuery).singleResult
+
+        then:
+        count == 1L
+    }
+
+    def "test getPredicates with DetachedAssociationCriteria and HibernateAssociationQuery"() {
+        given:
+        def owner = new PredicateGeneratorSpecPerson(firstName: 'Bob', lastName: 'Smith', age: 40)
+        owner.addToPets(new PredicateGeneratorSpecPet(name: 'Lucky'))
+        owner.save(failOnError: true)
+        def other = new PredicateGeneratorSpecPerson(firstName: 'Alice', lastName: 'Jones', age: 30)
+        other.addToPets(new PredicateGeneratorSpecPet(name: 'Rex'))
+        other.save(flush: true, failOnError: true)
+
+        def petsAssociation = personEntity.getPropertyByName('pets') as org.grails.datastore.mapping.model.types.Association
+        def petEntity = petsAssociation.associatedEntity as GrailsHibernatePersistentEntity
+
+        when: "DetachedAssociationCriteria is evaluated and executed"
+        def detachedAssoc = new org.grails.datastore.gorm.query.criteria.DetachedAssociationCriteria(PredicateGeneratorSpecPet, petsAssociation, 'pets')
+        detachedAssoc.add(new Query.Equals('name', 'Lucky'))
+        CriteriaQuery<String> dQuery = cb.createQuery(String)
+        Root<PredicateGeneratorSpecPerson> dRoot = dQuery.from(PredicateGeneratorSpecPerson)
+        JpaQueryContext dContext = new JpaQueryContext(dRoot)
+        Predicate[] dPredicates = predicateGenerator.getPredicates(dQuery, dRoot, [detachedAssoc], dContext, personEntity)
+        dQuery.select(dRoot.get('firstName')).where(dPredicates)
+        List<String> dResults = sessionFactory.currentSession.createQuery(dQuery).resultList
+
+        and: "HibernateAssociationQuery is evaluated and executed"
+        def hibernateAssoc = new org.grails.orm.hibernate.query.HibernateAssociationQuery(
+                session as org.grails.orm.hibernate.HibernateSession,
+                petEntity,
+                petsAssociation,
+                'pets',
+                'p'
+        )
+        hibernateAssoc.add(new Query.Equals('name', 'Rex'))
+        CriteriaQuery<String> hQuery = cb.createQuery(String)
+        Root<PredicateGeneratorSpecPerson> hRoot = hQuery.from(PredicateGeneratorSpecPerson)
+        JpaQueryContext hContext = new JpaQueryContext(hRoot)
+        Predicate[] hPredicates = predicateGenerator.getPredicates(hQuery, hRoot, [hibernateAssoc], hContext, personEntity)
+        hQuery.select(hRoot.get('firstName')).where(hPredicates)
+        List<String> hResults = sessionFactory.currentSession.createQuery(hQuery).resultList
+
+        then:
+        dResults == ['Bob']
+        hResults == ['Alice']
     }
 
     def "test getPredicates with scalar subquery in comparison criteria"() {
