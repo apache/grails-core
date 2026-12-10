@@ -21,26 +21,21 @@ under the License.
 ==== Controlling Plugin Dependencies
 
 
-Plugins often depend on the presence of other plugins and can adapt depending on the presence of others. This is implemented with two properties. The first is called `dependsOn`. For example, take a look at this snippet from the Hibernate plugin:
+Plugins often depend on the presence of other plugins and can adapt depending on the presence of others. This is implemented with two properties. The first is called `dependsOn`. For example, a plugin that builds on the Spring Security Core plugin can declare:
 
 [source,groovy]
 ----
-class HibernateGrailsPlugin {
+class ExampleGrailsPlugin extends Plugin {
 
-    def version = "1.0"
-
-    def dependsOn = [dataSource: "1.0",
-                     domainClass: "1.0",
-                     i18n: "1.0",
-                     core: "1.0"]
+    def dependsOn = [springSecurityCore: '7.0.0 > *']
 }
 ----
 
-The Hibernate plugin is dependent on the presence of four plugins: the `dataSource`, `domainClass`, `i18n` and `core` plugins.
+The plugin is dependent on the presence of the `springSecurityCore` plugin, version 7.0.0 or later.
 
-The dependencies will be loaded before the Hibernate plugin and if all dependencies do not load, then the plugin will not load.
+The dependencies will be loaded before the plugin and if all dependencies do not load, then the plugin will not load.
 
-The `dependsOn` property also supports a mini expression language for specifying version ranges. A few examples of the syntax can be seen below:
+The `dependsOn` property supports a mini expression language for specifying version ranges. A few examples of the syntax can be seen below:
 
 [source,groovy]
 ----
@@ -65,23 +60,21 @@ Using `dependsOn` establishes a "hard" dependency in that if the dependency is n
 
 [source,groovy]
 ----
-def loadAfter = ['controllers']
+def loadAfter = ['hibernate']
 ----
 
-Here the plugin will be loaded after the `controllers` plugin if it exists, otherwise it will just be loaded. The plugin can then adapt to the presence of the other plugin, for example the Hibernate plugin has this code in its `doWithSpring` closure:
+Here the plugin will be loaded after the `hibernate` plugin if it exists, otherwise it will just be loaded. The plugin can then adapt to the presence of the other plugin, for example the Quartz plugin has this code in its `doWithSpring` closure:
 
 [source,groovy]
 ----
-if (manager?.hasGrailsPlugin("controllers")) {
-    openSessionInViewInterceptor(OpenSessionInViewInterceptor) {
-        flushMode = HibernateAccessor.FLUSH_MANUAL
-        sessionFactory = sessionFactory
+if (manager?.hasGrailsPlugin('hibernate')) {
+    "${SessionBinderJobListener.NAME}"(SessionBinderJobListener) { bean ->
+        bean.autowire = 'byName'
     }
-    grailsUrlHandlerMapping.interceptors << openSessionInViewInterceptor
 }
 ----
 
-Here the Hibernate plugin will only register an `OpenSessionInViewInterceptor` if the `controllers` plugin has been loaded. The `manager` variable is an instance of the link:{api}grails/plugins/GrailsPluginManager.html[GrailsPluginManager] interface and it provides methods to interact with other plugins.
+Here the Quartz plugin will only register a `SessionBinderJobListener`, which binds a Hibernate session to the thread of each job, if the `hibernate` plugin has been loaded. The `manager` variable is an instance of the link:{api}grails/plugins/GrailsPluginManager.html[GrailsPluginManager] interface and it provides methods to interact with other plugins.
 
 You can also use the `loadBefore` property to specify one or more plugins that your plugin should load before:
 
