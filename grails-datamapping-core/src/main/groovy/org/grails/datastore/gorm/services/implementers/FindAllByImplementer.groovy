@@ -113,6 +113,12 @@ class FindAllByImplementer extends AbstractArrayOrIterableResultImplementer impl
             error(abstractMethodNode.declaringClass.module.context, abstractMethodNode, ServiceTransformation.NO_IMPLEMENTATIONS_MESSAGE)
         }
         else {
+            if (matchSpec.methodCallExpressions.size() == 1 &&
+                    matchSpec.methodCallExpressions[0] instanceof MethodExpression.InRange &&
+                    parameterCount > 1 && isSubclassOfOrImplementsInterface(parameters[-1].type, Map.name)) {
+                error(abstractMethodNode.declaringClass.module.context, abstractMethodNode, "Cannot implement dynamic finder [$methodName] for domain class [$domainClassNode.name]. A single InRange expression does not support a query-options Map. Use Between with two bounds instead.")
+                return
+            }
             // validate the properties
             int parameterIndex = 0
             for (MethodExpression methodExpression in matchSpec.methodCallExpressions) {

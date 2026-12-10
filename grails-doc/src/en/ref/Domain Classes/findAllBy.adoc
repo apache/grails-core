@@ -97,6 +97,8 @@ interface BookService {
 
 Negating an operator does not change its required arguments. For example, `findAllByAgeNotBetweenAndScore(Integer lower, Integer upper, Integer score)` requires both age bounds and a score. Omitting a required predicate argument makes the Data Service declaration invalid and produces a compilation error.
 
+A Data Service finder consisting of a single `InRange` expression cannot declare a trailing query-options `Map`; such a declaration fails compilation because the runtime range expression accepts exactly one argument. To use query options, declare `findAllByAgeBetween(Integer lower, Integer upper, Map args)` and pass the two bounds instead. Compound finders such as `findAllByAgeInRangeAndCode(Range ages, String code, Map args)` support the trailing options map.
+
 
 === Description
 
