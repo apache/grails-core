@@ -226,7 +226,8 @@ class MergeStatementMatrixSpec extends Specification {
         then: 'the load of the row does not turn the refusal into an overwrite'
         unloaded != null
         loaded != null
-        rootCause(loaded).class == rootCause(unloaded).class
+        refusedAsDuplicate(unloaded)
+        refusedAsDuplicate(loaded)
         title == key
     }
 
@@ -260,7 +261,21 @@ class MergeStatementMatrixSpec extends Specification {
         then: 'the row that the session inserted is not the instance that is loaded after the clear, so the workaround does not apply'
         unloaded != null
         cleared != null
-        rootCause(cleared).class == rootCause(unloaded).class
+        refusedAsDuplicate(unloaded)
+        refusedAsDuplicate(cleared)
+    }
+
+    /**
+     * The merge was refused because it inserted a second row with the id: a message of the exception or of one of its causes
+     * names the primary key of the table of the entity.
+     */
+    private static boolean refusedAsDuplicate(Throwable throwable) {
+        for (Throwable cause = throwable; cause != null; cause = cause.cause == cause ? null : cause.cause) {
+            if (cause.message?.toUpperCase()?.contains('MX_ASSIGNED_VERSIONED(ID)')) {
+                return true
+            }
+        }
+        false
     }
 
     private static Throwable rootCause(Throwable throwable) {
