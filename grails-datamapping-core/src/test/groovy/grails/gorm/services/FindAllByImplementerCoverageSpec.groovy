@@ -59,6 +59,7 @@ class FindAllByImplementerCoverageSpec extends Specification {
         service.findAllByAgeBetweenAndCode(10, 25, 'B').empty
         service.findAllByCodeAndAgeBetween('B', 25, 35, [max: 1])*.code == ['B']
         service.findAllByAgeInRangeAndCode(15..25, 'C')*.code == ['C']
+        service.findAllByAgeInRangeAndCode(15..25, 'C', [max: 1])*.code == ['C']
 
         cleanup:
         datastore?.close()
@@ -117,6 +118,7 @@ interface FinderItemService {
             'List<FinderItem> findAllByAgeNotBetweenAndCode(Integer low, Integer high, String code, Map args)',
             'List<FinderItem> findAllByCodeAndAgeBetween(String code, Integer low, Integer high, Map args)',
             'List<FinderItem> findAllByAgeInRange(Range<Integer> ages)',
+            'List<FinderItem> findAllByAgeInRangeAndCode(Range<Integer> ages, String code, Map args)',
             'List<FinderItem> findAllByAgeInRangeAndCode(IntRange ages, String code)'
         ]
     }
@@ -211,6 +213,49 @@ interface FinderItemService {
         ]
     }
 
+    @Issue('https://github.com/apache/grails-core/pull/17365#discussion_r4833090193')
+    void 'single-expression range finder #signature rejects query options at compilation'() {
+        given:
+        def loader = new GroovyClassLoader()
+
+        when:
+        loader.parseClass("""
+import grails.gorm.annotation.Entity
+import grails.gorm.services.Service
+@Entity
+class FinderItem {
+    Integer age
+}
+interface FinderItemView {
+    Integer getAge()
+}
+@Service(FinderItem)
+interface FinderItemService {
+    $signature
+}
+""")
+
+        then:
+        def exception = thrown(MultipleCompilationErrorsException)
+        exception.message.contains('Cannot implement dynamic finder')
+        exception.message.contains('A single InRange expression does not support a query-options Map')
+
+        cleanup:
+        loader.close()
+
+        where:
+        signature << [
+            'List<FinderItem> findAllByAgeInRange(Range ages, Map args)',
+            'List<FinderItem> listByAgeInRange(IntRange ages, Map args)',
+            'FinderItem findByAgeInRange(Range<Integer> ages, Map args)',
+            'FinderItem getByAgeInRange(Range<Integer> ages, Map args)',
+            'Long countByAgeInRange(Range<Integer> ages, Map args)',
+            'FinderItem[] findAllByAgeInRange(Range<Integer> ages, Map args)',
+            'List<FinderItemView> findAllByAgeInRange(Range<Integer> ages, Map args)',
+            'FinderItemView findByAgeInRange(Range<Integer> ages, Map args)'
+        ]
+    }
+
     void "test dynamic finder with a parameter type incompatible with the matched property fails to compile with a clear message"() {
         when: "age is declared as int but the finder parameter is a String"
         new GroovyClassLoader().parseClass('''
@@ -300,4 +345,5 @@ interface FinderRecordService {
     List<FinderRecord> findAllByAgeBetweenAndCode(Integer low, Integer high, String code)
     List<FinderRecord> findAllByCodeAndAgeBetween(String code, Integer low, Integer high, Map args)
     List<FinderRecord> findAllByAgeInRangeAndCode(Range<Integer> ages, String code)
+    List<FinderRecord> findAllByAgeInRangeAndCode(Range<Integer> ages, String code, Map args)
 }
