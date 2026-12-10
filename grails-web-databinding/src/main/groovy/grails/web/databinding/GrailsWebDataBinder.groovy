@@ -979,7 +979,11 @@ class GrailsWebDataBinder extends SimpleDataBinder {
             String includeName = item?.toString()
             includeName == propertyName || includeName == propertyName + '.*' || includeName == propertyName + '_*'
         }) {
-            return getBindAllBindingIncludeList()
+            // In compatibility mode the white list generated on a class is not marked as generated and
+            // names every property of the class, so naming a property there is no request to bind all
+            // of its value: the nested object is bound by its own white list, which leaves out
+            // read-only properties and the properties Grails manages, such as dateCreated.
+            return DataBindingUtils.isDenyByDefaultEnabled() ? getBindAllBindingIncludeList() : null
         }
         List nestedIncludeList = []
         String dotPrefix = propertyName + '.'
@@ -1007,8 +1011,8 @@ class GrailsWebDataBinder extends SimpleDataBinder {
         // A null nested include list from a generated parent allowlist (which carries the automatic
         // `prop.*`/`prop_*` wildcards emitted for non-simple bindable properties) must not bind the
         // child unrestricted: secure mode resolves the child's own generated allowlist. The bind-all
-        // marker preserves an explicit nested wildcard, and compatibility mode resolves a null
-        // (permissive) child allowlist.
+        // marker preserves a property named in an explicit include list in secure mode, and
+        // compatibility mode resolves the child's own white list, or none when the child has none.
         List effectiveIncludeList = includeList != null ? includeList : getBindingIncludeList(object)
         bindInternal(object, source, null, effectiveIncludeList, null, listener)
     }
