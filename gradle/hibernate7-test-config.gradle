@@ -23,6 +23,12 @@ dependencies {
 }
 
 boolean cacheTests = !doNotCacheTests
+// The postgres image tag the Testcontainers specs run, read as test-config.gradle reads it, so that
+// a local.properties override wins over the default in gradle.properties
+String postgresContainerVersion = findProperty('postgresContainerVersion') as String
+if (!postgresContainerVersion?.trim()) {
+    throw new GradleException('The postgresContainerVersion property is missing or blank; gradle.properties sets its default')
+}
 tasks.withType(Test).configureEach {
     // Honor DO_NOT_CACHE_TESTS=1 so developers can repeatedly invoke the same test command
     // without --rerun-tasks (and without recompiling everything else).
@@ -53,6 +59,7 @@ tasks.withType(Test).configureEach {
     // preconditions before setupSpec() runs, so this must be set at the task level - a
     // TCK-manager System.setProperty would come too late.
     systemProperty('hibernate7.gorm.suite', 'true')
+    systemProperty('postgresContainerVersion', postgresContainerVersion)
     reports.html.required = !isCiBuild
     reports.junitXml.required = !isCiBuild
     testLogging {
