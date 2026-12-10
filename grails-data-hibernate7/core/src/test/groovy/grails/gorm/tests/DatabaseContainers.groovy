@@ -30,6 +30,8 @@ import org.testcontainers.mssqlserver.MSSQLServerContainer
 import org.testcontainers.mysql.MySQLContainer
 import org.testcontainers.oracle.OracleContainer
 import org.testcontainers.postgresql.PostgreSQLContainer
+import org.testcontainers.utility.DockerImageName
+import org.testcontainers.utility.LazyFuture
 
 /**
  * One container per database for the specs that run a feature against each database, shared by all of them in a test
@@ -42,7 +44,14 @@ import org.testcontainers.postgresql.PostgreSQLContainer
 @CompileStatic
 final class DatabaseContainers {
 
-    static final PostgreSQLContainer POSTGRES = new PostgreSQLContainer('postgres:16')
+    static final String POSTGRES_VERSION_PROPERTY = 'postgresContainerVersion'
+
+    /**
+     * Created without its tag, which is read when the container starts, so that this class loads, and the rows of the
+     * other databases run, when the {@code postgresContainerVersion} system property is missing; only a Postgres row
+     * fails then. See {@link #getPostgresImage()}.
+     */
+    static final PostgreSQLContainer POSTGRES = postgresContainer()
 
     static final MySQLContainer MYSQL = new MySQLContainer('mysql:8.0')
 
@@ -80,6 +89,44 @@ final class DatabaseContainers {
     }
 
     /**
+     * The Postgres image of every spec in this module that runs against Postgres. Its tag is the
+     * {@code postgresContainerVersion} Gradle property, which the build passes to the test JVM. It is read on each call,
+     * not when this class loads.
+     *
+     * @throws IllegalStateException if the system property is missing or blank, as when a spec runs without the build
+     */
+    static String getPostgresImage() {
+        postgresImageFor(System.getProperty(POSTGRES_VERSION_PROPERTY))
+    }
+
+    /**
+     * The postgres image with the given tag.
+     *
+     * @param version the tag, from the {@code postgresContainerVersion} system property
+     * @throws IllegalStateException if the tag is missing or blank
+     */
+    @PackageScope
+    static String postgresImageFor(String version) {
+        if (!version?.trim()) {
+            throw new IllegalStateException(
+                    "The ${POSTGRES_VERSION_PROPERTY} system property is missing or blank: run the specs through Gradle, " +
+                            'which sets it from gradle.properties')
+        }
+        "postgres:${version}"
+    }
+
+    private static PostgreSQLContainer postgresContainer() {
+        PostgreSQLContainer container = new PostgreSQLContainer(DockerImageName.parse('postgres'))
+        container.setImage(new LazyFuture<String>() {
+            @Override
+            protected String resolve() {
+                DatabaseContainers.getPostgresImage()
+            }
+        })
+        container
+    }
+
+    /**
      * Starts the container of a row unless it is running already. A row without a container runs on H2.
      * <p>
      * The Db2 image comes from IBM's registry, icr.io, which the Docker daemon of some GitHub-hosted runners cannot
@@ -90,6 +137,7 @@ final class DatabaseContainers {
      *
      * @param container the container of the row, or {@code null} for H2
      * @throws ContainerFetchException if the container is Db2 and its image cannot be fetched
+     * @throws IllegalStateException if the container is {@link #POSTGRES} and the build did not name its tag
      */
     static void start(GenericContainer container) {
         start(container, DB2, DB2_IMAGE_FETCH)
@@ -106,6 +154,10 @@ final class DatabaseContainers {
         }
         if (container.is(db2)) {
             db2ImageFetch.fetch()
+        }
+        if (container.is(POSTGRES)) {
+            // Fails here with the name of the property, not inside the retries of start()
+            getPostgresImage()
         }
         container.start()
     }
