@@ -67,6 +67,7 @@ public final class PluginUtils {
     public static final String PLUGINS_IMPORTS_PATH = "META-INF/grails/plugins.imports";
     public static final String PLUGIN_DESCRIPTORS_PREFIX = "META-INF/grails/plugins/";
     public static final String PLUGIN_JSON_FILE = "plugin.json";
+    public static final String PLUGIN_PROPERTIES_FILE = "plugin.properties";
     public static final String PLUGIN_VIEWS_FILE = "views.properties";
     public static final String PLUGIN_YML_CONFIG = "plugin.yml";
     public static final String PLUGIN_GROOVY_CONFIG = "plugin.groovy";
@@ -109,6 +110,11 @@ public final class PluginUtils {
     /** @return {@code META-INF/grails/plugins/<name>/plugin.json} */
     public static String getPluginDescriptorPath(String pluginName) {
         return PLUGIN_DESCRIPTORS_PREFIX + validateNormalizedPluginName(pluginName) + "/" + PLUGIN_JSON_FILE;
+    }
+
+    /** @return {@code META-INF/grails/plugins/<name>/plugin.properties} */
+    public static String getLegacyPluginPropertiesPath(String pluginName) {
+        return PLUGIN_DESCRIPTORS_PREFIX + validateNormalizedPluginName(pluginName) + "/" + PLUGIN_PROPERTIES_FILE;
     }
 
     /** @return {@code META-INF/grails/plugins/<name>/<configFileName>} */
@@ -189,6 +195,11 @@ public final class PluginUtils {
             String jsonPath = getPluginDescriptorPath(pluginName);
             List<URL> urls = resources(classLoader, jsonPath);
             if (urls.isEmpty()) {
+                // Temporary fallback for published preview plugins (e.g. asset-pipeline-grails)
+                // built before plugin.json replaced plugin.properties.
+                urls = resources(classLoader, getLegacyPluginPropertiesPath(pluginName));
+            }
+            if (urls.isEmpty()) {
                 throw new PluginException("Grails plugin [" + pluginName + "] is listed in " + PLUGINS_IMPORTS_PATH +
                         " but has no " + jsonPath);
             }
@@ -261,6 +272,9 @@ public final class PluginUtils {
         }
         String name = getLogicalPluginName(pluginClass);
         URL url = loader.getResource(getPluginDescriptorPath(name));
+        if (url == null) {
+            url = loader.getResource(getLegacyPluginPropertiesPath(name));
+        }
         if (url == null) {
             return null;
         }

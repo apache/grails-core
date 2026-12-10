@@ -282,6 +282,33 @@ class PluginUtilsSpec extends Specification {
         loader?.close()
     }
 
+    def "scanPluginDescriptorResources falls back to plugin.properties when plugin.json is absent"() {
+        given: 'a preview plugin jar that lists itself in plugins.imports with plugin.properties instead of plugin.json'
+        Path root = temp.resolve('preview-properties')
+        PluginClassFixtures.write(root, PluginUtils.PLUGINS_IMPORTS_PATH, 'assetPipeline\n')
+        PluginClassFixtures.write(root, PluginUtils.getLegacyPluginPropertiesPath('assetPipeline'), '''\
+format.version=1
+name=assetPipeline
+class=asset.pipeline.grails.AssetPipelineGrailsPlugin
+version=5.3.0-grails9-preview.2
+after=controllers
+''')
+        URLClassLoader loader = PluginClassFixtures.loaderOver(root)
+
+        when:
+        def descriptors = PluginUtils.scanPluginDescriptorResources(loader)
+        def definition = descriptors.values().find { it.pluginName == 'assetPipeline' }
+
+        then:
+        definition != null
+        definition.pluginClass == 'asset.pipeline.grails.AssetPipelineGrailsPlugin'
+        definition.pluginVersion == '5.3.0-grails9-preview.2'
+        definition.after == ['controllers']
+
+        cleanup:
+        loader?.close()
+    }
+
     @Unroll
     def "normalizePluginName converts name #input"(String input, String output) {
         expect:
