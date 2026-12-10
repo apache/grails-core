@@ -376,6 +376,38 @@ class User implements HibernateEntity<User> {
     static mapping = {
         table 'T_USER'
     }
+
+    void "a criteria derived from a deferred one before its first execution reads the value when it first runs"() {
+        given: 'two persisted rows'
+        new Organisation(name: 'A').save(flush: true)
+        new Organisation(name: 'B').save(flush: true)
+        def wanted = [name: 'A']
+        def lazy = new DetachedCriteria(Organisation).buildLazy { eq('name', wanted.name) }
+
+        when: 'a criteria is derived, then the value changes before anything has run'
+        def derived = lazy.max(1)
+        wanted.name = 'B'
+
+        then: 'the derived criteria runs the closure when it is first used, and reads the new value'
+        derived.list()*.name == ['B']
+    }
+
+    void "a deferred criteria keeps the value its first execution read"() {
+        given:
+        new Organisation(name: 'A').save(flush: true)
+        new Organisation(name: 'B').save(flush: true)
+        def wanted = [name: 'A']
+        def lazy = new DetachedCriteria(Organisation).buildLazy { eq('name', wanted.name) }
+
+        when: 'the first execution reads the value, then the value changes'
+        List<String> first = lazy.list()*.name
+        wanted.name = 'B'
+
+        then: 'the next execution, and a criteria derived after it, keep what the first one read'
+        first == ['A']
+        lazy.list()*.name == ['A']
+        lazy.max(1).list()*.name == ['A']
+    }
 }
 
 @Entity

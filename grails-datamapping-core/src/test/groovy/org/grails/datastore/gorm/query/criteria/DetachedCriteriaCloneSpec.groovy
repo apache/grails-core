@@ -47,19 +47,47 @@ class DetachedCriteriaCloneSpec extends Specification {
         cloned.@connectionName == 'secondary'
     }
 
-    void "clone carries the result of the deferred query and no query"() {
+    void "clone carries a deferred query that has not run, and the result of one that has"() {
         given:
         def criteria = new DetachedCriteria(TestEntity).buildLazy {
             add(new Query.Equals('name', 'A'))
         }
 
-        when:
-        def cloned = criteria.clone()
+        when: 'the clone is made before the deferred query has run'
+        def before = criteria.clone()
 
-        then:
-        cloned.@lazyQuery == null
-        cloned.@criteria*.property == ['name']
+        then: 'it carries the query, which runs on its own first use, and the original still has its own'
+        before.@lazyQuery.is(criteria.@lazyQuery)
+        before.@criteria.isEmpty()
+        criteria.@lazyQuery != null
+
+        when: 'the original runs the query, then is cloned'
+        criteria.materializeLazyCriteria()
+        def after = criteria.clone()
+
+        then: 'the clone carries the result and no query'
+        after.@lazyQuery == null
+        after.@criteria*.property == ['name']
         criteria.@lazyQuery == null
+    }
+
+    void "a clone made while a junction is open adds to the open junction of the original"() {
+        given:
+        def criteria = new DetachedCriteria(TestEntity)
+        def derived = null
+
+        when:
+        criteria.or {
+            eq('name', 'A')
+            derived = criteria.clone()
+            derived.add(new Query.Equals('first', 'B'))
+        }
+
+        then: 'the open junction is not part of the criteria tree, so the clone shares it with the original, as it always did'
+        criteria.@criteria.size() == 1
+        criteria.@criteria[0] instanceof Query.Disjunction
+        criteria.@criteria[0].criteria*.property == ['name', 'first']
+        derived.@criteria.isEmpty()
     }
 
     void "a clone owns its projection list"() {

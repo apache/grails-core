@@ -25,6 +25,8 @@ import groovy.transform.CompileStatic
 import org.gradle.api.Action
 import org.gradle.api.Project
 import org.gradle.api.Task
+import org.gradle.api.file.Directory
+import org.gradle.api.provider.Provider
 import org.gradle.api.tasks.compile.AbstractCompile
 
 import org.apache.grails.gradle.common.PropertyFileUtils
@@ -56,10 +58,42 @@ class PruneGeneratedFactories implements Action<Task> {
 
     private final String factoriesLocation
     private final List<File> handAuthoredFiles
+    private final Provider<Directory> destinationDirectory
+    private final Provider<Directory> registeringTaskDirectory
 
+    /**
+     * Prunes the destination directory of the compile task that runs the action.
+     *
+     * @param factoriesLocation the generated file, relative to the destination directory
+     * @param handAuthoredFiles the files the compiler merges into it
+     */
     PruneGeneratedFactories(String factoriesLocation, List<File> handAuthoredFiles) {
+        this(factoriesLocation, handAuthoredFiles, null)
+    }
+
+    /**
+     * Prunes the given directory whenever it has a value, whichever task runs the action. While it
+     * has none, the destination directory of the compile task that runs the action is pruned.
+     *
+     * @param factoriesLocation the generated file, relative to the destination directory
+     * @param handAuthoredFiles the files the compiler merges into it
+     * @param destinationDirectory the directory to prune, or {@code null}
+     */
+    PruneGeneratedFactories(String factoriesLocation, List<File> handAuthoredFiles, Provider<Directory> destinationDirectory) {
+        this(factoriesLocation, handAuthoredFiles, destinationDirectory, null)
+    }
+
+    /**
+     * @param registeringTaskDirectory the destination directory of the task the action was registered
+     *        on, used only when no directory was given and the running task is not a compile task or has
+     *        no destination
+     */
+    private PruneGeneratedFactories(String factoriesLocation, List<File> handAuthoredFiles,
+                                    Provider<Directory> destinationDirectory, Provider<Directory> registeringTaskDirectory) {
         this.factoriesLocation = factoriesLocation
         this.handAuthoredFiles = handAuthoredFiles
+        this.destinationDirectory = destinationDirectory
+        this.registeringTaskDirectory = registeringTaskDirectory
     }
 
     /**
@@ -73,12 +107,22 @@ class PruneGeneratedFactories implements Action<Task> {
         }
         task.extensions.extraProperties.set(marker, true)
         task.doLast(new PruneGeneratedFactories(factoriesLocation,
-                handAuthoredPaths.collect { String path -> project.layout.projectDirectory.file(path).asFile }))
+                handAuthoredPaths.collect { String path -> project.layout.projectDirectory.file(path).asFile },
+                null, task.destinationDirectory))
     }
 
     @Override
     void execute(Task task) {
-        File classesDirectory = ((AbstractCompile) task).destinationDirectory.get().asFile
+        File classesDirectory = destinationDirectory?.getOrNull()?.asFile
+        if (classesDirectory == null && task instanceof AbstractCompile) {
+            classesDirectory = ((AbstractCompile) task).destinationDirectory?.getOrNull()?.asFile
+        }
+        if (classesDirectory == null) {
+            classesDirectory = registeringTaskDirectory?.getOrNull()?.asFile
+        }
+        if (classesDirectory == null) {
+            return
+        }
         File factoriesFile = new File(classesDirectory, factoriesLocation)
         if (!factoriesFile.isFile()) {
             return

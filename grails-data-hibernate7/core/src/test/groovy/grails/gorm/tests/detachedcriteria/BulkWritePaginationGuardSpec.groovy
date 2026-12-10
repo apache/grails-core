@@ -21,10 +21,11 @@ package grails.gorm.tests.detachedcriteria
 import grails.gorm.annotation.Entity
 import grails.gorm.hibernate.HibernateEntity
 import grails.gorm.tests.HibernateGormDatastoreSpec
-import spock.lang.Unroll
+import spock.lang.Issue
 
 import org.springframework.dao.InvalidDataAccessResourceUsageException
 
+@Issue('https://github.com/apache/grails-core/issues/16805')
 class BulkWritePaginationGuardSpec extends HibernateGormDatastoreSpec {
 
     def setupSpec() {
@@ -59,6 +60,61 @@ class BulkWritePaginationGuardSpec extends HibernateGormDatastoreSpec {
         then:
         InvalidDataAccessResourceUsageException e = thrown()
         e.message.contains('offset')
+        BulkGuardEntity.count() == 4
+    }
+
+    void "deleteAll with a negative offset throws and deletes nothing"() {
+        given:
+        seed()
+
+        when:
+        BulkGuardEntity.where { amount > 0 }.offset(-1).deleteAll()
+
+        then:
+        InvalidDataAccessResourceUsageException e = thrown()
+        e.message.contains('offset(-1)')
+        BulkGuardEntity.count() == 4
+    }
+
+    void "an offset of 0 skips no rows, so updateAll writes the matching rows as without it"() {
+        given:
+        seed()
+        long matching = BulkGuardEntity.where { amount <= 1 }.count()
+
+        when:
+        long updated = BulkGuardEntity.where { amount <= 1 }.offset(0).updateAll(name: 'changed')
+
+        then:
+        matching > 0
+        updated == matching
+        BulkGuardEntity.countByName('changed') == matching
+    }
+
+    void "an offset of 0 skips no rows, so deleteAll deletes the matching rows as without it"() {
+        given:
+        seed()
+        long matching = BulkGuardEntity.where { amount > 0 }.offset(0).count()
+
+        when:
+        long deleted = BulkGuardEntity.where { amount > 0 }.offset(0).deleteAll()
+
+        then:
+        matching == 4
+        deleted == matching
+        BulkGuardEntity.count() == 0
+    }
+
+    void "an offset of 0 beside max is refused for the max, and deletes nothing"() {
+        given:
+        seed()
+
+        when:
+        BulkGuardEntity.where { amount > 0 }.max(1).offset(0).deleteAll()
+
+        then:
+        InvalidDataAccessResourceUsageException e = thrown()
+        e.message.contains('max(1)')
+        !e.message.contains('offset(0)')
         BulkGuardEntity.count() == 4
     }
 

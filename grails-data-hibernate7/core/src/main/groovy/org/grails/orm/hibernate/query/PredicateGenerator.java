@@ -193,6 +193,24 @@ public class PredicateGenerator {
         this.conversionService = conversionService;
     }
 
+    private boolean comparedAsStatement;
+
+    /**
+     * Sets whether the criteria compare as the statement of an update or a delete does, also in their subqueries: a
+     * comparison with {@code null}, such as a property that is equal, not equal, greater or less than {@code null},
+     * matches nothing, also where the criteria negate it, and a subquery without a projection selects its instances.
+     * In a query that lists instances, a property that is not equal to {@code null} is not null, a property that is
+     * equal, greater or less than {@code null} is rejected, and a subquery without a projection selects the
+     * property that it is compared with.
+     */
+    void setComparedAsStatement(boolean comparedAsStatement) {
+        this.comparedAsStatement = comparedAsStatement;
+    }
+
+    boolean isComparedAsStatement() {
+        return comparedAsStatement;
+    }
+
     public Predicate[] getPredicates(
         AbstractQuery<?> criteriaQuery,
         From<?, ?> root,

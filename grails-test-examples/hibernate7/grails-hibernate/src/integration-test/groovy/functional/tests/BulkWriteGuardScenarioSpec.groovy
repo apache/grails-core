@@ -24,32 +24,31 @@ import spock.lang.Specification
 
 /**
  * A bulk write has no LIMIT or OFFSET, so a criteria with max or offset is refused and writes nothing.
- * Hibernate 5 ignores them and writes every matching row, so this scenario is not shared with it.
  */
 @Integration(applicationClass = Application)
 class BulkWriteGuardScenarioSpec extends Specification {
 
     void setup() {
-        ScenarioItem.withNewTransaction {
-            new ScenarioItem(name: 'a', qty: 1, status: ScenarioStatus.NEW).save(flush: true, failOnError: true)
-            new ScenarioItem(name: 'b', qty: 2, status: ScenarioStatus.NEW).save(flush: true, failOnError: true)
-            new ScenarioItem(name: 'c', qty: 3, status: ScenarioStatus.DONE).save(flush: true, failOnError: true)
+        BulkWriteItem.withNewTransaction {
+            new BulkWriteItem(name: 'a', qty: 1, done: false).save(flush: true, failOnError: true)
+            new BulkWriteItem(name: 'b', qty: 2, done: false).save(flush: true, failOnError: true)
+            new BulkWriteItem(name: 'c', qty: 3, done: true).save(flush: true, failOnError: true)
         }
     }
 
     void cleanup() {
-        ScenarioItem.withNewTransaction {
-            ScenarioItem.list()*.delete(flush: true)
+        BulkWriteItem.withNewTransaction {
+            BulkWriteItem.list()*.delete(flush: true)
         }
     }
 
     private static List<String> left() {
-        ScenarioItem.withNewSession { ScenarioItem.list()*.name.sort() }
+        BulkWriteItem.withNewSession { BulkWriteItem.list()*.name.sort() }
     }
 
     void "deleteAll with max is refused and deletes nothing"() {
         when:
-        ScenarioItem.withNewTransaction { ScenarioItem.where { qty > 0 }.max(1).deleteAll() }
+        BulkWriteItem.withNewTransaction { BulkWriteItem.where { qty > 0 }.max(1).deleteAll() }
 
         then:
         def e = thrown(InvalidDataAccessResourceUsageException)
@@ -59,7 +58,7 @@ class BulkWriteGuardScenarioSpec extends Specification {
 
     void "deleteAll with offset is refused and deletes nothing"() {
         when:
-        ScenarioItem.withNewTransaction { ScenarioItem.where { qty > 0 }.offset(1).deleteAll() }
+        BulkWriteItem.withNewTransaction { BulkWriteItem.where { qty > 0 }.offset(1).deleteAll() }
 
         then:
         def e = thrown(InvalidDataAccessResourceUsageException)
@@ -69,11 +68,11 @@ class BulkWriteGuardScenarioSpec extends Specification {
 
     void "updateAll with max is refused and updates nothing"() {
         when:
-        ScenarioItem.withNewTransaction { ScenarioItem.where { qty > 0 }.max(1).updateAll(status: ScenarioStatus.DONE) }
+        BulkWriteItem.withNewTransaction { BulkWriteItem.where { qty > 0 }.max(1).updateAll(done: true) }
 
         then:
         def e = thrown(InvalidDataAccessResourceUsageException)
         e.message.contains('max(1)')
-        ScenarioItem.withNewSession { ScenarioItem.countByStatus(ScenarioStatus.DONE) } == 1
+        BulkWriteItem.withNewSession { BulkWriteItem.countByDone(true) } == 1
     }
 }

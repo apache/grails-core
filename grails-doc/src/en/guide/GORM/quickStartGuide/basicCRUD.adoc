@@ -101,6 +101,22 @@ def p = Person.load(1)
 This incurs no database access until a method other than getId() is called. Hibernate then initializes the proxied instance, or
 throws an exception if no record is found for the specified id.
 
+With Hibernate 5 and Hibernate 7, reading a proxy's `metaClass` property or calling `getMetaClass()` does not initialize it:
+an uninitialized proxy answers the metaclass of the class it was loaded for. Once initialized, it answers the metaclass of the
+entity behind it. A proxy loaded for a superclass, as for a to-one association typed as the root of a hierarchy, may stand for
+an instance of a subclass. Dynamic Groovy code can then call, through the initialized proxy, what the subclass declares or
+overrides, and a method added to the subclass's metaclass, as it can on the instance itself.
+
+A metaclass given to a proxy with `setMetaClass()` or through its `metaClass` property, and a method added through its
+`metaClass` property, apply to the instance behind the proxy only. As with Hibernate's own proxies, making such a change
+initializes the proxy:
+
+[source,groovy]
+----
+def p = Person.load(1)
+p.metaClass.greet = { -> 'Hello' }  // initializes p, and only p responds to greet()
+----
+
 
 === Update
 
@@ -185,7 +201,7 @@ Person.where { age < 18 }.deleteAll()
 ----
 
 NOTE: With GORM for Hibernate 7, a bulk `deleteAll()` or `updateAll(Map)` cannot limit the rows it writes to, so it throws an
-`InvalidDataAccessResourceUsageException` for a query that has `max` or `offset`. To delete a limited number of rows,
+`InvalidDataAccessResourceUsageException` for a query that has `max` or an `offset` other than 0. To delete a limited number of rows,
 select their ids with the limit and delete by id: `def ids = Person.where { age < 18 }.max(10).property('id').list()`
 followed by `Person.where { id in ids }.deleteAll()`.
 

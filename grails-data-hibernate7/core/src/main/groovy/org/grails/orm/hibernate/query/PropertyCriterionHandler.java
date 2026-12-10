@@ -27,18 +27,17 @@ import java.util.stream.Collectors;
 
 import jakarta.persistence.criteria.Expression;
 import jakarta.persistence.criteria.Predicate;
+import jakarta.persistence.criteria.Root;
 import jakarta.persistence.criteria.Subquery;
 
 import org.hibernate.query.criteria.HibernateCriteriaBuilder;
 import org.hibernate.query.criteria.JpaSubQuery;
 
-import grails.gorm.DetachedCriteria;
 import org.grails.datastore.mapping.core.exceptions.ConfigurationException;
 import org.grails.datastore.mapping.model.PersistentProperty;
 import org.grails.datastore.mapping.query.Projections;
 import org.grails.datastore.mapping.query.Query;
 import org.grails.datastore.mapping.query.api.QueryableCriteria;
-import org.grails.orm.hibernate.cfg.domainbinding.hibernate.GrailsHibernatePersistentEntity;
 
 /**
  * Handles criteria targeting a persistent property, such as equality, relational comparisons,
@@ -161,7 +160,9 @@ class PropertyCriterionHandler implements InternalCriterionHandler<Query.Propert
         Object value = pc.getValue();
         HibernateCriteriaBuilder criteriaBuilder = context.getCriteriaBuilder();
         if (value == null) {
-            return criteriaBuilder.isNotNull(propertyPath);
+            // the statement of an update or a delete binds the null, and the comparison with it is unknown, so that it
+            // matches no row, also where the criteria negate it
+            return context.isComparedAsStatement() ? criteriaBuilder.notEqual(propertyPath, (Object) null) : criteriaBuilder.isNotNull(propertyPath);
         }
         if (value instanceof QueryableCriteria qc) {
             Subquery<?> subquery = buildSubquery(context, propertyPath, qc, pc.getProperty());
@@ -210,7 +211,9 @@ class PropertyCriterionHandler implements InternalCriterionHandler<Query.Propert
             projectionList.add((Query.Projection) p);
         }
 
-        if (projectionList.isEmpty()) {
+        // the statement of an update or a delete compares with the instances of a subquery without a projection
+        boolean selectsInstances = context.isComparedAsStatement() && projectionList.isEmpty();
+        if (projectionList.isEmpty() && !selectsInstances) {
             String propName = propertyName;
             if (propName != null && propName.contains(grails.orm.HibernateCriteriaBuilder.ALIAS_SEPARATOR)) {
                 propName = propName.split(grails.orm.HibernateCriteriaBuilder.ALIAS_SEPARATOR)[1];
@@ -225,10 +228,22 @@ class PropertyCriterionHandler implements InternalCriterionHandler<Query.Propert
 
         Class<?> expectedType = resolveSubqueryType(propertyPath, materialized, projectionList);
         Subquery<?> subquery = context.getCriteriaQuery().subquery(expectedType);
-        var creator = new JpaCriteriaQueryCreator(projectionList, context.getCriteriaBuilder(), (GrailsHibernatePersistentEntity) materialized.getPersistentEntity(), (DetachedCriteria) materialized, context.getConversionService());
+        var creator = context.subqueryCreator(projectionList, materialized);
         creator.setParentContext(context.getQueryContext());
         creator.populateSubquery((JpaSubQuery) subquery);
+        if (selectsInstances) {
+            selectInstances(subquery);
+        }
         return subquery;
+    }
+
+    /**
+     * Selects the instances of a subquery that has no projection, as the statement of an update or a delete does.
+     */
+    @SuppressWarnings("unchecked")
+    private static void selectInstances(Subquery<?> subquery) {
+        Root<?> root = subquery.getRoots().iterator().next();
+        ((Subquery<Object>) subquery).select((Expression<Object>) (Expression<?>) root);
     }
 
     static Class<?> resolveSubqueryType(Expression<?> propertyPath, QueryableCriteria<?> qc, Query.ProjectionList projectionList) {
