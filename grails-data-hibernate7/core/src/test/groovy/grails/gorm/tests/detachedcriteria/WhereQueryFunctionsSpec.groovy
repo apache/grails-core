@@ -163,6 +163,21 @@ class WhereQueryFunctionsSpec extends HibernateGormDatastoreSpec {
         emptyNumeric.isEmpty()
     }
 
+    void "a negated function over an empty list matches every row, one whose function result is null included, in a list and in a write"() {
+        given:
+        seedEntities()
+
+        when:
+        int all = WhereQueryFunctionEntity.count()
+        def listed = WhereQueryFunctionEntity.where { !(upper(label) in []) }.list()*.name.sort()
+        int written = WhereQueryFunctionEntity.where { !(upper(label) in []) }.updateAll(amount: 9)
+
+        then: 'the row c has no label, and it is a row of both'
+        all == 4
+        listed == ['a', 'b', 'c', 'd']
+        written == all
+    }
+
     void "bulk updateAll writes the rows that a function over in and over ilike matches"() {
         given:
         seedEntities()

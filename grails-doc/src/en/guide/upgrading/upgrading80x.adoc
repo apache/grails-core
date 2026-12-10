@@ -4843,7 +4843,7 @@ Under Hibernate 7, calling a collection criterion such as `isNotEmpty('pets')`, 
 
 From Grails 8.0.1, a comparison that says a property is not equal to a value does not return the rows whose property is `null`, whichever way the query is run. On Hibernate 7 this restores the result of Hibernate 5 and of Grails 7, which always left them out; Hibernate 5 is not changed by this. `where { qty != 2 }`, `ne('qty', 2)`, `findAllByQtyNotEqual(2)` and the negations `!(qty == 2)`, `not { eq('qty', 2) }`, `!(qty in [2])` and `findAllByQtyNotInList([2])` return the rows whose `qty` is something other than 2, as SQL does, where a `null` is neither equal nor not equal to 2. The same holds inside `||`.
 
-Before, the same where query returned the rows with a `null` when it was read with `list()` or `count()` and left them out when it ran as `updateAll` or `deleteAll`, so a query could select one set of rows to read and another to change. All the forms and all the operations now agree.
+Before, the same where query returned the rows with a `null` when it was read with `list()` or `count()` and left them out when it ran as `updateAll` or `deleteAll`, so a query could select one set of rows to read and another to change. All the forms and all the operations now agree for a comparison with a value. A comparison with `null` is not covered: `ne('qty', null)` lists the rows whose `qty` is not `null` and `updateAll` and `deleteAll` match no row with it, as they did before; write `isNotNull('qty')` for the rows that have a value.
 
 An application on 8.0.0 that relied on the rows with a `null` being returned adds them back with an explicit test:
 
@@ -4866,10 +4866,11 @@ SQL Server has no regular expression operator, so with Hibernate 7 an `rlike` on
 
 ==== A Comparison with a Property That Cannot Be Resolved Is Refused
 
-With Hibernate 7, a comparison in a subquery that names a property the query cannot resolve, as a misspelled property or a path through an association the entity does not have, was dropped from the query without a message, so the criterion restricted nothing and the query returned more rows than the criteria asked for. As of Grails 8.0.1 it throws a `ConfigurationException` that names the property and the class: `Cannot use comparison criteria on non-existent property [name] of class [Item]`.
+With Hibernate 7, a comparison of two properties, such as `eqProperty('name', 'nickname')`, `neProperty`, `gtProperty` or `name == nickname` in a where query, was dropped from the query without a message when either property could not be resolved, as a misspelled property or a path through an association the entity does not have, so the criterion restricted nothing and the query returned more rows than the criteria asked for, in a subquery and at the top level. As of Grails 8.0.1 it throws a `ConfigurationException` that names the property and the class: `Cannot use property comparison criteria on non-existent property [nickname] of class [com.example.Item]`. A comparison with a value was refused with its own message before.
 
 * Search the subqueries of `where` queries and detached criteria for property names and association paths, and correct the ones the exception names: fix the spelling, or name the alias or association that holds the property.
 * A criterion that was dropped and is not needed is removed from the query.
+* A comparison with a property of the query that encloses a subquery, as `exists(Club.where { id == t.club }.property('name'))` with `def t = Team`, was dropped on 8.0.0 for the same reason, so the subquery was not restricted to the club of the team. It throws now until the support for that form lands (issue https://github.com/apache/grails-core/issues/16884[#16884]); restrict the subquery with a value or query the club through the team's association.
 * No setting keeps the earlier result: a criterion that restricted nothing contradicts the call.
 
 ==== Bulk deleteAll and updateAll Reject max and offset
