@@ -85,9 +85,9 @@ class DetachedCriteriaRootAliasSpec extends HibernateGormDatastoreSpec {
             'list with sort'                    : ['Charlie', 'Bravo', 'Alpha'],
             'list with a sort map'              : ['Charlie', 'Bravo', 'Alpha'],
             'a sort by a path'                  : ['Bravo', 'Alpha'],
-            'a paged sort by a path'            : [['Bravo', 'Alpha'], 3],
+            'a paged sort by a path'            : [['Bravo', 'Alpha'], 2],
             'a sort by a path with a left join' : ['Alpha', 'Bravo', 'Charlie'],
-            'count of a sort by a path'         : 3,
+            'count of a sort by a path'         : 2,
             'a sort and a restriction'          : ['Bravo', 'Alpha'],
     ] + [
             'a path beside a block of it' : ['Alpha'],

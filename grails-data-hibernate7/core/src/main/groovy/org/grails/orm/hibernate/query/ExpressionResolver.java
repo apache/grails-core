@@ -204,7 +204,9 @@ public class ExpressionResolver {
         String associationPath = "";
         int first = 0;
         HibernateAlias definition = aliasRegistry.getDefinition(tokens[0]);
-        if (definition != null && definition.explicit() || definition == null && aliasRegistry.hasRealized(tokens[0])) {
+        // a path of the queried class stays that path when its first name is also the alias of the root, as in resolve
+        if (!isRootAliasAndPath(cleanPath) &&
+                (definition != null && definition.explicit() || definition == null && aliasRegistry.hasRealized(tokens[0]))) {
             if (!(resolveFromAlias(tokens[0], null) instanceof From<?, ?> aliased)) {
                 return resolve(path);
             }
