@@ -2256,11 +2256,6 @@ include::ref/Plug-ins/scaffolding.adoc[]
 
 include::ref/Plug-ins/services.adoc[]
 
-[[ref-plug-ins-servlets]]
-==== servlets
-
-include::ref/Plug-ins/servlets.adoc[]
-
 [[ref-plug-ins-URL mappings]]
 ==== URL mappings
 
