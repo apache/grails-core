@@ -20,7 +20,9 @@ package org.grails.orm.hibernate.query;
 
 import java.util.ArrayList;
 import java.util.Comparator;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 
 import jakarta.persistence.criteria.Expression;
 import jakarta.persistence.criteria.Path;
@@ -89,8 +91,8 @@ class PropertyComparisonCriterionHandler implements InternalCriterionHandler<Que
 
     /**
      * An association compared with a value that is not an instance of it, such as {@code id == team.club},
-     * is compared by its identifier, as Hibernate 5 does. Two associations are compared as entities, whatever
-     * their classes: an identifier cannot be taken out of both when it is composite.
+     * is compared by its identifier, as Hibernate 5 does. Two associations to related classes are compared
+     * as entities; two to unrelated classes are compared by their identifiers, part by part, in {@code compareIdentifiers}.
      */
     @SuppressWarnings({"unchecked", "rawtypes"})
     private static Expression<?> identifierIfCompared(Expression<?> expression, Expression<?> other) {
@@ -132,81 +134,58 @@ class PropertyComparisonCriterionHandler implements InternalCriterionHandler<Que
     /**
      * Hibernate does not compare two entities of classes that are not related, so two associations to such classes
      * are compared by their identifiers, one part at a time: a generated identifier is one part, and a composite
-     * identifier has one part for each of its properties, paired in the order of their names. This is what
-     * Hibernate 5 does with the columns of the two foreign keys. Identifiers with a different number of parts, or with parts
-     * that Hibernate does not compare, are never equal, so such a comparison matches no row, and its negation matches the rows
-     * that have both associations; a row with a null association is matched by neither, as it is when the identifiers can be compared.
+     * identifier has one part for each of its properties. The parts are paired by name, so two identifiers whose parts have
+     * other names are refused, and so are two with a different number of parts and two with a pair of parts that Hibernate
+     * does not compare: each of them threw before, and throws now with a message that names the two classes, since no answer
+     * holds on every database. {@code ==} is true when every pair of parts is equal and {@code !=} when any pair differs,
+     * which is what the call asks for; Hibernate 5 is true for {@code !=} only when every pair differs. A row with a null
+     * association is matched by neither, as it is when the identifiers can be compared.
      */
     private static Predicate compareIdentifiers(HibernateCriteriaBuilder criteriaBuilder, Path<?> left, Path<?> right, boolean negate) {
-        List<Expression<?>> leftParts = identifierParts(left, entityTypeOf(left));
-        List<Expression<?>> rightParts = identifierParts(right, entityTypeOf(right));
-        List<Predicate> parts = comparisons(criteriaBuilder, leftParts, rightParts, negate);
-        if (parts == null) {
-            return neverEqual(criteriaBuilder, leftParts, rightParts, negate);
+        EntityType<?> leftType = entityTypeOf(left);
+        EntityType<?> rightType = entityTypeOf(right);
+        Map<String, Expression<?>> leftParts = new LinkedHashMap<>();
+        Map<String, Expression<?>> rightParts = new LinkedHashMap<>();
+        identifierParts(left, leftType, "", leftParts);
+        identifierParts(right, rightType, "", rightParts);
+        if (!leftParts.keySet().equals(rightParts.keySet())) {
+            throw cannotCompare(leftType, rightType, "their identifiers have parts of other names: " + leftParts.keySet() + " and " + rightParts.keySet(), null);
+        }
+        List<Predicate> parts = new ArrayList<>();
+        for (Map.Entry<String, Expression<?>> part : leftParts.entrySet()) {
+            Expression<?> other = rightParts.get(part.getKey());
+            try {
+                parts.add(negate ? criteriaBuilder.notEqual(part.getValue(), other) : criteriaBuilder.equal(part.getValue(), other));
+            }
+            catch (SemanticException e) {
+                throw cannotCompare(leftType, rightType, "Hibernate does not compare the part [" + part.getKey() + "] of the two identifiers", e);
+            }
         }
         Predicate[] predicates = parts.toArray(new Predicate[0]);
         return negate ? criteriaBuilder.or(predicates) : criteriaBuilder.and(predicates);
     }
 
-    /**
-     * The comparison of two identifiers that are never equal, which answers as SQL does for two columns that are compared: a
-     * row with a null association is unknown, so it is matched by neither the comparison nor its negation, in any form that
-     * negates it. The two sides are never equal when both associations are there, so {@code ==} is false and {@code !=} true
-     * then. Each part of each side is compared with itself, which is unknown for a null and does not depend on the other side:
-     * {@code p <> p or q <> q ...} is false when every part is there and unknown when one is not, and
-     * {@code p = p and q = q ...} is true then and unknown too.
-     */
-    private static Predicate neverEqual(HibernateCriteriaBuilder criteriaBuilder, List<Expression<?>> leftParts,
-            List<Expression<?>> rightParts, boolean negate) {
-        List<Expression<?>> all = new ArrayList<>(leftParts);
-        all.addAll(rightParts);
-        List<Predicate> predicates = new ArrayList<>();
-        for (Expression<?> part : all) {
-            predicates.add(negate ? criteriaBuilder.equal(part, part) : criteriaBuilder.notEqual(part, part));
-        }
-        Predicate[] each = predicates.toArray(new Predicate[0]);
-        return negate ? criteriaBuilder.and(each) : criteriaBuilder.or(each);
+    private static ConfigurationException cannotCompare(EntityType<?> left, EntityType<?> right, String reason, Throwable cause) {
+        return new ConfigurationException("Cannot compare an association to [" + left.getJavaType().getName() + "] with an association to [" +
+                right.getJavaType().getName() + "] by their identifiers: " + reason, cause);
     }
 
     /**
-     * The comparisons of two identifiers part by part, or {@code null} when they cannot be compared: a different number of parts,
-     * or a pair of parts that Hibernate refuses to compare when it builds the comparison (a {@code SemanticException}), as it does for a text and a number. What
-     * Hibernate builds is left to the database, which decides as it does for the columns of two foreign keys, so the parts are not
-     * sorted into families of types here.
+     * Adds the parts of the identifier of an entity to {@code parts}, by the name of each part: a part that is an association is
+     * named by the parts of the identifier of the associated entity, in turn, and a part that is an embedded value by its properties.
      */
-    private static List<Predicate> comparisons(HibernateCriteriaBuilder criteriaBuilder, List<Expression<?>> leftParts,
-            List<Expression<?>> rightParts, boolean negate) {
-        if (leftParts.size() != rightParts.size()) {
-            return null;
-        }
-        List<Predicate> parts = new ArrayList<>();
-        for (int i = 0; i < leftParts.size(); i++) {
-            try {
-                parts.add(negate ? criteriaBuilder.notEqual(leftParts.get(i), rightParts.get(i)) :
-                        criteriaBuilder.equal(leftParts.get(i), rightParts.get(i)));
-            }
-            catch (SemanticException cannotCompare) {
-                return null;
-            }
-        }
-        return parts;
-    }
-
     @SuppressWarnings({"unchecked", "rawtypes"})
-    private static List<Expression<?>> identifierParts(Path<?> path, EntityType<?> entityType) {
-        List<Expression<?>> parts = new ArrayList<>();
+    private static void identifierParts(Path<?> path, EntityType<?> entityType, String prefix, Map<String, Expression<?>> parts) {
         if (entityType.hasSingleIdAttribute()) {
             SingularAttribute<?, ?> id = entityType.getId((Class) entityType.getIdType().getJavaType());
             Path<?> idPath = path.get(id.getName());
             if (id.getType() instanceof EmbeddableType<?> embeddable) {
-                List<Attribute<?, ?>> attributes = new ArrayList<>(embeddable.getAttributes());
-                attributes.sort(Comparator.comparing(Attribute::getName));
-                for (Attribute<?, ?> attribute : attributes) {
-                    addPart(parts, idPath.get(attribute.getName()), attribute);
+                for (Attribute<?, ?> attribute : sorted(embeddable.getAttributes())) {
+                    addPart(parts, prefix + attribute.getName(), idPath.get(attribute.getName()), attribute);
                 }
             }
             else {
-                addPart(parts, idPath, id);
+                addPart(parts, prefix + id.getName(), idPath, id);
             }
         }
         else {
@@ -217,35 +196,31 @@ class PropertyComparisonCriterionHandler implements InternalCriterionHandler<Que
                     ids.add(attribute);
                 }
             }
-            ids.sort(Comparator.comparing(Attribute::getName));
-            for (SingularAttribute<?, ?> attribute : ids) {
-                addPart(parts, path.get(attribute.getName()), attribute);
+            for (Attribute<?, ?> attribute : sorted(ids)) {
+                addPart(parts, prefix + attribute.getName(), path.get(attribute.getName()), attribute);
             }
         }
-        return parts;
     }
 
-    /**
-     * A part of an identifier that is an embedded value is compared by its properties, in the order of their names, and a
-     * part that is an association is compared by the identifier of the associated entity, in turn
-     * one part at a time, as the foreign key of it is: Hibernate does not compare two such entities of classes that are
-     * not related, whatever their identifiers.
-     */
-    private static void addPart(List<Expression<?>> parts, Path<?> part, Attribute<?, ?> attribute) {
+    private static List<Attribute<?, ?>> sorted(java.util.Collection<? extends Attribute<?, ?>> attributes) {
+        List<Attribute<?, ?>> sorted = new ArrayList<>(attributes);
+        sorted.sort(Comparator.comparing(Attribute::getName));
+        return sorted;
+    }
+
+    private static void addPart(Map<String, Expression<?>> parts, String name, Path<?> part, Attribute<?, ?> attribute) {
         if (attribute instanceof SingularAttribute<?, ?> singular && singular.getType() instanceof EntityType<?> associated) {
-            parts.addAll(identifierParts(part, associated));
+            identifierParts(part, associated, name + ".", parts);
         }
         else if (attribute instanceof SingularAttribute<?, ?> singular && singular.getType() instanceof EmbeddableType<?> embeddable) {
             // an embedded part is the columns of its properties, so two of them are compared by those leaves, whatever the
             // classes of the embedded values are
-            List<Attribute<?, ?>> attributes = new ArrayList<>(embeddable.getAttributes());
-            attributes.sort(Comparator.comparing(Attribute::getName));
-            for (Attribute<?, ?> embedded : attributes) {
-                addPart(parts, part.get(embedded.getName()), embedded);
+            for (Attribute<?, ?> embedded : sorted(embeddable.getAttributes())) {
+                addPart(parts, name + "." + embedded.getName(), part.get(embedded.getName()), embedded);
             }
         }
         else {
-            parts.add(part);
+            parts.put(name, part);
         }
     }
 }

@@ -5050,15 +5050,15 @@ an entity, which threw on 8.0.0, now runs. The old result
 contradicted the query, so there is nothing to keep it for; an application that relied on the extra rows adds them back
 with an explicit `or` in the enclosing query.
 
-==== Two Associations to Unrelated Classes Are Compared by Their Identifiers
-
-On Hibernate 7, `eqProperty` and `neProperty` of two associations whose classes are not related, such as `eqProperty('left', 'right')` for a `Left` and a `Right`, threw on 8.0.0 when the identifier of either class is composite. They now compare the identifiers one part at a time, in the order of the property names, also where a part is itself an association: that part is compared by the identifier of the associated entity. Identifiers that Hibernate does not compare are not compared: one with a different number of parts, and one whose part Hibernate refuses to compare with the part it faces, such as text against a number or a boolean against a number. Numbers of any type (`Long`, `Integer`, `Double`, `BigDecimal`) are compared as the database compares them, which for an exact number against a floating point one means that the database converts the exact number, and a very large one can round to the value it faces. `eqProperty` of such associations matches no row, and `neProperty` matches the rows that have both associations. Such a call failed before, so no working code changes.
-
 A detached criteria that declares an alias for the queried class, such as `new DetachedCriteria(Book, 'b')`, also
 resolves a property named through the alias outside a subquery, as in `eq('b.title', 'Example')`, a sort by `b.title`
 or a projection of `b.title`, also for the `totalCount` of a paged list. These failed on 8.0.0. When the alias is also the name of
 a property, that name, and a path through that property, still mean the property. `updateAll` and
 `deleteAll` do not accept the alias.
+
+==== Two Associations to Unrelated Classes Are Compared by Their Identifiers
+
+On Hibernate 7, `eqProperty` and `neProperty` of two associations whose classes are not related, such as `eqProperty('left', 'right')` for a `Left` and a `Right`, threw on 8.0.0, whether the identifiers are generated or composite. They now compare the identifiers one part at a time, pairing the parts by name, and also where a part is itself an association: that part is compared by the identifier of the associated entity. `eqProperty` is true when every pair of parts is equal and `neProperty` when any pair differs, which is what the call asks for; Hibernate 5 is true for `neProperty` only when every pair differs, so an application that comes from Grails 7 can get more rows from `neProperty`. Numbers of any type (`Long`, `Integer`, `Double`, `BigDecimal`) are compared as the database compares them, which for an exact number against a floating point one means that the database converts the exact number, and a very large one can round to the value it faces. A comparison of identifiers that cannot be made part by part still throws, with a message that names the two classes, as it did on 8.0.0: identifiers with parts of other names (the parts are not paired by position), identifiers with a different number of parts, and a pair of parts that Hibernate refuses to compare, such as text against a number or a boolean against a number. No answer holds on every database for those, as one database compares a text with a number and another refuses to. Such a call failed before, so no working code changes.
 
 ==== More GSP tags HTML-encode the attribute values they write
 

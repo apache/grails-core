@@ -20,6 +20,7 @@ package grails.gorm.tests
 
 import grails.gorm.DetachedCriteria
 import grails.gorm.annotation.Entity
+import org.grails.datastore.mapping.core.exceptions.ConfigurationException
 import jakarta.persistence.Embeddable
 import jakarta.persistence.Embedded
 import jakarta.persistence.EmbeddedId
@@ -38,7 +39,7 @@ class SiblingAssociationPropertyComparisonSpec extends HibernateGormDatastoreSpe
     def setupSpec() {
         manager.registerDomainClasses(SpcLeft, SpcRight, SpcPlainLeft, SpcPlainRight, SpcHolder, SpcOwnerA, SpcOwnerB, SpcRefLeft, SpcRefRight, SpcRefHolder,
                 SpcMixed, SpcTextNum, SpcLongPair, SpcIntPair, SpcDoublePair, SpcTypeHolder, SpcInexactHolder, SpcEmbLeft, SpcEmbRight, SpcEmbHolder,
-                SpcCharPair, SpcStrPair, SpcDatePair, SpcSqlDatePair, SpcDecimalPair, SpcBoolPair, SpcFamilyHolder)
+                SpcCharPair, SpcStrPair, SpcDatePair, SpcSqlDatePair, SpcDecimalPair, SpcBoolPair, SpcTextAmount, SpcBoolAmount, SpcFamilyHolder)
     }
 
     private void seedComposite() {
@@ -79,19 +80,27 @@ class SiblingAssociationPropertyComparisonSpec extends HibernateGormDatastoreSpe
         SpcHolder.withCriteria { eqProperty('plainLeft', 'plainRight') }*.name == (sameId ? ['plain'] : [])
     }
 
-    def 'an association with a composite id and one with a generated id are never equal, and are not an error'() {
+    def 'an association with a composite id and one with a generated id are refused by name, in every form'() {
         given:
         SpcLeft left = new SpcLeft(area: 'a', code: 'b').save(flush: true)
         SpcPlainLeft plain = new SpcPlainLeft(name: 'l').save(flush: true)
         new SpcHolder(name: 'mixed', left: left, plainLeft: plain).save(flush: true)
-        new SpcHolder(name: 'no plain', left: left).save(flush: true)
         manager.session.clear()
 
-        expect: 'nothing matches ==, and != matches the row that has both associations, not the one with a null'
-        SpcHolder.withCriteria { eqProperty('left', 'plainLeft') }.isEmpty()
-        SpcHolder.withCriteria { neProperty('left', 'plainLeft') }*.name == ['mixed']
-        new DetachedCriteria(SpcHolder).build { eqProperty('left', 'plainLeft') }.list().isEmpty()
-        SpcHolder.withCriteria { not { eqProperty('left', 'plainLeft') } }*.name.sort() == ['mixed']
+        when:
+        call.call()
+
+        then: 'the call threw on 8.0.x and still throws, with a message that names the two classes'
+        ConfigurationException e = thrown()
+        e.message.contains('SpcLeft') && e.message.contains('SpcPlainLeft')
+
+        where:
+        call << [
+            { -> SpcHolder.withCriteria { eqProperty('left', 'plainLeft') } },
+            { -> SpcHolder.withCriteria { neProperty('left', 'plainLeft') } },
+            { -> SpcHolder.withCriteria { not { eqProperty('left', 'plainLeft') } } },
+            { -> new DetachedCriteria(SpcHolder).build { eqProperty('left', 'plainLeft') }.list() }
+        ]
     }
 
     private void seedTypes() {
@@ -108,7 +117,7 @@ class SiblingAssociationPropertyComparisonSpec extends HibernateGormDatastoreSpe
         manager.session.clear()
     }
 
-    def 'two composite identifiers are compared part by part when each part can be, and never equal when one cannot'() {
+    def 'two composite identifiers whose parts have the same names are compared part by part'() {
         given:
         seedTypes()
 
@@ -118,18 +127,34 @@ class SiblingAssociationPropertyComparisonSpec extends HibernateGormDatastoreSpe
 
         where:
         [criteria, expected] << [
-            [{ eqProperty('leftText', 'mixed') }, []],
-            [{ neProperty('leftText', 'mixed') }, ['texts']],
-            [{ eqProperty('leftText', 'textNum') }, []],
-            [{ neProperty('leftText', 'textNum') }, ['texts']],
             [{ eqProperty('longPair', 'intPair') }, ['widened']],
             [{ neProperty('longPair', 'intPair') }, ['widened differs']],
-            [{ not { eqProperty('leftText', 'mixed') } }, ['texts']],
-            [{ or { eqProperty('longPair', 'intPair'); eqProperty('leftText', 'mixed') } }, ['widened']]
+            [{ not { eqProperty('longPair', 'intPair') } }, ['widened differs']]
         ]
     }
 
-    def 'an integral identifier part and a floating point one are never equal, and are not an error'() {
+    def 'two composite identifiers whose parts have other names are refused, whatever the order of the names, in every form'() {
+        given:
+        seedTypes()
+
+        when:
+        call.call()
+
+        then: 'the parts are not paired by position, so the call throws as it does on 8.0.x, and names the two classes'
+        ConfigurationException e = thrown()
+        e.message.contains(first) && e.message.contains(second) && e.message.contains('other names')
+
+        where:
+        [call, first, second] << [
+            [{ -> SpcTypeHolder.withCriteria { eqProperty('leftText', 'mixed') } }, 'SpcLeft', 'SpcMixed'],
+            [{ -> SpcTypeHolder.withCriteria { neProperty('leftText', 'mixed') } }, 'SpcLeft', 'SpcMixed'],
+            [{ -> SpcTypeHolder.withCriteria { not { eqProperty('leftText', 'mixed') } } }, 'SpcLeft', 'SpcMixed'],
+            [{ -> SpcTypeHolder.withCriteria { eqProperty('leftText', 'textNum') } }, 'SpcLeft', 'SpcTextNum'],
+            [{ -> new DetachedCriteria(SpcTypeHolder).build { neProperty('leftText', 'textNum') }.list() }, 'SpcLeft', 'SpcTextNum']
+        ]
+    }
+
+    def 'an integral identifier part and a floating point one are compared as the database compares them'() {
         given: 'a long that a double cannot hold, against the double next to it'
         SpcLongPair longPair = new SpcLongPair(amount: 9007199254740993L, code: 'x').save(flush: true)
         SpcDoublePair doublePair = new SpcDoublePair(amount: 9007199254740992d, code: 'x').save(flush: true)
@@ -137,7 +162,7 @@ class SiblingAssociationPropertyComparisonSpec extends HibernateGormDatastoreSpe
         new SpcInexactHolder(name: 'no double', longPair: longPair).save(flush: true)
         manager.session.clear()
 
-        expect: 'nothing matches ==, and != matches the row that has both associations, not the one with a null'
+        expect: 'the database does not take the long and the double next to it for equal, so nothing matches ==, and != matches the row that has both associations, not the one with a null'
         SpcInexactHolder.withCriteria { eqProperty('longPair', 'doublePair') }.isEmpty()
         SpcInexactHolder.withCriteria { neProperty('longPair', 'doublePair') }*.name == ['big']
         new DetachedCriteria(SpcInexactHolder).build { eqProperty('longPair', 'doublePair') }.list().isEmpty()
@@ -199,15 +224,6 @@ class SiblingAssociationPropertyComparisonSpec extends HibernateGormDatastoreSpe
         [holder: SpcHolder, left: 'left', right: 'right',
          makeLeft: { new SpcLeft(area: 'a', code: 'b').save(flush: true) },
          makeRight: { new SpcRight(area: 'c', code: 'd').save(flush: true) }],
-        [holder: SpcHolder, left: 'left', right: 'plainRight',
-         makeLeft: { new SpcLeft(area: 'a', code: 'b').save(flush: true) },
-         makeRight: { new SpcPlainRight(name: 'r').save(flush: true) }],
-        [holder: SpcTypeHolder, left: 'leftText', right: 'mixed',
-         makeLeft: { new SpcLeft(area: 'a', code: 'b').save(flush: true) },
-         makeRight: { new SpcMixed(amount: 1L, code: 'b').save(flush: true) }],
-        [holder: SpcTypeHolder, left: 'leftText', right: 'textNum',
-         makeLeft: { new SpcLeft(area: 'a', code: 'b').save(flush: true) },
-         makeRight: { new SpcTextNum(code: 't', number: 1L).save(flush: true) }],
         [holder: SpcTypeHolder, left: 'longPair', right: 'intPair',
          makeLeft: { new SpcLongPair(amount: 5L, code: 'x').save(flush: true) },
          makeRight: { new SpcIntPair(amount: 6, code: 'x').save(flush: true) }]
@@ -226,7 +242,7 @@ class SiblingAssociationPropertyComparisonSpec extends HibernateGormDatastoreSpe
     }
 
     def 'a row with a null association is matched only as SQL matches it, in every form of the comparison: #left #right #state #form #api'() {
-        given: 'one row, whose two associations are never equal when both are there; the first two pairs and the last have identifiers that can be compared, and are the controls'
+        given: 'one row, whose two associations differ when both are there'
         Object holder = pair.holder.newInstance(name: 'row')
         if (state in ['present', 'rightNull']) {
             holder[pair.left] = pair.makeLeft()
@@ -260,7 +276,7 @@ class SiblingAssociationPropertyComparisonSpec extends HibernateGormDatastoreSpe
      * Two parts of identifiers are compared when Hibernate compares them in a query written by hand: a Character and a String are
      * both text, a LocalDate and a java.sql.Date are both a date, and a Long, an Integer, a Double and a BigDecimal are all numbers,
      * so the rows with the same value are equal; a text and a number, and a boolean and a number, are refused by Hibernate, so those
-     * two never match for eqProperty and always for neProperty when both associations are there. The pairs are not sorted into families
+     * two are refused with a ConfigurationException. The pairs are not sorted into families
      * by the handler, so the table does not repeat a table of families: {@code compared} is what the HQL of the pair says, checked below.
      */
     private static final List<Map> FAMILY_PAIRS = [
@@ -285,11 +301,11 @@ class SiblingAssociationPropertyComparisonSpec extends HibernateGormDatastoreSpe
         [name: 'a Double and a BigDecimal', left: 'doublePair', right: 'decimalPair', leftPart: 'amount', rightPart: 'amount', compared: true,
          makeLeft: { String v -> new SpcDoublePair(amount: v as Double, code: 'x').save(flush: true) },
          makeRight: { String v -> new SpcDecimalPair(amount: v as BigDecimal, code: 'x').save(flush: true) }, same: '5', other: '6'],
-        [name: 'a String and a Long', left: 'strPair', right: 'longPair', leftPart: 'letter', rightPart: 'amount', compared: false,
-         makeLeft: { String v -> new SpcStrPair(letter: v, code: 'x').save(flush: true) },
+        [name: 'a String and a Long', left: 'textAmount', right: 'longPair', leftPart: 'amount', rightPart: 'amount', compared: false,
+         makeLeft: { String v -> new SpcTextAmount(amount: v, code: 'x').save(flush: true) },
          makeRight: { String v -> new SpcLongPair(amount: v as Long, code: 'x').save(flush: true) }, same: '5', other: '6'],
-        [name: 'a Boolean and an Integer', left: 'boolPair', right: 'intPair', leftPart: 'flag', rightPart: 'amount', compared: false,
-         makeLeft: { String v -> new SpcBoolPair(flag: v == '1', code: 'x').save(flush: true) },
+        [name: 'a Boolean and an Integer', left: 'boolAmount', right: 'intPair', leftPart: 'amount', rightPart: 'amount', compared: false,
+         makeLeft: { String v -> new SpcBoolAmount(amount: v == '1', code: 'x').save(flush: true) },
          makeRight: { String v -> new SpcIntPair(amount: v as Integer, code: 'x').save(flush: true) }, same: '1', other: '0'],
     ]
 
@@ -322,15 +338,39 @@ class SiblingAssociationPropertyComparisonSpec extends HibernateGormDatastoreSpe
         String r = pair.right
         Closure criteria = form == 'eq' ? { eqProperty(l, r) } : { neProperty(l, r) }
 
-        expect:
-        (api == 'criteria' ? SpcFamilyHolder.withCriteria(criteria) : new DetachedCriteria(SpcFamilyHolder).build(criteria).list())*.label == expected
+        when:
+        def rows = (api == 'criteria' ? SpcFamilyHolder.withCriteria(criteria) : new DetachedCriteria(SpcFamilyHolder).build(criteria).list())*.label
+
+        then: 'a pair that Hibernate compares gives the rows of the database'
+        rows == (((form == 'eq') == (data == 'same')) ? ['row'] : [])
 
         where:
-        [pair, data, form, api] << [FAMILY_PAIRS, ['same', 'different'], ['eq', 'ne'], ['criteria', 'detached']].combinations()
+        [pair, data, form, api] << [FAMILY_PAIRS.findAll { it.compared }, ['same', 'different'], ['eq', 'ne'], ['criteria', 'detached']].combinations()
         name = pair.name
-        // the rows that a database matches: equal values for parts it compares, and for parts it does not compare no row for eqProperty
-        // and the row for neProperty
-        expected = (pair.compared ? (form == 'eq') == (data == 'same') : form == 'ne') ? ['row'] : []
+    }
+
+    def 'two associations whose identifier parts Hibernate does not compare are refused, naming the two classes: #name, #form, #api'() {
+        given:
+        Object holder = new SpcFamilyHolder(label: 'row')
+        holder[pair.left] = pair.makeLeft.call(pair.same)
+        holder[pair.right] = pair.makeRight.call(pair.same)
+        holder.save(flush: true)
+        manager.session.clear()
+        String l = pair.left
+        String r = pair.right
+        Closure criteria = form == 'eq' ? { eqProperty(l, r) } : { neProperty(l, r) }
+
+        when:
+        api == 'criteria' ? SpcFamilyHolder.withCriteria(criteria) : new DetachedCriteria(SpcFamilyHolder).build(criteria).list()
+
+        then:
+        ConfigurationException e = thrown()
+        e.message.contains('Hibernate does not compare the part [amount]')
+        e.cause instanceof org.hibernate.query.SemanticException
+
+        where:
+        [pair, form, api] << [FAMILY_PAIRS.findAll { !it.compared }, ['eq', 'ne'], ['criteria', 'detached']].combinations()
+        name = pair.name
     }
 
     def 'an association compared with the identifier of the holder is still compared by its identifier'() {
@@ -847,6 +887,8 @@ class SpcFamilyHolder {
     SpcDoublePair doublePair
     SpcDecimalPair decimalPair
     SpcBoolPair boolPair
+    SpcTextAmount textAmount
+    SpcBoolAmount boolAmount
 
     static constraints = {
         charPair(nullable: true)
@@ -858,5 +900,51 @@ class SpcFamilyHolder {
         doublePair(nullable: true)
         decimalPair(nullable: true)
         boolPair(nullable: true)
+        textAmount(nullable: true)
+        boolAmount(nullable: true)
+    }
+}
+
+@Entity
+class SpcTextAmount implements Serializable {
+
+    String amount
+    String code
+
+    static mapping = {
+        id composite: ['amount', 'code']
+        version false
+    }
+
+    @Override
+    boolean equals(Object other) {
+        other instanceof SpcTextAmount && other.amount == amount && other.code == code
+    }
+
+    @Override
+    int hashCode() {
+        Objects.hash(amount, code)
+    }
+}
+
+@Entity
+class SpcBoolAmount implements Serializable {
+
+    Boolean amount
+    String code
+
+    static mapping = {
+        id composite: ['amount', 'code']
+        version false
+    }
+
+    @Override
+    boolean equals(Object other) {
+        other instanceof SpcBoolAmount && other.amount == amount && other.code == code
+    }
+
+    @Override
+    int hashCode() {
+        Objects.hash(amount, code)
     }
 }
