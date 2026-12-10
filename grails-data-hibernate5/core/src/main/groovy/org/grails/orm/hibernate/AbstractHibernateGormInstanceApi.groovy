@@ -21,6 +21,8 @@ package org.grails.orm.hibernate
 import groovy.transform.CompileDynamic
 import groovy.transform.CompileStatic
 import groovy.transform.PackageScope
+import java.lang.ref.ReferenceQueue
+import java.lang.ref.WeakReference
 
 import org.hibernate.FlushMode
 import org.hibernate.HibernateException
@@ -72,7 +74,7 @@ abstract class AbstractHibernateGormInstanceApi<D> extends GormInstanceApi<D> {
      * or the row deleted, so such a merge is refused as Hibernate refuses it.
      */
     @PackageScope
-    static final Map<Session, Set<Object>> MERGE_INSERTED = Collections.synchronizedMap(new WeakHashMap<Session, Set<Object>>())
+    static final Map<Session, MergeInserts> MERGE_INSERTED = Collections.synchronizedMap(new WeakHashMap<Session, MergeInserts>())
 
     private static final String ARGUMENT_VALIDATE = 'validate'
     private static final String ARGUMENT_DEEP_VALIDATE = 'deepValidate'
@@ -280,20 +282,69 @@ abstract class AbstractHibernateGormInstanceApi<D> extends GormInstanceApi<D> {
     @PackageScope
     static boolean mergeInserted(Session session, Object instance) {
         synchronized (MERGE_INSERTED) {
-            Set<Object> instances = MERGE_INSERTED.get(session)
-            return instances != null && instances.contains(instance)
+            MergeInserts inserts = MERGE_INSERTED.get(session)
+            return inserts != null && inserts.contains(instance)
         }
     }
 
     @PackageScope
     static void markMergeInserted(Session session, Object instance) {
         synchronized (MERGE_INSERTED) {
-            Set<Object> instances = MERGE_INSERTED.get(session)
-            if (instances == null) {
-                instances = Collections.newSetFromMap(new IdentityHashMap<Object, Boolean>())
-                MERGE_INSERTED.put(session, instances)
+            MergeInserts inserts = MERGE_INSERTED.get(session)
+            if (inserts == null) {
+                inserts = new MergeInserts()
+                MERGE_INSERTED.put(session, inserts)
             }
-            instances.add(instance)
+            inserts.add(instance)
+        }
+    }
+
+    /**
+     * The instances that a session inserted by merge, held by identity and weakly: the session keeps its own instances
+     * for as long as it needs them, and a session that cleared its persistence context does not have them held here.
+     */
+    private static final class MergeInserts {
+
+        private final Set<IdentityReference> references = new HashSet<IdentityReference>()
+        private final ReferenceQueue<Object> cleared = new ReferenceQueue<Object>()
+
+        boolean contains(Object instance) {
+            references.contains(new IdentityReference(instance, null))
+        }
+
+        void add(Object instance) {
+            Object collected
+            while ((collected = cleared.poll()) != null) {
+                references.remove(collected)
+            }
+            references.add(new IdentityReference(instance, cleared))
+        }
+    }
+
+    private static final class IdentityReference extends WeakReference<Object> {
+
+        private final int hash
+
+        IdentityReference(Object referent, ReferenceQueue<Object> queue) {
+            super(referent, queue)
+            hash = System.identityHashCode(referent)
+        }
+
+        @Override
+        int hashCode() {
+            hash
+        }
+
+        @Override
+        boolean equals(Object other) {
+            if (this.is(other)) {
+                return true
+            }
+            if (!(other instanceof IdentityReference)) {
+                return false
+            }
+            Object mine = get()
+            mine != null && mine.is(((IdentityReference) other).get())
         }
     }
 
