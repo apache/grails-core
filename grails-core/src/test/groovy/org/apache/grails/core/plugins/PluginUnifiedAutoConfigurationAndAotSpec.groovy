@@ -223,6 +223,9 @@ class PluginUnifiedAutoConfigurationAndAotSpec extends Specification {
         Path aotFile = aotRoot.resolve(AotPluginRegistry.AOT_PLUGIN_REGISTRY_PATH)
         Files.createDirectories(aotFile.parent)
         Files.writeString(aotFile, manifestJson, StandardCharsets.UTF_8)
+        Path pluginConfigFile = aotRoot.resolve(PluginUtils.getPluginConfigPath('aotBase', PluginUtils.PLUGIN_YML_CONFIG))
+        Files.createDirectories(pluginConfigFile.parent)
+        Files.writeString(pluginConfigFile, 'aot:\n  plugin:\n    enabled: true\n', StandardCharsets.UTF_8)
         URLClassLoader aotLoader = new URLClassLoader([aotRoot.toUri().toURL()] as URL[], gcl)
 
         ClassLoader previousTccl = Thread.currentThread().contextClassLoader
@@ -231,8 +234,10 @@ class PluginUnifiedAutoConfigurationAndAotSpec extends Specification {
         DefaultPluginDiscovery runtimeDiscovery = new DefaultPluginDiscovery()
         runtimeDiscovery.init(new MockEnvironment())
 
-        then: 'DefaultPluginDiscovery loaded the exact pre-sorted plugin graph from AOT manifest'
+        then: 'DefaultPluginDiscovery loaded the exact pre-sorted plugin graph and plugin configuration from AOT manifest'
         runtimeDiscovery.pluginsInTopologicalOrder*.name == ['aotBase', 'aotConsumer']
+        runtimeDiscovery.findPlugin('aotBase').configResource != null
+        runtimeDiscovery.findPlugin('aotBase').configResource.filename == PluginUtils.PLUGIN_YML_CONFIG
         runtimeDiscovery.hasCapability('aot-cap')
         runtimeDiscovery.excludedPlugins*.name() == ['aotExcluded']
 
