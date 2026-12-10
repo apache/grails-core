@@ -4777,6 +4777,49 @@ for template renders:
 Objects passed with `bean` or `collection` are not part of `model`. See
 link:theWebLayer.html#definingInterceptors[Defining Interceptors].
 
+==== 85. GORM for MongoDB Stores a `String` id as an ObjectId
+
+The default of `grails.mongodb.stringIds.defaultStoredAs` changed from `string` to `objectid`. A domain class
+that declares `String id` without a `storedAs` of its own in its `mapping` now persists `_id` as a BSON
+`ObjectId`. By default, Grails 7 wrote it as a BSON `String`.
+
+Application code is unaffected: the `id` property is still the 24-character hex `String`, and `get`,
+`findAllByIdInList`, updates and deletes still accept hex strings. What changes is the BSON type that is written
+to and matched in the database, so new documents get an `ObjectId` `_id`.
+
+This is a data-compatibility change. Documents that Grails 7 saved with a BSON `String` `_id` are no longer matched
+by id lookups. An application whose collections already hold such documents either keeps the previous default:
+
+[source,yaml]
+.application.yml
+----
+grails:
+    mongodb:
+        stringIds:
+            defaultStoredAs: string
+----
+
+or migrates the stored `_id` values to `ObjectId`. Because `_id` is immutable, each document has to be inserted
+again under the converted id rather than updated in place.
+
+A `storedAs` in the `mapping` of a domain class always wins over the global setting. A domain class keyed by a
+natural string value, such as a slug, an email address or a UUID, which is not valid ObjectId hex, should keep its
+`_id` a `String` explicitly:
+
+[source,groovy]
+----
+class UserProfile {
+    String id   // e.g. "jsmith@example.com"
+
+    static mapping = {
+        id generator: 'assigned', storedAs: String
+    }
+}
+----
+
+See link:{mongodb5Guide}index.html#upgradeNotes[Upgrade Notes] and
+link:{mongodb5Guide}index.html#idGeneration[Identity Generation] in the GORM for MongoDB guide.
+
 [[grails-8-0-1]]
 === Grails 8.0.1
 
@@ -5462,3 +5505,20 @@ feature method, also when the validation was turned on under the full name.
 
 No compatibility setting is needed to keep the earlier result: the two properties already turn the report and the check
 on and off, and a test task that sets one to `false` under its full name keeps it off.
+
+==== An incremental compile keeps every artefact of a plugin in `grails-plugin.xml`
+
+When a plugin is compiled incrementally, in an IDE or with Gradle's incremental Groovy compilation, or when a module
+with more than one plugin descriptor is built, Grails updates the `META-INF/grails-plugin.xml` that an earlier
+compilation wrote. That update could leave artefacts out. An artefact compiled after a descriptor that was written
+without any artefacts was not added, because the descriptor had no `<resources>` element to add it to. When one update
+added several artefacts, every entry it wrote named the last of them, so the others were missing. Grails registers the
+artefacts that the `<resource>` elements list, so such an artefact was not registered at runtime until a clean build.
+
+As of Grails 8.0.1 the update lists every artefact, as a clean build does. It also writes list values such as
+`loadAfter` and the layout as a clean build writes them, and keeps elements, attributes and namespace declarations
+that were added to the descriptor by hand.
+
+* A plugin built from clean is unaffected.
+* A build that cleaned the plugin to get all of its artefacts registered no longer needs to.
+* No setting keeps the earlier result, which differed from a clean build of the same sources.
