@@ -29,7 +29,6 @@ import org.hibernate.Session
 import org.hibernate.SessionFactory
 import org.hibernate.engine.internal.ForeignKeys
 import org.hibernate.engine.spi.EntityEntry
-import org.hibernate.engine.spi.EntityKey
 import org.hibernate.engine.spi.SessionImplementor
 import org.hibernate.persister.entity.EntityPersister
 import org.hibernate.proxy.HibernateProxy
@@ -67,12 +66,13 @@ import org.grails.orm.hibernate.support.HibernateRuntimeUtils
 abstract class AbstractHibernateGormInstanceApi<D> extends GormInstanceApi<D> {
 
     /**
-     * The keys of the rows that a merge in a session inserted, by session: a later merge of another instance with the id of one of
-     * them, which has not seen the insert and has no version, is a detached instance of that row and not a new one. A row that the
-     * session only loaded is not here, so such a merge of it is refused as Hibernate refuses it.
+     * The instances that a merge in a session inserted, by session and by identity: a later merge of another instance with the id of
+     * one of them, which has not seen the insert and has no version, is a detached instance of that row and not a new one. An
+     * instance that the session only loaded is not here, and neither is an instance that replaced one after the session was cleared
+     * or the row deleted, so such a merge is refused as Hibernate refuses it.
      */
     @PackageScope
-    static final Map<Session, Set<EntityKey>> MERGE_INSERTED = Collections.synchronizedMap(new WeakHashMap<Session, Set<EntityKey>>())
+    static final Map<Session, Set<Object>> MERGE_INSERTED = Collections.synchronizedMap(new WeakHashMap<Session, Set<Object>>())
 
     private static final String ARGUMENT_VALIDATE = 'validate'
     private static final String ARGUMENT_DEEP_VALIDATE = 'deepValidate'
@@ -278,9 +278,23 @@ abstract class AbstractHibernateGormInstanceApi<D> extends GormInstanceApi<D> {
     }
 
     @PackageScope
-    static boolean mergeInserted(Session session, EntityKey key) {
-        Set<EntityKey> keys = MERGE_INSERTED.get(session)
-        return keys != null && keys.contains(key)
+    static boolean mergeInserted(Session session, Object instance) {
+        synchronized (MERGE_INSERTED) {
+            Set<Object> instances = MERGE_INSERTED.get(session)
+            return instances != null && instances.contains(instance)
+        }
+    }
+
+    @PackageScope
+    static void markMergeInserted(Session session, Object instance) {
+        synchronized (MERGE_INSERTED) {
+            Set<Object> instances = MERGE_INSERTED.get(session)
+            if (instances == null) {
+                instances = Collections.newSetFromMap(new IdentityHashMap<Object, Boolean>())
+                MERGE_INSERTED.put(session, instances)
+            }
+            instances.add(instance)
+        }
     }
 
     protected D performMerge(final D candidate, final boolean flush) {
@@ -307,7 +321,7 @@ abstract class AbstractHibernateGormInstanceApi<D> extends GormInstanceApi<D> {
             EntityEntry twinEntry = alreadyManaged ? implementor.persistenceContext.getEntry(managedTwin) : null
             // only a row that this session inserts, with the insert still pending or done by a merge of the session: an instance with
             // the id of a row that was committed and merely loaded is not the same row, and is refused as without the load
-            boolean insertedHere = twinEntry != null && (!twinEntry.existsInDatabase || mergeInserted(session, implementor.generateEntityKey(targetId, persister)))
+            boolean insertedHere = twinEntry != null && (!twinEntry.existsInDatabase || mergeInserted(session, managedTwin))
             if (alreadyManaged && insertedHere && !managedTwin.is(target) && persister.isVersioned() && persister.getVersion(target) == null) {
                 // an instance that has not seen the insert has no version, and Hibernate would take it for a new one and make a
                 // second copy with the same id: with the version of the managed one it is a detached instance of that row
@@ -323,17 +337,7 @@ abstract class AbstractHibernateGormInstanceApi<D> extends GormInstanceApi<D> {
             EntityEntry mergedEntry = ((SessionImplementor) session).persistenceContext.getEntry(merged)
             boolean inserted = !alreadyManaged && (transientBefore || (mergedEntry != null && !mergedEntry.existsInDatabase))
             if (inserted) {
-                Serializable mergedId = persister.getIdentifier(merged, implementor)
-                if (mergedId != null) {
-                    synchronized (MERGE_INSERTED) {
-                        Set<EntityKey> keys = MERGE_INSERTED.get(session)
-                        if (keys == null) {
-                            keys = new HashSet<EntityKey>()
-                            MERGE_INSERTED.put(session, keys)
-                        }
-                        keys.add(implementor.generateEntityKey(mergedId, persister))
-                    }
-                }
+                markMergeInserted(session, merged)
             }
             if (!inserted && merged instanceof DirtyCheckable && !merged.is(target)) {
                 if (changedWithoutNames) {

@@ -872,7 +872,7 @@ The guide gives no setting that restores encrypted JWTs without a signature.
 Search the application for `merge(` and check each call whose instance was changed before it:
 
 - An application that changes an instance it keeps in the HTTP session, for example to render a page, and calls `merge()` only to attach it again, now writes those changes. Call `discard()` on the instance, or load it again, to keep the row as it is.
-- `merge()` of a new instance whose id belongs to an instance that the session already manages, with its insert still pending, writes the newer values. Before, the row kept the values of the first merge.
+- `merge()` of a new instance whose id belongs to an instance that the session already manages, with its insert still pending or made by an earlier `merge()` of the same session, writes the newer values. Before, the row kept the values of the first merge. A committed row that was only loaded, or one inserted by `save()` and flushed, is refused as before.
 - An instance that the session already manages is returned as it is.
 
 GORM for Hibernate 5 only. The guide gives no setting that restores the old result.

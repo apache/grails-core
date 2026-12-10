@@ -230,6 +230,39 @@ class MergeStatementMatrixSpec extends Specification {
         title == key
     }
 
+    @IgnoreIf({ instance.neverTransient })
+    void "merge of a new versioned instance with the id of a row that the session inserted, cleared and loaded again is refused as for a committed row"() {
+        given:
+        String key = 'cleared-versioned'
+
+        when:
+        Throwable unloaded = null
+        MxGenerated.withNewTransaction { fresh('versioned', key + '-ref').merge(flush: true) }
+        try {
+            MxGenerated.withNewTransaction { new MxAssignedVersioned(id: key + '-ref', title: 'overwritten').merge(flush: true) }
+        }
+        catch (Throwable e) {
+            unloaded = e
+        }
+        Throwable cleared = null
+        try {
+            MxGenerated.withNewTransaction {
+                fresh('versioned', key).merge(flush: true)
+                MxAssignedVersioned.withSession { it.clear() }
+                MxAssignedVersioned.get(key)
+                new MxAssignedVersioned(id: key, title: 'overwritten').merge(flush: true)
+            }
+        }
+        catch (Throwable e) {
+            cleared = e
+        }
+
+        then: 'the row that the session inserted is not the instance that is loaded after the clear, so the workaround does not apply'
+        unloaded != null
+        cleared != null
+        rootCause(cleared).class == rootCause(unloaded).class
+    }
+
     private static Throwable rootCause(Throwable throwable) {
         Throwable cause = throwable
         while (cause.cause != null && !cause.cause.is(cause)) {
