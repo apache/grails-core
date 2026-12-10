@@ -20,7 +20,6 @@ package org.grails.datastore.mapping.config
 
 import groovy.transform.CompileDynamic
 import groovy.transform.CompileStatic
-import groovy.transform.PackageScope
 import groovy.transform.builder.Builder
 import groovy.transform.builder.SimpleStrategy
 
@@ -138,14 +137,12 @@ class Property implements Cloneable {
     }
 
     /**
-     * The form of {@link #setCascadeValidate(String)} that a mapping block calls by name, so the builder method checks the value too.
-     * It is package-private: the patch line adds no public member, and a mapping block reaches it through the metaclass.
+     * The fluent form of {@link #setCascadeValidate(String)}, so the builder method checks the value too.
      *
      * @param cascadeValidate default, none, owned or dirty, in any letter case, or null for the default
      * @return This property
      * @throws IllegalArgumentException when the value names no mode
      */
-    @PackageScope
     Property cascadeValidate(String cascadeValidate) {
         setCascadeValidate(cascadeValidate)
         return this
