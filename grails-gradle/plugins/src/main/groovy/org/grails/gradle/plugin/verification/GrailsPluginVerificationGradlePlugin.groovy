@@ -23,7 +23,13 @@ import groovy.transform.CompileStatic
 import org.gradle.api.Plugin
 import org.gradle.api.Project
 import org.gradle.api.artifacts.Configuration
-import org.gradle.api.attributes.Attribute
+import org.gradle.api.attributes.AttributeContainer
+import org.gradle.api.attributes.Bundling
+import org.gradle.api.attributes.Category
+import org.gradle.api.attributes.LibraryElements
+import org.gradle.api.attributes.Usage
+import org.gradle.api.attributes.java.TargetJvmEnvironment
+import org.gradle.api.attributes.java.TargetJvmVersion
 import org.gradle.api.plugins.JavaPlugin
 import org.gradle.api.plugins.JavaPluginExtension
 import org.gradle.api.tasks.SourceSet
@@ -77,7 +83,7 @@ class GrailsPluginVerificationGradlePlugin implements Plugin<Project> {
      * run time. The compile class path would carry such a dependency without its own run time dependencies.
      */
     private static Configuration verificationClasspath(Project project) {
-        Configuration runtime = project.configurations.getByName(JavaPlugin.RUNTIME_CLASSPATH_CONFIGURATION_NAME)
+        JavaPluginExtension java = project.extensions.getByType(JavaPluginExtension)
         project.configurations.create(CLASSPATH_CONFIGURATION_NAME) { Configuration configuration ->
             configuration.description = 'The class path verifyGrailsPlugins checks the plugins of.'
             configuration.canBeConsumed = false
@@ -85,8 +91,17 @@ class GrailsPluginVerificationGradlePlugin implements Plugin<Project> {
             configuration.extendsFrom(project.configurations.getByName(JavaPlugin.IMPLEMENTATION_CONFIGURATION_NAME),
                     project.configurations.getByName(JavaPlugin.RUNTIME_ONLY_CONFIGURATION_NAME),
                     project.configurations.getByName(JavaPlugin.COMPILE_ONLY_CONFIGURATION_NAME))
-            runtime.attributes.keySet().each { Attribute attribute ->
-                configuration.attributes.attribute((Attribute<Object>) attribute, runtime.attributes.getAttribute(attribute))
+            configuration.attributes { AttributeContainer attrs ->
+                attrs.attribute(Usage.USAGE_ATTRIBUTE, project.objects.named(Usage, Usage.JAVA_RUNTIME))
+                attrs.attribute(Category.CATEGORY_ATTRIBUTE, project.objects.named(Category, Category.LIBRARY))
+                attrs.attribute(LibraryElements.LIBRARY_ELEMENTS_ATTRIBUTE,
+                        project.objects.named(LibraryElements, LibraryElements.JAR))
+                attrs.attribute(Bundling.BUNDLING_ATTRIBUTE, project.objects.named(Bundling, Bundling.EXTERNAL))
+                attrs.attribute(TargetJvmEnvironment.TARGET_JVM_ENVIRONMENT_ATTRIBUTE,
+                        project.objects.named(TargetJvmEnvironment, TargetJvmEnvironment.STANDARD_JVM))
+                attrs.attributeProvider(TargetJvmVersion.TARGET_JVM_VERSION_ATTRIBUTE,
+                        java.toolchain.languageVersion.map { it.asInt() }
+                                .orElse(project.provider { Integer.valueOf(java.targetCompatibility.majorVersion) }))
             }
         }
     }
