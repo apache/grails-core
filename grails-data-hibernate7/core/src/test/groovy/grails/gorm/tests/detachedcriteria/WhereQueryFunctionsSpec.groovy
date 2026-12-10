@@ -142,7 +142,7 @@ class WhereQueryFunctionsSpec extends HibernateGormDatastoreSpec {
         matches == ['a', 'b']
     }
 
-    void "function IN criterion filters null values, handles all-null and empty lists, and converts numeric function values"() {
+    void "a function over in drops the null values, matches nothing for a list of nulls or an empty list, and compares a numeric function with the converted values"() {
         given:
         seedEntities()
 
@@ -163,7 +163,22 @@ class WhereQueryFunctionsSpec extends HibernateGormDatastoreSpec {
         emptyNumeric.isEmpty()
     }
 
-    void "bulk updateAll and deleteAll support function IN, ILike, and subquery criteria"() {
+    void "a negated function over an empty list matches every row, one whose function result is null included, in a list and in a write"() {
+        given:
+        seedEntities()
+
+        when:
+        int all = WhereQueryFunctionEntity.count()
+        def listed = WhereQueryFunctionEntity.where { !(upper(label) in []) }.list()*.name.sort()
+        int written = WhereQueryFunctionEntity.where { !(upper(label) in []) }.updateAll(amount: 9)
+
+        then: 'the row c has no label, and it is a row of both'
+        all == 4
+        listed == ['a', 'b', 'c', 'd']
+        written == all
+    }
+
+    void "bulk updateAll writes the rows that a function over in and over ilike matches"() {
         given:
         seedEntities()
 
@@ -469,6 +484,43 @@ class WhereQueryFunctionsSpec extends HibernateGormDatastoreSpec {
 
         and:
         WhereQueryFunctionEntity.findAllByAmount(99).isEmpty()
+    }
+
+    void "a pattern on the result of the numeric function #function is rejected on a read and in a bulk statement with the #pattern criterion"() {
+        given:
+        seedEntities()
+        String property = function == 'length' ? 'name' : 'created'
+        def criterion = new FunctionCallingCriterion(function, pattern.newInstance(property, '201%') as Query.PropertyCriterion)
+
+        when: 'a read'
+        criteriaOf(criterion).list()
+
+        then: 'the message says that the function returns a number, not a conversion failure'
+        Exception read = thrown()
+        read.message.contains("The function ${function} returns a number")
+
+        when: 'a bulk statement'
+        criteriaOf(criterion).deleteAll()
+
+        then:
+        Exception bulk = thrown()
+        bulk.message.contains("The function ${function} returns a number")
+        WhereQueryFunctionEntity.count() == 4
+
+        where:
+        [function, pattern] << [['length', 'second', 'hour', 'minute', 'day', 'month', 'year'], [Query.Like, Query.ILike, Query.RLike]].combinations()
+    }
+
+    void "a pattern on the result of year in the where DSL is rejected with a message, not a conversion failure"() {
+        given:
+        seedEntities()
+
+        when:
+        WhereQueryFunctionEntity.where { year(created) ==~ '201%' }.list()
+
+        then:
+        Exception e = thrown()
+        e.message.contains('The function year returns a number')
     }
 
     void "a function over an rlike matches on a read and is rejected in a bulk statement, which has no regular expression"() {

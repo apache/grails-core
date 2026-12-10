@@ -23,7 +23,6 @@ import jakarta.persistence.criteria.Subquery;
 
 import org.hibernate.query.criteria.JpaSubQuery;
 
-import grails.gorm.DetachedCriteria;
 import org.grails.datastore.mapping.query.Query;
 import org.grails.datastore.mapping.query.api.QueryableCriteria;
 import org.grails.orm.hibernate.cfg.domainbinding.hibernate.GrailsHibernatePersistentEntity;
@@ -41,12 +40,7 @@ class ExistsCriterionHandler implements InternalCriterionHandler<Query.Exists> {
         QueryableCriteria<?> subqueryCriteria = exists.getSubquery().materializeLazyCriteria();
         GrailsHibernatePersistentEntity subqueryEntity = (GrailsHibernatePersistentEntity) subqueryCriteria.getPersistentEntity();
         Subquery<?> subquery = context.getCriteriaQuery().subquery(subqueryEntity.getJavaClass());
-        var creator = new JpaCriteriaQueryCreator(
-                new Query.ProjectionList(),
-                context.getCriteriaBuilder(),
-                subqueryEntity,
-                (DetachedCriteria) subqueryCriteria,
-                context.getConversionService());
+        var creator = context.subqueryCreator(new Query.ProjectionList(), subqueryCriteria);
         creator.setParentContext(context.getQueryContext());
         creator.populateSubquery((JpaSubQuery) subquery);
         return context.getCriteriaBuilder().exists(subquery);

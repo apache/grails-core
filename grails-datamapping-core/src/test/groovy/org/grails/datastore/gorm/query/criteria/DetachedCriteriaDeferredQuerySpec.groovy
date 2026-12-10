@@ -49,35 +49,40 @@ class DetachedCriteriaDeferredQuerySpec extends Specification {
     }
 
     @Unroll
-    void 'changing the criteria with #way runs the deferred query first, once'() {
+    void 'changing the criteria with #way does not run the deferred query, which runs on the first add'() {
         given:
         def lazy = lazyCriteria()
 
         when:
         change.call(lazy)
 
-        then: 'the deferred query ran before the change, and only once'
+        then: 'the change is made on the criteria as it is, and the deferred query is still pending'
+        lazy.@lazyQuery != null
+        runs.get() == 0
+        lazy.@criteria.isEmpty()
+
+        when: 'the first add runs the deferred query, once, and what it added joins what is there'
+        lazy.add(new Query.Equals('id', 1L))
+
+        then:
         lazy.@lazyQuery == null
         runs.get() == 1
-        lazy.@criteria.findAll { it.property == 'name' }.size() == 1
-
-        and: 'what the query added comes first and the change after it'
-        lazy.@orders*.property.first() == 'first'
+        lazy.@criteria*.property == ['name', 'id']
+        lazy.@orders*.property == orders
 
         where:
-        way                      | change
-        'setAlias'               | { it.setAlias('x') }
-        'order(String)'          | { it.order('second') }
-        'order(String, String)'  | { it.order('second', 'desc') }
-        'order(Order)'           | { it.order(new Query.Order('second')) }
-        'join(String)'           | { it.join('x') }
-        'join(String, JoinType)' | { it.join('x', JoinType.LEFT) }
-        'select(String)'         | { it.select('x') }
-        'add'                    | { it.add(new Query.Equals('id', 1L)) }
+        way                      | change                              || orders
+        'setAlias'               | { it.setAlias('x') }                || ['first']
+        'order(String)'          | { it.order('second') }              || ['second', 'first']
+        'order(String, String)'  | { it.order('second', 'desc') }      || ['second', 'first']
+        'order(Order)'           | { it.order(new Query.Order('second')) } || ['second', 'first']
+        'join(String)'           | { it.join('x') }                    || ['first']
+        'join(String, JoinType)' | { it.join('x', JoinType.LEFT) }     || ['first']
+        'select(String)'         | { it.select('x') }                  || ['first']
     }
 
     @Unroll
-    void 'adding the projection #way runs the deferred query first, and its projection comes first'() {
+    void 'adding the projection #way does not run the deferred query, which runs on the first add'() {
         given:
         def lazy = lazyCriteria()
 
@@ -85,10 +90,17 @@ class DetachedCriteriaDeferredQuerySpec extends Specification {
         change.call(lazy.projectionList)
 
         then:
+        lazy.@lazyQuery != null
+        runs.get() == 0
+        lazy.@projections.size() == 1
+
+        when:
+        lazy.add(new Query.Equals('id', 1L))
+
+        then: 'the query ran once and its projection joined the one that was there'
         lazy.@lazyQuery == null
         runs.get() == 1
         lazy.@projections.size() == 2
-        lazy.@projections.first().propertyName == 'first'
 
         where:
         way                | change
@@ -107,56 +119,84 @@ class DetachedCriteriaDeferredQuerySpec extends Specification {
     }
 
     @Unroll
-    void 'reading #way runs the deferred query once, so every reader sees what it added'() {
+    void 'reading #way does not run the deferred query'() {
         given:
         def lazy = lazyCriteria()
 
         when:
         def value = read.call(lazy)
 
-        then:
-        lazy.@lazyQuery == null
-        runs.get() == 1
+        then: 'a reader sees the criteria as it is before the first add, and the query is still pending'
+        lazy.@lazyQuery != null
+        runs.get() == 0
         check.call(value)
 
         where:
-        way                | read                       | check
-        'getCriteria'      | { it.criteria }            | { it*.property == ['name'] }
-        'getOrders'        | { it.orders }              | { it*.property == ['first'] }
-        'getProjections'   | { it.projections }         | { it.size() == 1 }
-        'getAlias'         | { it.alias }               | { it == null }
+        way                  | read                     | check
+        'getCriteria'        | { it.criteria }          | { it.isEmpty() }
+        'getOrders'          | { it.orders }            | { it.isEmpty() }
+        'getProjections'     | { it.projections }       | { it.isEmpty() }
+        'getAlias'           | { it.alias }             | { it == null }
         'getFetchStrategies' | { it.fetchStrategies }   | { it.isEmpty() }
-        'getJoinTypes'     | { it.joinTypes }           | { it.isEmpty() }
+        'getJoinTypes'       | { it.joinTypes }         | { it.isEmpty() }
     }
 
     @Unroll
-    void 'deriving a criteria with #way runs the deferred query once and the derived one carries its result'() {
+    void 'deriving a criteria with #way does not run the deferred query: the copy carries it and runs it on its own first add'() {
         given:
         def lazy = lazyCriteria()
 
         when:
         def derived = derive.call(lazy)
 
-        then: 'the query ran once, on the criteria it was built for, and the derived criteria has no query pending'
-        runs.get() == 1
-        lazy.@lazyQuery == null
-        derived.@lazyQuery == null
-        derived.@criteria*.property == ['name']
+        then: 'the query did not run, and the derived criteria carries it'
+        runs.get() == 0
+        lazy.@lazyQuery != null
+        derived.@lazyQuery.is(lazy.@lazyQuery)
         !derived.is(lazy)
 
-        and: 'the original is not changed by what was derived from it'
-        lazy.@criteria*.property == ['name']
+        when: 'the first add of each runs the query on that criteria, once'
+        derived.add(new Query.Equals('id', 1L))
+        lazy.add(new Query.Equals('id', 1L))
+
+        then:
+        runs.get() == 2
+        derived.@criteria*.property == ['name', 'id']
+        lazy.@criteria*.property == ['name', 'id']
 
         where:
-        way                    | derive
-        'clone'                | { it.clone() }
-        'max'                  | { it.max(5) }
-        'offset'               | { it.offset(2) }
-        'withConnection'       | { it.withConnection('secondary') }
-        'materializeLazyCriteria' | { it.materializeLazyCriteria() }
+        way              | derive
+        'clone'          | { it.clone() }
+        'max'            | { it.max(5) }
+        'offset'         | { it.offset(2) }
+        'withConnection' | { it.withConnection('secondary') }
     }
 
-    void 'a second deferred query keeps the first one instead of replacing it'() {
+    void 'materializeLazyCriteria runs the deferred query once on the criteria and returns a copy of the result'() {
+        given:
+        def lazy = lazyCriteria()
+
+        when:
+        def copy = lazy.materializeLazyCriteria()
+
+        then:
+        runs.get() == 1
+        lazy.@lazyQuery == null
+        copy.@lazyQuery == null
+        !copy.is(lazy)
+        copy.@criteria*.property == ['name']
+        lazy.@criteria*.property == ['name']
+
+        when: 'a translator adds to the copy'
+        copy.add(new Query.Equals('id', 1L))
+
+        then: 'the criteria it was given is not changed'
+        lazy.@criteria*.property == ['name']
+        lazy.materializeLazyCriteria().@criteria*.property == ['name']
+        runs.get() == 1
+    }
+
+    void 'a second deferred query replaces a first one that has not run'() {
         given:
         def first = lazyCriteria()
 
@@ -165,10 +205,35 @@ class DetachedCriteriaDeferredQuerySpec extends Specification {
             add(new Query.Equals('id', 1L))
         }
 
-        then: 'the first query ran when the second was built from it, and the second runs on first use'
-        runs.get() == 1
-        second.materializeLazyCriteria().@criteria*.property == ['name', 'id']
-        runs.get() == 1
+        then: 'the first query never runs for the second criteria'
+        runs.get() == 0
+        second.materializeLazyCriteria().@criteria*.property == ['id']
+        runs.get() == 0
+    }
+
+    void 'a criteria derived before the first run reads the value when it first runs, and one derived after keeps what the first run read'() {
+        given:
+        def wanted = [name: 'A']
+        def lazy = new DetachedCriteria(TestEntity).buildLazy {
+            add(new Query.Equals('name', wanted.name))
+        }
+        def before = lazy.max(1)
+
+        when: 'the value changes before anything has run'
+        wanted.name = 'B'
+        before.add(new Query.Equals('version', 0L))
+
+        then: 'the derived criteria ran the query when it was first used, and read the new value'
+        before.@criteria*.value == ['B', 0L]
+
+        when: 'the original runs, and the value changes again'
+        lazy.materializeLazyCriteria()
+        wanted.name = 'C'
+        def after = lazy.max(2)
+        after.add(new Query.Equals('version', 1L))
+
+        then: 'a criteria derived after the first run carries what that run read'
+        after.@criteria*.value == ['B', 1L]
     }
 
     void 'a query that reads a value that changes keeps what it read the first time'() {

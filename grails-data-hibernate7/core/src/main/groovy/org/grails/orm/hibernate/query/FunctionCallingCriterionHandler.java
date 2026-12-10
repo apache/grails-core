@@ -61,6 +61,11 @@ class FunctionCallingCriterionHandler implements InternalCriterionHandler<Functi
             case IN_SUBQUERY:
                 return left.in(PropertyCriterionHandler.buildSubquery(context, left, comparison.getSubquery(), comparison.getProperty()));
             case IN_VALUES:
+                if (comparison.getValues().isEmpty()) {
+                    // no value is a member of an empty list, so its negation holds for every row, a null function result included,
+                    // as the bulk statement and the property comparison have it
+                    return cb.disjunction();
+                }
                 // the parameters of a list take the type of the function, an int, which would not hold a fraction;
                 // a literal keeps its own type
                 if (comparison.getValues().stream().anyMatch(FunctionComparison::needsLiteral)) {
@@ -134,7 +139,8 @@ class FunctionCallingCriterionHandler implements InternalCriterionHandler<Functi
             case "hour" -> criteriaBuilder.hour((Expression<? extends java.time.temporal.TemporalAccessor>) expression);
             case "minute" -> criteriaBuilder.minute((Expression<? extends java.time.temporal.TemporalAccessor>) expression);
             case "second" -> criteriaBuilder.second((Expression<? extends java.time.temporal.TemporalAccessor>) expression);
-            default -> criteriaBuilder.function(functionName, Integer.class, expression);
+            default -> throw new UnsupportedOperationException("Unsupported function [" + functionName + "]. The functions supported are " +
+                    FunctionCallingCriterion.SUPPORTED_FUNCTIONS);
         };
     }
 }
