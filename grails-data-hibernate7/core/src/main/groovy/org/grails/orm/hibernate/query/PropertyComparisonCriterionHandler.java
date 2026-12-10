@@ -220,7 +220,9 @@ class PropertyComparisonCriterionHandler implements InternalCriterionHandler<Que
             }
         }
         else {
-            parts.put(name, part);
+            if (parts.put(name, part) != null) {
+                throw new ConfigurationException("The identifier has two parts named [" + name + "], so its parts cannot be paired by name");
+            }
         }
     }
 }
