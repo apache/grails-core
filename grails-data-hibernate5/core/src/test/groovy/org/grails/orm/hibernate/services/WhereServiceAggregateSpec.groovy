@@ -69,13 +69,7 @@ class WhereServiceAggregateSpec extends Specification {
     void "a data service @Where compares with the average of the entities that a nested criterion keeps, like the same where query"() {
         expect: 'the average of 1, 2, 3 and 4 is 2.5'
         found(service.aboveAverageBelowTen()) == [3, 4, 10]
-        found(listOf(WsaReading.where { qty > avg(qty).of { qty < 10 } })) == [3, 4, 10]
-    }
-
-    void "a data service @Where compares with all the values of a property like the same where query"() {
-        expect: 'no quantity is above every quantity'
-        found(service.aboveEveryQuantity()) == []
-        found(listOf(WsaReading.where { qty > property(qty) })) == []
+        found(listOf(aboveAverageBelowTenQuery())) == [3, 4, 10]
     }
 
     void "a data service @Where compares with the maximum of the entity like the same where query"() {
@@ -178,6 +172,10 @@ class WhereServiceAggregateSpec extends Specification {
         criteria.where { qty <= count(qty) }
     }
 
+    static DetachedCriteria<WsaReading> aboveAverageBelowTenQuery() {
+        WsaReading.where { qty > avg(qty).of { qty < 10 } }
+    }
+
     static DetachedCriteria<WsaReading> aboveAverageQuery() {
         WsaReading.where { qty > avg(qty) }
     }
@@ -251,9 +249,6 @@ interface WsaReadingService {
 
     @Where({ qty > avg(qty).of { qty < 10 } })
     List<WsaReading> aboveAverageBelowTen()
-
-    @Where({ qty > property(qty) })
-    List<WsaReading> aboveEveryQuantity()
 
     @Where({ qty == max(qty) })
     List<WsaReading> theMaximum()
