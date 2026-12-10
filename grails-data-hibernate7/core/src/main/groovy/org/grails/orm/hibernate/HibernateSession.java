@@ -356,6 +356,9 @@ public class HibernateSession extends AbstractAttributeStoringSession implements
             JpaQueryBuilder builder = new JpaQueryBuilder(requireFetchJoins(criteria));
             builder.setConversionService(getMappingContext().getConversionService());
             builder.setHibernateCompatible(true);
+            if (requestsRightJoin(criteria)) {
+                return modifyByIdentifiers(session, criteria, null);
+            }
             JpaQueryInfo built = builder.buildDelete();
             if (hasRequestedSubqueryJoin(criteria.getCriteria()) || joinsSiblingTable(criteria)) {
                 return modifyByIdentifiers(session, criteria, null);
@@ -450,6 +453,11 @@ public class HibernateSession extends AbstractAttributeStoringSession implements
         detached.getJoinTypes().forEach((path, joinType) -> {
             PersistentProperty property = detached.getPersistentEntity().getPropertyByName(path);
             if (joinType == JoinType.INNER && property instanceof Association<?> association && !(association instanceof Embedded)) {
+                if (association instanceof ToMany && association instanceof HibernatePersistentProperty mapped &&
+                        !HibernateToManyProperty.isBoundAsCollection(mapped)) {
+                    // a collection that is mapped to a column of its owner, as a serializable one is, has nothing to join
+                    return;
+                }
                 required.add(association instanceof ToOne ? new Query.IsNotNull(path) : new Query.IsNotEmpty(path));
             }
         });
@@ -561,6 +569,14 @@ public class HibernateSession extends AbstractAttributeStoringSession implements
         return changed;
     }
 
+    /**
+     * Whether the criteria request a right join. An update or a delete cannot join, and a right join also lists a
+     * null for a row without an instance, so the identifiers of the instances it returns are selected first.
+     */
+    private static boolean requestsRightJoin(QueryableCriteria<?> criteria) {
+        return criteria instanceof AbstractDetachedCriteria<?> detached && detached.getJoinTypes().containsValue(JoinType.RIGHT);
+    }
+
     private boolean hasRequestedSubqueryJoin(List<Query.Criterion> criteria) {
         for (Query.Criterion criterion : criteria) {
             if (criterion instanceof Query.Junction junction && hasRequestedSubqueryJoin(junction.getCriteria())) {
@@ -635,7 +651,7 @@ public class HibernateSession extends AbstractAttributeStoringSession implements
             return query;
         }
         StringBuilder restricted = new StringBuilder(query);
-        boolean hasWhereClause = !criteria.getCriteria().isEmpty();
+        boolean hasWhereClause = hasTopLevelWhere(query);
         int index = 0;
         for (Map.Entry<String, JoinType> requestedJoin : detachedCriteria.getJoinTypes().entrySet()) {
             if (requestedJoin.getValue() == null || requestedJoin.getValue() == JoinType.LEFT) {
@@ -649,6 +665,25 @@ public class HibernateSession extends AbstractAttributeStoringSession implements
             }
         }
         return restricted.toString();
+    }
+
+    /**
+     * Whether the query of an update or a delete has a {@code WHERE} clause of its own, outside any subquery. The
+     * built query says so: the criteria of the query it was built from may not have been evaluated yet.
+     */
+    private static boolean hasTopLevelWhere(String query) {
+        int depth = 0;
+        for (int i = 0; i < query.length(); i++) {
+            char c = query.charAt(i);
+            if (c == '(') {
+                depth++;
+            } else if (c == ')') {
+                depth--;
+            } else if (depth == 0 && c == ' ' && query.startsWith(" WHERE ", i)) {
+                return true;
+            }
+        }
+        return false;
     }
 
     /**
@@ -819,6 +854,9 @@ public class HibernateSession extends AbstractAttributeStoringSession implements
                 properties.put(GormProperties.LAST_UPDATED, timestampProvider.createTimestamp(type));
             }
 
+            if (requestsRightJoin(criteria)) {
+                return modifyByIdentifiers(session, criteria, properties);
+            }
             JpaQueryInfo built = builder.buildUpdate(properties);
             if (hasRequestedSubqueryJoin(criteria.getCriteria()) || joinsSiblingTable(criteria)) {
                 return modifyByIdentifiers(session, criteria, properties);

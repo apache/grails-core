@@ -226,9 +226,6 @@ class BulkWriteRowsSpec extends HibernateGormDatastoreSpec {
         'a left join of a nested path'         | 'more than one association' | {
             new DetachedCriteria(BrTeam).join('club.city', JoinType.LEFT).build { or { eq('club.city.name', 'London'); gt('wins', 40) } }
         }
-        'a right join'                         | 'right join'               | {
-            new DetachedCriteria(BrTeam).join('club', JoinType.RIGHT).build { gt('wins', 40) }
-        }
         'a comparison with null on a path'     | 'use isNull or isNotNull'  | {
             new DetachedCriteria(BrTeam).build { or { ne('club.name', null); gt('wins', 40) } }
         }
