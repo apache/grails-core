@@ -1301,7 +1301,10 @@ public class DetachedCriteriaTransformer extends ClassCodeVisitorSupport {
                             }
                             bs.addStatements(((BlockStatement) projectionsClosure.getCode()).getStatements());
                             ClosureExpression combined = new ClosureExpression(projectionsClosure.getParameters(), bs);
-                            combined.setVariableScope(projectionsClosure.getVariableScope());
+                            // the scope of the closure of the application stays, with the variables it reads from the code around it
+                            VariableScope combinedScope = ce.getVariableScope() != null ? ce.getVariableScope() : projectionsClosure.getVariableScope();
+                            combinedScope.putDeclaredVariable(projectionsClosure.getParameters()[0]);
+                            combined.setVariableScope(combinedScope);
                             MethodCallExpression buildCall = new MethodCallExpression(new ConstructorCallExpression(getParameterizedDetachedCriteriaClassNode(null), new ArgumentListExpression(new ClassExpression(this.currentClassNode))), "build", new ArgumentListExpression(combined));
                             // a call on a new criteria, not on this: a statically compiled closure sends a call that has no receiver of its own to the service
                             buildCall.setImplicitThis(false);

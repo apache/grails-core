@@ -78,6 +78,19 @@ class WhereServiceAggregateSpec extends Specification {
         found(listOf(aboveAverageOfEitherOrEqualQuery())) == [3, 4, 10]
     }
 
+    void "a data service @Where compares with the average of the entities that a nested criterion keeps with a parameter of the method"() {
+        expect: 'below 3 the entities are 1 and 2 with the average 1.5, below 10 they are 1, 2, 3 and 4 with the average 2.5'
+        found(service.aboveAverageBelow(3)) == [2, 3, 4, 10]
+        found(service.aboveAverageBelow(10)) == [3, 4, 10]
+        found(listOf(aboveAverageBelowQuery(3))) == [2, 3, 4, 10]
+    }
+
+    void "a data service @Where compares with the average of the entities that a nested criterion with a negation keeps, like the same where query"() {
+        expect: 'the entities other than 10 have the average 2.5'
+        found(service.aboveAverageOfAllButTen()) == [3, 4, 10]
+        found(listOf(aboveAverageOfAllButTenQuery())) == [3, 4, 10]
+    }
+
     void "a data service @Where compares with the maximum of the entity like the same where query"() {
         expect:
         found(service.theMaximum()) == [10]
@@ -182,6 +195,14 @@ class WhereServiceAggregateSpec extends Specification {
         WsaReading.where { qty > avg(qty).of { qty < 3 || qty == 4 } }
     }
 
+    static DetachedCriteria<WsaReading> aboveAverageBelowQuery(int limit) {
+        WsaReading.where { qty > avg(qty).of { qty < limit } }
+    }
+
+    static DetachedCriteria<WsaReading> aboveAverageOfAllButTenQuery() {
+        WsaReading.where { qty > avg(qty).of { !(qty == 10) } }
+    }
+
     static DetachedCriteria<WsaReading> aboveAverageBelowTenQuery() {
         WsaReading.where { qty > avg(qty).of { qty < 10 } }
     }
@@ -262,6 +283,12 @@ interface WsaReadingService {
 
     @Where({ qty > avg(qty).of { qty < 3 || qty == 4 } })
     List<WsaReading> aboveAverageOfEitherOrEqual()
+
+    @Where({ qty > avg(qty).of { qty < limit } })
+    List<WsaReading> aboveAverageBelow(Integer limit)
+
+    @Where({ qty > avg(qty).of { !(qty == 10) } })
+    List<WsaReading> aboveAverageOfAllButTen()
 
     @Where({ qty == max(qty) })
     List<WsaReading> theMaximum()
