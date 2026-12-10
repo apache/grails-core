@@ -52,7 +52,9 @@ class WithNewSessionJtaTransactionAccessSpec extends Specification {
             'dataSource.url': 'jdbc:h2:mem:jtaAccessDB;LOCK_TIMEOUT=10000',
             'hibernate.transaction.coordinator_class': 'jta',
             'hibernate.transaction.jta.platform': new ConfigurableJtaPlatform(transactionManager, null, null),
-            'hibernate.jpa.compliance.transaction': true
+            'hibernate.jpa.compliance.transaction': true,
+            // the setting that makes the session refuse getTransaction() with JTA and the JPA-compliant access
+            'hibernate.jta.allowTransactionAccess': false
         ]
         datastore = new HibernateDatastore(config, JtaAccessAuthor)
         requestSession = datastore.sessionFactory.openSession()
