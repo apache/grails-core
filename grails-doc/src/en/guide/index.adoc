@@ -2246,11 +2246,6 @@ include::ref/Plug-ins/hibernate.adoc[]
 
 include::ref/Plug-ins/i18n.adoc[]
 
-[[ref-plug-ins-logging]]
-==== logging
-
-include::ref/Plug-ins/logging.adoc[]
-
 [[ref-plug-ins-scaffolding]]
 ==== scaffolding
 
