@@ -93,7 +93,8 @@ class PluginDefinitionSpec extends Specification {
         '{"schemaVersion": 1, "name": "mistake", "class": "p.ProbeGrailsPlugin"}' | 'name'
         '{"schemaVersion": 1, "name": "probe", "class": "p.P", "loadAfter": ["other"]}'  | "declares 'loadAfter', which Grails 10 no longer reads: rebuild the plugin with 'after'"
         '{"schemaVersion": 1, "name": "probe", "class": "p.P", "loadBefore": ["other"]}' | "declares 'loadBefore', which Grails 10 no longer reads: rebuild the plugin with 'before'"
-        'format.version=1\nname=probe\n'                                          | 'JSON object'
+        'format.version=1\nname=probe\n'                                                 | 'names no plugin class'
+        'format.version=2\nname=probe\nclass=p.ProbeGrailsPlugin\n'                      | 'format'
     }
 
     void 'pluginExcludes are patterns of artefact class names'() {
