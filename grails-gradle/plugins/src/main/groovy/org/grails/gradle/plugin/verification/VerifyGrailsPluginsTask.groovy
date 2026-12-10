@@ -18,6 +18,8 @@
  */
 package org.grails.gradle.plugin.verification
 
+import java.util.zip.ZipFile
+
 import groovy.transform.CompileStatic
 
 import org.gradle.api.GradleException
@@ -52,6 +54,8 @@ abstract class VerifyGrailsPluginsTask extends JavaExec {
     /** The class that checks the plugins, in the project's Grails. */
     public static final String VERIFICATION_CLASS = 'org.apache.grails.core.plugins.PluginVerification'
 
+    private static final String VERIFICATION_CLASS_ENTRY = VERIFICATION_CLASS.replace('.', '/') + '.class'
+
     /** The Grails environments checked: {@code development}, {@code test} and {@code production} unless set. */
     @Input
     abstract ListProperty<String> getEnvironments()
@@ -71,6 +75,12 @@ abstract class VerifyGrailsPluginsTask extends JavaExec {
 
     @Override
     void exec() {
+        if (!hasVerificationClass()) {
+            File reportFile = report.get().asFile
+            reportFile.parentFile.mkdirs()
+            reportFile.setText('', 'UTF-8')
+            return
+        }
         File failureFile = failure.get().asFile
         failureFile.delete()
         failureFile.parentFile.mkdirs()
@@ -81,6 +91,27 @@ abstract class VerifyGrailsPluginsTask extends JavaExec {
             throw new GradleException('The Grails plugins of this project would stop its application from ' +
                     'starting:' + System.lineSeparator() + reason)
         }
+    }
+
+    private boolean hasVerificationClass() {
+        for (File entry : classpath.files) {
+            if (entry.isDirectory()) {
+                if (new File(entry, VERIFICATION_CLASS_ENTRY).isFile()) {
+                    return true
+                }
+            }
+            else if (entry.isFile() && entry.name.endsWith('.jar')) {
+                try (ZipFile zip = new ZipFile(entry)) {
+                    if (zip.getEntry(VERIFICATION_CLASS_ENTRY) != null) {
+                        return true
+                    }
+                }
+                catch (IOException ignored) {
+                    // ignore unreadable jars and let normal verification handle if needed
+                }
+            }
+        }
+        false
     }
 
     /** The report, the failure file and the environments, as the check takes them; each is an input of the task. */

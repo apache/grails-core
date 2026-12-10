@@ -136,4 +136,17 @@ class VerifyGrailsPluginsFunctionalSpec extends GradleSpecification {
         where:
         project << ['plugin-descriptor-compilation', 'gsp-compile-classpath-grails']
     }
+
+    def "succeeds without error when the project has no Grails runtime on its verification classpath"() {
+        given: 'a project that applies the verification plugin without declaring grails-core'
+        def runner = setupTestResourceProject('plugin-verification')
+        new File(runner.projectDir, 'src/main/java').deleteDir()
+
+        when:
+        def result = executeTask('verifyGrailsPlugins')
+
+        then:
+        result.task(':verifyGrailsPlugins').outcome == TaskOutcome.SUCCESS
+        new File(runner.projectDir, 'build/grails/plugin-order.txt').text == ''
+    }
 }
