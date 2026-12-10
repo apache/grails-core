@@ -50,6 +50,9 @@ dependencies {
     implementation project(':grails-web-mvc')
     implementation 'org.springframework:spring-core'
     implementation 'org.springframework:spring-web'
+    implementation 'org.springframework.boot:spring-boot', {
+        // impl: DurationStyle, FilterRegistrationBean, ServletListenerRegistrationBean
+    }
 
     compileOnly 'jakarta.servlet:jakarta.servlet-api' // Provided
     compileOnly 'org.slf4j:slf4j-nop' // Prevents warning about missing slf4j implementation during compilation

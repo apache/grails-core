@@ -198,7 +198,7 @@ class GrailsWebRequestTaskDecoratorSpec extends Specification {
             completed.await(10, TimeUnit.SECONDS)
             seen.detached = GrailsWebRequest.lookup()
         })
-        started.await(10, TimeUnit.SECONDS)
+        assert started.await(10, TimeUnit.SECONDS)
 
         when: 'the container is done with the request and recycles it'
         destroy(request)
@@ -244,7 +244,7 @@ class GrailsWebRequestTaskDecoratorSpec extends Specification {
             completed.await(10, TimeUnit.SECONDS)
             seen.request = GrailsWebRequest.lookup()?.currentRequest
         })
-        started.await(10, TimeUnit.SECONDS)
+        assert started.await(10, TimeUnit.SECONDS)
 
         when: 'the container recycles the request while the task runs'
         request.recycled = true
@@ -443,11 +443,15 @@ class GrailsWebRequestTaskDecoratorSpec extends Specification {
         then:
         thrown(IllegalArgumentException)
 
-        when: 'Jetty ends the dispatch, the task starts, and Jetty then sends the error for the exception and dispatches the error page'
+        when: 'Jetty ends the dispatch, and the task starts'
         new TaskRequestListener().requestDestroyed(new ServletRequestEvent(request.servletContext, request))
         final task = new Thread(decorated)
         task.start()
+
+        then: 'it starts before Jetty dispatches the error page'
         started.await(10, TimeUnit.SECONDS)
+
+        when: 'Jetty then sends the error for the exception and dispatches the error page'
         request.setAttribute(JETTY_ERROR_CONTEXT, request.servletContext)
         new TaskRequestListener().requestInitialized(new ServletRequestEvent(request.servletContext, request))
         answering.countDown()

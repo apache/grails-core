@@ -34,10 +34,12 @@ import org.grails.web.servlet.mvc.GrailsWebRequest
  * {@link GrailsWebRequest#lookup(jakarta.servlet.http.HttpServletRequest)} finds the request thread's own web
  * request there and the task's in the task.</p>
  *
- * <p>Once the container is done with the request, the task's web request is detached: {@link GrailsWebRequest#lookup()}
- * returns {@code null} in the task, so code that finds the request through it, such as data binding, behaves as it
- * does outside a request. A task that starts after that runs without a web request, provided it was decorated while the
- * request was live.</p>
+ * <p>When the async plugin is active, the task's web request is detached once the container is done with the request:
+ * {@link GrailsWebRequest#lookup()} returns {@code null} in the task, so code that finds the request through it, such
+ * as data binding, behaves as it does outside a request. A task that starts after that runs without a web request,
+ * provided it was decorated while the request was live. Without the plugin, as with standalone
+ * {@link grails.async.web.WebPromises}, nothing tells the task that the container is done with the request, so it
+ * keeps its web request then.</p>
  *
  * @since 8.0
  */
