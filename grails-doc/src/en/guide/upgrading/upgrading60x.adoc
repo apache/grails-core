@@ -1496,7 +1496,7 @@ lookup fails. Numbers with a scale of up to 1,000 either way are bound and looke
 
 `cascadeValidate` is one of `default`, `none`, `owned` or `dirty`, in any letter case. As of Grails 7.0.18 a value that names none of them, such as `true`, `false` or a misspelling, is refused when the mapping is read: the application fails to start with `cascadeValidate must be one of default, none, owned or dirty, but was 'true'`, in a `mapping` block, in a mapping map and as the global default. A mode written as a GString or as a `CascadeValidateType` constant is now applied where the mapping reader ignored it.
 
-What the mapping reader did with each value before, and does now, for the readers that bind a map (`Property.configureExisting`, `PropertyConfig.configureNew`, `MappingBuilder.define` and a map given to a property in a `mapping` block). The closure form of the Hibernate `mapping` block assigned the value directly, so a GString or an enum constant there was already applied by name, and a name that is no mode was already stored:
+What the mapping reader did with each value before, and does now, for the readers that bind a map (`Property.configureExisting`, `PropertyConfig.configureNew`, `MappingBuilder.define` and a map given to a property in a `mapping` block). The closure form of the Hibernate `mapping` block assigned the value directly, so a GString or an enum constant there was already applied by name, and a name that is no mode was stored; that form is refused now as well, as any assignment to `cascadeValidate` is:
 
 [cols="3,3,3"]
 |===
