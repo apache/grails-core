@@ -107,6 +107,7 @@ public class HibernateSession extends AbstractAttributeStoringSession implements
         // A bulk delete or update is written as HQL by JpaQueryBuilder, which does not know SqlRestriction.
         JpaQueryBuilder.registerHqlRenderer(SqlRestriction.class, new SqlRestrictionHqlRenderer());
     }
+
     /**
      * The number of identifiers that a delete by identifiers deletes with one statement, below the number of
      * parameters that databases allow in a list.

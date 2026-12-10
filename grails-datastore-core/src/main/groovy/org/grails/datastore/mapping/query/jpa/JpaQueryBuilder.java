@@ -1222,9 +1222,6 @@ public class JpaQueryBuilder {
         }
 
         private static BulkContext root(Map<String, JoinType> joinTypes) {
-            if (joinTypes.containsValue(JoinType.RIGHT)) {
-                throw new InvalidDataAccessResourceUsageException("A right join cannot be used in a DELETE or UPDATE operation");
-            }
             return new BulkContext(new LinkedHashMap<>(), joinTypes, "", true, false, false);
         }
 
