@@ -198,6 +198,47 @@ class MergeStatementMatrixSpec extends Specification {
     }
 
     @IgnoreIf({ instance.neverTransient })
+    void "merge of a new versioned instance with the id of a committed row is refused whether or not the session loaded the row, and the row is kept"() {
+        given:
+        String key = 'committed-versioned'
+        MxGenerated.withNewTransaction { fresh('versioned', key).merge(flush: true) }
+
+        when:
+        Throwable unloaded = null
+        try {
+            MxGenerated.withNewTransaction { new MxAssignedVersioned(id: key, title: 'overwritten').merge(flush: true) }
+        }
+        catch (Throwable e) {
+            unloaded = e
+        }
+        Throwable loaded = null
+        try {
+            MxGenerated.withNewTransaction {
+                MxAssignedVersioned.get(key)
+                new MxAssignedVersioned(id: key, title: 'overwritten').merge(flush: true)
+            }
+        }
+        catch (Throwable e) {
+            loaded = e
+        }
+        String title = MxGenerated.withNewTransaction { MxAssignedVersioned.get(key).title }
+
+        then: 'the load of the row does not turn the refusal into an overwrite'
+        unloaded != null
+        loaded != null
+        rootCause(loaded).class == rootCause(unloaded).class
+        title == key
+    }
+
+    private static Throwable rootCause(Throwable throwable) {
+        Throwable cause = throwable
+        while (cause.cause != null && !cause.cause.is(cause)) {
+            cause = cause.cause
+        }
+        cause
+    }
+
+    @IgnoreIf({ instance.neverTransient })
     @Unroll
     void "a generated instance merged and then its merged copy changed and merged again, flushed first: #flushFirst, ends as one row"() {
         given:
