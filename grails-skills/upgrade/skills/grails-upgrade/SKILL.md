@@ -1893,9 +1893,10 @@ Apply this part when the application is on Grails 7 or on Grails 8.0.0 or 8.0.1.
 
 ## Nested Objects Are Bound by Their Own White List
 
-- **In the permissive mode a nested object is bound by its own generated white list again, as in Grails 7.** In Grails 8.0.0 and 8.0.1 every key of a nested value was bound, whether the owner was bound with the white list of its class or with an `include` list that names the property. This applies to an association bound from a map, with or without an `id`, and to the elements of a collection. Search for controllers and services that bind a request body holding nested objects, and for clients that send back the JSON they were given.
+- **In the permissive mode a nested object is bound by its own generated white list again, as in Grails 7.** In Grails 8.0.0 and 8.0.1 every key of a nested value was bound, whether the owner was bound with the white list of its class or with an `include` list that names the property, as `item` or `item.*`. This applies to an association bound from a map, with or without an `id`, and to the elements of a collection. Search for controllers and services that bind a request body holding nested objects, and for clients that send back the JSON they were given.
   - The properties that the white list of the nested class leaves out, such as the `dateCreated` and `lastUpdated` of a domain class, are no longer bound from the nested value.
   - A key that names a property with a getter and no setter is ignored. In Grails 8.0.0 and 8.0.1 it left a `Cannot set read-only property` binding error on the nested object, so that a later `validate()` or `save()` of the owner could fail. Remove a workaround that strips such keys from the request or clears the errors of the nested object.
+  - An `include` list entry of `item.*` no longer binds every key of the nested value. It binds what the white list of the nested class allows, as naming `item` does. Search for `include` lists with such an entry that were written to bind all of a nested object.
   - To have such a property bound from a nested value, mark it `bindable: true` in the constraints of the nested class, or bind the nested object itself with `bindData` and an `include` list. No setting keeps the result of 8.0.0 and 8.0.1.
   - With `grails.databinding.denyByDefault` set to `true` nothing changes.
 

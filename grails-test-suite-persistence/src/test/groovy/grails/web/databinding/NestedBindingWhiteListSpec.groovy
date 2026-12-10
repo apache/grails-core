@@ -29,7 +29,8 @@ import grails.testing.gorm.DataTest
  * A nested object is bound by its own white list in the permissive mode, whichever way its owner is bound.
  *
  * <p>The source of the nested object holds what a client that sends back the JSON it was given holds: a
- * property that changed ({@code name}), a property Grails manages ({@code dateCreated}) and the values of
+ * property that changed ({@code name}), a property Grails manages ({@code dateCreated}, with a value that
+ * converts, so that binding it would overwrite the property) and the values of
  * two properties that have a getter and no setter ({@code displayName} and {@code removable}).</p>
  *
  * <pre>
@@ -42,7 +43,8 @@ import grails.testing.gorm.DataTest
  * </pre>
  *
  * <p>Each shape is bound through the binder and through {@code DataBindingUtils}, with the white list of
- * the owner's class and with an include list that names the association.</p>
+ * the owner's class and with an include list that names the association. The binder also gets the include
+ * list in its wildcard form, {@code item.*}.</p>
  */
 class NestedBindingWhiteListSpec extends Specification implements DataTest {
 
@@ -52,6 +54,9 @@ class NestedBindingWhiteListSpec extends Specification implements DataTest {
             },
             'binder, include list'               : { GrailsWebDataBinder binder, owner, Map source ->
                 binder.bind(owner, new SimpleMapDataBindingSource(source), ['item', 'items'])
+            },
+            'binder, wildcard include list'      : { GrailsWebDataBinder binder, owner, Map source ->
+                binder.bind(owner, new SimpleMapDataBindingSource(source), ['item.*', 'items.*'])
             },
             'DataBindingUtils, class white list' : { GrailsWebDataBinder binder, owner, Map source ->
                 DataBindingUtils.bindObjectToInstance(owner, source)
@@ -85,7 +90,7 @@ class NestedBindingWhiteListSpec extends Specification implements DataTest {
     }
 
     private static Map nested(Object id) {
-        Map values = [name: 'changed', dateCreated: 'not a date', displayName: 'sent back', removable: false]
+        Map values = [name: 'changed', dateCreated: new Date(0), displayName: 'sent back', removable: false]
         if (id != null) {
             values.id = id
         }

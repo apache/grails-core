@@ -983,6 +983,8 @@ class GrailsWebDataBinder extends SimpleDataBinder {
             // names every property of the class, so naming a property there is no request to bind all
             // of its value: the nested object is bound by its own white list, which leaves out
             // read-only properties and the properties Grails manages, such as dateCreated.
+            // An include list given to the bind call is treated the same there, whether it names the
+            // property or its wildcard form, as it was before the secure mode existed.
             return DataBindingUtils.isDenyByDefaultEnabled() ? getBindAllBindingIncludeList() : null
         }
         List nestedIncludeList = []
