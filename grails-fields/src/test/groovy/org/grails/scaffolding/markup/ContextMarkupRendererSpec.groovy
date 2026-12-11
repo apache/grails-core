@@ -23,7 +23,6 @@ import org.grails.scaffolding.ClosureCapture
 import org.grails.scaffolding.ClosureCaptureSpecification
 import org.grails.scaffolding.model.property.DomainProperty
 import org.grails.datastore.mapping.model.PersistentEntity
-import spock.lang.PendingFeature
 import spock.lang.Shared
 import spock.lang.Subject
 
@@ -37,7 +36,6 @@ class ContextMarkupRendererSpec extends ClosureCaptureSpecification {
         renderer = new ContextMarkupRendererImpl()
     }
 
-    @PendingFeature
     void "test listOutputContext"() {
         given:
         DomainProperty prop1 = Mock(DomainProperty) {
@@ -91,7 +89,6 @@ class ContextMarkupRendererSpec extends ClosureCaptureSpecification {
         closureCapture.calls[0][0].args[0] == "foo"
     }
 
-    @PendingFeature
     void "test inputContext (Property) required"() {
         given:
         DomainProperty property = Mock(DomainProperty) {
@@ -119,7 +116,6 @@ class ContextMarkupRendererSpec extends ClosureCaptureSpecification {
         closureCapture.calls[0][1].args[0] == ["type": "text"]
     }
 
-    @PendingFeature
     void "test inputContext (Property) not required"() {
         given:
         DomainProperty property = Mock(DomainProperty) {
@@ -168,7 +164,6 @@ class ContextMarkupRendererSpec extends ClosureCaptureSpecification {
         closureCapture.calls[0][2].args[0] == "prop3"
     }
 
-    @PendingFeature
     void "test outputContext (Property)"() {
         given:
         DomainProperty property = Mock(DomainProperty) {
@@ -194,7 +189,6 @@ class ContextMarkupRendererSpec extends ClosureCaptureSpecification {
         closureCapture.calls[0][1][0].args[0] == "x"
     }
 
-    @PendingFeature
     void "test embeddedInputContext"() {
         given:
         DomainProperty property = Mock(DomainProperty) {
@@ -217,7 +211,6 @@ class ContextMarkupRendererSpec extends ClosureCaptureSpecification {
         closureCapture.calls[0][1].args[0] == "x"
     }
 
-    @PendingFeature
     void "test embeddedOutputContext"() {
         given:
         DomainProperty property = Mock(DomainProperty) {
