@@ -23,7 +23,6 @@ import jakarta.persistence.criteria.JoinType
 import org.hibernate.Hibernate
 import spock.lang.AutoCleanup
 import spock.lang.Issue
-import spock.lang.PendingFeature
 import spock.lang.Specification
 import spock.lang.Unroll
 
@@ -206,7 +205,7 @@ class CriteriaOrAssociationSettingHibernate7Spec extends Specification {
                 createTeams()
                 datastore.currentSession.clear()
                 // a block that names a join type is not covered by the setting: a criteria query applies the join type it names, and a detached
-                // criteria ignores it, with the setting as without it
+                // criteria ignores it, with the setting as without it; a block of the same association that names none keeps the association required, as 8.0.x does
                 assert query.call(block)*.name.unique().sort() == expected[api == 'a criteria query' ? 1 : 0]
                 true
             }
@@ -230,7 +229,7 @@ class CriteriaOrAssociationSettingHibernate7Spec extends Specification {
                     [[], ['Empty', 'Unattached']]],
             'a left join beside a plain one': [
                     { or { club { eq('name', 'Arsenal') }; club(1) { isNull('name') } } },
-                    [['Arsenal'], ['Arsenal', 'Empty', 'Unattached']]],
+                    [['Arsenal'], ['Arsenal']]],
     ]
 
     @Unroll
@@ -281,11 +280,11 @@ class CriteriaOrAssociationSettingHibernate7Spec extends Specification {
         given:
         start(setting)
 
-        expect: 'a criteria query has one join for an association, and the join type of any of its blocks is its type, as it is without the setting'
+        expect: 'a criteria query takes the join type of an earlier block only, as 8.0.x does, with the setting as without it'
         OrTeam.withNewSession {
             OrTeam.withTransaction {
                 createTeams()
-                assert OrTeam.createCriteria().list(leakBlock(order))*.name == ['Unattached']
+                assert OrTeam.createCriteria().list(leakBlock(order))*.name == (order == 'the outer block first' ? [] : ['Unattached'])
                 true
             }
         }
@@ -319,8 +318,8 @@ class CriteriaOrAssociationSettingHibernate7Spec extends Specification {
         given:
         start(setting)
 
-        expect: 'a criteria query has one join for an association, and the left join that a block names is its type, as it is without the setting'
-        dottedFound(shape, 'a criteria query') == ['Unattached']
+        expect: 'the left join that a block in the or names does not reach a criterion outside it, as on 8.0.x and with the setting off'
+        dottedFound(shape, 'a criteria query') == []
 
         where:
         [shape, setting] << [[DOTTED_LEFT_JOIN_OUTSIDE], [null, false, true]].combinations()
@@ -365,27 +364,7 @@ class CriteriaOrAssociationSettingHibernate7Spec extends Specification {
         [shape, api, setting] << [NOT_AND_DOTTED.keySet().toList(), ['a criteria query', 'a detached criteria'], [null, false, true]]
                 .combinations()
                 .findAll { shape, api, setting -> api == 'a criteria query' || shape != 'a join that the caller named' }
-                .findAll { shape, api, setting -> !(api == 'a criteria query' && shape in BLOCK_ALIASES_IN_A_JUNCTION) }
     }
-
-    @PendingFeature(reason = 'a block that names an alias inside a junction throws MissingMethodException for club(String, Closure) through the criteria builder: #17372')
-    @Unroll
-    void 'a not or a dotted property in an or, #shape, through a criteria query, with the setting #setting'() {
-        given:
-        start(setting)
-
-        expect:
-        notAndDottedFound(shape, 'a criteria query') == NOT_AND_DOTTED[shape][1][setting ? 1 : 0]
-
-        where:
-        [shape, setting] << [BLOCK_ALIASES_IN_A_JUNCTION, [null, false, true]].combinations()
-    }
-
-    private static final List<String> BLOCK_ALIASES_IN_A_JUNCTION = [
-            'a block that names an alias',
-            'a null test through a block alias',
-            'a block alias used after the or'
-    ]
 
     private List<String> notAndDottedFound(String shape, String api) {
         OrTeam.withNewSession {
