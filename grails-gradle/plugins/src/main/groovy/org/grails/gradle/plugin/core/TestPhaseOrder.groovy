@@ -43,10 +43,11 @@ import org.gradle.api.tasks.testing.Test
  * left out of it where the build script already has the earlier phase run after the later one, directly
  * or through a chain of other tasks: by a dependency, by a {@code mustRunAfter}, or by a finalizer, of a
  * {@code Test} task or of any other task, as where the integration tests are finalized by a task that
- * the unit tests finalize. The finalizers are looked for among every task of the project and the tasks,
- * of any project, that those are finalized by. That is worked out once, when Gradle asks for the order,
- * which is after every build script was read, and only in a build that asks for the task: it then
- * configures every task of the project, and a task that cannot be configured, or whose dependencies
+ * the unit tests finalize, or where a task of another project depends on the integration tests and is
+ * finalized by the unit tests. The finalizers are looked for among every task of every project of the
+ * build and the tasks that those are finalized by. That is worked out once, when Gradle asks for the
+ * order, which is after every build script was read, and only in a build that asks for the task: it then
+ * configures every task of the build, and a task that cannot be configured, or whose dependencies
  * cannot be told, is passed over, as Gradle passes over a task the build does not run.</p>
  *
  * @since 10.0
@@ -54,19 +55,19 @@ import org.gradle.api.tasks.testing.Test
 @CompileStatic
 class TestPhaseOrder {
 
-    private final TaskContainer tasks
+    private final Project project
     private final TaskCollection<Test> testTasks
     private Map<String, List<Test>> kept
     private boolean working
 
-    private TestPhaseOrder(TaskContainer tasks, TaskCollection<Test> testTasks) {
-        this.tasks = tasks
+    private TestPhaseOrder(Project project, TaskCollection<Test> testTasks) {
+        this.project = project
         this.testTasks = testTasks
     }
 
     static void apply(Project project, TaskCollection<Test> testTasks) {
         boolean strict = asksFor(project.gradle.startParameter.taskNames, TestAppTask.TASK_NAME)
-        TestPhaseOrder order = new TestPhaseOrder(project.tasks, testTasks)
+        TestPhaseOrder order = new TestPhaseOrder(project, testTasks)
         testTasks.configureEach { Test test ->
             List<String> earlier = earlier(test.name)
             if (earlier.isEmpty()) {
@@ -130,19 +131,23 @@ class TestPhaseOrder {
     }
 
     /**
-     * The tasks each task finalizes, by the task: of every task of the project, and of every task, of any project, that
+     * The tasks each task finalizes, by the task: of every task of every project of the build, and of every task that
      * one of them is finalized by, and so on. A finalizer is all that a task knows of the tasks it runs after that it
-     * does not name itself, so this is where to look for them.
+     * does not name itself, so this is where to look for them, also in the projects whose tasks no task of this project
+     * names: a task there that the build runs can be finalized by a phase of this one.
      */
     private Map<Task, Set<Task>> finalized(List<Test> all) {
         Map<Task, Set<Task>> finalized = [:]
         Set<Task> seen = new HashSet<Task>()
         Deque<Task> open = new ArrayDeque<Task>(all)
-        // a copy: configuring a task can register another
-        for (String name : new ArrayList<String>(tasks.names)) {
-            Task task = told { tasks.findByName(name) }
-            if (task != null) {
-                open.add(task)
+        for (Project member : project.rootProject.allprojects) {
+            TaskContainer tasks = member.tasks
+            // a copy: configuring a task can register another
+            for (String name : new ArrayList<String>(tasks.names)) {
+                Task task = told { tasks.findByName(name) }
+                if (task != null) {
+                    open.add(task)
+                }
             }
         }
         while (!open.isEmpty()) {
