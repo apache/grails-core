@@ -590,7 +590,8 @@ class SimpleDataBinder implements DataBinder {
             }
             // the list grows only as far as it does for an index of its own: below the growth limit, or inside the list
             if (position < autoGrowCollectionLimit || position < held.size()) {
-                if (listener == null || listener.beforeBinding(held, key, value, errors) != false) {
+                Boolean asked = askedToBind(obj, elementName + '[' + key + ']', held, key, value, listener, errors)
+                if (asked) {
                     // a list that refuses the write, such as an unmodifiable one, is reported as a binding error of the name
                     // that was supplied and is left as it was, so that the other entries and fields still bind
                     int sizeBefore = held.size()
@@ -611,10 +612,30 @@ class SimpleDataBinder implements DataBinder {
                         addBindingError(obj, elementName + '[' + key + ']', value, e, listener, errors)
                     }
                 }
-                listener?.afterBinding(held, key, errors)
+                if (asked != null) {
+                    listener?.afterBinding(held, key, errors)
+                }
             }
         }
         true
+    }
+
+    /**
+     * Asks the listener whether a write into a held map or list may go ahead, as the bind of a property does. A listener that
+     * throws is a binding error of the name that was supplied and the write is left out, so that the other entries and fields still bind.
+     *
+     * @return true to write, false when the listener refuses, and null when it threw: {@code afterBinding} is not called then, as for a property
+     */
+    private Boolean askedToBind(obj, String name, Object held, String key, Object value, DataBindingListener listener, errors) {
+        if (listener == null) {
+            return true
+        }
+        try {
+            return listener.beforeBinding(held, key, value, errors) != false
+        } catch (Exception e) {
+            addBindingError(obj, name, value, e, listener, errors)
+            return null
+        }
     }
 
     /**
@@ -629,7 +650,8 @@ class SimpleDataBinder implements DataBinder {
                 return
             }
             if (held.containsKey(key) || held.size() < autoGrowCollectionLimit) {
-                if (listener == null || listener.beforeBinding(held, key, value, errors) != false) {
+                Boolean asked = askedToBind(obj, elementName + '[' + key + ']', held, key, value, listener, errors)
+                if (asked) {
                     // a map that refuses the write, such as an unmodifiable one, is reported as a binding error of the name that
                     // was supplied and is left as it was, so that the other keys and fields still bind
                     try {
@@ -638,7 +660,9 @@ class SimpleDataBinder implements DataBinder {
                         addBindingError(obj, elementName + '[' + key + ']', value, e, listener, errors)
                     }
                 }
-                listener?.afterBinding(held, key, errors)
+                if (asked != null) {
+                    listener?.afterBinding(held, key, errors)
+                }
             }
         }
     }

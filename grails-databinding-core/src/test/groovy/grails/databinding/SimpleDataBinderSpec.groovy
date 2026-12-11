@@ -610,6 +610,46 @@ class SimpleDataBinderSpec extends Specification {
         table.columns[1]['search[value]'] == 'x'
     }
 
+    @Issue('https://github.com/apache/grails-core/issues/17361')
+    void 'A listener that throws from beforeBinding is a binding error for a write into a held #kind, as for an ordinary property'() {
+        given:
+        def errors = []
+        def after = []
+        def throwing = new DataBindingListenerAdapter() {
+            @Override
+            Boolean beforeBinding(Object target, String propertyName, Object value, Object errorsHolder) {
+                throw new IllegalStateException('listener failed')
+            }
+
+            @Override
+            void afterBinding(Object target, String propertyName, Object errorsHolder) {
+                after << propertyName
+            }
+
+            @Override
+            void bindingError(BindingError error, Object errorsHolder) {
+                errors << error.propertyName
+            }
+        }
+        def table = new IndexedTable(columns: columns, rows: rows, other: 'before')
+
+        when:
+        new SimpleDataBinder().bind(table, new SimpleMapDataBindingSource([(name): 'new', other: 'ok']), throwing)
+
+        then:
+        noExceptionThrown()
+        errors.contains(name)
+        errors.contains('other')
+        table.columns == (columns == null ? null : [[data: 'old']])
+        table.rows == (rows == null ? null : [['old']])
+        after.isEmpty()
+
+        where:
+        kind   | name              | columns          | rows
+        'map'  | 'columns[0][data]' | [[data: 'old']] | null
+        'list' | 'rows[0][0]'      | null             | [['old']]
+    }
+
     @Issue('https://github.com/apache/grails-core/issues/15064')
     void 'A name with two indexers binds the properties of a typed element'() {
         given:
