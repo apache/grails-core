@@ -923,9 +923,9 @@ This release has no upgrade notes.
 
 From Grails 7.0.11 onwards, the CLIs (`grails-shell-cli` and `grails-forge-cli`) and the https://start.grails.org[Grails Forge website] no longer include several previously generated properties in `application.yml`.
 
-Most of the removed entries simply restated framework defaults, so omitting them reduces clutter without changing behavior. However, `grails.urlmapping.cache.maxsize` is a special case: older generated applications explicitly set it to `1000`, while the framework default is now `5000`. If you want to preserve the older generated cache size, keep that property in your application.
+The removed entries restated framework defaults or were redundant, so omitting them reduces clutter without changing behavior. This includes `grails.urlmapping.cache.maxsize`: older generated applications set it to `1000`, which is also the framework default.
 
-If the application you are upgrading relies on a custom value for any of the following properties, or if you want to preserve the previous generated value of `grails.urlmapping.cache.maxsize`, keep that setting in your `application.yml` file.
+If the application you are upgrading relies on a custom value for any of the following properties, keep that setting in your `application.yml` file.
 
 These are the properties that were removed from generated `application.yml` files:
 
@@ -948,7 +948,7 @@ grails:
             - Trident
   urlmapping:
     cache:
-      maxsize: 1000 # Attention! framework default: 5000
+      maxsize: 1000 # already framework default
   views:
     default:
       codec: html # redundant because GSP expressions already default to html encoding
@@ -1593,3 +1593,59 @@ name or version of the project or the Grails version changes. Before, `processRe
 the old values in `application.yml`.
 
 No setting keeps the tokens: a test that expects them gets the values of the application instead.
+
+==== The `@info.app.*@` tokens get the version that the build script sets, however early their task is realized
+
+`processResources` read the name and version of the project for the `@info.app.*@` tokens when the task was configured,
+which is when the build first realizes it. A build script that realized the task before it set `version`, for example
+with `tasks.withType(ProcessResources) { ... }` or `tasks.named('processResources').get()` above
+`version = '1.2.3'`, got `unspecified` as `info.app.version` in `application.yml`, and so as the version of
+`grailsApplication.metadata`.
+
+`processResources` now reads the tokens when it runs, so it gets the version that the build script sets, however early
+the build realizes it. `processIntegrationTestResources`, which replaces the tokens as of 7.0.18 (see above), reads
+them in the same way. A build that sets `version` in `gradle.properties`, as a generated application does, or before it
+realizes `processResources`, gets the same values as before. No setting keeps the old value.
+
+==== The database cleanup settings given to Gradle reach the tests
+
+The guide turns on the cleanup report and the placement check of `@DatabaseCleanup` with
+`./gradlew integrationTest -Dgrails.testing.cleanup.debug=true -Dgrails.testing.cleanup.validate=true`. The Grails
+Gradle plugin passes a `grails.` system property given to Gradle on to the tests without that prefix, here as
+`testing.cleanup.debug` and `testing.cleanup.validate`, but the cleanup read only the full names, so the command printed
+no report and checked nothing. As of Grails 7.0.18 the cleanup also reads the names without the prefix, when the tests
+do not get the property under its full name.
+
+* With `-Dgrails.testing.cleanup.validate=true` given to Gradle, a specification that has `@DatabaseCleanup` on a method
+that is not a feature method, such as `setup()` or `cleanupSpec()`, and not on its class, now fails with an
+`IllegalStateException` that names the method. Previously it ran, and the annotation on that method had no effect.
+Move the annotation to the feature methods that need the cleanup, or to the class.
+* With `-Dgrails.testing.cleanup.debug=true` given to Gradle, the tests now print the cleanup report after each cleanup.
+* A property that the tests get under its full name decides, as before, whatever is given to Gradle: one that a test
+task sets with `systemProperty('grails.testing.cleanup.validate', 'false')`, or one given to an IDE's test runner as a
+JVM option. To keep the earlier result, leave the property out of the Gradle command, or set it to `false` on the test
+task.
+* With the validation on, a feature method annotated with `@DatabaseCleanup` is now accepted. The check compared the
+names of the features with the names of the methods that Spock generates for them, so it rejected every annotated
+feature method, also when the validation was turned on under the full name.
+
+No compatibility setting is needed to keep the earlier result: the two properties already turn the report and the check
+on and off, and a test task that sets one to `false` under its full name keeps it off.
+
+==== A GSP error names the line of the page it is on
+
+The line that an error in a GSP names was wrong for many pages. As of Grails 7.0.18 it is the line of the page:
+
+* An expression, a tag or a scriptlet on the last line of a page that does not end with a line break was reported on line 1. It is reported on the last line.
+* What follows a `<%-- --%>` or `%{-- --}%` comment could be reported on an earlier line than it is on, also after a comment of one line, and by more the longer the comments before it are. It is reported where it is.
+* After an expression, a scriptlet or a tag attribute that spans several lines, an error the compiler finds and the line a stack trace is mapped to were later than the line they are on, by the line breaks inside it. They are on their line. An error inside a scriptlet or an expression of several lines, and the line a stack trace inside a scriptlet is mapped to, are the line of the page the code is on, not the line the scriptlet or the expression starts on. This holds for a `%{ }%` scriptlet too, whose line breaks still end no statement, except after a `/` or the word `assert` in its code, also in a string or a quoted name such as `m.'assert'` (a name that only contains assert, such as `assertValid`, does not count): up to the end of the scriptlet, or to a line break of HTML in it such as `<br>`, they are the line that `/` or `assert` is on. An error on the line after one whose code ends with a backslash is reported on the line of the backslash.
+* In a page whose generated class has more than 1,000 lines, an error could be reported on a line that is not its own, and an error near the end of such a page on line 1. They are right for a page of any length.
+* What is only found where the page ends, such as a tag or a block that is never closed, was reported on line 1 for a page that ends with a line break. It is reported on the last line of the page.
+* An expression that is never closed, `${` without its `}`, was reported on the line the text in front of it starts on. It is reported on the line the expression starts on.
+* A bracket that closes nothing in an expression, as in `${a]}`, failed with an `EmptyStackException`. It is a compile error that names its line.
+
+This is the line in the message of a `GroovyPagesException` and of a `GrailsTagException` (`on line [12]`, `[/book/show.gsp:12]`) and what their `getLineNumber()` returns. What a page renders is not changed. A precompiled page carries these lines, as arguments in its class and in the table of lines beside it, so the compiled pages of an application differ from those of earlier versions for the same source; they are compiled again when the application is built.
+
+A line of a page ends with a line feed. A carriage return by itself ends no line of a page, so a page that has carriage returns and no line feeds is one line, and every error in it is on line 1.
+
+A test that asserts the line of a GSP error asserts the line of the page instead.

@@ -611,7 +611,7 @@ grails:
             - Trident
   urlmapping:
     cache:
-      maxsize: 1000 # Attention! framework default: 5000
+      maxsize: 1000 # already framework default
   views:
     default:
       codec: html # redundant because GSP expressions already default to html encoding
@@ -623,8 +623,8 @@ grails:
 ```
 
 - An existing application is not changed by this. The entries matter when comparing the application with a freshly generated one.
-- Most entries restate framework defaults. Removing them does not change behavior.
-- `grails.urlmapping.cache.maxsize` is the exception. Older generated applications set it to `1000`; the framework default is `5000`. Keep the property to keep the older cache size.
+- The entries restate framework defaults or are redundant. Removing them does not change behavior.
+- `grails.urlmapping.cache.maxsize` was generated as `1000`, which is also the framework default.
 - Search `application.yml` for these keys. Keep any that the application sets to a custom value.
 
 ## Micronaut needs grails-micronaut-bom as an enforced platform
@@ -902,6 +902,17 @@ These bugs are fixed, which changes what the browser submits or what the page co
 - `<g:paginate>` and `<g:sortableColumn>` write a `class` that was encoded beforehand once next to the classes they add, such as `step` and `sortable`. They encoded it twice.
 - `<g:select>` writes a space between the `data-*` attributes that `dataAttrs` adds to an option, and between the last of them and `selected` or `disabled`. They ran together, as in `data-name="Foo"data-id="1"`, which browsers read but an XML parser rejects. An option with a single data attribute and neither `selected` nor `disabled` is written as before. Update tests that compare the rendered markup of the other options.
 
+## GSP error lines
+
+As of 7.0.18, an error in a GSP names the line of the page it is on. The line was wrong for many pages: line 1 for an error on the last line of a page without a trailing line break and for a tag that is never closed, an earlier line after a `<%-- --%>` or `%{-- --}%` comment, a later line after an expression, a scriptlet or a tag attribute of several lines, the line a scriptlet or an expression of several lines starts on for an error inside it, the line the text in front of an unclosed `${` starts on, and, in a page whose generated class has more than 1,000 lines, a line that is not its own. `${a]}` failed with an `EmptyStackException` and is now a compile error that names its line.
+
+- This is the line in the message of a `GroovyPagesException` and of a `GrailsTagException` (`on line [12]`, `[/book/show.gsp:12]`), what their `getLineNumber()` returns, and the line of the page that a runtime error in a view is mapped to. What a page renders does not change.
+- Search the tests for assertions on the line of a GSP error, such as `lineNumber` or `on line [`, and assert the line of the page instead.
+- In a `%{ }%` scriptlet, a line break of the page still ends no statement. After a `/` or the word `assert` in its code, also in a string or a quoted name such as `m.'assert'`, an error on a later line of the scriptlet is reported on the line of that `/` or `assert`, up to the end of the scriptlet or a `<br>` in it. After code that ends with a backslash, an error on the next line is reported on the line of the backslash.
+- A page that has carriage returns and no line feeds is one line, so every error in it is on line 1.
+- Precompiled pages carry these lines in their classes, so they differ from those of earlier versions for the same source. They are compiled again when the application is built.
+- No setting restores the previous lines.
+
 ## GORM for Hibernate: setting for a sort by an association
 
 A sort by a property of an association, such as `Book.list(sort: 'author.name')`, joins the association with an inner join, so it leaves out the instances whose association is `null`, and `count` and the `totalCount` of a paged list do not count them. That is unchanged by default. 7.0.18 adds the `grails.gorm.leftJoinAssociationSort` setting, default `false`. Set to `true`, the association is joined with a left join and the sort keeps those instances.
@@ -910,7 +921,7 @@ A sort by a property of an association, such as `Book.list(sort: 'author.name')`
 - Search for `sort:` arguments and `.sort(` calls whose property contains a `.`, such as `sort: 'author.name'`. If the application expects every instance from such a query, set `grails.gorm.leftJoinAssociationSort: true` in `application.yml`.
 - With the setting, the instances without the association come first or last, depending on how the database sorts nulls. To leave them out of one query, add a criterion that the association is not `null`.
 - Without the setting, a sort by a property of a collection, such as `sort: 'books.title'`, joins the collection with an inner join, as before.
-- With the setting, a collection sort keeps instances with empty collections and respects a requested collection fetch. On a page, with `max` or `offset`, a `'join'` fetch of the sorted collection then holds only the elements on that page, where the same page without the setting leaves the collection to load completely when first accessed. Omit the fetch or request `JoinType.LEFT` in its place, as in `fetch: [books: JoinType.LEFT]`, to keep the whole collection.
+- With the setting, a collection sort keeps instances with empty collections and respects a requested collection fetch. On a page of a query other than a static `list`, with `max` or `offset`, a `'join'` fetch of the sorted collection then holds only the elements on that page, where the same page without the setting leaves the collection to load completely when first accessed. Omit the fetch or request `JoinType.LEFT` in its place, as in `fetch: [books: JoinType.LEFT]`, to keep the whole collection. A static `list` is the exception, with and without the setting, and a left join does not change what it returns. With `max`, as in `Author.list(max: 10, sort: 'books.title', fetch: [books: 'join'])`, it pages through the authors and fetches all of their books, unless the books are a bag and the sort also names another collection (see below). Without the setting, a sort through an association of the books, such as `books.publisher.name`, joins that association with an inner join, so the list leaves out the books that have no publisher and the authors that have no books. With an `offset` and no `max`, it counts rows of the join, not authors, so it can skip some of the books of an author and return the rest.
 - A query other than `list` (a where query, a detached criteria, a dynamic finder, a criteria query or an example query) fetches an otherwise unfetched sorted collection alongside another fetched collection only when their element types match. On a page, with `max` or `offset`, it loads the other collection after the query instead, with a query of its own for each instance. This also applies with the setting off when the query requests a left join for the sorted collection.
 - A collection sort that would multiply a fetched bag defers the affected fetch and initializes the complete collection after the query, with the setting off as well as on, including static `list`. This can issue one query per instance and deferred collection. The `scroll` of a criteria query runs the same query as its `list`: it returns the same rows, and a deferred collection is loaded completely when it is first read. Sorting an unfetched bag alongside a fetched set of another class needs no extra fetch. The restriction on fetching two bags without a collection sort is unchanged.
 - When a static `list` loads a fetched bag after the query because it sorts by another collection, its query fetches no collection: `max` and `offset` page through the rows of the join of the sort, and `totalCount` counts those rows, as for the same `list` without the fetch and for a where query sorted by a collection. An instance with three sorted elements is on three one-row pages, and a two-row page can hold one instance. The bag is complete. To page through instances, sort by a property of the queried class.
@@ -995,6 +1006,25 @@ Grails 7.0.18 manages Log4j 2.25.6, which changes the Java serialized form of `L
 - Only the `*.groovy`, `*.yml` and `*.xml` files that contain a token are filtered; the other files are copied unchanged. `grails-app/conf` stays a resource directory of the integration tests, so they still get the `spring/resources.groovy` of a plugin.
 - `processResources` and `processIntegrationTestResources` run again when the name or version of the project or the Grails version changes. Before, `processResources` could stay up to date and keep the old values.
 - No setting keeps the tokens.
+
+## `@info.app.*@` tokens read when the resources are processed
+
+`processResources` read the name and version of the project for the `@info.app.*@` tokens when the task was configured. A build script that realized the task before it set `version`, as with `tasks.withType(ProcessResources) { ... }` or `tasks.named('processResources').get()` above `version = '1.2.3'`, got `unspecified` as `info.app.version` in `application.yml` and as the version of `grailsApplication.metadata`. As of 7.0.18 `processResources` reads the tokens when it runs, so it gets the version that the build script sets. `processIntegrationTestResources`, which replaces the tokens as of 7.0.18, reads them in the same way.
+
+- Search `build.gradle` for a `ProcessResources` task that is realized above the line that sets `version`, such as `tasks.withType(ProcessResources) { ... }` without `configureEach`, `tasks.named('processResources').get()` or `tasks.getByName('processResources')`. Such a build now gets the version it sets instead of `unspecified`; check the tests and the tooling that expected `unspecified`.
+- A build that sets `version` in `gradle.properties`, as a generated application does, or before it realizes `processResources`, is not affected.
+- No setting keeps the old value.
+
+## Database cleanup settings given to Gradle
+
+`-Dgrails.testing.cleanup.validate=true` and `-Dgrails.testing.cleanup.debug=true` given to Gradle, as in `./gradlew integrationTest -Dgrails.testing.cleanup.validate=true`, now reach the database cleanup of `@DatabaseCleanup`. The Grails Gradle plugin passes them to the tests without the `grails.` prefix, and the cleanup read only the full names, so the command checked nothing and printed no report. As of 7.0.18 the cleanup also reads the names without the prefix, when the tests do not get the property under its full name.
+
+- Search build scripts, CI workflows and scripts for `-Dgrails.testing.cleanup.validate` and `-Dgrails.testing.cleanup.debug` on Gradle command lines.
+- With `validate`, a specification that has `@DatabaseCleanup` on a method that is not a feature method, such as `setup()` or `cleanupSpec()`, and not on its class, now fails with an `IllegalStateException` that names the method. The annotation had no effect there. Move it to the feature methods that need the cleanup, or to the class.
+- With `debug`, the tests now print the cleanup report after each cleanup.
+- A property the tests get under its full name still decides, whatever is given to Gradle: one set on the test task, as in `systemProperty('grails.testing.cleanup.validate', 'false')`, or given to an IDE's test runner as a JVM option. To keep the earlier result, leave the property out of the Gradle command, or set it to `false` on the test task.
+- With validation on, feature methods annotated with `@DatabaseCleanup` are now accepted. The check rejected all of them before, also when it was turned on under the full name.
+- No setting is needed to keep the earlier result: the two properties already turn the check and the report on and off.
 
 ## GORM for Hibernate 5: criteria map sorts, composite id sorts and the default sort
 
