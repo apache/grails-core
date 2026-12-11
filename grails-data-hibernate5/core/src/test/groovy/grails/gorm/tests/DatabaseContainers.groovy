@@ -22,6 +22,7 @@ import java.time.Duration
 
 import groovy.transform.CompileStatic
 import org.testcontainers.DockerClientFactory
+import org.testcontainers.containers.JdbcDatabaseContainer
 import org.testcontainers.db2.Db2Container
 import org.testcontainers.mariadb.MariaDBContainer
 import org.testcontainers.mssqlserver.MSSQLServerContainer
@@ -30,57 +31,52 @@ import org.testcontainers.oracle.OracleContainer
 import org.testcontainers.postgresql.PostgreSQLContainer
 
 /**
- * One container per database for the specs that run a feature against each database, shared by all of them in a test
- * JVM. A spec starts a container the first time one of its rows needs it, and every later spec finds it running; none
- * stops it, and Testcontainers removes them all when the JVM exits. Before, each spec created containers of its own
- * that nothing stopped, so they piled up: after three specs three Oracle containers of about 2.5 GB each held the memory
- * Docker had, and the next Oracle container timed out waiting to start. Each spec creates its tables with
- * {@code create-drop}, so they are dropped when its datastore closes and the next spec starts from an empty schema.
+ * The container of one database for one row of a spec that runs a feature against each database. The row that needs it
+ * creates it, starts it, and stops it when the row ends, after its datastore is closed, so a container lives no longer than
+ * the row that uses it and nothing relies on Testcontainers removing it when the JVM exits.
  */
 @CompileStatic
 final class DatabaseContainers {
 
-    static final PostgreSQLContainer POSTGRES = new PostgreSQLContainer('postgres:16')
-
-    static final MySQLContainer MYSQL = new MySQLContainer('mysql:8.0')
-
-    static final MariaDBContainer MARIADB = new MariaDBContainer('mariadb:10.11')
-
     /**
-     * slim-faststart ships native arm64 and x86_64 images and usually reports ready in about 15 seconds, but the default
-     * 60 second Testcontainers timeout has been too tight on loaded or emulated CI runners
-     * (testcontainers/testcontainers-java#9057).
+     * A new container, not started, for the database of the given name.
      */
-    static final OracleContainer ORACLE = new OracleContainer('gvenzl/oracle-free:slim-faststart')
-            .withStartupTimeout(Duration.ofMinutes(3))
-
-    /**
-     * Db2 for Linux, UNIX and Windows. IBM publishes the image for amd64 only, so the Db2 rows run on the amd64 CI
-     * runners and are skipped on arm64 machines. It starts in one to three minutes.
-     */
-    static final Db2Container DB2 = new Db2Container('icr.io/db2_community/db2:11.5.9.0')
-            .acceptLicense()
-            .withStartupTimeout(Duration.ofMinutes(10))
-
-    /**
-     * SQL Server. Microsoft publishes the image for amd64 only, so on an arm64 machine Docker runs it under emulation, which
-     * makes it slow to start, and fails to start it at all where emulation is not set up; the startup timeout allows for the
-     * first, and {@link #cannotRun} skips the rows on arm64 unless the {@value #AMD64_EMULATION_PROPERTY} system property
-     * says that emulation works.
-     */
-    static final MSSQLServerContainer SQL_SERVER = new MSSQLServerContainer('mcr.microsoft.com/mssql/server:2022-latest')
-            .acceptLicense()
-            .withStartupTimeout(Duration.ofMinutes(10))
+    static JdbcDatabaseContainer<?> create(String db) {
+        switch (db) {
+            case 'Postgres':
+                return new PostgreSQLContainer('postgres:16')
+            case 'MySQL':
+                return new MySQLContainer('mysql:8.0')
+            case 'MariaDB':
+                return new MariaDBContainer('mariadb:10.11')
+            case 'Oracle':
+                // slim-faststart ships native arm64 and x86_64 images and usually reports ready in about 15 seconds, but the
+                // default 60 second Testcontainers timeout has been too tight on loaded or emulated CI runners
+                // (testcontainers/testcontainers-java#9057)
+                return new OracleContainer('gvenzl/oracle-free:slim-faststart').withStartupTimeout(Duration.ofMinutes(3))
+            case 'DB2':
+                // Db2 for Linux, UNIX and Windows: IBM publishes the image for amd64 only, so the Db2 rows run on the amd64 CI
+                // runners and are skipped on arm64 machines. It starts in one to three minutes.
+                return new Db2Container('icr.io/db2_community/db2:11.5.9.0').acceptLicense().withStartupTimeout(Duration.ofMinutes(10))
+            case 'SQL Server':
+                // Microsoft publishes the image for amd64 only, so on an arm64 machine Docker runs it under emulation, which is slow
+                // to start, and fails to start it at all where emulation is not set up: the startup timeout allows for the first,
+                // and cannotRun skips the row on arm64 unless the grails.test.amd64.emulation property says that it works
+                return new MSSQLServerContainer('mcr.microsoft.com/mssql/server:2022-latest').acceptLicense().withStartupTimeout(Duration.ofMinutes(10))
+            default:
+                throw new IllegalArgumentException('No container for ' + db)
+        }
+    }
 
     /** Set to {@code true} to run the SQL Server and Db2 rows on an arm64 machine where Docker runs amd64 images. */
     static final String AMD64_EMULATION_PROPERTY = 'grails.test.amd64.emulation'
 
     /**
-     * Whether a row of a data-driven feature cannot run: it starts a container and no Docker daemon answers the client that
-     * starts it, or its database is published for amd64 only and this machine is arm64 without the opt-in.
+     * Whether the row of a database cannot run: it starts a container and no Docker daemon answers the client that starts it,
+     * or its image is published for amd64 only and this machine is arm64 without the opt-in. The H2 row always runs.
      */
-    static boolean cannotRun(String db, Object container) {
-        if (container == null) {
+    static boolean cannotRun(String db) {
+        if (db == 'H2') {
             return false
         }
         boolean arm64 = System.getProperty('os.arch') in ['aarch64', 'arm64']
