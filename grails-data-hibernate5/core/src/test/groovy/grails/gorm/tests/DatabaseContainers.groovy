@@ -22,6 +22,7 @@ import java.time.Duration
 
 import groovy.transform.CompileStatic
 import org.testcontainers.DockerClientFactory
+import org.testcontainers.cockroachdb.CockroachContainer
 import org.testcontainers.containers.JdbcDatabaseContainer
 import org.testcontainers.db2.Db2Container
 import org.testcontainers.mariadb.MariaDBContainer
@@ -57,6 +58,8 @@ final class DatabaseContainers {
                 // Db2 for Linux, UNIX and Windows: IBM publishes the image for amd64 only, so the Db2 rows run on the amd64 CI
                 // runners and are skipped on arm64 machines. It starts in one to three minutes.
                 return new Db2Container('icr.io/db2_community/db2:11.5.9.0').acceptLicense().withStartupTimeout(Duration.ofMinutes(10))
+            case 'CockroachDB':
+                return new CockroachContainer('cockroachdb/cockroach:v24.3.0')
             default:
                 throw new IllegalArgumentException('No container for ' + db)
         }
