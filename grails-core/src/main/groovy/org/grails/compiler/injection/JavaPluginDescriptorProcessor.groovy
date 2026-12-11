@@ -170,7 +170,7 @@ class JavaPluginDescriptorProcessor extends AbstractProcessor {
     private void writeDescriptors() {
         String version = processingEnv.options.get(BuildSettings.PLUGIN_VERSION)?.trim() ?: null
         String grailsVersion = Environment.grailsVersion
-        String defaultGrailsVersion = grailsVersion ? '>=' + grailsVersion : null
+        String defaultGrailsVersion = PluginDefinition.defaultGrailsVersionRange(grailsVersion)
 
         Map<String, PluginDefinition> byName = new TreeMap<>()
         List<String> sortedPluginClasses = new ArrayList<>(pluginElements.keySet())

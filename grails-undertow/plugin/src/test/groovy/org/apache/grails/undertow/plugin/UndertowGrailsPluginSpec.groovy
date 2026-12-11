@@ -44,7 +44,7 @@ class UndertowGrailsPluginSpec extends Specification {
         definition.pluginName == 'undertow'
         definition.pluginClass == UndertowGrailsPlugin.name
         definition.pluginVersion
-        definition.grailsVersionRange == '>=' + definition.pluginVersion
+        definition.grailsVersionRange == PluginDefinition.defaultGrailsVersionRange(definition.pluginVersion)
         PluginUtils.definitionOf(UndertowGrailsPlugin).pluginVersion == definition.pluginVersion
     }
 

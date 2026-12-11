@@ -107,6 +107,15 @@ class PluginDefinitionSpec extends Specification {
         definition.pluginExcludes == ['com/example/demo/**', '**/testapp/**']
     }
 
+    void 'defaultGrailsVersionRange derives the major line floor instead of pinning the patch version'() {
+        expect:
+        PluginDefinition.defaultGrailsVersionRange('10.0.3') == '>=10.0.0-0'
+        PluginDefinition.defaultGrailsVersionRange('10.1.0-SNAPSHOT') == '>=10.0.0-0'
+        PluginDefinition.defaultGrailsVersionRange('10.0.0-RC1') == '>=10.0.0-0'
+        PluginDefinition.defaultGrailsVersionRange(null) == null
+        PluginDefinition.defaultGrailsVersionRange('') == null
+    }
+
     void 'a pluginExcludes pattern of source files is rejected, because it can never match a class: #pattern'() {
         when:
         new PluginDefinition.Builder(

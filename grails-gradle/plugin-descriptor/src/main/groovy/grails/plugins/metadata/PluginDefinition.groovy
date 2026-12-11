@@ -265,6 +265,29 @@ final class PluginDefinition {
         (List<String>) attributes.get(name) ?: List.<String>of()
     }
 
+    /**
+     * Derives the default {@code grailsVersion} compatibility range from the Grails version a plugin
+     * is compiled against: the major line ({@code >=<major>.0.0-0}, for example {@code >=10.0.0-0} for
+     * {@code 10.0.3} or {@code 10.0.0-SNAPSHOT}), so a plugin built on one patch or milestone works
+     * across the entire major line unless it explicitly declares a stricter floor.
+     */
+    static String defaultGrailsVersionRange(String grailsVersion) {
+        String trimmed = grailsVersion?.trim()
+        if (!trimmed) {
+            return null
+        }
+        int dot = trimmed.indexOf('.')
+        String majorPart = dot > 0 ? trimmed.substring(0, dot) : trimmed
+        int dash = majorPart.indexOf('-')
+        if (dash > 0) {
+            majorPart = majorPart.substring(0, dash)
+        }
+        if (!majorPart.isEmpty() && majorPart.chars().allMatch { int ch -> Character.isDigit(ch) }) {
+            return ">=${majorPart}.0.0-0"
+        }
+        ">=${trimmed}"
+    }
+
     static String deriveName(String pluginClass, String declaredName) {
         if (declaredName?.trim()) {
             return normalizePluginName(declaredName)
