@@ -70,7 +70,7 @@ Start every Grails 8 upgrade by checking these platform requirements:
 
 - Use JDK 21 or later to build and run ordinary Grails 8 applications.
 - Use JDK 25 or later if the application uses `grails-micronaut`, `micronaut-http-client`, or other Micronaut features.
-- Update the Gradle wrapper to the Grails 8 managed line, currently Gradle 9.9.3. The Grails 8 Gradle plugins require Gradle 9.7 or later.
+- Update the Gradle wrapper to the Grails 8 managed line, currently Gradle 9.9.4. The Grails 8 Gradle plugins require Gradle 9.7 or later.
 - Expect Spring Boot 4.1.x, Spring Framework 7.0.x, Spring Security 7.1.x, Spring Data 2026.0.x, Micrometer 1.17.x, Jackson 3.1.x, Tomcat 11.0.x, and Jakarta Servlet 6.1.
 - Keep using `jakarta.*` APIs. Do not reintroduce `javax.*` packages.
 - Add `runtimeOnly 'org.springframework.boot:spring-boot-properties-migrator'` temporarily during the migration, boot once, fix reported configuration properties, then remove it.
@@ -1899,6 +1899,17 @@ Apply this part when the application is on Grails 7 or on Grails 8.0.0 or 8.0.1.
   - An `include` list entry of `item.*` no longer binds every key of the nested value. It binds what the white list of the nested class allows, as naming `item` does. Search for `include` lists with such an entry that were written to bind all of a nested object.
   - To have such a property bound from a nested value, mark it `bindable: true` in the constraints of the nested class, or bind the nested object itself with `bindData` and an `include` list. No setting keeps the result of 8.0.0 and 8.0.1.
   - With `grails.databinding.denyByDefault` set to `true` nothing changes.
+
+## GSP Error Lines
+
+As of 8.0.2, an error in a GSP names the line of the page it is on. The line was wrong for many pages: line 1 for an error on the last line of a page without a trailing line break and for a tag that is never closed, an earlier line after a `<%-- --%>` or `%{-- --}%` comment, a later line after an expression, a scriptlet or a tag attribute of several lines, the line a scriptlet or an expression of several lines starts on for an error inside it, the line the text in front of an unclosed `${` starts on, and, in a page whose generated class has more than 1,000 lines, a line that is not its own. `${a]}` failed with an `EmptyStackException` and is now a compile error that names its line.
+
+- This is the line in the message of a `GroovyPagesException` and of a `GrailsTagException` (`on line [12]`, `[/book/show.gsp:12]`), what their `getLineNumber()` returns, and the line of the page that a runtime error in a view is mapped to. What a page renders does not change.
+- Search the tests for assertions on the line of a GSP error, such as `lineNumber` or `on line [`, and assert the line of the page instead.
+- In a `%{ }%` scriptlet, a line break of the page still ends no statement. After a `/` or the word `assert` in its code, also in a string or a quoted name such as `m.'assert'`, an error on a later line of the scriptlet is reported on the line of that `/` or `assert`, up to the end of the scriptlet or a `<br>` in it. After code that ends with a backslash, an error on the next line is reported on the line of the backslash.
+- A page that has carriage returns and no line feeds is one line, so every error in it is on line 1.
+- Precompiled pages carry these lines in their classes, so they differ from those of earlier versions for the same source. They are compiled again when the application is built.
+- No setting restores the previous lines.
 
 ## Work That Outlives Its Request
 
