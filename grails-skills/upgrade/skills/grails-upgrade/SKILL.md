@@ -801,6 +801,17 @@ A where query, a detached criteria or a dynamic finder that requests a left join
 - Search for `JoinType.LEFT` in calls to `join` and in `fetch` arguments of queries that also sort by a property of the same association.
 - To leave out the instances without the association, as before, request `JoinType.INNER`, or add a criterion such as `owner != null`.
 
+## GORM: an aggregate on the right of a data service @Where comparison runs as a subquery
+
+A comparison with an aggregate of the entity, such as `qty > avg(qty)`, in the `@Where` of a data service now runs the aggregate as a subquery over the entity, as the same comparison in a `where` query does, with `avg`, `max`, `min`, `sum` and `count`. As of 7.0.18 a method that uses one returns what the same `where` query returns. No setting is needed, and none keeps the earlier result: the `where` API already ran these comparisons, and the earlier results contradicted the call.
+
+- Search the `@Where` annotations of data services for a comparison whose right side is `avg`, `max`, `min`, `sum` or `count` of a property.
+- With GORM for Hibernate 5, a method that finds, lists or counts threw an `SQLGrammarException` before and now runs. A delete method with such a comparison still fails.
+- With GORM's in-memory datastore used by unit tests, on an entity with instances, a method with `==` matched nothing before, one with `!=` matched every instance, so that a delete method removed them all, and one with `<`, `<=`, `>` or `>=` threw an `IllegalArgumentException`. Each now returns what the `where` query returns. A method with `==` that matched nothing now throws.
+- With the same datastore, `avg` and `sum` throw when a value of the property is `null`, `count` counts `null` as a value, and with `DISCRIMINATOR` multi-tenancy `avg` throws for a tenant without instances while others have some. Check delete methods in unit tests that use these aggregates: one can remove an instance that a database would keep.
+- A subquery is no longer run on this datastore when no instance of the entity exists, so a `where` query with `avg` on such an entity matches nothing where it threw a `NullPointerException`.
+- GORM for MongoDB does not run these comparisons and nothing changes there: `!=` matches every document, so that a delete method removes them all, and the other comparisons match nothing.
+
 ## Data binding white lists
 
 Data binding white lists apply wherever a class is compiled.

@@ -623,6 +623,10 @@ class SimpleMapQuery extends Query {
     protected def subqueryIfNecessary(Query.PropertyCriterion pc, boolean uniqueResult = true) {
         def value = pc.value
         if (value instanceof QueryableCriteria) {
+            // with no instance to compare it with, the subquery is not run: the average of no values throws
+            if (!datastore[family]) {
+                return uniqueResult ? null : []
+            }
             QueryableCriteria criteria = value
             if (uniqueResult) {
                 value = criteria.find()

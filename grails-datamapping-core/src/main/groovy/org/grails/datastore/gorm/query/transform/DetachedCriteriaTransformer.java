@@ -22,9 +22,11 @@ import java.io.PrintWriter;
 import java.io.StringWriter;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Collection;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.IdentityHashMap;
 import java.util.Iterator;
 import java.util.List;
 import java.util.Map;
@@ -34,6 +36,7 @@ import org.codehaus.groovy.ast.ASTNode;
 import org.codehaus.groovy.ast.ClassCodeVisitorSupport;
 import org.codehaus.groovy.ast.ClassHelper;
 import org.codehaus.groovy.ast.ClassNode;
+import org.codehaus.groovy.ast.CodeVisitorSupport;
 import org.codehaus.groovy.ast.FieldNode;
 import org.codehaus.groovy.ast.GenericsType;
 import org.codehaus.groovy.ast.MethodNode;
@@ -165,6 +168,9 @@ public class DetachedCriteriaTransformer extends ClassCodeVisitorSupport {
     protected Map<String, ClassNode> staticDetachedCriteriaVariables = new HashMap<>();
     protected Set<Expression> aliasExpressions = new HashSet<>();
     protected ClassNode currentClassNode;
+    private Set<String> reservedParameterNames = Collections.emptySet();
+    // the receivers that the transformation made, which tells them from a this that the application wrote
+    private final Set<Expression> generatedReceivers = Collections.newSetFromMap(new IdentityHashMap<>());
 
     public DetachedCriteriaTransformer(SourceUnit sourceUnit) {
         this.sourceUnit = sourceUnit;
@@ -245,6 +251,12 @@ public class DetachedCriteriaTransformer extends ClassCodeVisitorSupport {
         }
 
         super.visitField(node);
+    }
+
+    private VariableExpression generatedThis() {
+        VariableExpression receiver = new VariableExpression("this");
+        generatedReceivers.add(receiver);
+        return receiver;
     }
 
     protected ClassNode getParameterizedDetachedCriteriaClassNode(ClassNode classNode) {
@@ -607,11 +619,33 @@ public class DetachedCriteriaTransformer extends ClassCodeVisitorSupport {
         super.visitStaticMethodCallExpression(call);
     }
 
+    /**
+     * Transforms the closure of a data service method, whose parameters become variables of the closure after the transformation.
+     *
+     * @param reservedNames The names of the parameters of the method, which the transformation does not use for a variable of its own
+     */
+    // package-private: the data service implementers read it by reflection, as the patch line adds no public member
+    void transformClosureExpression(ClassNode classNode, ClosureExpression closureExpression, Collection<String> reservedNames) {
+        Set<String> previous = this.reservedParameterNames;
+        try {
+            this.reservedParameterNames = new HashSet<>(reservedNames);
+            transformClosureExpression(classNode, closureExpression);
+        } finally {
+            this.reservedParameterNames = previous;
+        }
+    }
+
     public void transformClosureExpression(ClassNode classNode, ClosureExpression closureExpression) {
         if (closureExpression.getNodeMetaData(TRANSFORMED_MARKER) != null) return;
         ClassNode previousClassNode = this.currentClassNode;
+        Set<String> previousReserved = this.reservedParameterNames;
         try {
             this.currentClassNode = classNode;
+            // a local that the body declares belongs to the block scope of the body, which the check of the generated
+            // name does not walk, so the names of the locals are reserved with the parameters of the method
+            Set<String> reserved = new HashSet<>(previousReserved);
+            reserved.addAll(localNamesDeclaredIn(closureExpression.getCode()));
+            this.reservedParameterNames = reserved;
             List<String> propertyNames = AstPropertyResolveUtils.getPropertyNames(classNode);
             Statement code = closureExpression.getCode();
             BlockStatement newCode = new BlockStatement();
@@ -630,7 +664,33 @@ public class DetachedCriteriaTransformer extends ClassCodeVisitorSupport {
             }
         } finally {
             this.currentClassNode = previousClassNode;
+            this.reservedParameterNames = previousReserved;
         }
+    }
+
+    /**
+     * The names of the variables that a statement declares, at any depth, which the name of a generated variable must not repeat.
+     */
+    private static Set<String> localNamesDeclaredIn(Statement code) {
+        Set<String> names = new HashSet<>();
+        if (code != null) {
+            code.visit(new CodeVisitorSupport() {
+                @Override
+                public void visitDeclarationExpression(DeclarationExpression expression) {
+                    if (expression.isMultipleAssignmentDeclaration()) {
+                        for (Expression element : expression.getTupleExpression().getExpressions()) {
+                            if (element instanceof VariableExpression variable) {
+                                names.add(variable.getName());
+                            }
+                        }
+                    } else {
+                        names.add(expression.getVariableExpression().getName());
+                    }
+                    super.visitDeclarationExpression(expression);
+                }
+            });
+        }
+        return names;
     }
 
     private void addBlockStatementToNewQuery(BlockStatement blockStatement, BlockStatement newCode, boolean addAll, List<String> propertyNames, VariableScope variableScope) {
@@ -658,7 +718,7 @@ public class DetachedCriteriaTransformer extends ClassCodeVisitorSupport {
                         String aliasName = leftExpression.getText();
                         aliases.put(aliasName, currentClassNode);
                         arguments.addExpression(new ConstantExpression(aliasName));
-                        MethodCallExpression setAliasMethodCall = new MethodCallExpression(new VariableExpression("this"), "setAlias", arguments);
+                        MethodCallExpression setAliasMethodCall = new MethodCallExpression(generatedThis(), "setAlias", arguments);
                         newCode.addStatement(new ExpressionStatement(setAliasMethodCall));
                     }
                     newCode.addStatement(es);
@@ -671,7 +731,7 @@ public class DetachedCriteriaTransformer extends ClassCodeVisitorSupport {
                         String aliasName = leftExpression.getText();
                         aliases.put(aliasName, referencedProperty);
                         arguments.addExpression(new ConstantExpression(aliasName));
-                        MethodCallExpression createAliasMethodCall = new MethodCallExpression(new VariableExpression("this"), "createAlias", arguments);
+                        MethodCallExpression createAliasMethodCall = new MethodCallExpression(generatedThis(), "createAlias", arguments);
                         newCode.addStatement(new ExpressionStatement(createAliasMethodCall));
                     }
                     newCode.addStatement(es);
@@ -883,7 +943,7 @@ public class DetachedCriteriaTransformer extends ClassCodeVisitorSupport {
             arguments.addExpression(newClosureExpression);
             addBinaryExpressionToNewBody(propertyNames, currentBody, (BinaryExpression) subExpression, false, variableScope);
 
-            newCode.addStatement(new ExpressionStatement(new MethodCallExpression(new VariableExpression("this"), "not", arguments)));
+            newCode.addStatement(new ExpressionStatement(new MethodCallExpression(generatedThis(), "not", arguments)));
         } else {
             sourceUnit.getErrorCollector().addError(new LocatedMessage("You can only negate a binary expressions in queries.", Token.newString(not.getText(), not.getLineNumber(), not.getColumnNumber()), sourceUnit));
         }
@@ -961,7 +1021,7 @@ public class DetachedCriteriaTransformer extends ClassCodeVisitorSupport {
             newClosureExpression.setVariableScope(variableScope);
             arguments.addExpression(newClosureExpression);
             if (methodNameToCall != null) {
-                newCode.addStatement(new ExpressionStatement(new MethodCallExpression(new VariableExpression("this"), methodNameToCall, arguments)));
+                newCode.addStatement(new ExpressionStatement(new MethodCallExpression(generatedThis(), methodNameToCall, arguments)));
             } else {
                 List<Statement> statements = currentBody.getStatements();
                 for (Statement statement : statements) {
@@ -1000,7 +1060,7 @@ public class DetachedCriteriaTransformer extends ClassCodeVisitorSupport {
             constructorArgs.addExpression(new ConstructorCallExpression(criterionClassNode, criterionConstructorArguments));
             ConstructorCallExpression constructorCallExpression = new ConstructorCallExpression(FUNCTION_CALL_CRITERION, constructorArgs);
             newArgs.addExpression(constructorCallExpression);
-            newCode.addStatement(new ExpressionStatement(new MethodCallExpression(new VariableExpression("this"), "add", newArgs)));
+            newCode.addStatement(new ExpressionStatement(new MethodCallExpression(generatedThis(), "add", newArgs)));
         } else {
             sourceUnit.getErrorCollector().addError(new LocatedMessage("Unsupported operator [" + operator + "] used with function call [" + functionName + "] in query", Token.newString(functionName, rightExpression.getLineNumber(), rightExpression.getColumnNumber()), sourceUnit));
         }
@@ -1171,7 +1231,7 @@ public class DetachedCriteriaTransformer extends ClassCodeVisitorSupport {
                     ArgumentListExpression args = new ArgumentListExpression();
                     args.addExpression(new ConstantExpression(rootReference));
                     args.addExpression(new ConstantExpression(oppositeProperty.getText()));
-                    newCode.addStatement(new ExpressionStatement(new MethodCallExpression(new VariableExpression("this"), methodToCall, args)));
+                    newCode.addStatement(new ExpressionStatement(new MethodCallExpression(generatedThis(), methodToCall, args)));
                 }
 
             } else if (!variableScope.isReferencedLocalVariable(propertyName)) {
@@ -1233,9 +1293,31 @@ public class DetachedCriteriaTransformer extends ClassCodeVisitorSupport {
 
                         boolean validProperty = aggregatePropertyName != null && propertyNames.contains(aggregatePropertyName);
                         if (validProperty) {
-                            BlockStatement bs = (BlockStatement) ce.getCode();
-                            addProjectionToCurrentBody(bs, aggregateFunctionName, aggregatePropertyName, variableScope);
-                            rightExpression = new MethodCallExpression(new ConstructorCallExpression(getParameterizedDetachedCriteriaClassNode(null), new ArgumentListExpression(new ClassExpression(this.currentClassNode))), "build", new ArgumentListExpression(ce));
+                            // the closure takes the criteria it builds as its parameter and adds the projection to it, as the
+                            // closure of a comparison with an aggregate does: an explicit this in a statically compiled
+                            // closure, such as the @Where of a data service, is the service and not the criteria
+                            ClosureExpression projectionsClosure = projectionsOnParameter(aggregateFunctionName, aggregatePropertyName, variableScope, parameterNamesIn(ce.getCode()));
+                            BlockStatement bs = new BlockStatement();
+                            if (ce.getCode() != null) {
+                                // the criteria calls that the transformation generated name the criteria this closure builds: the
+                                // owner is searched first, so a call without a receiver is the call of the enclosing criteria
+                                ce.getCode().visit(new CriteriaCallReceiver(generatedReceivers));
+                            }
+                            if (ce.getCode() instanceof BlockStatement userBlock) {
+                                bs.addStatements(userBlock.getStatements());
+                            } else if (ce.getCode() != null) {
+                                bs.addStatement(ce.getCode());
+                            }
+                            bs.addStatements(((BlockStatement) projectionsClosure.getCode()).getStatements());
+                            ClosureExpression combined = new ClosureExpression(projectionsClosure.getParameters(), bs);
+                            // the scope of the closure of the application stays, with the variables it reads from the code around it
+                            VariableScope combinedScope = ce.getVariableScope() != null ? ce.getVariableScope() : projectionsClosure.getVariableScope();
+                            combinedScope.putDeclaredVariable(projectionsClosure.getParameters()[0]);
+                            combined.setVariableScope(combinedScope);
+                            MethodCallExpression buildCall = new MethodCallExpression(new ConstructorCallExpression(getParameterizedDetachedCriteriaClassNode(null), new ArgumentListExpression(new ClassExpression(this.currentClassNode))), "build", new ArgumentListExpression(combined));
+                            // a call on a new criteria, not on this: a statically compiled closure sends a call that has no receiver of its own to the service
+                            buildCall.setImplicitThis(false);
+                            rightExpression = buildCall;
                         }
                     }
                 }
@@ -1259,15 +1341,22 @@ public class DetachedCriteriaTransformer extends ClassCodeVisitorSupport {
 
                             boolean validProperty = aggregatePropertyName != null && propertyNames.contains(aggregatePropertyName);
                             if (validProperty) {
-                                ClosureAndArguments closureAndArguments = new ClosureAndArguments(variableScope);
-                                BlockStatement currentBody = closureAndArguments.getCurrentBody();
+                                if ("property".equals(aggregateFunctionName)) {
+                                    ClosureAndArguments closureAndArguments = new ClosureAndArguments(variableScope);
+                                    addProjectionToCurrentBody(closureAndArguments.getCurrentBody(), aggregateFunctionName, aggregatePropertyName, variableScope);
+                                    rightExpression = closureAndArguments.getClosureExpression();
 
-                                addProjectionToCurrentBody(currentBody, aggregateFunctionName, aggregatePropertyName, variableScope);
-
-                                rightExpression = closureAndArguments.getClosureExpression();
-
-                                if ("property".equals(aggregateFunctionName) && METHOD_TO_SUBQUERY_MAP.containsKey(methodToCall)) {
-                                    methodToCall = methodToCall + "All";
+                                    if (METHOD_TO_SUBQUERY_MAP.containsKey(methodToCall)) {
+                                        methodToCall = methodToCall + "All";
+                                    }
+                                } else {
+                                    // The closure takes the subquery as its parameter and calls projections on it. The
+                                    // @Where of a data service is compiled statically, and there the calls of a closure
+                                    // without that parameter resolve to the enclosing criteria, so the aggregate was
+                                    // added to the outer query. The criteria the closure is passed to builds the
+                                    // subquery when the query runs, of its own class, which can be a subclass of the
+                                    // class named where the query is written.
+                                    rightExpression = projectionsOnParameter(aggregateFunctionName, aggregatePropertyName, variableScope);
                                 }
                             } else {
                                 sourceUnit.getErrorCollector().addError(new LocatedMessage("Cannot use aggregate function " + aggregateFunctionName + " on property \"" + aggregatePropertyName + "\" - no such property on class " + this.currentClassNode.getName() + " exists.", Token.newString(propertyName, aggregateMethodCall.getLineNumber(), aggregateMethodCall.getColumnNumber()), sourceUnit));
@@ -1375,21 +1464,122 @@ public class DetachedCriteriaTransformer extends ClassCodeVisitorSupport {
             arguments.addExpression(new ConstantExpression(propertyName))
                     .addExpression(rightExpression);
         }
-        newCode.addStatement(new ExpressionStatement(new MethodCallExpression(new VariableExpression("this"), methodToCall, arguments)));
+        newCode.addStatement(new ExpressionStatement(new MethodCallExpression(generatedThis(), methodToCall, arguments)));
     }
 
     private void addProjectionToCurrentBody(BlockStatement currentBody, String functionName, String aggregatePropertyName, VariableScope variableScope) {
         ClosureAndArguments projectionsBody = new ClosureAndArguments(variableScope);
         ArgumentListExpression aggregateArgs = new ArgumentListExpression();
         aggregateArgs.addExpression(new ConstantExpression(aggregatePropertyName));
-        VariableExpression thisExpression = new VariableExpression("this");
+        VariableExpression thisExpression = generatedThis();
         projectionsBody.getCurrentBody().addStatement(new ExpressionStatement(new MethodCallExpression(thisExpression, functionName, aggregateArgs)));
         currentBody.addStatement(new ExpressionStatement(new MethodCallExpression(thisExpression, "projections", projectionsBody.getArguments())));
+    }
+
+    /**
+     * The name of the parameter of the generated closure, to which {@code $} is added for as long as the application declares it:
+     * as a variable of an enclosing scope, or as a parameter of the data service method that the closure is moved into, which
+     * {@link #transformClosureExpression(ClassNode, ClosureExpression, Collection)} is given. The compiler refuses to see the
+     * name declared twice.
+     */
+    private static final String SUBQUERY_PARAMETER_NAME = "$subquery";
+
+    /**
+     * A closure that adds the aggregate to the criteria it is called with:
+     * {@code { DetachedCriteria c -> c.getProjectionList().fn(property) }}. The call names its receiver: in a statically
+     * compiled closure, such as the {@code @Where} of a data service, a call without a receiver is not sent to the
+     * delegate, and the subquery is left without a projection. The receiver is the parameter of the closure, which no
+     * variable of the application can hide.
+     */
+    private String subqueryParameterName(VariableScope variableScope, Set<String> alsoReserved) {
+        String name = SUBQUERY_PARAMETER_NAME;
+        while (reservedParameterNames.contains(name) || alsoReserved.contains(name) || isDeclaredInScope(variableScope, name)) {
+            name = name + '$';
+        }
+        return name;
+    }
+
+    private static boolean isDeclaredInScope(VariableScope variableScope, String name) {
+        for (VariableScope scope = variableScope; scope != null; scope = scope.getParent()) {
+            if (scope.getDeclaredVariable(name) != null) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private ClosureExpression projectionsOnParameter(String functionName, String aggregatePropertyName, VariableScope variableScope) {
+        return projectionsOnParameter(functionName, aggregatePropertyName, variableScope, Collections.emptySet());
+    }
+
+    /**
+     * @param alsoReserved names of parameters of closures that the new closure encloses, which it must not repeat
+     */
+    private ClosureExpression projectionsOnParameter(String functionName, String aggregatePropertyName, VariableScope variableScope, Set<String> alsoReserved) {
+        // getProjectionList is declared by AbstractDetachedCriteria, so any criteria that builds the subquery fits the parameter
+        Parameter criteria = new Parameter(ClassHelper.makeWithoutCaching("org.grails.datastore.gorm.query.criteria.AbstractDetachedCriteria"), subqueryParameterName(variableScope, alsoReserved));
+        VariableScope scope = new VariableScope(variableScope);
+        scope.putDeclaredVariable(criteria);
+        MethodCallExpression projectionList = new MethodCallExpression(new VariableExpression(criteria), "getProjectionList",
+                new ArgumentListExpression());
+        projectionList.setImplicitThis(false);
+        MethodCallExpression aggregate = new MethodCallExpression(projectionList, functionName,
+                new ArgumentListExpression(new ConstantExpression(aggregatePropertyName)));
+        aggregate.setImplicitThis(false);
+        BlockStatement body = new BlockStatement();
+        body.addStatement(new ExpressionStatement(aggregate));
+        ClosureExpression closure = new ClosureExpression(new Parameter[]{criteria}, body);
+        closure.setVariableScope(scope);
+        return closure;
     }
 
     @Override
     protected SourceUnit getSourceUnit() {
         return this.sourceUnit;
+    }
+
+    /**
+     * The names of the parameters of the closures inside a statement, which a closure that encloses the statement must not repeat.
+     */
+    private static Set<String> parameterNamesIn(Statement code) {
+        Set<String> names = new HashSet<>();
+        if (code != null) {
+            code.visit(new CodeVisitorSupport() {
+                @Override
+                public void visitClosureExpression(ClosureExpression expression) {
+                    if (expression.getParameters() != null) {
+                        for (Parameter parameter : expression.getParameters()) {
+                            names.add(parameter.getName());
+                        }
+                    }
+                    super.visitClosureExpression(expression);
+                }
+            });
+        }
+        return names;
+    }
+
+    /**
+     * Gives the calls that the transformation generated, whose receiver is a variable of its own named this, the delegate
+     * of their closure as their receiver, which is the criteria that the closure is built into, also in the block of a
+     * disjunction inside it. A call the application wrote, a this included, is left as it is.
+     */
+    private static final class CriteriaCallReceiver extends CodeVisitorSupport {
+        private final Set<Expression> generatedReceivers;
+
+        private CriteriaCallReceiver(Set<Expression> generatedReceivers) {
+            this.generatedReceivers = generatedReceivers;
+        }
+
+        @Override
+        public void visitMethodCallExpression(MethodCallExpression call) {
+            Expression receiver = call.getObjectExpression();
+            if (generatedReceivers.contains(receiver)) {
+                call.setObjectExpression(new VariableExpression("delegate"));
+                call.setImplicitThis(false);
+            }
+            super.visitMethodCallExpression(call);
+        }
     }
 
     private class ClosureAndArguments {
