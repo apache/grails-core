@@ -51,3 +51,12 @@ grails:
     gorm:
         leftJoinAssociationSort: false
 ----
+
+* `grails.gorm.joinedHierarchyBelowAbstractRoot` - GORM for Hibernate 5 only. Whether an abstract base class that does not declare `tablePerHierarchy` is stored in joined tables when a direct subclass sets `tablePerHierarchy false`, so that no `class` column is created. It is `false` by default in Grails 8.1, which keeps the single table that the mapping of the base class selects. The setting applies to every datasource of the application. Grails 9 changes the default to `true` and Grails 10 removes the setting; an explicit `false` logs a warning at startup.
+
+[source,yaml]
+----
+grails:
+    gorm:
+        joinedHierarchyBelowAbstractRoot: true
+----

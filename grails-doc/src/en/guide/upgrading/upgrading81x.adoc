@@ -125,3 +125,29 @@ grails:
 ----
 
 An application that sets it to `false` logs a warning at startup, because Grails 9 removes the setting. See link:upgrading.html#compatibilitySettings[Compatibility Settings].
+
+==== 7. Hibernate 5 Places Joined Subclass Tables by Their Mapping and Reads Formulas of Subclasses
+
+Two changes to how the Hibernate 5 binder lays out a hierarchy, and one setting for a third.
+
+* A joined subclass is now created in the schema and catalog of its `table` mapping. The mapping of its base class is inherited, so a `table schema:` declared only on the base class now also places the table of the subclass, which Grails 8.0 created in the default schema.
+* A property of a joined or union subclass that has a `formula` is read from the formula and has no column in the table of the subclass, as in a root class or a single table hierarchy. This holds for an enum property too, which was given a column that held no value. An enum property with a `formula` in a root class changes the same way: it had a column that held no value, and it is read from the formula now.
+* `grails.gorm.joinedHierarchyBelowAbstractRoot` lets an abstract base class that does not declare `tablePerHierarchy` follow a direct subclass that sets `tablePerHierarchy false`, so the whole hierarchy is joined. In Grails 8.0 and in 8.1 by default the base class keeps a single table with a `class` discriminator column, and a subclass below the joined one cannot be loaded through an association.
+
+===== Required Actions
+
+For most applications **no changes are required**: the setting is `false` by default in Grails 8.1, and a hierarchy keeps its Grails 8.0 layout. Grails 9 changes its default to `true`, and Grails 10 removes the setting. An application that sets it to `false` explicitly logs a warning at startup. See link:upgrading.html#compatibilitySettings[Compatibility Settings].
+
+To lay out the hierarchies below an abstract base class as joined tables now, set the setting to `true`:
+
+[source,yaml]
+.grails-app/conf/application.yml
+----
+grails:
+    gorm:
+        joinedHierarchyBelowAbstractRoot: true
+----
+
+With `true`, an application with a managed schema that has an abstract base class with a subclass that sets `tablePerHierarchy false` needs a table for that subclass, without the columns it kept on the base class table, and has to move its rows. A base class that declares `tablePerHierarchy true` keeps its single table with either value of the setting.
+
+Check joined subclasses whose base class declares a `table schema:` or `catalog:` and that declare none of their own: their tables are now created there.
