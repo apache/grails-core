@@ -71,6 +71,9 @@ println "Rendering ${results.size()} Accounts of ${results.totalCount}"
 ----
 
 
+A domain property mapped with `fetch: 'join'` on a to-one association, for example `destination fetch: 'join'`, is also loaded in the same select by `findAll()`, `list()` and criteria queries, so reading it for each row does not run one extra query per row.
+
+
 === Description
 
 
