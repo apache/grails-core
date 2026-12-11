@@ -36,6 +36,7 @@ class FeatureAdditionYamlKeysSpec extends AbstractFeatureAdditionSpec {
     static final String TOP_LEVEL = 'the project and the feature each have the top-level key quartz.autoStartup in one document of this file, in different places'
     static final String SETTING = 'the project and the feature each have the setting quartz.autoStartup in one document of this file, in different places or ' +
             'written in different ways'
+    static final String OVERRIDDEN = 'what the feature sets would count in the place of 1 setting the project has in this file, in an environment both are read in'
 
     @Unroll
     void "the key of the feature that the project has #written is a conflict, and nothing is written"() {
@@ -101,18 +102,32 @@ class FeatureAdditionYamlKeysSpec extends AbstractFeatureAdditionSpec {
         'a key of a map in a list'            | 'mine:\n  - quartz.autoStartup: false\n'
     }
 
-    void "the key in another document of the file is no conflict"() {
-        given:
+    void "the key in an earlier document of the file, which the document the feature's line goes into would take the place of, is a conflict, and nothing is written"() {
+        given: 'the setting of the feature, off, in a document before the one the generator writes'
         ProjectGenerator generator = generator()
         Path project = create(generator, 'app', [])
         File configuration = project.resolve(CONFIGURATION).toFile()
         configuration.text = "'quartz.autoStartup': false\n---\n" + configuration.text
+        Map<String, String> before = tree(project)
+
+        expect: 'the application has it off'
+        ['development', 'test', 'production'].every { String environment -> effective(configuration.text, environment).get('quartz.autoStartup') == false }
 
         when:
         ChangePlan plan = planOf(generator, project)
 
-        then:
-        plan.conflicts.isEmpty()
+        then: 'merged by its lines the file would have the feature turn it on in the later document, which Grails reads over the earlier one'
+        plan.conflicts*.path == [CONFIGURATION]
+        plan.conflicts[0].reason == OVERRIDDEN
+        plan.conflicts[0].details[0] == '    quartz.autoStartup, which the project sets in document 1, and the feature in document 2'
+
+        when:
+        plan.apply()
+
+        then: 'the file is as it was, and the application has the setting off'
+        thrown(IllegalStateException)
+        tree(project) == before
+        ['development', 'test', 'production'].every { String environment -> effective(configuration.text, environment).get('quartz.autoStartup') == false }
     }
 
     void "a file of the project that is not YAML that reads is looked at by its lines, as far as that goes"() {
