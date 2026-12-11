@@ -5581,3 +5581,24 @@ that were added to the descriptor by hand.
 * A plugin built from clean is unaffected.
 * A build that cleaned the plugin to get all of its artefacts registered no longer needs to.
 * No setting keeps the earlier result, which differed from a clean build of the same sources.
+
+==== Bulk deleteAll and updateAll Write More Query Shapes
+
+With GORM for Hibernate 7, a bulk statement cannot join, so these query shapes are now written as subqueries instead of being refused or corrupting the parameters of the criteria after them:
+
+* a to-one association: an association block (`owner { eq('name', 'Ned') }`), a path (`eq('owner.name', 'Ned')`, `where { owner.name == 'Ned' }`) or an alias made with `createAlias('owner', 'o')`;
+* `exists` and `notExists`; and
+* `sqlRestriction`, including `{alias}` and `?` values.
+
+The statement writes the rows that `list()` returns for the same query. A row with no associated row is left out when the query reads the association with an inner join, even if it matches another branch of an `or`: `Pet.where { owner.name == 'Ned' || weight > 40 }.deleteAll()` keeps a heavy pet that has no owner, as `list()` does not return it. A join requested on the query with `join('owner', JoinType.LEFT)` keeps such a row. With GORM for Hibernate 7, `join('owner', JoinType.INNER)` leaves out a row without an owner even when no criterion names the association, as `list()` does.
+
+These are refused with an `InvalidDataAccessResourceUsageException`, and nothing is written:
+
+* an association that holds many (`pets { ... }`);
+* an association block without criteria inside `or` or `not`;
+* through a left join, anything but a comparison with a value (`eq`, `ne`, `gt`, `ge`, `lt`, `le`, `between`, `like`, `ilike`, `in` with a list) or with another property, because a row without the association may match it;
+* a comparison with `null` on a property of an association (use `isNull` or `isNotNull`);
+* a right join, a left join requested for a path through more than one association, and a join type requested inside an association block; and
+* an alias made with `createAlias` for a path through more than one association (`createAlias('owner.address', 'a')`).
+
+A bulk statement does not update the entities already loaded in the session. Clear or refresh them before reading them again.

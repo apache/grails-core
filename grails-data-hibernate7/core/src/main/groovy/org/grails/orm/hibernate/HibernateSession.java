@@ -57,6 +57,7 @@ import org.springframework.dao.InvalidDataAccessResourceUsageException;
 import org.springframework.transaction.TransactionDefinition;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
 
+import grails.gorm.DetachedCriteria;
 import org.grails.datastore.gorm.query.criteria.AbstractDetachedCriteria;
 import org.grails.datastore.gorm.timestamp.DefaultTimestampProvider;
 import org.grails.datastore.mapping.core.AbstractAttributeStoringSession;
@@ -70,6 +71,7 @@ import org.grails.datastore.mapping.model.types.Association;
 import org.grails.datastore.mapping.model.types.Basic;
 import org.grails.datastore.mapping.model.types.Embedded;
 import org.grails.datastore.mapping.model.types.ToMany;
+import org.grails.datastore.mapping.model.types.ToOne;
 import org.grails.datastore.mapping.proxy.ProxyHandler;
 import org.grails.datastore.mapping.query.Query;
 import org.grails.datastore.mapping.query.api.QueryAliasAwareSession;
@@ -89,6 +91,8 @@ import org.grails.orm.hibernate.query.HibernateHqlQueryCreator;
 import org.grails.orm.hibernate.query.HibernateQuery;
 import org.grails.orm.hibernate.query.HqlQueryContext;
 import org.grails.orm.hibernate.query.MutationHqlQuery;
+import org.grails.orm.hibernate.query.SqlRestriction;
+import org.grails.orm.hibernate.query.SqlRestrictionHqlRenderer;
 
 /**
  * Session implementation that wraps a Hibernate {@link org.hibernate.Session}.
@@ -98,6 +102,11 @@ import org.grails.orm.hibernate.query.MutationHqlQuery;
  */
 @SuppressWarnings({"rawtypes", "PMD.DataflowAnomalyAnalysis", "PMD.AvoidDuplicateLiterals"})
 public class HibernateSession extends AbstractAttributeStoringSession implements QueryAliasAwareSession {
+
+    static {
+        // A bulk delete or update is written as HQL by JpaQueryBuilder, which does not know SqlRestriction.
+        JpaQueryBuilder.registerHqlRenderer(SqlRestriction.class, new SqlRestrictionHqlRenderer());
+    }
 
     /**
      * The number of identifiers that a delete by identifiers deletes with one statement, below the number of
@@ -345,9 +354,12 @@ public class HibernateSession extends AbstractAttributeStoringSession implements
     public long deleteAll(final QueryableCriteria criteria) {
         rejectPagination(criteria, "deleteAll()");
         return getHibernateTemplate().execute((GrailsHibernateTemplate.HibernateCallback<Integer>) session -> {
-            JpaQueryBuilder builder = new JpaQueryBuilder(criteria);
+            JpaQueryBuilder builder = new JpaQueryBuilder(requireFetchJoins(criteria));
             builder.setConversionService(getMappingContext().getConversionService());
             builder.setHibernateCompatible(true);
+            if (requestsRightJoin(criteria)) {
+                return modifyByIdentifiers(session, criteria, null);
+            }
             JpaQueryInfo built = builder.buildDelete();
             if (hasRequestedSubqueryJoin(criteria.getCriteria()) || joinsSiblingTable(criteria)) {
                 return modifyByIdentifiers(session, criteria, null);
@@ -426,6 +438,31 @@ public class HibernateSession extends AbstractAttributeStoringSession implements
         }
         throw new InvalidDataAccessResourceUsageException(operation + " cannot limit the rows it writes to, " +
                 "so it does not support " + unsupported + "; remove it or select the ids first");
+    }
+
+    /**
+     * A read fetches an association that has a requested inner join with the entity, which leaves out a row without
+     * it, whether or not a criterion names the association. A bulk statement cannot fetch, so it requires the
+     * association with a criterion.
+     */
+    private static QueryableCriteria<?> requireFetchJoins(QueryableCriteria<?> criteria) {
+        QueryableCriteria<?> materialized = criteria.materializeLazyCriteria();
+        if (!(materialized instanceof DetachedCriteria<?> detached) || !detached.getJoinTypes().containsValue(JoinType.INNER)) {
+            return materialized;
+        }
+        DetachedCriteria<?> required = (DetachedCriteria<?>) detached.clone();
+        detached.getJoinTypes().forEach((path, joinType) -> {
+            PersistentProperty property = detached.getPersistentEntity().getPropertyByName(path);
+            if (joinType == JoinType.INNER && property instanceof Association<?> association && !(association instanceof Embedded)) {
+                if (association instanceof ToMany && association instanceof HibernatePersistentProperty mapped &&
+                        !HibernateToManyProperty.isBoundAsCollection(mapped)) {
+                    // a collection that is mapped to a column of its owner, as a serializable one is, has nothing to join
+                    return;
+                }
+                required.add(association instanceof ToOne ? new Query.IsNotNull(path) : new Query.IsNotEmpty(path));
+            }
+        });
+        return required;
     }
 
     private MutationQuery createMutationQuery(Session session, JpaQueryInfo jpaQueryInfo) {
@@ -533,6 +570,16 @@ public class HibernateSession extends AbstractAttributeStoringSession implements
         return changed;
     }
 
+    /**
+     * Whether the criteria request a right join. An update or a delete cannot join, and a right join also lists a
+     * null for a row without an instance, so the identifiers of the instances it returns are selected first.
+     */
+    private static boolean requestsRightJoin(QueryableCriteria<?> criteria) {
+        // the join types of criteria that are evaluated when they are used are known only after they are
+        return criteria.materializeLazyCriteria() instanceof AbstractDetachedCriteria<?> detached &&
+                detached.getJoinTypes().containsValue(JoinType.RIGHT);
+    }
+
     private boolean hasRequestedSubqueryJoin(List<Query.Criterion> criteria) {
         for (Query.Criterion criterion : criteria) {
             if (criterion instanceof Query.Junction junction && hasRequestedSubqueryJoin(junction.getCriteria())) {
@@ -607,7 +654,7 @@ public class HibernateSession extends AbstractAttributeStoringSession implements
             return query;
         }
         StringBuilder restricted = new StringBuilder(query);
-        boolean hasWhereClause = !criteria.getCriteria().isEmpty();
+        boolean hasWhereClause = hasTopLevelWhere(query);
         int index = 0;
         for (Map.Entry<String, JoinType> requestedJoin : detachedCriteria.getJoinTypes().entrySet()) {
             if (requestedJoin.getValue() == null || requestedJoin.getValue() == JoinType.LEFT) {
@@ -621,6 +668,25 @@ public class HibernateSession extends AbstractAttributeStoringSession implements
             }
         }
         return restricted.toString();
+    }
+
+    /**
+     * Whether the query of an update or a delete has a {@code WHERE} clause of its own, outside any subquery. The
+     * built query says so: the criteria of the query it was built from may not have been evaluated yet.
+     */
+    private static boolean hasTopLevelWhere(String query) {
+        int depth = 0;
+        for (int i = 0; i < query.length(); i++) {
+            char c = query.charAt(i);
+            if (c == '(') {
+                depth++;
+            } else if (c == ')') {
+                depth--;
+            } else if (depth == 0 && c == ' ' && query.startsWith(" WHERE ", i)) {
+                return true;
+            }
+        }
+        return false;
     }
 
     /**
@@ -778,7 +844,7 @@ public class HibernateSession extends AbstractAttributeStoringSession implements
     public long updateAll(final QueryableCriteria criteria, final Map<String, Object> properties) {
         rejectPagination(criteria, "updateAll()");
         return getHibernateTemplate().execute((GrailsHibernateTemplate.HibernateCallback<Integer>) session -> {
-            JpaQueryBuilder builder = new JpaQueryBuilder(criteria);
+            JpaQueryBuilder builder = new JpaQueryBuilder(requireFetchJoins(criteria));
             builder.setConversionService(getMappingContext().getConversionService());
             builder.setHibernateCompatible(true);
             GrailsHibernatePersistentEntity targetEntity = (GrailsHibernatePersistentEntity) criteria.getPersistentEntity();
@@ -791,6 +857,9 @@ public class HibernateSession extends AbstractAttributeStoringSession implements
                 properties.put(GormProperties.LAST_UPDATED, timestampProvider.createTimestamp(type));
             }
 
+            if (requestsRightJoin(criteria)) {
+                return modifyByIdentifiers(session, criteria, properties);
+            }
             JpaQueryInfo built = builder.buildUpdate(properties);
             if (hasRequestedSubqueryJoin(criteria.getCriteria()) || joinsSiblingTable(criteria)) {
                 return modifyByIdentifiers(session, criteria, properties);

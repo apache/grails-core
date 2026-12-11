@@ -35,4 +35,13 @@ public interface AssociationCriteria {
     Association getAssociation();
 
     List<Query.Criterion> getCriteria();
+
+    /**
+     * @return The path of the association from the entity the criteria are added to, which has more than one name
+     * only for an alias of a path through several associations
+     * @since 8.0.1
+     */
+    default String getAssociationPath() {
+        return getAssociation().getName();
+    }
 }
