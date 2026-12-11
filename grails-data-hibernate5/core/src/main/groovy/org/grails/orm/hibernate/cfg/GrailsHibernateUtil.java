@@ -303,8 +303,7 @@ public class GrailsHibernateUtil extends HibernateRuntimeUtils {
                 return;
             }
             associationPath = associationPath == null ? sortHead : associationPath + '.' + sortHead;
-            criteria = getOrCreateSortCriteria(c, criteria, associationPath, sortHead, persistentProperty instanceof ToMany,
-                    isLeftJoinAssociationSort(persistentProperty.getOwner()));
+            criteria = getOrCreateSortCriteria(c, criteria, associationPath, sortHead, persistentProperty instanceof ToMany);
             currentClass = ((Association) persistentProperty).getAssociatedEntity().getJavaClass();
             GrailsHibernateUtil.cacheCriteriaByMapping(datastore, currentClass, criteria);
             property = property.substring(firstDotPos + 1);
@@ -334,20 +333,16 @@ public class GrailsHibernateUtil extends HibernateRuntimeUtils {
      * because the count of a paged list recreates each join from the root criteria by its path, and
      * an association after the first one on the path is joined through the alias of the join before
      * it, so that Hibernate does not read the first association of the path as an alias of the same
-     * name. Without the <code>grails.gorm.leftJoinAssociationSort</code> setting it is an inner join.
-     * With the setting it is a left join, so that the sort keeps the rows where the association is
-     * null, and a collection is joined without being fetched, unless the query fetches it: see
+     * name. It is a left join, so that the sort keeps the rows where the association is null, and a
+     * collection is joined without being fetched, unless the query fetches it: see
      * {@link #keepsSortedCollectionUnfetched(Criteria, String)} and
      * {@link #deferSortedCollectionFetches(Criteria)}.
      */
-    private static Criteria getOrCreateSortCriteria(Criteria root, Criteria parent, String associationPath, String associationName, boolean collection,
-                                                    boolean leftJoin) {
+    private static Criteria getOrCreateSortCriteria(Criteria root, Criteria parent, String associationPath, String associationName,
+                                                    boolean collection) {
         Criteria existing = findCriteria(root, associationPath);
         if (existing != null) {
             return existing;
-        }
-        if (!leftJoin) {
-            return root.createCriteria(getJoinPath(parent, associationPath, associationName), newJoinAlias(root, associationPath, "_sort"), JoinType.INNER_JOIN);
         }
         Criteria join = root.createCriteria(getJoinPath(parent, associationPath, associationName), newJoinAlias(root, associationPath, "_sort"), JoinType.LEFT_OUTER_JOIN);
         if (collection && keepsSortedCollectionUnfetched(root, associationPath)) {
@@ -774,6 +769,20 @@ public class GrailsHibernateUtil extends HibernateRuntimeUtils {
     }
 
     /**
+     * Returns the association path of the join that the criteria have under an alias, whichever part
+     * of the query made the join.
+     *
+     * @param root The root criteria
+     * @param alias The alias of the join
+     * @return The path of the association from the root entity, or null when no join of the criteria has the alias
+     */
+    public static String getJoinPath(Criteria root, String alias) {
+        CriteriaImpl criteria = getRootCriteria(root);
+        Criteria join = criteria != null ? findCriteriaByAlias(criteria, alias) : null;
+        return join instanceof CriteriaImpl.Subcriteria ? getWholePath(criteria, (CriteriaImpl.Subcriteria) join) : null;
+    }
+
+    /**
      * Returns the criteria that the root criteria have for an association path, or null.
      */
     private static CriteriaImpl.Subcriteria findCriteria(Criteria root, String associationPath) {
@@ -828,21 +837,6 @@ public class GrailsHibernateUtil extends HibernateRuntimeUtils {
         String rootAlias = criteria.getAlias();
         String path = rootAlias != null && !associationPath.startsWith(rootAlias + '.') ? rootAlias + '.' + associationPath : associationPath;
         return criteria.getFetchMode(path);
-    }
-
-    /**
-     * Whether a sort by a property of an association joins the association with a left join, so that the
-     * sort keeps the instances whose association is null. That is the case when the
-     * <code>grails.gorm.leftJoinAssociationSort</code> setting is enabled. The association is otherwise
-     * joined with an inner join.
-     *
-     * @param entity an entity of the datastore that runs the query
-     * @return whether a sort joins an association with a left join
-     * @since 7.0.18
-     */
-    public static boolean isLeftJoinAssociationSort(PersistentEntity entity) {
-        return entity != null && entity.getMappingContext() instanceof HibernateMappingContext &&
-                ((HibernateMappingContext) entity.getMappingContext()).isLeftJoinAssociationSort();
     }
 
     /**

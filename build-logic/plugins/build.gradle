@@ -86,6 +86,11 @@ tasks.named('test') {
     inputs.file(layout.projectDirectory.file('../../grails-forge/settings.gradle'))
             .withPropertyName('forgeSettings')
             .withPathSensitivity(PathSensitivity.NONE)
+    // SharedTestConfigSpec applies these files of the root build to its fixtures
+    inputs.files(layout.projectDirectory.files(
+            '../../gradle/test-config.gradle', '../../gradle/hibernate7-test-config.gradle', '../../gradle.properties'))
+            .withPropertyName('sharedTestConfig')
+            .withPathSensitivity(PathSensitivity.RELATIVE)
 }
 
 gradlePlugin {

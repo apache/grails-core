@@ -45,6 +45,7 @@ import org.hibernate.Criteria;
 import org.hibernate.FetchMode;
 import org.hibernate.LockMode;
 import org.hibernate.Metamodel;
+import org.hibernate.QueryException;
 import org.hibernate.Session;
 import org.hibernate.SessionFactory;
 import org.hibernate.TypeHelper;
@@ -65,6 +66,8 @@ import org.hibernate.criterion.SimpleExpression;
 import org.hibernate.criterion.Subqueries;
 import org.hibernate.engine.spi.SessionFactoryImplementor;
 import org.hibernate.internal.CriteriaImpl;
+import org.hibernate.persister.entity.EntityPersister;
+import org.hibernate.persister.entity.PropertyMapping;
 import org.hibernate.transform.ResultTransformer;
 import org.hibernate.type.ManyToOneType;
 import org.hibernate.type.Type;
@@ -1567,7 +1570,7 @@ public abstract class AbstractHibernateCriteriaBuilder extends GroovyObjectSuppo
      */
     private void requestOrder(String propertyName, Function<String, Order> orderFactory) {
         String[] tokens = propertyName.split("\\.");
-        if (tokens.length == 1 || datastore == null || tokens.length == 2 && aliasMap.containsValue(tokens[0]) || isAssociationIdentifier(targetClass, tokens)) {
+        if (tokens.length == 1 || datastore == null || tokens.length == 2 && aliasMap.containsValue(tokens[0]) || isAssociationIdentifier(targetClass, tokens, true)) {
             // a property of the queried class, a path from an alias, or a path that needs no join
             requestedOrders.add(new RequestedOrder(orderFactory.apply(calculatePropertyName(propertyName))));
         }
@@ -1580,11 +1583,14 @@ public abstract class AbstractHibernateCriteriaBuilder extends GroovyObjectSuppo
      * Whether the path is the identifier of an association to a single instance whose foreign key the
      * queried class has. Hibernate reads it from the foreign key, so the association is not joined for
      * an order by it. A projection that groups by the same path, or is distinct on it, reads the foreign
-     * key as well, and a database only accepts an order by what such a projection selects. The foreign
-     * key of a one-to-one that the other class refers back with, such as a {@code hasOne}, is in the
-     * table of the other class, so such an association is joined.
+     * key as well, and a database only accepts an order by what such a projection selects. Hibernate
+     * also reads the identifier under the name <code>id</code>, whatever the name of the identifier
+     * property, and reads a composite identifier and each of its properties. An order uses those
+     * names as well; the joins of a <code>sort</code> argument are made by the name of the identifier
+     * property only. The foreign key of a one-to-one that the other class refers back with, such as a
+     * {@code hasOne}, is in the table of the other class, so such an association is joined.
      */
-    private boolean isAssociationIdentifier(Class<?> owner, String[] tokens) {
+    private boolean isAssociationIdentifier(Class<?> owner, String[] tokens, boolean order) {
         if (tokens.length != 2) {
             return false;
         }
@@ -1593,13 +1599,31 @@ public abstract class AbstractHibernateCriteriaBuilder extends GroovyObjectSuppo
         if (!(property instanceof ToOne) || property instanceof Embedded) {
             return false;
         }
-        PersistentEntity associatedEntity = ((ToOne) property).getAssociatedEntity();
-        PersistentProperty identity = associatedEntity != null ? associatedEntity.getIdentity() : null;
-        if (identity == null || !identity.getName().equals(tokens[1])) {
+        EntityPersister persister = ((SessionFactoryImplementor) sessionFactory).getMetamodel().entityPersister(owner.getName());
+        if (!(persister.getPropertyType(tokens[0]) instanceof ManyToOneType)) {
             return false;
         }
-        Type type = ((SessionFactoryImplementor) sessionFactory).getMetamodel().entityPersister(owner.getName()).getPropertyType(tokens[0]);
-        return type instanceof ManyToOneType;
+        PersistentEntity associatedEntity = ((ToOne) property).getAssociatedEntity();
+        PersistentProperty identity = associatedEntity != null ? associatedEntity.getIdentity() : null;
+        return identity != null && identity.getName().equals(tokens[1]) || order && isMappedPath(persister, tokens[0] + '.' + tokens[1]);
+    }
+
+    /**
+     * Whether Hibernate maps the path for the class of the persister, and so resolves it without a
+     * join. Below an association to a single instance it maps only what the foreign key holds: the
+     * identifier, or the unique key that the foreign key refers to.
+     */
+    private static boolean isMappedPath(EntityPersister persister, String path) {
+        if (!(persister instanceof PropertyMapping)) {
+            return false;
+        }
+        try {
+            ((PropertyMapping) persister).toType(path);
+            return true;
+        }
+        catch (QueryException e) {
+            return false;
+        }
     }
 
     /**
@@ -1611,11 +1635,50 @@ public abstract class AbstractHibernateCriteriaBuilder extends GroovyObjectSuppo
      */
     private void applyRequestedOrders() {
         for (RequestedOrder requested : requestedOrders) {
-            Order order = requested.order != null ? requested.order :
-                    requested.orderFactory.apply(calculateOrderPropertyName(requested));
+            Order order;
+            if (requested.order != null) {
+                order = requested.order;
+            }
+            else {
+                order = requested.orderFactory.apply(isResolvedThroughCriteriaAlias(requested) ?
+                        String.join(".", requested.tokens) : calculateOrderPropertyName(requested, true));
+            }
             addOrderInternal(criteria, order);
         }
         requestedOrders.clear();
+    }
+
+    /**
+     * Whether Hibernate resolves an order of the queried class through the alias that the path starts
+     * with: the alias of a join that the criteria made with the <code>createAlias</code> methods of the
+     * Hibernate criteria, such as the one that takes a Hibernate <code>JoinType</code>, which the builder
+     * does not record. Hibernate reads the first part of a path as such an alias, whatever association
+     * the alias joins, and resolves the rest when it maps it for the aliased class: a property, or the
+     * identifier of an association whose foreign key the aliased class has, as in
+     * <code>order('author.publisher.id')</code> after
+     * <code>createAlias('author', 'author', JoinType.LEFT_OUTER_JOIN)</code>, which it reads from the
+     * foreign key without a join of the association. A path that Hibernate does not map for the aliased
+     * class, such as a property of another association, is resolved by the builder, which joins the
+     * association. So is the identifier of an association that the criteria already join, when the
+     * alias has the name of the association that it joins: it is ordered by the identifier of that
+     * join, as a distinct projection of the join selects it.
+     */
+    private boolean isResolvedThroughCriteriaAlias(RequestedOrder requested) {
+        String[] tokens = requested.tokens;
+        if (requested.alias != null || !requested.associationPath.isEmpty() || aliasMap.containsValue(tokens[0])) {
+            return false;
+        }
+        String joinPath = GrailsHibernateUtil.getJoinPath(criteria, tokens[0]);
+        if (joinPath == null || tokens.length > 2 && tokens[0].equals(joinPath) && GrailsHibernateUtil.getJoinAlias(criteria, joinPath + '.' + tokens[1]) != null) {
+            return false;
+        }
+        PersistentEntity entity = datastore.getMappingContext().getPersistentEntity(targetClass.getName());
+        for (String association : joinPath.split("\\.")) {
+            PersistentProperty property = entity != null ? entity.getPropertyByName(association) : null;
+            entity = property instanceof Association ? ((Association) property).getAssociatedEntity() : null;
+        }
+        return entity != null && isMappedPath(((SessionFactoryImplementor) sessionFactory).getMetamodel().entityPersister(entity.getName()),
+                String.join(".", Arrays.copyOfRange(tokens, 1, tokens.length)));
     }
 
     /**
@@ -1641,7 +1704,7 @@ public abstract class AbstractHibernateCriteriaBuilder extends GroovyObjectSuppo
             for (Map.Entry<String, JoinType> requested : requestedJoinTypes.entrySet()) {
                 // Sibling paths can share an implied left join; the resolver chooses each remaining join's type.
                 if (requested.getValue() == JoinType.LEFT && (requested.getKey() + '.').startsWith(firstAssociation)) {
-                    calculateOrderPropertyName(new RequestedOrder(sortProperty.split("\\."), Order::asc, targetClass, "", null));
+                    calculateOrderPropertyName(new RequestedOrder(sortProperty.split("\\."), Order::asc, targetClass, "", null), false);
                     break;
                 }
             }
@@ -1652,15 +1715,14 @@ public abstract class AbstractHibernateCriteriaBuilder extends GroovyObjectSuppo
      * Qualifies the property of an order with the alias that Hibernate resolves it through. A property
      * of an association is resolved through the alias of the join of the association: a join that the
      * criteria already have for the association is used, and an association that they do not join is
-     * joined for the order. Without the <code>grails.gorm.leftJoinAssociationSort</code> setting it is
-     * joined with an inner join unless a left join is explicitly requested. With the setting it is joined with a left join, so that the order
-     * keeps the rows where the association is null, and a collection is joined without being fetched,
+     * joined for the order. It is joined with a left join, so that the order keeps the rows where the
+     * association is null, and a collection is joined without being fetched,
      * since a row limit would leave elements out of it, unless the query fetches it or another
      * collection: see {@link GrailsHibernateUtil#keepsSortedCollectionUnfetched(Criteria, String)}. An association
      * after the first one on the path is joined through the alias of the join before it, so that
      * Hibernate does not read the first association of the path as an alias of the same name.
      */
-    private String calculateOrderPropertyName(RequestedOrder requested) {
+    private String calculateOrderPropertyName(RequestedOrder requested, boolean order) {
         String[] tokens = requested.tokens;
         PersistentEntity entity = datastore.getMappingContext().getPersistentEntity(requested.targetClass.getName());
         String associationPath = requested.associationPath;
@@ -1678,7 +1740,7 @@ public abstract class AbstractHibernateCriteriaBuilder extends GroovyObjectSuppo
                 associationPath = aliased.getKey();
                 alias = tokens[0];
                 tokens = Arrays.copyOfRange(tokens, 1, tokens.length);
-                if (isAssociationIdentifier(entity.getJavaClass(), tokens)) {
+                if (isAssociationIdentifier(entity.getJavaClass(), tokens, order)) {
                     return alias + '.' + String.join(".", tokens);
                 }
                 break;
@@ -1700,15 +1762,14 @@ public abstract class AbstractHibernateCriteriaBuilder extends GroovyObjectSuppo
                 aliasMap.put(associationPath, alias);
                 String joinPath = parentAlias != null ? parentAlias + '.' + tokens[i] : associationPath;
                 boolean requestedLeftJoin = isRequestedLeftSortJoin(associationPath);
-                boolean leftJoin = requestedLeftJoin || GrailsHibernateUtil.isLeftJoinAssociationSort(property.getOwner());
                 CriteriaImpl root = criteria instanceof CriteriaImpl ? (CriteriaImpl) criteria : null;
                 boolean pagedCollection = requestedLeftJoin && property instanceof ToMany && root != null &&
                         (root.getMaxResults() != null || root.getFirstResult() != null && root.getFirstResult() > 0);
                 // Hibernate fetches an unrestricted left collection join even with FetchMode.SELECT.
                 // A neutral with-clause keeps it a sort join and leaves the collection to load separately.
-                criteria.createAlias(joinPath, alias, leftJoin ? org.hibernate.sql.JoinType.LEFT_OUTER_JOIN : org.hibernate.sql.JoinType.INNER_JOIN,
+                criteria.createAlias(joinPath, alias, org.hibernate.sql.JoinType.LEFT_OUTER_JOIN,
                         pagedCollection ? Restrictions.sqlRestriction("1=1") : null);
-                if (leftJoin && property instanceof ToMany && GrailsHibernateUtil.keepsSortedCollectionUnfetched(criteria, associationPath)) {
+                if (property instanceof ToMany && GrailsHibernateUtil.keepsSortedCollectionUnfetched(criteria, associationPath)) {
                     GrailsHibernateUtil.keepCollectionUnfetched(criteria, alias);
                 }
             }
