@@ -575,7 +575,9 @@ public class HibernateSession extends AbstractAttributeStoringSession implements
      * null for a row without an instance, so the identifiers of the instances it returns are selected first.
      */
     private static boolean requestsRightJoin(QueryableCriteria<?> criteria) {
-        return criteria instanceof AbstractDetachedCriteria<?> detached && detached.getJoinTypes().containsValue(JoinType.RIGHT);
+        // the join types of criteria that are evaluated when they are used are known only after they are
+        return criteria.materializeLazyCriteria() instanceof AbstractDetachedCriteria<?> detached &&
+                detached.getJoinTypes().containsValue(JoinType.RIGHT);
     }
 
     private boolean hasRequestedSubqueryJoin(List<Query.Criterion> criteria) {
