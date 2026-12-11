@@ -23,29 +23,24 @@ import org.apache.grails.data.hibernate5.core.GrailsDataHibernate5TckManager
 import org.apache.grails.data.testing.tck.base.GrailsDataTckSpec
 import org.grails.orm.hibernate.dialect.SupportedDatabase
 import org.hibernate.engine.spi.SessionFactoryImplementor
+import org.testcontainers.containers.JdbcDatabaseContainer
 import spock.lang.IgnoreIf
-import spock.lang.Shared
 
 /**
  * The H2 rows run everywhere; a row that starts a container is skipped when no Docker daemon answers the client that starts
- * it, and the Db2 rows are skipped on arm64 machines, as IBM publishes the image for amd64 only.
+ * it, and the Db2 rows are skipped on arm64 machines, as IBM publishes the image for amd64 only. A row starts the container
+ * of its database and stops it in its own {@code cleanup:} block, after the datastore it used is closed, whether it passes or fails.
  */
 class RLikeSpec extends GrailsDataTckSpec<GrailsDataHibernate5TckManager> {
-
-    @Shared postgres = DatabaseContainers.POSTGRES
-    @Shared mysql = DatabaseContainers.MYSQL
-    @Shared mariadb = DatabaseContainers.MARIADB
-    @Shared oracle = DatabaseContainers.ORACLE
-    @Shared db2 = DatabaseContainers.DB2
-    @Shared cockroach = DatabaseContainers.COCKROACH
 
     void setupSpec() {
         manager.registerDomainClasses(RlikeFoo)
     }
 
-    @IgnoreIf({ data.container != null && (!DatabaseContainers.isDockerAvailable() || (data.db == 'DB2' && System.getProperty('os.arch') in ['aarch64', 'arm64'])) })
-    void "test rlike works with #db"() {
+    @IgnoreIf({ data.db != 'H2' && (!DatabaseContainers.isDockerAvailable() || (data.db == 'DB2' && System.getProperty('os.arch') in ['aarch64', 'arm64'])) })
+    void "test rlike on #db matches the pattern, and #expected of Alice, alice and bob for ^al.*"() {
         given:
+        JdbcDatabaseContainer<?> container = db == 'H2' ? null : DatabaseContainers.create(db.startsWith('CockroachDB') ? 'CockroachDB' : db)
         useDatabase(container, 'rlikeDB', dialect)
         assertResolved(database)
         new RlikeFoo(name: "ABC").save(flush: true)
@@ -56,45 +51,40 @@ class RLikeSpec extends GrailsDataTckSpec<GrailsDataHibernate5TckManager> {
         manager.session.clear()
         List<RlikeFoo> allFoos = RlikeFoo.findAllByNameRlike("ABCD.*")
 
-        then: 'the pattern matches two of the three names'
+        then:
         allFoos.size() == 2
 
-        where:
-        db                             | container | dialect                                       | database
-        'H2'                           | null      | null                                          | SupportedDatabase.H2
-        'Postgres'                     | postgres  | null                                          | SupportedDatabase.POSTGRESQL
-        'MySQL'                        | mysql     | null                                          | SupportedDatabase.MYSQL
-        'MariaDB'                      | mariadb   | null                                          | SupportedDatabase.MARIADB
-        'Oracle'                       | oracle    | null                                          | SupportedDatabase.ORACLE
-        'DB2'                          | db2       | null                                          | SupportedDatabase.DB2
-        'CockroachDB'                  | cockroach | null                                          | SupportedDatabase.POSTGRESQL
-        'CockroachDB with its dialect' | cockroach | 'org.hibernate.dialect.CockroachDB192Dialect' | SupportedDatabase.COCKROACH
-    }
-
-    @IgnoreIf({ data.container != null && (!DatabaseContainers.isDockerAvailable() || (data.db == 'DB2' && System.getProperty('os.arch') in ['aarch64', 'arm64'])) })
-    void "test rlike on #db matches #expected of Alice, alice and bob for the pattern ^al.*"() {
-        given:
-        useDatabase(container, 'rlikeCaseDB', dialect)
-        assertResolved(database)
+        when: 'a pattern is matched against names that differ in case'
         ['Alice', 'alice', 'bob'].each { new RlikeFoo(name: it).save(flush: true) }
-
-        when: 'the pattern is matched'
         manager.session.clear()
         List<String> names = RlikeFoo.findAllByNameRlike('^al.*')*.name.sort()
 
         then: 'whether case matters follows the database: PostgreSQL matches with ~*, which is case-insensitive (Hibernate 7 renders ~, see #16882), and MySQL and MariaDB follow the collation of the column'
         names == expected
 
+        cleanup: 'the datastore is closed first, then the container of this row is stopped, also when an assertion failed'
+        try {
+            manager.cleanup()
+        } finally {
+            try {
+                container?.stop()
+            } finally {
+                // the next row builds its datastore from this configuration before its own feature runs, so it must not name a stopped container
+                manager.grailsConfig = new ConfigObject()
+            }
+        }
+        assert container == null || !container.isRunning(): "the container of ${db} still runs after its row"
+
         where:
-        db                             | container | dialect                                       | database                      || expected
-        'H2'                           | null      | null                                          | SupportedDatabase.H2          || ['alice']
-        'Postgres'                     | postgres  | null                                          | SupportedDatabase.POSTGRESQL  || ['Alice', 'alice']
-        'MySQL'                        | mysql     | null                                          | SupportedDatabase.MYSQL       || ['Alice', 'alice']
-        'MariaDB'                      | mariadb   | null                                          | SupportedDatabase.MARIADB     || ['Alice', 'alice']
-        'Oracle'                       | oracle    | null                                          | SupportedDatabase.ORACLE      || ['alice']
-        'DB2'                          | db2       | null                                          | SupportedDatabase.DB2         || ['alice']
-        'CockroachDB'                  | cockroach | null                                          | SupportedDatabase.POSTGRESQL  || ['Alice', 'alice']
-        'CockroachDB with its dialect' | cockroach | 'org.hibernate.dialect.CockroachDB192Dialect' | SupportedDatabase.COCKROACH   || ['Alice', 'alice']
+        db                             | dialect                                       | database                     || expected
+        'H2'                           | null                                          | SupportedDatabase.H2         || ['alice']
+        'Postgres'                     | null                                          | SupportedDatabase.POSTGRESQL || ['Alice', 'alice']
+        'MySQL'                        | null                                          | SupportedDatabase.MYSQL      || ['Alice', 'alice']
+        'MariaDB'                      | null                                          | SupportedDatabase.MARIADB    || ['Alice', 'alice']
+        'Oracle'                       | null                                          | SupportedDatabase.ORACLE     || ['alice']
+        'DB2'                          | null                                          | SupportedDatabase.DB2        || ['alice']
+        'CockroachDB'                  | null                                          | SupportedDatabase.POSTGRESQL || ['Alice', 'alice']
+        'CockroachDB with its dialect' | 'org.hibernate.dialect.CockroachDB192Dialect' | SupportedDatabase.COCKROACH  || ['Alice', 'alice']
     }
 
     /**
@@ -107,10 +97,8 @@ class RLikeSpec extends GrailsDataTckSpec<GrailsDataHibernate5TckManager> {
         assert SupportedDatabase.forDialect(dialect) == database
     }
 
-    private void useDatabase(container, String h2Name, String dialect) {
-        if (container != null && !container.isRunning()) {
-            container.start()
-        }
+    private void useDatabase(JdbcDatabaseContainer<?> container, String h2Name, String dialect) {
+        container?.start()
         manager.destroy()
         manager.grailsConfig = new ConfigObject()
         manager.grailsConfig.dataSource.url = container?.jdbcUrl ?: "jdbc:h2:mem:${h2Name};LOCK_TIMEOUT=10000".toString()
