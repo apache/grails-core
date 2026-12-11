@@ -26,7 +26,8 @@ import spock.lang.IgnoreIf
 
 /**
  * The H2 rows run everywhere; a row that starts a container is skipped when no Docker daemon answers the client that starts
- * it, and the Db2 rows are skipped on arm64 machines, as IBM publishes the image for amd64 only. A row starts the container
+ * it, and the Db2 and SQL Server rows are skipped on arm64 machines, where their amd64-only images need emulation, unless
+ * {@code -Dgrails.test.amd64.emulation=true} says it works. A row starts the container
  * of its database and stops it in its own {@code cleanup:} block, after the datastore it used is closed, whether it passes or fails.
  */
 class RLikeSpec extends GrailsDataTckSpec<GrailsDataHibernate5TckManager> {
@@ -35,7 +36,7 @@ class RLikeSpec extends GrailsDataTckSpec<GrailsDataHibernate5TckManager> {
         manager.registerDomainClasses(RlikeFoo)
     }
 
-    @IgnoreIf({ data.db != 'H2' && (!DatabaseContainers.isDockerAvailable() || (data.db == 'DB2' && System.getProperty('os.arch') in ['aarch64', 'arm64'])) })
+    @IgnoreIf({ DatabaseContainers.cannotRun(data.db) })
     void "test rlike on #db matches the pattern, and #expected of Alice, alice and bob for ^al.*"() {
         given:
         JdbcDatabaseContainer<?> container = db == 'H2' ? null : DatabaseContainers.create(db)
@@ -48,8 +49,8 @@ class RLikeSpec extends GrailsDataTckSpec<GrailsDataHibernate5TckManager> {
         manager.session.clear()
         List<RlikeFoo> allFoos = RlikeFoo.findAllByNameRlike("ABCD.*")
 
-        then:
-        allFoos.size() == 2
+        then: 'SQL Server has no regular expression operator Grails uses, so rlike is a like and the pattern matches nothing'
+        allFoos.size() == (db == 'SQL Server' ? 0 : 2)
 
         when: 'a pattern is matched against names that differ in case'
         ['Alice', 'alice', 'bob'].each { new RlikeFoo(name: it).save(flush: true) }
@@ -80,6 +81,34 @@ class RLikeSpec extends GrailsDataTckSpec<GrailsDataHibernate5TckManager> {
         'MariaDB'  || ['Alice', 'alice']
         'Oracle'   || ['alice']
         'DB2'      || ['alice']
+        'SQL Server' || []
+    }
+
+    @IgnoreIf({ DatabaseContainers.cannotRun('SQL Server') })
+    void "rlike on SQL Server falls back to like, so the wildcard % selects rows"() {
+        given:
+        JdbcDatabaseContainer<?> container = DatabaseContainers.create('SQL Server')
+        useDatabase(container, 'rlikeFallbackDB')
+        ['Alice', 'alice', 'bob'].each { new RlikeFoo(name: it).save(flush: true) }
+
+        when: 'a pattern that a like matches is used, as the fallback is a like'
+        manager.session.clear()
+        List<String> names = RlikeFoo.findAllByNameRlike('al%')*.name.sort()
+
+        then: 'the fallback selects the rows, and the default collation of the image ignores case'
+        names == ['Alice', 'alice']
+
+        cleanup: 'the datastore is closed first, then the container is stopped, also when an assertion failed'
+        try {
+            manager.cleanup()
+        } finally {
+            try {
+                container?.stop()
+            } finally {
+                manager.grailsConfig = new ConfigObject()
+            }
+        }
+        assert container == null || !container.isRunning(): 'the container of SQL Server still runs after its row'
     }
 
     private void useDatabase(JdbcDatabaseContainer<?> container, String h2Name) {

@@ -53,6 +53,12 @@ tasks.withType(Test).configureEach {
     // preconditions before setupSpec() runs, so this must be set at the task level - a
     // TCK-manager System.setProperty would come too late.
     systemProperty('hibernate7.gorm.suite', 'true')
+    // The opt-in of the container rows that need amd64 emulation: -Dgrails.test.amd64.emulation=true sets it in the Gradle JVM only,
+    // so the test JVM is given it here. Reading it through the provider keeps it an input of the configuration cache.
+    String amd64Emulation = providers.systemProperty('grails.test.amd64.emulation').orNull
+    if (amd64Emulation != null) {
+        systemProperty('grails.test.amd64.emulation', amd64Emulation)
+    }
     reports.html.required = !isCiBuild
     reports.junitXml.required = !isCiBuild
     testLogging {

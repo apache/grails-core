@@ -25,6 +25,7 @@ import org.testcontainers.DockerClientFactory
 import org.testcontainers.containers.JdbcDatabaseContainer
 import org.testcontainers.db2.Db2Container
 import org.testcontainers.mariadb.MariaDBContainer
+import org.testcontainers.mssqlserver.MSSQLServerContainer
 import org.testcontainers.mysql.MySQLContainer
 import org.testcontainers.oracle.OracleContainer
 import org.testcontainers.postgresql.PostgreSQLContainer
@@ -57,9 +58,30 @@ final class DatabaseContainers {
                 // Db2 for Linux, UNIX and Windows: IBM publishes the image for amd64 only, so the Db2 rows run on the amd64 CI
                 // runners and are skipped on arm64 machines. It starts in one to three minutes.
                 return new Db2Container('icr.io/db2_community/db2:11.5.9.0').acceptLicense().withStartupTimeout(Duration.ofMinutes(10))
+            case 'SQL Server':
+                // Microsoft publishes the image for amd64 only, so on an arm64 machine Docker runs it under emulation, which is slow
+                // to start, and fails to start it at all where emulation is not set up: the startup timeout allows for the first,
+                // and cannotRun skips the row on arm64 unless the grails.test.amd64.emulation property says that it works
+                return new MSSQLServerContainer('mcr.microsoft.com/mssql/server:2022-latest').acceptLicense().withStartupTimeout(Duration.ofMinutes(10))
             default:
                 throw new IllegalArgumentException('No container for ' + db)
         }
+    }
+
+    /** Set to {@code true} to run the SQL Server and Db2 rows on an arm64 machine where Docker runs amd64 images. */
+    static final String AMD64_EMULATION_PROPERTY = 'grails.test.amd64.emulation'
+
+    /**
+     * Whether the row of a database cannot run: it starts a container and no Docker daemon answers the client that starts it,
+     * or its image is published for amd64 only and this machine is arm64 without the opt-in. The H2 row always runs.
+     */
+    static boolean cannotRun(String db) {
+        if (db == 'H2') {
+            return false
+        }
+        boolean arm64 = System.getProperty('os.arch') in ['aarch64', 'arm64']
+        boolean amd64Only = db in ['DB2', 'SQL Server']
+        return !isDockerAvailable() || (amd64Only && arm64 && System.getProperty(AMD64_EMULATION_PROPERTY) != 'true')
     }
 
     /**
