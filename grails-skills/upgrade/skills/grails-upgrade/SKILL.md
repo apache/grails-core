@@ -1,6 +1,6 @@
 ---
 name: grails-upgrade
-description: Guide for upgrading Grails applications from Grails 9.x to Grails 10 and from one Grails 10 release to a later one, covering the changes of each Grails 10 release and the defaults that Grails 9 announced for Grails 10 for Spring JSON rendering, the JSON converter, Jackson request binding, Spring MVC exception handlers, response bodies, and the grails-xml module
+description: Guide for upgrading Grails applications from Grails 9.x to Grails 10 and from one Grails 10 release to a later one, covering the changes of each Grails 10 release, the unified @GrailsPluginDescriptor plugin contract (plugin.json, capabilities, SemVer 2.0, @ConditionalOnGrailsEnv, @ConditionalOnPlugin, BeanRegistrar), and the defaults that Grails 9 announced for Grails 10 for Spring JSON rendering, the JSON converter, Jackson request binding, Spring MVC exception handlers, response bodies, and the grails-xml module
 license: Apache-2.0
 ---
 
@@ -24,6 +24,7 @@ Activate this skill when:
 
 - Updating an application to Grails 10.
 - Updating a Grails 10 application to a later Grails 10 release.
+- Migrating a Grails 9 plugin to the Grails 10 `@GrailsPluginDescriptor` contract.
 - Reviewing a Grails 10 upgrade branch or pull request.
 - Fixing tests, build failures, runtime failures, or behavior changes after moving from Grails 9.x to Grails 10.
 - Setting `grails.web.rendering.json.spring`, `grails.converters.json.legacy`, `grails.databinding.json.jackson`, `grails.exceptionresolver.springHandlers` or `grails.controllers.responseBody` explicitly ahead of the upgrade.
@@ -60,8 +61,6 @@ Do not assume `https://grails.apache.org/docs/latest/` points at Grails 10. Chec
 
 ## Upgrade Baseline
 
-Grails 10 is in development and does not differ from Grails 9 yet: the upgrade guide lists no change an application has to act on. Read the guide of the target version before relying on that, since each change is added to it, and to this skill, with the pull request that makes it.
-
 Verify these before touching application code:
 
 - The application is on the last Grails 9 release, builds, and passes its tests there.
@@ -72,8 +71,9 @@ Verify these before touching application code:
 
 1. Set the announced defaults explicitly on Grails 9, one at a time, and run the tests after each. Change the three JSON settings together.
 2. Update `grailsVersion` in `gradle.properties`; let the Grails BOM manage dependency versions.
-3. Run `./gradlew clean`, then compile and run the test suite.
-4. Review the published upgrade guide section by section, confirming every item either does not apply or has been handled.
+3. Migrate every plugin class (including an application's own) to `@GrailsPluginDescriptor` and upgrade third-party plugins to Grails 10 releases.
+4. Run `./gradlew clean`, then compile and run the test suite.
+5. Review the published upgrade guide section by section, confirming every item either does not apply or has been handled.
 
 ## Defaults Grails 9 Announced for Grails 10
 
@@ -100,11 +100,43 @@ The Grails 9 upgrade guide announces these defaults for Grails 10. The Grails 10
 
 The `grails-upgrade` skill of the last Grails 9 release describes what each setting changes and how to check an application with it.
 
+## One Plugin Contract
+
+Every plugin, an application's own included, has to be changed: a Grails 9 plugin is not discovered by Grails 10.
+
+- A plugin is a concrete `grails.plugins.Plugin` subclass annotated with `@grails.plugins.metadata.GrailsPluginDescriptor`. A `*GrailsPlugin` class without the annotation is not a plugin; a class that does not extend `Plugin` cannot be one.
+- Move the metadata properties into the annotation as constants: `after` (was `loadAfter`), `before` (was `loadBefore`), `provides`, `requires`, `autoConfigurations`, `basePackages`, `observe`, `evict`, `watchedResources`, `providedArtefacts`, `pluginExcludes`, `grailsVersion` (defaults to the major line, e.g. `>=10.0.0-0`, enforced with SemVer 2.0 ranges), `name`. Move `environments` gating onto `@grails.compiler.beans.ConditionalOnGrailsEnv` on the `Plugin` class (`@ConditionalOnGrailsEnv(['development', 'test'])` or `@ConditionalOnGrailsEnv(exclude = 'production')`), and use `@ConditionalOnPlugin` / `@ConditionalOnMissingPlugin` for conditional plugin activation. `dependsOn` becomes a list of `'name'` or `'name:range'` SemVer 2.0 strings: `def dependsOn = [core: version]` is `dependsOn = ['core:${plugin.version}']`.
+- Delete an `enabled` property: a plugin cannot be declared disabled (the annotation has no `enabled`); use Spring `@Conditional*` annotations on the `Plugin` class or leave it out with `grails.plugin.excludes`.
+- An unmet `dependsOn`, unmet `requires` capability, or incompatible `grailsVersion` stops the application with one `PluginException` naming every plugin and missing, wrong-version, failed, excluded or other-environment dependency (Grails 9 logged at ERROR and ran without the plugin). A version range on a plugin without a version (compiled outside a build, e.g. in a test source set) is unmet too: depend on it by name alone. `grails.plugin.excludes` no longer drops the dependents of an excluded plugin: list them too. `grails.plugin.includes` still pulls in dependencies; a dependent of an evicted plugin still loads. `PluginDiscovery.hasFailedPlugin`/`getFailedPlugin`/`getFailedPlugins` and `GrailsPluginManager.getFailedPlugin`/`getFailedLoadPlugins` are removed.
+- `doWithDynamicMethods` is removed (from `Plugin`, `GrailsApplicationLifeCycle`, `GrailsAutoConfiguration`, `GrailsPlugin` and the manager's `doDynamicMethods`): move its code into `doWithApplicationContext`, which runs plugin by plugin in plugin order, so declare `after`/`dependsOn` on a plugin whose dynamic methods you call there.
+- `Plugin.artefacts` and `doArtefactConfiguration()` are removed: the compiler registers Groovy `ArtefactHandler`s in `META-INF/grails.factories`; register a Java one in `src/main/resources/META-INF/grails.factories` (`grails.core.ArtefactHandler=...`).
+- `getTypeFilters()` (on `Plugin`, `GrailsPlugin` and the manager), `GrailsPlugin.getPropertySource()`, `GrailsPlugin.getPluginExcludes()` (read `PluginInfo.getDefinition().getPluginExcludes()`), `GrailsPluginManager.informOfClassChange(Class)`, `ProfilingGrailsPluginManager` and `PluginManagerLoader` are removed.
+- `pluginExcludes` are artefact class-name patterns (`'com/example/demo/**'`); source-path patterns such as `'grails-app/views/error.gsp'` are compilation errors - delete them and exclude files from the `jar` task instead.
+- `grails.plugins.metadata.GrailsPlugin`, `GrailsVersionUtils.getPluginName(Class)` and `getPluginVersion(Class)` are removed; use `pluginManager.getPluginForClass(type)`, which finds the plugin whose descriptor lists the class.
+- Delete `version` (the project version is used), `title`, `author`, `authorEmail`, `description`, `documentation`, `license`, `organization`, `developers`, `issueManagement`, `scm` and `profiles` (nothing reads them; the POM from `grailsPublish` carries them).
+- Replace closure-valued hooks (`def onChange = { event -> }`) and untyped `Map<String, Object>` plugin lifecycle methods (`onChange(Map)`, `onConfigChange(Map)`, `onStartup(Map)`, `onShutdown(Map)`) with the strongly-typed `Plugin` methods (`onChange(ResourceChangeEvent)`, `onConfigChange(ConfigChangeEvent)`, `onStartup(PluginStartupEvent)`, `onShutdown(PluginShutdownEvent)`). `Plugin` no longer implements `GrailsApplicationLifeCycle`.
+- `doWithSpring` is removed from plugins, both `Closure doWithSpring()` and `doWithSpring(BeanBuilder)`; a plugin declaring either fails to compile. Move its beans: a class with a supplier, scope, `primary` or `lazy` goes to `beanRegistrar()` (`registry.registerBean(name, Type) { spec -> spec.supplier { ... } }`); an abstract parent (`bean.parent`), alias (`springConfig.addAlias`), `bean.autowire = 'byName'`, `ref(...)` property values, factory bean/method, destroy method or inner bean goes to a `BeanDefinitionRegistryPostProcessor, PriorityOrdered` (`Ordered.HIGHEST_PRECEDENCE`) that `beanRegistrar()` registers (`registry.registerBean(name, Type) { it.infrastructure().supplier { ... } }`), using `GenericBeanDefinition` (`setParentName`, `setAbstract`, `setAutowireMode`, `setFactoryBeanName`/`setFactoryMethodName`, `setDestroyMethodName`), `RuntimeBeanReference`, `ManagedList`/`ManagedMap` and `registry.registerAlias`; compile-time beans go to a `beans` block or declared `autoConfigurations`.
+- Plugin beans still register before Spring Boot auto-configuration (`@ConditionalOnMissingBean` backs off), in plugin order: a later plugin replaces an earlier plugin's bean of the same name however either registers it. Declare `after`/`dependsOn` on the plugin whose bean you replace. A registrar bean also replaces a bean of the same name another plugin's `beans` block declares. Application `resources.groovy`/`doWithSpring` beans still win.
+- Applications keep `doWithSpring` (moved from `GrailsApplicationLifeCycle` to `GrailsApplicationClass`); `GrailsApplicationLifeCycleAdapter` no longer has it. `GrailsPlugin.doWithRuntimeConfiguration`, `GrailsPluginManager.doRuntimeConfiguration` (both), `DefaultGrailsPluginManager.reloadPlugin`/`setParentApplicationContext` are removed. Tests apply a plugin's beans with `defineBeans(plugin)` (registrar plus its post-processors), `getIncludePlugins()`, or `GrailsPluginTestRunner`.
+- The compiler writes `META-INF/grails/plugins.imports` and `META-INF/grails/plugins/<name>/plugin.json` (JSON Schema at `META-INF/grails/plugin-descriptor.schema.json`) beside the classes, and copies `grails-app/conf/plugin.yml` (or `plugin.groovy`) to `META-INF/grails/plugins/<name>/`. Precompiled plugin GSP views list themselves in `META-INF/grails/plugins/<name>/views.properties`. Update shadow/fat-jar rules or resource lookups that assumed `META-INF/grails-plugin.xml`, a root `plugin.yml` or `gsp/views.properties`; merge `plugins.imports` lines when combining jars.
+- `META-INF/grails-plugin.xml` is not written, published or read. A broken descriptor, or one naming a missing or non-`Plugin` class, stops the application from starting. So does a jar with a `META-INF/grails-plugin.xml` and no `META-INF/grails/plugins.imports` (a plugin built for Grails 9 or earlier): the error names the jar; replace it with the plugin's Grails 10 build or drop it.
+- A Java plugin adds `grails-core` to `annotationProcessor` so its descriptor is written.
+- One plugin order: a plugin comes after its `dependsOn`, `requires` capability providers, and `after` plugins and before its `before` plugins; ties go by plugin name, never class path order; a circular order stops startup with a `PluginException` naming the circle. `PluginDiscovery.getPluginsInLoadOrder()` is removed (use `getPluginsInTopologicalOrder()`), and `GrailsPlugin.getLoadAfterNames()`/`getLoadBeforeNames()` are `getAfterNames()`/`getBeforeNames()`.
+- Where two plugins provide the same config, message, view (precompiled, source or served by `GroovyPagesServlet`), static resource or URL mapping, the later plugin wins; the application still wins.
+- `dependsOn` must be provided by a dependency of the project; move an ordering-only `dependsOn` to `after`. `verifyGrailsPlugins` (run by `check` in every application and plugin build) runs plugin discovery for development, test and production and fails the build on an earlier-Grails plugin jar, an unmet `dependsOn`/`requires`, an incompatible `grailsVersion`, or a circular order.
+- The compiler orders a `beans` block's or declared `autoConfigurations` class by the plugin order and records them in `plugin.json` (and registers declared `autoConfigurations` in `AutoConfiguration.imports`); `@AutoConfigureAfter`/`@AutoConfigureBefore`/`@AutoConfiguration(after/before/afterName/beforeName)` naming another Grails plugin's auto-configuration is a compile error (use `after`/`before`); ordering against non-Grails Boot auto-configurations is kept.
+- `GrailsPlugin.EVENT_ON_*` int constants, `getPluginPathCamelCase()`, and untyped `Map`-based event dispatch (`Plugin.on*(Map)`, `GrailsPlugin.notifyOfEvent(Map)`, `GrailsPluginManager.informObservers(String, Map)`) are removed: use `grails.plugins.event.PluginEventType` and typed lifecycle hooks (`onStartup(PluginStartupEvent)`, `onShutdown(PluginShutdownEvent)`, `onChange(ResourceChangeEvent)`, `onConfigChange(ConfigChangeEvent)`). Use `GrailsPluginTestRunner` (in `grails-testing-support-core`) for isolated plugin testing.
+- Every loaded plugin is an `org.grails.plugins.DefaultGrailsPlugin`, whether found on the class path or registered directly; `BinaryGrailsPlugin` and `AbstractGrailsPlugin` are removed, so replace `instanceof BinaryGrailsPlugin` with `instanceof DefaultGrailsPlugin`.
+- `PluginDescriptor` and `PluginMetadata` are removed: `org.apache.grails.core.plugins.PluginInfo` holds the `PluginDefinition`, plugin class, descriptor resource and configuration.
+- `GrailsPlugin.getInstance()` is removed (use `getPluginInstance()`, typed `Plugin`), as are `refresh()`, `getProperties()`, `getDescriptor()`, `getPluginDir()`, `setDescriptor`, `setBasePlugin`, `addExclude`, `getEvictionNames()`, `Comparable` and `GrailsPluginInfo`; the public `Plugin.enabled` field, `GrailsPlugin.isEnabled()` and `PluginInfo.isEnabled()` are removed.
+- Plugin sources are no longer compiled at run time: `PluginDiscovery.setPluginResources`/`getPluginResources`/`getDynamicPlugins`, the resource-taking `DefaultPluginDiscovery` constructors, `GrailsPluginManager.refreshPlugin` and `getUserPlugins` are removed; register compiled classes with `setPluginClasses` or `new DefaultPluginDiscovery(Class[])`.
+
 ## Verification Checklist
 
 - [ ] The application was on the last Grails 9 release, with its tests passing, before the upgrade.
 - [ ] Every announced setting the application depends on is set explicitly.
 - [ ] `grails-xml` is declared if the application serves or reads XML.
+- [ ] Every plugin class, the application's own included, is a `Plugin` subclass annotated with `@GrailsPluginDescriptor`, declares no metadata properties, and every plugin dependency is a Grails 10 build; no custom publishing, shadow jar or resource-lookup code references `META-INF/grails-plugin.xml` or a plugin's root `plugin.yml` / `gsp/views.properties`.
 - [ ] The test suite passes on the target Grails 10 version.
 - [ ] The upgrade guide of the target version has been read section by section.
 

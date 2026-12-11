@@ -23,6 +23,7 @@ import grails.artefact.Artefact
 import grails.core.DefaultGrailsApplication
 import grails.core.GrailsApplication
 import grails.plugins.GrailsPluginManager
+import grails.plugins.event.PluginStartupEvent
 import grails.plugins.quartz.JobArtefactHandler
 import org.grails.config.PropertySourcesConfig
 import org.quartz.JobKey
@@ -64,7 +65,7 @@ class QuartzStartupSchedulingSpec extends Specification {
             QuartzGrailsPlugin plugin = pluginFor([:], RepeatingJob)
 
         when:
-            plugin.onStartup([:])
+            plugin.onStartup(new PluginStartupEvent(null, null, null, [:]))
 
         then:
             scheduler.checkExists(JobKey.jobKey(RepeatingJob.name, JOBS_GROUP))
@@ -77,7 +78,7 @@ class QuartzStartupSchedulingSpec extends Specification {
             QuartzGrailsPlugin plugin = pluginFor([:], PastCronJob)
 
         when:
-            plugin.onStartup([:])
+            plugin.onStartup(new PluginStartupEvent(null, null, null, [:]))
 
         then: 'the job is registered, but the trigger the scheduler would refuse is left out'
             noExceptionThrown()
@@ -91,7 +92,7 @@ class QuartzStartupSchedulingSpec extends Specification {
             QuartzGrailsPlugin plugin = pluginFor([:], MixedTriggersJob)
 
         when:
-            plugin.onStartup([:])
+            plugin.onStartup(new PluginStartupEvent(null, null, null, [:]))
 
         then:
             List<Trigger> triggers = scheduler.getTriggersOfJob(JobKey.jobKey(MixedTriggersJob.name, JOBS_GROUP))
@@ -103,7 +104,7 @@ class QuartzStartupSchedulingSpec extends Specification {
             QuartzGrailsPlugin plugin = pluginFor([:], PastCronJob, RepeatingJob)
 
         when:
-            plugin.onStartup([:])
+            plugin.onStartup(new PluginStartupEvent(null, null, null, [:]))
 
         then:
             scheduler.checkExists(TriggerKey.triggerKey('repeating', TRIGGERS_GROUP))
@@ -115,7 +116,7 @@ class QuartzStartupSchedulingSpec extends Specification {
             QuartzGrailsPlugin plugin = pluginFor(['quartz.failOnNeverFiringTriggers': true], PastCronJob)
 
         when:
-            plugin.onStartup([:])
+            plugin.onStartup(new PluginStartupEvent(null, null, null, [:]))
 
         then:
             SchedulerException e = thrown()
@@ -130,7 +131,7 @@ class QuartzStartupSchedulingSpec extends Specification {
             QuartzGrailsPlugin plugin = pluginFor([:], FutureCronJob)
 
         when:
-            plugin.onStartup([:])
+            plugin.onStartup(new PluginStartupEvent(null, null, null, [:]))
 
         then:
             scheduler.checkExists(TriggerKey.triggerKey('futureCron', TRIGGERS_GROUP))

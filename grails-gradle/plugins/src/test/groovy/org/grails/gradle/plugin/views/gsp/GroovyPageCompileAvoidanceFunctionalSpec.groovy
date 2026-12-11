@@ -254,7 +254,7 @@ class GroovyPageCompileAvoidanceFunctionalSpec extends GradleSpecification {
             }
             dependencies { runtimeOnly files(pluginDir) }
         """)
-        write('src/plugin/resources/META-INF/grails-plugin.xml', '<plugin/>')
+        write('src/plugin/resources/META-INF/grails/plugins.imports', 'widget\n')
         write('src/plugin/groovy/grails/plugin/scaffolding/annotation/Scaffold.groovy', '''
             package grails.plugin.scaffolding.annotation
             import java.lang.annotation.Retention

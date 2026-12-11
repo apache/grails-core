@@ -24,23 +24,20 @@ import java.util.regex.Pattern
 import groovy.transform.CompileStatic
 
 /**
- * A comparator that orders versions from oldest to newest, following the standard
- * {@link Comparator} contract (a negative result means the first version is older).
+ * A comparator that orders versions from oldest to newest, following SemVer 2.0 precedence
+ * rules while preserving Grails's established milestone/RC/snapshot tier order.
  *
- * <p>Versions are compared by their numeric components first (major, minor, patch, ...),
- * padding the shorter side with zeros so that {@code 7.0} and {@code 7.0.0} are equal.
- * When the numeric components are equal the version qualifier is used as a tie-breaker
- * following the same ordering as {@code org.grails.datastore.mapping.core.grailsversion.GrailsVersion}:</p>
+ * <p>Build metadata ({@code +build}) is ignored for precedence per SemVer 2.0 section 10.
+ * Core numeric components are compared first (padding shorter versions with zeros so {@code 7.0}
+ * equals {@code 7.0.0}). Any pre-release version sorts strictly before the final release of the
+ * same core version:</p>
  *
  * <pre>
- * 7.0.0-M1 &lt; 7.0.0-M2 &lt; 7.0.0-RC1 &lt; 7.0.0-RC2 &lt; 7.0.0-SNAPSHOT &lt; 7.0.0
+ * 10.0.0-0 &lt; 10.0.0-alpha.1 &lt; 10.0.0-beta.1 &lt; 10.0.0-M1 &lt; 10.0.0-RC1 &lt; 10.0.0-SNAPSHOT &lt; 10.0.0
  * </pre>
  *
- * <p>In other words a milestone is older than a release candidate, a release candidate is
- * older than a snapshot, and any qualified (pre-release) version is older than the final
- * release of the same number. Both the dotted ({@code 7.0.0.M1}) and hyphenated
- * ({@code 7.0.0-M1}) qualifier forms are treated as equivalent. Unrecognised qualifiers are
- * treated as a final release to preserve backwards compatible behaviour.</p>
+ * <p>Both dotted ({@code 7.0.0.M1}) and hyphenated ({@code 7.0.0-M1}) forms are accepted.
+ * Other pre-release identifiers are compared dot-by-dot per SemVer 2.0 section 11.</p>
  */
 @CompileStatic
 class VersionComparator implements Comparator<String> {
@@ -48,6 +45,8 @@ class VersionComparator implements Comparator<String> {
     private static final String SNAPSHOT = 'SNAPSHOT'
     private static final String RELEASE_CANDIDATE = 'RC'
     private static final String MILESTONE = 'M'
+    private static final String BETA = 'BETA'
+    private static final String ALPHA = 'ALPHA'
 
     static private final List<String> SNAPSHOT_SUFFIXES = ['-SNAPSHOT', '.BUILD-SNAPSHOT'].asImmutable()
 
@@ -55,17 +54,20 @@ class VersionComparator implements Comparator<String> {
     private static final Pattern NUMERIC_PREFIX = ~/(\d+)-(.+)/
     private static final Pattern TRAILING_DIGITS = ~/(\d+)$/
 
-    private static final int TIER_FINAL = 4
-    private static final int TIER_SNAPSHOT = 3
-    private static final int TIER_RELEASE_CANDIDATE = 2
-    private static final int TIER_MILESTONE = 1
+    private static final int TIER_FINAL = 6
+    private static final int TIER_SNAPSHOT = 5
+    private static final int TIER_RELEASE_CANDIDATE = 4
+    private static final int TIER_MILESTONE = 3
+    private static final int TIER_BETA = 2
+    private static final int TIER_ALPHA = 1
+    private static final int TIER_OTHER_PRERELEASE = 0
 
     int compare(String o1, String o2) {
         String left = o1?.trim()
         String right = o2?.trim()
 
         if (left == '*') {
-            return 1
+            return right == '*' ? 0 : 1
         }
         if (right == '*') {
             return -1
@@ -114,10 +116,8 @@ class VersionComparator implements Comparator<String> {
     }
 
     /**
-     * Splits a version into its leading numeric components and an optional trailing qualifier.
-     * The first token that is not purely numeric ends the numeric section. A token of the form
-     * {@code <digits>-<qualifier>} (for example {@code 0-RC1} from {@code 7.0.0-RC1}) contributes
-     * its leading digits to the numeric section and the remainder becomes the qualifier.
+     * Splits a version into its leading numeric components and an optional pre-release qualifier,
+     * ignoring any SemVer 2.0 {@code +build} metadata.
      *
      * @throws NumberFormatException if a numeric component cannot be parsed as an {@code int};
      *   callers are expected to translate this into an {@link InvalidVersionException}.
@@ -126,27 +126,41 @@ class VersionComparator implements Comparator<String> {
         List<Integer> numbers = []
         String qualifier = null
         if (version) {
-            for (String token : version.split(/\./)) {
+            String withoutBuild = stripBuildMetadata(version)
+            String[] parts = withoutBuild.split(/\./)
+            for (int i = 0; i < parts.length; i++) {
+                String token = parts[i]
                 if (DIGITS.matcher(token).matches()) {
                     numbers.add(Integer.parseInt(token))
                     continue
                 }
+                StringBuilder rest = new StringBuilder()
                 Matcher matcher = NUMERIC_PREFIX.matcher(token)
                 if (matcher.matches()) {
                     numbers.add(Integer.parseInt(matcher.group(1)))
-                    qualifier = normalizeQualifier(matcher.group(2))
+                    rest.append(matcher.group(2))
                 } else {
-                    qualifier = normalizeQualifier(token)
+                    rest.append(token)
                 }
+                for (int j = i + 1; j < parts.length; j++) {
+                    rest.append('.').append(parts[j])
+                }
+                qualifier = normalizeQualifier(rest.toString())
                 break
             }
         }
         int tier = qualifierTier(qualifier)
-        // Only milestone and release candidate tiers use the trailing number for ordering.
-        // Parsing it here (inside parse) keeps any overflow inside the caller's try/catch so it
-        // is reported as an InvalidVersionException rather than a raw NumberFormatException.
-        int number = (tier == TIER_MILESTONE || tier == TIER_RELEASE_CANDIDATE) ? qualifierNumber(qualifier) : 0
+        int number = isNumberedTier(tier) ? qualifierNumber(qualifier) : 0
         return new ParsedVersion(numbers, qualifier, tier, number)
+    }
+
+    private static String stripBuildMetadata(String version) {
+        int plus = version.indexOf('+')
+        return plus >= 0 ? version.substring(0, plus) : version
+    }
+
+    private static boolean isNumberedTier(int tier) {
+        tier == TIER_ALPHA || tier == TIER_BETA || tier == TIER_MILESTONE || tier == TIER_RELEASE_CANDIDATE
     }
 
     private static int compareNumbers(List<Integer> a, List<Integer> b) {
@@ -166,34 +180,79 @@ class VersionComparator implements Comparator<String> {
         if (v1.qualifierTier != v2.qualifierTier) {
             return Integer.compare(v1.qualifierTier, v2.qualifierTier)
         }
-        if (v1.qualifierTier == TIER_MILESTONE || v1.qualifierTier == TIER_RELEASE_CANDIDATE) {
+        if (isNumberedTier(v1.qualifierTier)) {
             return Integer.compare(v1.qualifierNumber, v2.qualifierNumber)
         }
+        if (v1.qualifierTier == TIER_OTHER_PRERELEASE) {
+            return comparePreReleaseIdentifiers(v1.qualifier, v2.qualifier)
+        }
         return 0
+    }
+
+    private static int comparePreReleaseIdentifiers(String q1, String q2) {
+        String[] p1 = q1.split(/\./)
+        String[] p2 = q2.split(/\./)
+        int min = Math.min(p1.length, p2.length)
+        for (int i = 0; i < min; i++) {
+            String a = p1[i]
+            String b = p2[i]
+            boolean aNum = DIGITS.matcher(a).matches()
+            boolean bNum = DIGITS.matcher(b).matches()
+            int cmp
+            if (aNum && bNum) {
+                cmp = Integer.compare(Integer.parseInt(a), Integer.parseInt(b))
+            } else if (aNum != bNum) {
+                // SemVer 2.0 section 11.4.3: numeric identifiers always have lower precedence than non-numeric
+                cmp = aNum ? -1 : 1
+            } else {
+                cmp = a.compareTo(b)
+            }
+            if (cmp != 0) {
+                return cmp
+            }
+        }
+        return Integer.compare(p1.length, p2.length)
     }
 
     private static String normalizeQualifier(String qualifier) {
         if (qualifier == null) {
             return null
         }
-        String upper = qualifier.toUpperCase()
+        String upper = qualifier.toUpperCase(Locale.ROOT)
         return upper.contains(SNAPSHOT) ? SNAPSHOT : upper
     }
 
     private static int qualifierTier(String qualifier) {
-        if (qualifier == null) {
+        if (qualifier == null || qualifier.isEmpty()) {
             return TIER_FINAL
         }
         if (qualifier.contains(SNAPSHOT)) {
             return TIER_SNAPSHOT
         }
-        if (qualifier.startsWith(RELEASE_CANDIDATE)) {
+        if (matchesPrefix(qualifier, RELEASE_CANDIDATE)) {
             return TIER_RELEASE_CANDIDATE
         }
-        if (qualifier.startsWith(MILESTONE)) {
+        if (matchesPrefix(qualifier, MILESTONE)) {
             return TIER_MILESTONE
         }
-        return TIER_FINAL
+        if (matchesPrefix(qualifier, BETA)) {
+            return TIER_BETA
+        }
+        if (matchesPrefix(qualifier, ALPHA)) {
+            return TIER_ALPHA
+        }
+        return TIER_OTHER_PRERELEASE
+    }
+
+    private static boolean matchesPrefix(String qualifier, String prefix) {
+        if (!qualifier.startsWith(prefix)) {
+            return false
+        }
+        if (qualifier.length() == prefix.length()) {
+            return true
+        }
+        char next = qualifier.charAt(prefix.length())
+        return Character.isDigit(next) || next == (char) '.' || next == (char) '-'
     }
 
     private static int qualifierNumber(String qualifier) {

@@ -32,6 +32,7 @@ import org.springframework.util.StringUtils;
 import grails.config.Settings;
 import grails.util.GrailsUtil;
 import org.apache.grails.core.plugins.DefaultPluginDiscovery;
+import org.apache.grails.core.plugins.PluginConditionEvaluationReporter;
 import org.apache.grails.core.plugins.PluginDiscovery;
 import org.grails.exceptions.reporting.DefaultStackTraceFilterer;
 import org.grails.exceptions.reporting.StackTraceFilterer;
@@ -91,6 +92,7 @@ public class GrailsBootstrapRegistryInitializer implements BootstrapRegistryInit
             event.getApplicationContext()
                     .getBeanFactory()
                     .registerSingleton(PluginDiscovery.BEAN_NAME, discovery);
+            PluginConditionEvaluationReporter.record(event.getApplicationContext().getBeanFactory(), discovery);
             LOG.debug("Promoted GrailsPluginDiscovery to ApplicationContext as '{}'", PluginDiscovery.BEAN_NAME);
         });
 

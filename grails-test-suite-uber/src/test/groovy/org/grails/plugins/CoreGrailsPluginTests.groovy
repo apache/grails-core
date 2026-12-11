@@ -29,6 +29,8 @@ import static org.junit.jupiter.api.Assertions.assertEquals
 import grails.core.support.proxy.DefaultProxyHandler
 import grails.plugins.GrailsPlugin
 import grails.plugins.GrailsPluginManager
+import grails.plugins.event.PluginEventType
+import grails.plugins.event.ResourceChangeEvent
 import grails.web.servlet.plugins.GrailsWebPluginManager
 import org.apache.grails.core.plugins.DefaultPluginDiscovery
 import org.grails.config.PropertySourcesConfig
@@ -80,12 +82,10 @@ class CoreGrailsPluginTests extends AbstractGrailsMockTests {
     }
 
     /**
-     * Runs both halves of a plugin's Spring contribution in the order the runtime does: the
-     * deprecated {@code doWithSpring} DSL drains first, then the registrar, so registrar beans
-     * win any name conflict.
+     * Applies the plugin's registrar to the unrefreshed context, as the runtime does; the post-processors
+     * it registers run when the context is refreshed.
      */
     private static configure(DefaultGrailsPlugin plugin, WebRuntimeSpringConfiguration springConfig) {
-        plugin.doWithRuntimeConfiguration(springConfig)
         applyBeanRegistrar(plugin, springConfig.getUnrefreshedApplicationContext() as GenericApplicationContext)
         springConfig.getApplicationContext()
     }
@@ -149,15 +149,12 @@ class CoreGrailsPluginTests extends AbstractGrailsMockTests {
         txMgr.addProperty("dataSource", new RuntimeBeanReference("dataSource"))
         springConfig.servletContext = createMockServletContext()
 
-        corePlugin.doWithRuntimeConfiguration(springConfig)
         def discovery = new DefaultPluginDiscovery([corePluginClass] as Class[])
         discovery.init(new StandardEnvironment())
         dataSourcePlugin.manager = new GrailsWebPluginManager(ga, discovery)
-        dataSourcePlugin.doWithRuntimeConfiguration(springConfig)
 
         def pluginClass = gcl.loadClass("org.grails.plugins.services.ServicesGrailsPlugin")
         def plugin = new DefaultGrailsPlugin(pluginClass, ga)
-        plugin.doWithRuntimeConfiguration(springConfig)
 
         // the configurer that applies the beans {} config block comes from the core registrar,
         // the dataSource bean and the service beans from the registrars of their plugins
@@ -172,11 +169,11 @@ class CoreGrailsPluginTests extends AbstractGrailsMockTests {
         assertEquals(2, appCtx.getBean('nonTransactionalService').i)
 
         // test that the overrides are applied on a reload - GRAILS-5763
-        plugin.manager = [informObservers: { String pluginName, Map event -> }] as GrailsPluginManager
+        plugin.manager = [informObservers: { String pluginName, ResourceChangeEvent event -> }] as GrailsPluginManager
         plugin.applicationContext = appCtx
 
         ["SomeTransactionalService", "NonTransactionalService"].each {
-            plugin.notifyOfEvent(GrailsPlugin.EVENT_ON_CHANGE, gcl.loadClass(it))
+            plugin.notifyOfEvent(PluginEventType.CHANGE, gcl.loadClass(it))
         }
 
     }

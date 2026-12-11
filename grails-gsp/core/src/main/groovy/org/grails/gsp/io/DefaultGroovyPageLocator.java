@@ -20,6 +20,7 @@ package org.grails.gsp.io;
 
 import java.io.File;
 import java.security.PrivilegedAction;
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collection;
 import java.util.Collections;
@@ -52,7 +53,7 @@ import grails.util.Environment;
 import org.grails.gsp.GroovyPage;
 import org.grails.gsp.GroovyPageBinding;
 import org.grails.io.support.GrailsResourceUtils;
-import org.grails.plugins.BinaryGrailsPlugin;
+import org.grails.plugins.DefaultGrailsPlugin;
 import org.grails.taglib.TemplateVariableBinding;
 
 /**
@@ -133,14 +134,13 @@ public class DefaultGroovyPageLocator implements GroovyPageLocator, ResourceLoad
 
         if (pluginManager != null) {
             GrailsPlugin grailsPlugin = pluginManager.getGrailsPlugin(pluginName);
-            if (grailsPlugin instanceof BinaryGrailsPlugin) {
-                BinaryGrailsPlugin binaryGrailsPlugin = (BinaryGrailsPlugin) grailsPlugin;
-                if (binaryGrailsPlugin.getProjectDirectory() != null) {
+            if (grailsPlugin instanceof DefaultGrailsPlugin pluginWithClasses) {
+                if (pluginWithClasses.getProjectDirectory() != null) {
                     // The project directory checks the URI as its file system reads it.
-                    scriptSource = resolveViewInPluginProjectDirectory(binaryGrailsPlugin, uri);
+                    scriptSource = resolveViewInPluginProjectDirectory(pluginWithClasses, uri);
                 }
                 else if (!uriReachesAboveRoot) {
-                    scriptSource = resolveViewInBinaryPlugin(binaryGrailsPlugin, uri);
+                    scriptSource = resolveViewInBinaryPlugin(pluginWithClasses, uri);
                 }
             }
         }
@@ -198,12 +198,12 @@ public class DefaultGroovyPageLocator implements GroovyPageLocator, ResourceLoad
 
         if (scriptSource == null) {
             GrailsPlugin pagePlugin = binding instanceof GroovyPageBinding ? ((GroovyPageBinding) binding).getPagePlugin() : null;
-            if (pagePlugin instanceof BinaryGrailsPlugin) {
+            if (pagePlugin instanceof DefaultGrailsPlugin defaultPlugin) {
                 if (!uriReachesAboveRoot) {
-                    BinaryGrailsPlugin binaryPlugin = (BinaryGrailsPlugin) pagePlugin;
-                    scriptSource = resolveViewInBinaryPlugin(binaryPlugin, uri);
+                    scriptSource = resolveViewInBinaryPlugin(defaultPlugin, uri);
                 }
-            } else if (pagePlugin != null) {
+            }
+            if (scriptSource == null && pagePlugin != null) {
                 String pluginViewPath = resolvePluginViewPath(uri, pagePlugin);
                 if (!reachesAboveRoot(pluginViewPath)) {
                     scriptSource = findResourceScriptSource(pluginViewPath);
@@ -218,7 +218,7 @@ public class DefaultGroovyPageLocator implements GroovyPageLocator, ResourceLoad
         return scriptSource;
     }
 
-    protected GroovyPageScriptSource resolveViewInBinaryPlugin(BinaryGrailsPlugin binaryPlugin, String uri) {
+    protected GroovyPageScriptSource resolveViewInBinaryPlugin(DefaultGrailsPlugin binaryPlugin, String uri) {
         GroovyPageScriptSource scriptSource = null;
         uri = removeViewLocationPrefixes(uri);
         uri = GrailsResourceUtils.appendPiecesForUri(PATH_TO_WEB_INF_VIEWS, uri);
@@ -248,15 +248,11 @@ public class DefaultGroovyPageLocator implements GroovyPageLocator, ResourceLoad
             return null;
         }
 
-        List<GrailsPlugin> allPlugins = Arrays.asList(pluginManager.getAllPlugins());
-        Collections.reverse(allPlugins);
-
-        for (GrailsPlugin plugin : allPlugins) {
-            if (!(plugin instanceof BinaryGrailsPlugin)) {
+        for (GrailsPlugin plugin : pluginsLatestFirst()) {
+            if (!(plugin instanceof DefaultGrailsPlugin binaryPlugin)) {
                 continue;
             }
 
-            BinaryGrailsPlugin binaryPlugin = (BinaryGrailsPlugin) plugin;
             if (LOG.isDebugEnabled()) {
                 LOG.debug(String.format("Searching plugin [%s] for GSP view [%s]", plugin.getName(), uri));
             }
@@ -278,8 +274,15 @@ public class DefaultGroovyPageLocator implements GroovyPageLocator, ResourceLoad
         return null;
     }
 
+    /** The plugins from the last one back: where two plugins have the same view, the later one wins. */
+    private List<GrailsPlugin> pluginsLatestFirst() {
+        List<GrailsPlugin> plugins = new ArrayList<>(Arrays.asList(pluginManager.getAllPlugins()));
+        Collections.reverse(plugins);
+        return plugins;
+    }
+
     /**
-     * Looks a URI up as a file in the views directory of each binary plugin that has a project directory, for a URI
+     * Looks a URI up as a file in the views directory of each plugin that has a project directory, for a URI
      * that {@link #reachesAboveRoot(String)} refuses everywhere else: the project directory checks it as its file
      * system reads it.
      */
@@ -287,11 +290,9 @@ public class DefaultGroovyPageLocator implements GroovyPageLocator, ResourceLoad
         if (pluginManager == null) {
             return null;
         }
-        List<GrailsPlugin> allPlugins = Arrays.asList(pluginManager.getAllPlugins());
-        Collections.reverse(allPlugins);
-        for (GrailsPlugin plugin : allPlugins) {
-            if (plugin instanceof BinaryGrailsPlugin && ((BinaryGrailsPlugin) plugin).getProjectDirectory() != null) {
-                GroovyPageScriptSource scriptSource = resolveViewInPluginProjectDirectory((BinaryGrailsPlugin) plugin, uri);
+        for (GrailsPlugin plugin : pluginsLatestFirst()) {
+            if (plugin instanceof DefaultGrailsPlugin defaultPlugin && defaultPlugin.getProjectDirectory() != null) {
+                GroovyPageScriptSource scriptSource = resolveViewInPluginProjectDirectory(defaultPlugin, uri);
                 if (scriptSource != null) {
                     return scriptSource;
                 }
@@ -301,12 +302,12 @@ public class DefaultGroovyPageLocator implements GroovyPageLocator, ResourceLoad
     }
 
     /**
-     * Looks a URI up as a file in the views directory of a binary plugin's project directory. The file system reads
+     * Looks a URI up as a file in the views directory of a plugin's project directory. The file system reads
      * the URI as given, with {@code /} as its only separator on Unix and with {@code /} and {@code \} on Windows, so
      * the URI is checked here as it reads it, whatever {@link #reachesAboveRoot(String)} checks for a subclass whose
      * own search paths read the URI otherwise.
      */
-    private GroovyPageScriptSource resolveViewInPluginProjectDirectory(BinaryGrailsPlugin binaryPlugin, String uri) {
+    private GroovyPageScriptSource resolveViewInPluginProjectDirectory(DefaultGrailsPlugin binaryPlugin, String uri) {
         String[] segments = File.separatorChar == '\\' ? SEPARATORS.split(uri) : uri.split("/");
         if (climbsAboveStart(segments)) {
             return null;
@@ -326,11 +327,8 @@ public class DefaultGroovyPageLocator implements GroovyPageLocator, ResourceLoad
             return null;
         }
 
-        for (GrailsPlugin plugin : pluginManager.getAllPlugins()) {
-            if (plugin instanceof BinaryGrailsPlugin) {
-                continue;
-            }
-
+        // the later plugin's view wins, as findBinaryScriptSource lets it for a precompiled view
+        for (GrailsPlugin plugin : pluginsLatestFirst()) {
             GroovyPageScriptSource scriptSource = findResourceScriptSource(resolvePluginViewPath(uri, plugin));
             if (scriptSource != null) {
                 return scriptSource;
@@ -345,11 +343,7 @@ public class DefaultGroovyPageLocator implements GroovyPageLocator, ResourceLoad
             return null;
         }
 
-        for (GrailsPlugin plugin : pluginManager.getAllPlugins()) {
-            if (plugin instanceof BinaryGrailsPlugin) {
-                continue;
-            }
-
+        for (GrailsPlugin plugin : pluginsLatestFirst()) {
             Resource resource = findResource(resolvePluginViewPath(uri, plugin));
             if (resource != null) {
                 return resource;

@@ -35,7 +35,8 @@ import grails.converters.json.NamedJsonConfigurationRegistry
 import grails.core.GrailsApplication
 import grails.core.support.proxy.ProxyHandler
 import grails.plugins.Plugin
-import grails.util.GrailsUtil
+import grails.plugins.PluginCapabilities
+import grails.plugins.metadata.GrailsPluginDescriptor
 import org.grails.plugins.codecs.JSONCodec
 import org.grails.plugins.codecs.XMLCodec
 import org.grails.web.converters.configuration.ConvertersConfigurationInitializer
@@ -55,15 +56,15 @@ import org.grails.web.converters.marshaller.json.ValidationErrorsMarshaller as J
  * @since 0.6
  */
 @CompileStatic
+@GrailsPluginDescriptor(
+        provides = [PluginCapabilities.CONVERTERS],
+        dependsOn = ['core:${plugin.version}'],
+        after = ['controllers', 'domainClass'],
+        providedArtefacts = [
+            JSONCodec,
+            XMLCodec
+        ])
 class ConvertersGrailsPlugin extends Plugin {
-
-    def version = GrailsUtil.getGrailsVersion()
-    def observe = ['controllers']
-    def dependsOn = [controllers: version, domainClass: version]
-    def providedArtefacts = [
-        JSONCodec,
-        XMLCodec
-    ]
 
     @Override
     BeanRegistrar beanRegistrar() {

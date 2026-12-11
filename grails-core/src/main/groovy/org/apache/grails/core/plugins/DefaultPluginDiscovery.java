@@ -18,37 +18,41 @@
  */
 package org.apache.grails.core.plugins;
 
-import java.io.IOException;
+import java.net.URL;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collection;
 import java.util.Collections;
+import java.util.Comparator;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
-import java.util.LinkedList;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 
-import groovy.lang.GroovyClassLoader;
-import org.codehaus.groovy.control.CompilationFailedException;
-import org.codehaus.groovy.runtime.IOGroovyMethods;
-
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import org.springframework.aot.AotDetector;
 import org.springframework.core.env.Environment;
+import org.springframework.core.io.DefaultResourceLoader;
 import org.springframework.core.io.Resource;
+import org.springframework.core.io.ResourceLoader;
+import org.springframework.core.io.UrlResource;
+import org.springframework.core.type.classreading.CachingMetadataReaderFactory;
+import org.springframework.core.type.classreading.MetadataReaderFactory;
 
 import grails.plugins.GrailsPluginSorter;
 import grails.plugins.GrailsVersionUtils;
 import grails.plugins.exceptions.PluginException;
+import grails.plugins.metadata.PluginDefinition;
 import grails.util.Metadata;
+import org.apache.grails.core.aot.AotPluginRegistry;
 import org.apache.grails.core.plugins.filters.PluginFilter;
 import org.apache.grails.core.plugins.filters.PluginFilterRetriever;
-import org.grails.core.io.CachingPathMatchingResourcePatternResolver;
 
 /**
  * Default {@link PluginDiscovery} implementation used during Grails bootstrap.
@@ -56,28 +60,41 @@ import org.grails.core.io.CachingPathMatchingResourcePatternResolver;
  * <p>This class discovers plugins from two sources:</p>
  * <ul>
  *     <li>classpath plugin descriptors discovered via {@link ClasspathPluginFinder}</li>
- *     <li>dynamically supplied plugin classes or Groovy resources configured through the setter methods</li>
+ *     <li>plugin classes registered directly through {@link #setPluginClasses(Class[])}</li>
  * </ul>
  *
  * <p>When {@link #init(Environment)} is invoked, the discovery process loads candidate plugins, applies the
- * configured {@link PluginFilter}, resolves load ordering and delayed dependencies, and exposes both the
- * load order and the topologically sorted order required by later bootstrap components.</p>
+ * configured {@link PluginFilter}, leaves out the plugins that do not support the current Grails environment,
+ * checks every plugin's dependencies, applies evictions, and puts the plugins in their one order with
+ * {@link GrailsPluginSorter}. Configuration, bean registrars, hooks, artefacts, views and messages all follow
+ * that order.</p>
+ *
+ * <p>Every {@code dependsOn} of every plugin must be met. A plugin whose dependency is missing, has a version
+ * outside the required range, has no version while a range is required, was left out by the plugin filter or by its
+ * environments, or cannot load itself,
+ * stops discovery with one {@link PluginException} that names every unmet dependency of every such plugin.
+ * Dependencies are checked before evictions are applied: a plugin depending on a plugin another plugin evicts
+ * still loads, the evicting plugin standing in for the evicted one.</p>
  */
 public class DefaultPluginDiscovery implements PluginDiscovery {
 
     private static final Logger LOG = LoggerFactory.getLogger(DefaultPluginDiscovery.class);
 
+    /** The required version of a dependency declared by name alone, which accepts every version. */
+    private static final String ANY_VERSION = "*";
+
     protected Metadata applicationMeta = Metadata.getCurrent();
-    protected Resource[] pluginResources = new Resource[0];
     protected Class<?>[] pluginClasses = new Class[0];
     protected LinkedHashMap<String, PluginInfo> plugins;
     protected List<PluginInfo> orderedPlugins;
-    protected List<PluginInfo> loadOrderedPlugins;
-    protected List<PluginInfo> dynamicPlugins;
-    protected Map<String, Set<PluginInfo>> pluginToObserverMap;
-    protected List<PluginInfo> delayedLoadPlugins;
     protected Map<String, PluginInfo> failedPlugins;
-    protected Map<PluginInfo, String[]> delayedEvictions;
+    protected Map<String, List<String>> unmetDependencies;
+    protected Map<String, PluginInfo> filteredOutPlugins;
+    protected Map<String, PluginInfo> environmentExcludedPlugins;
+    protected Map<String, PluginInfo> evictedPlugins;
+    protected Map<String, String> conditionExcludedReasons;
+    protected List<ExcludedPlugin> excludedPlugins;
+    protected Set<String> excludedAutoConfigurations;
     protected PluginFilter pluginFilter;
     protected boolean loadClasspathPlugins = true;
     protected boolean requireClasspathPlugin = true;
@@ -92,38 +109,9 @@ public class DefaultPluginDiscovery implements PluginDiscovery {
         this.filterRetriever = filterRetriever;
     }
 
-    public DefaultPluginDiscovery(String resourcePath) {
-        this();
-        setPluginResources(resourcePath);
-    }
-
     public DefaultPluginDiscovery(Class<?>[] pluginClasses) {
         this();
         setPluginClasses(pluginClasses);
-    }
-
-    public DefaultPluginDiscovery(String[] pluginResources) {
-        this();
-        setPluginResources(pluginResources);
-    }
-
-    public DefaultPluginDiscovery(Resource[] pluginFiles) {
-        this();
-        setPluginResources(pluginFiles);
-    }
-
-    @Override
-    public void setPluginResources(String[] pluginResources) {
-        var resolver = CachingPathMatchingResourcePatternResolver.INSTANCE;
-        var resourceList = new ArrayList<Resource>();
-        for (var resourcePath : pluginResources) {
-            try {
-                resourceList.addAll(Arrays.asList(resolver.getResources(resourcePath)));
-            } catch (IOException ioe) {
-                LOG.debug("Unable to load plugins for resource path {}", resourcePath, ioe);
-            }
-        }
-        this.pluginResources = resourceList.toArray(new Resource[0]);
     }
 
     @Override
@@ -132,23 +120,34 @@ public class DefaultPluginDiscovery implements PluginDiscovery {
     }
 
     @Override
-    public void setPluginResources(String resourcePath) {
-        var resolver = CachingPathMatchingResourcePatternResolver.INSTANCE;
-        try {
-            pluginResources = resolver.getResources(resourcePath);
-        } catch (IOException ioe) {
-            LOG.debug("Unable to load plugins for resource path {}", resourcePath, ioe);
-        }
-    }
-
-    @Override
-    public void setPluginResources(Resource[] pluginResources) {
-        this.pluginResources = pluginResources;
-    }
-
-    @Override
     public boolean hasPlugin(String name) {
         return plugins.containsKey(PluginUtils.normalizePluginName(name));
+    }
+
+    @Override
+    public boolean hasCapability(String capability) {
+        if (capability == null || capability.isBlank()) {
+            return false;
+        }
+        String target = capability.trim();
+        for (PluginInfo plugin : plugins.values()) {
+            if (plugin.getDefinition().getProvides().contains(target)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    @Override
+    public List<PluginInfo> findPluginsProviding(String capability) {
+        validateInitialized();
+        if (capability == null || capability.isBlank()) {
+            return List.of();
+        }
+        String target = capability.trim();
+        return orderedPlugins.stream()
+                .filter(plugin -> plugin.getDefinition().getProvides().contains(target))
+                .toList();
     }
 
     @Override
@@ -167,41 +166,30 @@ public class DefaultPluginDiscovery implements PluginDiscovery {
         return null;
     }
 
+    /**
+     * The plugins that observe the given one, by name or with {@code *}, in plugin order. A plugin never observes
+     * itself.
+     */
     @Override
     public Collection<PluginInfo> findPluginObservers(PluginInfo plugin) {
         Objects.requireNonNull(plugin, "Argument [plugin] cannot be null");
-
-        var observers = pluginToObserverMap.get(plugin.getName());
-
-        // Add any wildcard observers.
-        var wildcardObservers = pluginToObserverMap.get(PluginUtils.WILDCARD_OBSERVER_PATTERN);
-        if (wildcardObservers != null) {
-            if (observers != null) {
-                observers.addAll(wildcardObservers);
-            } else {
-                observers = wildcardObservers;
+        validateInitialized();
+        var observers = new ArrayList<PluginInfo>();
+        for (var candidate : orderedPlugins) {
+            if (!candidate.equals(plugin)) {
+                var observed = Arrays.asList(candidate.getObservedPluginNames());
+                if (observed.contains(plugin.getName()) || observed.contains(PluginUtils.WILDCARD_OBSERVER_PATTERN)) {
+                    observers.add(candidate);
+                }
             }
         }
-
-        if (observers != null) {
-            // Make sure this plugin is not observing itself!
-            observers.remove(plugin);
-            return observers;
-        }
-
-        return Collections.emptySet();
+        return Collections.unmodifiableList(observers);
     }
 
     @Override
     public List<PluginInfo> getPluginsInTopologicalOrder() {
         validateInitialized();
         return Collections.unmodifiableList(orderedPlugins);
-    }
-
-    @Override
-    public List<PluginInfo> getPluginsInLoadOrder() {
-        validateInitialized();
-        return Collections.unmodifiableList(loadOrderedPlugins);
     }
 
     @Override
@@ -220,12 +208,6 @@ public class DefaultPluginDiscovery implements PluginDiscovery {
     }
 
     @Override
-    public Resource[] getPluginResources() {
-        validateInitialized();
-        return pluginResources;
-    }
-
-    @Override
     public void init(Environment environment) {
         if (!initialized) {
             if (environment == null) {
@@ -233,6 +215,18 @@ public class DefaultPluginDiscovery implements PluginDiscovery {
             }
             populatePlugins(environment);
         }
+    }
+
+    @Override
+    public Set<String> getExcludedAutoConfigurations() {
+        return excludedAutoConfigurations != null ?
+                Collections.unmodifiableSet(excludedAutoConfigurations) : Set.of();
+    }
+
+    @Override
+    public List<ExcludedPlugin> getExcludedPlugins() {
+        return excludedPlugins != null ?
+                Collections.unmodifiableList(excludedPlugins) : List.of();
     }
 
     /**
@@ -244,32 +238,15 @@ public class DefaultPluginDiscovery implements PluginDiscovery {
     public void reset() {
         initialized = false;
         plugins = new LinkedHashMap<>();
-        loadOrderedPlugins = new ArrayList<>();
-        pluginToObserverMap = new HashMap<>();
-        delayedLoadPlugins = new LinkedList<>();
-        failedPlugins = new HashMap<>();
-        delayedEvictions = new HashMap<>();
         orderedPlugins = new ArrayList<>();
-    }
-
-    @Override
-    public Collection<PluginInfo> getDynamicPlugins() {
-        return Collections.unmodifiableList(dynamicPlugins);
-    }
-
-    @Override
-    public Collection<PluginInfo> getFailedPlugins() {
-        return Collections.unmodifiableCollection(failedPlugins.values());
-    }
-
-    @Override
-    public PluginInfo getFailedPlugin(String name) {
-        return failedPlugins.get(PluginUtils.normalizePluginName(name));
-    }
-
-    @Override
-    public boolean hasFailedPlugin(String name) {
-        return failedPlugins.containsKey(PluginUtils.normalizePluginName(name));
+        failedPlugins = new LinkedHashMap<>();
+        unmetDependencies = new LinkedHashMap<>();
+        filteredOutPlugins = new HashMap<>();
+        environmentExcludedPlugins = new HashMap<>();
+        evictedPlugins = new LinkedHashMap<>();
+        conditionExcludedReasons = new LinkedHashMap<>();
+        excludedPlugins = new ArrayList<>();
+        excludedAutoConfigurations = new LinkedHashSet<>();
     }
 
     /**
@@ -287,89 +264,183 @@ public class DefaultPluginDiscovery implements PluginDiscovery {
             pluginFilter = filterRetriever.getPluginFilter(environment);
         }
 
-        var filteredMetadataSet = new HashSet<>(pluginFilter.filterPluginList(
-                plugins.stream()
-                        .map(PluginInfo::getMetadata)
-                        .toList()
-        ));
-
+        var filtered = new HashSet<>(pluginFilter.filterPluginList(plugins));
         return plugins.stream()
-                .filter(p -> filteredMetadataSet.contains(p.getMetadata()))
+                .filter(filtered::contains)
                 .toList();
     }
 
     /**
-     * Discovers, filters, and orders plugins for the current environment.
+     * Discovers, filters, checks and orders plugins for the current environment.
      *
-     * <p>This method discovers classpath plugins, collects any dynamically supplied plugins, applies the
-     * configured filter, resets previous discovery state, and then registers plugins immediately or defers
-     * them until their dependencies can be satisfied.</p>
+     * <p>This method discovers classpath plugins, adds the plugin classes registered directly, applies the
+     * configured filter, resets previous discovery state, leaves out the plugins that do not support the current
+     * Grails environment, checks the dependencies of the others, applies their evictions and sorts them.</p>
      *
      * @param environment the environment used to determine plugin filtering and load order
+     * @throws PluginException if a {@code dependsOn} of any plugin is not met, or the plugins' order is circular
      */
     void populatePlugins(Environment environment) {
         var classLoader = resolveClassLoader();
+        if (tryPopulateFromAotRegistry(classLoader, environment)) {
+            return;
+        }
+        Map<String, ClasspathPluginFinder.ConditionExclusion> conditionExcluded = new LinkedHashMap<>();
         List<PluginInfo> classpathPlugins;
         if (loadClasspathPlugins) {
             classpathPlugins = new ClasspathPluginFinder()
-                    .findClasspathPlugins(classLoader, applicationMeta.getGrailsVersion());
+                    .findClasspathPlugins(classLoader, applicationMeta.getGrailsVersion(), environment, conditionExcluded);
         } else {
             classpathPlugins = Collections.emptyList();
         }
 
-        if (loadClasspathPlugins && requireClasspathPlugin && classpathPlugins.isEmpty()) {
-            LOG.debug("No Grails plugin classes found in META-INF/grails-plugin.xml descriptors");
+        if (loadClasspathPlugins && requireClasspathPlugin && classpathPlugins.isEmpty() && conditionExcluded.isEmpty()) {
+            LOG.debug("No Grails plugins found via META-INF/grails/plugins.imports descriptors");
             throw new IllegalStateException(
                     "Grails was unable to load plugins dynamically. This is normally a " +
                             "problem with the container class loader configuration, see " +
                             "troubleshooting and FAQ for more info.");
         }
 
-        // TODO: These were previously never filtered, and continue to behave this way
-        dynamicPlugins = findDynamicPlugins(classLoader);
-
         var allPlugins = new ArrayList<>(classpathPlugins);
-        allPlugins.addAll(dynamicPlugins);
+        allPlugins.addAll(registeredPlugins(environment, classLoader, conditionExcluded));
 
         var filteredPlugins = filterPlugins(allPlugins, environment);
 
         reset();
         initialized = true;
 
-        if (filteredPlugins.isEmpty()) {
-            LOG.debug("All plugins were excluded by plugin filtering");
+        conditionExcluded.forEach((name, exclusion) -> {
+            conditionExcludedReasons.putIfAbsent(name, exclusion.reason());
+            excludedPlugins.add(new ExcludedPlugin(
+                    name,
+                    exclusion.definition().getPluginClass(),
+                    exclusion.definition().getPluginVersion(),
+                    "conditional",
+                    exclusion.reason()));
+            excludeAutoConfiguration(exclusion.definition());
+        });
+
+        for (var plugin : allPlugins) {
+            if (!filteredPlugins.contains(plugin)) {
+                filteredOutPlugins.putIfAbsent(plugin.getName(), plugin);
+                excludedPlugins.add(new ExcludedPlugin(
+                        plugin.getName(),
+                        plugin.getPluginClass().getName(),
+                        plugin.getPluginVersion(),
+                        "filtered",
+                        "excluded by plugin filter (grails.plugin.excludes / grails.plugin.includes)"));
+                excludeAutoConfiguration(plugin.getDefinition());
+            }
+        }
+        var candidates = supportedInCurrentEnvironment(filteredPlugins);
+
+        if (candidates.isEmpty()) {
+            LOG.debug("All plugins were excluded by plugin filtering or by their environments");
             return;
         }
 
-        attemptRegisterPlugins(filteredPlugins);
-
-        if (!delayedLoadPlugins.isEmpty()) {
-            loadDelayedPlugins();
+        for (var candidate : candidates) {
+            registerPlugin(candidate);
         }
-        if (!delayedEvictions.isEmpty()) {
-            processDelayedEvictions();
+        resolvePresenceConditionsAndEvictions(environment, classLoader);
+        verifyGrailsVersionCompatibility(environment);
+        removePluginsWithUnmetDependencies();
+        if (!unmetDependencies.isEmpty()) {
+            initialized = false;
+            throw new PluginException(unmetDependenciesMessage());
         }
 
-        // TODO: why do we sort if we know the order it had to load in?
-        orderedPlugins = GrailsPluginSorter.sort(
-                loadOrderedPlugins,
-                PluginInfo::getName,
-                PluginInfo::getLoadAfterNames,
-                PluginInfo::getLoadBeforeNames
-        );
+        Map<String, List<String>> capabilityProviders = buildCapabilityProviders();
+        try {
+            orderedPlugins = GrailsPluginSorter.sort(plugins.values(), PluginInfo::getName,
+                    plugin -> expandAfter(plugin.getDefinition(), capabilityProviders),
+                    plugin -> expandBefore(plugin.getDefinition(), capabilityProviders));
+        }
+        catch (PluginException e) {
+            initialized = false;
+            throw e;
+        }
     }
 
-    protected void evictPlugin(PluginInfo evictor, String evicteeName) {
-        var pluginToEvict = plugins.get(evicteeName);
-        if (pluginToEvict != null) {
-            orderedPlugins.remove(pluginToEvict);
-            loadOrderedPlugins.remove(pluginToEvict);
-            plugins.remove(pluginToEvict.getName());
+    /**
+     * Fast path for Spring AOT / native-image startup: when generated AOT artifacts are active and
+     * {@value AotPluginRegistry#AOT_PLUGIN_REGISTRY_PATH} is on the classpath, loads the pre-validated,
+     * pre-sorted plugin graph directly without classpath scanning, ASM bytecode condition evaluation,
+     * or topological sorting.
+     */
+    private boolean tryPopulateFromAotRegistry(ClassLoader classLoader, Environment environment) {
+        if (!AotDetector.useGeneratedArtifacts() || !loadClasspathPlugins) {
+            return false;
+        }
+        if (pluginClasses != null && pluginClasses.length > 0) {
+            return false;
+        }
+        if ("false".equalsIgnoreCase(environment.getProperty("grails.plugin.aot.enabled"))) {
+            return false;
+        }
+        AotPluginRegistry.AotSnapshot snapshot = AotPluginRegistry.load(classLoader);
+        if (snapshot == null) {
+            return false;
+        }
+        String currentEnv = grails.util.Environment.getCurrent().getName();
+        if (snapshot.environment() != null && !snapshot.environment().equals(currentEnv)) {
+            LOG.warn("AOT plugin registry {} was generated for environment [{}] but runtime environment is [{}]; " +
+                    "falling back to full plugin discovery",
+                    AotPluginRegistry.AOT_PLUGIN_REGISTRY_PATH, snapshot.environment(), currentEnv);
+            return false;
+        }
+        reset();
+        for (PluginDefinition definition : snapshot.plugins()) {
+            Class<?> pluginClass;
+            try {
+                pluginClass = Class.forName(definition.getPluginClass(), false, classLoader);
+            }
+            catch (ClassNotFoundException | LinkageError e) {
+                throw new PluginException("Failed to load AOT plugin class [" + definition.getPluginClass() +
+                        "] for plugin [" + definition.getPluginName() + "]: " + e.getMessage(), e);
+            }
+            URL descriptorUrl = classLoader.getResource(
+                    PluginUtils.getPluginDescriptorPath(definition.getPluginName()));
+            Resource descriptorResource = descriptorUrl != null ? new UrlResource(descriptorUrl) : null;
+            Resource configResource = PluginUtils.readPluginConfiguration(definition.getPluginName(), classLoader);
+            PluginInfo info = new PluginInfo(definition, pluginClass, descriptorResource, configResource);
+            plugins.put(info.getName(), info);
+            orderedPlugins.add(info);
+        }
+        excludedAutoConfigurations.addAll(snapshot.excludedAutoConfigurations());
+        excludedPlugins.addAll(snapshot.excludedPlugins());
+        initialized = true;
+        if (LOG.isDebugEnabled()) {
+            LOG.debug("Loaded {} Grails plugins from AOT static registry {}", orderedPlugins.size(),
+                    AotPluginRegistry.AOT_PLUGIN_REGISTRY_PATH);
+        }
+        return true;
+    }
 
-            if (LOG.isInfoEnabled()) {
-                LOG.info("Grails plug-in {} was evicted by {}", pluginToEvict, evictor);
+    /**
+     * The plugins that support the current Grails environment. The others are recorded, so a plugin that depends on
+     * one of them is reported as depending on a plugin its environments leave out.
+     */
+    private List<PluginInfo> supportedInCurrentEnvironment(List<PluginInfo> filteredPlugins) {
+        var current = grails.util.Environment.getCurrent();
+        var supported = new ArrayList<PluginInfo>();
+        for (var plugin : filteredPlugins) {
+            if (plugin.supportsEnvironment(current)) {
+                supported.add(plugin);
+            } else {
+                environmentExcludedPlugins.putIfAbsent(plugin.getName(), plugin);
+                excludedPlugins.add(new ExcludedPlugin(
+                        plugin.getName(),
+                        plugin.getPluginClass().getName(),
+                        plugin.getPluginVersion(),
+                        "environment",
+                        "does not support the [" + current.getName() + "] environment"));
+                excludeAutoConfiguration(plugin.getDefinition());
+                LOG.info("Grails plugin {} does not support the [{}] environment and was not loaded", plugin, current.getName());
             }
         }
+        return supported;
     }
 
     private void validateInitialized() {
@@ -378,164 +449,335 @@ public class DefaultPluginDiscovery implements PluginDiscovery {
         }
     }
 
-    private void processDelayedEvictions() {
-        for (var entry : delayedEvictions.entrySet()) {
-            var plugin = entry.getKey();
-            for (var pluginName : entry.getValue()) {
-                evictPlugin(plugin, pluginName);
+    /**
+     * Removes every plugin a dependency of which is not met, recording why. A plugin depending on one removed
+     * this way cannot load either, so removing repeats until every remaining plugin has its dependencies. Each
+     * round checks every plugin against the same plugins, so what is reported does not depend on the order the
+     * plugins were found in.
+     */
+    private void removePluginsWithUnmetDependencies() {
+        boolean removed = true;
+        while (removed) {
+            var unmetThisRound = new LinkedHashMap<PluginInfo, List<String>>();
+            for (var plugin : plugins.values()) {
+                var unmet = unresolvedDependencies(plugin);
+                if (!unmet.isEmpty()) {
+                    unmetThisRound.put(plugin, unmet);
+                }
             }
+            unmetThisRound.forEach((plugin, unmet) -> {
+                plugins.remove(plugin.getName());
+                failedPlugins.put(plugin.getName(), plugin);
+                unmetDependencies.put(plugin.getName(), unmet);
+            });
+            removed = !unmetThisRound.isEmpty();
         }
     }
 
     /**
-     * Attempts to register plugins that could not be loaded during the first registration pass.
+     * Applies the evictions of the currently active plugins. Evicted plugins are recorded in
+     * {@link #evictedPlugins} so a {@code dependsOn} targeting an evicted plugin still resolves
+     * (the evicting plugin standing in for it), while {@code requires} capabilities and
+     * {@code @ConditionalOnPlugin} / {@code @ConditionalOnMissingPlugin} see only active plugins.
      *
-     * <p>Plugins remain delayed until their dependencies are available and any declared {@code loadAfter}
-     * relationships can be satisfied. Plugins whose dependencies can never be resolved are moved to the
-     * failed plugin collection.</p>
+     * @return {@code true} if at least one plugin was evicted in this pass
      */
-    private void loadDelayedPlugins() {
-        while (!delayedLoadPlugins.isEmpty()) {
-            var plugin = delayedLoadPlugins.remove(0);
-            if (areDependenciesResolved(plugin)) {
-                if (!hasValidPluginsToLoadBefore(plugin)) {
-                    registerPlugin(plugin);
-                } else {
-                    delayedLoadPlugins.add(plugin);
-                }
-            } else {
-                // ok, it still hasn't resolved the dependency after the initial
-                // load of all plugins. All hopes are not lost, however, so let's first
-                // look inside the remaining delayed loads before giving up
-                boolean foundInDelayed = false;
-                for (var remainingPlugin : delayedLoadPlugins) {
-                    if (isDependentOn(plugin, remainingPlugin)) {
-                        foundInDelayed = true;
-                        break;
+    private boolean applyEvictions() {
+        var evictions = new LinkedHashMap<PluginInfo, String[]>();
+        for (var plugin : plugins.values()) {
+            if (plugin.getEvictions().length > 0) {
+                evictions.put(plugin, plugin.getEvictions());
+            }
+        }
+        boolean evictedAny = false;
+        for (Map.Entry<PluginInfo, String[]> entry : evictions.entrySet()) {
+            PluginInfo evictor = entry.getKey();
+            for (var name : entry.getValue()) {
+                var evicted = plugins.remove(PluginUtils.normalizePluginName(name));
+                if (evicted != null) {
+                    evictedAny = true;
+                    evictedPlugins.putIfAbsent(evicted.getName(), evicted);
+                    excludedPlugins.add(new ExcludedPlugin(
+                            evicted.getName(),
+                            evicted.getPluginClass().getName(),
+                            evicted.getPluginVersion(),
+                            "evicted",
+                            "evicted by plugin [" + evictor.getName() + "]"));
+                    excludeAutoConfiguration(evicted.getDefinition());
+                    if (LOG.isInfoEnabled()) {
+                        LOG.info("Grails plug-in {} was evicted by {}", evicted, evictor);
                     }
                 }
-                if (foundInDelayed) {
-                    delayedLoadPlugins.add(plugin);
-                } else {
-                    failedPlugins.put(plugin.getName(), plugin);
-                    logUnresolvedDependencies(plugin);
-                }
+            }
+        }
+        return evictedAny;
+    }
+
+    private void excludeAutoConfiguration(PluginDefinition definition) {
+        if (definition == null) {
+            return;
+        }
+        excludedAutoConfigurations.addAll(definition.getAllAutoConfigurations());
+    }
+
+    /**
+     * The message of the exception that stops discovery: one line for every plugin that cannot be loaded, naming
+     * each of its unmet dependencies.
+     */
+    private String unmetDependenciesMessage() {
+        var message = new StringBuilder("Grails plug-ins cannot be loaded because their dependencies are not met:");
+        unmetDependencies.forEach((name, unmet) -> {
+            var plugin = failedPlugins.get(name);
+            message.append(System.lineSeparator())
+                    .append("- Grails plug-in [").append(name).append(']');
+            if (plugin.getPluginVersion() != null) {
+                message.append(" with version [").append(plugin.getPluginVersion()).append(']');
+            }
+            message.append(" cannot be loaded: ").append(String.join("; ", unmet));
+        });
+        return message.toString();
+    }
+
+    /**
+     * Evaluates {@code @ConditionalOnPlugin} / {@code @ConditionalOnMissingPlugin} conditions and plugin
+     * evictions to a deterministic, classpath-order-independent fixed point.
+     *
+     * <p>Each round evaluates every non-evicted candidate simultaneously against the active set from the
+     * previous round (never mutating the set mid-round), repeating until the active set stabilizes.
+     * Evictions declared by active plugins are then applied; if any plugin is evicted, presence conditions
+     * are re-converged against the remaining candidates so {@code @ConditionalOnMissingPlugin} and
+     * {@code @ConditionalOnPlugin} reflect the evicted state. An oscillating cycle (for example two plugins
+     * each declaring {@code @ConditionalOnMissingPlugin} on the other) fails fast with a {@link PluginException}.</p>
+     */
+    private void resolvePresenceConditionsAndEvictions(Environment environment, ClassLoader classLoader) {
+        if (plugins.isEmpty()) {
+            return;
+        }
+        // Sort candidates by plugin name so evaluation and diagnostics never depend on classpath order.
+        List<PluginInfo> sortedCandidates = new ArrayList<>(plugins.values());
+        sortedCandidates.sort(Comparator.comparing(PluginInfo::getName));
+        Map<String, PluginInfo> allCandidates = new LinkedHashMap<>();
+        for (PluginInfo candidate : sortedCandidates) {
+            allCandidates.put(candidate.getName(), candidate);
+        }
+
+        ResourceLoader resourceLoader = new DefaultResourceLoader(classLoader);
+        MetadataReaderFactory metadataReaderFactory = new CachingMetadataReaderFactory(resourceLoader);
+        Map<String, String> finalExclusionReasons = new LinkedHashMap<>();
+
+        boolean evictedAny;
+        do {
+            finalExclusionReasons = convergePluginPresenceConditions(
+                    allCandidates, environment, classLoader, resourceLoader, metadataReaderFactory);
+            evictedAny = applyEvictions();
+        } while (evictedAny);
+
+        for (Map.Entry<String, PluginInfo> entry : allCandidates.entrySet()) {
+            String name = entry.getKey();
+            PluginInfo plugin = entry.getValue();
+            if (!plugins.containsKey(name) && !evictedPlugins.containsKey(name)) {
+                String reason = finalExclusionReasons.getOrDefault(name, "plugin condition did not match");
+                LOG.info("Grails plugin [{}] was not loaded because its @ConditionalOnPlugin/@ConditionalOnMissingPlugin annotations did not match: {}",
+                        name, reason);
+                conditionExcludedReasons.putIfAbsent(name, reason);
+                excludedPlugins.add(new ExcludedPlugin(
+                        name,
+                        plugin.getPluginClass().getName(),
+                        plugin.getPluginVersion(),
+                        "conditional",
+                        reason));
+                excludeAutoConfiguration(plugin.getDefinition());
             }
         }
     }
 
-    private void logUnresolvedDependencies(PluginInfo plugin) {
+    private Map<String, String> convergePluginPresenceConditions(
+            Map<String, PluginInfo> allCandidates,
+            Environment environment,
+            ClassLoader classLoader,
+            ResourceLoader resourceLoader,
+            MetadataReaderFactory metadataReaderFactory) {
+        Set<Set<String>> seenStates = new HashSet<>();
+        seenStates.add(Set.copyOf(plugins.keySet()));
+        while (true) {
+            LinkedHashMap<String, PluginInfo> nextActive = new LinkedHashMap<>();
+            Map<String, String> exclusionReasons = new LinkedHashMap<>();
+            for (PluginInfo candidate : allCandidates.values()) {
+                if (evictedPlugins.containsKey(candidate.getName())) {
+                    continue;
+                }
+                PluginConditionEvaluator.Evaluation evaluation = PluginConditionEvaluator.evaluatePluginPresence(
+                        candidate, this, metadataReaderFactory, environment, resourceLoader, classLoader);
+                if (evaluation.matched()) {
+                    nextActive.put(candidate.getName(), candidate);
+                } else {
+                    String reason = evaluation.reason() != null ? evaluation.reason() : "plugin condition did not match";
+                    exclusionReasons.put(candidate.getName(), reason);
+                }
+            }
+            if (nextActive.keySet().equals(plugins.keySet())) {
+                plugins = nextActive;
+                return exclusionReasons;
+            }
+            Set<String> nextKeys = Set.copyOf(nextActive.keySet());
+            if (!seenStates.add(nextKeys)) {
+                List<String> oscillating = new ArrayList<>();
+                for (String name : allCandidates.keySet()) {
+                    if (plugins.containsKey(name) != nextActive.containsKey(name)) {
+                        oscillating.add(name);
+                    }
+                }
+                initialized = false;
+                throw new PluginException("Circular @ConditionalOnPlugin/@ConditionalOnMissingPlugin dependency " +
+                        "among Grails plug-ins: " + oscillating + ". Break the cycle so plugin activation converges " +
+                        "to a single deterministic state.");
+            }
+            plugins = nextActive;
+        }
+    }
+
+    private Map<String, List<String>> buildCapabilityProviders() {
+        Map<String, List<String>> providers = new LinkedHashMap<>();
+        for (PluginInfo plugin : plugins.values()) {
+            for (String capability : plugin.getDefinition().getProvides()) {
+                providers.computeIfAbsent(capability, ignored -> new ArrayList<>()).add(plugin.getName());
+            }
+        }
+        return providers;
+    }
+
+    private static List<String> expandAfter(PluginDefinition definition, Map<String, List<String>> capabilityProviders) {
+        Set<String> expanded = new LinkedHashSet<>();
+        for (String ref : definition.getOrderedAfter()) {
+            addOrderRef(expanded, ref, definition.getPluginName(), capabilityProviders);
+        }
+        for (String requiredCap : definition.getRequires()) {
+            for (String provider : capabilityProviders.getOrDefault(requiredCap, List.of())) {
+                if (!provider.equals(definition.getPluginName())) {
+                    expanded.add(provider);
+                }
+            }
+        }
+        return List.copyOf(expanded);
+    }
+
+    private static List<String> expandBefore(PluginDefinition definition, Map<String, List<String>> capabilityProviders) {
+        Set<String> expanded = new LinkedHashSet<>();
+        for (String ref : definition.getBefore()) {
+            addOrderRef(expanded, ref, definition.getPluginName(), capabilityProviders);
+        }
+        return List.copyOf(expanded);
+    }
+
+    private static void addOrderRef(Set<String> target, String ref, String selfName,
+            Map<String, List<String>> capabilityProviders) {
+        if (ref.startsWith(PluginDefinition.CAPABILITY_PREFIX)) {
+            String cap = ref.substring(PluginDefinition.CAPABILITY_PREFIX.length());
+            for (String provider : capabilityProviders.getOrDefault(cap, List.of())) {
+                if (!provider.equals(selfName)) {
+                    target.add(provider);
+                }
+            }
+        } else {
+            target.add(ref);
+        }
+    }
+
+    private void verifyGrailsVersionCompatibility(Environment environment) {
+        String targetGrailsVersion = applicationMeta != null ? applicationMeta.getGrailsVersion() : null;
+        if (targetGrailsVersion == null || targetGrailsVersion.isBlank()) {
+            targetGrailsVersion = grails.util.Environment.getGrailsVersion();
+        }
+        if (targetGrailsVersion == null || targetGrailsVersion.isBlank()) {
+            return;
+        }
+        boolean ignoreMismatch = Boolean.parseBoolean(
+                environment.getProperty("grails.plugin.ignoreVersionMismatch", "false"));
+        List<String> incompatible = new ArrayList<>();
+        for (var plugin : plugins.values()) {
+            if (!plugin.isGrailsVersionCompatible(targetGrailsVersion)) {
+                StringBuilder entry = new StringBuilder("- Grails plug-in [").append(plugin.getName()).append(']');
+                if (plugin.getPluginVersion() != null) {
+                    entry.append(" with version [").append(plugin.getPluginVersion()).append(']');
+                }
+                entry.append(" requires Grails version [").append(plugin.getGrailsVersionRange())
+                        .append("] but application runs Grails [").append(targetGrailsVersion).append(']');
+                incompatible.add(entry.toString());
+            }
+        }
+        if (!incompatible.isEmpty() && !ignoreMismatch) {
+            initialized = false;
+            throw new PluginException(
+                    "Grails plug-ins are incompatible with Grails version [" + targetGrailsVersion + "]:" +
+                            System.lineSeparator() + String.join(System.lineSeparator(), incompatible));
+        }
+    }
+
+    private List<String> unresolvedDependencies(PluginInfo plugin) {
         var unresolvedDependencies = new ArrayList<String>();
         for (var name : plugin.getDependsOnNames()) {
-            var requiredVersion = plugin.getMetadata().getDependentVersion(name);
-            var dependency = findPlugin(name);
-            var delayedDependency = dependency == null ? findDelayedPlugin(name) : null;
+            var requiredVersion = plugin.getDependentVersion(name);
+            var normalizedName = PluginUtils.normalizePluginName(name);
+            var dependency = plugins.get(normalizedName);
+            if (dependency == null) {
+                dependency = evictedPlugins.get(normalizedName);
+            }
             if (dependency != null) {
-                if (!GrailsVersionUtils.isValidVersion(dependency.getPluginVersion(), requiredVersion)) {
+                if (dependency.getPluginVersion() == null && !ANY_VERSION.equals(requiredVersion.trim())) {
+                    unresolvedDependencies.add(
+                            "dependency [" + name + "] has no version, so the required version [" + requiredVersion +
+                                    "] cannot be checked: build [" + name + "] with a version, as the Grails Gradle " +
+                                    "plugin does, or depend on it by name alone"
+                    );
+                }
+                else if (!GrailsVersionUtils.isValidVersion(dependency.getPluginVersion(), requiredVersion)) {
                     unresolvedDependencies.add(
                             "dependency [" + name + "] has version [" + dependency.getPluginVersion() +
                                     "] but requires [" + requiredVersion + "]"
                     );
                 }
-            } else if (getFailedPlugin(name) != null) {
+            } else if (unmetDependencies.containsKey(normalizedName)) {
                 unresolvedDependencies.add(
                         "dependency [" + name + "] with required version [" + requiredVersion + "] failed to load"
                 );
-            } else if (delayedDependency != null) {
+            } else if (environmentExcludedPlugins.containsKey(normalizedName)) {
                 unresolvedDependencies.add(
-                        "dependency [" + name + "] with required version [" + requiredVersion +
-                                "] is still pending load and only version [" + delayedDependency.getPluginVersion() +
-                                "] was found"
+                        "dependency [" + name + "] does not support the [" + grails.util.Environment.getCurrent().getName() +
+                                "] environment; leave [" + plugin.getName() + "] out of that environment too, with " +
+                                "@ConditionalOnGrailsEnv"
+                );
+            } else if (filteredOutPlugins.containsKey(normalizedName)) {
+                unresolvedDependencies.add(
+                        "dependency [" + name + "] is left out by the plugin filter (grails.plugin.excludes or " +
+                                "grails.plugin.includes); leave out [" + plugin.getName() + "] too"
+                );
+            } else if (conditionExcludedReasons.containsKey(normalizedName)) {
+                unresolvedDependencies.add(
+                        "dependency [" + name + "] was disabled by its @Conditional annotations (" +
+                                conditionExcludedReasons.get(normalizedName) + ")"
                 );
             } else {
                 unresolvedDependencies.add(
-                        "dependency [" + name + "] with required version [" + requiredVersion + "] is missing"
+                        "dependency [" + name + "] with required version [" + requiredVersion + "] is missing: " +
+                                "add a dependency that provides it, or, if [" + plugin.getName() + "] only has to " +
+                                "come after [" + name + "] when it is present, name it in after instead of dependsOn"
                 );
             }
         }
-        LOG.error(
-                "Grails plug-in [{}] with version [{}] cannot be loaded: {}",
-                plugin.getName(),
-                plugin.getPluginVersion(),
-                String.join("; ", unresolvedDependencies)
-        );
+        for (var capability : plugin.getDefinition().getRequires()) {
+            if (!hasCapability(capability)) {
+                unresolvedDependencies.add(
+                        "required capability [" + capability + "] is not provided by any active plugin: " +
+                                "add a plugin that declares provides = ['" + capability + "']"
+                );
+            }
+        }
+        return unresolvedDependencies;
     }
 
     /**
-     * Finds a plugin of the given name that is still waiting to be resolved.
-     *
-     * @param name the plugin name to look for
-     * @return the matching plugin currently in {@link #delayedLoadPlugins}, or {@code null} if there is none
-     */
-    private PluginInfo findDelayedPlugin(String name) {
-        var normalizedName = PluginUtils.normalizePluginName(name);
-        for (var delayed : delayedLoadPlugins) {
-            if (PluginUtils.normalizePluginName(delayed.getName()).equals(normalizedName)) {
-                return delayed;
-            }
-        }
-        return null;
-    }
-
-    /**
-     * Checks whether the first plugin is dependent on the second plugin.
-     *
-     * @param plugin the plugin to check
-     * @param dependency the plugin that may satisfy one of {@code plugin}'s declared dependencies
-     * @return {@code true} if {@code plugin} depends on {@code dependency}
-     */
-    private boolean isDependentOn(PluginInfo plugin, PluginInfo dependency) {
-        for (var name : plugin.getDependsOnNames()) {
-            var requiredVersion = plugin.getMetadata().getDependentVersion(name);
-            if (name.equals(dependency.getName()) &&
-                    GrailsVersionUtils.isValidVersion(dependency.getPluginVersion(), requiredVersion)) {
-                return true;
-            }
-        }
-        return false;
-    }
-
-    private boolean hasValidPluginsToLoadBefore(PluginInfo plugin) {
-        var loadAfterNames = plugin.getLoadAfterNames();
-        for (var other : delayedLoadPlugins) {
-            for (var name : loadAfterNames) {
-                if (other.getName().equals(name)) {
-                    return hasDelayedDependencies(other) || areDependenciesResolved(other);
-                }
-            }
-        }
-        return false;
-    }
-
-    private boolean hasDelayedDependencies(PluginInfo other) {
-        var dependencyNames = other.getDependsOnNames();
-        for (var dependencyName : dependencyNames) {
-            for (var grailsPlugin : delayedLoadPlugins) {
-                if (grailsPlugin.getName().equals(dependencyName)) {
-                    return true;
-                }
-            }
-        }
-        return false;
-    }
-
-    private void attemptRegisterPlugins(List<PluginInfo> filteredPlugins) {
-        for (var eligiblePlugin : filteredPlugins) {
-            if (areDependenciesResolved(eligiblePlugin) && areNoneToLoadBefore(eligiblePlugin)) {
-                registerPlugin(eligiblePlugin);
-            } else {
-                delayedLoadPlugins.add(eligiblePlugin);
-            }
-        }
-    }
-
-    /**
-     * Registers a plugin that is eligible to be loaded.
-     *
-     * <p>This method skips disabled plugins and plugins already registered under the same name (a plugin
-     * class may be declared by more than one {@code META-INF/grails-plugin.xml} descriptor on the
-     * classpath), records eviction and observer relationships, and appends the plugin to the discovered
-     * load order.</p>
+     * Registers a candidate plugin, skipping one already registered under the same name (a plugin may be
+     * declared by more than one descriptor on the classpath): the first one found wins.
      *
      * @param plugin the plugin to register
      */
@@ -552,13 +794,6 @@ public class DefaultPluginDiscovery implements PluginDiscovery {
             return;
         }
 
-        if (!plugin.getMetadata().canRegisterPlugin()) {
-            if (LOG.isInfoEnabled()) {
-                LOG.info("Grails plugin {} is disabled and was not loaded", plugin);
-            }
-            return;
-        }
-
         if (LOG.isDebugEnabled()) {
             LOG.debug(
                     "Grails plug-in [{}] with version [{}] loaded successfully",
@@ -566,103 +801,46 @@ public class DefaultPluginDiscovery implements PluginDiscovery {
                     plugin.getPluginVersion()
             );
         }
-
-        var evictionNames = plugin.getEvictions();
-        if (evictionNames.length > 0) {
-            delayedEvictions.put(plugin, evictionNames);
-        }
-
-        var observedPlugins = plugin.getObservedPluginNames();
-        for (var observedPlugin : observedPlugins) {
-            var observers = pluginToObserverMap.computeIfAbsent(observedPlugin, k -> new HashSet<>());
-            observers.add(plugin);
-        }
-        loadOrderedPlugins.add(plugin);
         plugins.put(plugin.getName(), plugin);
     }
 
     /**
-     * Returns true if there are no plugins left that should, if possible, be loaded before this plugin.
-     *
-     * @param plugin the plugin to check
-     * @return {@code true} if every declared {@code loadAfter} plugin has already been registered
+     * The plugins whose classes were registered directly, each described by its {@code @GrailsPluginDescriptor},
+     * filtered by any Spring {@code @Conditional} annotations declared on the plugin class.
      */
-    private boolean areNoneToLoadBefore(PluginInfo plugin) {
-        for (var name : plugin.getLoadAfterNames()) {
-            if (findPlugin(name) == null) {
-                return false;
-            }
+    private List<PluginInfo> registeredPlugins(
+            Environment environment,
+            ClassLoader classLoader,
+            Map<String, ClasspathPluginFinder.ConditionExclusion> conditionExcluded) {
+        if (pluginClasses.length == 0) {
+            return Collections.emptyList();
         }
-        return true;
-    }
-
-    private boolean areDependenciesResolved(PluginInfo plugin) {
-        for (var name : plugin.getMetadata().getDependsOnNames()) {
-            if (!hasGrailsPlugin(name, plugin.getMetadata().getDependentVersion(name))) {
-                return false;
-            }
-        }
-        return true;
-    }
-
-    private boolean hasGrailsPlugin(String name, String version) {
-        return findPlugin(name, version) != null;
-    }
-
-    /**
-     * Discovers dynamically supplied plugins from configured Groovy resources and explicit plugin classes.
-     *
-     * <p>Resource-based plugins are compiled with a {@link GroovyClassLoader}, while pre-supplied plugin
-     * classes are converted directly into {@link PluginInfo} instances.</p>
-     *
-     * @param classLoader the base class loader used to discover and compile dynamic plugins
-     * @return the dynamically discovered plugins
-     */
-    private List<PluginInfo> findDynamicPlugins(ClassLoader classLoader) {
-        var discoveredPlugins = new ArrayList<PluginInfo>();
-        var pluginResourceClassLoader = resolvePluginResourceClassLoader(classLoader);
-        LOG.info("Attempting to load [{}] dynamically defined plugins", pluginResources.length);
-        for (var resource : pluginResources) {
-            var pluginClass = loadPluginClass(pluginResourceClassLoader, resource);
-            if (PluginUtils.isGrailsPluginClassNamedCorrectly(pluginClass)) {
-                try {
-                    var pluginInfo = PluginUtils.createPluginInfo(pluginClass, resource, true);
-                    pluginInfo.isGrailsVersionCompatible(applicationMeta.getGrailsVersion());
-                    discoveredPlugins.add(pluginInfo);
-                } catch (Exception e) {
-                    logPluginLoadingError(pluginClass, e);
-                }
-            } else {
-                LOG.warn(
-                        "Class [{}] loaded from Resource [{}] not loaded as plug-in. Grails plug-ins must end with " +
-                                "the convention 'GrailsPlugin'!",
-                        pluginClass.getName(),
-                        resource.getDescription()
-                );
-            }
-        }
-
+        ResourceLoader resourceLoader = new DefaultResourceLoader(classLoader);
+        MetadataReaderFactory metadataReaderFactory = new CachingMetadataReaderFactory(resourceLoader);
+        var registered = new ArrayList<PluginInfo>();
         for (var pluginClass : pluginClasses) {
-            if (PluginUtils.isGrailsPluginClassNamedCorrectly(pluginClass)) {
-                try {
-                    var pluginInfo = PluginUtils.createPluginInfo(pluginClass, null, true);
-                    pluginInfo.isGrailsVersionCompatible(applicationMeta.getGrailsVersion());
-                    discoveredPlugins.add(pluginInfo);
-                } catch (Exception e) {
-                    logPluginLoadingError(pluginClass, e);
-                }
-            } else {
-                LOG.warn("Class [{}] not loaded as plug-in. Grails plug-ins must end with the convention 'GrailsPlugin'!", pluginClass.getName());
+            var pluginInfo = PluginUtils.createPluginInfo(pluginClass);
+            ClassLoader pluginClassLoader = pluginClass.getClassLoader();
+            ClassLoader effectiveLoader = (pluginClassLoader != null && isAncestorClassLoader(classLoader, pluginClassLoader)) ?
+                    pluginClassLoader : classLoader;
+            ResourceLoader pluginResourceLoader = effectiveLoader == classLoader ?
+                    resourceLoader : new DefaultResourceLoader(effectiveLoader);
+            MetadataReaderFactory pluginMetadataReaderFactory = effectiveLoader == classLoader ?
+                    metadataReaderFactory : new CachingMetadataReaderFactory(pluginResourceLoader);
+            PluginConditionEvaluator.Evaluation evaluation = PluginConditionEvaluator.evaluate(
+                    pluginInfo.getName(), pluginClass, pluginMetadataReaderFactory, environment,
+                    pluginResourceLoader, effectiveLoader);
+            if (!evaluation.matched()) {
+                String reason = evaluation.reason() != null ? evaluation.reason() : "condition did not match";
+                LOG.info("Grails plugin [{}] was not loaded because its @Conditional annotations did not match: {}",
+                        pluginInfo.getName(), reason);
+                conditionExcluded.putIfAbsent(pluginInfo.getName(),
+                        new ClasspathPluginFinder.ConditionExclusion(pluginInfo.getDefinition(), reason));
+                continue;
             }
+            registered.add(pluginInfo);
         }
-        return discoveredPlugins;
-    }
-
-    private void logPluginLoadingError(Class<?> pluginClass, Exception e) {
-        LOG.warn("Error loading plugin class [{}]; skipping", pluginClass.getName());
-        if (LOG.isDebugEnabled()) {
-            LOG.debug(e.getMessage(), e);
-        }
+        return registered;
     }
 
     /**
@@ -670,48 +848,22 @@ public class DefaultPluginDiscovery implements PluginDiscovery {
      *
      * @return the thread context class loader, or this class's loader if the thread context loader is not set
      */
+    private static boolean isAncestorClassLoader(ClassLoader candidateAncestor, ClassLoader descendant) {
+        ClassLoader current = descendant;
+        while (current != null) {
+            if (current == candidateAncestor) {
+                return true;
+            }
+            current = current.getParent();
+        }
+        return false;
+    }
+
     private ClassLoader resolveClassLoader() {
         var classLoader = Thread.currentThread().getContextClassLoader();
         if (classLoader == null) {
             classLoader = DefaultPluginDiscovery.class.getClassLoader();
         }
         return classLoader;
-    }
-
-    /**
-     * Resolves a {@link GroovyClassLoader} for compiling plugin resources expressed as Groovy source files.
-     *
-     * @param classLoader the base class loader for plugin discovery
-     * @return a Groovy-capable class loader backed by the supplied class loader
-     */
-    private GroovyClassLoader resolvePluginResourceClassLoader(ClassLoader classLoader) {
-        if (classLoader instanceof GroovyClassLoader) {
-            return (GroovyClassLoader) classLoader;
-        }
-        if (LOG.isDebugEnabled()) {
-            LOG.debug("Wrapping class loader [{}] in GroovyClassLoader for dynamic plugin resource compilation", classLoader);
-        }
-        return new GroovyClassLoader(classLoader);
-    }
-
-    /**
-     * Compiles a plugin class from a Groovy resource.
-     *
-     * @param cl the Groovy class loader used to compile the resource
-     * @param r the plugin resource to compile
-     * @return the compiled plugin class
-     * @throws PluginException if the resource cannot be read or compiled
-     */
-    private Class<?> loadPluginClass(GroovyClassLoader cl, Resource r) {
-        try {
-            if (LOG.isInfoEnabled()) {
-                LOG.info("Parsing & compiling {}", r.getFilename());
-            }
-            return cl.parseClass(IOGroovyMethods.getText(r.getInputStream(), "UTF-8"));
-        } catch (CompilationFailedException e) {
-            throw new PluginException("Error compiling plugin [" + r.getFilename() + "] " + e.getMessage(), e);
-        } catch (IOException e) {
-            throw new PluginException("Error reading plugin [" + r.getFilename() + "] " + e.getMessage(), e);
-        }
     }
 }

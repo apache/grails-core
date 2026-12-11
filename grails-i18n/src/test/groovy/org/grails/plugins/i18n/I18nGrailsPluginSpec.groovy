@@ -19,6 +19,7 @@
 package org.grails.plugins.i18n
 
 import grails.core.DefaultGrailsApplication
+import grails.plugins.event.ResourceChangeEvent
 
 import org.springframework.context.support.GenericApplicationContext
 import org.springframework.mock.web.MockServletContext
@@ -137,7 +138,7 @@ class I18nGrailsPluginSpec extends Specification {
         List<Locale> before = (List<Locale>) ctx.servletContext.getAttribute('availableLocales')
 
         when: 'a bundle-change event arrives (a non-file source, so no bundle copying is attempted)'
-        plugin.onChange([source: 'messages_es.properties'] as Map<String, Object>)
+        plugin.onChange(new ResourceChangeEvent('messages_es.properties', null, plugin.grailsApplication, ctx, null))
 
         then: 'a freshly computed list with the same contents is republished'
         List<Locale> after = (List<Locale>) ctx.servletContext.getAttribute('availableLocales')

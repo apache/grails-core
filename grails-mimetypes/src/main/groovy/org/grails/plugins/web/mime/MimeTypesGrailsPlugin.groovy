@@ -18,7 +18,9 @@
  */
 package org.grails.plugins.web.mime
 
-import grails.util.GrailsUtil
+import grails.plugins.Plugin
+import grails.plugins.PluginCapabilities
+import grails.plugins.metadata.GrailsPluginDescriptor
 
 /**
  * Provides content negotiation capabilities to Grails via a new withFormat method on controllers
@@ -27,9 +29,5 @@ import grails.util.GrailsUtil
  * @author Graeme Rocher
  * @since 1.0
  */
-class MimeTypesGrailsPlugin {
-    
-    def version = GrailsUtil.getGrailsVersion()
-    def dependsOn = [core: version, controllers: version]
-    def observe = ['controllers']
-}
+@GrailsPluginDescriptor(provides = [PluginCapabilities.MIME_TYPES], dependsOn = ['core:${plugin.version}'])
+class MimeTypesGrailsPlugin extends Plugin {}

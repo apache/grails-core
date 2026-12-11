@@ -21,10 +21,13 @@ package quartz
 import grails.core.DefaultGrailsApplication
 import grails.core.GrailsApplication
 import grails.plugins.GrailsPluginManager
+import grails.plugins.event.PluginShutdownEvent
+import grails.plugins.event.PluginStartupEvent
 import grails.plugins.quartz.JobArtefactHandler
-import grails.spring.BeanBuilder
 import org.grails.config.PropertySourcesConfig
 import org.quartz.Scheduler
+import org.springframework.beans.factory.BeanRegistrar
+import org.springframework.beans.factory.support.BeanRegistryAdapter
 import org.springframework.context.ConfigurableApplicationContext
 import org.springframework.context.support.GenericApplicationContext
 import quartz.jobs.ContextSpecJob
@@ -56,7 +59,7 @@ class QuartzSchedulerContextSpec extends Specification {
             !scheduler.isStarted()
 
         when:
-            plugin.onStartup([:])
+            plugin.onStartup(new PluginStartupEvent(null, null, null, [:]))
 
         then:
             scheduler.isStarted()
@@ -68,7 +71,7 @@ class QuartzSchedulerContextSpec extends Specification {
             QuartzGrailsPlugin plugin = startedPlugin('quartz.autoStartup': false)
 
         when:
-            plugin.onStartup([:])
+            plugin.onStartup(new PluginStartupEvent(null, null, null, [:]))
 
         then:
             !scheduler.isStarted()
@@ -80,7 +83,7 @@ class QuartzSchedulerContextSpec extends Specification {
             PollingConditions conditions = new PollingConditions(timeout: 10)
 
         when:
-            plugin.onStartup([:])
+            plugin.onStartup(new PluginStartupEvent(null, null, null, [:]))
 
         then: 'the job was registered with the scheduler'
             scheduler.checkExists(org.quartz.JobKey.jobKey(ContextSpecJob.name, 'GRAILS_JOBS'))
@@ -94,10 +97,10 @@ class QuartzSchedulerContextSpec extends Specification {
     void 'the scheduler is shut down when the plugin shuts down'() {
         given:
             QuartzGrailsPlugin plugin = startedPlugin([:], false)
-            plugin.onStartup([:])
+            plugin.onStartup(new PluginStartupEvent(null, null, null, [:]))
 
         when:
-            plugin.onShutdown([:])
+            plugin.onShutdown(new PluginShutdownEvent(null, null, null, null, null))
 
         then:
             scheduler.isShutdown()
@@ -111,8 +114,8 @@ class QuartzSchedulerContextSpec extends Specification {
             !applicationContext.containsBean('quartzScheduler')
 
         and: 'and the lifecycle hooks stay clear of it'
-            plugin.onStartup([:])
-            plugin.onShutdown([:])
+            plugin.onStartup(new PluginStartupEvent(null, null, null, [:]))
+            plugin.onShutdown(new PluginShutdownEvent(null, null, null, null, null))
             noExceptionThrown()
     }
 
@@ -136,9 +139,12 @@ class QuartzSchedulerContextSpec extends Specification {
         plugin.grailsApplication = grailsApplication
         plugin.pluginManager = Stub(GrailsPluginManager)
 
-        BeanBuilder beanBuilder = new BeanBuilder(parent)
-        beanBuilder.beans plugin.doWithSpring()
-        applicationContext = beanBuilder.createApplicationContext() as ConfigurableApplicationContext
+        GenericApplicationContext context = new GenericApplicationContext(parent)
+        BeanRegistrar registrar = plugin.beanRegistrar()
+        new BeanRegistryAdapter(context, context.beanFactory, context.environment, registrar.getClass()).register(registrar)
+        // refreshing runs the post-processor the registrar registered, which registers the scheduler and job beans
+        context.refresh()
+        applicationContext = context
         plugin.applicationContext = applicationContext
         plugin
     }

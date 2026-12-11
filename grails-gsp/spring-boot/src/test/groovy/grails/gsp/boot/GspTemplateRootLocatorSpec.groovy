@@ -29,7 +29,7 @@ import org.springframework.core.io.DefaultResourceLoader
 
 import grails.plugins.GrailsPlugin
 import grails.plugins.GrailsPluginManager
-import org.grails.plugins.BinaryGrailsPlugin
+import org.grails.plugins.DefaultGrailsPlugin
 import org.grails.web.gsp.io.GrailsConventionGroovyPageLocator
 
 class GspTemplateRootLocatorSpec extends Specification {
@@ -99,7 +99,7 @@ class GspTemplateRootLocatorSpec extends Specification {
         Files.createDirectories(pluginDir.resolve('grails-app/views/book\\chapter'))
         Files.writeString(pluginDir.resolve('grails-app/views/plugin.gsp'), 'plugin')
         Files.writeString(pluginDir.resolve('grails-app/outside.gsp'), 'outside')
-        BinaryGrailsPlugin plugin = Stub {
+        DefaultGrailsPlugin plugin = Stub {
             getProjectDirectory() >> pluginDir.toFile()
             resolveView(_) >> null
         }

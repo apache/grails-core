@@ -22,48 +22,36 @@ import java.io.File;
 import java.util.Collection;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 
 import org.springframework.context.ApplicationContext;
 import org.springframework.context.ApplicationContextAware;
-import org.springframework.core.type.filter.TypeFilter;
 
 import grails.core.GrailsApplication;
+import grails.plugins.event.ResourceChangeEvent;
 import grails.plugins.exceptions.PluginException;
-import org.grails.spring.RuntimeSpringConfiguration;
 
 /**
  * Handles the loading and management of plugins in the Grails framework.
  * <p>
- * A plugin is just like a normal Grails application, except it contains
- * a Groovy "plugin descriptor class" which extends {@link Plugin} and has a name
- * ending with {@code GrailsPlugin}.
- * <p>
- * This plugin descriptor class has a {@link GrailsPluginInfo#getVersion() version}
- * property and optionally Closure properties that are event handlers used to react to
- * {@link grails.core.GrailsApplicationLifeCycle Grails lifecycle} events,
- * like {@link grails.core.GrailsApplicationLifeCycle#doWithSpring doWithSpring} and
- * {@link grails.core.GrailsApplicationLifeCycle#doWithApplicationContext doWithApplicationContext}.
- * <p>
- * The {@link grails.core.GrailsApplicationLifeCycle#doWithSpring doWithSpring} Closure uses the
- * {@link grails.spring.BeanBuilder} DSL to provide runtime configuration of Grails via Spring.
- * <p>
- * The {@link grails.core.GrailsApplicationLifeCycle#doWithApplicationContext doWithApplicationContext}
- * Closure is called after the Spring {@link ApplicationContext} is built and accepts a single argument -
- * the application context.
- *
+ * A plugin is a concrete subclass of {@link Plugin} annotated with
+ * {@link grails.plugins.metadata.GrailsPluginDescriptor}, which declares its name, ordering and other metadata.
+ * The manager creates a {@link GrailsPlugin} for each plugin discovery finds, and drives it through the
+ * application's lifecycle: {@link Plugin#beanRegistrar() beanRegistrar} contributes beans,
+ * {@link Plugin#doWithApplicationContext() doWithApplicationContext} runs once the
+ * {@link ApplicationContext} is refreshed, and {@link Plugin#onChange(ResourceChangeEvent) onChange},
+ * {@link Plugin#onConfigChange(grails.plugins.event.ConfigChangeEvent) onConfigChange} and
+ * {@link Plugin#onShutdown(grails.plugins.event.PluginShutdownEvent) onShutdown} react to events.
  * <p>
  * Example:
  * <pre>
- * class ClassEditorGrailsPlugin {
- *      def version = '1.1'
- *      def doWithSpring = { application ->
- *          classEditor(org.springframework.beans.propertyeditors.ClassEditor, application.classLoader)
- *      }
+ * &#64;GrailsPluginDescriptor(dependsOn = 'core')
+ * class ClassEditorGrailsPlugin extends Plugin {
+ *     BeanRegistrar beanRegistrar() {
+ *         ...
+ *     }
  * }
  * </pre>
- * <p>
- * The plugin descriptor class can also optionally define {@code dependsOn} and {@code evict} properties that
- * specify any other plugins that the plugin depends on and any plugins it is incompatible with and should evict.
  *
  * @author Graeme Rocher
  * @since 0.4
@@ -73,25 +61,51 @@ public interface GrailsPluginManager extends ApplicationContextAware {
     String BEAN_NAME = "pluginManager";
 
     /**
-     * Returns all loaded plugins.
+     * Returns all loaded plugins, in plugin order: a plugin comes after the plugins it depends on and those its
+     * descriptor's {@code after} names. Where two plugins provide the same thing, such as a view, a static
+     * resource or a message, the later one wins, so a lookup searches the plugins from the last one back.
      *
      * @return All loaded plugins
      */
     GrailsPlugin[] getAllPlugins();
 
     /**
-     * Returns plugins installed by the user (e.g., not provided by the core framework).
+     * Returns all loaded plugins as an unmodifiable list in topological plugin order.
      *
-     * @return All user plugins
+     * @return All loaded plugins in topological order
+     * @since 10.0
      */
-    GrailsPlugin[] getUserPlugins();
+    default List<GrailsPlugin> getPlugins() {
+        return List.of(getAllPlugins());
+    }
 
     /**
-     * Returns any plugins that failed to load due to dependency resolution errors.
+     * Finds the loaded plugin with the given logical name.
      *
-     * @return All plugins that failed to load
+     * @param name The name of the plugin
+     * @return An {@link Optional} containing the plugin if loaded
+     * @since 10.0
      */
-    GrailsPlugin[] getFailedLoadPlugins();
+    default Optional<GrailsPlugin> findPlugin(String name) {
+        return Optional.ofNullable(getGrailsPlugin(name));
+    }
+
+    /**
+     * Returns the 0-based topological load order index of the given plugin, or {@code -1} if it is not loaded.
+     *
+     * @param name The logical name of the plugin
+     * @return 0-based topological index, or {@code -1} if absent
+     * @since 10.0
+     */
+    default int getPluginOrder(String name) {
+        List<GrailsPlugin> ordered = getPlugins();
+        for (int i = 0; i < ordered.size(); i++) {
+            if (ordered.get(i).getName().equals(name)) {
+                return i;
+            }
+        }
+        return -1;
+    }
 
     /**
      * Performs the initial load of plugins.
@@ -99,13 +113,6 @@ public interface GrailsPluginManager extends ApplicationContextAware {
      * @throws PluginException if any error occurs when loading the plugins
      */
     void loadPlugins() throws PluginException;
-
-    /**
-     * Executes the runtime configuration phase of the loaded plugins (e.g., {@code doWithSpring}).
-     *
-     * @param springConfig The {@link RuntimeSpringConfiguration} instance
-     */
-    void doRuntimeConfiguration(RuntimeSpringConfiguration springConfig);
 
     /**
      * Performs post-initialization configuration for each plugin,
@@ -116,14 +123,9 @@ public interface GrailsPluginManager extends ApplicationContextAware {
     void doPostProcessing(ApplicationContext applicationContext);
 
     /**
-     * Called on all plugins so that they can add new methods/properties/constructors etc.
-     */
-    void doDynamicMethods();
-
-    /**
-     * Executes the {@link Plugin#onStartup(Map)} hook for all plugins.
+     * Executes the {@link Plugin#onStartup(grails.plugins.event.PluginStartupEvent)} hook for all plugins.
      *
-     * @param event the Event
+     * @param event additional startup event attributes
      */
     void onStartup(Map<String, Object> event);
 
@@ -152,12 +154,26 @@ public interface GrailsPluginManager extends ApplicationContextAware {
     boolean hasGrailsPlugin(String name);
 
     /**
-     * Retrieves a plugin that failed to load, or null if it doesn't exist.
+     * Checks whether any loaded plugin provides the given capability.
      *
-     * @param name The name of the plugin
-     * @return A {@link GrailsPlugin} instance, or null if it doesn't exist
+     * @param capability logical capability name (e.g. {@code "gorm"})
+     * @return {@code true} if at least one active plugin provides the capability
+     * @since 10.0
      */
-    GrailsPlugin getFailedPlugin(String name);
+    default boolean hasCapability(String capability) {
+        return !getPluginsProviding(capability).isEmpty();
+    }
+
+    /**
+     * Returns all loaded plugins providing the given capability, in plugin order.
+     *
+     * @param capability logical capability name
+     * @return plugins providing the capability
+     * @since 10.0
+     */
+    default List<GrailsPlugin> getPluginsProviding(String capability) {
+        return List.of();
+    }
 
     /**
      * Retrieves a plugin with the given name and version.
@@ -167,14 +183,6 @@ public interface GrailsPluginManager extends ApplicationContextAware {
      * @return A {@link GrailsPlugin} instance, or null if it doesn't exist
      */
     GrailsPlugin getGrailsPlugin(String name, Object version);
-
-    /**
-     * Executes the runtime configuration for a specific plugin AND all its dependencies.
-     *
-     * @param pluginName The name of the plugin
-     * @param springConfig The runtime spring config instance
-     */
-    void doRuntimeConfiguration(String pluginName, RuntimeSpringConfiguration springConfig);
 
     /**
      * Assigns the {@link GrailsApplication} instance to be used by this plugin manager.
@@ -190,41 +198,22 @@ public interface GrailsPluginManager extends ApplicationContextAware {
     boolean isInitialised();
 
     /**
-     * Refreshes the plugin with the given name.
-     * <p>
-     * A refresh will force the plugin to "touch" each of its watched resources
-     * and fire modified events for each of them.
-     *
-     * @param name The name of the plugin to refresh
-     */
-    void refreshPlugin(String name);
-
-    /**
      * Retrieves a collection of plugins that are observing the specified {@link GrailsPlugin plugin}.
      *
      * @param plugin The {@link GrailsPlugin plugin} to retrieve observers for
      * @return A collection of observers
      */
-    @SuppressWarnings("rawtypes")
-    Collection getPluginObservers(GrailsPlugin plugin);
+    Collection<GrailsPlugin> getPluginObservers(GrailsPlugin plugin);
 
     /**
      * Notify observers of the {@link GrailsPlugin plugin} with the given name
-     * of the event described by the given {@link Map}.
+     * of the typed {@link ResourceChangeEvent}.
      *
      * @param pluginName The name of the plugin
-     * @param event The event
+     * @param event The typed resource change event
+     * @since 10.0
      */
-    @SuppressWarnings("rawtypes")
-    void informObservers(String pluginName, Map event);
-
-    /**
-     * Called prior to the initialisation of the {@link GrailsApplication} object
-     * to allow registration of additional {@link grails.core.ArtefactHandler} objects.
-     *
-     * @see grails.core.ArtefactHandler
-     */
-    void doArtefactConfiguration();
+    void informObservers(String pluginName, ResourceChangeEvent event);
 
     /**
      * Registers pre-compiled artefacts with the {@link GrailsApplication} instance,
@@ -240,20 +229,6 @@ public interface GrailsPluginManager extends ApplicationContextAware {
     void shutdown();
 
     /**
-     * Method for handling changes to a class and triggering {@link Plugin#onChange onChange} events etc.
-     *
-     * @param aClass The class that has changed
-     */
-    void informOfClassChange(Class<?> aClass);
-
-    /**
-     * Get all the {@link TypeFilter} definitions defined by the plugins.
-     *
-     * @return A list of {@link TypeFilter} definitions
-     */
-    List<TypeFilter> getTypeFilters();
-
-    /**
      * Returns the plugin path for the {@link GrailsPlugin plugin} with the given name.
      *
      * @param name The plugin name
@@ -262,22 +237,8 @@ public interface GrailsPluginManager extends ApplicationContextAware {
     String getPluginPath(String name);
 
     /**
-     * Returns the plugin path for the {@link GrailsPlugin plugin} with the given name.
-     * <p>
-     * Will optionally convert the plugin name in the returned path to {@code camelCase} instead
-     * of {@code kebab-case}. For example, {@code my-plug-web} would resolve to {@code myPlugWeb}
-     * if {@code forceCamelCase} is {@code true}.
-     *
-     * @param name The plugin name
-     * @param forceCamelCase Convert the name in the retured path to {@code camelCase}
-     * @return the plugin path
-     */
-    String getPluginPath(String name, boolean forceCamelCase);
-
-    /**
-     * Looks up the {@link GrailsPlugin plugin} that defined the given instance.
-     * If the passed in instance is not an instance of a class annotated with
-     * {@link grails.plugins.metadata.GrailsPlugin}, null is returned.
+     * Looks up the {@link GrailsPlugin plugin} that provides the class of the given instance, an artefact its
+     * descriptor lists. Null is returned for an instance of any other class.
      *
      * @param instance The instance
      * @return The {@link GrailsPlugin plugin} that defined the instance or null
@@ -287,8 +248,7 @@ public interface GrailsPluginManager extends ApplicationContextAware {
     /**
      * Returns the plugin path for the given {@link GrailsPlugin plugin} instance.
      * @param instance The {@link GrailsPlugin plugin} instance
-     * @return The plugin path or {@code null} if the instance is not an instance of a class
-     *         annotated with {@link grails.plugins.metadata.GrailsPlugin}
+     * @return The plugin path or {@code null} if no plugin provides the class of the instance
      */
     String getPluginPathForInstance(Object instance);
 
@@ -296,8 +256,7 @@ public interface GrailsPluginManager extends ApplicationContextAware {
      * Returns the plugin path for the given {@link GrailsPlugin plugin} class.
      *
      * @param theClass The {@link GrailsPlugin plugin} class
-     * @return The plugin path or {@code null} if the class is not annotated with
-     *         {@link grails.plugins.metadata.GrailsPlugin}
+     * @return The plugin path or {@code null} if no plugin provides the class
      */
     String getPluginPathForClass(Class<?> theClass);
 
@@ -305,8 +264,7 @@ public interface GrailsPluginManager extends ApplicationContextAware {
      * Returns the views directory path for the given {@link GrailsPlugin plugin} instance.
      *
      * @param instance The {@link GrailsPlugin plugin}  instance
-     * @return The plugin views directory path or {@code null} if the instance is not
-     *         an instance of a class annotated with {@link grails.plugins.metadata.GrailsPlugin}
+     * @return The plugin views directory path or {@code null} if no plugin provides the class of the instance
      */
     String getPluginViewsPathForInstance(Object instance);
 
@@ -314,8 +272,7 @@ public interface GrailsPluginManager extends ApplicationContextAware {
      * Returns the views directory path for the given {@link GrailsPlugin plugin} class.
      *
      * @param theClass The {@link GrailsPlugin plugin} class
-     * @return The plugin views directory path or {@code null} if the class is not annotated with
-     *         {@link grails.plugins.metadata.GrailsPlugin}
+     * @return The plugin views directory path or {@code null} if no plugin provides the class
      */
     String getPluginViewsPathForClass(Class<? extends Object> theClass);
 
@@ -323,8 +280,7 @@ public interface GrailsPluginManager extends ApplicationContextAware {
      * Returns the {@link GrailsPlugin plugin} for the given class.
      *
      * @param theClass The class to find the {@link GrailsPlugin plugin} for
-     * @return The {@link GrailsPlugin plugin} or null if the class is not an instance of a class annotated with
-     *         {@link grails.plugins.metadata.GrailsPlugin}
+     * @return The {@link GrailsPlugin plugin} whose descriptor lists the class as one of its artefacts, or null
      */
     GrailsPlugin getPluginForClass(Class<?> theClass);
 
