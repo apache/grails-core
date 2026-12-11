@@ -22,12 +22,9 @@ import groovy.json.JsonSlurper
 import org.apache.grails.forge.core.change.EarlierGeneratedFiles
 import org.apache.grails.forge.core.state.ProjectManifest
 import org.apache.grails.forge.core.state.ProjectState
-import org.grails.config.yaml.YamlPropertySourceLoader
 import org.grails.forge.cli.CliRunner
 import org.grails.forge.cli.ForgeCli
 import org.grails.forge.util.VersionInfo
-import org.springframework.core.env.EnumerablePropertySource
-import org.springframework.core.io.ByteArrayResource
 import spock.lang.Unroll
 
 /**
@@ -674,24 +671,5 @@ class ProjectMigrateBaselineSpec extends AbstractFeatureAddCommandSpec {
     // the files of the record of a project, with the digests of their content
     private static Map<String, String> record(File project) {
         return tree(project).findAll { String path, String content -> path.startsWith('.grails') }
-    }
-
-    // what the application gets from its application.yml in an environment, by the loader of its runtime: every setting, with the dots of its keys
-    private static Map<String, Object> effective(String yaml, String environment) {
-        YamlPropertySourceLoader loader = new YamlPropertySourceLoader() {
-
-            @Override
-            protected String environmentName() {
-                return environment
-            }
-
-            @Override
-            protected String activeProfiles() {
-                return ''
-            }
-        }
-        EnumerablePropertySource<?> source = (EnumerablePropertySource<?>) loader.load('application.yml', new ByteArrayResource(yaml.getBytes('UTF-8'))).first()
-        // the property source is a Groovy object whose getProperty is that of a setting, so its names are asked for by the method
-        return source.getPropertyNames().collectEntries { String name -> [name, source.getProperty(name)] }
     }
 }

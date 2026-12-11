@@ -23,9 +23,12 @@ import java.nio.file.LinkOption
 import java.nio.file.Path
 import java.nio.file.attribute.PosixFilePermissions
 import java.security.MessageDigest
+import org.grails.config.yaml.YamlPropertySourceLoader
 import org.grails.forge.cli.CliRunner
 import org.grails.forge.cli.CommandFixture
 import org.grails.forge.cli.CommandSpec
+import org.springframework.core.env.EnumerablePropertySource
+import org.springframework.core.io.ByteArrayResource
 
 /**
  * What the specs of {@code feature add} and {@code project regenerate} share: the standard output and
@@ -122,5 +125,24 @@ abstract class AbstractFeatureAddCommandSpec extends CommandSpec implements Comm
 
     protected static String sha(byte[] bytes) {
         return MessageDigest.getInstance('SHA-256').digest(bytes).encodeHex().toString()
+    }
+
+    // what the application gets from its application.yml in an environment, by the loader of its runtime: every setting, with the dots of its keys
+    protected static Map<String, Object> effective(String yaml, String environment) {
+        YamlPropertySourceLoader loader = new YamlPropertySourceLoader() {
+
+            @Override
+            protected String environmentName() {
+                return environment
+            }
+
+            @Override
+            protected String activeProfiles() {
+                return ''
+            }
+        }
+        EnumerablePropertySource<?> source = (EnumerablePropertySource<?>) loader.load('application.yml', new ByteArrayResource(yaml.getBytes('UTF-8'))).first()
+        // the property source is a Groovy object whose getProperty is that of a setting, so its names are asked for by the method
+        return source.getPropertyNames().collectEntries { String name -> [name, source.getProperty(name)] }
     }
 }

@@ -1028,10 +1028,15 @@ final class FeatureAddition {
                             'compares lines, cannot know that the two are one dependency. Keep one of them').toString()
                 }
             }
-            if (edited && placed == null && path.startsWith(CONFIGURATION_DIRECTORY) && isYaml(path)) {
-                PlannedFile twice = setTwice(path, working, base, proposed, result)
+            if (edited && configuration) {
+                PlannedFile twice = placed == null ? setTwice(path, working, base, proposed, result) : null
                 if (twice != null) {
                     return twice
+                }
+                // whichever way the lines of the feature were put in, a setting of the project keeps the value the application gets
+                PlannedFile over = overridden(path, working, base, proposed, result)
+                if (over != null) {
+                    return over
                 }
             }
         }
@@ -1427,11 +1432,10 @@ final class FeatureAddition {
      * own at the end, for a file the changes of the feature are not merged into by lines, as one that
      * is indented otherwise or is written as several documents. It is done only where nothing can go
      * wrong with it: the feature takes nothing out of the file as it is generated, a value it changes
-     * is changed where the file has it (see {@link #valuesReplaced}), the file of the project is one
-     * or more documents of keys, and no document of it sets a key the feature sets, or a key above or
-     * below one, in an environment the feature sets it in (see {@link #meet}). The runtime reads the
-     * document at the end after the others and over them, so that such a key would take the place of
-     * the setting of the file.
+     * is changed where the file has it (see {@link #valuesReplaced}), and the file of the project is
+     * one or more documents of keys. The runtime reads the document at the end after the others and
+     * over them, so that a key of it would take the place of a setting of the file: the result is
+     * refused, as that of a merge by lines is, where it would (see {@link #overridden}).
      *
      * @return the file, or {@code null} when it is not such a change or not such a file
      */
@@ -1467,25 +1471,9 @@ final class FeatureAddition {
             }
         }
         said << 'what the feature sets, which the file does not set, put into a document of its own at the end of it'
-        Set<String> set = new LinkedHashSet<>()
-        try {
-            for (Object document : new Yaml(new SafeConstructor(new LoaderOptions())).loadAll(text)) {
-                if (document == null) {
-                    continue
-                }
-                Map<String, Object> keys = new LinkedHashMap<>()
-                if (!(document instanceof Map) || !flattened('', (Map<?, ?>) document, keys)) {
-                    return null
-                }
-                set.addAll(keys.keySet())
-            }
-        } catch (YAMLException | StackOverflowError ignored) {
+        // whether the document at the end takes the place of a setting of the file is looked at in the result, as for a merge by lines (see overridden)
+        if (documentsOf(text.getBytes(StandardCharsets.UTF_8)) == null) {
             return null
-        }
-        for (String key : added) {
-            if (set.any { String has -> meet(has, key) }) {
-                return null
-            }
         }
         // what the feature sets, as the generator writes it: the keys of the generated file that lead to it, and nothing else of them
         Map<String, Object> document = new LinkedHashMap<>()
@@ -1799,6 +1787,93 @@ final class FeatureAddition {
                              "${one ? 'setting' : 'place of each setting'} the value it is to have").toString()])
         }
         return null
+    }
+
+    /**
+     * What the configuration file that the lines of a feature were put into sets is looked at once
+     * more, as the application reads it, for a setting of the project whose value the application
+     * would no longer get. The {@code YamlPropertySourceLoader} of its runtime reads each document of
+     * the file with what is set under {@code environments.NAME} of the environment it runs in over
+     * what the document sets for every environment, and merges the document over the ones before it.
+     * So a setting the lines of the feature put into a document counts in the place of a setting of
+     * the project that it meets in an environment (see {@link #meet}) where that setting is in a
+     * document before it, and where it is in the same document for every environment and the
+     * feature's is for that one environment, unless the generator writes the two that way itself. A
+     * setting of the project in a later document, or under {@code environments.NAME} of the same
+     * document as a setting of the feature for every environment, keeps counting, and is left as it
+     * is. The file is then not written, whether its lines were merged or put at its end. A file whose
+     * documents are not keys, which the application does not read as settings, is not looked at here.
+     *
+     * @return the conflict, or {@code null} when there is none
+     */
+    private static PlannedFile overridden(String path, Working working, byte[] base, byte[] proposed, byte[] result) {
+        List<Map<String, Object>> had = documentsOf(working.content)
+        List<Map<String, Object>> merged = documentsOf(result)
+        Map<?, ?> withFeature = yamlOf(proposed)
+        Map<String, Object> generated = new LinkedHashMap<>()
+        if (had == null || merged == null || withFeature == null || !flattened('', withFeature, generated)) {
+            return null
+        }
+        // what the lines of the feature put into each document: a setting the file of the project did not have there, or had with another value
+        List<Set<String>> put = []
+        for (int at = 0; at < merged.size(); at++) {
+            Map<String, Object> was = at < had.size() ? had[at] : Collections.<String, Object>emptyMap()
+            Map<String, Object> is = merged[at]
+            put << (is.keySet().findAll { String key -> !was.containsKey(key) || was.get(key) != is.get(key) } as Set<String>)
+        }
+        Map<String, String> lost = new LinkedHashMap<>()
+        for (int at = 0; at < merged.size(); at++) {
+            for (String key : put[at]) {
+                boolean forOne = key.startsWith(ENVIRONMENTS + '.')
+                for (int own = 0; own <= at; own++) {
+                    for (Map.Entry<String, Object> setting : merged[own].entrySet()) {
+                        String name = setting.key
+                        if (put[own].contains(name) || lost.containsKey("${own}:${name}".toString()) || !meet(name, key)) {
+                            continue
+                        }
+                        boolean counted = own < at || (forOne && !name.startsWith(ENVIRONMENTS + '.') &&
+                                !(generated.containsKey(name) && generated.get(name) == setting.value))
+                        if (counted) {
+                            String where = own == at ? 'for that environment in the same document' : "in document ${at + 1}"
+                            lost.put("${own}:${name}".toString(),
+                                    "    ${name}, which the project sets in document ${own + 1}, and the feature${name == key ? '' : ' as ' + key} ${where}".toString())
+                        }
+                    }
+                }
+            }
+        }
+        if (lost.isEmpty()) {
+            return null
+        }
+        boolean one = lost.size() == 1
+        List<String> details = new ArrayList<String>(lost.values()).take(MAX_PLACES)
+        if (lost.size() > MAX_PLACES) {
+            details << "    and ${lost.size() - MAX_PLACES} more".toString()
+        }
+        details << ('Grails reads each document of the file over the ones before it, and in a document what is set under environments.NAME over what is set for every ' +
+                "environment, so merged, the file would give the application the feature's value in the place of the project's. Take ${one ? 'that setting' : 'those settings'} " +
+                "out of the file of the project, add the feature, and put ${one ? 'it' : 'them'} back where ${one ? 'it counts' : 'they count'} over the feature's: in a document " +
+                'after its lines, or under environments.NAME of their document').toString()
+        return conflict(path, "what the feature sets would count in the place of ${counted(lost.size(), 'setting', 'settings')} the project has in this file, " +
+                'in an environment both are read in', false, working, base, proposed, details)
+    }
+
+    // the settings of each document of a YAML file, by the keys that lead to them with dots between them; an empty document has none.
+    // Null for a file that is no YAML that reads, or that has a document that is no mapping of text keys
+    private static List<Map<String, Object>> documentsOf(byte[] content) {
+        List<Map<String, Object>> documents = []
+        try {
+            for (Object document : new Yaml(new SafeConstructor(new LoaderOptions())).loadAll(new String(content, StandardCharsets.UTF_8))) {
+                Map<String, Object> settings = new LinkedHashMap<>()
+                if (document != null && (!(document instanceof Map) || !flattened('', (Map<?, ?>) document, settings))) {
+                    return null
+                }
+                documents << settings
+            }
+        } catch (YAMLException | StackOverflowError ignored) {
+            return null
+        }
+        return documents
     }
 
     /**

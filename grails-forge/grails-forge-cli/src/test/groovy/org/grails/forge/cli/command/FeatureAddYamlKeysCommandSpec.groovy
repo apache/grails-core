@@ -53,6 +53,27 @@ class FeatureAddYamlKeysCommandSpec extends AbstractFeatureAddCommandSpec {
         'as nested keys'   | 'quartz:\n  autoStartup: false\n' || 'setting'
     }
 
+    void "a setting of the feature that an earlier document of the configuration has is a conflict, and the application keeps its value"() {
+        given: 'an application with the cache off, in a document before the one the generator writes'
+        create(dir, CreateAppCommand, [])
+        File configuration = new File(dir, 'grails-app/conf/application.yml')
+        configuration.text = 'grails.cache.enabled: false\n---\n' + configuration.text
+        assert effective(configuration.text, 'development').get('grails.cache.enabled') == false
+        Map<String, String> before = tree(dir)
+
+        when: 'a feature that has the cache on, and whose lines merge into the later document'
+        int exit = add('cache')
+
+        then: 'there, its setting would be the one the application gets, so the file is a conflict and nothing is written'
+        exit == 1
+        out.toString().contains('    conflict grails-app/conf/application.yml: what the feature sets would count in the place of 1 setting the project has in this file, ' +
+                'in an environment both are read in')
+        out.toString().contains('grails.cache.enabled, which the project sets in document 1, and the feature in document 2')
+        err.toString().contains('The feature was not added: 1 file cannot be written without losing what the application has. Nothing was changed.')
+        tree(dir) == before
+        ['development', 'test', 'production'].every { String environment -> effective(configuration.text, environment).get('grails.cache.enabled') == false }
+    }
+
     private static boolean readsWithoutARepeatedKey(String text) {
         LoaderOptions options = new LoaderOptions()
         options.setAllowDuplicateKeys(false)

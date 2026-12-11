@@ -18,15 +18,12 @@
  */
 package org.apache.grails.forge.core.change
 
-import java.nio.charset.StandardCharsets
 import java.nio.file.Files
 import java.nio.file.Path
 import org.grails.config.yaml.YamlPropertySourceLoader
 import org.grails.forge.application.ApplicationType
 import org.grails.forge.application.OperatingSystem
 import org.grails.forge.application.generator.ProjectGenerator
-import org.springframework.core.env.EnumerablePropertySource
-import org.springframework.core.io.ByteArrayResource
 import org.yaml.snakeyaml.DumperOptions
 import org.yaml.snakeyaml.Yaml
 import spock.lang.Unroll
@@ -101,28 +98,6 @@ class RecordAdoptionYamlEnvironmentsSpec extends AbstractFeatureAdditionSpec {
         'a key above the feature\'s for production, for every environment'        | { String text -> 'grails.plugin: none\n' + text }                                                     | 'grails-web-console' | ''       || 'production'  | 'grails.plugin'                 | 'none' | false
     }
 
-    /**
-     * What the application gets from its {@code application.yml} in an environment, with the profiles
-     * that are active, by the loader of its runtime: every setting, with the dots of its keys.
-     */
-    private static Map<String, Object> effective(String yaml, String environment, String profiles) {
-        YamlPropertySourceLoader loader = new YamlPropertySourceLoader() {
-
-            @Override
-            protected String environmentName() {
-                return environment
-            }
-
-            @Override
-            protected String activeProfiles() {
-                return profiles
-            }
-        }
-        EnumerablePropertySource<?> source = (EnumerablePropertySource<?>) loader.load('application.yml', new ByteArrayResource(yaml.getBytes(StandardCharsets.UTF_8))).first()
-        // the property source is a Groovy object whose getProperty is that of a setting, so its names are asked for by the method
-        return source.getPropertyNames().collectEntries { String name -> [name, source.getProperty(name)] }
-    }
-
     // the generated configuration as an application may have it: indented by four, its keys in another order, and its environments in a document of their own
     private static String laidOut(String generated) {
         Map<String, Object> settings = new Yaml().load(generated) as Map<String, Object>
@@ -133,19 +108,6 @@ class RecordAdoptionYamlEnvironmentsSpec extends AbstractFeatureAdditionSpec {
         Map<String, Object> first = new LinkedHashMap<>()
         settings.keySet().toList().reverse().findAll { String key -> key != 'environments' }.each { String key -> first.put(key, settings.get(key)) }
         return yaml.dump(first) + '---\n' + yaml.dump([environments: settings.get('environments')])
-    }
-
-    // another document at the end of the file
-    private static Closure<String> document(String text) {
-        return { String file -> file + '---\n' + text }
-    }
-
-    // a line below the one line of the file that is given
-    private static Closure<String> under(String line, String below) {
-        return { String file ->
-            assert file.count(line) == 1
-            file.replace(line, line + below)
-        }
     }
 
     // the files of an application without the record of how it was generated

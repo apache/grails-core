@@ -18,6 +18,7 @@
  */
 package org.apache.grails.forge.core.change
 
+import java.nio.charset.StandardCharsets
 import java.nio.file.FileVisitResult
 import java.nio.file.Files
 import java.nio.file.LinkOption
@@ -27,6 +28,7 @@ import java.nio.file.StandardCopyOption
 import java.nio.file.attribute.BasicFileAttributes
 import java.nio.file.attribute.PosixFilePermissions
 import java.security.MessageDigest
+import org.grails.config.yaml.YamlPropertySourceLoader
 import org.grails.forge.ApplicationContextSpec
 import org.grails.forge.application.ApplicationType
 import org.grails.forge.application.OperatingSystem
@@ -39,6 +41,8 @@ import org.grails.forge.io.OutputHandler
 import org.grails.forge.options.Options
 import org.grails.forge.template.Template
 import org.grails.forge.util.NameUtils
+import org.springframework.core.env.EnumerablePropertySource
+import org.springframework.core.io.ByteArrayResource
 import spock.lang.TempDir
 
 /**
@@ -179,6 +183,41 @@ abstract class AbstractFeatureAdditionSpec extends ApplicationContextSpec {
 
     protected static String sha(byte[] bytes) {
         return MessageDigest.getInstance('SHA-256').digest(bytes).encodeHex().toString()
+    }
+
+    /**
+     * What the application gets from its {@code application.yml} in an environment, with the profiles
+     * that are active, by the loader of its runtime: every setting, with the dots of its keys.
+     */
+    protected static Map<String, Object> effective(String yaml, String environment, String profiles = '') {
+        YamlPropertySourceLoader loader = new YamlPropertySourceLoader() {
+
+            @Override
+            protected String environmentName() {
+                return environment
+            }
+
+            @Override
+            protected String activeProfiles() {
+                return profiles
+            }
+        }
+        EnumerablePropertySource<?> source = (EnumerablePropertySource<?>) loader.load('application.yml', new ByteArrayResource(yaml.getBytes(StandardCharsets.UTF_8))).first()
+        // the property source is a Groovy object whose getProperty is that of a setting, so its names are asked for by the method
+        return source.getPropertyNames().collectEntries { String name -> [name, source.getProperty(name)] }
+    }
+
+    // another document at the end of the file
+    protected static Closure<String> document(String text) {
+        return { String file -> file + '---\n' + text }
+    }
+
+    // a line below the one line of the file that is given
+    protected static Closure<String> under(String line, String below) {
+        return { String file ->
+            assert file.count(line) == 1
+            file.replace(line, line + below)
+        }
     }
 
     protected static List<String> differing(Map<String, String> one, Map<String, String> other) {
