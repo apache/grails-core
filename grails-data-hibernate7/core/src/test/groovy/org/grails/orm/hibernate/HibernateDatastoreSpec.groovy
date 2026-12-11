@@ -96,6 +96,40 @@ class HibernateDatastoreSpec extends HibernateGormDatastoreSpec {
         testDatastore.close()
     }
 
+    void 'startup warns about the removal of an explicitly disabled association-sort setting'() {
+        given: 'a datastore configuration with the setting as the table gives it'
+        final config = [(Settings.SETTING_DB_CREATE): 'create-drop']
+        if (setting != null) {
+            config['grails.gorm.leftJoinAssociationSort'] = setting
+        }
+        final previousErrorStream = System.err
+        final output = new ByteArrayOutputStream()
+        final errorStream = new PrintStream(output, true, 'UTF-8')
+        System.setErr(errorStream)
+        HibernateDatastore testDatastore
+
+        when: 'the datastore starts'
+        try {
+            testDatastore = new HibernateDatastore(config, GHUBook)
+        }
+        finally {
+            System.setErr(previousErrorStream)
+            errorStream.close()
+        }
+
+        then: 'only an explicit false logs the warning'
+        output.toString('UTF-8').contains('Grails 9 removes this compatibility setting') == warns
+
+        cleanup:
+        testDatastore?.close()
+
+        where:
+        setting | warns
+        null    | false
+        true    | false
+        false   | true
+    }
+
     @Unroll
     void "the setting leftJoinAssociationInOr = #setting logs the removal warning: #warns"() {
         given:
