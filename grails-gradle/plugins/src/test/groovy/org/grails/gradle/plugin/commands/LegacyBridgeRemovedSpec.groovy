@@ -88,6 +88,37 @@ class LegacyBridgeRemovedSpec extends CommandProjectSpecification {
         executeTask('help')
     }
 
+    def "a build that sets the property with legacyCommandSupport.set(true) fails with the reason"() {
+        given:
+        setupCommandProject('''
+            grails {
+                legacyCommandSupport.set(true)
+            }
+        ''')
+
+        when:
+        BuildResult result = runner.withArguments('help').buildAndFail()
+
+        then:
+        result.output.contains(REMOVED)
+    }
+
+    def "a build that sets the property with legacyCommandSupport.set(false) and reads it runs, and reads false"() {
+        given:
+        setupCommandProject('''
+            grails {
+                legacyCommandSupport.set(false)
+            }
+            println "legacyCommandSupport is ${grails.legacyCommandSupport.get()}"
+        ''')
+
+        when:
+        BuildResult result = runner.withArguments('help').build()
+
+        then:
+        result.output.contains('legacyCommandSupport is false')
+    }
+
     def "a build that declares a dependency of the bridge's configuration grailsCliLegacy fails while it is configured"() {
         given:
         setupCommandProject('''

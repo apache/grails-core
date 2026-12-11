@@ -58,6 +58,7 @@ class GrailsExtension {
             def fromProperty = project.findProperty('grailsCliAutoProvision')
             fromProperty == null ? Boolean.TRUE : Boolean.parseBoolean(fromProperty as String)
         })
+        this.legacyCommandSupport = project.objects.property(Boolean).convention(Boolean.FALSE)
         this.bom = project.objects.property(String)
         // Use set() rather than convention() so that clearing the value (bom = null,
         // or the deprecated springDependencyManagement = false) results in no BOM being
@@ -91,9 +92,19 @@ class GrailsExtension {
 
     /**
      * The bridge that ran the commands of Grails 7 was removed: a build that sets this to
-     * {@code true} fails with {@link #LEGACY_COMMAND_SUPPORT_REMOVED}. {@code false}, which is what
-     * Grails 10 does, is taken as it is. Kept for one major version so that the build says why, rather
+     * {@code true}, with {@code legacyCommandSupport.set(true)} as with
+     * {@code legacyCommandSupport = true}, fails with {@link #LEGACY_COMMAND_SUPPORT_REMOVED}.
+     * {@code false}, which is what Grails 10 does, is taken as it is, and a build that reads the
+     * property reads {@code false}. Kept for one major version so that the build says why, rather
      * than that the property does not exist; remove the line from the build.
+     *
+     * @deprecated the bridge for the commands of Grails 7 was removed
+     */
+    @Deprecated
+    final Property<Boolean> legacyCommandSupport
+
+    /**
+     * Refuses {@code legacyCommandSupport = true} of a Groovy build script on the line that sets it.
      *
      * @param enabled whether the build asks for the bridge
      * @deprecated the bridge for the commands of Grails 7 was removed
