@@ -19,19 +19,21 @@
 
 package org.apache.grails.buildsrc
 
+import java.nio.file.Files
 import java.nio.file.Path
 
 import org.gradle.testkit.runner.BuildResult
 import org.gradle.testkit.runner.GradleRunner
+import org.gradle.testkit.runner.TaskOutcome
 import spock.lang.Specification
 import spock.lang.TempDir
 import spock.lang.Unroll
 
 /**
  * The container rows that need amd64 emulation read {@code -Dgrails.test.amd64.emulation=true} in the test JVM, but the flag is set in the
- * Gradle JVM only. Each shared Hibernate test configuration therefore gives it to the {@code Test} tasks. The configurations are applied
- * here to a small project, and the property of its {@code test} task is read, for the flag set, unset, and after the configuration cache
- * was reused.
+ * Gradle JVM only. Each shared Hibernate test configuration therefore gives it to its {@code Test} tasks. The configurations are staged as
+ * test resources from the scripts of {@code gradle/}, applied to a small project, and a test in that project writes the value its forked
+ * worker sees, for the flag set, unset, changed and removed, and after the configuration cache was reused.
  */
 class HibernateTestConfigAmd64FlagSpec extends Specification {
 
@@ -40,94 +42,123 @@ class HibernateTestConfigAmd64FlagSpec extends Specification {
     @TempDir
     Path projectDir
 
-    private static File sharedConfiguration(String name) {
-        File directory = new File('.').canonicalFile
-        while (directory != null && !new File(directory, "gradle/${name}").exists()) {
-            directory = directory.parentFile
-        }
-        assert directory != null: "gradle/${name} is not above ${new File('.').canonicalPath}"
-        new File(directory, "gradle/${name}")
-    }
-
     private void project(String configuration) {
+        String script = HibernateTestConfigAmd64FlagSpec.getResource("/shared-test-configurations/${configuration}").text
+        projectDir.resolve('shared-test-config.gradle').toFile().text = script
         projectDir.resolve('settings.gradle').toFile().text = "rootProject.name = 'fixture'\n"
         projectDir.resolve('build.gradle').toFile().text = """
             plugins {
                 id 'java'
             }
+            repositories {
+                mavenCentral()
+            }
             ext {
                 isCiBuild = false
-                doNotCacheTests = false
+                doNotCacheTests = true
                 // the forks and heap that the root build gives the shared scripts, read by the scripts of some branches
                 configuredTestParallel = 1
                 testForkHeapMb = 768
             }
-            apply from: '${sharedConfiguration(configuration).absolutePath.replace('\\', '/')}'
+            dependencies {
+                // the versions of the launcher and byte-buddy that the shared scripts leave out come from the Spring Boot BOM, and the one of objenesis from the build
+                testImplementation platform('org.springframework.boot:spring-boot-dependencies:${System.getProperty('fixture.spring-boot.version')}')
+                testImplementation 'org.junit.jupiter:junit-jupiter'
+                constraints {
+                    testRuntimeOnly 'org.objenesis:objenesis:${System.getProperty('fixture.objenesis.version')}'
+                }
+            }
+            apply from: 'shared-test-config.gradle'
+        """
+        Path tests = Files.createDirectories(projectDir.resolve('src/test/java'))
+        tests.resolve('FlagTest.java').toFile().text = """
+            import java.nio.file.Files;
+            import java.nio.file.Path;
 
-            // the property of the test task, read once the shared script has configured it, and kept as a plain string for the cache
-            String flag = tasks.named('test', Test).get().systemProperties['${PROPERTY}']
-            tasks.register('showFlag') {
-                doLast {
-                    println "FLAG=" + flag
+            import org.junit.jupiter.api.Test;
+
+            class FlagTest {
+                @Test
+                void writesTheFlagOfItsWorker() throws Exception {
+                    Files.writeString(Path.of(System.getProperty("user.dir"), "flag.txt"), String.valueOf(System.getProperty("${PROPERTY}")));
                 }
             }
         """
     }
 
     private BuildResult run(String... arguments) {
+        projectDir.resolve('flag.txt').toFile().delete()
         GradleRunner.create()
                 .withProjectDir(projectDir.toFile())
-                .withArguments(['showFlag', '--configuration-cache', '--console=plain'] + (arguments as List))
+                .withArguments(['test', '--rerun', '--configuration-cache', '--console=plain'] + (arguments as List))
                 .build()
     }
 
+    private String workerFlag() {
+        projectDir.resolve('flag.txt').toFile().text
+    }
+
     @Unroll
-    void 'the test task of #configuration has the flag the command line sets'() {
+    void 'the test worker of #configuration sees the flag the command line sets: #value'() {
         given:
         project(configuration)
 
-        expect:
-        run("-D${PROPERTY}=${value}").output.contains("FLAG=${value}")
+        when:
+        BuildResult result = run("-D${PROPERTY}=${value}")
+
+        then:
+        result.task(':test').outcome == TaskOutcome.SUCCESS
+        workerFlag() == value
 
         where:
         [configuration, value] << [['hibernate5-test-config.gradle', 'hibernate7-test-config.gradle'], ['true', 'false']].combinations()
     }
 
     @Unroll
-    void 'the test task of #configuration has no flag when the command line sets none'() {
+    void 'the test worker of #configuration sees no flag when the command line sets none'() {
         given:
         project(configuration)
 
-        expect:
-        run().output.contains('FLAG=null')
+        when:
+        BuildResult result = run()
+
+        then:
+        result.task(':test').outcome == TaskOutcome.SUCCESS
+        workerFlag() == 'null'
 
         where:
         configuration << ['hibernate5-test-config.gradle', 'hibernate7-test-config.gradle']
     }
 
     @Unroll
-    void 'the flag of #configuration is the same after the configuration cache is reused, and a changed flag is not read from it'() {
+    void 'the worker of #configuration sees the same flag after the configuration cache is reused, and a changed or removed flag is not read from it'() {
         given:
         project(configuration)
 
-        when: 'the same command runs twice'
+        when: 'the same command runs twice, and the tests run again each time'
         BuildResult first = run("-D${PROPERTY}=true")
+        String afterFirst = workerFlag()
         BuildResult second = run("-D${PROPERTY}=true")
 
-        then: 'the second run reuses the cache and the test task has the same value'
-        first.output.contains('FLAG=true')
+        then: 'the second run reuses the cache, runs the test task, and its worker has the same value'
+        first.task(':test').outcome == TaskOutcome.SUCCESS
+        afterFirst == 'true'
         second.output.contains('Reusing configuration cache')
-        second.output.contains('FLAG=true')
+        second.task(':test').outcome == TaskOutcome.SUCCESS
+        workerFlag() == 'true'
 
         when: 'the flag changes, and then is left out'
         BuildResult changed = run("-D${PROPERTY}=false")
+        String afterChange = workerFlag()
         BuildResult unset = run()
 
-        then: 'the cache is calculated again, and the value follows the command line'
+        then: 'the cache is calculated again, and the worker follows the command line'
         !changed.output.contains('Reusing configuration cache')
-        changed.output.contains('FLAG=false')
+        changed.task(':test').outcome == TaskOutcome.SUCCESS
+        afterChange == 'false'
         !unset.output.contains('Reusing configuration cache')
-        unset.output.contains('FLAG=null')
+        unset.task(':test').outcome == TaskOutcome.SUCCESS
+        workerFlag() == 'null'
 
         where:
         configuration << ['hibernate5-test-config.gradle', 'hibernate7-test-config.gradle']
