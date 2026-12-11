@@ -18,14 +18,31 @@
  */
 package grails.orm;
 
+import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.util.Iterator;
+import java.util.List;
 
 import org.hibernate.Criteria;
 import org.hibernate.HibernateException;
 import org.hibernate.Session;
+import org.hibernate.criterion.Projection;
 import org.hibernate.criterion.Projections;
+import org.hibernate.engine.spi.LoadQueryInfluencers;
+import org.hibernate.engine.spi.QueryParameters;
+import org.hibernate.engine.spi.SessionFactoryImplementor;
+import org.hibernate.engine.spi.SessionImplementor;
+import org.hibernate.engine.spi.SharedSessionContractImplementor;
+import org.hibernate.event.service.spi.EventListenerRegistry;
+import org.hibernate.event.spi.AutoFlushEvent;
+import org.hibernate.event.spi.AutoFlushEventListener;
+import org.hibernate.event.spi.EventSource;
+import org.hibernate.event.spi.EventType;
 import org.hibernate.internal.CriteriaImpl;
+import org.hibernate.loader.criteria.CriteriaLoader;
+import org.hibernate.loader.spi.AfterLoadAction;
+import org.hibernate.persister.entity.OuterJoinLoadable;
+import org.hibernate.transform.ResultTransformer;
 
 import org.grails.orm.hibernate.GrailsHibernateTemplate;
 import org.grails.orm.hibernate.query.HibernateQuery;
@@ -73,33 +90,104 @@ public class PagedResultList extends grails.gorm.PagedResultList {
             totalCount = hibernateTemplate.execute(new GrailsHibernateTemplate.HibernateCallback<>() {
                 public Integer doInHibernate(Session session) throws HibernateException, SQLException {
                     CriteriaImpl impl = (CriteriaImpl) criteria;
-                    Criteria totalCriteria = session.createCriteria(impl.getEntityOrClassName());
-                    hibernateTemplate.applySettings(totalCriteria);
-                    // the count has to read the data the page read: the flush mode and the timeout of the page's arguments are its too
-                    if (flushMode != null) {
-                        totalCriteria.setFlushMode(flushMode);
+                    Projection projection = impl.getProjection();
+                    if (projection != null && projection.isGrouped()) {
+                        return countGroups(session, impl, projection);
                     }
-                    if (impl.getTimeout() != null) {
-                        totalCriteria.setTimeout(impl.getTimeout());
-                    }
-
-                    Iterator iterator = impl.iterateExpressionEntries();
-                    while (iterator.hasNext()) {
-                        CriteriaImpl.CriterionEntry entry = (CriteriaImpl.CriterionEntry) iterator.next();
-                        totalCriteria.add(entry.getCriterion());
-                    }
-                    Iterator subcriteriaIterator = impl.iterateSubcriteria();
-                    while (subcriteriaIterator.hasNext()) {
-                        CriteriaImpl.Subcriteria sub = (CriteriaImpl.Subcriteria) subcriteriaIterator.next();
-                        totalCriteria.createAlias(sub.getPath(), sub.getAlias(), sub.getJoinType(), sub.getWithClause());
-                    }
-                    totalCriteria.setProjection(impl.getProjection());
+                    Criteria totalCriteria = totalCriteria(session, impl);
                     totalCriteria.setProjection(Projections.rowCount());
                     return ((Number) totalCriteria.uniqueResult()).intValue();
                 }
             });
         }
         return totalCount;
+    }
+
+    private Criteria totalCriteria(Session session, CriteriaImpl impl) {
+        // the root alias of the page's criteria, as a property of the grouped or restricted query may name it, as in i.city
+        Criteria totalCriteria = session.createCriteria(impl.getEntityOrClassName(), impl.getAlias());
+        hibernateTemplate.applySettings(totalCriteria);
+        // the count has to read the data the page read: the flush mode and the timeout of the page's arguments are its too
+        if (flushMode != null) {
+            totalCriteria.setFlushMode(flushMode);
+        }
+        if (impl.getTimeout() != null) {
+            totalCriteria.setTimeout(impl.getTimeout());
+        }
+
+        Iterator iterator = impl.iterateExpressionEntries();
+        while (iterator.hasNext()) {
+            CriteriaImpl.CriterionEntry entry = (CriteriaImpl.CriterionEntry) iterator.next();
+            totalCriteria.add(entry.getCriterion());
+        }
+        Iterator subcriteriaIterator = impl.iterateSubcriteria();
+        while (subcriteriaIterator.hasNext()) {
+            CriteriaImpl.Subcriteria sub = (CriteriaImpl.Subcriteria) subcriteriaIterator.next();
+            totalCriteria.createAlias(sub.getPath(), sub.getAlias(), sub.getJoinType(), sub.getWithClause());
+        }
+        return totalCriteria;
+    }
+
+    /**
+     * The number of groups of a grouped criteria, counted by the database as the rows of the grouped query, so a group
+     * whose values are all null is one group, whatever the number of columns of the grouped properties.
+     */
+    private int countGroups(Session session, CriteriaImpl impl, Projection projection) {
+        CriteriaImpl grouped = (CriteriaImpl) totalCriteria(session, impl);
+        grouped.setProjection(projection);
+        // the query cache keys a result on the grouped query, which holds the groups of an unpaged list, not their number
+        grouped.setCacheable(false);
+        SessionImplementor implementor = (SessionImplementor) session;
+        SessionFactoryImplementor factory = implementor.getFactory();
+        String rootName = grouped.getEntityOrClassName();
+        OuterJoinLoadable persister = (OuterJoinLoadable) factory.getMetamodel().entityPersister(rootName);
+        CriteriaLoader loader = new GroupCountLoader(persister, factory, grouped, rootName, implementor.getLoadQueryInfluencers());
+        // CriteriaImpl.list() flushes what the query reads, as the flush mode of the criteria or the session says, before it calls the
+        // loader; the loader is called here, so that step is done here, or a change of a managed instance is not in the count
+        org.hibernate.FlushMode previousFlushMode = implementor.getHibernateFlushMode();
+        if (flushMode != null) {
+            implementor.setHibernateFlushMode(flushMode);
+        }
+        List<?> counted;
+        try {
+            factory.getServiceRegistry().getService(EventListenerRegistry.class).getEventListenerGroup(EventType.AUTO_FLUSH)
+                    .fireEventOnEachListener(new AutoFlushEvent(loader.getQuerySpaces(), (EventSource) session), AutoFlushEventListener::onAutoFlush);
+            counted = loader.list(implementor);
+        }
+        finally {
+            implementor.setHibernateFlushMode(previousFlushMode);
+        }
+        return ((Number) counted.get(0)).intValue();
+    }
+
+    /**
+     * Runs the grouped query that Hibernate builds for a criteria, inside <code>select count(*) from (...)</code>, so the
+     * database counts the groups. Hibernate binds the parameters of the query as it does for
+     * the query itself.
+     */
+    private static final class GroupCountLoader extends CriteriaLoader {
+
+        GroupCountLoader(OuterJoinLoadable persister, SessionFactoryImplementor factory, CriteriaImpl criteria, String rootEntityName,
+                         LoadQueryInfluencers loadQueryInfluencers) {
+            super(persister, factory, criteria, rootEntityName, loadQueryInfluencers);
+        }
+
+        @Override
+        protected String preprocessSQL(String sql, QueryParameters parameters, SessionFactoryImplementor factory,
+                                       List<AfterLoadAction> afterLoadActions) {
+            return "select count(*) from (" + super.preprocessSQL(sql, parameters, factory, afterLoadActions) + ") grouped_rows";
+        }
+
+        @Override
+        protected Object[] getResultRow(Object[] row, ResultSet rs, SharedSessionContractImplementor session) throws SQLException {
+            return new Object[] {rs.getLong(1)};
+        }
+
+        @Override
+        protected Object getResultColumnOrRow(Object[] row, ResultTransformer transformer, ResultSet rs,
+                                              SharedSessionContractImplementor session) throws SQLException {
+            return rs.getLong(1);
+        }
     }
 
     public void setTotalCount(int totalCount) {
