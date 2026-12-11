@@ -33,12 +33,13 @@ import picocli.CommandLine
  * {@code --integration} the task {@code integrationTest}, and any other switch {@code --<name>} the
  * task {@code <name>Test}, or the task {@code <name>} where there is no such task, with the hyphens
  * of the switch for the capitals of the task: {@code --end-to-end} is {@code endToEndTest}. Only the
- * build knows which phases there are. Where it has listed them ({@link ToolCatalogFile}),
- * each is an option of the command, and a switch that is none of them is refused. Where it has not,
- * a switch that is no option of the command is taken for a phase, unless it is one letter away from
- * an option, and the task {@value #TASK} fails when the project has no such phase, with the phases
- * it has. An option of the command is never a phase: a phase whose switch would be one is run by
- * its task.</p>
+ * build knows which phases there are. Where it has listed them ({@link ToolCatalogFile}), each is an
+ * option of the command, which the help and the completion show. Whether it has or not, a switch
+ * that is no option of the command is taken for a phase, unless it is one letter away from an
+ * option, and the task {@value #TASK} fails when the project has no such phase, with the phases it
+ * has: the list is not asked, since a phase can be added where the list is not compared with, as in
+ * a script the build applies. An option of the command is never a phase: a phase whose switch would
+ * be one is run by its task.</p>
  *
  * @since 10.0
  */
@@ -189,9 +190,19 @@ class TestAppCommand extends GradleEnvironmentCommand {
         // Which of the reasons a build fails for it was is in what Gradle wrote, and is not read from there
         if (!taken.isEmpty()) {
             List<String> switches = taken.collect { String phase -> LONG + phase }
-            note("${switches.join(', ')} ${switches.size() == 1 ? 'is no option of test-app and was taken for a test phase' : 'are no options of test-app and were taken for test phases'} " +
-                    "of the project: the task ${taskOf(taken.get(0))} for ${switches.get(0)}. If Gradle said that the project has no such phase, it named the phases there are; " +
-                    "an option of Gradle is given after --, as in ${UsageHelp.toType(spec, 'test-app -- --info')}")
+            boolean one = switches.size() == 1
+            String what
+            if (listsPhases()) {
+                what = one
+                        ? 'is no option of test-app, nor a test phase its build listed, and was taken for a test phase the project may have added since'
+                        : 'are no options of test-app, nor test phases its build listed, and were taken for test phases the project may have added since'
+            } else {
+                what = one
+                        ? 'is no option of test-app and was taken for a test phase of the project'
+                        : 'are no options of test-app and were taken for test phases of the project'
+            }
+            note("${switches.join(', ')} ${what}: the task ${taskOf(taken.get(0))} for ${switches.get(0)}. If Gradle said that the project has no such phase, " +
+                    "it named the phases there are; an option of Gradle is given after --, as in ${UsageHelp.toType(spec, 'test-app -- --info')}")
         }
     }
 
@@ -204,15 +215,21 @@ class TestAppCommand extends GradleEnvironmentCommand {
         out('| Tests PASSED')
     }
 
+    // whether the build has listed the phases of the project, and nothing of the build changed since as far as the list can tell
+    private boolean listsPhases() {
+        return listed != null && listed.testPhases != null && listed.state == ToolCatalogFile.State.CURRENT
+    }
+
     /**
      * Takes the switches of test phases the command has no option for from the command line before
-     * it is read, where the build has not listed the phases of the project: only the build knows
-     * them. Where it has listed them, a switch that is none of them is refused.
+     * it is read: only the build knows the phases of the project. What it listed gives the phases it
+     * had then their options, and a switch that is none of them is taken all the same, since a phase
+     * can have been added since where the list cannot tell; the build says when there is no such phase.
      */
     private void takePhases(List<String> args, CommandLine.Model.CommandSpec commandSpec) {
         phases.clear()
         taken.clear()
-        boolean known = listed != null && listed.testPhases != null && listed.state == ToolCatalogFile.State.CURRENT
+        boolean known = listsPhases()
         // the next argument is the top of the stack
         for (int i = args.size() - 1; i >= 0; i--) {
             String arg = args.get(i)
@@ -229,22 +246,15 @@ class TestAppCommand extends GradleEnvironmentCommand {
                 continue
             }
             String name = arg.substring(LONG.length())
-            String similar = similarTo(arg, commandSpec, known ? 2 : 1)
-            String meant = similar == null ? '' : " Did you mean: ${similar}?"
-            if (known) {
-                // the phases that have a switch: one whose switch would be an option of the command has none
-                List<String> there = listed.testPhases.keySet().findAll { String phase ->
-                    CommandLine.Model.OptionSpec of = commandSpec.findOption(LONG + phase)
-                    of != null && (phase == UNIT || phase == INTEGRATION || of.setter() instanceof Selected)
-                }.collect { String phase -> LONG + phase }
-                throw new UsageHelp.Lines(commandSpec.commandLine(), "test-app has no option ${arg}, and the project has no test phase of that name: " +
-                        "its build lists ${there.join(', ')}.${meant}${System.lineSeparator()}" +
-                        "A phase that was added since is listed with: ${UsageHelp.toType(commandSpec, "gradle ${ToolCatalogFile.TASK}")}")
-            }
+            String similar = similarTo(arg, commandSpec, 1)
             if (similar != null) {
-                throw new UsageHelp.Lines(commandSpec.commandLine(), "test-app has no option ${arg}.${meant}${System.lineSeparator()}" +
-                        "If the project has a test phase of that name, the task ${taskOf(name)}, the switch is taken once the build has listed its phases " +
-                        "(${UsageHelp.toType(commandSpec, "gradle ${ToolCatalogFile.TASK}")}), and the phase is run by its task with: ${UsageHelp.toType(commandSpec, "gradle ${taskOf(name)}")}")
+                String listing = UsageHelp.toType(commandSpec, "gradle ${ToolCatalogFile.TASK}")
+                String whenTaken = known
+                        ? "added since its build listed the phases, the switch is taken once the build has listed them again (${listing})"
+                        : "the switch is taken once the build has listed its phases (${listing})"
+                throw new UsageHelp.Lines(commandSpec.commandLine(), "test-app has no option ${arg}. Did you mean: ${similar}?${System.lineSeparator()}" +
+                        "If the project has a test phase of that name, the task ${taskOf(name)}, ${whenTaken}, " +
+                        "and the phase is run by its task with: ${UsageHelp.toType(commandSpec, "gradle ${taskOf(name)}")}")
             }
             phases.add(name)
             taken.add(name)

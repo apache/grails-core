@@ -186,7 +186,7 @@ class TestAppPhasesSpec extends CommandSpec implements CommandFixture {
     }
 
     @Unroll
-    void "with the phases of the build listed, #typed is refused: nothing is run, and what there is and what may be meant is said"() {
+    void "with the phases of the build listed, #typed is refused as the mistyped option #meant: nothing is run, and what may be meant is said"() {
         given:
         catalog(PHASES)
 
@@ -196,19 +196,88 @@ class TestAppPhasesSpec extends CommandSpec implements CommandFixture {
 
         then:
         exit == 2
-        lines[0] == "test-app has no option ${typed}, and the project has no test phase of that name: its build lists " +
-                "--unit, --integration, --end-to-end, --functional, --smoke.${meant ? ' Did you mean: ' + meant + '?' : ''}"
-        lines[1] == 'A phase that was added since is listed with: grails-forge-cli gradle grailsToolCatalog'
+        lines[0] == "test-app has no option ${typed}. Did you mean: ${meant}?"
+        lines[1] == "If the project has a test phase of that name, the task ${task}, added since its build listed the phases, the switch is taken once the build " +
+                "has listed them again (grails-forge-cli gradle grailsToolCatalog), and the phase is run by its task with: grails-forge-cli gradle ${task}"
         lines.any { it.startsWith('Usage:') }
         !out.toString().contains('requested=')
 
         where:
-        typed            | meant
-        '--acceptance'   | null
-        '--functinal'    | '--functional'
-        '--smoek'        | '--smoke'
-        '--continous'    | '--continuous'
-        '--rerun'        | null
+        typed            | meant          | task
+        '--functinal'    | '--functional' | 'functinalTest'
+        '--smoek'        | '--smoke'      | 'smoekTest'
+        '--continous'    | '--continuous' | 'continousTest'
+    }
+
+    @Unroll
+    void "with the phases of the build listed, #typed, which is none of them, is given to the build as a phase it may have added since"() {
+        given:
+        catalog(PHASES)
+
+        when:
+        int exit = ForgeCli.execute(beanContext, 'test-app', typed)
+
+        then:
+        exit == 0
+        lineOf('requested=') == "<testApp><--phase><${typed.substring(2)}>".toString()
+        errors() == []
+
+        where:
+        typed << ['--acceptance', '--rerun']
+    }
+
+    void "a phase added in a script the build applies, after the build listed its phases, is run: the list is not asked whether there is such a phase"() {
+        given: 'a build that applies a script of its own, and has listed its phases'
+        File script = new File(dir, 'gradle/phases.gradle')
+        script.text = '\n'
+        new File(dir, 'build.gradle') << "\napply from: 'gradle/phases.gradle'\n"
+        catalog(PHASES)
+
+        and: 'then the script gets the phase contract, which no build file the list is compared with says'
+        script.text = "tasks.register('contractTest') {\n    doLast { println 'ran contractTest' }\n}\n"
+        new File(dir, '.grails/cache/tool-catalog.json').setLastModified(System.currentTimeMillis() + 60_000)
+
+        expect: 'the list is current, and does not name the phase'
+        ToolCatalogFile.read(dir.toPath()).state == ToolCatalogFile.State.CURRENT
+        !ToolCatalogFile.read(dir.toPath()).testPhases.containsKey('contract')
+
+        when:
+        int exit = ForgeCli.execute(beanContext, 'test-app', '--contract')
+
+        then: 'the build is asked for the phase'
+        exit == 0
+        lineOf('requested=') == '<testApp><--phase><contract>'
+        errors() == []
+        notes() == []
+    }
+
+    void "a switch that is no phase the build listed, and that the project does not have, fails the build, which names the phases there are"() {
+        given: 'a build whose testApp fails for a phase the project does not have, as the task of the Grails Gradle plugin does, and which has listed its phases'
+        new File(dir, 'build.gradle') << '''
+            tasks.named('testApp') {
+                doFirst {
+                    List<String> has = ['unit', 'integration', 'end-to-end', 'functional', 'smoke']
+                    String missing = phases.find { String phase -> !(phase in has) }
+                    if (missing) {
+                        throw new GradleException("This project has no test phase ${missing}; its test phases are: ${has.join(', ')}.")
+                    }
+                }
+            }
+            '''.stripIndent()
+        catalog(PHASES)
+        new File(dir, '.grails/cache/tool-catalog.json').setLastModified(System.currentTimeMillis() + 60_000)
+        assert ToolCatalogFile.read(dir.toPath()).state == ToolCatalogFile.State.CURRENT
+
+        when:
+        int exit = ForgeCli.execute(beanContext, 'test-app', '--acceptance')
+
+        then: 'what the build says reaches the user, and the note says that the switch was taken for a phase the list does not have'
+        exit == 1
+        out.toString().contains('This project has no test phase acceptance; its test phases are: unit, integration, end-to-end, functional, smoke.')
+        errors() == ['| Error Gradle did not succeed: it ended with exit code 1']
+        notes() == ['| Note --acceptance is no option of test-app, nor a test phase its build listed, and was taken for a test phase the project may have added since: ' +
+                            'the task acceptanceTest for --acceptance. If Gradle said that the project has no such phase, it named the phases there are; ' +
+                            'an option of Gradle is given after --, as in grails-forge-cli test-app -- --info']
     }
 
     void "a list that may be out of date still gives its phases their switches, and a switch it does not have is taken for a phase that was added since"() {
