@@ -16,8 +16,6 @@ KIND, either express or implied.  See the License for the
 specific language governing permissions and limitations
 under the License.
 ////
-[[persistenceBasics-deletingObjects]]
-== Deleting Objects
 
 Call `delete()` on a loaded instance to remove it from the database:
 
@@ -27,14 +25,14 @@ def book = Book.get(1)
 book.delete()
 ----
 
-=== Flush on Delete
+==== Flush on Delete
 
 [source,groovy]
 ----
 book.delete(flush: true)    // issues DELETE immediately
 ----
 
-=== Cascade Delete
+==== Cascade Delete
 
 When a domain class declares `belongsTo`, deleting the parent also deletes its children:
 
@@ -52,9 +50,9 @@ class Book {
 Author.get(1).delete()
 ----
 
-To delete without cascading, remove the `belongsTo` and configure cascade behaviour explicitly — see xref:ormdsl-customCascadeBehaviour[Custom Cascade Behaviour].
+To delete without cascading, remove the `belongsTo` and configure cascade behaviour explicitly — see xref:customCascadeBehaviour[Custom Cascade Behaviour].
 
-=== Bulk Delete
+==== Bulk Delete
 
 Use `deleteAll()` to delete all instances matching a criteria:
 

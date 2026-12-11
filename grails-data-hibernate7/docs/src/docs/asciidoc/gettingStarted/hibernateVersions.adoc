@@ -17,12 +17,9 @@ specific language governing permissions and limitations
 under the License.
 ////
 
-[[gettingStarted-hibernateVersions]]
-== Hibernate Versions
-
 GORM for Hibernate 7 (`grails-data-hibernate7`) requires Hibernate ORM 7.x and Jakarta EE 10 (`jakarta.*` packages).
 
-=== Grails {grailsMajorVersion} with Hibernate 7
+==== Grails {grailsMajorVersion} with Hibernate 7
 
 Grails {grailsMajorVersion} ships with Hibernate 5 as the default, but provides first-class support for Hibernate 7 via a dedicated BOM and plugin artifact.
 
@@ -35,11 +32,11 @@ dependencies {
 }
 ----
 
-=== Hibernate 7.4 support line
+==== Hibernate 7.4 support line
 
 Grails Hibernate 7 targets Hibernate ORM 7.4, the current stable Hibernate 7 line. Hibernate ORM 7.3 and 7.2 are limited-support lines, so new Hibernate 7 applications should validate against the Hibernate 7.4 behavior described below.
 
-=== Migration checklist from Hibernate 5
+==== Migration checklist from Hibernate 5
 
 If you are migrating an application from Hibernate 5 or the Grails Hibernate 5 plugin, review these remaining application-level changes. GORM compatibility issues fixed by this release, such as `findWhere` null handling and `getAll` ordering with converted ids, are documented in the relevant GORM API reference pages and do not require separate migration steps when using the fixed GORM APIs.
 
@@ -67,7 +64,7 @@ If you are migrating an application from Hibernate 5 or the Grails Hibernate 5 p
 
 | HQL string safety (no migration required)
 | Single-argument GORM HQL overloads accept a plain `String` exactly as on Hibernate 5. When a Groovy `GString` is passed, its interpolated values are bound as named parameters rather than interpolated into the query text, so the idiomatic form is injection-safe by binding.
-| No change is required. For dynamic values, prefer the `GString` form (auto-bound) or an explicit named/positional params map or list. See <<querying-hql,HQL Queries>>.
+| No change is required. For dynamic values, prefer the `GString` form (auto-bound) or an explicit named/positional params map or list. See <<hql,HQL Queries>>.
 
 | H5-specific cache setup
 | Hibernate 5 cache integrations and region-factory classes are not valid Hibernate 7 cache configuration.

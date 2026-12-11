@@ -16,12 +16,10 @@ KIND, either express or implied.  See the License for the
 specific language governing permissions and limitations
 under the License.
 ////
-[[ormdsl-identity]]
-== Identity
 
 GORM automatically adds an `id` property and a `version` property to every domain class. The `mapping` block lets you customise both.
 
-=== Generator Strategy
+===== Generator Strategy
 
 The default generator is `native`, which delegates to the database for id generation (auto-increment, sequences, etc.). You can change this globally or per-class:
 
@@ -49,7 +47,7 @@ value,description
 `identity`,Database `IDENTITY` / auto-increment column
 |===
 
-=== Column Name
+===== Column Name
 
 [source,groovy]
 ----
@@ -58,11 +56,11 @@ static mapping = {
 }
 ----
 
-=== Composite Identifiers
+===== Composite Identifiers
 
-See xref:ormdsl-compositePrimaryKeys[Composite Primary Keys].
+See xref:compositePrimaryKeys[Composite Primary Keys].
 
-=== Disabling Auto-generated Version
+===== Disabling Auto-generated Version
 
 The `version` column enables optimistic locking. To disable it:
 

@@ -58,8 +58,8 @@ name,description,default value
 `hibernate.use_second_level_cache`, Whether to use the second level cache, `true`
 `hibernate.cache.queries`, Whether to cache queries (see Caching Queries); this enables the query cache as `hibernate.cache.use_query_cache` does and needs a second level cache region factory, `false`
 `hibernate.cache.use_query_cache`, Enables the query cache, `false`
-`hibernate.configLocations`, Location of additional Hibernate XML configuration files
-`hibernate.packagesToScan`, Specify packages to search for autodetection of your entity classes in the classpath
+`hibernate.configLocations`, Location of additional Hibernate XML configuration files, `null`
+`hibernate.packagesToScan`, Specify packages to search for autodetection of your entity classes in the classpath, `null`
 `hibernate.grails.proxy.lazy_to_string`, Whether `toString()` on an uninitialized proxy avoids initializing it (see Proxies and toString()), `false`
 |===
 

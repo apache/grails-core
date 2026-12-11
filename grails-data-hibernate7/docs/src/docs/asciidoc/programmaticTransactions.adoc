@@ -16,8 +16,6 @@ KIND, either express or implied.  See the License for the
 specific language governing permissions and limitations
 under the License.
 ////
-[[programmaticTransactions]]
-== Programmatic Transactions
 
 GORM integrates with Spring's transaction management. All persistence operations should run within a transaction.
 

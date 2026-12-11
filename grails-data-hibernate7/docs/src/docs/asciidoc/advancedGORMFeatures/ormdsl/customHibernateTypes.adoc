@@ -16,12 +16,10 @@ KIND, either express or implied.  See the License for the
 specific language governing permissions and limitations
 under the License.
 ////
-[[ormdsl-customHibernateTypes]]
-== Custom Hibernate Types
 
 GORM allows you to map properties to custom Hibernate `UserType` implementations. This is useful for persisting non-standard Java/Groovy types — for example, storing a `List` as a comma-separated string, or encrypting values at the persistence layer.
 
-=== Per-Property Type
+===== Per-Property Type
 
 Use the `type` option in the `mapping` block to assign a custom Hibernate type to a specific property:
 
@@ -53,7 +51,7 @@ class Product {
 ----
 <1> `CsvStringListType` implements `org.hibernate.usertype.UserType` and handles conversion between a comma-separated column value and a `List<String>`.
 
-=== Type Parameters
+===== Type Parameters
 
 If your custom type implements `org.hibernate.usertype.ParameterizedType`, pass parameters using `typeParams`:
 
@@ -68,7 +66,7 @@ class Measurement {
 }
 ----
 
-=== Composite User Types
+===== Composite User Types
 
 A type that spans several columns implements `org.hibernate.usertype.CompositeUserType` instead of `UserType`. Hibernate maps it like an embeddable: the `embeddable()` method of the user type names a class whose persistent attributes describe the columns, one column per attribute. The attributes are indexed in the alphabetical order of their names, and that index is what `getPropertyValue(value, index)` receives and what `instantiate(values)` reads from. The embeddable class may be the value class itself, when its attributes match the columns, or a separate class or record that only serves as metadata. Its attributes are the components of a record, or otherwise its fields and its readable properties, whether or not they have a setter, less the static and `transient` ones and the names listed in a static `transients` property; a computed getter that is not a column belongs in `transients`. Hibernate never instantiates the embeddable class or writes to it: it reads a value through `getPropertyValue(value, index)` and rebuilds one through `instantiate(values)`, so an immutable value class, or a class with private fields and no accessors, works as well.
 
@@ -158,7 +156,7 @@ Queries, criteria and dynamic finders that compare the whole property, such as `
 
 A composite user type can be <<_global_user_type_mapping,registered for its value class>> with `user-type` like a `UserType`; each property then supplies its columns in its own mapping. A `type` in the mapping of a property wins over the registration, so `amount type: 'serializable'` keeps that property in one serialized column. `typeParams` apply to `UserType` implementations only: Hibernate instantiates a composite user type itself and passes it no parameters. It creates the type through its default constructor, or, when the `hibernate.cdi.extensions` setting is enabled, through the configured bean container, which may inject it.
 
-=== Global User Type Mapping
+===== Global User Type Mapping
 
 Use `user-type` to register a user type for a Java type, so that every property of that type uses it without a per-property `type`. Registered in a domain class's `mapping` block, it applies to the properties of that class:
 

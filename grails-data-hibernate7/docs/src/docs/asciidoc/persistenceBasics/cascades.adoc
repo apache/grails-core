@@ -16,21 +16,19 @@ KIND, either express or implied.  See the License for the
 specific language governing permissions and limitations
 under the License.
 ////
-[[persistenceBasics-cascades]]
-== Cascades
 
 Hibernate cascades propagate persistence operations from a parent entity to its associated children automatically.
 
-See xref:ormdsl-customCascadeBehaviour[Custom Cascade Behaviour] for the full reference on configuring cascade behaviour via the `mapping` block.
+See xref:customCascadeBehaviour[Custom Cascade Behaviour] for the full reference on configuring cascade behaviour via the `mapping` block.
 
-=== Default Cascade Behaviour
+==== Default Cascade Behaviour
 
 GORM applies `save-update` cascading by default on associations managed by `hasMany`. This means:
 
 - Saving an `Author` also saves any new or modified `Book` objects in its `books` collection.
 - **Deleting an `Author` does NOT automatically delete its `books`** unless `belongsTo` is declared or `cascade: 'all'` is configured.
 
-=== Cascade with `belongsTo`
+==== Cascade with `belongsTo`
 
 Declaring `belongsTo` on the owned side automatically adds cascade-delete from the owning side:
 
@@ -42,7 +40,7 @@ class Book {
 ----
 <1> Deleting an `Author` cascade-deletes all associated `Book` rows.
 
-=== Cascade with `all-delete-orphan`
+==== Cascade with `all-delete-orphan`
 
 Use `all-delete-orphan` to delete child rows that are removed from the collection:
 
