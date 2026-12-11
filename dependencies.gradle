@@ -146,18 +146,23 @@ ext {
             // fixes CVE-2026-59295 (DoS in the Apache HttpAsyncClient instrumentation) and CVE-2026-59296 (metric
             // name/tag injection via unsanitised newlines); the 1.15.13 patch is Enterprise Support only.
             'micrometer.version'            : '1.16.9',
-            // Security: 5.15.0 fixes CVE-2026-129931 (credentials in connection string parse errors) and
-            // CVE-2026-129933 (NUL bytes in SASL PLAIN credentials), and retains the 5.14.0 fix for CVE-2026-118581
-            // (raw document size prefix not checked against its bytes), the 5.13.0 fix for CVE-2026-129932 (SRV
-            // parent-domain check bypass), the 5.11.1 fix for CVE-2026-88033 (GridFS query-operator injection in
-            // file identifiers) and the 5.9.2 fix for CVE-2026-18710 (SOCKS5 proxy credentials exposed in logs).
-            'mongodb.version'               : '5.15.0',
+            // Security: 5.16.0 fixes CVE-2026-141347 (a type name in a decoded document makes the POJO codec load and
+            // populate any class on the classpath). It retains the 5.15.0 fixes for CVE-2026-129931 (credentials in
+            // connection string parse errors) and CVE-2026-129933 (NUL bytes in SASL PLAIN credentials), the 5.14.0
+            // fix for CVE-2026-118581 (raw document size prefix not checked against its bytes), the 5.13.0 fix for
+            // CVE-2026-129932 (SRV parent-domain check bypass), the 5.11.1 fix for CVE-2026-88033 (GridFS
+            // query-operator injection in file identifiers) and the 5.9.2 fix for CVE-2026-18710 (SOCKS5 proxy
+            // credentials exposed in logs).
+            'mongodb.version'               : '5.16.0',
             // Security: overrides spring-boot-dependencies (4.1.135.Final), which no open source Spring Boot 3.5.x
             // release will move. 4.1.137.Final and later fix CVE-2026-75595 (SNI routing bypass via a fragmented
             // TLS ClientHello) and the SPDY, HTTP/2 and CORS advisories against 4.1.135.Final. 4.1.140.Final adds
             // eight more security fixes, and 4.1.141.Final restores the glibc requirement of the native transports
-            // that 4.1.140.Final raised to 2.33 by mistake.
-            'netty.version'                 : '4.1.141.Final',
+            // that 4.1.140.Final raised to 2.33 by mistake. 4.1.142.Final fixes 15 more advisories, among them HTTP
+            // request smuggling after a rejected Expect (CVE-2026-147420), a buffer overflow in
+            // AdaptivePoolingAllocator (CVE-2026-147409) and CAs that OpenSSL TRUSTED CERTIFICATE restrictions reject
+            // becoming trust anchors (CVE-2026-147407).
+            'netty.version'                 : '4.1.142.Final',
             'nimbus-jose-jwt.version'       : '10.5',
             'opentelemetry.version'         : '1.62.0',
             'plexus-utils.version'          : '4.0.3',
@@ -184,14 +189,15 @@ ext {
             // Do not upgrade to 3.2.3 until cleared by the sitemesh author. 3.2.3 is not a small patch:
             // it adds a spring-webmvc-sitemesh module and an opt-in view-resolver integration.
             'starter-sitemesh.version'      : '3.2.2',
-            // Security: overrides spring-boot-dependencies (10.1.55). 10.1.62 fixes the Important CVE-2026-116600 (OWB
-            // memory leak), CVE-2026-116830 (HTTP/2 frame size DoS), CVE-2026-118028 (RewriteValve rules that do not
-            // stop processing) and CVE-2026-121649 (ExpiresFilter drops Cache-Control: private) and six Moderate or
-            // Low CVEs, and retains the 10.1.61 fixes for CVE-2026-101356 and CVE-2026-101296 and the 10.1.60 fixes
-            // for CVE-2026-65905, CVE-2026-65182, CVE-2026-68525 and CVE-2026-65927. 10.1.58, named by those
-            // advisories, failed its release vote; keep the Tomcat family aligned. Move to 10.1.63 once released:
-            // it fixes CVE-2026-133325, which only affects 10.1.62 with cluster TLS-PSK over TLS 1.3.
-            'tomcat.version'                : '10.1.62',
+            // Security: overrides spring-boot-dependencies (10.1.55). 10.1.63 fixes the Critical CVE-2026-133325 (a
+            // cluster secured with TLS-PSK over TLS 1.3 lets an unauthenticated node join), which affects only
+            // 10.1.62. It retains the 10.1.62 fixes for the Important CVE-2026-116600 (OWB memory leak),
+            // CVE-2026-116830 (HTTP/2 frame size DoS), CVE-2026-118028 (RewriteValve rules that do not stop
+            // processing) and CVE-2026-121649 (ExpiresFilter drops Cache-Control: private) and six Moderate or Low
+            // CVEs, the 10.1.61 fixes for CVE-2026-101356 and CVE-2026-101296 and the 10.1.60 fixes for
+            // CVE-2026-65905, CVE-2026-65182, CVE-2026-68525 and CVE-2026-65927. 10.1.58, named by those advisories,
+            // failed its release vote; keep the Tomcat family aligned.
+            'tomcat.version'                : '10.1.63',
     ]
 
     // Note: the name of the dependency must be the prefix of the property name so properties in the pom are resolved correctly
