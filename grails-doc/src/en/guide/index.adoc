@@ -201,7 +201,7 @@ include::conf/applicationClass/applicationLifeCycle.adoc[]
 include::conf/environments.adoc[]
 
 [[micronaut]]
-=== Micronaut
+=== Micronaut Integration
 
 include::conf/micronaut.adoc[]
 
@@ -239,11 +239,6 @@ include::conf/dataSource/multipleDatasources.adoc[]
 === Versioning
 
 include::conf/versioning.adoc[]
-
-[[docengine]]
-=== Project Documentation
-
-include::conf/docengine.adoc[]
 
 [[dependencyResolution]]
 === Dependency Resolution
@@ -394,11 +389,6 @@ include::theWebLayer/controllers/redirectsAndChaining.adoc[]
 ==== Data Binding
 
 include::theWebLayer/controllers/dataBinding.adoc[]
-
-[[xmlAndJSON]]
-==== XML and JSON Responses
-
-include::theWebLayer/controllers/xmlAndJSON.adoc[]
 
 [[moreOnJSONBuilder]]
 ==== More on JSONBuilder
@@ -674,11 +664,6 @@ include::traits/traitsprovided.adoc[]
 ==== WebAttributes Trait Example
 
 include::traits/traitsprovided/example.adoc[]
-
-[[webServices]]
-== Web Services
-
-include::webServices.adoc[]
 
 [[REST]]
 === REST
@@ -1265,11 +1250,6 @@ include::plugins/artefactApi/customArtefacts.adoc[]
 
 include::spring.adoc[]
 
-[[theUnderpinningsOfGrails]]
-=== The Underpinnings of Grails
-
-include::spring/theUnderpinningsOfGrails.adoc[]
-
 [[springdslAdditional]]
 === Configuring Additional Beans
 
@@ -1304,11 +1284,6 @@ include::hibernate.adoc[]
 === Using Hibernate XML Mapping Files
 
 include::hibernate/usingHibernateXMLMappingFiles.adoc[]
-
-[[mappingWithHibernateAnnotations]]
-=== Mapping with Hibernate Annotations
-
-include::hibernate/mappingWithHibernateAnnotations.adoc[]
 
 [[addingConstraints]]
 === Adding Constraints
