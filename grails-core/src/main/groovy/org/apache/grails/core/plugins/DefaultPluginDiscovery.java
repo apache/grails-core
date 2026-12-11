@@ -402,10 +402,6 @@ public class DefaultPluginDiscovery implements PluginDiscovery {
             }
             URL descriptorUrl = classLoader.getResource(
                     PluginUtils.getPluginDescriptorPath(definition.getPluginName()));
-            if (descriptorUrl == null) {
-                descriptorUrl = classLoader.getResource(
-                        PluginUtils.getLegacyPluginPropertiesPath(definition.getPluginName()));
-            }
             Resource descriptorResource = descriptorUrl != null ? new UrlResource(descriptorUrl) : null;
             Resource configResource = PluginUtils.readPluginConfiguration(definition.getPluginName(), classLoader);
             PluginInfo info = new PluginInfo(definition, pluginClass, descriptorResource, configResource);

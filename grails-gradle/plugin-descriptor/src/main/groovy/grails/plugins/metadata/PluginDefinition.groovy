@@ -319,19 +319,15 @@ final class PluginDefinition {
     }
 
     /**
-     * Reads a UTF-8 {@code plugin.json} descriptor, falling back to {@code plugin.properties}
-     * for preview plugins (such as {@code asset-pipeline-grails}) compiled before {@code plugin.json}.
+     * Reads a UTF-8 {@code plugin.json} descriptor.
      * The caller owns the reader.
      */
     static PluginDefinition read(String importedName, Reader reader) {
-        String content = reader.text
-        String trimmed = content.trim()
-        if (trimmed.startsWith('{')) {
-            return fromJson(importedName, trimmed)
+        String trimmed = reader.text.trim()
+        if (!trimmed.startsWith('{')) {
+            throw new IllegalArgumentException("Expected a JSON object in plugin.json descriptor for ${importedName}")
         }
-        Properties values = new Properties()
-        values.load(new StringReader(content))
-        fromProperties(importedName, values)
+        fromJson(importedName, trimmed)
     }
 
     @SuppressWarnings('unchecked')
@@ -390,51 +386,6 @@ final class PluginDefinition {
             }
         }
         builder.artefactsByType = artefacts
-        builder.build()
-    }
-
-    static PluginDefinition fromProperties(String importedName, Properties values) {
-        String format = values.getProperty('format.version', FORMAT_VERSION).trim()
-        if (format != FORMAT_VERSION) {
-            throw new IllegalArgumentException("Unsupported plugin descriptor format ${format} for ${importedName}")
-        }
-        REMOVED_ORDER_KEYS.each { String removed, String replacement ->
-            if (values.getProperty(removed) != null) {
-                throw new IllegalArgumentException("The descriptor of Grails plugin ${importedName} declares '${removed}', " +
-                        "which Grails 10 no longer reads: rebuild the plugin with '${replacement}' on @GrailsPluginDescriptor")
-            }
-        }
-        Builder builder = new Builder()
-        builder.pluginName = values.getProperty('name')?.trim() ?: importedName
-        if (importedName && normalizePluginName(builder.pluginName) != normalizePluginName(importedName)) {
-            throw new IllegalArgumentException("Plugin ${importedName} declares a conflicting name ${builder.pluginName}")
-        }
-        builder.pluginClass = values.getProperty('class')
-        builder.pluginVersion = values.getProperty('version')
-        builder.grailsVersionRange = values.getProperty('grailsVersion')
-        builder.autoConfiguration = values.getProperty(AUTO_CONFIGURATION_ATTRIBUTE)
-        builder.autoConfigurations = entries(values.getProperty('autoConfigurations'))
-        builder.provides = entries(values.getProperty('provides'))
-        builder.requires = entries(values.getProperty('requires'))
-        builder.after = entries(values.getProperty('after'))
-        builder.before = entries(values.getProperty('before'))
-        builder.evict = entries(values.getProperty('evict'))
-        builder.observe = entries(values.getProperty('observe'))
-        builder.environmentsIncludes = entries(values.getProperty('environments.includes'))
-        builder.environmentsExcludes = entries(values.getProperty('environments.excludes'))
-        builder.watchedResources = entries(values.getProperty('watchedResources'))
-        builder.basePackages = entries(values.getProperty('basePackages'))
-        builder.pluginExcludes = entries(values.getProperty('pluginExcludes'))
-        builder.providedArtefacts = entries(values.getProperty('providedArtefacts'))
-        builder.dependsOn = new LinkedHashMap<>()
-        builder.artefactsByType = new LinkedHashMap<>()
-        for (String key : values.stringPropertyNames().sort()) {
-            if (key.startsWith('dependsOn.')) {
-                builder.dependsOn.put(key.substring('dependsOn.'.length()), values.getProperty(key))
-            } else if (key.startsWith('artefacts.')) {
-                builder.artefactsByType.put(key.substring('artefacts.'.length()), entries(values.getProperty(key)))
-            }
-        }
         builder.build()
     }
 
@@ -526,10 +477,6 @@ final class PluginDefinition {
             return result
         }
         List.of()
-    }
-
-    private static List<String> entries(String value) {
-        (value ?: '').tokenize(',')
     }
 
     private static List<String> orderRefs(List<String> values) {
