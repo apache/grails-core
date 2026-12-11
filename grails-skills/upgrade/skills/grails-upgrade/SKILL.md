@@ -1,6 +1,6 @@
 ---
 name: grails-upgrade
-description: "Upgrades a Grails application to Grails 8.1 (releases 8.0.0 to 8.0.1 and 8.1.0). Base version: Grails 7; use it for an application on Grails 7, Grails 8.0, or an earlier Grails 8.1 release. An application on Grails 6 or earlier first upgrades to the last Grails 7 release. Covers the changes of each release, Java 21, Groovy 5 name resolution and static compilation, Spring Boot 4.1, Spring Framework 7, dependency management, Micronaut, Jackson 3, Hibernate 7, TagLibs, testing, content negotiation, asset pipeline wildcard paths, and validation behavior changes"
+description: "Upgrades a Grails application to Grails 8.1 (releases 8.0.0 to 8.0.2 and 8.1.0). Base version: Grails 7; use it for an application on Grails 7, Grails 8.0, or an earlier Grails 8.1 release. An application on Grails 6 or earlier first upgrades to the last Grails 7 release. Covers the changes of each release, Java 21, Groovy 5 name resolution and static compilation, Spring Boot 4.1, Spring Framework 7, dependency management, Micronaut, Jackson 3, Hibernate 7, TagLibs, testing, content negotiation, asset pipeline wildcard paths, and validation behavior changes"
 license: Apache-2.0
 ---
 
@@ -35,11 +35,12 @@ Activate this skill when:
 
 Read the Grails version the application is on, the `grailsVersion` in its `gradle.properties`, and the version it is going to.
 
-The base version of this skill is Grails 7. After [Primary Sources](#primary-sources), the skill has one part per release, in ascending order: [Grails 8.0.0](#grails-800), [Grails 8.0.1](#grails-801) and [Grails 8.1.0](#grails-810). It ends with [After the Upgrade](#after-the-upgrade).
+The base version of this skill is Grails 7. After [Primary Sources](#primary-sources), the skill has one part per release, in ascending order: [Grails 8.0.0](#grails-800), [Grails 8.0.1](#grails-801), [Grails 8.0.2](#grails-802) and [Grails 8.1.0](#grails-810). It ends with [After the Upgrade](#after-the-upgrade).
 
 - Apply the part of every release after the application's current version, up to and including the target version.
 - An application on Grails 7 starts at [Grails 8.0.0](#grails-800).
 - Grails 8.1.0 carries the changes of every Grails 8.0 release up to 8.0.1, so an application on Grails 8.0.0 going to Grails 8.1.0 applies [Grails 8.0.1](#grails-801) and [Grails 8.1.0](#grails-810).
+- Grails 8.1.0 does not carry the changes of Grails 8.0.2. Skip [Grails 8.0.2](#grails-802) when the target is Grails 8.1.0, and apply it to an application on Grails 8.1.0 that goes to a later Grails 8.1 release.
 - An application on Grails 6 or earlier first upgrades to the last Grails 7 release, with the `grails-upgrade` skill of that release.
 - Whatever the starting version, finish with [After the Upgrade](#after-the-upgrade).
 
@@ -1890,6 +1891,30 @@ When a plugin is compiled incrementally (in an IDE or with Gradle's incremental 
 
 - A plugin built from clean is unaffected. Search build scripts and CI jobs for a `clean` task or a deleted `grails-plugin.xml` that was added only to get every artefact of a plugin registered; it is no longer needed.
 - Nothing in the application has to change, and no setting keeps the earlier result.
+
+# Grails 8.0.2
+
+Apply this part when the application is on Grails 7 or on Grails 8.0.0, 8.0.1 or 8.1.0.
+
+## Nested Objects Are Bound by Their Own White List
+
+- **In the permissive mode a nested object is bound by its own generated white list again, as in Grails 7.** In Grails 8.0.0 and 8.0.1 every key of a nested value was bound, whether the owner was bound with the white list of its class or with an `include` list that names the property, as `item` or `item.*`. This applies to an association bound from a map, with or without an `id`, and to the elements of a collection. Search for controllers and services that bind a request body holding nested objects, and for clients that send back the JSON they were given.
+  - The properties that the white list of the nested class leaves out, such as the `dateCreated` and `lastUpdated` of a domain class, are no longer bound from the nested value.
+  - A key that names a property with a getter and no setter is ignored. In Grails 8.0.0 and 8.0.1 it left a `Cannot set read-only property` binding error on the nested object, so that a later `validate()` or `save()` of the owner could fail. Remove a workaround that strips such keys from the request or clears the errors of the nested object.
+  - An `include` list entry of `item.*` no longer binds every key of the nested value. It binds what the white list of the nested class allows, as naming `item` does. Search for `include` lists with such an entry that were written to bind all of a nested object.
+  - To have such a property bound from a nested value, mark it `bindable: true` in the constraints of the nested class, or bind the nested object itself with `bindData` and an `include` list. No setting keeps the result of 8.0.0 and 8.0.1.
+  - With `grails.databinding.denyByDefault` set to `true` nothing changes.
+
+## GSP Error Lines
+
+As of 8.0.2, an error in a GSP names the line of the page it is on. The line was wrong for many pages: line 1 for an error on the last line of a page without a trailing line break and for a tag that is never closed, an earlier line after a `<%-- --%>` or `%{-- --}%` comment, a later line after an expression, a scriptlet or a tag attribute of several lines, the line a scriptlet or an expression of several lines starts on for an error inside it, the line the text in front of an unclosed `${` starts on, and, in a page whose generated class has more than 1,000 lines, a line that is not its own. `${a]}` failed with an `EmptyStackException` and is now a compile error that names its line.
+
+- This is the line in the message of a `GroovyPagesException` and of a `GrailsTagException` (`on line [12]`, `[/book/show.gsp:12]`), what their `getLineNumber()` returns, and the line of the page that a runtime error in a view is mapped to. What a page renders does not change.
+- Search the tests for assertions on the line of a GSP error, such as `lineNumber` or `on line [`, and assert the line of the page instead.
+- In a `%{ }%` scriptlet, a line break of the page still ends no statement. After a `/` or the word `assert` in its code, also in a string or a quoted name such as `m.'assert'`, an error on a later line of the scriptlet is reported on the line of that `/` or `assert`, up to the end of the scriptlet or a `<br>` in it. After code that ends with a backslash, an error on the next line is reported on the line of the backslash.
+- A page that has carriage returns and no line feeds is one line, so every error in it is on line 1.
+- Precompiled pages carry these lines in their classes, so they differ from those of earlier versions for the same source. They are compiled again when the application is built.
+- No setting restores the previous lines.
 
 # Grails 8.1.0
 
