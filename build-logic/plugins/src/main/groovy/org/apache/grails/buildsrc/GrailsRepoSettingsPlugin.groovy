@@ -38,11 +38,11 @@ class GrailsRepoSettingsPlugin implements Plugin<Settings> {
                 repo.exclusiveContent {
                     it.forRepository {
                         repo.maven {
-                            url = 'https://raw.githubusercontent.com/codeconsole/asset-pipeline/a3ba6dad29382ef18fb82cf50d16905252a2c33e'
+                            url = 'https://raw.githubusercontent.com/codeconsole/asset-pipeline/d8b4c776eaf772354e73256406e17dfaa78b7999'
                         }
                     }
                     it.filter {
-                        it.includeVersionByRegex('cloud[.]wondrify.*', '.*', '5[.]3[.]0-grails9-preview[.].*')
+                        it.includeVersionByRegex('cloud[.]wondrify.*', '.*', '5[.]3[.]0-grails10-preview[.].*')
                     }
                 }
                 repo.mavenCentral()
@@ -91,11 +91,11 @@ class GrailsRepoSettingsPlugin implements Plugin<Settings> {
                 repo.exclusiveContent {
                     it.forRepository {
                         repo.maven {
-                            url = 'https://raw.githubusercontent.com/codeconsole/asset-pipeline/a3ba6dad29382ef18fb82cf50d16905252a2c33e'
+                            url = 'https://raw.githubusercontent.com/codeconsole/asset-pipeline/d8b4c776eaf772354e73256406e17dfaa78b7999'
                         }
                     }
                     it.filter {
-                        it.includeVersionByRegex('cloud[.]wondrify.*', '.*', '5[.]3[.]0-grails9-preview[.].*')
+                        it.includeVersionByRegex('cloud[.]wondrify.*', '.*', '5[.]3[.]0-grails10-preview[.].*')
                     }
                 }
                 // Maven Central first. Gradle disables a repository for the rest of the build on a transport
