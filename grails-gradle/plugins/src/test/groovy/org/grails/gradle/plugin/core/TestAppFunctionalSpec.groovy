@@ -63,6 +63,22 @@ class TestAppFunctionalSpec extends GradleSpecification {
         tasks.register('report') { doLast { }; mustRunAfter 'integrationTest'; finalizedBy 'test' }
         '''.stripIndent()
 
+    // the same chains in the build script of another project, tools, whose tasks no task of this project names
+    private static final String TOOLS_DEPENDS_AND_FINALIZED = '''\
+        tasks.register('report') { doLast { }; dependsOn ':integrationTest'; finalizedBy ':test' }
+        '''.stripIndent()
+    private static final String TOOLS_THROUGH_TWO_TASKS = '''\
+        tasks.register('report') { doLast { }; dependsOn ':integrationTest'; finalizedBy 'cleanup' }
+        tasks.register('cleanup') { doLast { }; finalizedBy ':test' }
+        '''.stripIndent()
+    private static final String TOOLS_RUNS_AFTER_AND_FINALIZED = '''\
+        tasks.register('report') { doLast { }; mustRunAfter ':integrationTest'; finalizedBy ':test' }
+        '''.stripIndent()
+    private static final String TOOLS_DEPENDENCY_OF_ANOTHER = '''\
+        tasks.register('report') { doLast { }; dependsOn ':integrationTest'; finalizedBy ':test' }
+        tasks.register('all') { dependsOn 'report' }
+        '''.stripIndent()
+
     private GradleRunner runner
 
     def setup() {
@@ -523,9 +539,47 @@ class TestAppFunctionalSpec extends GradleSpecification {
     }
 
     @Unroll
-    def "a build with #what, which the build does not run, runs testApp as without it"() {
-        given:
-        new File(runner.projectDir, 'build.gradle') << "\n${script}\n"
+    def "a build in which a task of another project #what is built as it is without the task, and the task keeps that order: #asked"() {
+        given: 'no task of this project names a task of that one'
+        new File(runner.projectDir, 'settings.gradle') << "\ninclude 'tools'\n"
+        new File(runner.projectDir, 'tools').mkdirs()
+        new File(runner.projectDir, 'tools/build.gradle').text = script
+
+        when: 'what an ordinary build asks for'
+        BuildResult result = run(ordinary)
+
+        then: 'there is no circular dependency, and the tasks run in the order the build script asks for'
+        sequence.every { result.task(it).outcome == TaskOutcome.SUCCESS }
+        inOrder(result, sequence)
+
+        when:
+        result = run(asked)
+
+        then: 'every phase runs, in the order the build script asks for, and the phases after it in the order of the phases'
+        EVERY_TASK.every { result.task(it).outcome == TaskOutcome.SUCCESS }
+        result.task(':testApp').outcome == TaskOutcome.SUCCESS
+        passed(result) == EVERY_TEST
+        inOrder(result, sequence)
+        [[':test', ':functionalTest'], [':test', ':smoke']].every { List<String> pair -> inOrder(result, pair) }
+
+        where:
+        what                                                                                                      | script                         | ordinary                             | sequence                                                         || asked
+        'depends on the integration tests and is finalized by the unit tests'                                     | TOOLS_DEPENDS_AND_FINALIZED    | [':tools:report']                    | [':integrationTest', ':tools:report', ':test']                   || ['testApp', '--rerun-tests', ':tools:report']
+        'depends on the integration tests and is finalized by the unit tests'                                     | TOOLS_DEPENDS_AND_FINALIZED    | [':tools:report']                    | [':integrationTest', ':tools:report', ':test']                   || [':tools:report', 'testApp', '--rerun-tests']
+        'depends on the integration tests and is finalized by the unit tests'                                     | TOOLS_DEPENDS_AND_FINALIZED    | ['report']                           | [':integrationTest', ':tools:report', ':test']                   || ['testApp', '--rerun-tests', 'report']
+        'depends on the integration tests and is finalized by a task that the unit tests finalize'                | TOOLS_THROUGH_TWO_TASKS        | [':tools:report']                    | [':integrationTest', ':tools:report', ':tools:cleanup', ':test'] || ['testApp', '--rerun-tests', ':tools:report']
+        'runs after the integration tests and is finalized by the unit tests'                                     | TOOLS_RUNS_AFTER_AND_FINALIZED | ['integrationTest', ':tools:report'] | [':integrationTest', ':tools:report', ':test']                   || ['testApp', '--rerun-tests', ':tools:report']
+        'that the task asked for depends on, depends on the integration tests and is finalized by the unit tests' | TOOLS_DEPENDENCY_OF_ANOTHER    | [':tools:all']                       | [':integrationTest', ':tools:report', ':test']                   || ['testApp', '--rerun-tests', ':tools:all']
+    }
+
+    @Unroll
+    def "a build with #what in #buildFile, which the build does not run, runs testApp as without it"() {
+        given: 'tools/build.gradle is the build script of another project, tools'
+        if (buildFile.startsWith('tools/')) {
+            new File(runner.projectDir, 'settings.gradle') << "\ninclude 'tools'\n"
+            new File(runner.projectDir, 'tools').mkdirs()
+        }
+        new File(runner.projectDir, buildFile) << "\n${script}\n"
 
         when:
         BuildResult result = run(['testApp'])
@@ -538,9 +592,11 @@ class TestAppFunctionalSpec extends GradleSpecification {
         inOrder(result, [':integrationTest', ':smoke'])
 
         where:
-        what                                                 | script
-        'a task that cannot be configured'                   | "tasks.register('broken') { throw new GradleException('this task cannot be configured') }"
-        'a task whose dependency and finalizer are no tasks' | "tasks.register('dangling') { dependsOn 'noSuchTask'; finalizedBy 'noSuchFinalizer' }"
+        what                                                 | buildFile            | script
+        'a task that cannot be configured'                   | 'build.gradle'       | "tasks.register('broken') { throw new GradleException('this task cannot be configured') }"
+        'a task whose dependency and finalizer are no tasks' | 'build.gradle'       | "tasks.register('dangling') { dependsOn 'noSuchTask'; finalizedBy 'noSuchFinalizer' }"
+        'a task that cannot be configured'                   | 'tools/build.gradle' | "tasks.register('broken') { throw new GradleException('this task cannot be configured') }"
+        'a task whose dependency and finalizer are no tasks' | 'tools/build.gradle' | "tasks.register('dangling') { dependsOn 'noSuchTask'; finalizedBy 'noSuchFinalizer' }"
     }
 
     def "in a build without testApp the phases are in their order where Gradle runs one task of a project at a time"() {
