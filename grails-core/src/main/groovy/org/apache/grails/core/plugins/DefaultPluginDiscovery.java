@@ -23,6 +23,7 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collection;
 import java.util.Collections;
+import java.util.Comparator;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
@@ -90,6 +91,7 @@ public class DefaultPluginDiscovery implements PluginDiscovery {
     protected Map<String, List<String>> unmetDependencies;
     protected Map<String, PluginInfo> filteredOutPlugins;
     protected Map<String, PluginInfo> environmentExcludedPlugins;
+    protected Map<String, PluginInfo> evictedPlugins;
     protected Map<String, String> conditionExcludedReasons;
     protected List<ExcludedPlugin> excludedPlugins;
     protected Set<String> excludedAutoConfigurations;
@@ -241,6 +243,7 @@ public class DefaultPluginDiscovery implements PluginDiscovery {
         unmetDependencies = new LinkedHashMap<>();
         filteredOutPlugins = new HashMap<>();
         environmentExcludedPlugins = new HashMap<>();
+        evictedPlugins = new LinkedHashMap<>();
         conditionExcludedReasons = new LinkedHashMap<>();
         excludedPlugins = new ArrayList<>();
         excludedAutoConfigurations = new LinkedHashSet<>();
@@ -340,14 +343,13 @@ public class DefaultPluginDiscovery implements PluginDiscovery {
         for (var candidate : candidates) {
             registerPlugin(candidate);
         }
-        evaluatePluginPresenceConditions(environment, classLoader);
+        resolvePresenceConditionsAndEvictions(environment, classLoader);
         verifyGrailsVersionCompatibility(environment);
         removePluginsWithUnmetDependencies();
         if (!unmetDependencies.isEmpty()) {
             initialized = false;
             throw new PluginException(unmetDependenciesMessage());
         }
-        applyEvictions();
 
         Map<String, List<String>> capabilityProviders = buildCapabilityProviders();
         try {
@@ -477,20 +479,28 @@ public class DefaultPluginDiscovery implements PluginDiscovery {
     }
 
     /**
-     * Applies the evictions of the plugins that remain. Evictions are applied together, after the dependencies
-     * were checked, so a plugin that evicts another one stands in for it as a dependency.
+     * Applies the evictions of the currently active plugins. Evicted plugins are recorded in
+     * {@link #evictedPlugins} so a {@code dependsOn} targeting an evicted plugin still resolves
+     * (the evicting plugin standing in for it), while {@code requires} capabilities and
+     * {@code @ConditionalOnPlugin} / {@code @ConditionalOnMissingPlugin} see only active plugins.
+     *
+     * @return {@code true} if at least one plugin was evicted in this pass
      */
-    private void applyEvictions() {
+    private boolean applyEvictions() {
         var evictions = new LinkedHashMap<PluginInfo, String[]>();
         for (var plugin : plugins.values()) {
             if (plugin.getEvictions().length > 0) {
                 evictions.put(plugin, plugin.getEvictions());
             }
         }
-        evictions.forEach((evictor, names) -> {
-            for (var name : names) {
+        boolean evictedAny = false;
+        for (Map.Entry<PluginInfo, String[]> entry : evictions.entrySet()) {
+            PluginInfo evictor = entry.getKey();
+            for (var name : entry.getValue()) {
                 var evicted = plugins.remove(PluginUtils.normalizePluginName(name));
                 if (evicted != null) {
+                    evictedAny = true;
+                    evictedPlugins.putIfAbsent(evicted.getName(), evicted);
                     excludedPlugins.add(new ExcludedPlugin(
                             evicted.getName(),
                             evicted.getPluginClass().getName(),
@@ -503,7 +513,8 @@ public class DefaultPluginDiscovery implements PluginDiscovery {
                     }
                 }
             }
-        });
+        }
+        return evictedAny;
     }
 
     private void excludeAutoConfiguration(PluginDefinition definition) {
@@ -532,38 +543,100 @@ public class DefaultPluginDiscovery implements PluginDiscovery {
     }
 
     /**
-     * Evaluates {@code @ConditionalOnPlugin} and {@code @ConditionalOnMissingPlugin} annotations on candidate
-     * plugins until the active set converges.
+     * Evaluates {@code @ConditionalOnPlugin} / {@code @ConditionalOnMissingPlugin} conditions and plugin
+     * evictions to a deterministic, classpath-order-independent fixed point.
+     *
+     * <p>Each round evaluates every non-evicted candidate simultaneously against the active set from the
+     * previous round (never mutating the set mid-round), repeating until the active set stabilizes.
+     * Evictions declared by active plugins are then applied; if any plugin is evicted, presence conditions
+     * are re-converged against the remaining candidates so {@code @ConditionalOnMissingPlugin} and
+     * {@code @ConditionalOnPlugin} reflect the evicted state. An oscillating cycle (for example two plugins
+     * each declaring {@code @ConditionalOnMissingPlugin} on the other) fails fast with a {@link PluginException}.</p>
      */
-    private void evaluatePluginPresenceConditions(Environment environment, ClassLoader classLoader) {
+    private void resolvePresenceConditionsAndEvictions(Environment environment, ClassLoader classLoader) {
         if (plugins.isEmpty()) {
             return;
         }
+        // Sort candidates by plugin name so evaluation and diagnostics never depend on classpath order.
+        List<PluginInfo> sortedCandidates = new ArrayList<>(plugins.values());
+        sortedCandidates.sort(Comparator.comparing(PluginInfo::getName));
+        Map<String, PluginInfo> allCandidates = new LinkedHashMap<>();
+        for (PluginInfo candidate : sortedCandidates) {
+            allCandidates.put(candidate.getName(), candidate);
+        }
+
         ResourceLoader resourceLoader = new DefaultResourceLoader(classLoader);
         MetadataReaderFactory metadataReaderFactory = new CachingMetadataReaderFactory(resourceLoader);
-        boolean changed = true;
-        while (changed) {
-            changed = false;
-            List<PluginInfo> snapshot = new ArrayList<>(plugins.values());
-            for (PluginInfo plugin : snapshot) {
+        Map<String, String> finalExclusionReasons = new LinkedHashMap<>();
+
+        boolean evictedAny;
+        do {
+            finalExclusionReasons = convergePluginPresenceConditions(
+                    allCandidates, environment, classLoader, resourceLoader, metadataReaderFactory);
+            evictedAny = applyEvictions();
+        } while (evictedAny);
+
+        for (Map.Entry<String, PluginInfo> entry : allCandidates.entrySet()) {
+            String name = entry.getKey();
+            PluginInfo plugin = entry.getValue();
+            if (!plugins.containsKey(name) && !evictedPlugins.containsKey(name)) {
+                String reason = finalExclusionReasons.getOrDefault(name, "plugin condition did not match");
+                LOG.info("Grails plugin [{}] was not loaded because its @ConditionalOnPlugin/@ConditionalOnMissingPlugin annotations did not match: {}",
+                        name, reason);
+                conditionExcludedReasons.putIfAbsent(name, reason);
+                excludedPlugins.add(new ExcludedPlugin(
+                        name,
+                        plugin.getPluginClass().getName(),
+                        plugin.getPluginVersion(),
+                        "conditional",
+                        reason));
+                excludeAutoConfiguration(plugin.getDefinition());
+            }
+        }
+    }
+
+    private Map<String, String> convergePluginPresenceConditions(
+            Map<String, PluginInfo> allCandidates,
+            Environment environment,
+            ClassLoader classLoader,
+            ResourceLoader resourceLoader,
+            MetadataReaderFactory metadataReaderFactory) {
+        Set<Set<String>> seenStates = new HashSet<>();
+        seenStates.add(Set.copyOf(plugins.keySet()));
+        while (true) {
+            LinkedHashMap<String, PluginInfo> nextActive = new LinkedHashMap<>();
+            Map<String, String> exclusionReasons = new LinkedHashMap<>();
+            for (PluginInfo candidate : allCandidates.values()) {
+                if (evictedPlugins.containsKey(candidate.getName())) {
+                    continue;
+                }
                 PluginConditionEvaluator.Evaluation evaluation = PluginConditionEvaluator.evaluatePluginPresence(
-                        plugin, this, metadataReaderFactory, environment, resourceLoader, classLoader);
-                if (!evaluation.matched()) {
+                        candidate, this, metadataReaderFactory, environment, resourceLoader, classLoader);
+                if (evaluation.matched()) {
+                    nextActive.put(candidate.getName(), candidate);
+                } else {
                     String reason = evaluation.reason() != null ? evaluation.reason() : "plugin condition did not match";
-                    LOG.info("Grails plugin [{}] was not loaded because its @ConditionalOnPlugin/@ConditionalOnMissingPlugin annotations did not match: {}",
-                            plugin.getName(), reason);
-                    plugins.remove(plugin.getName());
-                    conditionExcludedReasons.putIfAbsent(plugin.getName(), reason);
-                    excludedPlugins.add(new ExcludedPlugin(
-                            plugin.getName(),
-                            plugin.getPluginClass().getName(),
-                            plugin.getPluginVersion(),
-                            "conditional",
-                            reason));
-                    excludeAutoConfiguration(plugin.getDefinition());
-                    changed = true;
+                    exclusionReasons.put(candidate.getName(), reason);
                 }
             }
+            if (nextActive.keySet().equals(plugins.keySet())) {
+                plugins = nextActive;
+                return exclusionReasons;
+            }
+            Set<String> nextKeys = Set.copyOf(nextActive.keySet());
+            if (!seenStates.add(nextKeys)) {
+                List<String> oscillating = new ArrayList<>();
+                for (String name : allCandidates.keySet()) {
+                    if (plugins.containsKey(name) != nextActive.containsKey(name)) {
+                        oscillating.add(name);
+                    }
+                }
+                initialized = false;
+                throw new PluginException("Circular @ConditionalOnPlugin/@ConditionalOnMissingPlugin dependency " +
+                        "among Grails plug-ins: " + oscillating + ". Break the cycle so plugin activation converges " +
+                        "to a single deterministic state.");
+            }
+            plugins = nextActive;
         }
     }
 
@@ -650,6 +723,9 @@ public class DefaultPluginDiscovery implements PluginDiscovery {
             var requiredVersion = plugin.getDependentVersion(name);
             var normalizedName = PluginUtils.normalizePluginName(name);
             var dependency = plugins.get(normalizedName);
+            if (dependency == null) {
+                dependency = evictedPlugins.get(normalizedName);
+            }
             if (dependency != null) {
                 if (dependency.getPluginVersion() == null && !ANY_VERSION.equals(requiredVersion.trim())) {
                     unresolvedDependencies.add(

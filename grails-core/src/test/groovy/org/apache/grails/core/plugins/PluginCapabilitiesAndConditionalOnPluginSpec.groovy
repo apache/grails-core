@@ -202,6 +202,139 @@ class PluginCapabilitiesAndConditionalOnPluginSpec extends Specification {
         values.size() == values.toSet().size()
     }
 
+    def 'chained @ConditionalOnMissingPlugin and @ConditionalOnPlugin converge to the same result regardless of classpath order'() {
+        given: 'a falls back when b is missing, while b requires a plugin that is not installed'
+        def gcl = new GroovyClassLoader(getClass().classLoader)
+        def pluginA = gcl.parseClass('''
+            import grails.plugins.Plugin
+            import grails.plugins.condition.ConditionalOnMissingPlugin
+            import grails.plugins.metadata.GrailsPluginDescriptor
+
+            @GrailsPluginDescriptor
+            @ConditionalOnMissingPlugin('beta')
+            class AlphaGrailsPlugin extends Plugin {}
+        ''')
+        def pluginB = gcl.parseClass('''
+            import grails.plugins.Plugin
+            import grails.plugins.condition.ConditionalOnPlugin
+            import grails.plugins.metadata.GrailsPluginDescriptor
+
+            @GrailsPluginDescriptor
+            @ConditionalOnPlugin('notInstalled')
+            class BetaGrailsPlugin extends Plugin {}
+        ''')
+
+        when: 'discovered with alpha first, then beta first'
+        def alphaFirst = directDiscovery(pluginA, pluginB)
+        alphaFirst.init(new StandardEnvironment())
+        def betaFirst = directDiscovery(pluginB, pluginA)
+        betaFirst.init(new StandardEnvironment())
+
+        then: 'alpha loads and beta is excluded in both orders'
+        alphaFirst.pluginsInTopologicalOrder*.name == ['alpha']
+        betaFirst.pluginsInTopologicalOrder*.name == ['alpha']
+
+        cleanup:
+        gcl.close()
+    }
+
+    def 'oscillating @ConditionalOnMissingPlugin cycle fails fast with PluginException'() {
+        given:
+        def gcl = new GroovyClassLoader(getClass().classLoader)
+        def pluginA = gcl.parseClass('''
+            import grails.plugins.Plugin
+            import grails.plugins.condition.ConditionalOnMissingPlugin
+            import grails.plugins.metadata.GrailsPluginDescriptor
+
+            @GrailsPluginDescriptor
+            @ConditionalOnMissingPlugin('cycleBeta')
+            class CycleAlphaGrailsPlugin extends Plugin {}
+        ''')
+        def pluginB = gcl.parseClass('''
+            import grails.plugins.Plugin
+            import grails.plugins.condition.ConditionalOnMissingPlugin
+            import grails.plugins.metadata.GrailsPluginDescriptor
+
+            @GrailsPluginDescriptor
+            @ConditionalOnMissingPlugin('cycleAlpha')
+            class CycleBetaGrailsPlugin extends Plugin {}
+        ''')
+        def discovery = directDiscovery(pluginA, pluginB)
+
+        when:
+        discovery.init(new StandardEnvironment())
+
+        then:
+        def e = thrown(PluginException)
+        e.message.contains('cycleAlpha')
+        e.message.contains('cycleBeta')
+
+        cleanup:
+        gcl.close()
+    }
+
+    def 'evicted plugins are treated as absent by @ConditionalOnPlugin, @ConditionalOnMissingPlugin, and requires'() {
+        given:
+        def gcl = new GroovyClassLoader(getClass().classLoader)
+        def target = gcl.parseClass('''
+            import grails.plugins.Plugin
+            import grails.plugins.metadata.GrailsPluginDescriptor
+
+            @GrailsPluginDescriptor(provides = ['custom-cache'])
+            class TargetCacheGrailsPlugin extends Plugin {}
+        ''')
+        def evictor = gcl.parseClass('''
+            import grails.plugins.Plugin
+            import grails.plugins.metadata.GrailsPluginDescriptor
+
+            @GrailsPluginDescriptor(evict = ['targetCache'])
+            class EvictingCacheGrailsPlugin extends Plugin {}
+        ''')
+        def whenMissing = gcl.parseClass('''
+            import grails.plugins.Plugin
+            import grails.plugins.condition.ConditionalOnMissingPlugin
+            import grails.plugins.metadata.GrailsPluginDescriptor
+
+            @GrailsPluginDescriptor
+            @ConditionalOnMissingPlugin('targetCache')
+            class FallbackAfterEvictGrailsPlugin extends Plugin {}
+        ''')
+        def whenPresent = gcl.parseClass('''
+            import grails.plugins.Plugin
+            import grails.plugins.condition.ConditionalOnPlugin
+            import grails.plugins.metadata.GrailsPluginDescriptor
+
+            @GrailsPluginDescriptor
+            @ConditionalOnPlugin('targetCache')
+            class ExtensionForTargetGrailsPlugin extends Plugin {}
+        ''')
+        def consumer = gcl.parseClass('''
+            import grails.plugins.Plugin
+            import grails.plugins.metadata.GrailsPluginDescriptor
+
+            @GrailsPluginDescriptor(requires = ['custom-cache'])
+            class CacheConsumerGrailsPlugin extends Plugin {}
+        ''')
+
+        when: 'targetCache is evicted without any capability consumer'
+        def discovery = directDiscovery(whenMissing, target, evictor, whenPresent)
+        discovery.init(new StandardEnvironment())
+
+        then: 'fallback activates and target extension is excluded'
+        discovery.pluginsInTopologicalOrder*.name == ['evictingCache', 'fallbackAfterEvict']
+
+        when: 'a plugin requires the capability of the evicted provider'
+        def failing = directDiscovery(target, evictor, consumer)
+        failing.init(new StandardEnvironment())
+
+        then: 'discovery fails because no active plugin provides custom-cache'
+        def e = thrown(PluginException)
+        e.message.contains('custom-cache')
+
+        cleanup:
+        gcl.close()
+    }
+
     private static DefaultPluginDiscovery directDiscovery(Class<?>... classes) {
         new DefaultPluginDiscovery(classes).tap {
             loadPluginsFromClasspath = false
