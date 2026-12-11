@@ -21,6 +21,7 @@ package loadsecond
 
 import grails.core.GrailsApplication
 import grails.plugins.GrailsPluginManager
+import grails.plugins.metadata.PluginDefinition
 import grails.util.GrailsUtil
 import org.apache.grails.core.plugins.PluginDiscovery
 import grails.testing.mixin.integration.Integration
@@ -120,12 +121,12 @@ class PluginLoadOrderSpec extends Specification {
         plugin.version != null
     }
 
-    def "plugin grails version constraint defaults to the Grails version it was compiled with"() {
+    def "plugin grails version constraint defaults to the Grails major line it was compiled with"() {
         when: "getting the definition the compiler published for the plugin"
         def definition = pluginDiscovery.findPlugin('loadsecond').definition
 
-        then: "the grails version constraint is the compiling Grails version or later"
-        definition.grailsVersionRange == ">=${GrailsUtil.grailsVersion}"
+        then: "the grails version constraint defaults to the compiling Grails major line"
+        definition.grailsVersionRange == PluginDefinition.defaultGrailsVersionRange(GrailsUtil.grailsVersion)
     }
 
     // ========== Plugin Configuration Tests ==========
