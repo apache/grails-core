@@ -20,12 +20,20 @@ package org.grails.orm.hibernate
 
 import groovy.transform.CompileDynamic
 import groovy.transform.CompileStatic
+import groovy.transform.PackageScope
+import java.lang.ref.ReferenceQueue
+import java.lang.ref.WeakReference
 
 import org.hibernate.FlushMode
 import org.hibernate.HibernateException
 import org.hibernate.LockMode
 import org.hibernate.Session
 import org.hibernate.SessionFactory
+import org.hibernate.engine.internal.ForeignKeys
+import org.hibernate.engine.spi.EntityEntry
+import org.hibernate.engine.spi.SessionImplementor
+import org.hibernate.persister.entity.EntityPersister
+import org.hibernate.proxy.HibernateProxy
 
 import org.springframework.beans.BeanWrapperImpl
 import org.springframework.beans.InvalidPropertyException
@@ -58,6 +66,15 @@ import org.grails.orm.hibernate.support.HibernateRuntimeUtils
  */
 @CompileStatic
 abstract class AbstractHibernateGormInstanceApi<D> extends GormInstanceApi<D> {
+
+    /**
+     * The instances that a merge in a session inserted, by session and by identity: a later merge of another instance with the id of
+     * one of them, which has not seen the insert and has no version, is a detached instance of that row and not a new one. An
+     * instance that the session only loaded is not here, and neither is an instance that replaced one after the session was cleared
+     * or the row deleted, so such a merge is refused as Hibernate refuses it.
+     */
+    @PackageScope
+    static final Map<Session, MergeInserts> MERGE_INSERTED = Collections.synchronizedMap(new WeakHashMap<Session, MergeInserts>())
 
     private static final String ARGUMENT_VALIDATE = 'validate'
     private static final String ARGUMENT_DEEP_VALIDATE = 'deepValidate'
@@ -262,9 +279,124 @@ abstract class AbstractHibernateGormInstanceApi<D> extends GormInstanceApi<D> {
         }
     }
 
-    protected D performMerge(final D target, final boolean flush) {
+    @PackageScope
+    static boolean mergeInserted(Session session, Object instance) {
+        synchronized (MERGE_INSERTED) {
+            MergeInserts inserts = MERGE_INSERTED.get(session)
+            return inserts != null && inserts.contains(instance)
+        }
+    }
+
+    @PackageScope
+    static void markMergeInserted(Session session, Object instance) {
+        synchronized (MERGE_INSERTED) {
+            MergeInserts inserts = MERGE_INSERTED.get(session)
+            if (inserts == null) {
+                inserts = new MergeInserts()
+                MERGE_INSERTED.put(session, inserts)
+            }
+            inserts.add(instance)
+        }
+    }
+
+    /**
+     * The instances that a session inserted by merge, held by identity and weakly: the session keeps its own instances
+     * for as long as it needs them, and a session that cleared its persistence context does not have them held here.
+     */
+    private static final class MergeInserts {
+
+        private final Set<IdentityReference> references = new HashSet<IdentityReference>()
+        private final ReferenceQueue<Object> cleared = new ReferenceQueue<Object>()
+
+        boolean contains(Object instance) {
+            references.contains(new IdentityReference(instance, null))
+        }
+
+        void add(Object instance) {
+            Object collected
+            while ((collected = cleared.poll()) != null) {
+                references.remove(collected)
+            }
+            references.add(new IdentityReference(instance, cleared))
+        }
+    }
+
+    private static final class IdentityReference extends WeakReference<Object> {
+
+        private final int hash
+
+        IdentityReference(Object referent, ReferenceQueue<Object> queue) {
+            super(referent, queue)
+            hash = System.identityHashCode(referent)
+        }
+
+        @Override
+        int hashCode() {
+            hash
+        }
+
+        @Override
+        boolean equals(Object other) {
+            if (this.is(other)) {
+                return true
+            }
+            if (!(other instanceof IdentityReference)) {
+                return false
+            }
+            Object mine = get()
+            mine != null && mine.is(((IdentityReference) other).get())
+        }
+    }
+
+    protected D performMerge(final D candidate, final boolean flush) {
+        // a proxy is not a mapped class: merge the entity it stands for, which an initialized proxy holds
+        final D target = candidate instanceof HibernateProxy ?
+                (D) ((HibernateProxy) candidate).hibernateLazyInitializer.implementation : candidate
+        // Hibernate copies the state of a detached instance onto the managed one without GORM's change tracking
+        // seeing it, so the properties the detached instance changed are marked on the managed one; otherwise
+        // the dirtiness strategy finds nothing to flush.
+        List<String> changed = target instanceof DirtyCheckable ? ((DirtyCheckable) target).listDirtyPropertyNames() : []
+        // a detached instance that reports a change without naming the properties, such as one restored from a
+        // serialized session, has all of its properties marked
+        boolean changedWithoutNames = changed.isEmpty() && target instanceof DirtyCheckable &&
+                ((DirtyCheckable) target).hasChanged()
         hibernateTemplate.execute { Session session ->
+            SessionImplementor implementor = (SessionImplementor) session
+            EntityPersister persister = implementor.getEntityPersister(target.getClass().name, target)
+            Serializable targetId = persister.getIdentifier(target, implementor)
+            // another instance with the id of one the session already manages, whose insert may still be pending: merge
+            // copies the newer values onto the managed one, and those values are written like the changes of a detached
+            // instance, not dropped as the state of a new insert
+            Object managedTwin = targetId == null ? null : implementor.persistenceContext.getEntity(implementor.generateEntityKey(targetId, persister))
+            boolean alreadyManaged = managedTwin != null
+            EntityEntry twinEntry = alreadyManaged ? implementor.persistenceContext.getEntry(managedTwin) : null
+            // only a row that this session inserts, with the insert still pending or done by a merge of the session: an instance with
+            // the id of a row that was committed and merely loaded is not the same row, and is refused as without the load
+            boolean insertedHere = twinEntry != null && (!twinEntry.existsInDatabase || mergeInserted(session, managedTwin))
+            if (alreadyManaged && insertedHere && !managedTwin.is(target) && persister.isVersioned() && persister.getVersion(target) == null) {
+                // an instance that has not seen the insert has no version, and Hibernate would take it for a new one and make a
+                // second copy with the same id: with the version of the managed one it is a detached instance of that row
+                persister.setPropertyValue(target, persister.getVersionProperty(), persister.getVersion(managedTwin))
+            }
+            // Hibernate's own test for an instance that merge() inserts: the id and version unsaved values, and for
+            // an id it cannot judge a look at the row. The changes of the instance given are not marked on a new
+            // instance, whatever id type it has.
+            boolean transientBefore = !alreadyManaged && ForeignKeys.isTransient(target.getClass().name, target, Boolean.FALSE, implementor)
             Object merged = session.merge(target)
+            // an interceptor that says the instance is not transient sends merge down the detached path, which finds
+            // no row and inserts one: the entry of the merged instance says that it does not exist in the database yet
+            EntityEntry mergedEntry = ((SessionImplementor) session).persistenceContext.getEntry(merged)
+            boolean inserted = !alreadyManaged && (transientBefore || (mergedEntry != null && !mergedEntry.existsInDatabase))
+            if (inserted) {
+                markMergeInserted(session, merged)
+            }
+            if (!inserted && merged instanceof DirtyCheckable && !merged.is(target)) {
+                if (changedWithoutNames) {
+                    ((DirtyCheckable) merged).markDirty()
+                } else {
+                    changed.each { String name -> ((DirtyCheckable) merged).markDirty(name) }
+                }
+            }
             session.lock(merged, LockMode.NONE)
             if (flush) {
                 flushSession(session)
