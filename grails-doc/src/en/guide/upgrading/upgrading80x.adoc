@@ -5520,3 +5520,16 @@ that were added to the descriptor by hand.
 * A plugin built from clean is unaffected.
 * A build that cleaned the plugin to get all of its artefacts registered no longer needs to.
 * No setting keeps the earlier result, which differed from a clean build of the same sources.
+
+[[grails-8-0-2]]
+=== Grails 8.0.2
+
+==== A nested object is bound by its own white list in the permissive mode
+
+As of Grails 8.0.2, in the permissive mode, which is the default, an object that is bound as a property of another object is bound by its own generated white list again, as it was in Grails 7. In Grails 8.0.0 and 8.0.1 every key of the nested value was bound, whether the owner was bound with the white list of its class or with an `include` list that names the property, as `item` or `item.*`. This applies to an association bound from a map, with or without an `id`, and to the elements of a collection.
+
+* The properties that the white list of the nested class leaves out, such as the `dateCreated` and `lastUpdated` of a domain class, are no longer bound from the nested value. A client that sends back the JSON it was given, with those keys in it, no longer overwrites them.
+* A key that names a property with a getter and no setter is ignored. In Grails 8.0.0 and 8.0.1 it left a `Cannot set read-only property` binding error on the nested object, so that a later `validate()` or `save()` of the owner could fail.
+* An `include` list entry of `item.*` no longer binds every key of the nested value. It binds what the white list of the nested class allows, as naming `item` does.
+* To have such a property bound from a nested value, mark it `bindable: true` in the constraints of the nested class, or bind the nested object itself with `bindData` and an `include` list.
+* With `grails.databinding.denyByDefault` set to `true` nothing changes: a nested object is bound by its own white list, and a property named in an `include` list has all of its value bound.
