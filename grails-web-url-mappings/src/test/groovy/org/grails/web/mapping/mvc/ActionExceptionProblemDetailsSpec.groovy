@@ -222,6 +222,94 @@ class ActionExceptionProblemDetailsSpec extends Specification {
         spring << [true, false]
     }
 
+    void 'the Accept header of a user agent the settings disregard decides ahead of the default content type #defaultType, with grails.mime.negotiation.spring #spring: #client'() {
+        given: 'an application that has Spring MVC answer a request that names no type in a default content type'
+        def resolver = negotiatingResolver([(Settings.MIME_NEGOTIATION_SPRING): spring,
+                (Settings.MIME_DISABLE_ACCEPT_HEADER_FOR_USER_AGENTS): ['WebKit']],
+                defaultType == 'JSON' ? DefaultJsonConfiguration : DefaultHtmlConfiguration)
+        def info = action(new ProblemController())
+        request.setAttribute(HandlerMapping.BEST_MATCHING_HANDLER_ATTRIBUTE, info)
+        request.addHeader(HttpHeaders.USER_AGENT, userAgent)
+        if (accept) {
+            request.addHeader(HttpHeaders.ACCEPT, accept)
+        }
+        if (format) {
+            request.addParameter('format', format)
+        }
+
+        when:
+        def modelAndView = resolver.resolveException(request, response, info, new IllegalStateException('secret'))
+
+        then:
+        (modelAndView == null) == errorPage
+        response.contentType == (errorPage ? null : 'application/problem+json')
+
+        where:
+        [spring, [defaultType, client, userAgent, accept, format, errorPage]] << [[true, false], [
+                ['JSON', 'a browser', CHROME, CHROME_ACCEPT, null, true],
+                ['JSON', 'a browser that names any format', CHROME, CHROME_ACCEPT, 'all', true],
+                ['JSON', 'a browser that names the JSON format', CHROME, CHROME_ACCEPT, 'json', false],
+                ['JSON', 'a browser that names the HTML format', CHROME, 'application/json', 'html', true],
+                ['JSON', 'a browser that accepts any type', CHROME, '*/*', null, false],
+                ['JSON', 'a browser whose header is not disregarded', 'Firefox/140.0', CHROME_ACCEPT, null, true],
+                ['JSON', 'a client that names no type', 'curl/8.7.1', null, null, false],
+                ['HTML', 'a browser', CHROME, CHROME_ACCEPT, null, true],
+                ['HTML', 'a browser that asks for JSON', CHROME, 'application/json', null, false],
+                ['HTML', 'a browser that accepts any type', CHROME, '*/*', null, true],
+                ['HTML', 'a client that names no type', 'curl/8.7.1', null, null, true]
+        ]].combinations()
+    }
+
+    void 'a parameter Spring MVC negotiates by decides ahead of the Accept header the settings disregard, with grails.mime.negotiation.spring #spring and #type'() {
+        given: 'an application that has Spring MVC negotiate by a parameter of its own, ahead of the Accept header'
+        def resolver = negotiatingResolver([(Settings.MIME_NEGOTIATION_SPRING): spring,
+                (Settings.MIME_DISABLE_ACCEPT_HEADER_FOR_USER_AGENTS): ['WebKit']], TypeParameterConfiguration)
+        def info = action(new ProblemController())
+        request.setAttribute(HandlerMapping.BEST_MATCHING_HANDLER_ATTRIBUTE, info)
+        request.addHeader(HttpHeaders.USER_AGENT, CHROME)
+        request.addHeader(HttpHeaders.ACCEPT, CHROME_ACCEPT)
+        if (type) {
+            request.addParameter('type', type)
+        }
+
+        when:
+        def modelAndView = resolver.resolveException(request, response, info, new IllegalStateException('secret'))
+
+        then:
+        (modelAndView == null) == errorPage
+        response.contentType == (errorPage ? null : 'application/problem+json')
+
+        where:
+        spring | type   || errorPage
+        true   | 'json' || false
+        true   | null   || true
+        false  | 'json' || false
+        false  | null   || true
+    }
+
+    void 'the format withFormat selected decides for a browser the settings disregard the Accept header of, with grails.mime.negotiation.spring #spring'() {
+        given:
+        def resolver = negotiatingResolver((Settings.MIME_NEGOTIATION_SPRING): spring,
+                (Settings.MIME_DISABLE_ACCEPT_HEADER_FOR_USER_AGENTS): ['WebKit'])
+        def info = action(new ProblemController())
+        request.setAttribute(HandlerMapping.BEST_MATCHING_HANDLER_ATTRIBUTE, info)
+        request.addHeader(HttpHeaders.USER_AGENT, CHROME)
+        request.addHeader(HttpHeaders.ACCEPT, CHROME_ACCEPT)
+
+        when: 'the action throws after it selected JSON, its first format, for the browser'
+        webRequest.response.withFormat {
+            json { }
+            html { }
+        }
+        resolver.resolveException(request, response, info, new IllegalStateException('secret'))
+
+        then:
+        response.contentType == 'application/problem+json'
+
+        where:
+        spring << [true, false]
+    }
+
     void 'without the setting, an exception is left to the other resolvers'() {
         given:
         def resolver = resolver(setting)
@@ -722,6 +810,36 @@ class AcceptHeaderIgnoredConfiguration implements WebMvcConfigurer {
     @Override
     void configureContentNegotiation(ContentNegotiationConfigurer configurer) {
         configurer.favorParameter(true).ignoreAcceptHeader(true)
+    }
+}
+
+/** Has Spring MVC answer a request that names no type with JSON. */
+@Configuration(proxyBeanMethods = false)
+class DefaultJsonConfiguration implements WebMvcConfigurer {
+
+    @Override
+    void configureContentNegotiation(ContentNegotiationConfigurer configurer) {
+        configurer.defaultContentType(MediaType.APPLICATION_JSON)
+    }
+}
+
+/** Has Spring MVC answer a request that names no type with HTML. */
+@Configuration(proxyBeanMethods = false)
+class DefaultHtmlConfiguration implements WebMvcConfigurer {
+
+    @Override
+    void configureContentNegotiation(ContentNegotiationConfigurer configurer) {
+        configurer.defaultContentType(MediaType.TEXT_HTML)
+    }
+}
+
+/** Has Spring MVC negotiate by a {@code type} parameter, then the {@code Accept} header, then JSON. */
+@Configuration(proxyBeanMethods = false)
+class TypeParameterConfiguration implements WebMvcConfigurer {
+
+    @Override
+    void configureContentNegotiation(ContentNegotiationConfigurer configurer) {
+        configurer.favorParameter(true).parameterName('type').defaultContentType(MediaType.APPLICATION_JSON)
     }
 }
 
