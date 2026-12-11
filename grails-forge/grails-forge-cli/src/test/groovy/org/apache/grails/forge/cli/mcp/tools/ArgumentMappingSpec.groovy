@@ -133,6 +133,39 @@ class ArgumentMappingSpec extends Specification {
         'audit-report'      | [since: 'monday']                                                 || 'output'                | 'it is required'
     }
 
+    @Unroll
+    void "a tool whose parameters can each be left out, called with #arguments, runs #commandLine"() {
+        expect: 'the parameters that are given are in their places, with none left out before one that is given'
+        withOptionalParameters().commandLine(arguments) == commandLine
+
+        where:
+        arguments                                                 || commandLine
+        [:]                                                       || ['copy-files']
+        [source: 'a.txt']                                         || ['copy-files', 'a.txt']
+        [source: 'a.txt', destination: 'b.txt']                   || ['copy-files', 'a.txt', 'b.txt']
+        [source: 'a.txt', destination: 'b.txt', also: ['c', 'd']] || ['copy-files', 'a.txt', 'b.txt', 'c', 'd']
+        [source: 'a.txt', destination: 'b.txt', also: []]         || ['copy-files', 'a.txt', 'b.txt']
+    }
+
+    @Unroll
+    void "a call that gives #given and leaves out #missing, which comes before it on the command line, is refused, and nothing runs"() {
+        when:
+        withOptionalParameters().commandLine(arguments)
+
+        then: 'on the command line the value would be read as the parameter before it'
+        McpException e = thrown()
+        e.code == McpException.INVALID_PARAMS
+        e.message == "${given}: it is given without ${missing}, which comes before it on the command line, where its value would be taken for ${missing}. ".toString() +
+                "Give ${missing} as well, or leave ${given} out"
+
+        where:
+        arguments                                  || given         | missing
+        [destination: 'b.txt']                     || 'destination' | 'source'
+        [source: 'a.txt', also: ['c']]             || 'also'        | 'destination'
+        [also: ['c']]                              || 'also'        | 'source'
+        [destination: 'b.txt', also: ['c']]        || 'destination' | 'source'
+    }
+
     void "a call that comes to more than 4,096 arguments or more than a MiB is refused"() {
         when:
         tools['legacy-task'].commandLine([arguments: ['x'] * 4095])
@@ -186,5 +219,21 @@ class ArgumentMappingSpec extends Specification {
         ArgumentMapping.escaped('@') == '@@'
         ArgumentMapping.escaped('a@b') == 'a@b'
         ArgumentMapping.escaped('--since=@x') == '--since=@x'
+    }
+
+    // a tool of the application whose parameters can each be left out, which the samples have none of, made as grails mcp makes it from help --json
+    private static McpTool withOptionalParameters() {
+        Map<String, Object> sample = McpToolSamples.sample('application-with-tools')
+        ((List<Map<String, Object>>) sample.commands).add([name: 'copy-files', aliases: [], description: 'Copies a file', project: true, origin: 'application',
+                                                           target: 'application', startsApplication: false, registration: 'descriptor', options: [],
+                                                           parameters: [parameter('SOURCE', '0..1', false), parameter('DESTINATION', '0..1', false), parameter('ALSO', '0..*', true)],
+                                                           hints: [readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false], commands: []])
+        McpTool tool = ToolProjection.of(sample, false, 'fingerprint').tools.find { McpTool each -> each.name == 'copy-files' }
+        assert tool != null
+        return tool
+    }
+
+    private static Map<String, Object> parameter(String label, String arity, boolean repeatable) {
+        return [label: label, arity: arity, type: 'string', description: "The ${label.toLowerCase()}".toString(), repeatable: repeatable, split: null, choices: null]
     }
 }
