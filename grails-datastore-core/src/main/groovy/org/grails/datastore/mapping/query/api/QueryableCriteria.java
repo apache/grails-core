@@ -22,9 +22,9 @@ import java.util.Collections;
 import java.util.List;
 import java.util.Map;
 
-import jakarta.persistence.criteria.JoinType;
-
 import groovy.transform.Internal;
+
+import jakarta.persistence.criteria.JoinType;
 
 import org.grails.datastore.mapping.model.PersistentEntity;
 import org.grails.datastore.mapping.query.Query;
