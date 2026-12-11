@@ -18,14 +18,14 @@ under the License.
 ////
 
 
-== URLMappings
+== urlMappings
 
 
 
 === Purpose
 
 
-The `URLMappings` plugin configures Grails' URL Mapping infrastructure.
+The `urlMappings` plugin configures Grails' URL Mapping infrastructure.
 
 
 === Examples
