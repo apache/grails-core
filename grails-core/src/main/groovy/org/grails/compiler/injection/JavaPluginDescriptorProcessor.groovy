@@ -108,12 +108,43 @@ class JavaPluginDescriptorProcessor extends AbstractProcessor {
             for (TypeElement declaring = type; declaring != null && !declaring.qualifiedName.contentEquals(PLUGIN_CLASS);
                     declaring = superclassOf(declaring)) {
                 for (Element member : declaring.enclosedElements) {
-                    if (member.kind == ElementKind.METHOD &&
-                            member.simpleName.contentEquals(PluginDescriptorTransformation.REMOVED_BEAN_HOOK)) {
+                    if (member.kind == ElementKind.METHOD) {
+                        String methodName = member.simpleName.toString()
+                        ExecutableElement executable = (ExecutableElement) member
+                        if (methodName == PluginDescriptorTransformation.REMOVED_BEAN_HOOK) {
+                            hasErrors = true
+                            invalidHook = true
+                            processingEnv.messager.printMessage(Diagnostic.Kind.ERROR,
+                                    PluginDescriptorTransformation.removedBeanHookMessage(type.qualifiedName.toString()),
+                                    declaring.is(type) ? member : type)
+                        }
+                        else if (methodName == PluginDescriptorTransformation.REMOVED_DYNAMIC_METHODS_HOOK &&
+                                executable.parameters.isEmpty()) {
+                            hasErrors = true
+                            invalidHook = true
+                            processingEnv.messager.printMessage(Diagnostic.Kind.ERROR,
+                                    PluginDescriptorTransformation.removedDynamicMethodsHookMessage(type.qualifiedName.toString()),
+                                    declaring.is(type) ? member : type)
+                        }
+                        else if (PluginDescriptorTransformation.REMOVED_MAP_LIFECYCLE_HOOKS.containsKey(methodName) &&
+                                executable.parameters.size() == 1 &&
+                                processingEnv.typeUtils.erasure(executable.parameters[0].asType()).toString() == Map.name) {
+                            hasErrors = true
+                            invalidHook = true
+                            processingEnv.messager.printMessage(Diagnostic.Kind.ERROR,
+                                    PluginDescriptorTransformation.removedMapLifecycleHookMessage(
+                                            type.qualifiedName.toString(), methodName,
+                                            PluginDescriptorTransformation.REMOVED_MAP_LIFECYCLE_HOOKS.get(methodName)),
+                                    declaring.is(type) ? member : type)
+                        }
+                    }
+                    else if (member.kind == ElementKind.FIELD &&
+                            PluginDescriptorTransformation.REMOVED_METADATA_PROPERTIES.contains(member.simpleName.toString())) {
                         hasErrors = true
                         invalidHook = true
                         processingEnv.messager.printMessage(Diagnostic.Kind.ERROR,
-                                PluginDescriptorTransformation.removedBeanHookMessage(type.qualifiedName.toString()),
+                                PluginDescriptorTransformation.removedMetadataPropertyMessage(
+                                        type.qualifiedName.toString(), member.simpleName.toString()),
                                 declaring.is(type) ? member : type)
                     }
                 }

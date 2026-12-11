@@ -287,6 +287,50 @@ class PluginDescriptorTransformationSpec extends Specification {
         messages.toString().contains('JavaHookPlugin declares doWithSpring, which a plugin no longer has')
     }
 
+    void 'compiling a Groovy plugin with removed lifecycle hooks or legacy metadata properties fails with a clear error'() {
+        given:
+        File output = new File(project, 'classes')
+        File source = new File(project, 'src/main/groovy/LegacyHookGrailsPlugin.groovy')
+        source.parentFile.mkdirs()
+        source.text = """
+            import grails.plugins.Plugin
+            import grails.plugins.metadata.GrailsPluginDescriptor
+
+            @GrailsPluginDescriptor
+            class LegacyHookGrailsPlugin extends Plugin {
+                ${member}
+            }
+        """
+
+        when:
+        compile(output, source)
+
+        then:
+        def e = thrown(MultipleCompilationErrorsException)
+        e.message.contains(expectedFragment)
+
+        where:
+        member                                    | expectedFragment
+        'void doWithDynamicMethods() {}'          | 'doWithDynamicMethods(), which was removed in Grails 10'
+        'void onChange(Map<String, Object> e) {}' | 'onChange(Map), which was removed in Grails 10'
+        'void onShutdown(Map e) {}'               | 'onShutdown(Map), which was removed in Grails 10'
+        'def loadAfter = ["core"]'                | "declares property 'loadAfter', which is no longer read"
+    }
+
+    void 'javac rejects a Java plugin that declares removed Map lifecycle hooks'() {
+        given:
+        File source = new File(project, 'JavaMapHookPlugin.java')
+        source.text = '@grails.plugins.metadata.GrailsPluginDescriptor(name="java-map-hook") public class JavaMapHookPlugin extends ' +
+                'grails.plugins.Plugin { public void onChange(java.util.Map<String, Object> event) {} }'
+        File output = new File(project, 'java-classes')
+        output.mkdirs()
+        StringWriter messages = new StringWriter()
+
+        expect:
+        !compileJavaTask(output, null, messages, source).call()
+        messages.toString().contains('JavaMapHookPlugin declares onChange(Map), which was removed in Grails 10')
+    }
+
     void 'compiling a Groovy plugin with a bean-level @Conditional* annotation fails with a clear error'() {
         given:
         File output = new File(project, 'classes')

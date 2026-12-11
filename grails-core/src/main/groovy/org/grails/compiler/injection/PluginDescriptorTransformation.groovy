@@ -24,7 +24,9 @@ import org.codehaus.groovy.ast.ASTNode
 import org.codehaus.groovy.ast.AnnotationNode
 import org.codehaus.groovy.ast.ClassHelper
 import org.codehaus.groovy.ast.ClassNode
+import org.codehaus.groovy.ast.FieldNode
 import org.codehaus.groovy.ast.MethodNode
+import org.codehaus.groovy.ast.PropertyNode
 import org.codehaus.groovy.ast.expr.ClassExpression
 import org.codehaus.groovy.ast.expr.Expression
 import org.codehaus.groovy.ast.expr.ListExpression
@@ -56,6 +58,17 @@ class PluginDescriptorTransformation implements ASTTransformation, CompilationUn
     private static final ClassNode DESCRIPTOR = ClassHelper.make(GrailsPluginDescriptor)
     private static final String PLUGIN_CLASS = 'grails.plugins.Plugin'
     static final String REMOVED_BEAN_HOOK = 'doWithSpring'
+    static final String REMOVED_DYNAMIC_METHODS_HOOK = 'doWithDynamicMethods'
+    static final Map<String, String> REMOVED_MAP_LIFECYCLE_HOOKS = Map.of(
+            'onChange', 'grails.plugins.event.ResourceChangeEvent',
+            'onConfigChange', 'grails.plugins.event.ConfigChangeEvent',
+            'onStartup', 'grails.plugins.event.PluginStartupEvent',
+            'onShutdown', 'grails.plugins.event.PluginShutdownEvent'
+    )
+    static final Set<String> REMOVED_METADATA_PROPERTIES = Set.of(
+            'loadAfter', 'loadBefore', 'dependsOn', 'environments', 'enabled',
+            'pluginExcludes', 'watchedResources', 'evict', 'observe', 'providedArtefacts'
+    )
     static final Set<String> UNSUPPORTED_BEAN_CONDITIONS = Set.of(
             'org.springframework.boot.autoconfigure.condition.ConditionalOnBean',
             'org.springframework.boot.autoconfigure.condition.ConditionalOnMissingBean',
@@ -70,6 +83,22 @@ class PluginDescriptorTransformation implements ASTTransformation, CompilationUn
         "${pluginClassName} declares ${REMOVED_BEAN_HOOK}, which a plugin no longer has: nothing would call it. " +
                 'Register the beans from beanRegistrar() or a beans block instead; see "Hooking into Runtime ' +
                 'Configuration" in the Grails guide'.toString()
+    }
+
+    static String removedDynamicMethodsHookMessage(String pluginClassName) {
+        "${pluginClassName} declares ${REMOVED_DYNAMIC_METHODS_HOOK}(), which was removed in Grails 10: " +
+                'nothing would call it. Move dynamic method setup into doWithApplicationContext()'.toString()
+    }
+
+    static String removedMapLifecycleHookMessage(String pluginClassName, String methodName, String eventType) {
+        "${pluginClassName} declares ${methodName}(Map), which was removed in Grails 10: nothing would call it. " +
+                "Override ${methodName}(${eventType}) instead".toString()
+    }
+
+    static String removedMetadataPropertyMessage(String pluginClassName, String propertyName) {
+        "${pluginClassName} declares property '${propertyName}', which is no longer read from the Plugin class " +
+                'in Grails 10. Declare plugin metadata on @GrailsPluginDescriptor (or use @Conditional* annotations ' +
+                'for environment/conditional activation)'.toString()
     }
 
     /**
@@ -105,11 +134,44 @@ class PluginDescriptorTransformation implements ASTTransformation, CompilationUn
                 }
                 continue
             }
-            // whether or not descriptors are written, a plugin compiled with doWithSpring would lose its beans
+            // whether or not descriptors are written, removed hooks or legacy metadata properties would silently never run
             for (ClassNode declaring = type; declaring != null && declaring.name != PLUGIN_CLASS; declaring = declaring.superClass) {
                 for (MethodNode method : declaring.getMethods(REMOVED_BEAN_HOOK)) {
                     ASTNode at = declaring.is(type) ? method : type
                     source.addErrorAndContinue(new SyntaxException(removedBeanHookMessage(type.name), at.lineNumber, at.columnNumber))
+                }
+                for (MethodNode method : declaring.getMethods(REMOVED_DYNAMIC_METHODS_HOOK)) {
+                    if (method.parameters.length == 0) {
+                        ASTNode at = declaring.is(type) ? method : type
+                        source.addErrorAndContinue(new SyntaxException(removedDynamicMethodsHookMessage(type.name), at.lineNumber, at.columnNumber))
+                    }
+                }
+                REMOVED_MAP_LIFECYCLE_HOOKS.each { String hookName, String eventType ->
+                    for (MethodNode method : declaring.getMethods(hookName)) {
+                        if (method.parameters.length == 1 && method.parameters[0].type?.name == Map.name) {
+                            ASTNode at = declaring.is(type) ? method : type
+                            source.addErrorAndContinue(new SyntaxException(
+                                    removedMapLifecycleHookMessage(type.name, hookName, eventType),
+                                    at.lineNumber, at.columnNumber))
+                        }
+                    }
+                }
+                Set<String> reportedMetadataProperties = []
+                for (PropertyNode property : declaring.properties) {
+                    if (REMOVED_METADATA_PROPERTIES.contains(property.name) && reportedMetadataProperties.add(property.name)) {
+                        ASTNode at = declaring.is(type) ? property : type
+                        source.addErrorAndContinue(new SyntaxException(
+                                removedMetadataPropertyMessage(type.name, property.name),
+                                at.lineNumber, at.columnNumber))
+                    }
+                }
+                for (FieldNode field : declaring.fields) {
+                    if (!field.synthetic && REMOVED_METADATA_PROPERTIES.contains(field.name) && reportedMetadataProperties.add(field.name)) {
+                        ASTNode at = declaring.is(type) ? field : type
+                        source.addErrorAndContinue(new SyntaxException(
+                                removedMetadataPropertyMessage(type.name, field.name),
+                                at.lineNumber, at.columnNumber))
+                    }
                 }
             }
             declaresPlugin = true
