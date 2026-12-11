@@ -421,8 +421,13 @@ public abstract class NativeEntryEntityPersister<T, K> extends ThirdPartyCacheEn
         for (final PersistentProperty prop : props) {
             String propKey = getNativePropertyKey(prop);
             if (prop instanceof Simple) {
-                // this magically converts most types to the correct property type, using bean converters.
-                ea.setProperty(prop.getName(), getEntryValue(nativeEntry, propKey));
+                if (isStoredAsJson(prop)) {
+                    readJsonEntryValue(ea, prop, getEntryValue(nativeEntry, propKey));
+                }
+                else {
+                    // this magically converts most types to the correct property type, using bean converters.
+                    ea.setProperty(prop.getName(), getEntryValue(nativeEntry, propKey));
+                }
             }
             else if (prop instanceof Basic) {
                 Basic basic = (Basic) prop;
@@ -784,6 +789,40 @@ public abstract class NativeEntryEntityPersister<T, K> extends ThirdPartyCacheEn
     }
 
     /**
+     * The value a native entry holds for a property whose value is {@link Property#isJson() stored as JSON}.
+     * The default is the value of the property itself, as for any other simple property; a persister that
+     * stores the JSON document overrides this to write it.
+     *
+     * @param property the property, whose mapping stores it as JSON
+     * @param value the value of the property, which may be {@code null}
+     * @return the value to put in the native entry
+     * @since 10.0.0
+     */
+    protected Object writeJsonEntryValue(PersistentProperty property, Object value) {
+        return value;
+    }
+
+    /**
+     * Sets a property whose value is {@link Property#isJson() stored as JSON} on an entity from the value its
+     * native entry holds. The default sets the entry value as it does for any other simple property; a persister
+     * that stores the JSON document overrides this to read it.
+     *
+     * @param entityAccess the access to the entity being loaded
+     * @param property the property, whose mapping stores it as JSON
+     * @param entryValue the value the native entry holds, which may be {@code null}
+     * @since 10.0.0
+     */
+    protected void readJsonEntryValue(EntityAccess entityAccess, PersistentProperty property, Object entryValue) {
+        entityAccess.setProperty(property.getName(), entryValue);
+    }
+
+    private static boolean isStoredAsJson(PersistentProperty property) {
+        PropertyMapping<Property> mapping = property.getMapping();
+        Property mappedForm = mapping != null ? mapping.getMappedForm() : null;
+        return mappedForm != null && mappedForm.isJson();
+    }
+
+    /**
      * Subclasses should override to customize how entities in hierarchies are discriminated
      * @param persistentEntity The PersistentEntity
      * @param nativeEntry The native entry
@@ -904,6 +943,9 @@ public abstract class NativeEntryEntityPersister<T, K> extends ThirdPartyCacheEn
                 Object propValue = entityAccess.getProperty(prop.getName());
                 if (propValue == null && !isUpdate) {
                     continue;
+                }
+                if (isStoredAsJson(prop)) {
+                    propValue = writeJsonEntryValue(prop, propValue);
                 }
 
                 handleIndexing(isUpdate, e, toIndex, toUnindex, prop, key, indexed, propValue);
@@ -1253,6 +1295,9 @@ public abstract class NativeEntryEntityPersister<T, K> extends ThirdPartyCacheEn
                 if (persistentProperty instanceof Simple) {
                     Object value = embeddedEntityAccess.getProperty(persistentProperty.getName());
                     if (value == null && !includeNulls) continue;
+                    if (isStoredAsJson(persistentProperty)) {
+                        value = writeJsonEntryValue(persistentProperty, value);
+                    }
 
                     setEntryValue(embeddedEntry, getPropertyKey(persistentProperty), value);
                 }
@@ -1658,6 +1703,9 @@ public abstract class NativeEntryEntityPersister<T, K> extends ThirdPartyCacheEn
             super.setProperty(name, value);
             if (nativeEntry != null) {
                 PersistentProperty property = persistentEntity.getPropertyByName(name);
+                if (property != null && isStoredAsJson(property)) {
+                    value = writeJsonEntryValue(property, value);
+                }
                 if (property != null && (property instanceof Simple || property instanceof Basic)) {
                     setEntryValue(nativeEntry, name, value);
                 }

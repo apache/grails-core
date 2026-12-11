@@ -35,6 +35,7 @@ import groovy.lang.MissingMethodException;
 import org.springframework.util.Assert;
 
 import grails.gorm.DetachedCriteria;
+import org.apache.grails.datastore.core.json.JsonPropertyPath;
 import org.grails.datastore.mapping.model.MappingContext;
 import org.grails.datastore.mapping.model.PersistentEntity;
 import org.grails.datastore.mapping.model.PersistentProperty;
@@ -1134,10 +1135,12 @@ public abstract class AbstractCriteriaBuilder extends GroovyObjectSupport implem
         }
 
         PersistentProperty<?> property = persistentEntity.getPropertyByName(propertyName);
-        if (property == null && persistentEntity.getIdentity().getName().equals(propertyName)) {
-            property = persistentEntity.getIdentity();
+        // the entity of an embedded block has no identity
+        PersistentProperty<?> identity = persistentEntity.getIdentity();
+        if (property == null && identity != null && identity.getName().equals(propertyName)) {
+            property = identity;
         }
-        if (property == null && !queryCreator.isSchemaless()) {
+        if (property == null && !queryCreator.isSchemaless() && JsonPropertyPath.resolve(persistentEntity, propertyName) == null) {
             throw new IllegalArgumentException("Property [" + propertyName +
                     "] is not a valid property of class [" + persistentEntity + "]");
         }

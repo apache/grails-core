@@ -50,5 +50,6 @@ The following topics are covered in this section:
 * xref:ormdsl-customCascadeBehaviour[Custom Cascade Behaviour]
 * xref:ormdsl-customNamingStrategy[Custom Naming Strategy]
 * xref:ormdsl-customHibernateTypes[Custom Hibernate Types]
+* xref:ormdsl-jsonProperties[JSON Properties]
 * xref:ormdsl-derivedProperties[Derived Properties]
 * xref:ormdsl-databaseIndices[Database Indices]

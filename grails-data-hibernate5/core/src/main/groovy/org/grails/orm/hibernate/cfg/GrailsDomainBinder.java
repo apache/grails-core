@@ -58,6 +58,7 @@ import org.hibernate.cfg.BinderHelper;
 import org.hibernate.cfg.ImprovedNamingStrategy;
 import org.hibernate.cfg.NamingStrategy;
 import org.hibernate.cfg.SecondPass;
+import org.hibernate.dialect.Dialect;
 import org.hibernate.engine.OptimisticLockStyle;
 import org.hibernate.engine.spi.FilterDefinition;
 import org.hibernate.engine.spi.PersistentAttributeInterceptable;
@@ -103,6 +104,8 @@ import org.slf4j.LoggerFactory;
 
 import org.springframework.util.StringUtils;
 
+import org.apache.grails.data.hibernate5.core.json.JsonUserType;
+import org.apache.grails.datastore.core.json.JsonValueCodec;
 import org.grails.datastore.mapping.core.connections.ConnectionSource;
 import org.grails.datastore.mapping.core.connections.ConnectionSourcesSupport;
 import org.grails.datastore.mapping.model.DatastoreConfigurationException;
@@ -169,6 +172,7 @@ public class GrailsDomainBinder implements MetadataContributor {
     protected Closure defaultMapping;
     protected PersistentEntityNamingStrategy namingStrategy;
     protected MetadataBuildingContext metadataBuildingContext;
+    private JsonValueCodec jsonValueCodec;
 
     public GrailsDomainBinder(
             String dataSourceName,
@@ -197,6 +201,13 @@ public class GrailsDomainBinder implements MetadataContributor {
      */
     public void setNamingStrategy(PersistentEntityNamingStrategy namingStrategy) {
         this.namingStrategy = namingStrategy;
+    }
+
+    /**
+     * @param jsonValueCodec the codec that writes and reads the values of the properties stored as JSON
+     */
+    void setJsonValueCodec(JsonValueCodec jsonValueCodec) {
+        this.jsonValueCodec = jsonValueCodec;
     }
 
     @Override
@@ -2022,7 +2033,12 @@ public class GrailsDomainBinder implements MetadataContributor {
 
             Class<?> userType = getUserType(currentGrailsProp);
 
-            if (userType != null && !UserCollectionType.class.isAssignableFrom(userType)) {
+            if (isJsonProperty(currentGrailsProp)) {
+                // stored as one JSON document, whatever its Java type: a map or a collection is not a collection here
+                value = new SimpleValue(metadataBuildingContext, table);
+                bindSimpleValue(currentGrailsProp, null, (SimpleValue) value, EMPTY_PATH, mappings, sessionFactoryBeanName);
+            }
+            else if (userType != null && !UserCollectionType.class.isAssignableFrom(userType)) {
                 if (LOG.isDebugEnabled()) {
                     LOG.debug("[GrailsDomainBinder] Binding property [" + currentGrailsProp.getName() + "] as SimpleValue");
                 }
@@ -2378,7 +2394,11 @@ public class GrailsDomainBinder implements MetadataContributor {
         Value value;
         // see if it's a collection type
         CollectionType collectionType = CT.collectionTypeForClass(currentGrailsProp.getType());
-        if (collectionType != null) {
+        if (isJsonProperty(currentGrailsProp)) {
+            value = new SimpleValue(metadataBuildingContext, table);
+            bindSimpleValue(currentGrailsProp, componentProperty, (SimpleValue) value, path, mappings, sessionFactoryBeanName);
+        }
+        else if (collectionType != null) {
             // create collection
             Collection collection = collectionType.create((ToMany) currentGrailsProp, persistentClass,
                     path, mappings, sessionFactoryBeanName);
@@ -3031,6 +3051,10 @@ public class GrailsDomainBinder implements MetadataContributor {
                         column.setSqlType(cc.getSqlType());
                     }
                 }
+                if (column.getSqlType() == null && isJsonProperty(grailsProp)) {
+                    // the type of the column is not derived from the value, which may be of any class, nor sized by it
+                    column.setSqlType(JsonUserType.defaultSqlType(getDialect()));
+                }
 
                 column.setValue(simpleValue);
 
@@ -3061,6 +3085,11 @@ public class GrailsDomainBinder implements MetadataContributor {
     }
 
     protected void setTypeForPropertyConfig(PersistentProperty grailsProp, SimpleValue simpleValue, PropertyConfig config) {
+        if (isJsonProperty(grailsProp)) {
+            simpleValue.setTypeName(JsonUserType.class.getName());
+            simpleValue.setTypeParameters(getJsonTypeParameters(grailsProp, config));
+            return;
+        }
         final String typeName = getTypeName(grailsProp, getPropertyConfig(grailsProp), getMapping(grailsProp.getOwner()));
         if (typeName == null) {
             simpleValue.setTypeName(grailsProp.getType().getName());
@@ -3071,6 +3100,39 @@ public class GrailsDomainBinder implements MetadataContributor {
                 simpleValue.setTypeParameters(config.getTypeParams());
             }
         }
+    }
+
+    private boolean isJsonProperty(PersistentProperty property) {
+        PropertyConfig config = getPropertyConfig(property);
+        return config != null && config.isJson();
+    }
+
+    /**
+     * The parameters of the {@link JsonUserType} of a property: its declared type, the codec of the session
+     * factory, and how a document is bound to the column, which depends on the database and on the type of the column.
+     */
+    private Properties getJsonTypeParameters(PersistentProperty property, PropertyConfig config) {
+        String sqlType = null;
+        if (config != null && !config.getColumns().isEmpty()) {
+            sqlType = config.getColumns().get(0).getSqlType();
+        }
+        Dialect dialect = getDialect();
+        if (sqlType == null || sqlType.isEmpty()) {
+            sqlType = JsonUserType.defaultSqlType(dialect);
+        }
+        if (jsonValueCodec == null) {
+            jsonValueCodec = new JsonValueCodec();
+        }
+        Properties parameters = new Properties();
+        parameters.put(JsonUserType.VALUE_TYPE, JsonValueCodec.typeOf(property));
+        parameters.put(JsonUserType.CODEC, jsonValueCodec);
+        parameters.setProperty(JsonUserType.BINDING, JsonUserType.bindingOf(dialect, sqlType));
+        parameters.setProperty(JsonUserType.COLUMN_TYPE, sqlType);
+        return parameters;
+    }
+
+    private Dialect getDialect() {
+        return metadataBuildingContext.getMetadataCollector().getDatabase().getDialect();
     }
 
     /**

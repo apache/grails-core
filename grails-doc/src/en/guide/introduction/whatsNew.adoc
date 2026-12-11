@@ -447,6 +447,49 @@ grails -t forge create-app --features=grails-compile-static com.example.demo
 
 See <<gspStaticCompilation,Static Compilation>> for what static compilation asks of a GSP page.
 
+==== GORM Stores and Queries JSON Properties
+
+A domain class can store a property as one JSON document in a single column. Give the property the type
+`json` in the `mapping` block, whatever its class: a map, a list, a set, or a class of your own. A property
+declared as `JSONObject`, `JSONArray` or `JSONElement` is stored as JSON without a mapping.
+
+[source,groovy]
+----
+class Product {
+    String name
+    Map<String, Object> attributes
+    List<String> tags
+    Dimensions dimensions
+
+    static mapping = {
+        attributes type: 'json'
+        tags type: 'json'
+        dimensions type: 'json'
+    }
+}
+----
+
+The column has the JSON type of the database, `jsonb` on PostgreSQL and `json` on MySQL, MariaDB and H2. A
+value changed in place, as in `product.attributes.color = 'blue'`, is written by the next flush. Criteria and
+where queries can compare a value inside the document, named by its path:
+
+[source,groovy]
+----
+Product.where { attributes.color == 'red' && attributes.dimensions.width > 2 }.list()
+Product.withCriteria { eq 'tags[0]', 'new' }
+----
+
+This works with Hibernate 5, with Hibernate 7, and in unit tests that mock the domain class, which store and
+read the value as JSON as a database does. Values are written and read with the application's Jackson
+`JsonMapper`, the one Spring Boot configures from the `spring.jackson.*` properties and the application's Jackson
+modules, so they are stored as the application writes JSON elsewhere. Changing that configuration changes how new
+values are written, while the documents already stored stay as they are, so a setting that changes the shape of a
+document, such as a property naming strategy, leaving out `null` values or the format of dates, must still read
+the documents written before it. Without an application context, as with GORM used on its own, and in unit tests
+that mock the domain class without such a bean, a mapper with the defaults of Jackson 2 is used. See the JSON
+Properties section of the GORM for Hibernate guide for the types a value is read back with, the criteria a path
+supports, and what differs between databases.
+
 ==== GORM Domain Classes Can Take Their Identity Type from the Datastore
 
 A domain class that declares no `id` has always been given a `Long` one. That is right for Hibernate and

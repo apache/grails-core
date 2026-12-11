@@ -29,12 +29,15 @@ import java.util.concurrent.atomic.AtomicLong;
 
 import groovy.lang.Closure;
 
+import org.springframework.beans.factory.BeanFactory;
+import org.springframework.beans.factory.BeanFactoryAware;
 import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.context.ConfigurableApplicationContext;
 import org.springframework.core.env.PropertyResolver;
 import org.springframework.transaction.PlatformTransactionManager;
 
 import org.apache.grails.data.simple.querytail.SimpleMapQueryTail;
+import org.apache.grails.datastore.core.json.JsonValueCodec;
 import org.grails.datastore.gorm.GormEnhancer;
 import org.grails.datastore.gorm.GormInstanceApi;
 import org.grails.datastore.gorm.GormStaticApi;
@@ -82,7 +85,7 @@ import org.grails.datastore.mapping.transactions.TransactionCapableDatastore;
  * @since 1.0
  */
 @SuppressWarnings("rawtypes")
-public class SimpleMapDatastore extends AbstractDatastore implements Closeable, TransactionCapableDatastore, SingleSessionCapableDatastore, SchemaMultiTenantCapableDatastore<Map<String, Map>, ConnectionSourceSettings>, ConnectionSourcesProvider<Map<String, Map>, ConnectionSourceSettings>, AutoTimestampingDatastore {
+public class SimpleMapDatastore extends AbstractDatastore implements Closeable, TransactionCapableDatastore, SingleSessionCapableDatastore, SchemaMultiTenantCapableDatastore<Map<String, Map>, ConnectionSourceSettings>, ConnectionSourcesProvider<Map<String, Map>, ConnectionSourceSettings>, AutoTimestampingDatastore, BeanFactoryAware {
     private final Map<String, Map> inmemoryData;
     private final TenantResolver tenantResolver;
     protected final GormEnhancer gormEnhancer;
@@ -96,6 +99,8 @@ public class SimpleMapDatastore extends AbstractDatastore implements Closeable, 
     protected final boolean failOnError;
     private final SimpleMapQueryTail queryTail;
     private final AutoTimestampEventListener autoTimestampEventListener;
+    private final JsonValueCodec jsonValueCodec = new JsonValueCodec(this::applicationBeanFactory);
+    private volatile BeanFactory beanFactory;
 
     public SimpleMapDatastore(ConnectionSources<Map<String, Map>, ConnectionSourceSettings> connectionSources, MappingContext mappingContext, ConfigurableApplicationEventPublisher eventPublisher) {
         super(mappingContext);
@@ -138,6 +143,12 @@ public class SimpleMapDatastore extends AbstractDatastore implements Closeable, 
                         @Override
                         void openQueryTails() {
                             // The parent opens the capture of a child, once neither can fail to build.
+                        }
+
+                        @Override
+                        public JsonValueCodec getJsonValueCodec() {
+                            // The parent's codec, which finds the application's JsonMapper in the parent's bean factory.
+                            return SimpleMapDatastore.this.getJsonValueCodec();
                         }
                     };
                 }
@@ -351,6 +362,44 @@ public class SimpleMapDatastore extends AbstractDatastore implements Closeable, 
         return inmemoryData;
     }
 
+    /**
+     * The codec that writes the value of a property stored as JSON to the document an entry of this datastore
+     * holds, and reads it back. It writes and reads with the application's {@code JsonMapper} when this datastore is
+     * a bean of an application, or publishes its events to an application context, and with a mapper of its own
+     * otherwise. It is kept, with the serializers its mapper builds, for the life of the datastore, and the datastores
+     * of the other connections and schemas use it too.
+     *
+     * @return the codec of this datastore
+     * @since 10.0.0
+     */
+    public JsonValueCodec getJsonValueCodec() {
+        return jsonValueCodec;
+    }
+
+    /**
+     * Receives the bean factory of the application this datastore is a bean of, in which the values of properties
+     * stored as JSON find the application's {@code JsonMapper}.
+     *
+     * @param beanFactory the bean factory
+     * @since 10.0.0
+     */
+    @Override
+    public void setBeanFactory(BeanFactory beanFactory) {
+        this.beanFactory = beanFactory;
+    }
+
+    /**
+     * The bean factory to find the application's {@code JsonMapper} in: the one this datastore is a bean of, or else
+     * the application context its event publisher publishes to, or {@code null}.
+     */
+    private BeanFactory applicationBeanFactory() {
+        BeanFactory factory = beanFactory;
+        if (factory == null && eventPublisher instanceof ConfigurableApplicationContextEventPublisher publisher) {
+            factory = publisher.getApplicationContext();
+        }
+        return factory;
+    }
+
     public void clearData() {
         inmemoryData.clear();
         indices.clear();
@@ -497,6 +546,11 @@ public class SimpleMapDatastore extends AbstractDatastore implements Closeable, 
                     // datastore as the source.
                     registerEntityEventListeners(eventPublisher);
                     return null;
+                }
+
+                @Override
+                public JsonValueCodec getJsonValueCodec() {
+                    return SimpleMapDatastore.this.getJsonValueCodec();
                 }
             };
         }

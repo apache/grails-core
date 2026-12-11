@@ -20,9 +20,11 @@ package org.grails.datastore.gorm.query.transform;
 
 import java.io.PrintWriter;
 import java.io.StringWriter;
+import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
+import java.util.Deque;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.Iterator;
@@ -51,6 +53,7 @@ import org.codehaus.groovy.ast.expr.ConstructorCallExpression;
 import org.codehaus.groovy.ast.expr.DeclarationExpression;
 import org.codehaus.groovy.ast.expr.Expression;
 import org.codehaus.groovy.ast.expr.GStringExpression;
+import org.codehaus.groovy.ast.expr.ListExpression;
 import org.codehaus.groovy.ast.expr.MethodCallExpression;
 import org.codehaus.groovy.ast.expr.NotExpression;
 import org.codehaus.groovy.ast.expr.PropertyExpression;
@@ -925,6 +928,11 @@ public class DetachedCriteriaTransformer extends ClassCodeVisitorSupport {
                 }
             }
         } else {
+            String jsonPath = leftExpression instanceof BinaryExpression ? jsonDocumentPath(leftExpression, variableScope) : null;
+            if (jsonPath != null) {
+                addJsonPathCriteriaCall(newCode, operator, leftExpression, rightExpression, jsonPath, null, variableScope);
+                return;
+            }
 
             if (leftExpression instanceof MethodCallExpression) {
                 MethodCallExpression mce = (MethodCallExpression) leftExpression;
@@ -1038,6 +1046,11 @@ public class DetachedCriteriaTransformer extends ClassCodeVisitorSupport {
     }
 
     private void handleAssociationQueryViaPropertyExpression(PropertyExpression pe, Expression oppositeSide, String operator, BlockStatement newCode, List<String> propertyNames, String functionName, VariableScope variableScope) {
+        String jsonPath = jsonDocumentPath(pe, variableScope);
+        if (jsonPath != null) {
+            addJsonPathCriteriaCall(newCode, operator, pe, oppositeSide, jsonPath, functionName, variableScope);
+            return;
+        }
         Expression objectExpression = pe.getObjectExpression();
         if (objectExpression instanceof PropertyExpression) {
             // nested property expression, we have to find the root variable expression and walk backwards through all the properties involved
@@ -1191,6 +1204,106 @@ public class DetachedCriteriaTransformer extends ClassCodeVisitorSupport {
             } else if (!variableScope.isReferencedLocalVariable(propertyName)) {
                 sourceUnit.getErrorCollector().addError(new LocatedMessage("Cannot query property \"" + propertyName + "\" - no such property on class " + this.currentClassNode.getName() + " exists.", Token.newString(propertyName, pe.getLineNumber(), pe.getColumnNumber()), sourceUnit));
             }
+        }
+    }
+
+    /**
+     * The name a criterion gives a value inside a property that can hold a JSON document, as {@code attributes.color}
+     * for {@code attributes.color} or {@code tags[0]} for {@code tags[0]}: the expression starts at a property of the
+     * queried class that is not an association and whose type can hold a JSON document, and goes on by property
+     * names and constant indexes. Whether the property is stored as JSON is only known from its mapping, which the
+     * query checks when it runs.
+     *
+     * @return the dotted name, or {@code null} when the expression is not such a path
+     */
+    private String jsonDocumentPath(Expression expression, VariableScope variableScope) {
+        Deque<String> steps = new ArrayDeque<>();
+        Expression current = expression;
+        while (true) {
+            if (current instanceof PropertyExpression pe) {
+                String member = pe.getPropertyAsString();
+                if (member == null) {
+                    return null;
+                }
+                steps.addFirst("." + member);
+                current = pe.getObjectExpression();
+            } else if (current instanceof BinaryExpression be && "[".equals(be.getOperation().getText()) &&
+                    be.getRightExpression() instanceof ConstantExpression index && index.getValue() instanceof Integer) {
+                steps.addFirst("[" + index.getValue() + "]");
+                current = be.getLeftExpression();
+            } else {
+                break;
+            }
+        }
+        if (!(current instanceof VariableExpression root) || steps.isEmpty()) {
+            return null;
+        }
+        String name = root.getName();
+        if (aliases.containsKey(name) || variableScope.isReferencedLocalVariable(name)) {
+            return null;
+        }
+        ClassNode type = AstPropertyResolveUtils.getPropertyType(currentClassNode, name);
+        if (type == null || AstUtils.isDomainClass(getPropertyTypeFromGenerics(name, currentClassNode))) {
+            return null;
+        }
+        return canHoldJsonDocument(name, type) ? name + String.join("", steps) : null;
+    }
+
+    /**
+     * Whether a property of the queried class may hold a JSON document: a map, a collection, a JSON element of
+     * Grails or a text, or a class of the application that is not an enum and that the queried class does not
+     * embed. Whether it embeds one is read from its {@code embedded} list; a list that cannot be read, as that of
+     * a class compiled before, leaves the property as an embedded one, as it was.
+     */
+    private boolean canHoldJsonDocument(String name, ClassNode type) {
+        if (AstUtils.findInterface(type, "java.util.Map") != null ||
+                AstUtils.findInterface(type, "java.util.Collection") != null ||
+                AstUtils.findInterface(type, "org.grails.web.json.JSONElement") != null ||
+                AstUtils.findInterface(type, "java.lang.CharSequence") != null) {
+            return true;
+        }
+        if (ClassHelper.isPrimitiveType(type) || type.isEnum() || type.isArray()) {
+            return false;
+        }
+        String typeName = type.getName();
+        for (String platform : new String[] {"java.", "javax.", "jakarta.", "groovy.", "org.apache.groovy."}) {
+            if (typeName.startsWith(platform)) {
+                return false;
+            }
+        }
+        return Boolean.FALSE.equals(isEmbedded(name));
+    }
+
+    /**
+     * @return whether the queried class lists the property in its {@code embedded} list, or {@code null} when a
+     * class of its hierarchy has a list whose content cannot be read
+     */
+    private Boolean isEmbedded(String name) {
+        for (ClassNode node = currentClassNode; node != null && !ClassHelper.OBJECT_TYPE.equals(node); node = node.getSuperClass()) {
+            FieldNode embedded = node.getDeclaredField("embedded");
+            if (embedded == null) {
+                continue;
+            }
+            if (!(embedded.getInitialExpression() instanceof ListExpression list)) {
+                return null;
+            }
+            for (Expression element : list.getExpressions()) {
+                if (!(element instanceof ConstantExpression constant)) {
+                    return null;
+                }
+                if (name.equals(constant.getValue())) {
+                    return Boolean.TRUE;
+                }
+            }
+        }
+        return Boolean.FALSE;
+    }
+
+    private void addJsonPathCriteriaCall(BlockStatement newCode, String operator, Expression leftExpression, Expression rightExpression, String jsonPath, String functionName, VariableScope variableScope) {
+        if (functionName != null) {
+            handleFunctionCall(newCode, operator, rightExpression, functionName, new ConstantExpression(jsonPath));
+        } else {
+            addCriteriaCallMethodExpression(newCode, operator, leftExpression, rightExpression, jsonPath, Collections.<String>emptyList(), false, variableScope);
         }
     }
 

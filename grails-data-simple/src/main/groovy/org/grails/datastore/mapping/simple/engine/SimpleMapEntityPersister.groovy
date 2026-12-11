@@ -24,10 +24,13 @@ import org.springframework.context.ApplicationEventPublisher
 
 import org.apache.grails.data.simple.querytail.SimpleMapQueryTail
 import org.apache.grails.data.simple.querytail.SimpleMapStatements
+import org.apache.grails.datastore.core.json.JsonValueCodec
 import org.grails.datastore.mapping.config.Property
 import org.grails.datastore.mapping.core.IdentityGenerationException
 import org.grails.datastore.mapping.core.OptimisticLockingException
 import org.grails.datastore.mapping.core.Session
+import org.grails.datastore.mapping.core.SessionImplementor
+import org.grails.datastore.mapping.dirty.checking.DirtyCheckable
 import org.grails.datastore.mapping.engine.AssociationIndexer
 import org.grails.datastore.mapping.engine.EntityAccess
 import org.grails.datastore.mapping.engine.EntityPersister
@@ -391,10 +394,12 @@ class SimpleMapEntityPersister extends AbstractKeyValueEntityPersister<Map, Obje
     }
 
     /**
-     * Persists an entity; an entry it reads to do so, as one it updates, is part of the write.
+     * Persists an entity; an entry it reads to do so, as one it updates, is part of the write. A property
+     * stored as JSON that was changed in place counts as changed, as one set to another value does.
      */
     @Override
     protected Serializable persistEntity(PersistentEntity persistentEntity, Object obj, boolean isInsert) {
+        markJsonChangedInPlace(persistentEntity, getProxyFactory().unwrap(obj))
         if (simpleMapDatastore.queryTail == null) {
             return super.persistEntity(persistentEntity, obj, isInsert)
         }
@@ -405,6 +410,89 @@ class SimpleMapEntityPersister extends AbstractKeyValueEntityPersister<Map, Obje
         finally {
             SimpleMapQueryTail.exit()
         }
+    }
+
+    /**
+     * The entry holds the JSON document of a property stored as JSON, as a database column of that type would,
+     * so the entry shares no state with the entity that was saved.
+     */
+    @Override
+    protected Object writeJsonEntryValue(PersistentProperty property, Object value) {
+        simpleMapDatastore.jsonValueCodec.write(value, JsonValueCodec.typeOf(property))
+    }
+
+    /**
+     * Each load reads the document of a property stored as JSON again, so the value shares no state with the entry
+     * or with another load, and has the types the document gives back.
+     */
+    @Override
+    protected void readJsonEntryValue(EntityAccess entityAccess, PersistentProperty property, Object entryValue) {
+        entityAccess.setPropertyNoConversion(property.name, readJson(property, entryValue))
+    }
+
+    /**
+     * The value an entry holds for a value of a property, which a query compares with the entries: the JSON
+     * document for a property stored as JSON, and the value itself for any other.
+     *
+     * @param property the property
+     * @param value the value
+     * @return the value as an entry holds it
+     * @since 10.0.0
+     */
+    Object entryValueOf(PersistentProperty property, Object value) {
+        isStoredAsJson(property) ? writeJsonEntryValue(property, value) : value
+    }
+
+    private Object readJson(PersistentProperty property, Object entryValue) {
+        simpleMapDatastore.jsonValueCodec.read((String) entryValue, JsonValueCodec.typeOf(property))
+    }
+
+    /**
+     * Marks the properties stored as JSON whose value was changed in place since the entity was loaded as changed,
+     * with the value that was loaded as their original value: the entity sees only the properties set to another
+     * value, and a change in place would not be saved when an explicit save does not mark the whole entity.
+     */
+    private void markJsonChangedInPlace(PersistentEntity persistentEntity, Object obj) {
+        if (!(obj instanceof DirtyCheckable)) {
+            return
+        }
+        List<PersistentProperty> jsonProperties = []
+        for (PersistentProperty property : persistentEntity.persistentProperties) {
+            if (isStoredAsJson(property)) {
+                jsonProperties << property
+            }
+        }
+        if (jsonProperties.isEmpty()) {
+            return
+        }
+        EntityAccess access = createEntityAccess(persistentEntity, obj)
+        Serializable id = (Serializable) access.identifier
+        Map cachedEntry = id != null ? (Map) ((SessionImplementor) session).getCachedEntry(persistentEntity, id) : null
+        if (cachedEntry == null) {
+            return
+        }
+        DirtyCheckable entity = (DirtyCheckable) obj
+        List<String> changed = entity.listDirtyPropertyNames()
+        for (PersistentProperty property : jsonProperties) {
+            if (changed.contains(property.name)) {
+                continue
+            }
+            Object value = access.getProperty(property.name)
+            Object loaded = cachedEntry.get(getPropertyKey(property))
+            if (writeJsonEntryValue(property, value) != loaded) {
+                entity.markDirty(property.name, value, readJson(property, loaded))
+            }
+        }
+    }
+
+    /**
+     * @param property the property
+     * @return whether its value is stored as one JSON document
+     * @since 10.0.0
+     */
+    boolean isStoredAsJson(PersistentProperty property) {
+        Property mappedForm = property?.mapping?.mappedForm
+        mappedForm != null && mappedForm.isJson()
     }
 
     /**

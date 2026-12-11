@@ -74,6 +74,9 @@ dependencies {
         // impl: Builder
         // comp: CompileStatic
     }
+    implementation 'tools.jackson.core:jackson-databind', {
+        // impl: JsonMapper, JavaType
+    }
     implementation 'org.springframework:spring-beans', {
         // impl: Autowired, BeanUtils, BeanWrapper, BeanWrapperImpl, MutablePropertyValues
     }
@@ -85,6 +88,14 @@ dependencies {
 
     testImplementation project(':grails-datamapping-core'), {
         // we only need the @grails.gorm.annotation.Entity annotation to test GORM syntax mapping
+        transitive = false
+    }
+    testImplementation project(':grails-web-common'), {
+        // JSONObject and JSONArray, which are stored as JSON without a mapping
+        transitive = false
+    }
+    testRuntimeOnly project(':grails-encoder'), {
+        // JSONObject writes itself through the streaming encoders
         transitive = false
     }
     testImplementation 'org.junit.jupiter:junit-jupiter-api', {

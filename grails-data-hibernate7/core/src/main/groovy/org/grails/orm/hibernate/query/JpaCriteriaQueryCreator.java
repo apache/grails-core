@@ -54,6 +54,8 @@ import org.hibernate.query.criteria.JpaSubQuery;
 import org.springframework.core.convert.ConversionService;
 
 import grails.gorm.DetachedCriteria;
+import org.apache.grails.data.hibernate7.core.json.JsonPathPredicates;
+import org.apache.grails.datastore.core.json.JsonPropertyPath;
 import org.grails.datastore.gorm.query.criteria.DetachedAssociationCriteria;
 import org.grails.datastore.mapping.model.PersistentEntity;
 import org.grails.datastore.mapping.model.types.Association;
@@ -1118,9 +1120,15 @@ public class JpaCriteriaQueryCreator<T> {
             }
             var propertyName = order.getProperty();
             SqlProjection sqlProjection = findSqlProjection(propertyName, false);
+            JsonPropertyPath jsonPath = JsonPropertyPath.resolve(entity, withoutRootPrefix(propertyName));
             Expression<?> expression;
             if (sqlProjection != null) {
                 expression = context.getSelectionAlias(sqlProjection.getColumnAlias());
+            } else if (jsonPath != null) {
+                // a value inside a property stored as JSON sorts as text, after the joins of the associations that
+                // lead to the property, which the sort makes as for any property of theirs
+                Expression<?> document = context.getSortExpression(JsonPathPredicates.documentPath(jsonPath), false, countOnly);
+                expression = document == null ? null : new JsonPathPredicates(criteriaBuilder).text(document, jsonPath);
             } else if (isSelected(withoutRootPrefix(propertyName))) {
                 // a distinct or grouped query can only be ordered by what it selects, so an order by what a
                 // projection selects sorts by the expression of the projection and not through a join of its own

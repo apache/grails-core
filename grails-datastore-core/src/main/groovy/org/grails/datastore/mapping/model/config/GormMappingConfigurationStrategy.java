@@ -195,6 +195,10 @@ public class GormMappingConfigurationStrategy implements MappingConfigurationStr
                 continue;
             }
             if (isExcludedProperty(propertyName, classMapping, transients, includeIdentifiers)) continue;
+            if (propertyFactory.isJsonType(entity, propertyDescriptor)) {
+                persistentProperties.add(propertyFactory.createSimple(entity, context, propertyDescriptor));
+                continue;
+            }
             Class currentPropType = propertyType;
             // establish if the property is a one-to-many
             // if it is a Set and there are relationships defined

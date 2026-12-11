@@ -42,6 +42,7 @@ import jakarta.persistence.criteria.Path;
 import jakarta.persistence.criteria.Predicate;
 import jakarta.persistence.criteria.Root;
 import jakarta.persistence.criteria.Subquery;
+import jakarta.persistence.metamodel.Bindable;
 
 import org.hibernate.query.criteria.HibernateCriteriaBuilder;
 import org.hibernate.query.criteria.JpaSubQuery;
@@ -49,6 +50,8 @@ import org.hibernate.query.criteria.JpaSubQuery;
 import org.springframework.core.convert.ConversionService;
 
 import grails.gorm.DetachedCriteria;
+import org.apache.grails.data.hibernate7.core.json.JsonPathPredicates;
+import org.apache.grails.datastore.core.json.JsonPropertyPath;
 import org.grails.datastore.gorm.query.criteria.DetachedAssociationCriteria;
 import org.grails.datastore.mapping.core.exceptions.ConfigurationException;
 import org.grails.datastore.mapping.model.PersistentEntity;
@@ -405,8 +408,10 @@ public class PredicateGenerator {
     }
 
     private boolean isCollectionPath(Expression<?> expression) {
-        if (expression instanceof jakarta.persistence.criteria.Path<?> path) {
-            return Collection.class.isAssignableFrom(path.getJavaType());
+        if (expression instanceof Path<?> path) {
+            // a collection stored as one JSON document is a singular attribute, compared as a whole
+            return Collection.class.isAssignableFrom(path.getJavaType()) &&
+                    !(path.getModel() != null && path.getModel().getBindableType() == Bindable.BindableType.SINGULAR_ATTRIBUTE);
         }
         return false;
     }
@@ -425,6 +430,15 @@ public class PredicateGenerator {
             if (customHandler != null) {
                 return customHandler.handle(criteriaQuery, root, criteriaBuilder, c, fromsByProvider);
             }
+        }
+
+        JsonPropertyPath jsonPath = criterion instanceof Query.PropertyNameCriterion named ?
+                JsonPropertyPath.resolve(entity, named.getProperty()) : null;
+        if (jsonPath != null || criterion instanceof Query.PropertyComparisonCriterion comparison &&
+                JsonPropertyPath.resolve(entity, comparison.getOtherProperty()) != null) {
+            // the name leads into a property stored as JSON: the associations before the property are resolved and
+            // joined as for any property, and the rest of the name is a path into its document
+            return handleJsonPathCriterion(fromsByProvider, jsonPath, (Query.Criterion) criterion);
         }
 
         if (criterion instanceof SqlRestriction sqlRestriction) {
@@ -459,6 +473,19 @@ public class PredicateGenerator {
             return null; // Metadata only, handled by JpaQueryContext
         }
         throw new IllegalArgumentException("Unsupported criterion: " + criterion);
+    }
+
+    private Predicate handleJsonPathCriterion(JpaQueryContext context, JsonPropertyPath jsonPath, Query.Criterion criterion) {
+        if (jsonPath == null || criterion instanceof Query.PropertyComparisonCriterion) {
+            throw new UnsupportedOperationException("Criterion [" + criterion.getClass().getSimpleName() +
+                    "] cannot compare a value inside a JSON property with another property");
+        }
+        String documentPath = JsonPathPredicates.documentPath(jsonPath);
+        Expression<?> document = context.getFullyQualifiedExpression(documentPath);
+        if (document == null) {
+            throw new ConfigurationException("Cannot use criteria on non-existent property [" + documentPath + "]");
+        }
+        return new JsonPathPredicates(criteriaBuilder).predicate(document, jsonPath, criterion);
     }
 
     @SuppressWarnings("unchecked")
