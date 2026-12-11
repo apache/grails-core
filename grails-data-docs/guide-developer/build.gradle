@@ -42,6 +42,12 @@ tasks.named('asciidoctor', AsciidoctorTask) { AsciidoctorTask it ->
     it.baseDirFollowsSourceFile()
     it.sourceDir project.layout.projectDirectory.dir('src/main/docs')
     it.outputDir = project.layout.buildDirectory.dir('docs')
+
+    // The other files are the sections index.adoc includes, so they are not converted to pages of their own
+    it.sources {
+        include 'index.adoc'
+    }
+
     it.attributes asciidoctorAttributes
 }
 
