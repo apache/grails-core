@@ -40,7 +40,10 @@ import org.apache.grails.forge.cli.mcp.McpTool
  * <li>a key with a value is {@code -Dkey=value}; a key is not empty and has no {@code =};</li>
  * <li>a parameter is one argument after the options, and one that begins with {@code -} is refused, so
  * that it is never read as an option, except where it is another program's argument: the arguments of a
- * tool that declares none, and those {@code run-tool} gives a tool.</li>
+ * tool that declares none, and those {@code run-tool} gives a tool;</li>
+ * <li>a parameter that is given where one before it is left out, or is given an empty array, is refused:
+ * the command line takes a parameter by its place, and has no way to leave a place empty, so its value
+ * would be taken for the one that was left out.</li>
  * </ul>
  *
  * <p>Besides, every argument that begins with {@code @} is given with a second {@code @} in front of it,
@@ -99,10 +102,15 @@ final class ArgumentMapping implements McpTool.Mapping {
         }
         List<String> line = new ArrayList<>(command)
         List<String> parameters = []
+        // the first parameter that gives no value: the command line takes a parameter by its place, so none can be given after it
+        String leftOut = null
         for (InputSchemas.Property property : schema.properties) {
             if (!arguments.containsKey(property.name)) {
                 if (property.required) {
                     throw refused(property.name, 'it is required, and was not given')
+                }
+                if (leftOut == null && property.option == null) {
+                    leftOut = property.name
                 }
                 continue
             }
@@ -128,11 +136,18 @@ final class ArgumentMapping implements McpTool.Mapping {
                     line.addAll(entries(property, value))
                     break
                 case InputSchemas.Property.Kind.PARAMETER:
+                    inPlace(property, leftOut)
                     parameters.add(parameter(property, value))
                     break
                 case InputSchemas.Property.Kind.PARAMETERS:
                 case InputSchemas.Property.Kind.ARGUMENTS:
-                    for (Object each : list(property, value)) {
+                    List<Object> values = list(property, value)
+                    if (values.isEmpty()) {
+                        leftOut = leftOut ?: property.name
+                    } else {
+                        inPlace(property, leftOut)
+                    }
+                    for (Object each : values) {
                         parameters.add(parameter(property, each))
                     }
                     break
@@ -175,6 +190,14 @@ final class ArgumentMapping implements McpTool.Mapping {
      */
     static String escaped(String argument) {
         return argument.startsWith(AT) ? AT + argument : argument
+    }
+
+    // a parameter that is given after one that gives no value would be read in the place of that one
+    private static void inPlace(InputSchemas.Property property, String leftOut) throws McpException {
+        if (leftOut != null) {
+            throw refused(property.name, "it is given without ${leftOut}, which comes before it on the command line, where its value would be taken for ${leftOut}. " +
+                    "Give ${leftOut} as well, or leave ${property.name} out")
+        }
     }
 
     private List<Object> list(InputSchemas.Property property, Object value) throws McpException {
