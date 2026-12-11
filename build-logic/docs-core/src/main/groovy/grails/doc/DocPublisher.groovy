@@ -20,6 +20,7 @@
 package grails.doc
 
 import java.nio.charset.StandardCharsets
+import java.util.regex.Pattern
 
 import groovy.ant.AntBuilder
 import groovy.io.FileType
@@ -50,6 +51,9 @@ import grails.doc.internal.YamlTocStrategy
 class DocPublisher {
 
     static final String TOC_FILENAME = 'toc.yml'
+
+    private static final Pattern INCLUDE_DIRECTIVE = ~/(?m)^include::([^\[\r\n]+)\[/
+    private static final Pattern ATTRIBUTE_REFERENCE = ~/\{([\w-]+)\}/
 
     /** The source directory of the documentation */
     File src
@@ -378,7 +382,7 @@ class DocPublisher {
                     context.set(DocEngine.SOURCE_FILE, usageFile)
                     context.set(DocEngine.CONTEXT_PATH, pathToRoot)
                     context.set(DocEngine.API_CONTEXT_PATH, vars.resourcesPath)
-                    output.warn("Rendering document file $usageFile.name")
+                    output.info("Rendering document file $usageFile.name")
                     vars.content = engine.render(data, context)
                     vars.sourcePath = "ref/$usageFile.name"
                     File usagePage = new File("${refDocsDir}/ref/${section}/Usage.html")
@@ -393,7 +397,7 @@ class DocPublisher {
                     context.set(DocEngine.SOURCE_FILE, txt.name)
                     context.set(DocEngine.CONTEXT_PATH, pathToRoot)
                     context.set(DocEngine.API_CONTEXT_PATH, vars.resourcesPath)
-                    output.warn("Rendering document file $txt.name")
+                    output.info("Rendering document file $txt.name")
                     vars.content = engine.render(data, context)
                     vars.sourcePath = "ref/${section}/$txt.name"
                     File referencePage = new File("${refDocsDir}/ref/${section}/${name}.html")
@@ -473,7 +477,7 @@ class DocPublisher {
         varsCopy.level = level
         varsCopy.sectionToc = section.children
         varsCopy.sourcePath = section.file
-        output.warn("Rendering document file $sourceFile.name")
+        output.info("Rendering document file $sourceFile.name")
         varsCopy.content = engine.render(sourceFile.getText(StandardCharsets.UTF_8.name()), context)
 
         // First create the section content, which usually consists of a header
@@ -722,12 +726,45 @@ class DocPublisher {
         }
 
         if (gdocsNotInToc) {
+            // A file that a section includes is part of the guide, although it has no section of its own
+            gdocsNotInToc.removeAll(includedFiles(baseDir, gdocFiles.findAll { !(it in gdocsNotInToc) }))
             for (gdoc in gdocsNotInToc) {
                 output.warn("No TOC entry found for '${gdoc}'")
             }
         }
 
         return errors
+    }
+
+    /**
+     * Returns the files under {@code baseDir} that the given files include, directly or through another included
+     * file, as paths relative to {@code baseDir} with '/' separators. Attribute references in the path of an
+     * include are replaced with the engine properties of the same name.
+     */
+    private Set<String> includedFiles(File baseDir, Collection<String> files) {
+        final base = baseDir.toPath().toAbsolutePath().normalize()
+        final included = [] as Set<String>
+        final pending = new ArrayDeque<String>(files)
+        while (pending) {
+            final file = new File(baseDir, pending.poll())
+            if (!file.file) {
+                continue
+            }
+            file.getText(StandardCharsets.UTF_8.name()).eachMatch(INCLUDE_DIRECTIVE) { String directive, String target ->
+                // The properties also hold files, such as the source directory, which getProperty does not return
+                final path = target.replaceAll(ATTRIBUTE_REFERENCE) { String reference, String name ->
+                    engineProperties?.get(name)?.toString() ?: reference
+                }
+                final includedFile = file.parentFile.toPath().toAbsolutePath().resolve(path).normalize()
+                if (includedFile.startsWith(base)) {
+                    final relativePath = base.relativize(includedFile).toString().replace(File.separatorChar, '/' as char)
+                    if (included.add(relativePath)) {
+                        pending.add(relativePath)
+                    }
+                }
+            }
+        }
+        included
     }
 
     private List<String> verifyTocInternal(File baseDir, section, existing, gdocFiles, pathElements) {

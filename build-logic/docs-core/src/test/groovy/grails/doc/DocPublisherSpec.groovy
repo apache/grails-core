@@ -18,6 +18,8 @@
  */
 package grails.doc
 
+import org.apache.commons.logging.Log
+
 import spock.lang.Shared
 import spock.lang.Specification
 import spock.lang.TempDir
@@ -33,6 +35,9 @@ class DocPublisherSpec extends Specification {
 
     @Shared
     File referenceDir
+
+    @TempDir
+    File loggingWorkspace
 
     void setupSpec() {
         File sourceDir = new File(workspace, 'src')
@@ -171,5 +176,56 @@ class DocPublisherSpec extends Specification {
         single.contains('href="#second"')
         single.contains('href="#customAnchor"')
         !single.contains('href="second.html#')
+    }
+
+    void 'logs the pages it renders as progress, and warns only about the guide files no section uses'() {
+        given: 'a guide whose sections include files, directly, through an attribute and through another included file'
+        final sourceDir = new File(loggingWorkspace, 'src')
+        write(sourceDir, 'guide/toc.yml', '''\
+            first: First
+            second: Second
+            '''.stripIndent())
+        write(sourceDir, 'guide/first.adoc', 'include::first/part.adoc[]')
+        write(sourceDir, 'guide/first/part.adoc', 'include::nested.adoc[]')
+        write(sourceDir, 'guide/first/nested.adoc', 'Nested content')
+        write(sourceDir, 'guide/second.adoc', 'include::{partsDir}/shared.adoc[leveloffset=+1]')
+        write(sourceDir, 'guide/parts/shared.adoc', 'Shared content')
+
+        and: 'a file that no section includes, and a file that only that file includes'
+        write(sourceDir, 'guide/unused.adoc', 'include::unused/part.adoc[]')
+        write(sourceDir, 'guide/unused/part.adoc', 'Content only an unused file includes')
+
+        and: 'a reference section'
+        write(sourceDir, 'ref/Tags.adoc', 'The tags')
+        write(sourceDir, 'ref/Tags/example.adoc', 'An example tag')
+
+        and: 'a log that records the messages'
+        final warnings = []
+        final infos = []
+        final log = [warn: { Object message -> warnings << message.toString() }, info: { Object message -> infos << message.toString() }] as Log
+
+        when:
+        final publisher = new DocPublisher(sourceDir, new File(loggingWorkspace, 'output'), log)
+        publisher.asciidoc = true
+        publisher.workDir = new File(loggingWorkspace, 'work').tap { mkdirs() }
+        publisher.version = '1.2.3'
+        publisher.engineProperties = new Properties().tap {
+            setProperty('title', 'Logging Guide')
+            // A file, as the publishGuide task passes the paths it is given
+            put('partsDir', new File(sourceDir, 'guide/parts'))
+        }
+        publisher.publish()
+
+        then: 'each page it renders is logged as progress'
+        infos.containsAll(['first.adoc', 'second.adoc', 'Tags.adoc', 'example.adoc'].collect { "Rendering document file $it".toString() })
+
+        and: 'only the files that no section includes are reported as missing from the table of contents'
+        warnings as Set == ["No TOC entry found for 'unused.adoc'", "No TOC entry found for 'unused/part.adoc'"] as Set
+    }
+
+    private static void write(File dir, String path, String text) {
+        final file = new File(dir, path)
+        file.parentFile.mkdirs()
+        file.text = text + '\n'
     }
 }
