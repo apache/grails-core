@@ -106,13 +106,13 @@ and nothing else is:
   `@ConditionalOnClass`, `@ConditionalOnPlugin`, or `@Profile`) directly on the `Plugin` class.
 * The version is the project version. A plugin no longer declares one, and SemVer 2.0 version ranges in `dependsOn` or
   `grailsVersion` may name it as `${plugin.version}` or the Grails version compiled against as `${grails.version}`.
-* `grailsVersion` defaults to `>=${grails.version}` and is enforced during plugin discovery (opt out with
-  `grails.plugin.ignoreVersionMismatch=true`).
+* `grailsVersion` defaults to the major line of the Grails version compiled against (`>=10.0.0-0` on Grails 10) and is enforced during plugin discovery (opt out with
+  `grails.plugin.ignoreVersionMismatch=true`). Declare an explicit `grailsVersion` range (for example `grailsVersion = '>=10.1.0'`) when a plugin requires a newer minor or patch release.
 * `pluginExcludes` are Ant patterns of artefact class names, such as `'com/example/demo/**'`, matched against the
   artefacts the descriptor would list. A pattern of source files, such as `'grails-app/views/**'` or
   `'grails-app/views/error.gsp'`, never matched anything and is now a compilation error; leave files out of the jar
   with the `jar` task instead.
-* The plugin an artefact belongs to is the plugin whose descriptor lists it. The `grails.plugins.metadata.GrailsPlugin`
+* The plugin an artefact belongs to is the plugin whose descriptor lists it. Only `@Artefact` classes (and `providedArtefacts`) are attributed in the descriptor, so `getPluginForClass` returns `null` for non-artefact classes under `grails-app`. The `grails.plugins.metadata.GrailsPlugin`
   annotation the compiler used to stamp on a plugin project's classes is removed, and with it
   `GrailsVersionUtils.getPluginName(Class)` and `getPluginVersion(Class)`; ask the plugin manager's
   `getPluginForClass` instead.
