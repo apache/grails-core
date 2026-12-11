@@ -154,6 +154,9 @@ def publishedProjects = [
 
 subprojects {
     if (name in publishedProjects || name in skillProjects) {
+        // The publish plugin reads the version when it is applied, before the project's own build script sets it,
+        // and warns about every project of a release build that it found no version
+        version = projectVersion
         // This has to be applied here in the root project due to the nexus plugin requirements
         if (name.startsWith('grails-profiles')) {
             apply plugin: 'org.apache.grails.gradle.grails-publish-profile'
