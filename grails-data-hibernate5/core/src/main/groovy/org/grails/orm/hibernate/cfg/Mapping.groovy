@@ -20,6 +20,7 @@ package org.grails.orm.hibernate.cfg
 
 import groovy.transform.CompileDynamic
 import groovy.transform.CompileStatic
+import groovy.transform.PackageScope
 import groovy.transform.builder.Builder
 import groovy.transform.builder.SimpleStrategy
 
@@ -195,10 +196,94 @@ class Mapping extends Entity<PropertyConfig> {
     @Override
     Mapping id(Map identityConfig) {
         if (identity instanceof Identity) {
-            Identity.configureExisting((Identity) identity, identityConfig)
+            Map config = new LinkedHashMap(identityConfig)
+            Object length = config.remove('length')
+            Identity.configureExisting((Identity) identity, config)
+            if (length instanceof Number && ((Number) length).intValue() > 0) {
+                // kept until the mapping closure ends, when the name of the identifier is final: its declarations come in any order
+                identityLength = ((Number) length).intValue()
+            }
         }
         return this
     }
+
+    /**
+     * The length that {@code id length: n} gave the identifier column, applied by {@link #sizeIdentityColumn()} when the mapping closure ends.
+     */
+    private Integer identityLength
+
+    /**
+     * Gives the column of the identifier the length that {@code id length: n} asked for. It runs when the mapping closure has ended, so
+     * the column is the one of the final name of the identifier, whatever order its declarations came in, and the mapping of any other
+     * property is left as it was. The column starts from the wildcard defaults, as that of every other property does, so the id keeps
+     * the SQL type they give, and a column that a declaration of the identifier made is sized where it is, unless that declaration sets its own length.
+     */
+    @PackageScope
+    void sizeIdentityColumn() {
+        if (identityLength == null || !(identity instanceof Identity)) {
+            return
+        }
+        String name = ((Identity) identity).name ?: 'id'
+        if (sizedIdentity != null && sizedIdentityName != name) {
+            // a mapping built on this one named the identifier since: the column made for the earlier name goes, so the identifier keeps one
+            if (columns[sizedIdentityName].is(sizedIdentity)) {
+                columns.remove(sizedIdentityName)
+            }
+            sizedIdentity = null
+            sizedIdentityName = null
+        }
+        PropertyConfig pc = columns[name]
+        if (pc == null) {
+            pc = getOrInitializePropertyConfig(name)
+            columns[name] = pc
+            pc.column(length: identityLength)
+            sizedIdentity = pc
+            sizedIdentityName = name
+            return
+        }
+        if (pc.columns.isEmpty()) {
+            pc.columns << new ColumnConfig()
+        }
+        if (pc.is(sizedIdentity)) {
+            // the column this method made, sized again: a length given since is the one that stands
+            pc.columns[0].length = identityLength
+        }
+        else {
+            ColumnConfig column = pc.columns[0]
+            if (column.length <= 0 || (column.is(lengthedColumn) && column.length == lengthedValue)) {
+                // a length that the declaration of the column sets itself stays (a column length that is not set is -1), and the length
+                // this method gave it is not one the declaration set: the last length given to the identifier replaces it
+                column.length = identityLength
+                lengthedColumn = column
+                lengthedValue = identityLength
+            }
+        }
+    }
+
+    /**
+     * The property of the identifier that {@link #sizeIdentityColumn()} made, and the name it made it under, while the application
+     * has not declared that property itself: a later declaration of the identifier's name moves it.
+     */
+    private PropertyConfig sizedIdentity
+    private String sizedIdentityName
+
+    /**
+     * The column of a declaration of the identifier that {@link #sizeIdentityColumn()} gave a length, and that length: while the column
+     * still has it, the application has not set a length of its own, so a later {@code id length: n} replaces it.
+     */
+    private ColumnConfig lengthedColumn
+    private int lengthedValue
+
+    /** A property the application declares is its own, whatever {@link #sizeIdentityColumn()} made under that name. */
+    private void declared(String name) {
+        if (name == sizedIdentityName) {
+            // the column it made held only the length: the declaration brings its own column, and the length reaches it when the closure ends
+            sizedIdentity.columns.clear()
+            sizedIdentity = null
+            sizedIdentityName = null
+        }
+    }
+
     /**
      * Define the identity config
      * @param identityConfig The id config
@@ -506,6 +591,8 @@ class Mapping extends Entity<PropertyConfig> {
         config.setDelegate(mapping)
         config.setResolveStrategy(Closure.DELEGATE_ONLY)
         config.call()
+        // every declaration of the identifier is in, so its name is final: the length that id length: n asked for goes on that column
+        mapping.sizeIdentityColumn()
         return mapping
     }
 
@@ -515,6 +602,7 @@ class Mapping extends Entity<PropertyConfig> {
             property(name, (Closure) val)
         }
         else if (val instanceof PropertyConfig) {
+            declared(name)
             columns[name] = ((PropertyConfig) val)
         }
         else {
@@ -530,6 +618,7 @@ class Mapping extends Entity<PropertyConfig> {
                 property(name, (Closure) args[0])
             }
             else if (args[0] instanceof PropertyConfig) {
+                declared(name)
                 columns[name] = (PropertyConfig) args[0]
             }
             else if (args[0] instanceof Map) {
@@ -556,6 +645,15 @@ class Mapping extends Entity<PropertyConfig> {
     @Override
     protected PropertyConfig getOrInitializePropertyConfig(String name) {
         PropertyConfig pc = columns[name]
+        if (pc != null) {
+            if (pc.is(sizedIdentity)) {
+                // the property that the length made is not one the application declared: its declaration starts from the wildcard defaults,
+                // as that of any other property does, so the SQL type of the wildcard is kept
+                columns.remove(name)
+                pc = null
+            }
+            declared(name)
+        }
         if (pc == null && columns.containsKey('*')) {
             // apply global constraints constraints
             PropertyConfig globalConstraints = columns.get('*')
