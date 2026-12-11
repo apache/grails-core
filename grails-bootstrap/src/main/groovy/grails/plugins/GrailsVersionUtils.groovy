@@ -189,11 +189,11 @@ class GrailsVersionUtils {
         int[] parts = parseCoreParts(base)
         String upperBound
         if (parts[0] > 0) {
-            upperBound = "${parts[0] + 1}.0.0-M0"
+            upperBound = "${parts[0] + 1}.0.0-0"
         } else if (parts[1] > 0) {
-            upperBound = "0.${parts[1] + 1}.0-M0"
+            upperBound = "0.${parts[1] + 1}.0-0"
         } else {
-            upperBound = "0.0.${parts[2] + 1}-M0"
+            upperBound = "0.0.${parts[2] + 1}-0"
         }
         return comparator.compare(candidate, upperBound) < 0
     }
@@ -202,17 +202,30 @@ class GrailsVersionUtils {
         if (comparator.compare(candidate, base) < 0) {
             return false
         }
-        String core = base.contains('-') ? base.substring(0, base.indexOf('-')) : base
+        String core = stripSuffixes(base)
         String[] rawParts = core.split(/\./)
         int[] parts = parseCoreParts(base)
         String upperBound = rawParts.length == 1
-                ? "${parts[0] + 1}.0.0-M0"
-                : "${parts[0]}.${parts[1] + 1}.0-M0"
+                ? "${parts[0] + 1}.0.0-0"
+                : "${parts[0]}.${parts[1] + 1}.0-0"
         return comparator.compare(candidate, upperBound) < 0
     }
 
+    private static String stripSuffixes(String version) {
+        String s = version
+        int plus = s.indexOf('+')
+        if (plus >= 0) {
+            s = s.substring(0, plus)
+        }
+        int dash = s.indexOf('-')
+        if (dash >= 0) {
+            s = s.substring(0, dash)
+        }
+        s
+    }
+
     private static int[] parseCoreParts(String version) {
-        String core = version.contains('-') ? version.substring(0, version.indexOf('-')) : version
+        String core = stripSuffixes(version)
         String[] tokens = core.split(/\./)
         int[] parts = [0, 0, 0] as int[]
         for (int i = 0; i < Math.min(3, tokens.length); i++) {

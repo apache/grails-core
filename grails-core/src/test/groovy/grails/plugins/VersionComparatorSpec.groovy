@@ -76,10 +76,21 @@ class VersionComparatorSpec extends Specification {
         "7.0.0.BUILD-SNAPSHOT" | "7.0.0-SNAPSHOT"       || 0
         "7.0.0-rc3"            | "7.0.0-RC3"            || 0
 
-        // An unrecognised qualifier is treated as a final release, even when it has a trailing number
-        "7.0.0-FOO2"           | "7.0.0"                || 0
-        "7.0.0"                | "7.0.0-FOO2"           || 0
-        "7.0.0-FOO"            | "7.0.0"                || 0
+        // SemVer 2.0 pre-release precedence: other < alpha < beta < M < RC < SNAPSHOT < final
+        "7.0.0-0"              | "7.0.0-alpha.1"        || -1
+        "7.0.0-alpha.1"        | "7.0.0-alpha.2"        || -1
+        "7.0.0-alpha.2"        | "7.0.0-beta.1"         || -1
+        "7.0.0-beta.1"         | "7.0.0-M1"             || -1
+        "7.0.0-beta.1"         | "7.0.0"                || -1
+        "7.0.0-rc.1"           | "7.0.0-RC1"            || 0
+        "7.0.0-FOO2"           | "7.0.0"                || -1
+        "7.0.0"                | "7.0.0-FOO2"           || 1
+        "7.0.0-FOO"            | "7.0.0"                || -1
+
+        // SemVer 2.0 build metadata (+build) is ignored for version precedence
+        "7.0.0+build.1"        | "7.0.0"                || 0
+        "7.0.0+20130313144700" | "7.0.0+exp.sha.5114f85" || 0
+        "7.0.0-beta.1+exp.1"   | "7.0.0-beta.1+exp.2"   || 0
     }
 
     def "sorts mixed milestone, release candidate, snapshot and final versions from oldest to newest"() {
