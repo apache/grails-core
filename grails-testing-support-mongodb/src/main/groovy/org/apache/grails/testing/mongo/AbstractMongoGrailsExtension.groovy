@@ -81,7 +81,7 @@ abstract class AbstractMongoGrailsExtension {
     }
 
     /**
-     * Determines if MongoDB is already running.  In the event that it is, extensions will not override it.
+     * Determines if MongoDB is already running, that is, if something listens on {@code localhost:27017}.
      */
     boolean isMongoAlreadyRunning() {
         try (Socket ignored = new Socket('localhost', DEFAULT_MONGO_PORT)) {

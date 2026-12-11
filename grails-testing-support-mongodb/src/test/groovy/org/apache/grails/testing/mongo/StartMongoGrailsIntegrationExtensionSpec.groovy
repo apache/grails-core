@@ -23,7 +23,6 @@ import org.junit.platform.engine.TestExecutionResult
 import org.testcontainers.DockerClientFactory
 import org.testcontainers.containers.GenericContainer
 import spock.config.RunnerConfiguration
-import spock.lang.IgnoreIf
 import spock.lang.Requires
 import spock.lang.Specification
 import spock.util.EmbeddedSpecRunner
@@ -52,8 +51,10 @@ class StartMongoGrailsIntegrationExtensionSpec extends Specification {
     '''
 
     MongoContainerHolder holder = new MongoContainerHolder(AbstractMongoGrailsExtension.desiredMongoDockerName)
+    StartMongoGrailsIntegrationExtension extension = new StartMongoGrailsIntegrationExtension()
 
     void cleanup() {
+        extension.stop()
         StartMongoGrailsIntegrationExtension.dbContainer = null
         holder.stop()
     }
@@ -81,7 +82,70 @@ class StartMongoGrailsIntegrationExtensionSpec extends Specification {
     }
 
     @RestoreSystemProperties
-    @IgnoreIf({ new StartMongoGrailsIntegrationExtension().mongoAlreadyRunning })
+    void 'with mongodbUseRunningServer the MongoDB on localhost:27017 is given to the application, which keeps the database of its configuration'() {
+        given: 'an integration test run that asks for the MongoDB on localhost:27017'
+        System.setProperty('is.grails.integration.test', 'true')
+        System.setProperty('mongodbUseRunningServer', 'true')
+
+        when:
+        extension.start()
+
+        then: 'the application is given the server, without a database'
+        StartMongoGrailsIntegrationExtension.connectionString == 'mongodb://localhost:27017'
+        System.getProperty('grails.mongodb.host') == 'localhost'
+        System.getProperty('grails.mongodb.port') == '27017'
+
+        and: 'no URL replaces the one of the configuration, and no container is started'
+        System.getProperty('grails.mongodb.url') == null
+        StartMongoGrailsIntegrationExtension.dbContainer == null
+
+        when: 'the test run ends'
+        extension.stop()
+
+        then: 'the server is no longer given'
+        StartMongoGrailsIntegrationExtension.connectionString == null
+    }
+
+    @RestoreSystemProperties
+    @Requires({ os.linux || !System.getenv().containsKey('CI') })
+    @Requires({ DockerClientFactory.instance().dockerAvailable })
+    void 'without mongodbUseRunningServer a container is started and given to the application'() {
+        given: 'an integration test run'
+        System.setProperty('is.grails.integration.test', 'true')
+
+        when:
+        extension.start()
+
+        then: 'the application is given the container, without a database'
+        val container = StartMongoGrailsIntegrationExtension.dbContainer
+        container.running
+        StartMongoGrailsIntegrationExtension.connectionString == "mongodb://${container.host}:${container.getMappedPort(27017)}"
+        System.getProperty('grails.mongodb.host') == container.host
+        System.getProperty('grails.mongodb.port') == container.getMappedPort(27017) as String
+        System.getProperty('grails.mongodb.url') == null
+
+        when: 'the test run ends'
+        extension.stop()
+
+        then: 'the container is stopped, and the server is no longer given'
+        !container.running
+        StartMongoGrailsIntegrationExtension.connectionString == null
+    }
+
+    @RestoreSystemProperties
+    void 'outside an integration test run no server is given'() {
+        given: 'a unit test run'
+        System.clearProperty('is.grails.integration.test')
+
+        when:
+        extension.start()
+
+        then:
+        StartMongoGrailsIntegrationExtension.connectionString == null
+        StartMongoGrailsIntegrationExtension.dbContainer == null
+    }
+
+    @RestoreSystemProperties
     void 'the integration specifications fail with the reason when the container cannot be started, and the others run'() {
         given: 'an integration test run with a MongoDB version that Docker refuses without asking a registry'
         System.setProperty('is.grails.integration.test', 'true')
@@ -100,7 +164,7 @@ class StartMongoGrailsIntegrationExtensionSpec extends Specification {
             first().testDescriptor.displayName == 'ApplicationSpec'
             with(first().getRequiredPayload(TestExecutionResult).throwable.get()) {
                 it instanceof IllegalStateException
-                message == 'MongoDB is not running on localhost:27017, and the MongoDB container for the integration tests could not be started. Start MongoDB on localhost:27017, or make Docker available.'
+                message == 'The MongoDB container for the integration tests could not be started. Make Docker available, or set the mongodbUseRunningServer system property to true to use a MongoDB on localhost:27017.'
                 cause
             }
         }
@@ -109,7 +173,6 @@ class StartMongoGrailsIntegrationExtensionSpec extends Specification {
     @RestoreSystemProperties
     @Requires({ os.linux || !System.getenv().containsKey('CI') })
     @Requires({ DockerClientFactory.instance().dockerAvailable })
-    @IgnoreIf({ new StartMongoGrailsIntegrationExtension().mongoAlreadyRunning })
     void 'the integration specifications are given the container when it starts'() {
         given: 'an integration test run'
         System.setProperty('is.grails.integration.test', 'true')

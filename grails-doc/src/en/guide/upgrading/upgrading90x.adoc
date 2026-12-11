@@ -1704,3 +1704,18 @@ A sort by a property of an association to a single instance, such as `Book.list(
 ===== Required Actions
 
 Remove `grails.gorm.leftJoinAssociationSort` from the configuration of the application. An application that set it to `false` kept the results of Grails 8.0 and got a warning at startup; its sorts now keep the instances without the association. So do the sorts of an application upgrading from Grails 8.0, which joined such an association with an inner join unless the setting was `true`. Search the application for `sort:` arguments, `.sort(` calls and `order(` calls whose property contains a `.`, such as `sort: 'author.name'`. Where a query has to leave out the instances without the association, add a criterion that the association is not `null`, such as `Book.where { author != null }.list(sort: 'author.name')`, or request an inner join for it, such as `fetch: [author: JoinType.INNER]`. See link:upgrading.html#compatibilitySettings[Compatibility Settings].
+
+==== 2. MongoDB Integration Tests Start a Container and Use the Database of the Application's Configuration
+
+With `grails-testing-support-mongodb`, the integration tests run against a MongoDB container that the library starts, even when a MongoDB listens on `localhost:27017`. Grails 8 used that server instead of starting a container, and the tests wrote to it. The new `mongodbUseRunningServer` system property, `false` by default, has the library use the MongoDB on `localhost:27017` without starting a container, for example where Docker is not available.
+
+The integration tests use the database of the application's configuration, on the container or on that server. When the configuration sets `grails.mongodb.url`, the library points the URL at the server and keeps the database it names; the hosts, credentials and options of the URL are not used. With `mongodbUseRunningServer`, a URL that names the MongoDB on `localhost:27017` is left as it is, as before. Grails 8 replaced the URL with one for the database `myDb` when it started a container, and left the configured URL as it was when MongoDB was already running, so the tests then used the server and the database the URL names.
+
+The library no longer sets the `grails.mongodb.url` system property, and `StartMongoGrailsIntegrationExtension.connectionString` names the server without a database, such as `mongodb://localhost:27017`, where it ended in `/myDb`. Nor does the library set the `spring.data.mongodb.uri` system property, which it set to a URL for `myDb` when MongoDB was already running: Spring Boot 4 reads `spring.mongodb.uri` in its place.
+
+===== Required Actions
+
+* An application whose integration tests are to keep using a MongoDB on `localhost:27017`, such as one built where Docker is not available, sets the `mongodbUseRunningServer` system property to `true` for them, as xref:testing#testingMongodb[Testing GORM for MongoDB] shows. Where its `test` environment uses the database of another environment, such as `development`, give the `test` environment a database of its own: the tests write to that database.
+* A specification that reads the database `myDb` directly, through a `MongoClient` of its own, reads the database of the application's configuration instead, and one that reads the `grails.mongodb.url` system property reads the URL from the application's configuration.
+* An application whose integration tests ran against the server its `grails.mongodb.url` names, while another MongoDB listened on `localhost:27017`, now runs them against the container, or against `localhost:27017` with `mongodbUseRunningServer`.
+* An application that reads `spring.data.mongodb.uri` itself sets it in the configuration of its `test` environment.
