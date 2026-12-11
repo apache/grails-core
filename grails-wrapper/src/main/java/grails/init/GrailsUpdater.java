@@ -174,8 +174,9 @@ public class GrailsUpdater {
         final String remoteJarFilename = snapshotVersion != null ? GrailsWrapperHome.CLI_COMBINED_PROJECT_NAME + "-" + snapshotVersion + "-all" : GrailsWrapperHome.CLI_COMBINED_PROJECT_NAME + "-" + version.version + "-all";
         final String jarFileExtension = ".jar";
 
+        File downloadedJar = null;
         try {
-            File downloadedJar = File.createTempFile(localJarFilename, jarFileExtension);
+            downloadedJar = File.createTempFile(localJarFilename, jarFileExtension);
             String wrapperUrl = repo.getFileUrl(version, remoteJarFilename + jarFileExtension);
             if (snapshotVersion != null) {
                 System.out.println("... Using Snapshot URL: " + wrapperUrl);
@@ -200,6 +201,9 @@ public class GrailsUpdater {
         } catch (Exception e) {
             System.err.println("There was an error downloading the wrapper jar from [" + repo.getUrl() + "]");
             e.printStackTrace();
+            if (downloadedJar != null) {
+                downloadedJar.delete();
+            }
         }
         return success;
     }
@@ -241,6 +245,10 @@ public class GrailsUpdater {
                 }
             }
             System.out.print("\n");
+
+            if (expectedSize >= 0 && totalBytesRead != expectedSize) {
+                throw new IOException("Incomplete download of the Grails wrapper jar: received " + totalBytesRead + " of " + expectedSize + " bytes");
+            }
         }
     }
 
