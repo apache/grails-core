@@ -63,9 +63,9 @@ class GrailsUpdaterSpec extends Specification {
         refuseConnections()
     }
 
-    def "a wrapper jar that is downloaded completely is installed"() {
+    def "a wrapper jar that is downloaded completely is installed (Content-Length announced: #announceLength)"() {
         given:
-        serve(JAR_CONTENT.length)
+        serve(JAR_CONTENT.length, announceLength)
 
         when:
         boolean updated = update()
@@ -73,6 +73,10 @@ class GrailsUpdaterSpec extends Specification {
         then:
         updated
         installedJar().toFile().bytes == JAR_CONTENT
+        downloadsInTempDirectory() == downloadsBefore
+
+        where:
+        announceLength << [true, false]
     }
 
     def "a wrapper jar whose download ends early is not installed"() {
@@ -176,9 +180,10 @@ class GrailsUpdaterSpec extends Specification {
     }
 
     /**
-     * Answers every request with a Content-Length of the whole jar, sends the given number of bytes and closes the connection.
+     * Answers every request, with a Content-Length of the whole jar if it is announced, sends the given number of bytes
+     * and closes the connection, which ends a response without a Content-Length.
      */
-    private void serve(int bytesToSend) {
+    private void serve(int bytesToSend, boolean announceLength = true) {
         Thread.startDaemon {
             while (!repository.closed) {
                 try (Socket socket = repository.accept()) {
@@ -187,7 +192,8 @@ class GrailsUpdaterSpec extends Specification {
                         // skip the request line and headers
                     }
                     OutputStream response = socket.outputStream
-                    response.write("HTTP/1.1 200 OK\r\nContent-Type: application/java-archive\r\nContent-Length: ${JAR_CONTENT.length}\r\nConnection: close\r\n\r\n".getBytes(StandardCharsets.ISO_8859_1))
+                    String contentLength = announceLength ? "Content-Length: ${JAR_CONTENT.length}\r\n" : ''
+                    response.write("HTTP/1.1 200 OK\r\nContent-Type: application/java-archive\r\n${contentLength}Connection: close\r\n\r\n".getBytes(StandardCharsets.ISO_8859_1))
                     response.write(JAR_CONTENT, 0, bytesToSend)
                     response.flush()
                 } catch (IOException ignored) {

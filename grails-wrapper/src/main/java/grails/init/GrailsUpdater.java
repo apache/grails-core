@@ -22,8 +22,6 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.net.HttpURLConnection;
 import java.net.URL;
-import java.nio.channels.Channels;
-import java.nio.channels.FileChannel;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Collections;
@@ -189,11 +187,9 @@ public class GrailsUpdater {
                 if (!jarFile.exists()) {
                     throw new IllegalStateException("Could not determine local metadata file from local maven repository: " + jarFile.getAbsolutePath() + " does not exist");
                 }
-                // the size is read from the file that was opened, which a jar that replaces it in the repository does not change
-                try (FileChannel channel = FileChannel.open(jarFile.toPath())) {
-                    long contentLength = channel.size();
-                    success = downloadWrapperJar(version, downloadedJar, Channels.newInputStream(channel), contentLength, true);
-                }
+                // the size of a local jar only drives the progress: the jar is copied as it is read, as a jar that is
+                // still being written or replaced in the repository can change size after it is measured
+                success = downloadWrapperJar(version, downloadedJar, Files.newInputStream(jarFile.toPath()), jarFile.length(), true);
             } else {
                 HttpURLConnection conn = createHttpURLConnection(wrapperUrl);
                 long contentLength = conn.getContentLengthLong();
@@ -220,7 +216,7 @@ public class GrailsUpdater {
         }
     }
 
-    private void transfer(File downloadJarLocation, InputStream inputStream, long expectedSize) throws IOException {
+    private void transfer(File downloadJarLocation, InputStream inputStream, long expectedSize, boolean verifySize) throws IOException {
         try (inputStream; FileOutputStream fos = new FileOutputStream(downloadJarLocation)) {
             byte[] buffer = new byte[8192];
             int bytesRead;
@@ -258,7 +254,8 @@ public class GrailsUpdater {
             }
             System.out.print("\n");
 
-            if (expectedSize >= 0 && totalBytesRead != expectedSize) {
+            // a remote download that ends early ends like a complete one, so its size is compared with the announced one
+            if (verifySize && expectedSize >= 0 && totalBytesRead != expectedSize) {
                 throw new IOException("Download size mismatch for the Grails wrapper jar: received " + totalBytesRead + " of " + expectedSize + " bytes");
             }
         }
@@ -283,7 +280,7 @@ public class GrailsUpdater {
     }
 
     private boolean downloadWrapperJar(GrailsVersion version, File downloadJarLocation, InputStream inputStream, long expectedSize, boolean isLocal) throws IOException {
-        transfer(downloadJarLocation, inputStream, expectedSize);
+        transfer(downloadJarLocation, inputStream, expectedSize, !isLocal);
 
         try {
             grailsWrapperHome.cleanupOtherVersions(version);
