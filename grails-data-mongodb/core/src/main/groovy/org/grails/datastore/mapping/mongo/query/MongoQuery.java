@@ -26,6 +26,8 @@ import java.util.Iterator;
 import java.util.List;
 import java.util.ListIterator;
 import java.util.Map;
+import java.util.Objects;
+import java.util.stream.Collectors;
 
 import groovy.lang.Closure;
 import org.codehaus.groovy.runtime.DefaultGroovyMethods;
@@ -81,6 +83,7 @@ import org.grails.datastore.mapping.mongo.engine.codecs.PersistentEntityCodec;
 import org.grails.datastore.mapping.query.AssociationQuery;
 import org.grails.datastore.mapping.query.Query;
 import org.grails.datastore.mapping.query.api.QueryArgumentsAware;
+import org.grails.datastore.mapping.query.api.QueryableCriteria;
 import org.grails.datastore.mapping.query.projections.ManualProjections;
 
 /**
@@ -428,13 +431,225 @@ public class MongoQuery extends BsonQuery implements QueryArgumentsAware {
      * @return The Mongo query
      */
     public Document getMongoQuery() {
+        // the subqueries are run first, as for a read, so that deleteAll and updateAll select the rows a list of the same query finds
+        return getMongoQuery(resolveSubqueries(criteria));
+    }
+
+    /**
+     * Runs the subqueries inside the given criteria and returns a copy of the criteria that holds their results, as
+     * MongoDB cannot evaluate a subquery itself. The criteria passed in are never changed, so a query that is executed
+     * twice runs its subqueries twice.
+     *
+     * <p>A comparison ({@code ==}, {@code !=}, {@code >}, {@code >=}, {@code <}, {@code <=}) against a subquery, such as
+     * {@code age > avg(age)}, takes the one value the subquery returns, and {@code in} and {@code notIn} take all of
+     * them. A comparison against a subquery that returns no row matches no row, as in SQL, where the comparison is
+     * unknown, and so is its negation: {@code not { age > (empty) }} matches no row either. A subquery that returns
+     * more than one row for a comparison is rejected.
+     * {@code exists}, {@code notExists} and the {@code all} and {@code some} forms are rejected with an
+     * {@link InvalidDataAccessResourceUsageException}, as they are not supported.</p>
+     */
+    private Junction resolveSubqueries(Junction criteria) {
+        return (Junction) resolveSubqueries((Criterion) criteria, false);
+    }
+
+    private Criterion resolveSubqueries(Criterion criterion, boolean negated) {
+        if (criterion instanceof Junction junction) {
+            List<Criterion> resolved = new ArrayList<>(junction.getCriteria().size());
+            boolean changed = false;
+            boolean nestedNegated = junction instanceof Negation ? !negated : negated;
+            for (Criterion nested : junction.getCriteria()) {
+                Criterion replacement = resolveSubqueries(nested, nestedNegated);
+                changed |= replacement != nested;
+                resolved.add(replacement);
+            }
+            if (!changed) {
+                return junction;
+            }
+            if (junction instanceof Disjunction) {
+                return new Disjunction(resolved);
+            }
+            if (junction instanceof Negation) {
+                Negation negation = new Negation();
+                resolved.forEach(negation::add);
+                return negation;
+            }
+            return new Conjunction(resolved);
+        }
+        if (criterion instanceof Exists || criterion instanceof NotExists) {
+            throw unsupportedSubquery(criterion.getClass().getSimpleName());
+        }
+        if (criterion instanceof In in && in.getSubquery() != null) {
+            rejectEmbeddedMembership(in.getProperty());
+            return membership(in.getProperty(), subqueryValues(in.getSubquery()), negated);
+        }
+        if (criterion instanceof NotIn notIn) {
+            rejectEmbeddedMembership(notIn.getProperty());
+            Negation negation = new Negation();
+            negation.add(membership(notIn.getProperty(), subqueryValues(notIn.getSubquery()), !negated));
+            return negation;
+        }
+        if (criterion instanceof SubqueryCriterion) {
+            throw unsupportedSubquery(criterion.getClass().getSimpleName());
+        }
+        if (criterion instanceof PropertyCriterion property && property.getValue() instanceof QueryableCriteria subquery) {
+            if (!(criterion instanceof Equals || criterion instanceof NotEquals || criterion instanceof GreaterThan ||
+                    criterion instanceof GreaterThanEquals || criterion instanceof LessThan ||
+                    criterion instanceof LessThanEquals)) {
+                throw unsupportedSubquery(criterion.getClass().getSimpleName());
+            }
+            rejectUnsupportedProjections(subquery);
+            List<?> rows = subquery.list();
+            if (rows == null || rows.isEmpty() || (rows.size() == 1 && rows.get(0) == null)) {
+                // a comparison with the value of an empty subquery, or of one that returns a single null, such as the
+                // average of no rows, is unknown in SQL, and so is its negation: a row is
+                // returned only when the whole condition is true. A criterion that matches no row stands for it,
+                // or one that matches every row when an odd number of negations encloses it, so that the
+                // negation matches none
+                Criterion none = new In(property.getProperty(), Collections.emptyList());
+                if (!negated) {
+                    return none;
+                }
+                Negation every = new Negation();
+                every.add(none);
+                return every;
+            }
+            if (rows.size() > 1) {
+                throw new InvalidDataAccessResourceUsageException("The subquery compared with property '" +
+                        property.getProperty() + "' returned " + rows.size() +
+                        " rows, but a comparison needs exactly one value");
+            }
+            // an entity is compared by its identifier, as it is when it is given as the value of the comparison, but an
+            // embedded value is the value itself: it has no identifier of its own to stand for it
+            Object selected = rows.get(0);
+            boolean embedded = entity.getPropertyByName(property.getProperty()) instanceof Embedded;
+            if (embedded && !(criterion instanceof Equals)) {
+                throw new InvalidDataAccessResourceUsageException("The embedded property '" + property.getProperty() +
+                        "' can be compared with a subquery by == only: an embedded value has no order, and != is not supported for it");
+            }
+            Object value = embedded ? selected : resolveIdIfEntity(selected);
+            // a row without a value of the property is neither equal to the value nor different from it: the comparison is
+            // unknown in SQL, and MongoDB matches such a row with != and with any comparison under a negation
+            if (criterion instanceof Equals) {
+                return known(property.getProperty(), new Equals(property.getProperty(), value), negated);
+            }
+            if (criterion instanceof NotEquals) {
+                return known(property.getProperty(), new NotEquals(property.getProperty(), value), negated);
+            }
+            if (criterion instanceof GreaterThan) {
+                return known(property.getProperty(), new GreaterThan(property.getProperty(), value), negated);
+            }
+            if (criterion instanceof GreaterThanEquals) {
+                return known(property.getProperty(), new GreaterThanEquals(property.getProperty(), value), negated);
+            }
+            if (criterion instanceof LessThan) {
+                return known(property.getProperty(), new LessThan(property.getProperty(), value), negated);
+            }
+            return known(property.getProperty(), new LessThanEquals(property.getProperty(), value), negated);
+        }
+        return criterion;
+    }
+
+    /**
+     * The test that a value is one of the values a subquery selected. A null among them is never equal to a value,
+     * as in SQL, so it adds no match, which a store that matches a missing value with a null in a list has to be
+     * told. It also makes the test unknown, not false, for every value that is not in the list, and so its negation
+     * as well: a criterion that matches every row stands for it inside an odd number of negations, so that the
+     * negation matches none.
+     */
+    private Criterion membership(String property, Collection<?> values, boolean negated) {
+        if (values.isEmpty()) {
+            // a test against no value is false, not unknown, for every row, also for one without a value
+            return new In(property, values);
+        }
+        if (values.stream().noneMatch(Objects::isNull)) {
+            return known(property, new In(property, values), negated);
+        }
+        if (!negated) {
+            return known(property, new In(property, values.stream().filter(Objects::nonNull).collect(Collectors.toList())), negated);
+        }
+        Negation every = new Negation();
+        every.add(new In(property, Collections.emptyList()));
+        return every;
+    }
+
+    /**
+     * A row without a value of the property is neither in the values nor outside them: the test is unknown in SQL, and
+     * so is its negation. MongoDB matches such a row with a negation, so the row is told apart: it fails the test when
+     * an even number of negations encloses it, and passes it when an odd number does, so that the negation fails it.
+     */
+    private Criterion known(String property, Criterion test, boolean negated) {
+        if (negated) {
+            return new Disjunction(List.of(new IsNull(property), test));
+        }
+        return new Conjunction(List.of(new IsNotNull(property), test));
+    }
+
+    /**
+     * An embedded value has no identifier of its own to stand for it in a list of values, and the query turns it into
+     * one, so a membership of it in a subquery selects the wrong rows. The comparison of an embedded value with
+     * {@code ==} is supported.
+     */
+    private void rejectEmbeddedMembership(String property) {
+        if (entity.getPropertyByName(property) instanceof Embedded) {
+            throw new InvalidDataAccessResourceUsageException("The embedded property '" + property + "' cannot be tested for " +
+                    "membership in a subquery: an embedded value has no identifier to compare. Compare it with ==");
+        }
+    }
+
+    private Collection<?> subqueryValues(QueryableCriteria<?> subquery) {
+        rejectUnsupportedProjections(subquery);
+        List<?> rows = subquery.list();
+        if ((rows == null || rows.isEmpty()) && selectsOneAggregateRow(subquery)) {
+            // the average, maximum, minimum or sum of no value is one null in SQL, which the reader of an aggregate
+            // projection leaves out: a null among the values makes a negated membership unknown, an empty list does not
+            return Collections.singletonList(null);
+        }
+        // a store may return a list that loads its elements when it is first read: a copy has all of them
+        return rows == null ? Collections.emptyList() : new ArrayList<>(rows);
+    }
+
+    /**
+     * A subquery selects one value per row: a count of no row is 0 where the other aggregates are null, which the reader
+     * of an aggregate leaves out, and several projections are several values, which SQL rejects.
+     */
+    private void rejectUnsupportedProjections(QueryableCriteria<?> subquery) {
+        List<Projection> projections = subquery.getProjections();
+        if (projections != null && projections.size() > 1) {
+            throw new InvalidDataAccessResourceUsageException("The subquery selects " + projections.size() +
+                    " values per row, but a comparison or a membership needs exactly one");
+        }
+        if (projections != null && projections.size() == 1 &&
+                (projections.get(0) instanceof CountProjection || projections.get(0) instanceof CountDistinctProjection)) {
+            throw unsupportedSubquery("count");
+        }
+        if (projections != null && projections.size() == 1 && projections.get(0) instanceof GroupPropertyProjection) {
+            // the pipeline has no stage for it, so the subquery would select nothing and a negated membership every row
+            throw unsupportedSubquery("groupProperty");
+        }
+    }
+
+    private static boolean selectsOneAggregateRow(QueryableCriteria<?> subquery) {
+        List<Projection> projections = subquery.getProjections();
+        return projections != null && !projections.isEmpty() && projections.stream().allMatch(projection ->
+                projection instanceof AvgProjection || projection instanceof MaxProjection ||
+                        projection instanceof MinProjection || projection instanceof SumProjection);
+    }
+
+    private InvalidDataAccessResourceUsageException unsupportedSubquery(String form) {
+        return new InvalidDataAccessResourceUsageException("The " + form + " subquery form is not supported by " +
+                getClass().getSimpleName() + ". Select the values first and query with them, " +
+                "or use a comparison or in against a subquery.");
+    }
+
+    private Document getMongoQuery(Junction queryCriteria) {
         Document query = createQueryObject(entity);
-        populateMongoQuery((AbstractMongoSession) getSession(), query, criteria, entity);
+        populateMongoQuery((AbstractMongoSession) getSession(), query, queryCriteria, entity);
         return query;
     }
 
     @Override
-    protected List executeQuery(final PersistentEntity entity, final Junction criteria) {
+    protected List executeQuery(final PersistentEntity entity, final Junction queryCriteria) {
+        final Junction criteria = resolveSubqueries(queryCriteria);
         final AbstractMongoSession mongoSession = this.mongoSession;
         com.mongodb.client.MongoCollection<Document> collection = mongoSession.getCollection(entity);
 
@@ -452,7 +667,7 @@ public class MongoQuery extends BsonQuery implements QueryArgumentsAware {
                 dbObject = ((FindIterable<Document>) setHint(cursor)).limit(1)
                         .first();
             } else {
-                FindIterable<Document> cursor = collection.find(getMongoQuery());
+                FindIterable<Document> cursor = collection.find(getMongoQuery(criteria));
 
                 dbObject = ((FindIterable<Document>) setHint(cursor)).limit(1)
                         .first();
