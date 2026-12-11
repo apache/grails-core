@@ -823,6 +823,16 @@ Check the compiler output for two warnings:
 
 The guide gives no setting that restores the previous behavior. Use typed properties, `bindable: true`, and explicit `include` lists.
 
+## Data binding: a name with two indexers
+
+As of 7.0.18, a request parameter or map key with two indexers, such as `columns[0][data]` or `rows[0][1]`, is bound as the element at the first indexer, the same as `columns[0].data` is. Before, the value was ignored without an error.
+
+- A map that the object already holds at the first index takes the entries and keeps its other entries; a list takes them by position. A supplied object is bound property by property, with the include list and binding constraints of its own class.
+- The include and exclude lists and `bindable: false` apply to the property that holds the element.
+- When the request supplies the whole property too, such as `columns` next to `columns[0][data]`, the whole value is bound first and the entries are written into the element the property then holds, whatever the order of the names.
+- A held map or list that refuses the write, such as an unmodifiable one, is a binding error of that name, is left as it was, and the other fields still bind. A binding listener is asked about each write with the map or list as the target; with the web data binder, the listeners registered for the class of that map or list are asked, not the ones registered for the class of the object.
+- Search the application for forms and API clients that send names with two indexers: their values were ignored and are now written. No setting restores the previous result, because that result was that the value had no effect. Keep a property out with the include list, the exclude list or `bindable: false`.
+
 ## OAuth `callback` parameter of the Spring Security REST plugin
 
 The OAuth `callback` parameter of the Spring Security REST plugin needs allowed origins.

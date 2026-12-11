@@ -1540,6 +1540,19 @@ directory of a binary plugin. A name whose path reaches above that directory wit
 `../../../main` given to `render`, now names no view, as a view that does not exist does. A name that uses `..` and
 stays within it, such as `../shared/_item`, works as before.
 
+==== UPGRADE-NUMBER. A name with two indexers binds as the element at the first one
+
+As of Grails 7.0.18, a request parameter or map key with two indexers, such as `columns[0][data]` or `rows[0][1]`, is bound as the element at the first indexer, the same as `columns[0].data` is. Before, the binder looked for a property named `columns[0]`, found none, and ignored the value without an error.
+
+Names that share the first indexer are gathered into one element, and a name with one indexer binds as it did:
+
+* When the object already holds a map at that index, the entries are written into that map and its other entries stay. When it holds a list, the second indexer is a position.
+* When the request supplies an object for the element, the entries are bound as that object's properties, with the include list and the binding constraints of its own class.
+* The include and exclude lists and `bindable: false` apply to the property that holds the element: a name that the bind may not change is not written.
+* A map or list that the object holds and that refuses the write, such as an unmodifiable one, is reported as a binding error of that name, and is left as it was, and the other fields still bind. A binding listener is asked about each write, with the map or list as the target, and with the web data binder the listeners registered for the class of that map or list are the ones asked.
+
+Search the application for forms or API clients that send names with two indexers, whose values were ignored until now and are written now. No setting restores the previous result, because that result was that the value had no effect. To keep a property out of this binding, leave it out of the include list, put it in the exclude list, or give it `bindable: false`.
+
 ==== Log4j 2.25.6 serializes log events and messages in a new form
 
 Grails 7.0.18 manages Log4j 2.25.6, which changes the Java serialized form of `Log4jLogEvent`, `ParameterizedMessage`
