@@ -381,6 +381,13 @@ public class DefaultPluginDiscovery implements PluginDiscovery {
         if (snapshot == null) {
             return false;
         }
+        String currentEnv = grails.util.Environment.getCurrent().getName();
+        if (snapshot.environment() != null && !snapshot.environment().equals(currentEnv)) {
+            LOG.warn("AOT plugin registry {} was generated for environment [{}] but runtime environment is [{}]; " +
+                    "falling back to full plugin discovery",
+                    AotPluginRegistry.AOT_PLUGIN_REGISTRY_PATH, snapshot.environment(), currentEnv);
+            return false;
+        }
         reset();
         for (PluginDefinition definition : snapshot.plugins()) {
             Class<?> pluginClass;

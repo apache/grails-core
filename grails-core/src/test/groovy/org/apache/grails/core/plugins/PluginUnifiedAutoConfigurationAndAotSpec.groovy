@@ -211,8 +211,9 @@ class PluginUnifiedAutoConfigurationAndAotSpec extends Specification {
                 .withMemberCategory(MemberCategory.INVOKE_PUBLIC_CONSTRUCTORS)
                 .test(generationContext.runtimeHints)
 
-        and: 'parsing the manifest round-trips active order, capabilities, and exclusions'
+        and: 'parsing the manifest round-trips build environment, active order, capabilities, and exclusions'
         AotPluginRegistry.AotSnapshot snapshot = AotPluginRegistry.parse(manifestJson)
+        snapshot.environment() == grails.util.Environment.current.name
         snapshot.plugins()*.pluginName == ['aotBase', 'aotConsumer']
         snapshot.plugins()[0].provides == ['aot-cap']
         snapshot.plugins()[0].autoConfigurations == [AotBaseAutoConfig.name]
@@ -240,6 +241,19 @@ class PluginUnifiedAutoConfigurationAndAotSpec extends Specification {
         runtimeDiscovery.findPlugin('aotBase').configResource.filename == PluginUtils.PLUGIN_YML_CONFIG
         runtimeDiscovery.hasCapability('aot-cap')
         runtimeDiscovery.excludedPlugins*.name() == ['aotExcluded']
+
+        when: 'the AOT manifest was built for a different Grails environment than the runtime environment'
+        String otherEnvJson = AotPluginRegistry.serialize('custom-other-env', snapshot.plugins(),
+                snapshot.excludedAutoConfigurations(), snapshot.excludedPlugins())
+        Files.writeString(aotFile, otherEnvJson, StandardCharsets.UTF_8)
+        DefaultPluginDiscovery fallbackDiscovery = new DefaultPluginDiscovery()
+        fallbackDiscovery.requireClasspathPlugin = false
+        fallbackDiscovery.init(new MockEnvironment())
+
+        then: 'AOT fast path is bypassed and discovery falls back to normal classpath discovery'
+        !fallbackDiscovery.hasPlugin('aotBase')
+        !fallbackDiscovery.hasPlugin('aotConsumer')
+        fallbackDiscovery.hasPlugin('core')
 
         cleanup:
         Thread.currentThread().contextClassLoader = previousTccl

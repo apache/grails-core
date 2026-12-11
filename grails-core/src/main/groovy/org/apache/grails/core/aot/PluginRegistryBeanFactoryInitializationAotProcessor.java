@@ -74,7 +74,9 @@ public class PluginRegistryBeanFactoryInitializationAotProcessor implements Bean
             excludedPlugins.addAll(discovery.getExcludedPlugins());
         }
 
-        String manifestJson = AotPluginRegistry.serialize(definitions, excludedAutoConfigs, excludedPlugins);
+        String buildEnvironment = grails.util.Environment.getCurrent().getName();
+        String manifestJson = AotPluginRegistry.serialize(
+                buildEnvironment, definitions, excludedAutoConfigs, excludedPlugins);
         return (generationContext, beanFactoryInitializationCode) -> {
             generationContext.getGeneratedFiles().addResourceFile(
                     AotPluginRegistry.AOT_PLUGIN_REGISTRY_PATH, manifestJson);

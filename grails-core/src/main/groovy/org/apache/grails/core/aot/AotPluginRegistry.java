@@ -57,6 +57,7 @@ public final class AotPluginRegistry {
      * Immutable snapshot of the pre-resolved plugin discovery state emitted at AOT build time.
      */
     public record AotSnapshot(
+            @Nullable String environment,
             List<PluginDefinition> plugins,
             Set<String> excludedAutoConfigurations,
             List<PluginDiscovery.ExcludedPlugin> excludedPlugins) {
@@ -92,9 +93,23 @@ public final class AotPluginRegistry {
             List<PluginDefinition> plugins,
             Set<String> excludedAutoConfigurations,
             List<PluginDiscovery.ExcludedPlugin> excludedPlugins) {
+        return serialize(null, plugins, excludedAutoConfigurations, excludedPlugins);
+    }
+
+    /**
+     * Serializes the resolved plugin definitions, build-time environment, and exclusion records as JSON.
+     */
+    public static String serialize(
+            @Nullable String environment,
+            List<PluginDefinition> plugins,
+            Set<String> excludedAutoConfigurations,
+            List<PluginDiscovery.ExcludedPlugin> excludedPlugins) {
         StringBuilder sb = new StringBuilder();
         sb.append("{\n");
         sb.append("  \"schemaVersion\": 1,\n");
+        if (environment != null && !environment.isBlank()) {
+            sb.append("  \"environment\": ").append(jsonString(environment)).append(",\n");
+        }
         sb.append("  \"plugins\": [");
         for (int i = 0; i < plugins.size(); i++) {
             if (i > 0) {
@@ -199,6 +214,7 @@ public final class AotPluginRegistry {
         }
 
         AotSnapshot parseRoot() {
+            String environment = null;
             List<PluginDefinition> plugins = new ArrayList<>();
             Set<String> excludedAutoConfigs = new LinkedHashSet<>();
             List<PluginDiscovery.ExcludedPlugin> excludedPlugins = new ArrayList<>();
@@ -213,6 +229,7 @@ public final class AotPluginRegistry {
                     expect(':');
                     skipWhitespace();
                     switch (key) {
+                        case "environment" -> environment = readNullableString();
                         case "plugins" -> readPluginsArray(plugins);
                         case "excludedAutoConfigurations" -> readStringArray(excludedAutoConfigs);
                         case "excludedPlugins" -> readExcludedPluginsArray(excludedPlugins);
@@ -229,7 +246,7 @@ public final class AotPluginRegistry {
                 }
             }
             expect('}');
-            return new AotSnapshot(plugins, excludedAutoConfigs, excludedPlugins);
+            return new AotSnapshot(environment, plugins, excludedAutoConfigs, excludedPlugins);
         }
 
         private void readPluginsArray(List<PluginDefinition> out) {
