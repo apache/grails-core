@@ -22,12 +22,14 @@ import grails.gorm.tests.entities.Club
 import grails.gorm.tests.entities.Contract
 import grails.gorm.tests.entities.Player
 import grails.gorm.tests.entities.Team
+import jakarta.persistence.criteria.JoinType
 import org.apache.grails.data.hibernate7.core.GrailsDataHibernate7TckManager
 import org.apache.grails.data.testing.tck.base.GrailsDataTckSpec
 
 /**
  * With {@code hibernate.osiv.readonly}, a session bound without a transaction, as in a view with OSIV, loads the
- * instances of a sorted {@code findWhere} or {@code findAllWhere} read-only, as it loads them without a sort.
+ * instances of a sorted {@code findWhere} or {@code findAllWhere}, and of a {@code list} with a join type or a nested
+ * path in the {@code fetch} argument, read-only, as it loads them without a sort or a join type.
  */
 class AssociationSortReadOnlySessionSpec extends GrailsDataTckSpec<GrailsDataHibernate7TckManager> {
 
@@ -42,6 +44,11 @@ class AssociationSortReadOnlySessionSpec extends GrailsDataTckSpec<GrailsDataHib
             new Team(name: 'First Team', club: new Club(name: 'Arsenal').save()).save()
             new Team(name: 'First Team', club: new Club(name: 'Chelsea').save()).save()
             new Team(name: 'First Team').save()
+            Team.list().each { Team team ->
+                final player = new Player(name: 'First Player', team: team)
+                player.contract = new Contract(salary: 1000G, player: player)
+                player.save()
+            }
         }
         manager.hibernateSession.clear()
     }
@@ -70,5 +77,33 @@ class AssociationSortReadOnlySessionSpec extends GrailsDataTckSpec<GrailsDataHib
         'findWhere'    | 'no sort'          | { -> [Team.findWhere([name: 'First Team'])] }
         'findWhere'    | 'a sort by name'   | { -> [Team.findWhere([name: 'First Team'], [sort: 'name'])] }
         'findWhere'    | 'a sort by a club' | { -> [Team.findWhere([name: 'First Team'], [sort: 'club.name'])] }
+    }
+
+    void 'list with #fetch in the fetch argument #paging in a read-only session without a transaction loads read-only instances'() {
+        when:
+        final List instances = query.call()
+
+        then: 'as without a join type'
+        instances.size() == size
+        instances.every { manager.hibernateSession.isReadOnly(it) }
+
+        when: 'the instances are renamed and a transaction commits'
+        instances.each { it.name = 'Renamed' }
+        Team.withTransaction { }
+        manager.hibernateSession.clear()
+
+        then: 'the change is not written'
+        Team.countByName('Renamed') == 0
+        Player.countByName('Renamed') == 0
+
+        where:
+        fetch                 | paging           | query                                                               || size
+        'a left join'         | 'and no page'    | { -> Team.list(fetch: [club: JoinType.LEFT]) }                      || 3
+        'a left join'         | 'and a page'     | { -> Team.list(fetch: [club: JoinType.LEFT], max: 10) }             || 3
+        'a left join'         | 'and a sort'     | { -> Team.list(fetch: [club: JoinType.LEFT], sort: 'name') }        || 3
+        'an inner join'       | 'and no page'    | { -> Team.list(fetch: [club: JoinType.INNER]) }                     || 2
+        'a nested path'       | 'and no page'    | { -> Player.list(fetch: ['team.club': 'join']) }                    || 3
+        'a nested path'       | 'and a page'     | { -> Player.list(fetch: ['team.club': 'join'], max: 10) }           || 3
+        'a fetch mode'        | 'and no page'    | { -> Team.list(fetch: [club: 'join']) }                             || 3
     }
 }

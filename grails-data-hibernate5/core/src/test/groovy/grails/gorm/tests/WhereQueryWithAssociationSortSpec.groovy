@@ -26,24 +26,13 @@ import grails.gorm.tests.entities.Team
 import org.apache.grails.data.hibernate5.core.GrailsDataHibernate5TckManager
 import org.apache.grails.data.testing.tck.base.GrailsDataTckSpec
 import org.hibernate.Hibernate
-import spock.lang.IgnoreIf
 import spock.lang.Issue
-import spock.lang.Requires
 
 import jakarta.persistence.criteria.JoinType
 
 class WhereQueryWithAssociationSortSpec extends GrailsDataTckSpec<GrailsDataHibernate5TckManager> {
 
-    /**
-     * Whether the specification runs with the {@code grails.gorm.leftJoinAssociationSort} setting, with which
-     * a sort by a property of an association joins the association with a left join
-     */
-    protected boolean isLeftJoinSort() {
-        false
-    }
-
     void setupSpec() {
-        manager.configuration['grails.gorm.leftJoinAssociationSort'] = leftJoinSort
         manager.registerDomainClasses(Club, Team, Player, Contract)
     }
 
@@ -110,8 +99,8 @@ class WhereQueryWithAssociationSortSpec extends GrailsDataTckSpec<GrailsDataHibe
         and: 'for a detached criteria'
         new DetachedCriteria(Team).build { like('name', '%First Team') }.sort('club.name').count() == expected
 
-        where: 'the sort leaves out the team without a club, unless the leftJoinAssociationSort setting is enabled'
-        expected = leftJoinSort ? 4 : 3
+        where: 'the sort keeps the team without a club'
+        expected = 4
     }
 
     void '#api sorted by #sort orders by the club, not by the team or the player'() {
@@ -267,7 +256,6 @@ class WhereQueryWithAssociationSortSpec extends GrailsDataTckSpec<GrailsDataHibe
         results*.name == ['Arsenal Player', 'Chelsea Player', 'MU Player']
     }
 
-    @Requires({ instance.leftJoinSort })
     void 'sort by #sort keeps a team without a club'() {
         given:
         saveTeamWithoutClub()
@@ -308,7 +296,6 @@ class WhereQueryWithAssociationSortSpec extends GrailsDataTckSpec<GrailsDataHibe
         JoinType.INNER || false
     }
 
-    @Requires({ instance.leftJoinSort })
     void 'a sort stored on the query keeps a team without a club'() {
         given:
         saveTeamWithoutClub()
@@ -388,7 +375,7 @@ class WhereQueryWithAssociationSortSpec extends GrailsDataTckSpec<GrailsDataHibe
 
         where:
         arguments                      || found
-        [:]                            || leftJoinSort
+        [:]                            || true
         [fetch: [club: JoinType.LEFT]] || true
         [fetch: [club: JoinType.INNER]] || false
     }
@@ -465,7 +452,6 @@ class WhereQueryWithAssociationSortSpec extends GrailsDataTckSpec<GrailsDataHibe
         results*.name == ['Arsenal First Team', 'Chelsea First Team', 'MU First Team']
     }
 
-    @Requires({ instance.leftJoinSort })
     void 'a paged list sorted by an association property counts the rows without the association'() {
         given:
         saveTeamWithoutClub()
@@ -480,7 +466,6 @@ class WhereQueryWithAssociationSortSpec extends GrailsDataTckSpec<GrailsDataHibe
         results.totalCount == 4
     }
 
-    @Requires({ instance.leftJoinSort })
     void 'sort by #sort #direction keeps a player whose team has no club'() {
         given:
         saveTeamWithoutClub()
@@ -574,7 +559,6 @@ class WhereQueryWithAssociationSortSpec extends GrailsDataTckSpec<GrailsDataHibe
         results*.name == ['Arsenal Player', 'MU Player']
     }
 
-    @Requires({ instance.leftJoinSort })
     void 'sort by a property of a collection keeps a team without players'() {
         given:
         new Team(club: Club.findByName('Arsenal'), name: 'Playerless First Team').save(failOnError: true, flush: true)
@@ -604,6 +588,30 @@ class WhereQueryWithAssociationSortSpec extends GrailsDataTckSpec<GrailsDataHibe
         results.first().players.size() == 3
     }
 
+    void 'a page of a static list that fetches the collection it sorts by holds the whole collection'() {
+        given:
+        saveSquad()
+
+        when: 'a static list pages through the teams, of which the squad is the fourth'
+        final listed = Team.list(max: 1, offset: 3, sort: 'players.name', fetch: [players: 'join'])
+
+        then:
+        listed*.name == ['Squad']
+        Hibernate.isInitialized(listed.first().players)
+        listed.first().players*.name.sort() == ['Squad Player A', 'Squad Player B', 'Squad Player C']
+
+        when: 'a where query pages through the rows of the sort, of which the squad has the fourth to the sixth'
+        manager.session.clear()
+        final paged = Team.where {
+            name ==~ '%'
+        }.list(max: 2, offset: 3, sort: 'players.name', fetch: [players: 'join'])
+
+        then: 'the collection holds the players of the rows of the page'
+        paged*.name.unique() == ['Squad']
+        Hibernate.isInitialized(paged.first().players)
+        paged.first().players*.name.sort() == ['Squad Player A', 'Squad Player B']
+    }
+
     void 'a sort by a property of a collection that is stored on the query does not fetch the collection'() {
         given:
         saveSquad()
@@ -627,7 +635,6 @@ class WhereQueryWithAssociationSortSpec extends GrailsDataTckSpec<GrailsDataHibe
         found.players.size() == 3
     }
 
-    @Requires({ instance.leftJoinSort })
     void 'sort by a property of a collection fetches the collection when fetch requests #fetch'() {
         given:
         saveSquad()

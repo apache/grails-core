@@ -480,16 +480,14 @@ public class GrailsHibernateQueryUtils {
                 Criteria subCriteria = findJoinCriteria(c, sortPath);
                 if (subCriteria == null) {
                     boolean requestedLeftJoin = isLeftJoinRequested(fetch, sortPath, a);
-                    boolean leftJoin = requestedLeftJoin || GrailsHibernateUtil.isLeftJoinAssociationSort(entity);
                     CriteriaImpl root = getRootCriteria(c);
                     boolean pagedCollection = requestedLeftJoin && a instanceof ToMany && root != null &&
                             (root.getMaxResults() != null || root.getFirstResult() != null && root.getFirstResult() > 0);
                     // A restricted left join is not a collection fetch in Hibernate. Keep the sort's
                     // rows while loading the complete collection separately when the query is paged.
-                    subCriteria = c.createCriteria(sortHead, null,
-                            leftJoin ? org.hibernate.sql.JoinType.LEFT_OUTER_JOIN : org.hibernate.sql.JoinType.INNER_JOIN,
+                    subCriteria = c.createCriteria(sortHead, null, org.hibernate.sql.JoinType.LEFT_OUTER_JOIN,
                             pagedCollection ? Restrictions.sqlRestriction("1=1") : null);
-                    if (leftJoin && a instanceof ToMany && GrailsHibernateUtil.keepsSortedCollectionUnfetched(c, sortPath)) {
+                    if (a instanceof ToMany && GrailsHibernateUtil.keepsSortedCollectionUnfetched(c, sortPath)) {
                         GrailsHibernateUtil.keepCollectionUnfetched(subCriteria);
                     }
                     cacheCriteriaByMapping(associatedEntity.getJavaClass(), subCriteria);
@@ -629,7 +627,7 @@ public class GrailsHibernateQueryUtils {
                 final Association<? extends Property> a = (Association<? extends Property>) property;
                 String sortPath = associationPath == null ? sortHead : associationPath + '.' + sortHead;
                 JoinType deferredFetchJoinType = deferredFetchJoinTypes.get(sortPath);
-                boolean leftJoin = deferredFetchJoinType != null ? deferredFetchJoinType == JoinType.LEFT : GrailsHibernateUtil.isLeftJoinAssociationSort(entity);
+                boolean leftJoin = deferredFetchJoinType == null || deferredFetchJoinType == JoinType.LEFT;
                 final Join join = getOrCreateSortJoin(queryRoot, sortHead, leftJoin);
                 PersistentEntity associatedEntity = a.getAssociatedEntity();
                 addOrderPossiblyNested(query, join, criteriaBuilder, associatedEntity, sortPath, sortTail, order, ignoreCase, deferredFetchJoinTypes); // Recurse on nested sort
@@ -640,10 +638,9 @@ public class GrailsHibernateQueryUtils {
     /**
      * Returns the join of an association for a sort: the join or the fetch that the query already has
      * for it, made by the {@code fetch} argument or by an earlier sort property, or, failing that, a
-     * new one, so that the association is joined once. Without the {@code leftJoinAssociationSort}
-     * setting, a new one is an inner join. With it, a new one is a left join, so that the sort keeps the
-     * rows where the association is null. A new one for an association whose fetch was deferred has the
-     * join type of that fetch. Fetches that would multiply bag elements are deferred
+     * new one, so that the association is joined once. A new one is a left join, so that the sort keeps
+     * the rows where the association is null, unless the association's fetch was deferred: it then has
+     * the join type of that fetch. Fetches that would multiply bag elements are deferred
      * before execution by {@link GrailsHibernateUtil#deferSortedCollectionFetches(CriteriaQuery)}.
      */
     @SuppressWarnings({"rawtypes", "unchecked"})

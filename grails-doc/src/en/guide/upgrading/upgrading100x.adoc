@@ -41,7 +41,7 @@ Once `grailsVersion` names Grails 10, the Grails wrapper is replaced with `./gra
 
 ==== 1. Upgrade to the Last Grails 9 Release First
 
-Upgrade the application to the last Grails 9 release before moving to Grails 10, following <<upgrading90x,Upgrading from Grails 8 to Grails 9>>. An application on Grails 8 or earlier upgrades one major version at a time.
+Upgrade the application to the last Grails 9 release before moving to Grails 10, following <<upgrading90x,Upgrading from Grails 8 to Grails 9>> and <<upgrading91x,Upgrading from Grails 9.0 to Grails 9.1>>. An application on Grails 8 or earlier upgrades one major version at a time.
 
 ==== 2. Defaults That Grails 9 Announced for Grails 10
 

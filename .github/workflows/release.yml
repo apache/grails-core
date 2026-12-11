@@ -22,6 +22,10 @@ env:
   DIST_NAME: apache-grails
   # to prevent throttling of the github api, include the github token in an environment variable since the build will check for it
   GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+  # A release is built without the configuration cache: with it, Gradle runs the tasks of one project
+  # concurrently, and a jar whose content depends on the order of two such tasks is not reproducible.
+  # The verification scripts in etc/bin build the same way (--no-configuration-cache).
+  GRADLE_OPTS: '-Dorg.gradle.configuration-cache=false'
   GRAILS_PUBLISH_RELEASE: 'true'
   PROJECT_DESC: >
     Grails is a powerful Groovy-based web application framework for the JVM,

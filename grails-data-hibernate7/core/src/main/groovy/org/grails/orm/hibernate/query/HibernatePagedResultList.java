@@ -45,6 +45,8 @@ public class HibernatePagedResultList extends grails.gorm.PagedResultList {
     private final int offset;
     // the count of the list of a static list, see countHqlOf
     private final String countHql;
+    // the template that counts the total of a criteria query, see getTotalCount
+    private final transient GrailsHibernateTemplate template;
 
     public HibernatePagedResultList(HibernateQuery query) {
         super(query);
@@ -52,6 +54,7 @@ public class HibernatePagedResultList extends grails.gorm.PagedResultList {
         this.max = resolveMax(query);
         this.offset = resolveOffset(query);
         this.countHql = null;
+        this.template = null;
     }
 
     public HibernatePagedResultList(Query query) {
@@ -60,6 +63,7 @@ public class HibernatePagedResultList extends grails.gorm.PagedResultList {
         this.max = resolveMax(query);
         this.offset = resolveOffset(query);
         this.countHql = countHqlOf(entity, query);
+        this.template = null;
     }
 
     public HibernatePagedResultList(GrailsHibernateTemplate template, GrailsHibernatePersistentEntity entity, Query query) {
@@ -68,6 +72,7 @@ public class HibernatePagedResultList extends grails.gorm.PagedResultList {
         this.max = resolveMax(query);
         this.offset = resolveOffset(query);
         this.countHql = countHqlOf(entity, query);
+        this.template = template;
     }
 
     public HibernatePagedResultList(GrailsHibernateTemplate template, PersistentEntity entity, Query query) {
@@ -82,6 +87,7 @@ public class HibernatePagedResultList extends grails.gorm.PagedResultList {
         this.totalCount = totalCount;
         this.resultList = resultList;
         this.countHql = null;
+        this.template = null;
     }
 
     public GrailsHibernatePersistentEntity getEntity() {
@@ -133,7 +139,10 @@ public class HibernatePagedResultList extends grails.gorm.PagedResultList {
                     newQuery.max(-1);
                     newQuery.clearOrders();
                     newQuery.projections().count();
-                    Number result = (Number) newQuery.singleResult();
+                    // in the template that the page was given, which flushes the session for the count as it does
+                    // for the count of the HQL query of a static list
+                    Number result = template != null ?
+                            (Number) template.execute(session -> newQuery.singleResult()) : (Number) newQuery.singleResult();
                     totalCount = result == null ? 0 : result.intValue();
                 }
             }

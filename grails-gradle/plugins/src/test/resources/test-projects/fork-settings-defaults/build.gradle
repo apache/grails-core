@@ -24,3 +24,55 @@ tasks.register('inspectSysProps') {
         println "HEAP_ARGS=${settings.get().heapArgs}"
     }
 }
+
+tasks.register('checkSysPropsLater', JavaExec) {
+    classpath = files()
+    mainClass = 'does.not.Matter'
+}
+
+tasks.register('inspectSysPropsSetByTheBuild') {
+    def seen = providers.provider {
+        def before = tasks.named('checkSysProps', JavaExec).get()
+        System.setProperty('grails.demo.later', 'set')
+        try {
+            def after = tasks.named('checkSysPropsLater', JavaExec).get()
+            [before, after].collect { JavaExec task ->
+                "SET_BY_THE_BUILD ${task.name}: demo.later=${task.systemProperties['demo.later']}".toString()
+            }
+        } finally {
+            System.clearProperty('grails.demo.later')
+        }
+    }
+    doLast {
+        seen.get().each { println(it) }
+    }
+}
+
+tasks.register('inspectNumberSetByTheBuild') {
+    def seen = providers.provider {
+        System.properties.put('grails.demo.number', 42)
+        try {
+            ['checkSysProps', 'runCommand', 'runScript'].collect { String name ->
+                def systemProperties = tasks.named(name, JavaExec).get().systemProperties
+                "NUMBER ${name}: demo.number=${systemProperties['demo.number']}, grails.demo.number=${systemProperties['grails.demo.number']}".toString()
+            }
+        } finally {
+            System.properties.remove('grails.demo.number')
+        }
+    }
+    doLast {
+        seen.get().each { println(it) }
+    }
+}
+
+tasks.register('inspectForwardedSysProps') {
+    def forwarded = providers.provider {
+        ['checkSysProps', 'runCommand', 'runScript'].collect { String name ->
+            def systemProperties = tasks.named(name, JavaExec).get().systemProperties
+            "FORWARDED ${name}: demo.greeting=${systemProperties['demo.greeting']}, grails.demo.greeting=${systemProperties['grails.demo.greeting']}".toString()
+        }
+    }
+    doLast {
+        forwarded.get().each { println(it) }
+    }
+}

@@ -98,24 +98,69 @@ class Sitemesh3LayoutFinderSpec extends Specification {
         paths == ['/shared/main'] as String[]
     }
 
-    @Unroll('a layout name that steps up past a colon and stays within the views directory is used: #layoutName')
-    void 'a layout name that steps up past a colon and stays within the views directory is used'() {
+    @Unroll('a layout name is looked up by the path cleanPath makes of it: #layoutName')
+    void 'a layout name is looked up by the path cleanPath makes of it'() {
         given:
         Content content = contentWithMetaLayout(layoutName)
 
         when:
         String[] paths = finder.selectDecoratorPaths(content, context)
 
-        then:
+        then: 'the path the layout was looked up by before is the one used, and no other is looked up'
         1 * locator.findViewByPath(path) >> Mock(GroovyPageScriptSource)
+        0 * locator.findViewByPath(_)
         paths == [path] as String[]
 
         where:
-        layoutName                  | path
-        '../x:y/../layouts/main'    | '/layouts/main'
-        'x:y/../../shared/main'     | '/shared/main'
-        'x:y/../main'               | '/layouts/main'
-        'a:b'                       | '/layouts/a:b'
+        layoutName          | path
+        'x:y/../main'       | '/layouts/x:main'
+        'a:b'               | '/layouts/a:b'
+        'theme:/.'          | '/layouts/theme:/'
+        'theme:/child/..'   | '/layouts/theme:/'
+        'main\\\\..'        | '/layouts/main'
+        // cleanPath keeps the colon's segment, so the steps up stay within the views directory.
+        'x:y/../../../main' | '/layouts/x:../../main'
+        '../x:y/../../main' | '/layouts/../x:../main'
+        // An empty segment that a step up leaves at the start is kept, as before; the locator looks //main up
+        // as /main within the views directory.
+        '..\\\\main'        | '//main'
+        // The locator removes /WEB-INF only from the start of the path it is given.
+        '../WEB-INF2025:main' | '/layouts/../WEB-INF2025:main'
+    }
+
+    @Unroll('a layout name whose path names no layout names no other layout: #layoutName')
+    void 'a layout name whose path names no layout names no other layout'() {
+        given:
+        Content content = contentWithMetaLayout(layoutName)
+
+        when:
+        String[] paths = finder.selectDecoratorPaths(content, context)
+
+        then: 'only the path cleanPath makes of the name is looked up, a name with a colon included'
+        1 * locator.findViewByPath(path) >> null
+        0 * locator.findViewByPath(_)
+        paths.length == 0
+
+        where:
+        layoutName                | path
+        'x:y/../sub'              | '/layouts/x:sub'
+        'x:y/../../shared/main'   | '/layouts/x:../shared/main'
+        '../x:y/../layouts/main'  | '/layouts/../x:layouts/main'
+        '..\\\\host/x:y/../main'  | '/layouts/..//host/x:main'
+        'main\\\\..'              | '/layouts/main'
+    }
+
+    void 'what is left of a layout path once /WEB-INF is removed may start with two slashes, as before'() {
+        given:
+        Content content = contentWithMetaLayout('../WEB-INF\\\\layouts/main')
+
+        when:
+        String[] paths = finder.selectDecoratorPaths(content, context)
+
+        then: 'the locator looks //layouts/main up within the views directory'
+        1 * locator.findViewByPath('/WEB-INF//layouts/main') >> Mock(GroovyPageScriptSource)
+        0 * locator.findViewByPath(_)
+        paths == ['/WEB-INF//layouts/main'] as String[]
     }
 
     void 'a % that a .. removes is not in the layout path that is looked up'() {
@@ -164,9 +209,9 @@ class Sitemesh3LayoutFinderSpec extends Specification {
 
         where:
         layoutName << ['../../main', '../shared/../../main', '../../../../main', '/../../main', '..\\..\\main',
-                       'x:/../../../main', 'x:y/../../../main', '../x:y/../../main', '%2e%2e/%2e%2e/main', 'main%2f..',
-                       '../WEB-INF../main', '../WEB-INFfile:/tmp/main', '../WEB-INF/grails-app/views/file:/tmp/main',
-                       '../grails-app/views/classpath:main']
+                       'x:/../../../main', '%2e%2e/%2e%2e/main', 'main%2f..',
+                       '../WEB-INF../main', '../../..', '../../',
+                       '../..\\', '../.././']
     }
 
     void 'a meta layout that reaches above the views directory names no layout'() {

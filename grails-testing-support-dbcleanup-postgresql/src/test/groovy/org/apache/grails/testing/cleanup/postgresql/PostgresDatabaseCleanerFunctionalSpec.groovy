@@ -53,7 +53,13 @@ class PostgresDatabaseCleanerFunctionalSpec extends Specification {
     GenericContainer postgresContainer
 
     static PostgresContainerHolder setupContainerHolder() {
-        DockerImageName image = DockerImageName.parse('postgres:15-alpine')
+        // The tag is the postgresContainerVersion Gradle property, which the build passes to the test JVM
+        String version = System.getProperty('postgresContainerVersion')
+        if (!version?.trim()) {
+            throw new IllegalStateException('The postgresContainerVersion system property is missing or blank: ' +
+                    'run the specs through Gradle, which sets it from gradle.properties')
+        }
+        DockerImageName image = DockerImageName.parse("postgres:${version}")
         new PostgresContainerHolder(image)
     }
 

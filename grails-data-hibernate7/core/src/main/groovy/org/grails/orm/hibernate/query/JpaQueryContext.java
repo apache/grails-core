@@ -42,7 +42,6 @@ public class JpaQueryContext implements Cloneable, QueryPathContext {
     private final AliasRegistry aliasRegistry;
     private final JoinTracker joinTracker;
     private final ExpressionResolver resolver;
-    private boolean leftJoinSort;
     private final Map<ParameterExpression<?>, Object> parameterValues = new LinkedHashMap<>();
     private final Map<String, Expression<?>> selectionAliases = new HashMap<>();
     private JpaQueryContext parent;
@@ -105,10 +104,6 @@ public class JpaQueryContext implements Cloneable, QueryPathContext {
                 new JoinTracker(parent != null ? parent.getJoinTracker() : null, root);
         this.aliasRegistry = new AliasRegistry(parent != null ? parent.getAliasRegistry() : null);
         this.resolver = new ExpressionResolver(aliasRegistry, joinTracker);
-        if (parent != null) {
-            this.resolver.setLeftJoinSort(parent.leftJoinSort);
-            this.leftJoinSort = parent.leftJoinSort;
-        }
         if (aliases != null) {
             for (HibernateAlias alias : aliases) {
                 aliasRegistry.define(alias.alias(), alias);
@@ -117,16 +112,6 @@ public class JpaQueryContext implements Cloneable, QueryPathContext {
         if (root != null) {
             this.joinTracker.addJoin("root", root);
         }
-    }
-
-    /**
-     * Sets whether an association that is joined only for a sort is joined with a left join, as the
-     * {@code grails.gorm.leftJoinAssociationSort} setting requests. The contexts of the blocks and the
-     * subqueries that are created from this one take it over.
-     */
-    void setLeftJoinSort(boolean leftJoinSort) {
-        this.leftJoinSort = leftJoinSort;
-        this.resolver.setLeftJoinSort(leftJoinSort);
     }
 
     protected JoinTracker getJoinTracker() {
@@ -243,8 +228,8 @@ public class JpaQueryContext implements Cloneable, QueryPathContext {
 
     /**
      * Returns the expression that an order of this query sorts by. Unlike
-     * {@link #getFullyQualifiedExpression(String)}, each association on the path is joined explicitly, as the
-     * {@code grails.gorm.leftJoinAssociationSort} setting says: see {@link ExpressionResolver}.
+     * {@link #getFullyQualifiedExpression(String)}, each association on the path is joined explicitly: see
+     * {@link ExpressionResolver}.
      *
      * @param path the property path of the order
      * @param endsWithForeignKey whether the last two attributes of the path are an association and its

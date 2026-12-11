@@ -109,6 +109,15 @@ abstract class GrailsDataTckManager {
         false
     }
 
+    /**
+     * Whether a "not equal" comparison matches the rows that have no value for the property.
+     * The answer is a native property of the store, because nothing in the documentation defines
+     * {@code !=} for a null: a SQL database leaves those rows out, MongoDB returns them.
+     */
+    boolean notEqualMatchesNullRows() {
+        true
+    }
+
     void setupMultiDataSource(Class... domainClasses) {
         // noop - override in implementations that support multiple datasources
     }

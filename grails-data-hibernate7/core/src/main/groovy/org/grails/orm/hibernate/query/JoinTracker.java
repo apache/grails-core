@@ -112,6 +112,15 @@ public class JoinTracker {
         return owner.plan == null ? null : owner.plan.typeOf(key(path));
     }
 
+    /**
+     * Plans a join type for a path relative to this scope that the criteria of the whole query decided none for.
+     */
+    void planIfUndecided(String path, JoinType joinType) {
+        if (owner.plan != null && plannedType(path) == null) {
+            owner.plan.override(key(path), joinType);
+        }
+    }
+
     public From<?, ?> getRoot() {
         return root;
     }
