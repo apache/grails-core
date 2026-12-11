@@ -27,11 +27,12 @@ import uk.org.webcompere.systemstubs.stream.SystemErr
 import java.nio.charset.StandardCharsets
 import java.nio.file.Files
 import java.nio.file.Path
+import java.util.concurrent.ThreadLocalRandom
 
 class GrailsUpdaterSpec extends Specification {
 
-    private static final String VERSION = '7.0.0'
     private static final byte[] JAR_CONTENT = ('wrapper jar content ' * 1000).getBytes(StandardCharsets.UTF_8)
+    private static final byte[] LOCAL_JAR_CONTENT = ('local wrapper jar content ' * 1000).getBytes(StandardCharsets.UTF_8)
 
     private static final String HOST = '127.0.0.1'
 
@@ -46,6 +47,12 @@ class GrailsUpdaterSpec extends Specification {
 
     @AutoCleanup
     ServerSocket proxy = new ServerSocket(0, 10, InetAddress.getByName(HOST))
+
+    /**
+     * A version of its own for every feature, so the downloads another wrapper or test run leaves in the shared
+     * temporary directory are not taken for the downloads of this one.
+     */
+    String version = "7.0.${ThreadLocalRandom.current().nextInt(1_000_000, Integer.MAX_VALUE)}"
 
     String errors
 
@@ -83,38 +90,58 @@ class GrailsUpdaterSpec extends Specification {
         errors.contains("java.io.IOException: Download size mismatch for the Grails wrapper jar: received ${JAR_CONTENT.length.intdiv(4)} of ${JAR_CONTENT.length} bytes")
     }
 
+    def "a wrapper jar whose download ends early is downloaded from the next repository"() {
+        given:
+        serve(JAR_CONTENT.length.intdiv(4))
+        publishToLocalRepository()
+
+        when:
+        boolean updated = update("${repositoryUrl()};${localRepository}")
+
+        then:
+        updated
+        installedJar().toFile().bytes == LOCAL_JAR_CONTENT
+        downloadsInTempDirectory() == downloadsBefore
+        errors.contains("There was an error downloading the wrapper jar from [${repositoryUrl()}/org/apache/grails/grails-cli]")
+        errors.contains("java.io.IOException: Download size mismatch for the Grails wrapper jar: received ${JAR_CONTENT.length.intdiv(4)} of ${JAR_CONTENT.length} bytes")
+    }
+
     def "a wrapper jar in a local repository is installed"() {
         given:
-        Path jar = localRepository.resolve("org/apache/grails/grails-cli/${VERSION}/grails-cli-${VERSION}-all.jar")
-        Files.createDirectories(jar.parent)
-        Files.write(jar, JAR_CONTENT)
+        publishToLocalRepository()
 
         when:
         boolean updated = update(localRepository.toString())
 
         then:
         updated
-        installedJar().toFile().bytes == JAR_CONTENT
+        installedJar().toFile().bytes == LOCAL_JAR_CONTENT
+    }
+
+    private void publishToLocalRepository() {
+        Path jar = localRepository.resolve("org/apache/grails/grails-cli/${version}/grails-cli-${version}-all.jar")
+        Files.createDirectories(jar.parent)
+        Files.write(jar, LOCAL_JAR_CONTENT)
     }
 
     private String repositoryUrl() {
         "http://${HOST}:${repository.localPort}"
     }
 
-    private boolean update(String repositoryUrl = repositoryUrl()) {
+    private boolean update(String repositoryUrls = repositoryUrl()) {
         boolean updated = false
         SystemErr systemErr = new SystemErr()
         systemErr.execute {
             // the default repositories are consulted after the overridden one; a proxy that refuses every connection,
             // and that only the test repository bypasses, keeps them off the network
             new SystemProperties(
-                    'grails.repo.url', repositoryUrl,
+                    'grails.repo.url', repositoryUrls,
                     'https.proxyHost', HOST,
                     'https.proxyPort', proxy.localPort as String,
                     'http.nonProxyHosts', HOST
             ).execute {
-                GrailsVersion version = new GrailsVersion(VERSION)
-                updated = new GrailsUpdater([version.releaseType] as LinkedHashSet<GrailsReleaseType>, version, grailsHome.toString()).update()
+                GrailsVersion grailsVersion = new GrailsVersion(version)
+                updated = new GrailsUpdater([grailsVersion.releaseType] as LinkedHashSet<GrailsReleaseType>, grailsVersion, grailsHome.toString()).update()
             }
         }
         errors = systemErr.text
@@ -122,14 +149,15 @@ class GrailsUpdaterSpec extends Specification {
     }
 
     private Path installedJar() {
-        grailsHome.resolve("wrapper/${VERSION}/grails-cli-${VERSION}-all.jar")
+        grailsHome.resolve("wrapper/${version}/grails-cli-${version}-all.jar")
     }
 
     /**
-     * The files the updater has downloaded to the temporary directory of the JVM and neither installed nor deleted.
+     * The files the updater has downloaded for the version of this feature to the temporary directory of the JVM and
+     * neither installed nor deleted.
      */
-    private static Set<String> downloadsInTempDirectory() {
-        new File(System.getProperty('java.io.tmpdir')).list().findAll { it.startsWith("grails-cli-${VERSION}-all") } as Set<String>
+    private Set<String> downloadsInTempDirectory() {
+        new File(System.getProperty('java.io.tmpdir')).list().findAll { it.startsWith("grails-cli-${version}-all") } as Set<String>
     }
 
     /**
