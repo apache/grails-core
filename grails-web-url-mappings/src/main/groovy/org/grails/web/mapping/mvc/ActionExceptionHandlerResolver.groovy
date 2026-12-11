@@ -35,6 +35,9 @@ import org.springframework.http.MediaType
 import org.springframework.web.ErrorResponse
 import org.springframework.web.HttpMediaTypeNotAcceptableException
 import org.springframework.web.accept.ContentNegotiationManager
+import org.springframework.web.accept.ContentNegotiationStrategy
+import org.springframework.web.accept.HeaderContentNegotiationStrategy
+import org.springframework.web.accept.ParameterContentNegotiationStrategy
 import org.springframework.web.context.request.ServletWebRequest
 import org.springframework.web.context.request.async.AsyncRequestTimeoutException
 import org.springframework.web.filter.ServerHttpObservationFilter
@@ -80,6 +83,12 @@ class ActionExceptionHandlerResolver implements HandlerExceptionResolver, Ordere
 
     /** The name of the bean Spring MVC's content negotiation manager is. */
     private static final String MVC_CONTENT_NEGOTIATION_MANAGER = 'mvcContentNegotiationManager'
+
+    /** The parameter a request names its format with. */
+    private static final String FORMAT_PARAMETER = 'format'
+
+    /** Reads the {@code Accept} header as the client sent it. */
+    private static final HeaderContentNegotiationStrategy ACCEPT_HEADER = new HeaderContentNegotiationStrategy()
 
     /** Logs a client that went away while a problem was written, in a category of its own, as Spring MVC does. */
     private static final DisconnectedClientHelper DISCONNECTED_CLIENTS =
@@ -211,23 +220,66 @@ class ActionExceptionHandlerResolver implements HandlerExceptionResolver, Ordere
      * Whether the application's error page is what the client asks for: the format Grails resolves for the response,
      * from a {@code format} parameter or the {@code Accept} header, or else, where that is any format, as for a browser
      * whose {@code Accept} header {@code grails.mime.disable.accept.header.userAgents} disregards, whether the first
-     * concrete type of the {@code Accept} header is HTML, as Spring MVC decides to render a problem as a view.
+     * concrete type of the {@code Accept} header is HTML, as Spring MVC decides to render a problem as a view. With
+     * {@code grails.mime.negotiation.spring} Spring MVC's content negotiation manager disregards the header of such a
+     * browser too, so the header is then read as the client sent it, also ahead of the application's default content
+     * type, which Grails resolves the format from where the header is disregarded.
      */
     private boolean prefersHtml(HttpServletRequest request) {
         GrailsWebRequest webRequest = GrailsWebRequest.lookup(request)
         MimeType format = webRequest != null ? applicationContext.getBeanProvider(MimeTypeResolver).getIfAvailable()
                 ?.resolveResponseMimeType(webRequest) : null
-        if (format != null && format.extension != MimeType.ALL.extension) {
-            return format.extension == MimeType.HTML.extension
-        }
+        boolean formatResolved = format != null && format.extension != MimeType.ALL.extension
+        boolean htmlFormat = formatResolved && format.extension == MimeType.HTML.extension
+        List<MediaType> resolved
+        MediaType disregarded
         try {
-            MediaType first = contentNegotiationManager().resolveMediaTypes(new ServletWebRequest(request))
-                    .find { MediaType type -> type.concrete }
-            return first != null && MediaType.TEXT_HTML.isCompatibleWith(first)
+            ServletWebRequest servletWebRequest = new ServletWebRequest(request)
+            ContentNegotiationManager manager = contentNegotiationManager()
+            resolved = manager.resolveMediaTypes(servletWebRequest)
+            disregarded = firstConcreteType(disregardedAcceptHeader(manager, servletWebRequest))
         }
         catch (HttpMediaTypeNotAcceptableException ignored) {
-            return false
+            return htmlFormat
         }
+        if (formatResolved && (disregarded == null || !isNegotiated(format, request))) {
+            return htmlFormat
+        }
+        MediaType first = disregarded != null ? disregarded : firstConcreteType(resolved)
+        return first != null && MediaType.TEXT_HTML.isCompatibleWith(first)
+    }
+
+    /**
+     * Whether a format is the one Grails negotiated for the request, as from the application's default content type, rather
+     * than one {@code withFormat} selected.
+     */
+    private static boolean isNegotiated(MimeType format, HttpServletRequest request) {
+        MimeType[] negotiated = (MimeType[]) request.getAttribute(GrailsApplicationAttributes.RESPONSE_FORMATS)
+        return negotiated && negotiated[0].extension == format.extension
+    }
+
+    /**
+     * The media types of the {@code Accept} header as the client sent it, where the manager reads the header but resolves
+     * any type from it, unless a strategy ahead of it, such as one that reads a parameter, resolves the request; any type
+     * otherwise. The {@code format} parameter is not read again, since Grails reads it ahead of Spring MVC's strategies.
+     */
+    private static List<MediaType> disregardedAcceptHeader(ContentNegotiationManager manager, ServletWebRequest request) {
+        for (ContentNegotiationStrategy strategy in manager.strategies) {
+            if (strategy instanceof ParameterContentNegotiationStrategy && strategy.parameterName == FORMAT_PARAMETER) {
+                continue
+            }
+            if (strategy.resolveMediaTypes(request) != ContentNegotiationStrategy.MEDIA_TYPE_ALL_LIST) {
+                break
+            }
+            if (strategy instanceof HeaderContentNegotiationStrategy) {
+                return ACCEPT_HEADER.resolveMediaTypes(request)
+            }
+        }
+        return ContentNegotiationStrategy.MEDIA_TYPE_ALL_LIST
+    }
+
+    private static MediaType firstConcreteType(List<MediaType> mediaTypes) {
+        return mediaTypes.find { MediaType type -> type.concrete }
     }
 
     private ContentNegotiationManager contentNegotiationManager() {
