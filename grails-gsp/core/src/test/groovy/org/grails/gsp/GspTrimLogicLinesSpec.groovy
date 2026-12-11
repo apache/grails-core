@@ -25,6 +25,8 @@ import spock.lang.Unroll
 
 class GspTrimLogicLinesSpec extends Specification {
 
+    static final String TRIM = '<%@ page trimLogicLines="true" %>\n'
+
     GroovyPagesTemplateEngine engine
 
     void setup() {
@@ -279,6 +281,71 @@ ${'fine'}
         IllegalStateException e = thrown()
         StackTraceElement frame = e.stackTrace.find { StackTraceElement element -> element.className == 'lines_page' }
         template.metaInfo.lineNumbers[frame.lineNumber - 1] == 7
+    }
+
+    @Unroll
+    void "an error #where of a page that trims its logic lines names its line"() {
+        when: 'it names a class there is not'
+        render(source.replace('FAIL', 'new no.such.Thing()'), [:])
+
+        then:
+        GroovyPagesException e = thrown()
+        e.lineNumber == line
+
+        when: 'it calls a method there is not'
+        GroovyPageTemplate template = (GroovyPageTemplate) engine.createTemplate(source.replace('FAIL', '[].nope()'), "runtime${source.hashCode().abs()}")
+        template.make([:]).writeTo(new StringWriter())
+
+        then: 'the line of the page class in the stack trace is the one of the page in the table of lines, as a view maps it'
+        MissingMethodException m = thrown()
+        StackTraceElement frame = m.stackTrace.find { StackTraceElement element -> element.className == template.metaInfo.pageClass.name }
+        template.metaInfo.lineNumbers[frame.lineNumber - 1] == line
+
+        where:
+        where                                                  | source                                                                        || line
+        'in a scriptlet on a line of its own'                  | TRIM + '<% FAIL %>\nthree\n'                                                  || 2
+        'in a scriptlet with Windows line breaks'              | TRIM + '<% int a = 1 %>\r\n<% FAIL %>\r\nfour\r\n'                            || 3
+        'in a scriptlet in braces on a line of its own'        | TRIM + '%{ FAIL }%\nthree\n'                                                  || 2
+        'in the first scriptlet of a line of two'              | TRIM + '<% FAIL %> <% int a = 1 %>\nthree\n'                                  || 2
+        'in the last scriptlet of a line of two'               | TRIM + '<% int a = 1 %> <% FAIL %>\nthree\n'                                  || 2
+        'in a scriptlet with a comment after it'               | TRIM + '<% FAIL %> <%-- comment --%>\nthree\n'                                || 2
+        'in a scriptlet that ends in a comment'                | TRIM + '<% FAIL // comment %>\nthree\n'                                       || 2
+        'on a later line of a scriptlet of several lines'      | TRIM + '<%\n int a = 1\n FAIL\n%>\nsix\n'                                     || 4
+        'on the last line of a scriptlet of several lines'     | TRIM + '<% int a = 1\n FAIL %>\nfour\n'                                       || 3
+        'in a scriptlet after a comment of several lines'      | TRIM + '<%-- a\n b --%>\n<% FAIL %>\nfive\n'                                  || 4
+        'in a scriptlet on the last line, with a line break'   | TRIM + 'two\n<% FAIL %>\n'                                                    || 3
+        'in a scriptlet on the last line, with no line break'  | TRIM + 'two\n<% FAIL %>'                                                      || 3
+    }
+
+    @Unroll
+    void "an expression after logic lines and comments that #what names its line"() {
+        when:
+        render(TRIM + '<% int a = 1 %>\n<%-- comment --%>\n%{-- comment --}%\n${' + expression + '}\nsix\n', [:])
+
+        then:
+        GroovyPagesException e = thrown()
+        e.lineNumber == 5
+
+        where:
+        what                    | expression
+        'does not compile'      | 'new no.such.Thing()'
+        'fails when it runs'    | '[].nope()'
+    }
+
+    @Unroll
+    void "a tag that is never closed, in a page that ends with a logic line #ending, names the last line"() {
+        when:
+        engine.createTemplate(TRIM + '<g:if test="${true}">\n<% int a = 1 %>' + lineBreak, "unclosed${lineBreak.length()}")
+
+        then:
+        GrailsTagException e = thrown()
+        e.lineNumber == 3
+
+        where:
+        ending                      | lineBreak
+        'without a line break'      | ''
+        'with a line break'         | '\n'
+        'with a Windows line break' | '\r\n'
     }
 
     void "a statically compiled page declaring its model trims its logic lines too"() {
