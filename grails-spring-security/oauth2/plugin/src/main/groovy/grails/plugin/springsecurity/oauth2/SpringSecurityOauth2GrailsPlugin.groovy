@@ -30,7 +30,7 @@ class SpringSecurityOauth2GrailsPlugin extends Plugin {
 
     // the version or versions of Grails the plugin is designed for
     def grailsVersion = '7.0.0 > *'
-    List loadAfter = ['spring-security-core']
+    List loadAfter = ['springSecurityCore']
 
     // TODO Fill in these fields
     def title = 'Spring Security Oauth2' // Headline display name of the plugin
