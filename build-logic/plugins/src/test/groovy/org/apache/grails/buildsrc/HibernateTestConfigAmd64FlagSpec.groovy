@@ -43,7 +43,9 @@ class HibernateTestConfigAmd64FlagSpec extends Specification {
     Path projectDir
 
     private void project(String configuration) {
-        String script = HibernateTestConfigAmd64FlagSpec.getResource("/shared-test-configurations/${configuration}").text
+        URL staged = HibernateTestConfigAmd64FlagSpec.getResource("/shared-test-configurations/${configuration}")
+        assert staged != null: "${configuration} is not staged as a test resource: processTestResources copies it from gradle/"
+        String script = staged.text
         projectDir.resolve('shared-test-config.gradle').toFile().text = script
         projectDir.resolve('settings.gradle').toFile().text = "rootProject.name = 'fixture'\n"
         projectDir.resolve('build.gradle').toFile().text = """
@@ -51,6 +53,7 @@ class HibernateTestConfigAmd64FlagSpec extends Specification {
                 id 'java'
             }
             repositories {
+                // the worker test needs the JUnit launcher, so this spec needs access to Maven Central, as the build itself does
                 mavenCentral()
             }
             ext {
