@@ -22,6 +22,8 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.net.HttpURLConnection;
 import java.net.URL;
+import java.nio.channels.Channels;
+import java.nio.channels.FileChannel;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Collections;
@@ -189,8 +191,15 @@ public class GrailsUpdater {
                 if (!jarFile.exists()) {
                     throw new IllegalStateException("Could not determine local metadata file from local maven repository: " + jarFile.getAbsolutePath() + " does not exist");
                 }
-                inputStream = Files.newInputStream(jarFile.toPath());
-                contentLength = jarFile.length();
+                // the size is read from the file that was opened, which a jar that replaces it in the repository does not change
+                FileChannel channel = FileChannel.open(jarFile.toPath());
+                try {
+                    contentLength = channel.size();
+                } catch (IOException e) {
+                    channel.close();
+                    throw e;
+                }
+                inputStream = Channels.newInputStream(channel);
             } else {
                 HttpURLConnection conn = createHttpURLConnection(wrapperUrl);
                 contentLength = conn.getContentLengthLong();
@@ -247,7 +256,7 @@ public class GrailsUpdater {
             System.out.print("\n");
 
             if (expectedSize >= 0 && totalBytesRead != expectedSize) {
-                throw new IOException("Incomplete download of the Grails wrapper jar: received " + totalBytesRead + " of " + expectedSize + " bytes");
+                throw new IOException("Download size mismatch for the Grails wrapper jar: received " + totalBytesRead + " of " + expectedSize + " bytes");
             }
         }
     }

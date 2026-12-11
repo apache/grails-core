@@ -22,6 +22,7 @@ import spock.lang.AutoCleanup
 import spock.lang.Specification
 import spock.lang.TempDir
 import uk.org.webcompere.systemstubs.properties.SystemProperties
+import uk.org.webcompere.systemstubs.stream.SystemErr
 
 import java.nio.charset.StandardCharsets
 import java.nio.file.Files
@@ -32,14 +33,25 @@ class GrailsUpdaterSpec extends Specification {
     private static final String VERSION = '7.0.0'
     private static final byte[] JAR_CONTENT = ('wrapper jar content ' * 1000).getBytes(StandardCharsets.UTF_8)
 
+    private static final String HOST = '127.0.0.1'
+
     @TempDir
     Path grailsHome
 
-    @AutoCleanup
-    ServerSocket repository = new ServerSocket(0, 10, InetAddress.loopbackAddress)
+    @TempDir
+    Path localRepository
 
     @AutoCleanup
-    ServerSocket unreachable = new ServerSocket(0, 10, InetAddress.loopbackAddress)
+    ServerSocket repository = new ServerSocket(0, 10, InetAddress.getByName(HOST))
+
+    @AutoCleanup
+    ServerSocket proxy = new ServerSocket(0, 10, InetAddress.getByName(HOST))
+
+    String errors
+
+    def setup() {
+        refuseConnections()
+    }
 
     def "a wrapper jar that is downloaded completely is installed"() {
         given:
@@ -63,26 +75,65 @@ class GrailsUpdaterSpec extends Specification {
         then:
         !updated
         !Files.exists(installedJar())
+        errors.contains("There was an error downloading the wrapper jar from [${repositoryUrl()}/org/apache/grails/grails-cli]")
+        errors.contains("java.io.IOException: Download size mismatch for the Grails wrapper jar: received ${JAR_CONTENT.length.intdiv(4)} of ${JAR_CONTENT.length} bytes")
     }
 
-    private boolean update() {
+    def "a wrapper jar in a local repository is installed"() {
+        given:
+        Path jar = localRepository.resolve("org/apache/grails/grails-cli/${VERSION}/grails-cli-${VERSION}-all.jar")
+        Files.createDirectories(jar.parent)
+        Files.write(jar, JAR_CONTENT)
+
+        when:
+        boolean updated = update(localRepository.toString())
+
+        then:
+        updated
+        installedJar().toFile().bytes == JAR_CONTENT
+    }
+
+    private String repositoryUrl() {
+        "http://${HOST}:${repository.localPort}"
+    }
+
+    private boolean update(String repositoryUrl = repositoryUrl()) {
         boolean updated = false
-        // the default repositories are consulted after the overridden one; a closed local port keeps them off the network
-        int closedPort = unreachable.localPort
-        unreachable.close()
-        new SystemProperties(
-                'grails.repo.url', "http://127.0.0.1:${repository.localPort}".toString(),
-                'https.proxyHost', '127.0.0.1',
-                'https.proxyPort', closedPort as String
-        ).execute {
-            GrailsVersion version = new GrailsVersion(VERSION)
-            updated = new GrailsUpdater([version.releaseType] as LinkedHashSet<GrailsReleaseType>, version, grailsHome.toString()).update()
+        SystemErr systemErr = new SystemErr()
+        systemErr.execute {
+            // the default repositories are consulted after the overridden one; a proxy that refuses every connection,
+            // and that only the test repository bypasses, keeps them off the network
+            new SystemProperties(
+                    'grails.repo.url', repositoryUrl,
+                    'https.proxyHost', HOST,
+                    'https.proxyPort', proxy.localPort as String,
+                    'http.nonProxyHosts', HOST
+            ).execute {
+                GrailsVersion version = new GrailsVersion(VERSION)
+                updated = new GrailsUpdater([version.releaseType] as LinkedHashSet<GrailsReleaseType>, version, grailsHome.toString()).update()
+            }
         }
+        errors = systemErr.text
         updated
     }
 
     private Path installedJar() {
         grailsHome.resolve("wrapper/${VERSION}/grails-cli-${VERSION}-all.jar")
+    }
+
+    /**
+     * Closes every connection to the proxy as soon as it is accepted. The port stays bound, so nothing else can listen on it.
+     */
+    private void refuseConnections() {
+        Thread.startDaemon {
+            while (!proxy.closed) {
+                try {
+                    proxy.accept().close()
+                } catch (IOException ignored) {
+                    // the server socket was closed
+                }
+            }
+        }
     }
 
     /**
