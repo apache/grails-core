@@ -79,6 +79,11 @@ public class ExpressionResolver {
             cleanPath = cleanPath.substring(5);
         }
 
+        // A property path of this query's entity stays that path when its first name is also the alias of the root
+        if (isRootAliasAndPath(cleanPath)) {
+            return sharedPath("", joinTracker.getRoot(), cleanPath);
+        }
+
         // 0. A name without a dot that the entity of this scope has as a property is that property, whatever an
         // enclosing query calls its own alias or joins by that name: the alias is reached by qualifying it, as in
         // alias.property
@@ -128,6 +133,22 @@ public class ExpressionResolver {
 
         // 6. Fallback to Root path resolution
         return sharedPath("", joinTracker.getRoot(), cleanPath);
+    }
+
+    /**
+     * Whether the name is the alias this query declares for its root.
+     */
+    private boolean isRootAlias(String name) {
+        return aliasRegistry.isOwnRealized(name) && aliasRegistry.getRealized(name) == joinTracker.getRoot();
+    }
+
+    /**
+     * Whether the path starts with the alias of the root and is also a property path of the root, as
+     * {@code author.name} is in a query of books whose alias is {@code author}.
+     */
+    private boolean isRootAliasAndPath(String path) {
+        int dot = path.indexOf('.');
+        return isRootAlias(dot < 0 ? path : path.substring(0, dot)) && getPath(joinTracker.getRoot(), path) != null;
     }
 
     /**
@@ -183,7 +204,9 @@ public class ExpressionResolver {
         String associationPath = "";
         int first = 0;
         HibernateAlias definition = aliasRegistry.getDefinition(tokens[0]);
-        if (definition != null && definition.explicit() || definition == null && aliasRegistry.hasRealized(tokens[0])) {
+        // a path of the queried class stays that path when its first name is also the alias of the root, as in resolve
+        if (!isRootAliasAndPath(cleanPath) &&
+                (definition != null && definition.explicit() || definition == null && aliasRegistry.hasRealized(tokens[0]))) {
             if (!(resolveFromAlias(tokens[0], null) instanceof From<?, ?> aliased)) {
                 return resolve(path);
             }
@@ -380,6 +403,9 @@ public class ExpressionResolver {
      * dotted property below it continues from that join and is not routed through the join the path belongs to.
      */
     private String aliasPath(String alias) {
+        if (isRootAlias(alias)) {
+            return "";
+        }
         HibernateAlias def = aliasRegistry.getDefinition(alias);
         if (def == null || def.path() == null || def.path().contains(HibernateCriteriaBuilder.ALIAS_SEPARATOR)) {
             return null;
