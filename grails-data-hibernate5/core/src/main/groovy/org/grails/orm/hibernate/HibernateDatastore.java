@@ -668,7 +668,20 @@ public class HibernateDatastore extends AbstractHibernateDatastore implements Me
             }
         };
         DefaultConnectionSource<DataSource, DataSourceSettings> dataSourceConnectionSource = new DefaultConnectionSource<>(schemaName, dataSource, tenantSettings.getDataSource());
-        ConnectionSource<SessionFactory, HibernateConnectionSourceSettings> connectionSource = factory.create(schemaName, dataSourceConnectionSource, tenantSettings);
+        ConnectionSource<SessionFactory, HibernateConnectionSourceSettings> connectionSource;
+        try {
+            connectionSource = factory.create(schemaName, dataSourceConnectionSource, tenantSettings);
+        }
+        catch (org.hibernate.MappingException e) {
+            if (e.getMessage() == null || !e.getMessage().contains("unmapped class")) {
+                // another mapping failure keeps its type and its message
+                throw e;
+            }
+            // Hibernate cannot map the entities that the schema holds, as when an association of a MultiTenant entity refers to an
+            // entity that no connection mapping the owner maps. The message of Hibernate names the table and the class only.
+            throw new ConfigurationException("Multi-tenancy mode SCHEMA could not map the tenant schema [" + schemaName + "]: " + e.getMessage() +
+                    ". Map the target of an association from a MultiTenant entity on every connection that maps the owner: make it MultiTenant without excluding a tenant schema, or give it datasource 'ALL' or name each schema (the names are case-sensitive, and the default connection is DEFAULT). Or use the DISCRIMINATOR multi-tenancy mode.", e);
+        }
         SingletonConnectionSources<SessionFactory, HibernateConnectionSourceSettings> singletonConnectionSources = new SingletonConnectionSources<>(connectionSource, connectionSources.getBaseConfiguration());
         HibernateDatastore childDatastore = new HibernateDatastore(singletonConnectionSources, (HibernateMappingContext) mappingContext, eventPublisher) {
             @Override
