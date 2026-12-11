@@ -49,7 +49,10 @@ class GrailsUpdaterSpec extends Specification {
 
     String errors
 
+    Set<String> downloadsBefore
+
     def setup() {
+        downloadsBefore = downloadsInTempDirectory()
         refuseConnections()
     }
 
@@ -75,6 +78,7 @@ class GrailsUpdaterSpec extends Specification {
         then:
         !updated
         !Files.exists(installedJar())
+        downloadsInTempDirectory() == downloadsBefore
         errors.contains("There was an error downloading the wrapper jar from [${repositoryUrl()}/org/apache/grails/grails-cli]")
         errors.contains("java.io.IOException: Download size mismatch for the Grails wrapper jar: received ${JAR_CONTENT.length.intdiv(4)} of ${JAR_CONTENT.length} bytes")
     }
@@ -119,6 +123,13 @@ class GrailsUpdaterSpec extends Specification {
 
     private Path installedJar() {
         grailsHome.resolve("wrapper/${VERSION}/grails-cli-${VERSION}-all.jar")
+    }
+
+    /**
+     * The files the updater has downloaded to the temporary directory of the JVM and neither installed nor deleted.
+     */
+    private static Set<String> downloadsInTempDirectory() {
+        new File(System.getProperty('java.io.tmpdir')).list().findAll { it.startsWith("grails-cli-${VERSION}-all") } as Set<String>
     }
 
     /**

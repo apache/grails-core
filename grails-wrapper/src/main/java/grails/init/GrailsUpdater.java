@@ -184,37 +184,40 @@ public class GrailsUpdater {
                 System.out.println("... Using Snapshot URL: " + wrapperUrl);
             }
 
-            long contentLength = -1;
-            InputStream inputStream;
             if (repo.isFile) {
                 File jarFile = new File(wrapperUrl);
                 if (!jarFile.exists()) {
                     throw new IllegalStateException("Could not determine local metadata file from local maven repository: " + jarFile.getAbsolutePath() + " does not exist");
                 }
                 // the size is read from the file that was opened, which a jar that replaces it in the repository does not change
-                FileChannel channel = FileChannel.open(jarFile.toPath());
-                try {
-                    contentLength = channel.size();
-                } catch (IOException e) {
-                    channel.close();
-                    throw e;
+                try (FileChannel channel = FileChannel.open(jarFile.toPath())) {
+                    long contentLength = channel.size();
+                    success = downloadWrapperJar(version, downloadedJar, Channels.newInputStream(channel), contentLength, true);
                 }
-                inputStream = Channels.newInputStream(channel);
             } else {
                 HttpURLConnection conn = createHttpURLConnection(wrapperUrl);
-                contentLength = conn.getContentLengthLong();
-                inputStream = conn.getInputStream();
+                long contentLength = conn.getContentLengthLong();
+                success = downloadWrapperJar(version, downloadedJar, conn.getInputStream(), contentLength, false);
             }
-
-            success = downloadWrapperJar(version, downloadedJar, inputStream, contentLength, repo.isFile);
         } catch (Exception e) {
             System.err.println("There was an error downloading the wrapper jar from [" + repo.getUrl() + "]");
             e.printStackTrace();
-            if (downloadedJar != null) {
-                downloadedJar.delete();
-            }
+            deleteIncompleteDownload(downloadedJar);
         }
         return success;
+    }
+
+    private static void deleteIncompleteDownload(File downloadedJar) {
+        if (downloadedJar == null) {
+            return;
+        }
+        try {
+            Files.deleteIfExists(downloadedJar.toPath());
+        } catch (Exception e) {
+            // a download that cannot be deleted does not keep the next repository from being tried
+            System.err.println("Unable to delete the incomplete download [" + downloadedJar.getAbsolutePath() + "]");
+            e.printStackTrace();
+        }
     }
 
     private void transfer(File downloadJarLocation, InputStream inputStream, long expectedSize) throws IOException {
