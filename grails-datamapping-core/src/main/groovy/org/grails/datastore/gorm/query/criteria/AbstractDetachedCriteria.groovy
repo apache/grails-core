@@ -40,7 +40,17 @@ import org.grails.datastore.mapping.query.api.ProjectionList
 import org.grails.datastore.mapping.query.api.QueryableCriteria
 
 /**
- * Abstract super class for DetachedCriteria implementations
+ * Abstract super class for DetachedCriteria implementations.
+ *
+ * <p>A criteria built with {@code buildLazy} holds a deferred query. The deferred query runs once, on the first call
+ * of {@link #add(Query.Criterion)}, of a dynamic finder, or of a query, whichever comes first, and what it added is part of the
+ * criteria from then on, so a later change to a value it reads does not change the criteria. The other methods, the getters
+ * and {@link #clone()} do not run it: a copy made before the first call carries the deferred query and runs it on its own first
+ * call. The query runs under a lock, so threads that make the first call at once see it run once. A query reads the criteria
+ * through {@link #materializeLazyCriteria()}, which runs the deferred query and returns a copy of the lists, the
+ * junctions and the association nodes, so a translator that adds to the result does not change the criteria it was given. The
+ * other criteria are shared: a translator that changes one in place, as setting the value of a property criterion does,
+ * changes it in the original too.</p>
  *
  * @author Graeme Rocher
  * @since 6.0
@@ -61,7 +71,13 @@ abstract class AbstractDetachedCriteria<T> implements Criteria, Cloneable {
     protected Map<String, FetchType> fetchStrategies = [:]
     protected Map<String, JoinType> joinTypes = [:]
     protected Map<String, JoinType> supersededJoinTypes = [:]
-    protected Closure lazyQuery
+    protected volatile Closure lazyQuery
+
+    /** Set once the deferred query has run, so that a query reads this criteria through a copy; see {@link #materializeLazyCriteria()}. */
+    private volatile boolean lazyApplied
+
+    /** The thread that is running the deferred query, so that the calls the query makes do not run it again. */
+    private volatile Thread lazyApplyingThread
     protected String alias
     protected String connectionName = ConnectionSource.DEFAULT
     protected Map<String, DetachedAssociationCriteria> associationCriteriaMap = [:]
@@ -251,11 +267,17 @@ abstract class AbstractDetachedCriteria<T> implements Criteria, Cloneable {
         }
     }
 
-    List<Query.Criterion> getCriteria() { criteria }
+    List<Query.Criterion> getCriteria() {
+        criteria
+    }
 
-    List<Query.Projection> getProjections() { projections }
+    List<Query.Projection> getProjections() {
+        projections
+    }
 
-    List<Query.Order> getOrders() { orders }
+    List<Query.Order> getOrders() {
+        orders
+    }
 
     /**
      * Evaluate projections within the context of the given closure
@@ -870,7 +892,13 @@ abstract class AbstractDetachedCriteria<T> implements Criteria, Cloneable {
     }
 
     /**
-     * Enable the builder syntax for constructing Criteria
+     * Enable the builder syntax for constructing Criteria, deferring the closure until the criteria is first used.
+     * The closure runs once, on the first call of {@code add}, of a dynamic finder, or of a query, and what it adds becomes
+     * part of this criteria: a later change to a value it reads does not change the criteria. A criteria derived before
+     * that call, with {@code max}, {@code offset}, {@code withConnection} or {@code clone}, carries the closure and runs it on
+     * its own first call; {@code buildLazy} on a criteria with a closure that has not run replaces that closure. A query
+     * reads the criteria through a copy, so translating it never changes it, and the closure runs under a lock, so threads
+     * that use the criteria for the first time at once see it run once.
      *
      * @param callable The callable closure
      * @return A new criteria instance
@@ -900,22 +928,94 @@ abstract class AbstractDetachedCriteria<T> implements Criteria, Cloneable {
     @Override
     @CompileStatic
     AbstractDetachedCriteria<T> clone() {
-        AbstractDetachedCriteria criteria = newInstance()
-        criteria.@criteria = new ArrayList(this.criteria)
-        final projections = new ArrayList(this.projections)
-        criteria.@projections = projections
-        criteria.projectionList = new DetachedProjections(projections)
-        criteria.@orders = new ArrayList(this.orders)
-        criteria.defaultMax = defaultMax
-        criteria.defaultOffset = defaultOffset
-        criteria.@fetchStrategies = new LinkedHashMap<>(this.fetchStrategies)
-        criteria.@joinTypes = new HashMap<>(this.joinTypes)
-        criteria.@supersededJoinTypes = new HashMap<>(this.supersededJoinTypes)
-        criteria.@junctions = new ArrayList(this.junctions)
-        criteria.@connectionName = this.connectionName
-        criteria.@lazyQuery = this.lazyQuery
-        criteria.@associationCriteriaMap = new LinkedHashMap<>(this.associationCriteriaMap)
-        return criteria
+        // a copy made before the deferred query has run carries the query, as the criteria it copies does; the lock makes the
+        // copy wait for a run on another thread, so that a copy is never half built. A copy that overlaps the first run on
+        // another thread therefore carries the result of that run and not the query
+        synchronized (this) {
+            AbstractDetachedCriteria criteria = newInstance()
+            Map<DetachedAssociationCriteria, DetachedAssociationCriteria> associationCopies = new IdentityHashMap<>()
+            List<Query.Criterion> clonedCriteria = new ArrayList<>(this.criteria.size())
+            for (Query.Criterion criterion : this.criteria) {
+                clonedCriteria.add(copyCriterion(criterion, associationCopies))
+            }
+            criteria.@criteria = clonedCriteria
+            criteria.@alias = this.alias
+            final projections = new ArrayList(this.projections)
+            criteria.@projections = projections
+            criteria.projectionList = criteria.newProjectionList(projections)
+            criteria.@orders = new ArrayList(this.orders)
+            criteria.defaultMax = defaultMax
+            criteria.defaultOffset = defaultOffset
+            criteria.@fetchStrategies = new LinkedHashMap<>(this.fetchStrategies)
+            criteria.@joinTypes = new HashMap<>(this.joinTypes)
+            criteria.@supersededJoinTypes = new HashMap<>(this.supersededJoinTypes)
+            criteria.@junctions = new ArrayList(this.junctions)
+            criteria.@connectionName = this.connectionName
+            // a copy made by the call that is running the deferred query, such as sort or where inside it, must not
+            // carry that query: it is running, and a copy that held it would run it again, without end
+            criteria.@lazyQuery = lazyApplyingThread == Thread.currentThread() ? null : this.lazyQuery
+            Map<String, DetachedAssociationCriteria> clonedAssociations = new LinkedHashMap<>()
+            for (Map.Entry<String, DetachedAssociationCriteria> entry : this.associationCriteriaMap.entrySet()) {
+                clonedAssociations.put(entry.key, copyAssociationCriteria(entry.value, associationCopies))
+            }
+            criteria.@associationCriteriaMap = clonedAssociations
+            return criteria
+        }
+    }
+
+    /**
+     * Copies a criterion for a clone. An association node is copied once per clone, and a junction ({@code and},
+     * {@code or}, {@code not}) is copied with its children through the same map, so the criteria tree and the
+     * association map of the copy always refer to the same nodes. Any other criterion is shared: a query implementation that
+     * sets its value, as Hibernate 5 does when it converts a value or translates a subquery, sets it in the original as well.
+     */
+    @CompileStatic
+    private static Query.Criterion copyCriterion(Query.Criterion source,
+            Map<DetachedAssociationCriteria, DetachedAssociationCriteria> copies) {
+        if (source instanceof DetachedAssociationCriteria) {
+            return copyAssociationCriteria((DetachedAssociationCriteria) source, copies)
+        }
+        if (source instanceof Query.Junction) {
+            Query.Junction junction = (Query.Junction) source
+            Query.Junction copy
+            if (junction instanceof Query.Disjunction) {
+                copy = new Query.Disjunction()
+            }
+            else if (junction instanceof Query.Negation) {
+                copy = new Query.Negation()
+            }
+            else {
+                copy = new Query.Conjunction()
+            }
+            for (Query.Criterion child : junction.criteria) {
+                copy.add(copyCriterion(child, copies))
+            }
+            return copy
+        }
+        return source
+    }
+
+    /**
+     * Copies an association node once per clone, so the criteria list and the association map of the copy
+     * refer to the same node and a change to that node never reaches the original.
+     */
+    @CompileStatic
+    private static DetachedAssociationCriteria copyAssociationCriteria(DetachedAssociationCriteria source,
+            Map<DetachedAssociationCriteria, DetachedAssociationCriteria> copies) {
+        DetachedAssociationCriteria copy = copies.get(source)
+        if (copy == null) {
+            copy = (DetachedAssociationCriteria) source.clone()
+            copies.put(source, copy)
+        }
+        return copy
+    }
+
+    /**
+     * The projection list over the given list, owned by this criteria. A copy must build its own through this method,
+     * because an inner class belongs to the criteria whose code creates it, and a subclass can return its own kind.
+     */
+    protected ProjectionList newProjectionList(List<Query.Projection> projections) {
+        new DetachedProjections(projections)
     }
 
     protected abstract AbstractDetachedCriteria newInstance()
@@ -1074,8 +1174,7 @@ abstract class AbstractDetachedCriteria<T> implements Criteria, Cloneable {
         initialiseIfNecessary(targetClass)
         def method = dynamicFinders.find { FinderMethod f -> f.isMethodMatch(methodName) }
         if (method != null) {
-            applyLazyCriteria()
-            return method.invoke(targetClass, methodName, this, args)
+            return method.invoke(targetClass, methodName, materializeLazyCriteria(), args)
         }
 
         if (!args) {
@@ -1138,14 +1237,48 @@ abstract class AbstractDetachedCriteria<T> implements Criteria, Cloneable {
 
     protected abstract QueryableCriteria buildQueryableCriteria(Closure queryClosure)
 
+    /**
+     * Runs the pending {@code buildLazy} closure on this criteria, once, and clears it. Used when this criteria is
+     * extended, and by {@link #materializeLazyCriteria()}. The closure runs under a lock, and the pending query is
+     * cleared only after it has run, so a thread that finds it pending waits for the result instead of reading
+     * a criteria that is half built. The calls the closure makes on this criteria reach here again on the same
+     * thread, and return.
+     */
     protected void applyLazyCriteria() {
-        if (lazyQuery == null) {
+        if (lazyQuery == null || lazyApplyingThread == Thread.currentThread()) {
             return
         }
+        synchronized (this) {
+            Closure pending = lazyQuery
+            if (pending == null) {
+                return
+            }
+            lazyApplyingThread = Thread.currentThread()
+            try {
+                this.with(pending)
+            }
+            finally {
+                lazyApplied = true
+                lazyQuery = null
+                lazyApplyingThread = null
+            }
+        }
+    }
 
-        def criteria = lazyQuery
-        lazyQuery = null
-        this.with(criteria)
+    /**
+     * Returns the criteria a query reads. A criteria with a deferred query runs it once, on this criteria, and
+     * every call returns a fresh copy of the result's lists, junctions and association nodes, so the query can add to
+     * the copy without changing this criteria, which stays as it is, including what was added to it after the first
+     * query. The other criteria are shared: a query that changes one in place changes it in this criteria too. A
+     * criteria without a deferred query returns itself.
+     */
+    @Internal
+    AbstractDetachedCriteria<T> materializeLazyCriteria() {
+        if (lazyQuery == null && !lazyApplied) {
+            return this
+        }
+        applyLazyCriteria()
+        return clone()
     }
 
     @Override
