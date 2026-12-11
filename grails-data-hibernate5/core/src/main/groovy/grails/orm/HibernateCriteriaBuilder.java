@@ -251,6 +251,32 @@ public class HibernateCriteriaBuilder extends AbstractHibernateCriteriaBuilder {
         return getHibernateDetachedCriteria(query, queryableCriteria, alias);
     }
 
+    private static final java.lang.reflect.Method SET_ENCLOSING_QUERY = enclosingQuerySetter();
+
+    /**
+     * {@code AbstractHibernateQuery.setEnclosingQuery} is not public, because a patch line adds no public method; it is
+     * looked up once and the class fails to load if it is missing, so that a subquery can never skip it.
+     */
+    private static java.lang.reflect.Method enclosingQuerySetter() {
+        try {
+            java.lang.reflect.Method method = AbstractHibernateQuery.class.getDeclaredMethod("setEnclosingQuery", AbstractHibernateQuery.class);
+            method.setAccessible(true);
+            return method;
+        }
+        catch (NoSuchMethodException e) {
+            throw new ExceptionInInitializerError(e);
+        }
+    }
+
+    private static void setEnclosingQuery(AbstractHibernateQuery subquery, AbstractHibernateQuery enclosing) {
+        try {
+            SET_ENCLOSING_QUERY.invoke(subquery, enclosing);
+        }
+        catch (IllegalAccessException | java.lang.reflect.InvocationTargetException e) {
+            throw new IllegalStateException("Cannot make a query the subquery of another", e);
+        }
+    }
+
     public static org.hibernate.criterion.DetachedCriteria getHibernateDetachedCriteria(AbstractHibernateQuery query, QueryableCriteria<?> queryableCriteria, String alias) {
         PersistentEntity persistentEntity = queryableCriteria.getPersistentEntity();
         Class targetClass = persistentEntity.getJavaClass();
@@ -263,6 +289,7 @@ public class HibernateCriteriaBuilder extends AbstractHibernateCriteriaBuilder {
             detachedCriteria = org.hibernate.criterion.DetachedCriteria.forClass(targetClass);
         }
         HibernateQuery subquery = new HibernateQuery(detachedCriteria, persistentEntity);
+        setEnclosingQuery(subquery, query);
         populateHibernateDetachedCriteria(subquery, detachedCriteria, queryableCriteria);
         return subquery.getHibernateDetachedCriteria();
     }
