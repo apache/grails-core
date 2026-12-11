@@ -17,21 +17,19 @@ specific language governing permissions and limitations
 under the License.
 ////
 
-== Definitions
-
-The scaffolding classes provided by this module use words that have special meaning in the context of rendering HTML.
+The renderer uses some words with a meaning of their own in the context of rendering HTML.
 
 === Input
 
-Input is defined as a means for a user to input data. Typically this will come in the form of HTML elements like select or textarea. The definition is not limited to input elements because all facets of rendering inputs can be changed to include whatever makes sense for your plugin.
+Input is a means for a user to enter data. Typically it comes in the form of HTML elements such as `select` or `textarea`. It is not limited to input elements, as every aspect of rendering an input can be changed to render whatever makes sense for your plugin or application.
 
 === Output
 
-Output is defined as a means for a user to view data. How this is represented is entirely based on whatever template rendering technology you are using. For Groovy pages it may look like `${domain.property}`. For Angular templates it may look like `{{domain.property}}`.
+Output is a means for a user to view data. How it is represented depends on the template engine the markup is for. For Groovy pages it may look like `${domain.property}`, for Angular templates like `{{domain.property}}`.
 
 === Context
 
-Context is defined as the markup that surrounds or is rendered alongside domain properties. There are several different contexts this module defines. All contexts are rendered by the link:{api}org/grails/scaffolding/markup/ContextMarkupRenderer.html[ContextMarkupRenderer].
+Context is the markup that surrounds the domain properties or is rendered alongside them. The renderer defines several contexts, all rendered by the link:{api}org/grails/scaffolding/markup/ContextMarkupRenderer.html[ContextMarkupRenderer].
 
 ==== List Output Context
 
@@ -55,15 +53,15 @@ The markup surrounding the input of a domain class property. An example is a cel
 
 ==== Embedded Output Context
 
-The markup surrounding the input of the properties of an embedded domain class property. An example is a header.
+The markup surrounding the display of the properties of an embedded domain class property. An example is a header.
 
 ==== Embedded Input Context
 
-The markup surrounding the display of the properties of an embedded domain class property. An example is a fieldset.
+The markup surrounding the input of the properties of an embedded domain class property. An example is a fieldset.
 
 === Examples
 
-[source,xml,indent=1]
+[source,xml]
 ----
 <form class="form-inline"> <1>
     <div class="form-group"> <2>
@@ -90,7 +88,7 @@ The markup surrounding the display of the properties of an embedded domain class
 <4> Embedded Input Context
 
 
-[source,xml,indent=1]
+[source,xml]
 ----
 <div class="container"> <1>
     <div class="row">

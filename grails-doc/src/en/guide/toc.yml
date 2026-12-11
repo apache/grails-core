@@ -164,6 +164,11 @@ theWebLayer:
     includingTemplatesInPlugins: Including Templates in Plugins
     fieldsPerformance: Performance
     fieldsScaffolding: Scaffolding
+    scaffoldingMarkupRenderer:
+      title: Scaffolding Markup Renderer
+      scaffoldingMarkupRendererDefinitions: Definitions
+      scaffoldingMarkupRendererUsage: Usage
+      scaffoldingMarkupRendererExtending: Extending
   gson:
     title: JSON Views
     jsonInstallation: Installation

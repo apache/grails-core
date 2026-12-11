@@ -1,0 +1,39 @@
+////
+Licensed to the Apache Software Foundation (ASF) under one
+or more contributor license agreements.  See the NOTICE file
+distributed with this work for additional information
+regarding copyright ownership.  The ASF licenses this file
+to you under the Apache License, Version 2.0 (the
+"License"); you may not use this file except in compliance
+with the License.  You may obtain a copy of the License at
+
+https://www.apache.org/licenses/LICENSE-2.0
+
+Unless required by applicable law or agreed to in writing,
+software distributed under the License is distributed on an
+"AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY
+KIND, either express or implied.  See the License for the
+specific language governing permissions and limitations
+under the License.
+////
+
+The scaffolding markup renderer renders the markup of the three views of a domain class: its list, its show page, and the form that creates or edits an instance. It renders them the way the Fields plugin renders fields, and the rules of the Fields plugin apply to it as well.
+
+The renderer works from the definition of a domain class, not from instances that hold data: where a value goes, the markup holds an expression for a template engine to fill in, such as `${book.title}` in a Groovy page. It is an API that returns the markup as a string, for a plugin or an application that generates views of its own, and is neither the <<scaffolding,scaffolding>> of controllers and views nor the <<fieldsScaffolding,scaffolding templates>> of the Fields plugin.
+
+To use it:
+
+. Add the Fields plugin to the application, as described in <<fieldsInstallation,Installation>>. The renderer is part of it.
+. Register the beans of the renderer, which link:{api}org/grails/scaffolding/ScaffoldingBeanConfiguration.html[ScaffoldingBeanConfiguration] defines, in `grails-app/conf/spring/resources.groovy`:
++
+[source,groovy]
+.grails-app/conf/spring/resources.groovy
+----
+import org.grails.scaffolding.ScaffoldingBeanConfiguration
+
+beans = {
+    scaffoldingBeanConfiguration(ScaffoldingBeanConfiguration)
+}
+----
+
+The following sections define the terms the renderer uses, show how to render the markup, and how to change what it renders.
