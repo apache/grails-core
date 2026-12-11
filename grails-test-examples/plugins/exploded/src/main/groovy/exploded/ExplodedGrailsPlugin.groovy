@@ -19,7 +19,7 @@
 
 package exploded
 
-import grails.plugins.*
+import grails.plugins.Plugin
 
 import grails.plugins.metadata.GrailsPluginDescriptor
 

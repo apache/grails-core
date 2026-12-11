@@ -672,7 +672,7 @@ public class DefaultPluginDiscovery implements PluginDiscovery {
                 unresolvedDependencies.add(
                         "dependency [" + name + "] does not support the [" + grails.util.Environment.getCurrent().getName() +
                                 "] environment; leave [" + plugin.getName() + "] out of that environment too, with " +
-                                "its environmentsIncludes or environmentsExcludes"
+                                "@ConditionalOnGrailsEnv"
                 );
             } else if (filteredOutPlugins.containsKey(normalizedName)) {
                 unresolvedDependencies.add(

@@ -21,6 +21,8 @@ import java.util.Arrays;
 import java.util.Set;
 
 import org.jspecify.annotations.Nullable;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 import org.springframework.beans.BeansException;
 import org.springframework.beans.factory.BeanFactory;
@@ -38,6 +40,8 @@ import org.apache.grails.core.plugins.PluginDiscovery;
  * @since 10.0
  */
 public class GrailsPluginAutoConfigurationFilter implements AutoConfigurationImportFilter, BeanFactoryAware {
+
+    private static final Logger LOG = LoggerFactory.getLogger(GrailsPluginAutoConfigurationFilter.class);
 
     private @Nullable BeanFactory beanFactory;
 
@@ -69,6 +73,10 @@ public class GrailsPluginAutoConfigurationFilter implements AutoConfigurationImp
             if (singleton instanceof PluginDiscovery discovery) {
                 return discovery.getExcludedAutoConfigurations();
             }
+        }
+        if (LOG.isDebugEnabled()) {
+            LOG.debug("PluginDiscovery bean [{}] is not registered; skipping Grails plugin auto-configuration filtering",
+                    PluginDiscovery.BEAN_NAME);
         }
         return Set.of();
     }

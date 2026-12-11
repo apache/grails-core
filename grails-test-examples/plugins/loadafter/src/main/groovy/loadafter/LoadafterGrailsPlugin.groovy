@@ -19,7 +19,7 @@
 
 package loadafter
 
-import grails.plugins.*
+import grails.plugins.Plugin
 import org.springframework.beans.factory.BeanRegistrar
 import org.springframework.beans.factory.BeanRegistry
 import org.springframework.core.env.Environment
