@@ -549,7 +549,7 @@ public class GrailsWebRequest extends DispatcherServletWebRequest {
      * does not return a detached web request, so code that runs on behaves as it does outside a request.
      *
      * @return {@code false}, unless a subclass detaches the web request
-     * @since 8.0.1
+     * @since 8.0.2
      */
     protected boolean isDetached() {
         return false;

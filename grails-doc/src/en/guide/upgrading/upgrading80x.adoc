@@ -4775,6 +4775,49 @@ for template renders:
 Objects passed with `bean` or `collection` are not part of `model`. See
 link:theWebLayer.html#definingInterceptors[Defining Interceptors].
 
+==== 85. GORM for MongoDB Stores a `String` id as an ObjectId
+
+The default of `grails.mongodb.stringIds.defaultStoredAs` changed from `string` to `objectid`. A domain class
+that declares `String id` without a `storedAs` of its own in its `mapping` now persists `_id` as a BSON
+`ObjectId`. By default, Grails 7 wrote it as a BSON `String`.
+
+Application code is unaffected: the `id` property is still the 24-character hex `String`, and `get`,
+`findAllByIdInList`, updates and deletes still accept hex strings. What changes is the BSON type that is written
+to and matched in the database, so new documents get an `ObjectId` `_id`.
+
+This is a data-compatibility change. Documents that Grails 7 saved with a BSON `String` `_id` are no longer matched
+by id lookups. An application whose collections already hold such documents either keeps the previous default:
+
+[source,yaml]
+.application.yml
+----
+grails:
+    mongodb:
+        stringIds:
+            defaultStoredAs: string
+----
+
+or migrates the stored `_id` values to `ObjectId`. Because `_id` is immutable, each document has to be inserted
+again under the converted id rather than updated in place.
+
+A `storedAs` in the `mapping` of a domain class always wins over the global setting. A domain class keyed by a
+natural string value, such as a slug, an email address or a UUID, which is not valid ObjectId hex, should keep its
+`_id` a `String` explicitly:
+
+[source,groovy]
+----
+class UserProfile {
+    String id   // e.g. "jsmith@example.com"
+
+    static mapping = {
+        id generator: 'assigned', storedAs: String
+    }
+}
+----
+
+See link:{mongodb5Guide}index.html#upgradeNotes[Upgrade Notes] and
+link:{mongodb5Guide}index.html#idGeneration[Identity Generation] in the GORM for MongoDB guide.
+
 [[grails-8-0-1]]
 === Grails 8.0.1
 
@@ -5478,17 +5521,30 @@ that were added to the descriptor by hand.
 * A build that cleaned the plugin to get all of its artefacts registered no longer needs to.
 * No setting keeps the earlier result, which differed from a clean build of the same sources.
 
+[[grails-8-0-2]]
+=== Grails 8.0.2
+
+==== A nested object is bound by its own white list in the permissive mode
+
+As of Grails 8.0.2, in the permissive mode, which is the default, an object that is bound as a property of another object is bound by its own generated white list again, as it was in Grails 7. In Grails 8.0.0 and 8.0.1 every key of the nested value was bound, whether the owner was bound with the white list of its class or with an `include` list that names the property, as `item` or `item.*`. This applies to an association bound from a map, with or without an `id`, and to the elements of a collection.
+
+* The properties that the white list of the nested class leaves out, such as the `dateCreated` and `lastUpdated` of a domain class, are no longer bound from the nested value. A client that sends back the JSON it was given, with those keys in it, no longer overwrites them.
+* A key that names a property with a getter and no setter is ignored. In Grails 8.0.0 and 8.0.1 it left a `Cannot set read-only property` binding error on the nested object, so that a later `validate()` or `save()` of the owner could fail.
+* An `include` list entry of `item.*` no longer binds every key of the nested value. It binds what the white list of the nested class allows, as naming `item` does.
+* To have such a property bound from a nested value, mark it `bindable: true` in the constraints of the nested class, or bind the nested object itself with `bindData` and an `include` list.
+* With `grails.databinding.denyByDefault` set to `true` nothing changes: a nested object is bound by its own white list, and a property named in an `include` list has all of its value bound.
+
 ==== Work That Outlives Its Request Runs Outside a Request Once the Request Has Completed
 
 Since Grails 8.0.0, work started during a request, such as a `task { }`, a subscriber of the default event bus or an `@Async` method, has a web request of its own for that request, which Grails 7 gave only to the tasks of `WebPromises`. Work that outlived the request kept it after the container had recycled the request, so code in it that finds the request through `GrailsWebRequest.lookup()` failed, with Tomcat with `IllegalStateException: The request object has been recycled and is no longer associated with this facade`. Binding a `Map` to a domain class, as `new Book(title: 'Grails')` does, recorded that exception as a binding error.
 
-As of Grails 8.0.1, when the async plugin is active, `GrailsWebRequest.lookup()` returns `null` in such work once the container is done with the request, as in Grails 7, so data binding and other code that finds the request through it behave as they do outside a request. Work that only starts after that runs without a web request.
+As of Grails 8.0.2, when the async plugin is active, `GrailsWebRequest.lookup()` returns `null` in such work once the container is done with the request, as in Grails 7, so data binding and other code that finds the request through it behave as they do outside a request. Work that only starts after that runs without a web request.
 
 * Work that runs while the request is live, or while its asynchronous processing is in progress, still has the request.
-* With a promise factory that the application adds, such as RxJava's, a task or a callback of a `WebPromises` promise takes the web request only when it runs, so one that runs once the request has been recycled still fails before its code runs, as in 8.0.0.
+* With a promise factory that the application adds, such as RxJava's, a task or a callback of a `WebPromises` promise takes the web request only when it runs, so one that runs once the request has been recycled still fails before its code runs, as in 8.0.0 and 8.0.1.
 * The request and the response themselves, and what the work took from them, can still not be used once the request has completed. Neither can the web request that `RequestContextHolder` holds, which stays bound until the work ends.
-* The Mail plugin finds the request through `lookup()` when it renders a view, so in such work it renders as outside a request once the request has completed, as in Grails 7: in the default locale unless the mail sets one with `locale`, and a relative view path fails with `IllegalArgumentException`, which the default event bus only logs, so a mail that a subscriber sends is lost. In 8.0.0 it read the locale and the controller through the web request that `RequestContextHolder` holds, which failed with Tomcat and Jetty. Undertow clears the attributes of a request when it completes it, so there a relative view path failed as it does now, but the mail was rendered in the locale of the request's `Accept-Language` header rather than in the default locale. Where such a mail relies on the locale or the controller of the request, take the locale while the request is live and pass it with `locale(...)`, and use an absolute view path.
-* A workaround that drops the request at the start of such work, such as `RequestContextHolder.resetRequestAttributes()` in a task or a subscriber, is no longer needed for code that finds the request through `lookup()`, such as data binding and the views of the Mail plugin. Keep it for work that keeps its web request as in 8.0.0, as Grails cannot tell that the request it was started during has completed:
+* The Mail plugin finds the request through `lookup()` when it renders a view, so in such work it renders as outside a request once the request has completed, as in Grails 7: in the default locale unless the mail sets one with `locale`, and a relative view path fails with `IllegalArgumentException`, which the default event bus only logs, so a mail that a subscriber sends is lost. In 8.0.0 and 8.0.1 it read the locale and the controller through the web request that `RequestContextHolder` holds, which failed with Tomcat and Jetty. Undertow clears the attributes of a request when it completes it, so there a relative view path failed as it does now, but the mail was rendered in the locale of the request's `Accept-Language` header rather than in the default locale. Where such a mail relies on the locale or the controller of the request, take the locale while the request is live and pass it with `locale(...)`, and use an absolute view path.
+* A workaround that drops the request at the start of such work, such as `RequestContextHolder.resetRequestAttributes()` in a task or a subscriber, is no longer needed for code that finds the request through `lookup()`, such as data binding and the views of the Mail plugin. Keep it for work that keeps its web request as in 8.0.0 and 8.0.1, as Grails cannot tell that the request it was started during has completed:
 ** work of standalone `WebPromises` when the async plugin is not active;
 ** work started during a request whose asynchronous processing ends with `complete()` rather than with a dispatch: on Jetty, processing started by a controller's `startAsync()` or by the servlet API's `request.startAsync()`, and on Tomcat, processing started by `request.startAsync()` that completes before the dispatch that started it returns;
 ** on Jetty, work started during a request that sends an error, or that an exception ends, that no error page answers.
