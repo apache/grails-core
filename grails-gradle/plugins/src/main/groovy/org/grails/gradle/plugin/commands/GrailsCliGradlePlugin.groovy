@@ -182,14 +182,23 @@ class GrailsCliGradlePlugin implements Plugin<Project> {
     }
 
     /**
-     * Fails the build that still asks for the bridge that ran the commands of Grails 7 with the
-     * project property {@code grailsLegacyCommandSupport}: the bridge was removed, and a build that
-     * asked for it would otherwise go on without the commands it expects.
+     * Fails the build that still asks for the bridge that ran the commands of Grails 7, with the
+     * project property {@code grailsLegacyCommandSupport} or with the property of the same name of
+     * the {@code grails} extension: the bridge was removed, and a build that asked for it would
+     * otherwise go on without the commands it expects. The property of the extension is read once
+     * the build script has been evaluated, which is when a value it was given with {@code set} is
+     * known.
      */
     protected void refuseLegacyCommandSupport(Project project) {
         Object asked = project.findProperty(LEGACY_COMMAND_SUPPORT_PROPERTY)
         if (asked != null && Boolean.parseBoolean(asked.toString())) {
             throw new GradleException(GrailsExtension.LEGACY_COMMAND_SUPPORT_REMOVED)
+        }
+        project.afterEvaluate {
+            GrailsExtension grails = project.extensions.findByType(GrailsExtension)
+            if (grails != null && grails.legacyCommandSupport.getOrElse(Boolean.FALSE)) {
+                throw new GradleException(GrailsExtension.LEGACY_COMMAND_SUPPORT_REMOVED)
+            }
         }
     }
 
