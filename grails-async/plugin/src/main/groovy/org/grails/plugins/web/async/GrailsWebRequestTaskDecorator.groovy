@@ -34,6 +34,13 @@ import org.grails.web.servlet.mvc.GrailsWebRequest
  * {@link GrailsWebRequest#lookup(jakarta.servlet.http.HttpServletRequest)} finds the request thread's own web
  * request there and the task's in the task.</p>
  *
+ * <p>When the async plugin is active, the task's web request is detached once the container is done with the request:
+ * {@link GrailsWebRequest#lookup()} returns {@code null} in the task, so code that finds the request through it, such
+ * as data binding, behaves as it does outside a request. A task that starts after that runs without a web request,
+ * provided it was decorated while the request was live. Without the plugin, as with standalone
+ * {@link grails.async.web.WebPromises}, nothing tells the task that the container is done with the request, so it
+ * keeps its web request then.</p>
+ *
  * @since 8.0
  */
 @CompileStatic
@@ -44,21 +51,31 @@ class GrailsWebRequestTaskDecorator implements TaskDecorator {
         return decorate(task, GrailsWebRequest.lookup())
     }
 
+    /**
+     * Decorates a task with the web request of the request it is started during. Decorate it while that request is
+     * live: decorating it reads the request, which can fail once the container has recycled the request.
+     *
+     * @param task the task
+     * @param captured the web request the task is started with, or {@code null} when it is started outside a request
+     * @return the decorated task
+     */
     Runnable decorate(Runnable task, GrailsWebRequest captured) {
         if (captured == null) {
             return task
         }
 
+        TaskRequestCompletion completion = TaskRequestCompletion.of(captured)
         return () -> {
             RequestAttributes previous = RequestContextHolder.getRequestAttributes()
-            GrailsWebRequest taskRequest = new GrailsWebRequest(
-                    captured.currentRequest,
-                    captured.currentResponse,
-                    captured.attributes)
-            // Bound to the task's thread only: the request is still shared with the request thread, which
-            // would find the task's web request on it from then on, and a task that outlives the response,
-            // such as a fire-and-forget task, would write it to a request the container may have recycled
-            RequestContextHolder.setRequestAttributes(taskRequest)
+            if (completion.completed) {
+                RequestContextHolder.resetRequestAttributes()
+            }
+            else {
+                // Bound to the task's thread only: the request is still shared with the request thread, which
+                // would find the task's web request on it from then on, and a task that outlives the response,
+                // such as a fire-and-forget task, would write it to a request the container may have recycled
+                RequestContextHolder.setRequestAttributes(new TaskWebRequest(captured, completion))
+            }
             try {
                 task.run()
             }

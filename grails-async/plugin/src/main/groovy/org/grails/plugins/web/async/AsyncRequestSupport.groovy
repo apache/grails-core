@@ -19,6 +19,9 @@
 package org.grails.plugins.web.async
 
 import groovy.transform.CompileStatic
+import groovy.transform.PackageScope
+
+import jakarta.servlet.ServletRequest
 
 import org.springframework.boot.convert.DurationStyle
 import org.springframework.context.ApplicationContext
@@ -36,7 +39,12 @@ class AsyncRequestSupport {
     private static final Map<ApplicationContext, Optional<Long>> TIMEOUTS = new WeakHashMap<>()
 
     static boolean isComplete(GrailsWebRequest request) {
-        return request.currentRequest.getAttribute(COMPLETED) == Boolean.TRUE
+        return isComplete(request.currentRequest)
+    }
+
+    @PackageScope
+    static boolean isComplete(ServletRequest request) {
+        return request.getAttribute(COMPLETED) == Boolean.TRUE
     }
 
     static StandardServletAsyncWebRequest create(GrailsWebRequest request) {

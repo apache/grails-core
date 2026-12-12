@@ -1911,6 +1911,15 @@ As of 8.0.2, an error in a GSP names the line of the page it is on. The line was
 - Precompiled pages carry these lines in their classes, so they differ from those of earlier versions for the same source. They are compiled again when the application is built.
 - No setting restores the previous lines.
 
+## Work That Outlives Its Request
+
+Since 8.0.0, work started during a request, such as `task { }`, a subscriber of the default event bus or an `@Async` method, has a web request of its own for that request. Once the container had recycled the request, code in such work that finds the request through `GrailsWebRequest.lookup()` failed, and binding a `Map` to a domain class recorded `The request object has been recycled and is no longer associated with this facade` as a binding error. As of 8.0.2, when the async plugin is active, `GrailsWebRequest.lookup()` returns `null` there once the request has completed, as in Grails 7, and work that only starts after that runs without a web request.
+
+- Search background work for workarounds that drop the request, such as `RequestContextHolder.resetRequestAttributes()` at the start of a task or a subscriber, or a `GrailsWebRequestTaskDecorator` bean replaced with one that does nothing. Code that finds the request through `GrailsWebRequest.lookup()`, such as data binding, no longer needs them. Keep them for work that keeps its web request as in 8.0.0 and 8.0.1, as Grails cannot tell that the request it was started during has completed: work of standalone `WebPromises` when the async plugin is not active, work started during a request whose asynchronous processing ends with `complete()` rather than with a dispatch (a controller's `startAsync()` or the servlet API's `request.startAsync()` on Jetty, and `request.startAsync()` completed before the dispatch that started it returned on Tomcat), and, on Jetty, work started during a request that sends an error, or that an exception ends, that no error page answers.
+- Work that keeps the request, the response or the web request of `RequestContextHolder` after the request has completed still fails. Take what it needs from them while the request is live.
+- Where the application adds a promise factory (`grails-async-gpars`, `grails-async-rxjava`, `grails-async-rxjava2` or `grails-async-rxjava3`), a task or a callback of a `WebPromises` promise takes the web request only when it runs, so one that runs once the request has been recycled still fails before its code runs, as in 8.0.0 and 8.0.1.
+- No setting restores the earlier result.
+
 # After the Upgrade
 
 ## Verification Checklist
