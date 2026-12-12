@@ -16,8 +16,6 @@ KIND, either express or implied.  See the License for the
 specific language governing permissions and limitations
 under the License.
 ////
-[[advancedGORMFeatures]]
-== Advanced GORM Features
 
 This section covers advanced GORM and Hibernate mapping capabilities available through the `static mapping {}` DSL and other configuration mechanisms.
 
@@ -40,15 +38,15 @@ class Book {
 
 The following topics are covered in this section:
 
-* xref:ormdsl-tableAndColumnNames[Table and Column Names]
-* xref:ormdsl-identity[Identity]
-* xref:ormdsl-compositePrimaryKeys[Composite Primary Keys]
-* xref:ormdsl-optimisticLockingAndVersioning[Optimistic Locking and Versioning]
-* xref:ormdsl-inheritanceStrategies[Inheritance Strategies]
-* xref:ormdsl-fetchingDSL[Fetching Strategies]
-* xref:ormdsl-caching[Caching]
-* xref:ormdsl-customCascadeBehaviour[Custom Cascade Behaviour]
-* xref:ormdsl-customNamingStrategy[Custom Naming Strategy]
-* xref:ormdsl-customHibernateTypes[Custom Hibernate Types]
-* xref:ormdsl-derivedProperties[Derived Properties]
-* xref:ormdsl-databaseIndices[Database Indices]
+* xref:tableAndColumnNames[Table and Column Names]
+* xref:identity[Identity]
+* xref:compositePrimaryKeys[Composite Primary Keys]
+* xref:optimisticLockingAndVersioning[Optimistic Locking and Versioning]
+* xref:inheritanceStrategies[Inheritance Strategies]
+* xref:fetchingDSL[Fetching Strategies]
+* xref:caching[Caching]
+* xref:customCascadeBehaviour[Custom Cascade Behaviour]
+* xref:customNamingStrategy[Custom Naming Strategy]
+* xref:customHibernateTypes[Custom Hibernate Types]
+* xref:derivedProperties[Derived Properties]
+* xref:databaseIndices[Database Indices]

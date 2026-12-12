@@ -16,17 +16,15 @@ KIND, either express or implied.  See the License for the
 specific language governing permissions and limitations
 under the License.
 ////
-[[querying]]
-== Querying
 
 GORM provides multiple querying mechanisms, ranging from simple dynamic finders to full SQL queries.
 
-* xref:querying-finders[Dynamic Finders] — auto-generated methods based on properties
-* xref:querying-whereQueries[Where Queries] — type-safe Groovy criteria DSL
-* xref:querying-criteria[Criteria Queries] — advanced query builder with Hibernate 7 DSL
-* xref:querying-detachedCriteria[Detached Criteria] — reusable query fragments and subqueries
-* xref:querying-hql[HQL Queries] — Hibernate Query Language
-* xref:querying-nativeSql[Native SQL Queries] — raw database SQL via Hibernate
+* xref:finders[Dynamic Finders] — auto-generated methods based on properties
+* xref:whereQueries[Where Queries] — type-safe Groovy criteria DSL
+* xref:criteria[Criteria Queries] — advanced query builder with Hibernate 7 DSL
+* xref:detachedCriteria[Detached Criteria] — reusable query fragments and subqueries
+* xref:hql[HQL Queries] — Hibernate Query Language
+* xref:nativeSql[Native SQL Queries] — raw database SQL via Hibernate
 
 === Dynamic Finders
 
