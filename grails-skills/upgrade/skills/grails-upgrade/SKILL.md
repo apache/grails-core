@@ -1026,6 +1026,12 @@ Grails 7.0.18 manages Log4j 2.25.6, which changes the Java serialized form of `L
 - With validation on, feature methods annotated with `@DatabaseCleanup` are now accepted. The check rejected all of them before, also when it was turned on under the full name.
 - No setting is needed to keep the earlier result: the two properties already turn the check and the report on and off.
 
+## GORM for Hibernate 5: criteria map sorts, composite id sorts and the default sort
+
+- A map as the `sort` argument of a criteria or detached criteria (`list(sort: [a: 'asc', b: 'desc'])`) threw a `ClassCastException` and now orders by every property in the order it lists them. A sort by a property of an association on a criteria builder constructed with a session factory threw `Unexpected: class is not a domain class` and now sorts as the criteria of the domain class does. Sorting a domain class with a composite id by a property of the id threw a `NullPointerException` and now sorts. A default `sort` of a `hasMany` that names a property the associated entity lacks failed at startup with a `NullPointerException` and now fails with a message that names the association and the sort.
+- A string sort of a criteria list on a property of an association that the closure joined (`list(sort: 'author.name') { author { ... } }`) used to apply the default sort of the mapping after it as one more order key, and a default sort through an association that the closure had not joined (`static mapping = { sort 'author.name' }`) also made an inner join of it, which left instances without that association out of the page and its `totalCount`. Now the sort the call gives is the only sort of the page: no extra key, no extra join, and equal values are ordered by the database.
+- Search for criteria lists that give `sort:` next to a mapping with a default `sort`. To keep the default sort as a tiebreaker, give it as the last key of a sort map (`sort: [name: 'asc', title: 'asc']`); a key through an association joins it with an inner join, as the default did.
+
 # After the Upgrade
 
 ## Verification Checklist
