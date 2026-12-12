@@ -19,6 +19,9 @@
 
 package org.grails.datastore.gorm.validation.constraints.builtin
 
+import java.lang.reflect.InvocationTargetException
+import java.lang.reflect.Method
+
 import groovy.transform.CompileStatic
 
 import org.springframework.context.MessageSource
@@ -45,6 +48,22 @@ import org.grails.datastore.mapping.reflect.EntityReflector
  */
 @CompileStatic
 class UniqueConstraint extends AbstractConstraint {
+
+    // package-private in GormRegistry, so that the patch line adds no public method; read once, and the class does not
+    // load when it is missing
+    private static final Method CURRENT_CONNECTION = GormRegistry.getDeclaredMethod('currentConnection', Class)
+
+    static {
+        CURRENT_CONNECTION.accessible = true
+    }
+
+    private static String currentConnection(Class<?> entity) {
+        try {
+            return (String) CURRENT_CONNECTION.invoke(null, entity)
+        } catch (InvocationTargetException e) {
+            throw e.cause ?: e
+        }
+    }
 
     public static final String NAME = 'unique'
 
@@ -78,7 +97,8 @@ class UniqueConstraint extends AbstractConstraint {
 
         MappingContext mappingContext = detachedCriteria.getPersistentEntity()
                                                         .getMappingContext()
-        PersistentEntity targetEntity = mappingContext.getPersistentEntity(mappingContext.getProxyHandler().getProxiedClass(target).getName())
+        Class<?> targetClass = mappingContext.getProxyHandler().getProxiedClass(target)
+        PersistentEntity targetEntity = mappingContext.getPersistentEntity(targetClass.getName())
 
         // Determine the GORM class that actually defines this field
         Class<?> constraintClass = constraintOwningClass
@@ -94,7 +114,10 @@ class UniqueConstraint extends AbstractConstraint {
         }
 
         // Re-create the detached criteria based on the new constraint class
-        detachedCriteria = new DetachedCriteria(constraintClass)
+        // The check runs on the connection the unqualified calls on the class of the validated instance are routed to: inside
+        // a connection block that of the block, else the default connection. The class that declares the property is queried,
+        // but a subclass may be routed where its parent is not.
+        detachedCriteria = new DetachedCriteria(constraintClass).withConnection(currentConnection(targetClass))
 
         if (targetEntity == null) {
             throw new IllegalStateException("Cannot validate object [$target]. It is not a persistent entity")
