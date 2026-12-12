@@ -1,0 +1,145 @@
+/*
+ *  Licensed to the Apache Software Foundation (ASF) under one
+ *  or more contributor license agreements.  See the NOTICE file
+ *  distributed with this work for additional information
+ *  regarding copyright ownership.  The ASF licenses this file
+ *  to you under the Apache License, Version 2.0 (the
+ *  "License"); you may not use this file except in compliance
+ *  with the License.  You may obtain a copy of the License at
+ *
+ *    https://www.apache.org/licenses/LICENSE-2.0
+ *
+ *  Unless required by applicable law or agreed to in writing,
+ *  software distributed under the License is distributed on an
+ *  "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY
+ *  KIND, either express or implied.  See the License for the
+ *  specific language governing permissions and limitations
+ *  under the License.
+ */
+package org.apache.grails.gradle.testselection.index
+
+import java.time.Instant
+
+import org.jacoco.core.data.ExecutionData
+import org.jacoco.core.data.ExecutionDataWriter
+import org.jacoco.core.data.SessionInfo
+import spock.lang.Specification
+import spock.lang.TempDir
+
+class TestIndexBuilderSpec extends Specification {
+
+    @TempDir
+    File tempDir
+
+    void 'execution data per test becomes the classes each test executes, inner and closure classes folded into their outer class'() {
+        given: 'a unit task and an integration task that both ran FooSpec'
+        File unit = new File(tempDir, 'test')
+        File integration = new File(tempDir, 'integrationTest')
+        writeExec(new File(unit, 'com.example.FooSpec.exec'), [
+                'com/example/Foo': hit(),
+                'com/example/Foo$_bar_closure1': hit(),
+                'com/example/FooSpec': hit(),
+                'com/example/support/Helper': hit(),
+                'com/example/Unused': missed(),
+        ])
+        writeExec(new File(unit, 'com.example.BarSpec.exec'), [
+                'com/example/Bar': hit(),
+                'com/example/Bar$Inner': hit(),
+                'com/example/support/Helper': hit(),
+        ])
+        writeExec(new File(integration, 'com.example.FooSpec.exec'), ['com/example/Foo': hit()])
+        // a nested test class records its own file; it folds into its outer class like any other
+        writeExec(new File(integration, 'com.example.NestedTest$Inner.exec'), ['com/example/Baz': hit()])
+        new File(integration, 'notes.txt').text = 'not execution data'
+
+        when:
+        TestIndex index = TestIndexBuilder.build([':app:test': unit, ':app:integrationTest': integration, ':app:missing': new File(tempDir, 'missing')],
+                'abc123', Instant.parse('2026-12-02T10:15:30.789Z'))
+
+        then:
+        index.commit == 'abc123'
+        index.built == '2026-12-02T10:15:30Z'
+        index.tests == [
+                'com.example.BarSpec': [':app:test'] as Set,
+                'com.example.FooSpec': [':app:integrationTest', ':app:test'] as Set,
+                'com.example.NestedTest': [':app:integrationTest'] as Set,
+        ]
+
+        and: 'a runnable test is not covered by itself, but test support stays and a class without hits is absent'
+        index.classes == [
+                'com.example.Bar': ['com.example.BarSpec'] as Set,
+                'com.example.Baz': ['com.example.NestedTest'] as Set,
+                'com.example.Foo': ['com.example.FooSpec'] as Set,
+                'com.example.support.Helper': ['com.example.BarSpec', 'com.example.FooSpec'] as Set,
+        ]
+
+        and:
+        index.testsCovering('com.example.support.Helper') == ['com.example.BarSpec', 'com.example.FooSpec'] as Set
+        index.testsCovering('com.example.Unused').isEmpty()
+        index.isTest('com.example.FooSpec')
+        !index.isTest('com.example.Foo')
+        index.tasksOf('com.example.FooSpec') == [':app:integrationTest', ':app:test'] as Set
+        index.tasksOf('com.example.Nope').isEmpty()
+        index.testsOf(':app:test') == ['com.example.BarSpec', 'com.example.FooSpec'] as Set
+        index.tasks() == [':app:integrationTest', ':app:test'] as Set
+    }
+
+    void 'the outer class of a VM class name'() {
+        expect:
+        TestIndexBuilder.outerClassName('com/example/Foo$_closure1') == 'com.example.Foo'
+        TestIndexBuilder.outerClassName('com/example/Foo$Bar$Baz') == 'com.example.Foo'
+        TestIndexBuilder.outerClassName('com/example/Foo') == 'com.example.Foo'
+        TestIndexBuilder.outerClassName('com.example.FooSpec') == 'com.example.FooSpec'
+    }
+
+    void 'the index round-trips through json'() {
+        given:
+        File unit = new File(tempDir, 'test')
+        writeExec(new File(unit, 'com.example.FooSpec.exec'), ['com/example/Foo': hit(), 'com/example/support/Helper': hit()])
+        TestIndex index = TestIndexBuilder.build([':app:test': unit], 'abc123')
+        File file = new File(tempDir, 'test-index.json')
+        file.text = index.toJson()
+
+        when:
+        TestIndex loaded = TestIndex.load(file)
+
+        then:
+        loaded.commit == 'abc123'
+        loaded.built == index.built
+        loaded.tests == index.tests
+        loaded.classes == index.classes
+        TestIndex.fromJson(index.toJson()).toJson() == index.toJson()
+        file.text.contains('"tests"')
+        file.text.contains('"version": 1')
+    }
+
+    void 'an index of another version is refused'() {
+        when:
+        TestIndex.fromJson('{"version": 2, "tests": {}, "classes": {}}')
+
+        then:
+        IllegalArgumentException e = thrown()
+        e.message.contains('version 2')
+    }
+
+    private static boolean[] hit() {
+        [true, false] as boolean[]
+    }
+
+    private static boolean[] missed() {
+        [false, false] as boolean[]
+    }
+
+    private static void writeExec(File file, Map<String, boolean[]> classes) {
+        file.parentFile.mkdirs()
+        file.withOutputStream { OutputStream out ->
+            ExecutionDataWriter writer = new ExecutionDataWriter(out)
+            writer.visitSessionInfo(new SessionInfo(file.name, 0L, 0L))
+            long id = 1
+            classes.each { String vmName, boolean[] probes ->
+                writer.visitClassExecution(new ExecutionData(id++, vmName, probes))
+            }
+            writer.flush()
+        }
+    }
+}
