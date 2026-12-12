@@ -82,9 +82,12 @@ class ScaffoldingViewResolver extends GroovyPageViewResolver implements Resource
      * }}
      * </pre>
      *
-     * A resolver registered this way follows the application's
-     * {@code grails.scaffolding.enableNamespaceViewDefaults}, unless its definition sets
-     * {@code enableNamespaceViewDefaults} itself.
+     * A resolver registered this way, by class, follows the application's
+     * {@code grails.scaffolding.enableNamespaceViewDefaults} when the application sets it, unless
+     * its definition sets {@code enableNamespaceViewDefaults} itself. A resolver the plugin builds
+     * itself, in a {@code @Bean} method or a {@code BeanRegistrar}'s supplier, keeps the value it
+     * is built with; to follow the setting, it reads the setting and passes it to
+     * {@link #setEnableNamespaceViewDefaults(boolean)}.
      *
      * @param templateOverridePluginDescriptor
      */

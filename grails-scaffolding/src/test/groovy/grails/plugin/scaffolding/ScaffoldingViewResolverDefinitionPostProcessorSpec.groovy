@@ -24,10 +24,14 @@ import ch.qos.logback.classic.spi.ILoggingEvent
 import org.apache.grails.core.testing.support.LogCapture
 import org.apache.grails.web.layout.GrailsLayoutViewResolverPostProcessor
 
+import org.springframework.beans.factory.BeanRegistrar
+import org.springframework.beans.factory.BeanRegistry
 import org.springframework.beans.factory.config.BeanDefinition
 import org.springframework.beans.factory.support.AbstractBeanDefinition
+import org.springframework.beans.factory.support.BeanRegistryAdapter
 import org.springframework.beans.factory.support.DefaultListableBeanFactory
 import org.springframework.beans.factory.support.GenericBeanDefinition
+import org.springframework.core.env.Environment
 import org.springframework.core.env.MapPropertySource
 import org.springframework.core.env.StandardEnvironment
 import org.springframework.web.servlet.view.InternalResourceViewResolver
@@ -182,6 +186,50 @@ class ScaffoldingViewResolverDefinitionPostProcessorSpec extends Specification {
         'on its parent' | settingNamespaceViewDefaults(new GenericBeanDefinition(beanClass: ScaffoldingViewResolver, abstract: true)) | new GenericBeanDefinition(parentName: 'settingParent')
     }
 
+    void "a resolver whose class turns namespace view defaults off keeps that #description"() {
+        given:
+        DefaultListableBeanFactory registry = registryWithViewResolverParent()
+        registry.registerBeanDefinition('jspViewResolver', new GenericBeanDefinition(beanClass: OffByDefaultResolver))
+        postProcessor.environment = environmentWith(setting)
+
+        when:
+        List<ILoggingEvent> warnings = postProcessWithWarnings(registry)
+
+        then:
+        registry.getBean('jspViewResolver', ScaffoldingViewResolver).enableNamespaceViewDefaults == enabled
+        warnings.size() == (setting == 'false' ? 1 : 0)
+
+        where:
+        setting | enabled
+        null    | false
+        'true'  | true
+        'false' | false
+
+        description = setting == null ? 'when the application does not set it' : "unless the application sets it to ${setting}"
+    }
+
+    void "a BeanRegistrar's resolver #description"() {
+        given: 'a plugin registers its resolver through beanRegistrar(), as Grails applies it'
+        DefaultListableBeanFactory registry = registryWithViewResolverParent()
+        BeanRegistrar registrar = new TemplateOverrideRegistrar(supplied)
+        new BeanRegistryAdapter(registry, registry, new StandardEnvironment(), registrar.getClass()).register(registrar)
+        postProcessor.environment = environmentWith(setting)
+
+        when:
+        List<ILoggingEvent> warnings = postProcessWithWarnings(registry)
+
+        then:
+        registry.getBean('jspViewResolver', ScaffoldingViewResolver).enableNamespaceViewDefaults == enabled
+        warnings.size() == warned
+
+        where:
+        description                                                        | supplied  | setting | enabled | warned
+        'built by its supplier keeps what the supplier sets to false'      | false     | null    | false   | 0
+        'built by its supplier keeps what the supplier sets to true'       | true      | 'false' | true    | 0
+        'built by its supplier that sets nothing keeps the field default'  | 'nothing' | 'false' | true    | 0
+        'registered by class follows the setting'                          | null      | 'false' | false   | 1
+    }
+
     void "an existing definition #description is left as it is"() {
         given:
         DefaultListableBeanFactory registry = registryWithViewResolverParent()
@@ -239,6 +287,44 @@ class ScaffoldingViewResolverDefinitionPostProcessorSpec extends Specification {
 
     /** Stands in for the plugin descriptor of a template override plugin. */
     static class TemplateOverridePlugin {
+    }
+
+    /** A scaffolding resolver whose class turns namespace view defaults off. */
+    static class OffByDefaultResolver extends ScaffoldingViewResolver {
+        OffByDefaultResolver() {
+            enableNamespaceViewDefaults = false
+        }
+    }
+
+    /**
+     * A template override plugin's beanRegistrar(): with a supplier that sets
+     * enableNamespaceViewDefaults to {@code supplied}, or to nothing for 'nothing', or registered by
+     * class only for {@code null}.
+     */
+    static class TemplateOverrideRegistrar implements BeanRegistrar {
+
+        final Object supplied
+
+        TemplateOverrideRegistrar(Object supplied) {
+            this.supplied = supplied
+        }
+
+        @Override
+        void register(BeanRegistry beans, Environment env) {
+            if (supplied == null) {
+                beans.registerBean('jspViewResolver', ScaffoldingViewResolver)
+                return
+            }
+            beans.registerBean('jspViewResolver', ScaffoldingViewResolver) { BeanRegistry.Spec<ScaffoldingViewResolver> spec ->
+                spec.supplier { BeanRegistry.SupplierContext context ->
+                    ScaffoldingViewResolver resolver = new ScaffoldingViewResolver(TemplateOverridePlugin)
+                    if (supplied != 'nothing') {
+                        resolver.enableNamespaceViewDefaults = supplied as boolean
+                    }
+                    resolver
+                }
+            }
+        }
     }
 
     /** A plugin's own scaffolding resolver. */

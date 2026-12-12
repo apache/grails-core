@@ -47,10 +47,11 @@ import org.grails.plugins.web.GroovyPagesPostProcessor
  * than building the resolver directly keeps the view-resolver configuration in
  * one place and preserves the established post-processor pipeline.
  *
- * <p>An existing definition of a {@link ScaffoldingViewResolver}, such as the one a template
- * override plugin registers, is kept, and gets
- * {@code grails.scaffolding.enableNamespaceViewDefaults} unless it sets
- * {@code enableNamespaceViewDefaults} itself.</p>
+ * <p>An existing definition of a {@link ScaffoldingViewResolver} by class, such as the one a
+ * template override plugin registers in {@code doWithSpring()}, is kept, and gets
+ * {@code grails.scaffolding.enableNamespaceViewDefaults} when the application sets it, unless the
+ * definition sets {@code enableNamespaceViewDefaults} itself. A resolver built by a factory
+ * method or an instance supplier is left as its code configures it.</p>
  */
 @CompileStatic
 class ScaffoldingViewResolverDefinitionPostProcessor implements BeanDefinitionRegistryPostProcessor, EnvironmentAware, Ordered {
@@ -82,8 +83,8 @@ class ScaffoldingViewResolverDefinitionPostProcessor implements BeanDefinitionRe
             // registration, which overwrote definitions from earlier-loading
             // plugins: scaffolding now stands down for those too, matching how
             // GroovyPagesPostProcessor contributes its default. A scaffolding
-            // resolver registered that way, such as a template override plugin's,
-            // still gets the application's setting.
+            // resolver registered by class, such as a template override plugin's,
+            // still gets the application's setting when it sets one.
             applyNamespaceViewDefaults(registry, registry.getBeanDefinition(JSP_VIEW_RESOLVER_BEAN_NAME))
             return
         }
@@ -98,20 +99,24 @@ class ScaffoldingViewResolverDefinitionPostProcessor implements BeanDefinitionRe
     }
 
     /**
-     * Gives an existing definition of a {@link ScaffoldingViewResolver} the setting, unless the
-     * definition, or a parent definition it inherits from, sets the property itself. A definition
-     * of another class, or one built by a factory method, whose class does not say what it
-     * builds, is left as it is.
+     * Gives an existing definition of a {@link ScaffoldingViewResolver} the setting when the
+     * application sets it, unless the definition, or a parent definition it inherits from, sets the
+     * property itself. When the application does not set it, the resolver keeps its own value, the
+     * field default or what a subclass sets. A definition of another class is left as it is, and so
+     * is one built by a factory method, a factory bean or an instance supplier (such as a
+     * {@code BeanRegistrar}'s), which configures the resolver it builds and whose class does not
+     * say what it builds.
      */
     private void applyNamespaceViewDefaults(BeanDefinitionRegistry registry, BeanDefinition definition) {
+        Boolean configured = this.environment?.getProperty(NAMESPACE_VIEW_DEFAULTS, Boolean)
+        if (configured == null) {
+            return
+        }
         Class<?> beanClass = null
         Set<String> visited = new HashSet<>()
         BeanDefinition current = definition
         while (current != null) {
-            if (current.factoryMethodName != null || current.factoryBeanName != null) {
-                return
-            }
-            if (current.propertyValues.contains(NAMESPACE_VIEW_DEFAULTS_PROPERTY)) {
+            if (isBuiltByCode(current) || current.propertyValues.contains(NAMESPACE_VIEW_DEFAULTS_PROPERTY)) {
                 return
             }
             if (beanClass == null && current.beanClassName != null) {
@@ -125,8 +130,17 @@ class ScaffoldingViewResolverDefinitionPostProcessor implements BeanDefinitionRe
                     registry.getBeanDefinition(parentName) : null
         }
         if (beanClass != null && ScaffoldingViewResolver.isAssignableFrom(beanClass)) {
-            definition.propertyValues.addPropertyValue(NAMESPACE_VIEW_DEFAULTS_PROPERTY, isNamespaceViewDefaultsEnabled())
+            if (!configured) {
+                warnNamespaceViewDefaultsOff()
+            }
+            definition.propertyValues.addPropertyValue(NAMESPACE_VIEW_DEFAULTS_PROPERTY, configured)
         }
+    }
+
+    /** Whether the bean is built by code, whose properties Spring would set over what the code chose. */
+    private static boolean isBuiltByCode(BeanDefinition definition) {
+        definition.factoryMethodName != null || definition.factoryBeanName != null ||
+                (definition instanceof AbstractBeanDefinition && ((AbstractBeanDefinition) definition).instanceSupplier != null)
     }
 
     private static Class<?> resolveBeanClass(BeanDefinitionRegistry registry, BeanDefinition definition) {
@@ -150,11 +164,15 @@ class ScaffoldingViewResolverDefinitionPostProcessor implements BeanDefinitionRe
     private boolean isNamespaceViewDefaultsEnabled() {
         Boolean enabled = this.environment?.getProperty(NAMESPACE_VIEW_DEFAULTS, Boolean)
         if (enabled == Boolean.FALSE) {
-            LOG.warn('{} is explicitly false. Grails 10 removes this compatibility setting; remove it and check ' +
-                    'the views of scaffolded controllers with a namespace before upgrading.', NAMESPACE_VIEW_DEFAULTS)
+            warnNamespaceViewDefaultsOff()
             return false
         }
         return true
+    }
+
+    private static void warnNamespaceViewDefaultsOff() {
+        LOG.warn('{} is explicitly false. Grails 10 removes this compatibility setting; remove it and check ' +
+                'the views of scaffolded controllers with a namespace before upgrading.', NAMESPACE_VIEW_DEFAULTS)
     }
 
     private static boolean isReloadEnabled() {
