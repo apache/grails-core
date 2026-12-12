@@ -322,6 +322,11 @@ public class HibernateDatastore extends AbstractDatastore
                         "enable it and review association-sort results before upgrading.");
             }
 
+            if (Boolean.FALSE.equals(connectionSources.getBaseConfiguration().getProperty("grails.gorm.leftJoinAssociationInOr", Boolean.class))) {
+                LOG.warn("grails.gorm.leftJoinAssociationInOr is explicitly false. Grails 9 removes this compatibility setting; " +
+                        "enable it and review the results of association blocks in an or before upgrading.");
+            }
+
             final HibernateDatastore parent = this;
             Iterable<ConnectionSource<SessionFactory, HibernateConnectionSourceSettings>> allConnectionSources =
                     connectionSources.getAllConnectionSources();

@@ -30,6 +30,7 @@ import org.grails.datastore.mapping.model.PersistentEntity;
 import org.grails.datastore.mapping.model.types.Association;
 import org.grails.datastore.mapping.model.types.Embedded;
 import org.grails.datastore.mapping.query.Query;
+import org.grails.orm.hibernate.cfg.HibernateMappingContext;
 
 /**
  * Builds the {@link JoinPlan} of a query: it reads every alias, association block, dotted property and configured
@@ -51,6 +52,7 @@ final class JoinPlanner {
     private final Set<String> replacedByFetchMode = new HashSet<>();
     private final Set<String> createdAliases = new HashSet<>();
     private JoinPlan target;
+    private int disjunctions;
 
     private JoinPlanner(DetachedCriteria<?> criteria, HibernateQuery hibernateQuery) {
         this.criteria = criteria;
@@ -157,8 +159,23 @@ final class JoinPlanner {
             @Override
             public void associationQuery(HibernateAssociationQuery query) {
                 String path = join(scope, query.associationPath);
-                target.declare(path, joinType(path, query.associationPath, ownerJoinTypes));
+                declareBlock(path, query.associationPath, ownerJoinTypes, null, !query.getAssociationCriteria().isEmpty(),
+                        false);
                 scan(query.getAssociationCriteria(), path, Map.of());
+            }
+
+            @Override
+            public void enter(Query.Junction junction) {
+                if (alternatives(junction)) {
+                    disjunctions++;
+                }
+            }
+
+            @Override
+            public void leave(Query.Junction junction) {
+                if (alternatives(junction)) {
+                    disjunctions--;
+                }
             }
 
             @Override
@@ -187,7 +204,8 @@ final class JoinPlanner {
         boolean declaredByCreateAlias = block.getAlias() != null && createdAliases.contains(block.getAlias()) &&
                 path.equals(aliasPaths.get(block.getAlias()));
         if (!declaredByCreateAlias) {
-            target.declare(path, joinType(path, block.getAssociationPath(), ownerJoinTypes));
+            declareBlock(path, block.getAssociationPath(), ownerJoinTypes, block.getRequestedJoinType(),
+                    !block.getCriteria().isEmpty(), block.getAlias() != null);
         }
         if (block.getAlias() != null) {
             aliasPaths.put(block.getAlias(), path);
@@ -196,25 +214,120 @@ final class JoinPlanner {
     }
 
     /**
-     * The join type a block asks for: the one configured for its path, then the one its container configured for
-     * it, and otherwise an inner join.
+     * Declares the join a block asks for: the join type configured for its path, then the one its container
+     * configured for it, and otherwise an inner join. With {@code grails.gorm.leftJoinAssociationInOr}, a block that
+     * is a branch of a disjunction and names no join type is a left join when it has criteria: the instances without
+     * the association are then still found by the other branches. A block without criteria asks only for the join, so
+     * it keeps the inner join. So does a block that names an alias, as in {@code club('c') { }}: a criterion anywhere
+     * in the query can use the alias, and expects the association. A block that names a join type is not covered by the
+     * setting: the join type it names is the one its query gives it, as it is without the setting.
      */
-    private JoinType joinType(String path, String associationPath, Map<String, JoinType> ownerJoinTypes) {
+    private void declareBlock(String path, String associationPath, Map<String, JoinType> ownerJoinTypes,
+                              JoinType requested, boolean restricts, boolean aliased) {
         JoinType configured = target.configured(path);
         if (configured == null) {
             configured = ownerJoinTypes.get(associationPath);
         }
-        return configured != null ? configured : JoinType.INNER;
+        if (configured != null) {
+            target.declare(path, configured);
+        } else if (disjunctions == 0 || aliased || requested != null || !keepsAlternatives()) {
+            target.declare(path, JoinType.INNER);
+        } else if (restricts) {
+            target.alternative(path);
+            target.declareLeftInOr(path);
+        } else {
+            target.declare(path, JoinType.INNER);
+        }
+    }
+
+    private boolean keepsAlternatives() {
+        PersistentEntity entity = criteria.getPersistentEntity();
+        return entity != null && entity.getMappingContext() instanceof HibernateMappingContext context &&
+                context.isLeftJoinAssociationInOr();
+    }
+
+    /**
+     * Whether the junction is an {@code or} with more than one branch. A disjunction of one branch is that branch.
+     */
+    private static boolean alternatives(Query.Junction junction) {
+        return junction instanceof Query.Disjunction && junction.getCriteria().size() > 1;
     }
 
     private void mention(String property, String scope) {
-        int dot = property.lastIndexOf('.');
+        // root.name is the property name, which the plan has to see once it decides joins by the association
+        String name = property.startsWith("root.") && keepsAlternatives() ? property.substring("root.".length()) : property;
+        int dot = name.lastIndexOf('.');
         if (dot < 0) {
             return;
         }
-        String holder = property.substring(0, dot);
+        String holder = name.substring(0, dot);
         if (!aliasPaths.containsKey(holder)) {
-            target.mention(absolutePath(holder, scope));
+            String path = absolutePath(holder, scope);
+            if (disjunctions > 0 && keepsAlternatives() && !startsAtAlias(holder)) {
+                declareInOr(path, scope);
+            } else {
+                target.mention(path);
+                require(path, scope);
+            }
+        }
+    }
+
+    /**
+     * Declares the joins of a dotted property of a criterion in an {@code or} as the joins of a block in it: left joins,
+     * so that the other branches find the instances without them, while the criterion itself requires them. A path the
+     * caller configured keeps its join type, and an embedded value is not joined.
+     */
+    private void declareInOr(String path, String scope) {
+        String declared = path;
+        while (declared.length() > scope.length()) {
+            if (target.configured(declared) == null && isAssociation(declared)) {
+                target.alternative(declared);
+                target.declareLeftInOr(declared);
+            } else {
+                target.mention(declared);
+            }
+            int dot = declared.lastIndexOf('.');
+            if (dot < 0) {
+                return;
+            }
+            declared = declared.substring(0, dot);
+        }
+    }
+
+    /**
+     * Whether every part of a path from the root of the query is an association to an entity that is not embedded.
+     */
+    private boolean isAssociation(String path) {
+        PersistentEntity owner = criteria.getPersistentEntity();
+        for (String name : path.split("\\.")) {
+            if (!(owner.getPropertyByName(name) instanceof Association<?> association) ||
+                    association instanceof Embedded || association.getAssociatedEntity() == null) {
+                return false;
+            }
+            owner = association.getAssociatedEntity();
+        }
+        return true;
+    }
+
+    private boolean startsAtAlias(String path) {
+        int dot = path.indexOf('.');
+        return path.contains(HibernateCriteriaBuilder.ALIAS_SEPARATOR) ||
+                aliasPaths.containsKey(dot < 0 ? path : path.substring(0, dot));
+    }
+
+    /**
+     * Records that a criterion in the scope requires the association of the path and of each path that leads to it
+     * from the scope. The scope's own path is not one of them: a criterion inside a block does not require the block.
+     */
+    private void require(String path, String scope) {
+        String required = path;
+        while (required.length() > scope.length()) {
+            target.require(required);
+            int dot = required.lastIndexOf('.');
+            if (dot < 0) {
+                return;
+            }
+            required = required.substring(0, dot);
         }
     }
 

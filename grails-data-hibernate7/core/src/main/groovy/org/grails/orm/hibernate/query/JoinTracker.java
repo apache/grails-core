@@ -113,6 +113,13 @@ public class JoinTracker {
     }
 
     /**
+     * Whether the join of a path relative to this scope is a left join the planner chose for a block in an {@code or}.
+     */
+    boolean plannedForAlternatives(String path) {
+        return owner.plan != null && owner.plan.isAlternative(key(path));
+    }
+
+    /**
      * Plans a join type for a path relative to this scope that the criteria of the whole query decided none for.
      */
     void planIfUndecided(String path, JoinType joinType) {

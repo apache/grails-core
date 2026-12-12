@@ -1752,6 +1752,14 @@ A where query, a detached criteria or a dynamic finder that requests a left join
 - An association is joined once for all the entries that sort by it. `find` and `findAll` with an example, `findWhere` and `findAllWhere` failed with `duplicate association path` for such a sort and now work.
 - Sorting by two properties of the same collection returns fewer duplicate rows. A book with three chapters occurs three times for `Book.list(sort: ['chapters.title': 'asc', 'chapters.id': 'asc'])`, rather than nine times. Update assertions that relied on the repeated joins. No compatibility setting restores them.
 
+## GORM for Hibernate 7: setting for an association block inside `or`
+
+An association block inside `or { }`, and a where query with `||` over an association, join the association with an inner join, so an instance without the association is left out before the other branch can match it. That is unchanged by default. As of 8.0.1, GORM for Hibernate 7 reads the `grails.gorm.leftJoinAssociationInOr` setting, default `false`.
+
+- Nothing needs to change to keep the previous results of such queries.
+- Search the criteria closures for an association block or a dotted property inside `or`, and where queries for `||` over an association. If the application expects the instances without the association from them, set `grails.gorm.leftJoinAssociationInOr: true` in `application.yml`. With it, a criterion on a dotted property in an `or`, such as `eq('author.name', name)`, keeps those instances for the other branches too. A block or a dotted property in a `not` still requires the association, also inside an `or`, as do a block that names an alias and a dotted property that starts at one. A join type given to a block in an `or`, such as `author(1) { }`, is not covered by the setting: a criteria query applies it whatever the setting says, and a detached criteria ignores it, with the setting as without it; an association that another block in the same `or` names a join type for is joined as it is without the setting, also for the blocks that name none.
+- Explicitly setting it to `false` logs a startup warning naming Grails 9, which removes the setting. The planned default in Grails 8.1 is `true`.
+
 ## GORM for Hibernate 5: setting for a sort by an association
 
 A sort by a property of an association, such as `Book.list(sort: 'author.name')`, joins the association with an inner join, so it leaves out the instances whose association is `null`, and `count` and the `totalCount` of a paged list do not count them. That is unchanged by default. 8.0.1, and 7.0.18 on the 7.0.x line, add the `grails.gorm.leftJoinAssociationSort` setting, default `false`. Set to `true`, the association is joined with a left join and the sort keeps those instances.
