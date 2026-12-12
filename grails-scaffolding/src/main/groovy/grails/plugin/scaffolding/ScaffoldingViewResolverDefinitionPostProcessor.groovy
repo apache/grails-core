@@ -24,12 +24,16 @@ import org.slf4j.LoggerFactory
 
 import org.springframework.beans.BeansException
 import org.springframework.beans.MutablePropertyValues
+import org.springframework.beans.factory.config.BeanDefinition
+import org.springframework.beans.factory.config.ConfigurableBeanFactory
+import org.springframework.beans.factory.support.AbstractBeanDefinition
 import org.springframework.beans.factory.support.BeanDefinitionRegistry
 import org.springframework.beans.factory.support.BeanDefinitionRegistryPostProcessor
 import org.springframework.beans.factory.support.GenericBeanDefinition
 import org.springframework.context.EnvironmentAware
 import org.springframework.core.Ordered
 import org.springframework.core.env.Environment
+import org.springframework.util.ClassUtils
 
 import grails.util.Metadata
 import org.grails.plugins.web.GroovyPagesPostProcessor
@@ -42,6 +46,11 @@ import org.grails.plugins.web.GroovyPagesPostProcessor
  * {@code abstractViewResolver} parent the GSP plugin's default uses) rather
  * than building the resolver directly keeps the view-resolver configuration in
  * one place and preserves the established post-processor pipeline.
+ *
+ * <p>An existing definition of a {@link ScaffoldingViewResolver}, such as the one a template
+ * override plugin registers, is kept, and gets
+ * {@code grails.scaffolding.enableNamespaceViewDefaults} unless it sets
+ * {@code enableNamespaceViewDefaults} itself.</p>
  */
 @CompileStatic
 class ScaffoldingViewResolverDefinitionPostProcessor implements BeanDefinitionRegistryPostProcessor, EnvironmentAware, Ordered {
@@ -59,6 +68,8 @@ class ScaffoldingViewResolverDefinitionPostProcessor implements BeanDefinitionRe
 
     private static final String NAMESPACE_VIEW_DEFAULTS = 'grails.scaffolding.enableNamespaceViewDefaults'
 
+    private static final String NAMESPACE_VIEW_DEFAULTS_PROPERTY = 'enableNamespaceViewDefaults'
+
     private static final Logger LOG = LoggerFactory.getLogger(ScaffoldingViewResolverDefinitionPostProcessor)
 
     private Environment environment
@@ -70,7 +81,10 @@ class ScaffoldingViewResolverDefinitionPostProcessor implements BeanDefinitionRe
             // plugin's. Note this is stricter than the old doWithSpring()
             // registration, which overwrote definitions from earlier-loading
             // plugins: scaffolding now stands down for those too, matching how
-            // GroovyPagesPostProcessor contributes its default.
+            // GroovyPagesPostProcessor contributes its default. A scaffolding
+            // resolver registered that way, such as a template override plugin's,
+            // still gets the application's setting.
+            applyNamespaceViewDefaults(registry, registry.getBeanDefinition(JSP_VIEW_RESOLVER_BEAN_NAME))
             return
         }
         GenericBeanDefinition definition = new GenericBeanDefinition()
@@ -79,8 +93,53 @@ class ScaffoldingViewResolverDefinitionPostProcessor implements BeanDefinitionRe
         definition.lazyInit = true
         MutablePropertyValues properties = definition.propertyValues
         properties.addPropertyValue('enableReload', isReloadEnabled())
-        properties.addPropertyValue('enableNamespaceViewDefaults', isNamespaceViewDefaultsEnabled())
+        properties.addPropertyValue(NAMESPACE_VIEW_DEFAULTS_PROPERTY, isNamespaceViewDefaultsEnabled())
         registry.registerBeanDefinition(JSP_VIEW_RESOLVER_BEAN_NAME, definition)
+    }
+
+    /**
+     * Gives an existing definition of a {@link ScaffoldingViewResolver} the setting, unless the
+     * definition, or a parent definition it inherits from, sets the property itself. A definition
+     * of another class, or one built by a factory method, whose class does not say what it
+     * builds, is left as it is.
+     */
+    private void applyNamespaceViewDefaults(BeanDefinitionRegistry registry, BeanDefinition definition) {
+        Class<?> beanClass = null
+        Set<String> visited = new HashSet<>()
+        BeanDefinition current = definition
+        while (current != null) {
+            if (current.factoryMethodName != null || current.factoryBeanName != null) {
+                return
+            }
+            if (current.propertyValues.contains(NAMESPACE_VIEW_DEFAULTS_PROPERTY)) {
+                return
+            }
+            if (beanClass == null && current.beanClassName != null) {
+                beanClass = resolveBeanClass(registry, current)
+                if (beanClass == null) {
+                    return
+                }
+            }
+            String parentName = current.parentName
+            current = parentName != null && visited.add(parentName) && registry.containsBeanDefinition(parentName) ?
+                    registry.getBeanDefinition(parentName) : null
+        }
+        if (beanClass != null && ScaffoldingViewResolver.isAssignableFrom(beanClass)) {
+            definition.propertyValues.addPropertyValue(NAMESPACE_VIEW_DEFAULTS_PROPERTY, isNamespaceViewDefaultsEnabled())
+        }
+    }
+
+    private static Class<?> resolveBeanClass(BeanDefinitionRegistry registry, BeanDefinition definition) {
+        if (definition instanceof AbstractBeanDefinition && ((AbstractBeanDefinition) definition).hasBeanClass()) {
+            return ((AbstractBeanDefinition) definition).beanClass
+        }
+        ClassLoader classLoader = registry instanceof ConfigurableBeanFactory ?
+                ((ConfigurableBeanFactory) registry).beanClassLoader : null
+        try {
+            return ClassUtils.forName(definition.beanClassName, classLoader)
+        } catch (ClassNotFoundException | LinkageError ignored) {
+            return null
+        }
     }
 
     /**

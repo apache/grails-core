@@ -25,12 +25,14 @@ import org.apache.grails.core.testing.support.LogCapture
 import org.apache.grails.web.layout.GrailsLayoutViewResolverPostProcessor
 
 import org.springframework.beans.factory.config.BeanDefinition
+import org.springframework.beans.factory.support.AbstractBeanDefinition
 import org.springframework.beans.factory.support.DefaultListableBeanFactory
 import org.springframework.beans.factory.support.GenericBeanDefinition
 import org.springframework.core.env.MapPropertySource
 import org.springframework.core.env.StandardEnvironment
 import org.springframework.web.servlet.view.InternalResourceViewResolver
 
+import grails.spring.BeanBuilder
 import org.grails.plugins.web.GroovyPagesPostProcessor
 
 import spock.lang.Specification
@@ -101,11 +103,145 @@ class ScaffoldingViewResolverDefinitionPostProcessorSpec extends Specification {
 
         then:
         registry.getBeanDefinition('jspViewResolver').beanClassName == InternalResourceViewResolver.name
+        !registry.getBeanDefinition('jspViewResolver').propertyValues.contains('enableNamespaceViewDefaults')
+    }
+
+    void "a template override plugin's resolver is #description, and explicit false is warned about"() {
+        given: 'a plugin registers its resolver as the constructor documentation shows'
+        DefaultListableBeanFactory registry = registryWithViewResolverParent()
+        new BeanBuilder().beans {
+            jspViewResolver(ScaffoldingViewResolver, TemplateOverridePlugin) { bean ->
+                bean.lazyInit = true
+                bean.parent = 'abstractViewResolver'
+            }
+        }.registerBeans(registry)
+        postProcessor.environment = environmentWith(setting)
+
+        when:
+        List<ILoggingEvent> warnings = postProcessWithWarnings(registry)
+        ScaffoldingViewResolver resolver = registry.getBean('jspViewResolver', ScaffoldingViewResolver)
+
+        then: 'the plugin keeps its resolver, which follows the setting'
+        registry.getBeanDefinition('jspViewResolver').beanClassName == ScaffoldingViewResolver.name
+        resolver.templateOverridePluginDescriptor == TemplateOverridePlugin
+        resolver.enableNamespaceViewDefaults == enabled
+        warnings.size() == (enabled ? 0 : 1)
+        enabled || warnings[0].formattedMessage.contains(
+                'grails.scaffolding.enableNamespaceViewDefaults is explicitly false. Grails 10 removes this compatibility setting')
+
+        where:
+        setting | enabled
+        null    | true
+        'true'  | true
+        'false' | false
+
+        description = setting == null ? 'on by default' : "${enabled ? 'on' : 'off'} when set to ${setting}"
+    }
+
+    void "an existing resolver given by #description follows the setting"() {
+        given:
+        DefaultListableBeanFactory registry = registryWithViewResolverParent()
+        registry.registerBeanDefinition('scaffoldingResolverTemplate',
+                new GenericBeanDefinition(beanClass: ScaffoldingViewResolver, abstract: true, parentName: 'abstractViewResolver'))
+        registry.registerBeanDefinition('jspViewResolver', definition)
+        postProcessor.environment = environmentWith('false')
+
+        when:
+        List<ILoggingEvent> warnings = postProcessWithWarnings(registry)
+
+        then:
+        !registry.getBean('jspViewResolver', ScaffoldingViewResolver).enableNamespaceViewDefaults
+        warnings.size() == 1
+
+        where:
+        description              | definition
+        'the name of a subclass' | new GenericBeanDefinition(beanClassName: TemplateOverrideResolver.name)
+        'a parent definition'    | new GenericBeanDefinition(parentName: 'scaffoldingResolverTemplate')
+    }
+
+    void "an existing resolver that sets enableNamespaceViewDefaults #place keeps it"() {
+        given:
+        DefaultListableBeanFactory registry = registryWithViewResolverParent()
+        if (parent != null) {
+            registry.registerBeanDefinition('settingParent', parent)
+        }
+        registry.registerBeanDefinition('jspViewResolver', definition)
+        postProcessor.environment = environmentWith('false')
+
+        when:
+        List<ILoggingEvent> warnings = postProcessWithWarnings(registry)
+
+        then: 'the application setting does not apply to it, so it is not warned about'
+        registry.getBean('jspViewResolver', ScaffoldingViewResolver).enableNamespaceViewDefaults
+        !(parent != null && registry.getBeanDefinition('jspViewResolver').propertyValues.contains('enableNamespaceViewDefaults'))
+        warnings.empty
+
+        where:
+        place           | parent                                       | definition
+        'itself'        | null                                         | settingNamespaceViewDefaults(new GenericBeanDefinition(beanClass: ScaffoldingViewResolver))
+        'on its parent' | settingNamespaceViewDefaults(new GenericBeanDefinition(beanClass: ScaffoldingViewResolver, abstract: true)) | new GenericBeanDefinition(parentName: 'settingParent')
+    }
+
+    void "an existing definition #description is left as it is"() {
+        given:
+        DefaultListableBeanFactory registry = registryWithViewResolverParent()
+        registry.registerBeanDefinition('jspViewResolver', definition)
+        postProcessor.environment = environmentWith('false')
+
+        when:
+        List<ILoggingEvent> warnings = postProcessWithWarnings(registry)
+
+        then:
+        !registry.getBeanDefinition('jspViewResolver').propertyValues.contains('enableNamespaceViewDefaults')
+        warnings.empty
+
+        where:
+        description                               | definition
+        'of a class that is not on the classpath' | new GenericBeanDefinition(beanClassName: 'com.example.MissingViewResolver')
+        'built by a factory method'               | new GenericBeanDefinition(beanClass: ScaffoldingViewResolver, factoryMethodName: 'create')
+        'built by a factory bean'                 | new GenericBeanDefinition(factoryBeanName: 'resolverFactory', factoryMethodName: 'create')
+        'without a class'                         | new GenericBeanDefinition(parentName: 'missingParent')
     }
 
     void "runs before the SiteMesh 2 layout post-processor and the GSP default post-processor"() {
         expect: "grails-layout embeds this definition as its inner resolver, and the GSP default only registers when no definition exists"
         postProcessor.order < new GrailsLayoutViewResolverPostProcessor().order
         postProcessor.order < GroovyPagesPostProcessor.ORDER
+    }
+
+    private DefaultListableBeanFactory registryWithViewResolverParent() {
+        DefaultListableBeanFactory registry = new DefaultListableBeanFactory()
+        // the GSP plugin's abstract parent of the view resolvers, which sets nothing that matters here
+        registry.registerBeanDefinition('abstractViewResolver', new GenericBeanDefinition(abstract: true))
+        registry
+    }
+
+    private static StandardEnvironment environmentWith(String setting) {
+        StandardEnvironment environment = new StandardEnvironment()
+        if (setting != null) {
+            environment.propertySources.addFirst(
+                    new MapPropertySource('test', ['grails.scaffolding.enableNamespaceViewDefaults': setting]))
+        }
+        environment
+    }
+
+    private List<ILoggingEvent> postProcessWithWarnings(DefaultListableBeanFactory registry) {
+        new LogCapture(ScaffoldingViewResolverDefinitionPostProcessor, Level.WARN).withCloseable { LogCapture log ->
+            postProcessor.postProcessBeanDefinitionRegistry(registry)
+            new ArrayList<ILoggingEvent>(log.events)
+        }
+    }
+
+    private static AbstractBeanDefinition settingNamespaceViewDefaults(AbstractBeanDefinition definition) {
+        definition.propertyValues.add('enableNamespaceViewDefaults', true)
+        definition
+    }
+
+    /** Stands in for the plugin descriptor of a template override plugin. */
+    static class TemplateOverridePlugin {
+    }
+
+    /** A plugin's own scaffolding resolver. */
+    static class TemplateOverrideResolver extends ScaffoldingViewResolver {
     }
 }
