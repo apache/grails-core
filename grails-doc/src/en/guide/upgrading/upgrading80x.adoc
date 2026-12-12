@@ -41,14 +41,14 @@ Remove the dependency once your configuration is clean.
 [TIP]
 ====
 **Let your coding agent work through this guide.**
-Grails publishes the `grails-upgrade` agent skill, which turns this guide into a migration checklist for an AI coding agent, and lists the changes of each Grails 8 release.
+Grails publishes the `grails-8-upgrade` agent skill, which turns this guide into a migration checklist for an AI coding agent, and lists the changes of each Grails 8 release.
 Extract it with the SkillsJars Gradle plugin, as xref:gettingStarted#agentSkills[Agent Skills] describes.
-While the application is still on Grails 7, declare the skill with its version, since the Grails 7 BOM manages the upgrade skill of Grails 7:
+While the application is still on Grails 7, declare the skill with its version, since the Grails 7 BOM does not manage the Grails 8 upgrade skill:
 
 [source,groovy,subs="attributes"]
 .build.gradle
 ----
-skill 'org.apache.grails.skills:grails-upgrade:{version}'
+skill 'org.apache.grails.skills:grails-8-upgrade:{version}'
 ----
 ====
 
@@ -4985,6 +4985,35 @@ As of Grails 8.0.1, a `"500"` mapping that names an exception is matched against
 +
 To keep sending it to `database`, map `DataAccessException` there as well, declared after the mapping for `RuntimeException`: where several mappings match an exception, the one declared last answers. That sends every `DataAccessException` there, not only one caused by a `SQLException`.
 * For an exception that Groovy or Grails wrapped, the `cause` of `request.exception` in the error handler is now the exception the action threw rather than its root cause.
+
+==== GORM Data Service Finder Parameter Validation
+
+As of Grails 8.0.1, GORM Data Services validate dynamic finder parameters according to the operator in the method name. This fixes a Grails 8.0.0 regression that rejected `Collection`, `List` and `Set` parameters for `InList` and `NotInList` on scalar properties. Existing correctly typed collection finder declarations work again without a workaround. The same validation applies to single-result, count and interface-projection finder methods.
+
+Review finder declarations when recompiling an application or plugin:
+
+* Declare `InList` and `NotInList` parameters as `Collection` or a collection subtype, such as `List` or `Set`, and `InRange` parameters as `Range` or a range subtype. Broad declarations such as `Object` or `def` are not accepted for these operators, even if callers supply a collection or range at runtime.
+* A finder consisting of a single `InRange` expression cannot declare a trailing query-options `Map`. Such declarations now fail compilation rather than failing when called. For pagination or sorting, use `Between` with two bounds and the options map instead, for example `findAllByAgeBetween(Integer lower, Integer upper, Map args)`. Compound `InRange` finders can still declare an options map after their predicate arguments.
+* Both `Between` bounds are now checked against the property's declared type. Previously the second bound could escape validation. For an `Integer age` property, change `findAllByAgeBetween(Integer lower, Long upper)` to `findAllByAgeBetween(Integer lower, Integer upper)` rather than relying on runtime conversion.
+* Arguments following a zero-argument operator, such as `IsNull` or `IsNotNull`, or a two-argument `Between` operator are now checked against the correct property. Declarations with incompatible parameter types that previously slipped through validation may therefore fail compilation. Supply predicate arguments in finder-expression order, followed by any query-options `Map`.
+
+For a domain class with `String code` and `Integer age`, these declarations illustrate the supported argument types and ordering:
+
+[source,groovy]
+----
+import grails.gorm.services.Service
+
+@Service(Item)
+interface ItemService {
+    List<Item> findAllByCodeInList(List<String> codes)
+    List<Item> findAllByCodeNotInList(Set<String> codes)
+    List<Item> findAllByAgeInRange(Range<Integer> ages)
+    List<Item> findAllByCodeIsNullAndAge(Integer age)
+    List<Item> findAllByAgeBetweenAndCode(Integer lower, Integer upper, String code)
+}
+----
+
+This is a source-compilation compatibility change for Data Service declarations; it does not change the argument conversion performed by direct domain-class dynamic finder calls.
 
 [[java25-memory-upgrade]]
 

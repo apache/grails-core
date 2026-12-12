@@ -74,6 +74,32 @@ results = Book.findAllByAuthorInList(["Douglas Adams", "Hunter S. Thompson"])
 ----
 
 
+=== GORM Data Services
+
+Dynamic finder methods declared on a GORM Data Service use the same operator-specific arguments as domain-class finders. For example, for the `Book` class above:
+
+[source,groovy]
+----
+import grails.gorm.services.Service
+
+@Service(Book)
+interface BookService {
+    List<Book> findAllByAuthorInList(List<String> authors)
+    List<Book> findAllByAuthorNotInList(Set<String> authors)
+    Book findByAuthorInList(Collection<String> authors)
+    Long countByAuthorInList(Collection<String> authors)
+    List<Book> findAllByReleaseDateIsNullAndAuthor(String author)
+    List<Book> findAllByReleaseDateBetweenAndAuthor(Date first, Date last, String author)
+}
+----
+
+`InList` and `NotInList` accept a `Collection` (including `List` and `Set`) even when the queried property is scalar. `InRange` accepts a Groovy `Range`. Operators such as `IsNull` and `IsNotNull` take no argument, while `Between` takes two bounds. Supply arguments in finder-expression order; an optional query-options `Map` follows the predicate arguments. Ordinary comparison arguments and both `Between` bounds must be compatible with the corresponding property type.
+
+Negating an operator does not change its required arguments. For example, `findAllByAgeNotBetweenAndScore(Integer lower, Integer upper, Integer score)` requires both age bounds and a score. Omitting a required predicate argument makes the Data Service declaration invalid and produces a compilation error.
+
+A Data Service finder consisting of a single `InRange` expression cannot declare a trailing query-options `Map`; such a declaration fails compilation because the runtime range expression accepts exactly one argument. To use query options, declare `findAllByAgeBetween(Integer lower, Integer upper, Map args)` and pass the two bounds instead. Compound finders such as `findAllByAgeInRangeAndCode(Range ages, String code, Map args)` support the trailing options map.
+
+
 === Description
 
 

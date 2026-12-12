@@ -34,6 +34,7 @@ import grails.gorm.services.Join
 import org.grails.datastore.gorm.GormEntity
 import org.grails.datastore.gorm.finders.DynamicFinder
 import org.grails.datastore.gorm.finders.MatchSpec
+import org.grails.datastore.gorm.finders.MethodExpression
 import org.grails.datastore.gorm.services.transform.ServiceTransformation
 import org.grails.datastore.mapping.core.Ordered
 
@@ -48,6 +49,7 @@ import static org.codehaus.groovy.ast.tools.GeneralUtils.varX
 import static org.grails.datastore.mapping.reflect.AstUtils.error
 import static org.grails.datastore.mapping.reflect.AstUtils.findAnnotation
 import static org.grails.datastore.mapping.reflect.AstUtils.hasProperty
+import static org.grails.datastore.mapping.reflect.AstUtils.isSubclassOfOrImplementsInterface
 import static org.grails.datastore.mapping.reflect.AstUtils.mapX
 
 /**
@@ -111,19 +113,33 @@ class FindAllByImplementer extends AbstractArrayOrIterableResultImplementer impl
             error(abstractMethodNode.declaringClass.module.context, abstractMethodNode, ServiceTransformation.NO_IMPLEMENTATIONS_MESSAGE)
         }
         else {
+            if (matchSpec.methodCallExpressions.size() == 1 &&
+                    matchSpec.methodCallExpressions[0] instanceof MethodExpression.InRange &&
+                    parameterCount > 1 && isSubclassOfOrImplementsInterface(parameters[-1].type, Map.name)) {
+                error(abstractMethodNode.declaringClass.module.context, abstractMethodNode, "Cannot implement dynamic finder [$methodName] for domain class [$domainClassNode.name]. A single InRange expression does not support a query-options Map. Use Between with two bounds instead.")
+                return
+            }
             // validate the properties
-            for (int i = 0; i < matchSpec.propertyNames.size(); i++) {
-                String propertyName = matchSpec.propertyNames[i]
+            int parameterIndex = 0
+            for (MethodExpression methodExpression in matchSpec.methodCallExpressions) {
+                String propertyName = methodExpression.propertyName
+                if (parameterIndex + methodExpression.argumentsRequired > parameterCount) {
+                    error(abstractMethodNode.declaringClass.module.context, abstractMethodNode, "Cannot implement dynamic finder [$methodName] for domain class [$domainClassNode.name]. Not enough arguments for property [$propertyName].")
+                    return
+                }
                 if (!hasProperty(domainClassNode, propertyName)) {
                     error(abstractMethodNode.declaringClass.module.context, abstractMethodNode, "Cannot implement finder for non-existent property [$propertyName] of class [$domainClassNode.name]")
                 }
-                else if (i < parameters.length) {
-                    Parameter parameter = parameters[i]
-                    if (!isValidParameter(domainClassNode, parameter, propertyName)) {
-                        org.codehaus.groovy.ast.ClassNode propertyType = org.grails.datastore.gorm.transform.AstPropertyResolveUtils.getPropertyType(domainClassNode, propertyName)
-                        error(abstractMethodNode.declaringClass.module.context, abstractMethodNode, "Cannot implement dynamic finder [$methodName] for domain class [$domainClassNode.name]. The property [$propertyName] has type [$propertyType.name] which is not compatible with the argument type [$parameter.type.name].")
+                else {
+                    for (int argumentIndex = 0; argumentIndex < methodExpression.argumentsRequired; argumentIndex++) {
+                        Parameter parameter = parameters[parameterIndex + argumentIndex]
+                        if (!isValidFinderParameter(domainClassNode, parameter, methodExpression)) {
+                            org.codehaus.groovy.ast.ClassNode propertyType = org.grails.datastore.gorm.transform.AstPropertyResolveUtils.getPropertyType(domainClassNode, propertyName)
+                            error(abstractMethodNode.declaringClass.module.context, abstractMethodNode, "Cannot implement dynamic finder [$methodName] for domain class [$domainClassNode.name]. The property [$propertyName] has type [$propertyType.name] which is not compatible with the argument type [$parameter.type.name].")
+                        }
                     }
                 }
+                parameterIndex += methodExpression.argumentsRequired
             }
 
             // add a method that invokes list()
@@ -140,6 +156,16 @@ class FindAllByImplementer extends AbstractArrayOrIterableResultImplementer impl
             )
         }
 
+    }
+
+    private boolean isValidFinderParameter(ClassNode domainClassNode, Parameter parameter, MethodExpression methodExpression) {
+        if (methodExpression instanceof MethodExpression.InList || methodExpression instanceof MethodExpression.NotInList) {
+            return isSubclassOfOrImplementsInterface(parameter.type, Collection.name)
+        }
+        if (methodExpression instanceof MethodExpression.InRange) {
+            return isSubclassOfOrImplementsInterface(parameter.type, Range.name)
+        }
+        return isValidParameter(domainClassNode, parameter, methodExpression.propertyName)
     }
 
     protected ArgumentListExpression buildArgs(Parameter[] parameters, MethodNode abstractMethodNode, BlockStatement body) {
