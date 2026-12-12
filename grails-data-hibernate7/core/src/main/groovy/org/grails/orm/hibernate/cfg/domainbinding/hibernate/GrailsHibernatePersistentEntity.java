@@ -47,6 +47,7 @@ import org.grails.orm.hibernate.cfg.HibernateCompositeIdentity;
 import org.grails.orm.hibernate.cfg.HibernateSimpleIdentity;
 import org.grails.orm.hibernate.cfg.Mapping;
 import org.grails.orm.hibernate.cfg.PersistentEntityNamingStrategy;
+import org.grails.orm.hibernate.cfg.PropertyConfig;
 import org.grails.orm.hibernate.cfg.domainbinding.util.ConfigureDerivedPropertiesConsumer;
 import org.grails.orm.hibernate.cfg.domainbinding.util.DefaultColumnNameFetcher;
 import org.grails.orm.hibernate.cfg.domainbinding.util.NamespaceNameExtractor;
@@ -291,10 +292,30 @@ public interface GrailsHibernatePersistentEntity extends PersistentEntity {
     }
 
     default String getMultiTenantFilterCondition(DefaultColumnNameFetcher fetcher) {
-        return Optional.ofNullable(getHibernateTenantId())
-                .map(fetcher::getDefaultColumnName)
-                .map(defaultColumnName -> ":tenantId = " + defaultColumnName)
-                .orElse(null);
+        HibernatePersistentProperty tenantId = getHibernateTenantId();
+        if (tenantId == null) {
+            return null;
+        }
+        // A property a subclass inherits is bound once, by the topmost class that has it, to the column that class
+        // maps in every inheritance mode, whatever column the subclass's own mapping names for it
+        HibernatePersistentProperty bound = tenantId;
+        for (PersistentEntity parent = getParentEntity(); parent != null; parent = parent.getParentEntity()) {
+            if (parent instanceof GrailsHibernatePersistentEntity hibernateParent) {
+                HibernatePersistentProperty declared = hibernateParent.getHibernatePropertyByName(tenantId.getName());
+                if (declared != null) {
+                    bound = declared;
+                }
+            }
+        }
+        // The column the mapping gives the tenant id, or else the default one, named as the binder's Column names it,
+        // so that a quoted name, such as [firm_id], is quoted for the dialect instead of sent as written. A tenant id
+        // mapped to several columns has no one column to compare, so it keeps the default one instead of failing
+        PropertyConfig config = bound.getMappedForm();
+        String columnName = config != null && config.getColumns().size() > 1 ? null : bound.getColumnName(null);
+        if (columnName == null) {
+            columnName = fetcher.getDefaultColumnName(bound);
+        }
+        return columnName == null ? null : ":tenantId = " + new Column(columnName).getQuotedName();
     }
 
     default String getSchema(@Nonnull InFlightMetadataCollector mappings) {
