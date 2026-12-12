@@ -5522,3 +5522,34 @@ that were added to the descriptor by hand.
 * A plugin built from clean is unaffected.
 * A build that cleaned the plugin to get all of its artefacts registered no longer needs to.
 * No setting keeps the earlier result, which differed from a clean build of the same sources.
+
+[[grails-8-0-2]]
+=== Grails 8.0.2
+
+==== A nested object is bound by its own white list in the permissive mode
+
+As of Grails 8.0.2, in the permissive mode, which is the default, an object that is bound as a property of another object is bound by its own generated white list again, as it was in Grails 7. In Grails 8.0.0 and 8.0.1 every key of the nested value was bound, whether the owner was bound with the white list of its class or with an `include` list that names the property, as `item` or `item.*`. This applies to an association bound from a map, with or without an `id`, and to the elements of a collection.
+
+* The properties that the white list of the nested class leaves out, such as the `dateCreated` and `lastUpdated` of a domain class, are no longer bound from the nested value. A client that sends back the JSON it was given, with those keys in it, no longer overwrites them.
+* A key that names a property with a getter and no setter is ignored. In Grails 8.0.0 and 8.0.1 it left a `Cannot set read-only property` binding error on the nested object, so that a later `validate()` or `save()` of the owner could fail.
+* An `include` list entry of `item.*` no longer binds every key of the nested value. It binds what the white list of the nested class allows, as naming `item` does.
+* To have such a property bound from a nested value, mark it `bindable: true` in the constraints of the nested class, or bind the nested object itself with `bindData` and an `include` list.
+* With `grails.databinding.denyByDefault` set to `true` nothing changes: a nested object is bound by its own white list, and a property named in an `include` list has all of its value bound.
+
+==== A GSP error names the line of the page it is on
+
+The line that an error in a GSP names was wrong for many pages. As of Grails 8.0.2 it is the line of the page:
+
+* An expression, a tag or a scriptlet on the last line of a page that does not end with a line break was reported on line 1. It is reported on the last line.
+* What follows a `<%-- --%>` or `%{-- --}%` comment could be reported on an earlier line than it is on, also after a comment of one line, and by more the longer the comments before it are. It is reported where it is.
+* After an expression, a scriptlet or a tag attribute that spans several lines, an error the compiler finds and the line a stack trace is mapped to were later than the line they are on, by the line breaks inside it. They are on their line. An error inside a scriptlet or an expression of several lines, and the line a stack trace inside a scriptlet is mapped to, are the line of the page the code is on, not the line the scriptlet or the expression starts on. This holds for a `%{ }%` scriptlet too, whose line breaks still end no statement, except after a `/` or the word `assert` in its code, also in a string or a quoted name such as `m.'assert'` (a name that only contains assert, such as `assertValid`, does not count): up to the end of the scriptlet, or to a line break of HTML in it such as `<br>`, they are the line that `/` or `assert` is on. An error on the line after one whose code ends with a backslash is reported on the line of the backslash.
+* In a page whose generated class has more than 1,000 lines, an error could be reported on a line that is not its own, and an error near the end of such a page on line 1. They are right for a page of any length.
+* What is only found where the page ends, such as a tag or a block that is never closed, was reported on line 1 for a page that ends with a line break. It is reported on the last line of the page.
+* An expression that is never closed, `${` without its `}`, was reported on the line the text in front of it starts on. It is reported on the line the expression starts on.
+* A bracket that closes nothing in an expression, as in `${a]}`, failed with an `EmptyStackException`. It is a compile error that names its line.
+
+This is the line in the message of a `GroovyPagesException` and of a `GrailsTagException` (`on line [12]`, `[/book/show.gsp:12]`) and what their `getLineNumber()` returns. What a page renders is not changed. A precompiled page carries these lines, as arguments in its class and in the table of lines beside it, so the compiled pages of an application differ from those of earlier versions for the same source; they are compiled again when the application is built.
+
+A line of a page ends with a line feed. A carriage return by itself ends no line of a page, so a page that has carriage returns and no line feeds is one line, and every error in it is on line 1.
+
+A test that asserts the line of a GSP error asserts the line of the page instead.
