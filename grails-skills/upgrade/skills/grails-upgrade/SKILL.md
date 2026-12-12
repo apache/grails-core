@@ -36,6 +36,7 @@ Activate this skill when:
 - Porting code that uses RxGORM, `grails-async-rxjava`, `grails-async-rxjava2`, `grails-events-rxjava`, or `grails-events-rxjava2` to RxJava 3.
 - Replacing GPars (`grails-async-gpars`, `grails-events-gpars`, or direct `GParsPool` use) with Groovy's `groovy.concurrent` toolkit.
 - Fixing form input or request bodies decoded in the wrong charset, or moving `grails.filter.encoding` and `grails.filter.forceEncoding` to `spring.servlet.encoding`.
+- Finding upload limits left under `grails.controllers.upload`, which Grails 9 ignores, and moving them to `spring.servlet.multipart`.
 
 ## Which Parts Apply
 
@@ -663,6 +664,13 @@ With GORM for Hibernate 5 and Hibernate 7, a sort by a property of an associatio
 - With GORM for Hibernate 5, a sort by a property of a collection keeps the instances whose collection is empty, and fetches the sorted collection when the query asks for it. On a page of a query other than a static `list`, with `max` or `offset`, a `'join'` fetch of the sorted collection holds only the elements on that page; request `JoinType.LEFT` for it, or leave the fetch out, to load the whole collection when it is first read. A static `list` is the exception, and a left join does not change what it returns. With `max`, as in `Author.list(max: 10, sort: 'books.title', fetch: [books: 'join'])`, it pages through the authors and fetches all of their books, unless the books are a bag (a `Collection`) and the sort also names another collection: the bag is then loaded after the query, and `max` and `totalCount` go through the rows of the join of the sort. With an `offset` and no `max`, it counts rows of the join, not authors, so it can skip some of the books of an author and return the rest.
 - With GORM for Hibernate 7, a sort by a collection still joins it with an inner join, unless the query fetches the collection (`'join'` or `JoinType.LEFT`), whose left join the sort then uses. Such a query that sorts by an association of the elements, such as `books.publisher.name`, joins that association with a left join too, so it also returns the authors without books, and a static `list` with a `'join'` fetch keeps the books without a publisher in the collection. Grails 8.1 did the same by default; Grails 8.0 left both out.
 
+## Leftover `grails.controllers.upload` Properties Are Ignored
+
+Grails 8 failed at startup when the configuration defined a property under `grails.controllers.upload`, with instructions to move it to `spring.servlet.multipart`. That check is removed: such a property no longer stops the application, and it has no effect. Uploads are limited by `spring.servlet.multipart`, by default 1MB per file and 10MB per request.
+
+- Search `application.yml`, `application.groovy`, system properties and other external configuration for `grails.controllers.upload`, and environment variables for `GRAILS_CONTROLLERS_UPLOAD_`.
+- Move each value to `spring.servlet.multipart`, such as `maxFileSize` and `maxRequestSize`, and remove the old property. Nothing reports one that is left behind; its limit is simply not applied.
+
 # After the Upgrade
 
 ## Verification Checklist
@@ -698,6 +706,7 @@ With GORM for Hibernate 5 and Hibernate 7, a sort by a property of an associatio
 - [ ] `@ControllerAdvice` beans meant only for Spring MVC controllers are scoped, and no Grails controller that renders views carries `@ResponseBody` or `@RestController`
 - [ ] No plain superclass of a domain class refers to the generated `id` or `version` in `@CompileStatic` code, `@ToString` or `@EqualsAndHashCode`
 - [ ] No configuration sets `grails.filter.encoding` or `grails.filter.forceEncoding`
+- [ ] No configuration sets a property under `grails.controllers.upload`; its upload limits are set under `spring.servlet.multipart`
 - [ ] Clients that send a charset other than UTF-8 still work now that UTF-8 decoding is forced, or `spring.servlet.encoding.force-request: false` is set
 - [ ] No application filter that reads request parameters is registered at `Ordered.HIGHEST_PRECEDENCE`
 - [ ] No filter is ordered from `GrailsFilters.CHARACTER_ENCODING_FILTER`, which is deprecated

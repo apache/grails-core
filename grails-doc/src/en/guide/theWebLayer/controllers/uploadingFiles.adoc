@@ -115,7 +115,7 @@ spring:
 `maxRequestSize` = The maximum size allowed for a multipart/form-data request.
 
 The `spring.servlet.multipart` namespace also supports Spring Boot's `location`, `fileSizeThreshold`, `enabled`, `resolveLazily`, and `strictServletCompliance` properties. See the {springBootReference}../appendix/application-properties/index.html[Spring Boot multipart application properties] reference for the complete list.
-The former `grails.controllers.upload` configuration is no longer supported. Applications using it fail at startup with a message explaining how to migrate to `spring.servlet.multipart`.
+The former `grails.controllers.upload` configuration is no longer supported and has no effect: configure uploads with `spring.servlet.multipart` instead.
 
 The exception is raised during dispatch, so it reaches `HandlerExceptionResolver` beans rather than
 escaping to the servlet container. The response status is `413` and the body is rendered through the
