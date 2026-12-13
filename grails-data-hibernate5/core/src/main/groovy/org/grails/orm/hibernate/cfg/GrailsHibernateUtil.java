@@ -762,6 +762,20 @@ public class GrailsHibernateUtil extends HibernateRuntimeUtils {
     }
 
     /**
+     * Returns the association path of the join that the criteria have under an alias, whichever part
+     * of the query made the join.
+     *
+     * @param root The root criteria
+     * @param alias The alias of the join
+     * @return The path of the association from the root entity, or null when no join of the criteria has the alias
+     */
+    public static String getJoinPath(Criteria root, String alias) {
+        CriteriaImpl criteria = getRootCriteria(root);
+        Criteria join = criteria != null ? findCriteriaByAlias(criteria, alias) : null;
+        return join instanceof CriteriaImpl.Subcriteria ? getWholePath(criteria, (CriteriaImpl.Subcriteria) join) : null;
+    }
+
+    /**
      * Returns the criteria that the root criteria have for an association path, or null.
      */
     private static CriteriaImpl.Subcriteria findCriteria(Criteria root, String associationPath) {

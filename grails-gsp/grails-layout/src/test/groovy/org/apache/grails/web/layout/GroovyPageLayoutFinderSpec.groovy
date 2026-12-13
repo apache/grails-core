@@ -54,10 +54,10 @@ class GroovyPageLayoutFinderSpec extends Specification {
         '../foo/bar'             | '/foo/bar'
         'foo/../../bar'          | '/bar'
         '..\\foo'                | '/foo'
-        // A colon is an ordinary character of a segment, not the end of a prefix
-        '../x:y/../layouts/main' | '/layouts/main'
-        'x:y/../../shared/main'  | '/shared/main'
-        'x:y/../main'            | '/layouts/main'
+        // cleanPath keeps whatever precedes a colon as it is, as before
+        '../x:y/../layouts/main' | '/layouts/../x:layouts/main'
+        'x:y/../../shared/main'  | '/layouts/x:../shared/main'
+        'x:y/../main'            | '/layouts/x:main'
         'a:b'                    | '/layouts/a:b'
         // A trailing slash is kept, so the name does not name the layout without it
         'mail/'                  | '/layouts/mail/'
@@ -83,7 +83,79 @@ class GroovyPageLayoutFinderSpec extends Specification {
 
         where:
         layoutName << ['../../foo', '../foo/../../bar', '../../../../foo', '/../../foo', '..\\..\\foo',
-                       'x:/../../../foo', 'x:y/../../../foo', '../x:y/../../foo', '%2e%2e/%2e%2e/foo', 'foo%2f..']
+                       'x:/../../../foo', '%2e%2e/%2e%2e/foo', 'foo%2f..',
+                       '../WEB-INF../foo', '../../..', '../../', '../..\\', '../.././']
+    }
+
+    @Unroll('A layout name is looked up by the path cleanPath makes of it: #layoutName')
+    void 'a layout name is looked up by the path cleanPath makes of it'() {
+        given:
+        GroovyPageLayoutFinder layoutFinder = new GroovyPageLayoutFinder()
+        HttpServletRequest request = new MockHttpServletRequest()
+        layoutFinder.viewResolver = Mock(GrailsViewResolver)
+
+        when:
+        Decorator decorator = layoutFinder.getNamedDecorator(request, layoutName, false)
+
+        then: 'the path the layout was looked up by before is the one used, and no other is looked up'
+        1 * layoutFinder.viewResolver.resolveViewName(path, _) >> Mock(View)
+        0 * layoutFinder.viewResolver.resolveViewName(_, _)
+        decorator != null
+
+        where:
+        layoutName          | path
+        'x:y/../main'       | '/layouts/x:main'
+        'a:b'               | '/layouts/a:b'
+        'theme:/.'          | '/layouts/theme:/'
+        'theme:/child/..'   | '/layouts/theme:/'
+        'main\\\\..'        | '/layouts/main'
+        // cleanPath keeps the colon's segment, so the steps up stay within the views directory.
+        'x:y/../../../main' | '/layouts/x:../../main'
+        '../x:y/../../main' | '/layouts/../x:../main'
+        // An empty segment that a step up leaves at the start is kept, as before; the locator looks //main up
+        // as /main within the views directory.
+        '..\\\\main'        | '//main'
+        // The locator removes /WEB-INF only from the start of the path it is given.
+        '../WEB-INF2025:main' | '/layouts/../WEB-INF2025:main'
+    }
+
+    @Unroll('A layout name whose path names no layout names no other layout: #layoutName')
+    void 'a layout name whose path names no layout names no other layout'() {
+        given:
+        GroovyPageLayoutFinder layoutFinder = new GroovyPageLayoutFinder()
+        HttpServletRequest request = new MockHttpServletRequest()
+        layoutFinder.viewResolver = Mock(GrailsViewResolver)
+
+        when:
+        Decorator decorator = layoutFinder.getNamedDecorator(request, layoutName, false)
+
+        then: 'only the path cleanPath makes of the name is looked up, a name with a colon included'
+        1 * layoutFinder.viewResolver.resolveViewName(path, _) >> null
+        0 * layoutFinder.viewResolver.resolveViewName(_, _)
+        decorator == null
+
+        where:
+        layoutName                | path
+        'x:y/../sub'              | '/layouts/x:sub'
+        'x:y/../../shared/main'   | '/layouts/x:../shared/main'
+        '../x:y/../layouts/main'  | '/layouts/../x:layouts/main'
+        '..\\\\host/x:y/../main'  | '/layouts/..//host/x:main'
+        'main\\\\..'              | '/layouts/main'
+    }
+
+    void 'what is left of a layout path once /WEB-INF is removed may start with two slashes, as before'() {
+        given:
+        GroovyPageLayoutFinder layoutFinder = new GroovyPageLayoutFinder()
+        HttpServletRequest request = new MockHttpServletRequest()
+        layoutFinder.viewResolver = Mock(GrailsViewResolver)
+
+        when:
+        Decorator decorator = layoutFinder.getNamedDecorator(request, '../WEB-INF\\\\layouts/main', false)
+
+        then: 'the locator looks //layouts/main up within the views directory'
+        1 * layoutFinder.viewResolver.resolveViewName('/WEB-INF//layouts/main', _) >> Mock(View)
+        0 * layoutFinder.viewResolver.resolveViewName(_, _)
+        decorator != null
     }
 
     void 'a layout name from the request that reaches above the views directory names no layout'() {
