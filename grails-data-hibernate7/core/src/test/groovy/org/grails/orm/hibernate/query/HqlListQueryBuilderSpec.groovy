@@ -22,6 +22,7 @@ import org.grails.datastore.mapping.model.PersistentEntity
 import org.grails.datastore.mapping.model.PersistentProperty
 import org.grails.datastore.mapping.model.types.Association
 import org.grails.datastore.mapping.model.types.Embedded
+import org.grails.datastore.mapping.model.types.ToMany
 import org.grails.orm.hibernate.cfg.domainbinding.hibernate.GrailsHibernatePersistentEntity
 import org.grails.orm.hibernate.cfg.domainbinding.hibernate.HibernateManyToOneProperty
 import org.grails.orm.hibernate.cfg.domainbinding.hibernate.HibernateOneToOneProperty
@@ -38,8 +39,11 @@ class HqlListQueryBuilderSpec extends Specification {
     GrailsHibernatePersistentEntity entity = Mock(GrailsHibernatePersistentEntity)
     HibernateMappingContext mappingContext = Mock(HibernateMappingContext)
     MappingCacheHolder cacheHolder = Mock(MappingCacheHolder)
+    // the grails.gorm.leftJoinAssociationSort setting
+    boolean leftJoinSort = true
 
     def setup() {
+        mappingContext.isLeftJoinAssociationSort() >> { leftJoinSort }
         entity.getName() >> "Person"
         entity.getJavaClass() >> Object
         entity.getMappingContext() >> mappingContext
@@ -80,6 +84,56 @@ class HqlListQueryBuilderSpec extends Specification {
 
         expect:
         builder.buildCountHql() == "select count(distinct e) from Person e"
+    }
+
+    void 'a count of a list sorted by a collection counts the rows of the join'() {
+        given:
+        leftJoinSort = false
+        final players = associated(entity, 'players', Mock(ToMany))
+        property(players, 'name', String)
+
+        expect: 'max and offset page through a row for each element, so the total counts those rows'
+        new HqlListQueryBuilder(entity, [sort: 'players.name']).buildCountHql() ==
+                'select count(e) from Person e join e.players s0'
+    }
+
+    void 'a list sorted through a collection reads the rest of the path through its elements, with leftJoinAssociationSort #setting'() {
+        given:
+        leftJoinSort = setting
+        final players = associated(entity, 'players', Mock(ToMany))
+        final contract = associated(players, 'contract')
+        property(contract, 'salary', BigDecimal)
+        final teams = associated(entity, 'teams', Mock(ToMany))
+        final members = associated(teams, 'members', Mock(ToMany))
+        property(members, 'name', String)
+
+        expect: 'Hibernate joins the path with inner joins and lists an instance once for each element'
+        new HqlListQueryBuilder(entity, [sort: 'players.contract.salary']).buildListHql() ==
+                'from Person e order by element(e.players).contract.salary asc'
+        new HqlListQueryBuilder(entity, [sort: 'teams.members.name']).buildListHql() ==
+                'from Person e order by upper(element(element(e.teams).members).name) asc'
+
+        and: 'the count joins the collection, and the association after it, with an inner join, as the path does'
+        new HqlListQueryBuilder(entity, [sort: 'players.contract.salary']).buildCountHql() ==
+                'select count(e) from Person e join e.players s0 join s0.contract s1'
+        new HqlListQueryBuilder(entity, [sort: 'teams.members.name']).buildCountHql() ==
+                'select count(e) from Person e join e.teams s0 join s0.members s1'
+
+        where:
+        setting << [true, false]
+    }
+
+    void 'a count keeps sort joins without ordering and can be built after the list'() {
+        given:
+        leftJoinSort = false
+        final club = associated(entity, 'club')
+        property(club, 'name', String)
+        final builder = new HqlListQueryBuilder(entity, [sort: 'club.name'])
+
+        expect:
+        builder.buildListHql() == 'from Person e join e.club s0 order by upper(s0.name) asc'
+        builder.buildCountHql() == 'select count(distinct e) from Person e join e.club s0'
+        builder.buildListHql() == 'from Person e join e.club s0 order by upper(s0.name) asc'
     }
 
     void "test buildListHql with no arguments"() {
@@ -390,6 +444,17 @@ class HqlListQueryBuilderSpec extends Specification {
         builder.buildListHql() == "from Person e left join e.author s0 order by upper(s0.name) asc"
     }
 
+    void "test buildListHql sorts by a property of an association through an inner join without the leftJoinAssociationSort setting"() {
+        given:
+        leftJoinSort = false
+        property(associated(entity, "author"), "name", String)
+
+        def builder = new HqlListQueryBuilder(entity, [(HibernateQueryArgument.SORT.value()): "author.name"])
+
+        expect:
+        builder.buildListHql() == "from Person e join e.author s0 order by upper(s0.name) asc"
+    }
+
     void "test buildListHql joins every association of a nested sort path"() {
         given:
         def authorEntity = associated(entity, "author")
@@ -521,14 +586,14 @@ class HqlListQueryBuilderSpec extends Specification {
         builder.buildListHql() == "from Person e order by upper(e.address.city) asc"
     }
 
-    void "test buildListHql sorts by a property of an association inside an embedded component through a left join"() {
+    void "test buildListHql sorts by a property of an association inside an embedded component through its path"() {
         given:
         def detailsEntity = associated(entity, "details", Mock(Embedded))
         property(associated(detailsEntity, "author"), "name", String)
 
         def builder = new HqlListQueryBuilder(entity, [(HibernateQueryArgument.SORT.value()): "details.author.name"])
 
-        expect: "the component has no join of its own, and the association is joined through its path"
-        builder.buildListHql() == "from Person e left join e.details.author s0 order by upper(s0.name) asc"
+        expect: "a path through a component is read as it is, as Hibernate 5 leaves such a path alone"
+        builder.buildListHql() == "from Person e order by upper(e.details.author.name) asc"
     }
 }

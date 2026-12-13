@@ -21,6 +21,7 @@ import jakarta.persistence.criteria.Join
 import jakarta.persistence.criteria.JoinType
 import jakarta.persistence.criteria.Expression
 import jakarta.persistence.metamodel.Attribute
+import jakarta.persistence.metamodel.PluralAttribute
 import jakarta.persistence.metamodel.SingularAttribute
 import org.hibernate.metamodel.model.domain.PersistentAttribute
 import org.hibernate.query.sqm.tree.domain.SqmPath
@@ -315,14 +316,33 @@ class ExpressionResolverSpec extends Specification {
         def clubJoin = Mock(SqmAttributeJoin)
         def namePath = Mock(SqmPath)
         def resolver = new ExpressionResolver(new AliasRegistry(), new JoinTracker(root))
+        resolver.leftJoinSort = true
 
         when:
-        def result = resolver.resolveSort('club.name')
+        def result = resolver.resolveSort('club.name', false, false)
 
         then: 'the path is not resolved as it is, which would make Hibernate join it with an inner join'
         _ * root.get('club') >> attributePath(Attribute.PersistentAttributeType.MANY_TO_ONE)
         _ * root.getSqmJoins() >> []
         1 * root.join('club', JoinType.LEFT) >> clubJoin
+        1 * clubJoin.get('name') >> namePath
+        result == namePath
+    }
+
+    def 'a sort by a property of an association joins the association with an inner join without the leftJoinAssociationSort setting'() {
+        given:
+        def root = Mock(SqmFrom)
+        def clubJoin = Mock(SqmAttributeJoin)
+        def namePath = Mock(SqmPath)
+        def resolver = new ExpressionResolver(new AliasRegistry(), new JoinTracker(root))
+
+        when:
+        def result = resolver.resolveSort('club.name', false, false)
+
+        then:
+        _ * root.get('club') >> attributePath(Attribute.PersistentAttributeType.MANY_TO_ONE)
+        _ * root.getSqmJoins() >> []
+        1 * root.join('club', JoinType.INNER) >> clubJoin
         1 * clubJoin.get('name') >> namePath
         result == namePath
     }
@@ -334,9 +354,10 @@ class ExpressionResolverSpec extends Specification {
         def clubJoin = Mock(SqmAttributeJoin)
         def namePath = Mock(SqmPath)
         def resolver = new ExpressionResolver(new AliasRegistry(), new JoinTracker(root))
+        resolver.leftJoinSort = true
 
         when:
-        def result = resolver.resolveSort('team.club.name')
+        def result = resolver.resolveSort('team.club.name', false, false)
 
         then:
         _ * root.get('team') >> attributePath(Attribute.PersistentAttributeType.MANY_TO_ONE)
@@ -349,6 +370,88 @@ class ExpressionResolverSpec extends Specification {
         result == namePath
     }
 
+    def 'a count joins an association after a collection with an inner join, as the path of the list does, also with the setting'() {
+        given:
+        def root = Mock(SqmFrom)
+        def playersJoin = Mock(SqmAttributeJoin)
+        def contractJoin = Mock(SqmAttributeJoin)
+        def salaryPath = Mock(SqmPath)
+        def resolver = new ExpressionResolver(new AliasRegistry(), new JoinTracker(root))
+        resolver.leftJoinSort = true
+
+        when:
+        def result = resolver.resolveSort('players.contract.salary', false, true)
+
+        then:
+        _ * root.get('players') >> collectionPath()
+        _ * root.getSqmJoins() >> []
+        1 * root.join('players', JoinType.INNER) >> playersJoin
+        _ * playersJoin.get('contract') >> attributePath(Attribute.PersistentAttributeType.ONE_TO_ONE)
+        _ * playersJoin.getSqmJoins() >> []
+        1 * playersJoin.join('contract', JoinType.INNER) >> contractJoin
+        0 * playersJoin.join('contract', JoinType.LEFT)
+        1 * contractJoin.get('salary') >> salaryPath
+        result == salaryPath
+    }
+
+    def 'a later order of a count reuses the joins that an earlier order made after a collection'() {
+        given:
+        def root = Mock(SqmFrom)
+        def ownersJoin = joinOf('owners')
+        def scoresJoin = joinOf('scores')
+        def rootJoins = []
+        def ownersJoins = []
+        def scorePath = Mock(SqmPath)
+        def roundPath = Mock(SqmPath)
+        def resolver = new ExpressionResolver(new AliasRegistry(), new JoinTracker(root))
+
+        when:
+        def score = resolver.resolveSort('owners.scores.score', false, true)
+        def round = resolver.resolveSort('owners.scores.round', false, true)
+
+        then: 'a second join of the scores would count each score once for each score of the owner'
+        _ * root.get('owners') >> collectionPath()
+        _ * root.getSqmJoins() >> rootJoins
+        1 * root.join('owners', JoinType.INNER) >> { rootJoins << ownersJoin; ownersJoin }
+        _ * ownersJoin.get('scores') >> collectionPath()
+        _ * ownersJoin.getSqmJoins() >> ownersJoins
+        1 * ownersJoin.join('scores', JoinType.INNER) >> { ownersJoins << scoresJoin; scoresJoin }
+        1 * scoresJoin.get('score') >> scorePath
+        1 * scoresJoin.get('round') >> roundPath
+        score == scorePath
+        round == roundPath
+    }
+
+    def 'a list reads the rest of a path through a collection through the path'() {
+        given:
+        def root = Mock(SqmFrom)
+        def playersPath = collectionPath()
+        def contractPath = Mock(SqmPath)
+        def salaryPath = Mock(SqmPath)
+        def resolver = new ExpressionResolver(new AliasRegistry(), new JoinTracker(root))
+        resolver.leftJoinSort = true
+
+        when:
+        def result = resolver.resolveSort('players.contract.salary', false, false)
+
+        then: 'Hibernate joins the path with inner joins and lists an instance once for each element'
+        _ * root.get('players') >> playersPath
+        _ * root.getSqmJoins() >> []
+        0 * root.join(_, _)
+        1 * playersPath.get('contract') >> contractPath
+        1 * contractPath.get('salary') >> salaryPath
+        result == salaryPath
+    }
+
+    private SqmPath collectionPath() {
+        def attribute = Mock(PluralAttribute)
+        attribute.isAssociation() >> true
+        attribute.isCollection() >> true
+        def path = Mock(SqmPath)
+        path.getModel() >> attribute
+        path
+    }
+
     def 'a sort reuses a join that the query already has for the association'() {
         given:
         def root = Mock(SqmFrom)
@@ -357,7 +460,7 @@ class ExpressionResolverSpec extends Specification {
         def resolver = new ExpressionResolver(new AliasRegistry(), new JoinTracker(root))
 
         when:
-        def result = resolver.resolveSort('club.name')
+        def result = resolver.resolveSort('club.name', false, false)
 
         then:
         _ * root.get('club') >> attributePath(Attribute.PersistentAttributeType.MANY_TO_ONE)
@@ -377,7 +480,7 @@ class ExpressionResolverSpec extends Specification {
         def resolver = new ExpressionResolver(new AliasRegistry(), new JoinTracker(root))
 
         when:
-        def result = resolver.resolveSort('scores.score')
+        def result = resolver.resolveSort('scores.score', false, false)
 
         then: 'the joins are read in the order in which they were made, which the set of getJoins() does not keep'
         _ * root.get('scores') >> attributePath(Attribute.PersistentAttributeType.ONE_TO_MANY)
@@ -392,60 +495,17 @@ class ExpressionResolverSpec extends Specification {
         result == scorePath
     }
 
-    def 'a sort uses the join that the criteria of the query made for the association'() {
-        given: 'two blocks of the owner each join its scores, and the query of the second block tracks its own'
-        def owner = Mock(SqmFrom)
-        def firstJoin = joinOf('scores')
-        def secondJoin = joinOf('scores')
-        secondJoin.getParent() >> owner
-        def scorePath = Mock(SqmPath)
-        def joinTracker = new JoinTracker(owner)
-        joinTracker.addJoin('scores', secondJoin)
-        def resolver = new ExpressionResolver(new AliasRegistry(), joinTracker)
-
-        when:
-        def result = resolver.resolveSort('scores.score')
-
-        then: 'the join of the block comes before the first join that the source has for the association'
-        _ * owner.get('scores') >> attributePath(Attribute.PersistentAttributeType.ONE_TO_MANY)
-        _ * owner.getSqmJoins() >> [firstJoin, secondJoin]
-        0 * owner.join(_, _)
-        0 * firstJoin.get(_)
-        1 * secondJoin.get('score') >> scorePath
-        result == scorePath
-    }
-
-    def 'a sort does not use a tracked join that is made from another source'() {
-        given:
-        def root = Mock(SqmFrom)
-        def firstJoin = joinOf('scores')
-        def elsewhere = joinOf('scores')
-        elsewhere.getParent() >> Mock(SqmFrom)
-        def scorePath = Mock(SqmPath)
-        def joinTracker = new JoinTracker(root)
-        joinTracker.addJoin('scores', elsewhere)
-        def resolver = new ExpressionResolver(new AliasRegistry(), joinTracker)
-
-        when:
-        def result = resolver.resolveSort('scores.score')
-
-        then:
-        _ * root.get('scores') >> attributePath(Attribute.PersistentAttributeType.ONE_TO_MANY)
-        _ * root.getSqmJoins() >> [firstJoin]
-        0 * elsewhere.get(_)
-        1 * firstJoin.get('score') >> scorePath
-        result == scorePath
-    }
-
     def 'a sort uses the fetch of the association when the query has no other join of it'() {
         given:
         def root = Mock(SqmFrom)
         def fetch = joinOf('club', true)
         def namePath = Mock(SqmPath)
-        def resolver = new ExpressionResolver(new AliasRegistry(), new JoinTracker(root))
+        def registry = new AliasRegistry()
+        registry.define('club', new HibernateAlias('club', 'club', JoinType.LEFT, false))
+        def resolver = new ExpressionResolver(registry, new JoinTracker(root))
 
         when:
-        def result = resolver.resolveSort('club.name')
+        def result = resolver.resolveSort('club.name', false, false)
 
         then: 'the association is not joined a second time'
         _ * root.get('club') >> attributePath(Attribute.PersistentAttributeType.MANY_TO_ONE)
@@ -455,18 +515,19 @@ class ExpressionResolverSpec extends Specification {
         result == namePath
     }
 
-    def 'a sort joins a nested association with the join type requested for its path'() {
+    def 'a sort joins a nested association with the #joinType requested for its path'() {
         given:
         def root = Mock(SqmFrom)
         def teamJoin = Mock(SqmAttributeJoin)
         def clubJoin = Mock(SqmAttributeJoin)
         def namePath = Mock(SqmPath)
         def aliasRegistry = new AliasRegistry()
-        aliasRegistry.define('team.club', new HibernateAlias('team.club', 'team.club', JoinType.INNER, false))
+        aliasRegistry.define('team.club', new HibernateAlias('team.club', 'team.club', joinType, false))
         def resolver = new ExpressionResolver(aliasRegistry, new JoinTracker(root))
+        resolver.leftJoinSort = true
 
         when:
-        def result = resolver.resolveSort('team.club.name')
+        def result = resolver.resolveSort('team.club.name', false, false)
 
         then:
         _ * root.get('team') >> attributePath(Attribute.PersistentAttributeType.MANY_TO_ONE)
@@ -474,9 +535,12 @@ class ExpressionResolverSpec extends Specification {
         1 * root.join('team', JoinType.LEFT) >> teamJoin
         _ * teamJoin.get('club') >> attributePath(Attribute.PersistentAttributeType.MANY_TO_ONE)
         _ * teamJoin.getSqmJoins() >> []
-        1 * teamJoin.join('club', JoinType.INNER) >> clubJoin
+        1 * teamJoin.join('club', joinType) >> clubJoin
         1 * clubJoin.get('name') >> namePath
         result == namePath
+
+        where:
+        joinType << [JoinType.LEFT, JoinType.INNER]
     }
 
     def 'a sort through an alias starts from the join of the alias'() {
@@ -488,9 +552,10 @@ class ExpressionResolverSpec extends Specification {
         def aliasRegistry = new AliasRegistry()
         aliasRegistry.define('t', new HibernateAlias('team', 't', JoinType.INNER))
         def resolver = new ExpressionResolver(aliasRegistry, new JoinTracker(root))
+        resolver.leftJoinSort = true
 
         when:
-        def result = resolver.resolveSort('t.club.name')
+        def result = resolver.resolveSort('t.club.name', false, false)
 
         then:
         1 * root.join('team', JoinType.INNER) >> teamJoin
@@ -509,7 +574,7 @@ class ExpressionResolverSpec extends Specification {
         def resolver = new ExpressionResolver(new AliasRegistry(), new JoinTracker(root))
 
         when:
-        def result = resolver.resolveSort('club.id', true)
+        def result = resolver.resolveSort('club.id', true, false)
 
         then: 'the foreign key is a column of the source, so the rows without a club are kept as it is'
         _ * root.get('club') >> clubPath
@@ -526,9 +591,10 @@ class ExpressionResolverSpec extends Specification {
         def clubPath = attributePath(Attribute.PersistentAttributeType.MANY_TO_ONE)
         def idPath = Mock(SqmPath)
         def resolver = new ExpressionResolver(new AliasRegistry(), new JoinTracker(root))
+        resolver.leftJoinSort = true
 
         when:
-        def result = resolver.resolveSort('team.club.id', true)
+        def result = resolver.resolveSort('team.club.id', true, false)
 
         then:
         _ * root.get('team') >> attributePath(Attribute.PersistentAttributeType.MANY_TO_ONE)
@@ -553,7 +619,7 @@ class ExpressionResolverSpec extends Specification {
         def resolver = new ExpressionResolver(aliasRegistry, new JoinTracker(root))
 
         when:
-        def result = resolver.resolveSort('club.id', true)
+        def result = resolver.resolveSort('club.id', true, false)
 
         then:
         _ * root.get('club') >> attributePath(Attribute.PersistentAttributeType.MANY_TO_ONE)
@@ -572,9 +638,10 @@ class ExpressionResolverSpec extends Specification {
         def contractJoin = Mock(SqmAttributeJoin)
         def idPath = Mock(SqmPath)
         def resolver = new ExpressionResolver(new AliasRegistry(), new JoinTracker(root))
+        resolver.leftJoinSort = true
 
         when: 'the path does not end with a foreign key'
-        def result = resolver.resolveSort('contract.id')
+        def result = resolver.resolveSort('contract.id', false, false)
 
         then: 'read as a plain path, the identifier would be joined with an implicit inner join'
         _ * root.get('contract') >> attributePath(Attribute.PersistentAttributeType.MANY_TO_ONE)
@@ -592,7 +659,7 @@ class ExpressionResolverSpec extends Specification {
         def resolver = new ExpressionResolver(new AliasRegistry(), new JoinTracker(root))
 
         when:
-        def result = resolver.resolveSort('address.city')
+        def result = resolver.resolveSort('address.city', false, false)
 
         then:
         _ * root.get('address') >> addressPath
@@ -602,49 +669,6 @@ class ExpressionResolverSpec extends Specification {
         result == cityPath
     }
 
-    def 'a sort through an embedded component joins an association inside the component with a left join'() {
-        given:
-        def root = Mock(SqmFrom)
-        def detailsJoin = Mock(SqmAttributeJoin)
-        def authorJoin = Mock(SqmAttributeJoin)
-        def namePath = Mock(SqmPath)
-        def resolver = new ExpressionResolver(new AliasRegistry(), new JoinTracker(root))
-
-        when:
-        def result = resolver.resolveSort('details.author.name')
-
-        then: 'the component is joined, so that the association is not left to an implicit inner join'
-        _ * root.get('details') >> attributePath(Attribute.PersistentAttributeType.EMBEDDED)
-        _ * root.getSqmJoins() >> []
-        1 * root.join('details') >> detailsJoin
-        _ * detailsJoin.get('author') >> attributePath(Attribute.PersistentAttributeType.MANY_TO_ONE)
-        _ * detailsJoin.getSqmJoins() >> []
-        1 * detailsJoin.join('author', JoinType.LEFT) >> authorJoin
-        1 * authorJoin.get('name') >> namePath
-        result == namePath
-    }
-
-    def 'a sort through an embedded component reuses the join that the query has for the component'() {
-        given:
-        def root = Mock(SqmFrom)
-        def detailsJoin = joinOf('details')
-        def authorJoin = Mock(SqmAttributeJoin)
-        def namePath = Mock(SqmPath)
-        def resolver = new ExpressionResolver(new AliasRegistry(), new JoinTracker(root))
-
-        when:
-        def result = resolver.resolveSort('details.author.name')
-
-        then:
-        _ * root.get('details') >> attributePath(Attribute.PersistentAttributeType.EMBEDDED)
-        _ * root.getSqmJoins() >> [detailsJoin]
-        0 * root.join(_)
-        _ * detailsJoin.get('author') >> attributePath(Attribute.PersistentAttributeType.MANY_TO_ONE)
-        1 * detailsJoin.join('author', JoinType.LEFT) >> authorJoin
-        1 * authorJoin.get('name') >> namePath
-        result == namePath
-    }
-
     def 'a sort by a simple property is resolved as any other path'() {
         given:
         def root = Mock(From)
@@ -652,7 +676,7 @@ class ExpressionResolverSpec extends Specification {
         def resolver = new ExpressionResolver(new AliasRegistry(), new JoinTracker(root))
 
         when:
-        def result = resolver.resolveSort('name')
+        def result = resolver.resolveSort('name', false, false)
 
         then:
         1 * root.get('name') >> namePath

@@ -37,6 +37,7 @@ dependencies {
     implementation 'org.apache.grails:grails-core'
     implementation 'org.springframework.boot:spring-boot-starter-actuator'
     implementation 'org.springframework.boot:spring-boot-starter-jetty'
+    implementation 'org.apache.grails:grails-async'
     implementation 'org.apache.grails:grails-web-boot'
     if (System.getenv('SITEMESH2_TESTING_ENABLED') == 'true') {
         implementation 'org.apache.grails:grails-layout'

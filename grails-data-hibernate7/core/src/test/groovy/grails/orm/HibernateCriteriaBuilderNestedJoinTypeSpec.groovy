@@ -18,6 +18,7 @@
  */
 package grails.orm
 
+import jakarta.persistence.criteria.JoinType
 import org.hibernate.resource.jdbc.spi.StatementInspector
 import org.springframework.transaction.PlatformTransactionManager
 import spock.lang.AutoCleanup
@@ -195,6 +196,50 @@ class HibernateCriteriaBuilderNestedJoinTypeSpec extends Specification {
                 }
             }
         }.list()*.name == ['Lucky']
+    }
+
+    @Rollback
+    void 'a nested block without a join type does not take the left join of an outer join of the same name in a detached criteria'() {
+        given:
+        savePets()
+
+        when: 'the face of the pet is left joined and the block of the face of the owner asks for no join type'
+        List<Pet> pets = new DetachedCriteria(Pet).build {
+            join('face', JoinType.LEFT)
+            owner {
+                face {
+                    isNull('id')
+                }
+            }
+        }.list()
+        String sql = sqlCapture.statements.last()
+
+        then: 'the owner without a face is dropped by the inner join'
+        pets.empty
+        ownerFaceJoins(sql) == ['inner']
+    }
+
+    @Rollback
+    void 'a nested block without a join type does not take the left join of an outer block of the same name'() {
+        given:
+        savePets()
+
+        when: 'the block of the face of the pet is left joined and the block of the face of the owner asks for no join type'
+        List<Pet> pets = Pet.createCriteria().list {
+            face(LEFT_JOIN) {
+                isNotNull('id')
+            }
+            owner {
+                face {
+                    isNull('id')
+                }
+            }
+        }
+        String sql = sqlCapture.statements.last()
+
+        then: 'the owner without a face is dropped by the inner join'
+        pets.empty
+        ownerFaceJoins(sql) == ['inner']
     }
 
     @Rollback

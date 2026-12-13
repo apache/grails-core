@@ -113,10 +113,12 @@ public class JoinTracker {
     }
 
     /**
-     * The alias that declares a path relative to this scope first in the whole query, or {@code null}.
+     * Plans a join type for a path relative to this scope that the criteria of the whole query decided none for.
      */
-    String plannedOwner(String path) {
-        return owner.plan == null ? null : owner.plan.ownerOf(key(path));
+    void planIfUndecided(String path, JoinType joinType) {
+        if (owner.plan != null && plannedType(path) == null) {
+            owner.plan.override(key(path), joinType);
+        }
     }
 
     public From<?, ?> getRoot() {

@@ -62,18 +62,11 @@ final class JoinPlan {
     }
 
     /**
-     * Records the alias that declares a path first in the query, which is the one whose join the path shares: any
-     * later alias of the path, in the same block or in another one, has a join of its own.
+     * Replaces the join type declared for a path, as {@link #override(String, JoinType)} does, without deciding
+     * anything for the paths above it.
      */
-    void own(String path, String alias) {
-        owners.putIfAbsent(path, alias);
-    }
-
-    /**
-     * The alias that declares the path first in the query, or {@code null} when no alias declares it.
-     */
-    String ownerOf(String path) {
-        return owners.get(path);
+    void overrideOnly(String path, JoinType joinType) {
+        declared.put(path, joinType);
     }
 
     Map<String, JoinType> configuredTypes() {
@@ -85,6 +78,13 @@ final class JoinPlan {
      */
     JoinType configured(String path) {
         return configured.get(path);
+    }
+
+    /**
+     * Whether an alias, an association block or a dotted property names exactly this path.
+     */
+    boolean names(String path) {
+        return declared.containsKey(path) || mentioned.contains(path);
     }
 
     /**
