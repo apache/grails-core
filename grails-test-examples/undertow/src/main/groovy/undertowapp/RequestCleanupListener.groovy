@@ -1,0 +1,50 @@
+/*
+ *  Licensed to the Apache Software Foundation (ASF) under one
+ *  or more contributor license agreements.  See the NOTICE file
+ *  distributed with this work for additional information
+ *  regarding copyright ownership.  The ASF licenses this file
+ *  to you under the Apache License, Version 2.0 (the
+ *  "License"); you may not use this file except in compliance
+ *  with the License.  You may obtain a copy of the License at
+ *
+ *    https://www.apache.org/licenses/LICENSE-2.0
+ *
+ *  Unless required by applicable law or agreed to in writing,
+ *  software distributed under the License is distributed on an
+ *  "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY
+ *  KIND, either express or implied.  See the License for the
+ *  specific language governing permissions and limitations
+ *  under the License.
+ */
+package undertowapp
+
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+
+import groovy.transform.CompileStatic
+
+import jakarta.servlet.ServletRequestEvent
+import jakarta.servlet.ServletRequestListener
+
+/**
+ * Cleans up after a request, as a request listener of the application can: once Undertow has ended the request, it lets
+ * a task that the request queued read the request, and waits until the task has. It is ordered ahead of the listeners
+ * whose order is not set.
+ */
+@CompileStatic
+class RequestCleanupListener implements ServletRequestListener {
+
+    static final String CLEANUP = 'cleanup'
+
+    static final String READ = 'readDuringCleanup'
+
+    @Override
+    void requestDestroyed(ServletRequestEvent event) {
+        final request = event.servletRequest
+        final cleanup = request.getAttribute(CLEANUP) as CountDownLatch
+        if (cleanup != null) {
+            cleanup.countDown()
+            (request.getAttribute(READ) as CountDownLatch).await(10, TimeUnit.SECONDS)
+        }
+    }
+}
