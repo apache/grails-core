@@ -42,7 +42,6 @@ final class JoinPlan {
     private final Set<String> mentioned = new HashSet<>();
     private final Map<String, JoinType> inherited = new HashMap<>();
     private final Map<String, JoinType> configured = new HashMap<>();
-    private final Map<String, String> owners = new HashMap<>();
 
     /**
      * Records the join type configured for a path on the criteria, which an association block of the path takes

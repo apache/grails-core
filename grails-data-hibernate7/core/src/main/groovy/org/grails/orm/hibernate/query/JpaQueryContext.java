@@ -47,8 +47,6 @@ public class JpaQueryContext implements Cloneable {
     private final Map<String, Expression<?>> selectionAliases = new HashMap<>();
     private JpaQueryContext parent;
 
-    private Map<DetachedAssociationCriteria<?>, JpaQueryContext> associationContexts;
-
     public JpaQueryContext() {
         this(null, null, null);
     }

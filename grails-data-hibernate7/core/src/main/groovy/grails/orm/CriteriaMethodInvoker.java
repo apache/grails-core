@@ -280,7 +280,12 @@ public class CriteriaMethodInvoker {
                             // the queried class
                             hibernateQuery.getDetachedCriteria().projections(callable);
                         } else {
-                            invokeClosureNode(callable);
+                            builder.setInProjections(true);
+                            try {
+                                invokeClosureNode(callable);
+                            } finally {
+                                builder.setInProjections(false);
+                            }
                         }
                         return name;
                     }
@@ -371,11 +376,7 @@ public class CriteriaMethodInvoker {
                         }
                     }
 
-                    DetachedCriteria<?> oldDetachedCriteria = hibernateQuery.getDetachedCriteria();
-                    // inside the block of an embedded component the entity is the one of the component, which the
-                    // mapping context does not know by the class of the component
-                    PersistentEntity parentEntity = oldDetachedCriteria instanceof DetachedAssociationCriteria<?> enclosing ?
-                            enclosing.getAssociation().getAssociatedEntity() :
+                    GrailsHibernatePersistentEntity parentEntity = (GrailsHibernatePersistentEntity)
                             hibernateQuery.getSession().getMappingContext().getPersistentEntity(oldTargetClass.getName());
                     PersistentProperty<?> property = parentEntity.getPropertyByName(name);
                     if (property instanceof Association<?> association) {
@@ -384,6 +385,11 @@ public class CriteriaMethodInvoker {
                                 new DetachedAssociationCriteria<>(associationClass, association, alias);
                         hibernateQuery.setDetachedCriteria(associationCriteria);
                         blockPath = path;
+                        // inside projections { } a block names the association that the projections in it are of
+                        boolean projecting = builder.isInProjections();
+                        if (projecting) {
+                            builder.pushProjectionPath(name);
+                        }
                         try {
                             invokeClosureNode(callable);
                         } finally {
@@ -397,9 +403,6 @@ public class CriteriaMethodInvoker {
                             // the orders of the block sort the query, in the place they were declared in
                             moveOrdersOutOf(associationCriteria, hibernateQuery);
                         }
-                        // the orders of the block become orders of the enclosing criteria, in the place they
-                        // were declared in, since only the orders of the root criteria reach the query
-                        AssociationOrders.moveOutOf(associationCriteria, hibernateQuery::order);
                         hibernateQuery.add((Query.Criterion) associationCriteria);
                     } else {
                         // Fallback for non-GORM associations if any

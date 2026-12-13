@@ -109,7 +109,7 @@ public class HibernateQuery extends Query {
 
     protected static final String ALIAS = "_alias";
     private final Map<String, CriteriaAndAlias> createdAssociationPaths = new HashMap<>();
-    private final List<HibernateAlias> aliases = new ArrayList<>();
+    private final List<HibernateAlias> aliases = new java.util.ArrayList<>();
     private final Set<String> fetchJoinPaths = new LinkedHashSet<>();
     private final Set<String> joinTypesReplacedByAlias = new HashSet<>();
     private final Set<String> fetchArgumentPaths = new HashSet<>();

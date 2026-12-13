@@ -155,8 +155,14 @@ final class QueryAliasRegistrar {
             public void block(DetachedAssociationCriteria<?> block) {
                 String associationPath = block.getAssociationPath();
                 if (block.getAlias() != null) {
+                    if (context.getAliasRegistry().isOwnDefined(block.getAlias())) {
+                        // An alias the query already declares keeps its own join type: a path has one join type
+                        // in the criteria, so a second alias of the same path would otherwise take the last one.
+                        return;
+                    }
                     JoinType joinType = detachedCriteria.getJoinTypes().getOrDefault(associationPath, JoinType.INNER);
-                    // an alias whose path starts with another alias joins from the join of that alias
+                    // a path that starts with a later alias of an association continues from that alias, which is the
+                    // join it started from; the criteria builder writes such a path as alias:rest
                     String fromAlias = block.getPathFromAlias();
                     String aliasPath = fromAlias == null ? associationPath :
                             fromAlias.replaceFirst("\\.", HibernateCriteriaBuilder.ALIAS_SEPARATOR);
