@@ -1126,7 +1126,10 @@ public class GrailsHibernateUtil extends HibernateRuntimeUtils {
         }
         if (associatedClass != null) {
             // a join of the association that the criteria already has, made by its block or by an earlier sort, is used
-            Criteria subCriteria = existingSubcriteria(c, sortHead);
+            CriteriaImpl rootCriteria = getRootCriteria(c);
+            String associationPath = c instanceof CriteriaImpl.Subcriteria && rootCriteria != null ?
+                    getWholePath(rootCriteria, (CriteriaImpl.Subcriteria) c) + '.' + sortHead : sortHead;
+            Criteria subCriteria = findCriteria(c, associationPath);
             if (subCriteria == null) {
                 subCriteria = c.createCriteria(sortHead, JoinType.INNER_JOIN);
             }
@@ -1135,22 +1138,6 @@ public class GrailsHibernateUtil extends HibernateRuntimeUtils {
         else {
             addOrder(c, sort, order, ignoreCase);
         }
-    }
-
-    private static Criteria existingSubcriteria(Criteria c, String associationPath) {
-        Criteria root = c;
-        while (root instanceof CriteriaImpl.Subcriteria) {
-            root = ((CriteriaImpl.Subcriteria) root).getParent();
-        }
-        if (root instanceof CriteriaImpl) {
-            for (Iterator<CriteriaImpl.Subcriteria> i = ((CriteriaImpl) root).iterateSubcriteria(); i.hasNext();) {
-                CriteriaImpl.Subcriteria subcriteria = i.next();
-                if (subcriteria.getParent() == c && associationPath.equals(subcriteria.getPath())) {
-                    return subcriteria;
-                }
-            }
-        }
-        return null;
     }
 
     private static SessionFactoryImplementor sessionFactoryOf(Criteria c) {
