@@ -23,12 +23,14 @@ import groovy.transform.CompileStatic
 import groovy.transform.PackageScope
 import java.lang.ref.ReferenceQueue
 import java.lang.ref.WeakReference
+import jakarta.transaction.Synchronization
 
 import org.hibernate.FlushMode
 import org.hibernate.HibernateException
 import org.hibernate.LockMode
 import org.hibernate.Session
 import org.hibernate.SessionFactory
+import org.hibernate.Transaction
 import org.hibernate.engine.internal.ForeignKeys
 import org.hibernate.engine.spi.EntityEntry
 import org.hibernate.engine.spi.SessionImplementor
@@ -297,6 +299,23 @@ abstract class AbstractHibernateGormInstanceApi<D> extends GormInstanceApi<D> {
             }
             inserts.add(instance)
         }
+        // once the transaction that did the insert is over, the insert is done: a later transaction of the same session has
+        // to see the row as a committed one, which an instance without a version does not stand for
+        Transaction transaction = (Transaction) session.getTransaction()
+        if (transaction != null && transaction.isActive()) {
+            transaction.registerSynchronization(new Synchronization() {
+                @Override
+                void beforeCompletion() {
+                }
+
+                @Override
+                void afterCompletion(int status) {
+                    synchronized (MERGE_INSERTED) {
+                        MERGE_INSERTED.remove(session)
+                    }
+                }
+            })
+        }
     }
 
     /**
@@ -373,16 +392,22 @@ abstract class AbstractHibernateGormInstanceApi<D> extends GormInstanceApi<D> {
             // only a row that this session inserts, with the insert still pending or done by a merge of the session: an instance with
             // the id of a row that was committed and merely loaded is not the same row, and is refused as without the load
             boolean insertedHere = twinEntry != null && (!twinEntry.existsInDatabase || mergeInserted(session, managedTwin))
+            boolean versionBorrowed = false
             if (alreadyManaged && insertedHere && !managedTwin.is(target) && persister.isVersioned() && persister.getVersion(target) == null) {
                 // an instance that has not seen the insert has no version, and Hibernate would take it for a new one and make a
                 // second copy with the same id: with the version of the managed one it is a detached instance of that row
                 persister.setPropertyValue(target, persister.getVersionProperty(), persister.getVersion(managedTwin))
+                versionBorrowed = true
             }
             // Hibernate's own test for an instance that merge() inserts: the id and version unsaved values, and for
             // an id it cannot judge a look at the row. The changes of the instance given are not marked on a new
             // instance, whatever id type it has.
             boolean transientBefore = !alreadyManaged && ForeignKeys.isTransient(target.getClass().name, target, Boolean.FALSE, implementor)
             Object merged = session.merge(target)
+            if (versionBorrowed) {
+                // the version was lent to the instance only so that merge takes it for a detached one: the caller's instance is as it was given
+                persister.setPropertyValue(target, persister.getVersionProperty(), null)
+            }
             // an interceptor that says the instance is not transient sends merge down the detached path, which finds
             // no row and inserts one: the entry of the merged instance says that it does not exist in the database yet
             EntityEntry mergedEntry = ((SessionImplementor) session).persistenceContext.getEntry(merged)

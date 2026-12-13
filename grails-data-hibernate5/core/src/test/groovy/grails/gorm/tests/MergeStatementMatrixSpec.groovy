@@ -265,6 +265,60 @@ class MergeStatementMatrixSpec extends Specification {
         refusedAsDuplicate(cleared)
     }
 
+    @IgnoreIf({ instance.neverTransient })
+    @Unroll
+    void "merge of a new versioned instance with the id of a row that an earlier transaction of the same session inserted by #firstWay is refused, and the row is kept"() {
+        given:
+        String key = 'earlier-transaction-' + firstWay.replace(' ', '-')
+        Throwable refused = null
+
+        when:
+        MxGenerated.withNewSession {
+            MxGenerated.withTransaction {
+                if (firstWay == 'merge') {
+                    fresh('versioned', key).merge(flush: true)
+                }
+                else {
+                    fresh('versioned', key).save(flush: true, failOnError: true)
+                }
+            }
+            try {
+                MxGenerated.withTransaction {
+                    new MxAssignedVersioned(id: key, title: 'overwritten').merge(flush: true)
+                }
+            }
+            catch (Throwable e) {
+                refused = e
+            }
+        }
+        String title = MxGenerated.withNewTransaction { MxAssignedVersioned.get(key).title }
+
+        then: 'the insert of the first transaction is done, so the second instance is not a detached instance of that row'
+        refused != null
+        refusedAsDuplicate(refused)
+        title == key
+
+        where:
+        firstWay << ['merge', 'save']
+    }
+
+    @IgnoreIf({ instance.neverTransient })
+    void "an instance without a version that is merged as the detached copy of a row the transaction inserted is left as it was given"() {
+        given:
+        String key = 'caller-version'
+        MxAssignedVersioned second = new MxAssignedVersioned(id: key, title: 'second')
+
+        when:
+        MxGenerated.withNewTransaction {
+            fresh('versioned', key).merge(flush: true)
+            second.merge(flush: true)
+        }
+
+        then: 'the version that the merge takes from the row is not written to the instance of the caller'
+        second.version == null
+        MxGenerated.withNewTransaction { MxAssignedVersioned.get(key).title } == 'second'
+    }
+
     /**
      * The merge was refused and did not overwrite the row: the insert of a second row broke the primary key of the table of the
      * entity, or, when the session had loaded the row, the update of the row that the instance without a version stood for
