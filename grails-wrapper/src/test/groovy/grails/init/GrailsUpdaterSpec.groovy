@@ -89,6 +89,7 @@ class GrailsUpdaterSpec extends Specification {
         then:
         !updated
         !Files.exists(installedJar())
+        newUpdater().needsUpdating()
         downloadsInTempDirectory() == downloadsBefore
         errors.contains("There was an error downloading the wrapper jar from [${repositoryUrl()}/org/apache/grails/grails-cli]")
         errors.contains("java.io.IOException: Download size mismatch for the Grails wrapper jar: received ${JAR_CONTENT.length.intdiv(4)} of ${JAR_CONTENT.length} bytes")
@@ -144,12 +145,19 @@ class GrailsUpdaterSpec extends Specification {
                     'https.proxyPort', proxy.localPort as String,
                     'http.nonProxyHosts', HOST
             ).execute {
-                GrailsVersion grailsVersion = new GrailsVersion(version)
-                updated = new GrailsUpdater([grailsVersion.releaseType] as LinkedHashSet<GrailsReleaseType>, grailsVersion, grailsHome.toString()).update()
+                updated = newUpdater().update()
             }
         }
         errors = systemErr.text
         updated
+    }
+
+    /**
+     * An updater as the next run of the wrapper creates it: the installed versions are read from the wrapper home.
+     */
+    private GrailsUpdater newUpdater() {
+        GrailsVersion grailsVersion = new GrailsVersion(version)
+        new GrailsUpdater([grailsVersion.releaseType] as LinkedHashSet<GrailsReleaseType>, grailsVersion, grailsHome.toString())
     }
 
     private Path installedJar() {
