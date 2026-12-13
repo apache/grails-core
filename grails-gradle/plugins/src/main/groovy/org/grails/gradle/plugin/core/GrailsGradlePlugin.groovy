@@ -1066,11 +1066,20 @@ ${importStatements}
 
     protected <T extends JavaForkOptions & DefaultTask> void configureForkSettings(Project project, String grailsVersion) {
         def systemPropertyConfigurer = { String defaultGrailsEnv, T task ->
-            // -Dgrails.server.port=9090 on the command line of the build reaches the JVM as server.port. The
-            // properties are read when the task runs: read here they were written into the configuration cache
-            // entry, which a later build that gave another property reused without it
-            GrailsSystemPropertyArgumentProvider.addTo((Task) task,
-                    project.providers.systemPropertiesPrefixedBy(GrailsSystemPropertyArgumentProvider.PREFIX))
+            // Obtained only so that the configuration cache is not reused when a grails. property is added: Gradle
+            // tracks the properties read from System.properties below, not one that the next build adds. The values
+            // still come from System.properties.
+            project.providers.of(GrailsSystemPropertiesValueSource) {}.get()
+            def map = System.properties.findAll { entry ->
+                entry.key?.toString()?.startsWith('grails.')
+            }
+            for (key in map.keySet()) {
+                def value = map.get(key)
+                if (value) {
+                    def sysPropName = key.toString().substring(7)
+                    task.systemProperty(sysPropName, value.toString())
+                }
+            }
 
             task.systemProperty(Metadata.APPLICATION_NAME, project.name)
             task.systemProperty(Metadata.APPLICATION_VERSION, (project.version instanceof Serializable ? project.version : project.version.toString()))
