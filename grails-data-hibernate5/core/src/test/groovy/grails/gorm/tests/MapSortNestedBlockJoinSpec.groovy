@@ -79,4 +79,21 @@ class MapSortNestedBlockJoinSpec extends Specification {
         expect:
         joinsOf('ms_publisher') { MsBook.createCriteria().list(sort: ['author.publisher.name': 'asc']) { author { publisher { isNotNull('name') } } } } == 1
     }
+
+    void "the total of a paged list sorted by a nested path on a builder of its own counts the rows"() {
+        when:
+        List titles
+        int total
+        MsBook.withNewTransaction {
+            def builder = new HibernateCriteriaBuilder(MsBook, datastore.sessionFactory)
+            builder.conversionService = datastore.mappingContext.conversionService
+            def result = builder.list(max: 10, sort: 'author.publisher.name') { }
+            titles = result*.title
+            total = result.totalCount
+        }
+
+        then:
+        titles == ['zeta', 'beta']
+        total == 2
+    }
 }

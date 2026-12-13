@@ -1129,10 +1129,8 @@ public class GrailsHibernateUtil extends HibernateRuntimeUtils {
             CriteriaImpl rootCriteria = getRootCriteria(c);
             String associationPath = c instanceof CriteriaImpl.Subcriteria && rootCriteria != null ?
                     getWholePath(rootCriteria, (CriteriaImpl.Subcriteria) c) + '.' + sortHead : sortHead;
-            Criteria subCriteria = findCriteria(c, associationPath);
-            if (subCriteria == null) {
-                subCriteria = c.createCriteria(sortHead, JoinType.INNER_JOIN);
-            }
+            Criteria subCriteria = rootCriteria != null ?
+                    getOrCreateSortCriteria(rootCriteria, c, associationPath, sortHead, false, false) : c.createCriteria(sortHead, JoinType.INNER_JOIN);
             addOrderPossiblyNested(null, subCriteria, associatedClass, sortTail, order, ignoreCase);
         }
         else {
