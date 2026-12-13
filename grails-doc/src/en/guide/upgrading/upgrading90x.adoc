@@ -1704,3 +1704,13 @@ A sort by a property of an association to a single instance, such as `Book.list(
 ===== Required Actions
 
 Remove `grails.gorm.leftJoinAssociationSort` from the configuration of the application. An application that set it to `false` kept the results of Grails 8.0 and got a warning at startup; its sorts now keep the instances without the association. So do the sorts of an application upgrading from Grails 8.0, which joined such an association with an inner join unless the setting was `true`. Search the application for `sort:` arguments, `.sort(` calls and `order(` calls whose property contains a `.`, such as `sort: 'author.name'`. Where a query has to leave out the instances without the association, add a criterion that the association is not `null`, such as `Book.where { author != null }.list(sort: 'author.name')`, or request an inner join for it, such as `fetch: [author: JoinType.INNER]`. See link:upgrading.html#compatibilitySettings[Compatibility Settings].
+
+==== 2. Leftover `grails.controllers.upload` Properties Are Ignored
+
+Grails 8 failed at startup when the configuration defined any property under `grails.controllers.upload`, which Grails 8 no longer supported, with instructions to move it to Spring Boot's `spring.servlet.multipart` namespace (see <<multipart-upload-configuration,Multipart Upload Configuration>>).
+That check was a migration aid for Grails 8 and is removed: an application that still defines such a property starts, and the property has no effect.
+The upload limits are those of `spring.servlet.multipart`, by default 1MB per file and 10MB per request.
+
+===== Required Actions
+
+Move every property left under `grails.controllers.upload` to `spring.servlet.multipart`, such as `grails.controllers.upload.maxFileSize` to `spring.servlet.multipart.maxFileSize` and `grails.controllers.upload.maxRequestSize` to `spring.servlet.multipart.maxRequestSize`, and remove the old ones. Grails 9 no longer reports one that is left behind, so check `application.yml`, `application.groovy` and the configuration supplied from outside the application, such as environment variables and system properties.

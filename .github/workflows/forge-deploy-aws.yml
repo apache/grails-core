@@ -18,9 +18,14 @@
 # slot. The deployed version, region, stack name, and JDK come from that ref.
 # GitHub lists these choices from the default branch; merge this file up before
 # the new next-snapshot and older options appear in the Actions UI.
+#
+# A tag keeps the workflow file it was cut with. When that file can no longer
+# start, for example because it pins an action that has since left the ASF
+# allowlist, dispatch from the default branch and name the tag in the ref input:
+# this file then runs, and checks out and builds the named ref.
 
 name: "Forge - AWS Elastic Beanstalk Deploy"
-run-name: "Forge AWS ${{ inputs.slot }} ${{ github.ref_name }}"
+run-name: "Forge AWS ${{ inputs.slot }} ${{ inputs.ref || github.ref_name }}"
 
 on:
   workflow_dispatch:
@@ -37,6 +42,10 @@ on:
           - prev
           - prev-snapshot
           - older
+      ref:
+        description: 'Tag or branch to build instead of the one the workflow is dispatched from (optional)'
+        required: false
+        type: string
 
 permissions:
   contents: read
@@ -61,6 +70,9 @@ jobs:
     steps:
       - name: "Checkout"
         uses: actions/checkout@v7.0.1
+        with:
+          # Empty when the ref input is not given; the dispatched ref is then checked out.
+          ref: ${{ inputs.ref }}
 
       - name: "Read Java version"
         id: jdk
