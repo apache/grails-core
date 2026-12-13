@@ -467,7 +467,7 @@ class PackTemplateSpec extends ApplicationContextSpec {
         'throws after a scriptlet of several lines'       | '<%\n int a = 1\n int b = 2\n%>\nfive\n<% features.nope() %>\n'                 || 'line 6: No signature of method: nope'
         'throws after tags of several lines that are text' | '<g:link\n  action="a"\n  params="[b: 1]">\nfour</g:link>\n<% features.nope() %>\n' || 'line 5: No signature of method: nope'
         'throws after escapes'                            | '\\<%@ page import="a.B" %>\n\\%{-- c\n --}%\n\\<g:if test="x">\n<% features.nope() %>\n' || 'line 5: No signature of method: nope'
-        'throws in a scriptlet of several lines'          | 'one\ntwo\n<%\n\n features.nope()\n%>\nseven\n'                                 || 'line 3: No signature of method: nope'
+        'throws in a scriptlet of several lines'          | 'one\ntwo\n<%\n\n features.nope()\n%>\nseven\n'                                 || 'line 5: No signature of method: nope'
         'throws in a closure'                             | 'one\n<% [1].each { %>\nthree\n<% it.nope() %>\n<% } %>\n'                      || 'line 4: No signature of method: nope'
         'throws in the body of an instruction'            | 'one\n<g:each in="${[1]}" var="n">\nthree\n<% n.nope() %>\n</g:each>\n'         || 'line 4: No signature of method: nope'
         'throws in the body of a tag that is text'        | 'one\n<g:form>\nthree\n<% throw new IllegalStateException("boom") %>\n</g:form>\n' || 'line 4: boom'
