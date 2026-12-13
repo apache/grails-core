@@ -236,13 +236,6 @@ See licenses/LICENSE-CDDL.txt for the full license terms.
 
 --------------------------------------------------------------------------
 
-This product includes software developed by the OpenSymphony Group (http://www.opensymphony.com/). It uses Sitemesh2,
-licensed under the OpenSymphony Software License, Version 1.1.
-
-See licenses/LICENSE-opensymphony.txt for the full license terms.
-
---------------------------------------------------------------------------
-
 The following files are licensed under the MIT:
 
     grails-spring-security/ui/plugin/grails-app/assets/javascripts/jquery/jquery.jdMenu.js
