@@ -41,6 +41,13 @@ final class StartupProgressPage {
     /** How long a client turned away while the application starts is asked to wait before trying again. */
     static final String RETRY_AFTER_SECONDS = "5";
 
+    /**
+     * How long the page waits for the answer to a poll before it gives the poll up and polls again. The status
+     * is answered at once, so a poll that takes this long is on a connection that was taken and will not be
+     * answered, and without a limit of its own the page would wait on it and stop polling.
+     */
+    static final int POLL_TIMEOUT_MILLIS = 10_000;
+
     private static final String TEMPLATE_RESOURCE = "startup-progress.html";
 
     private static final Pattern PLACEHOLDER = Pattern.compile("\\{\\{(APPLICATION_NAME|GRAILS_VERSION|CONFIG)}}");
@@ -87,7 +94,8 @@ final class StartupProgressPage {
 
     private String render(boolean showDetails, boolean signInForDetails, String extraConfig) {
         String config = "{\"statusPath\":" + StartupProgress.string(statusPath) +
-                ",\"phaseHeader\":" + StartupProgress.string(StartupProgress.PHASE_HEADER) + extraConfig + "}";
+                ",\"phaseHeader\":" + StartupProgress.string(StartupProgress.PHASE_HEADER) +
+                ",\"pollTimeoutMillis\":" + POLL_TIMEOUT_MILLIS + extraConfig + "}";
         Map<String, String> values = Map.of(
                 "APPLICATION_NAME", escapeHtml(applicationName),
                 "GRAILS_VERSION", escapeHtml(showDetails && grailsVersion != null ? grailsVersion : ""),

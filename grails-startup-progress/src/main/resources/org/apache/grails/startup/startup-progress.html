@@ -178,14 +178,25 @@ footer { margin-top: 22px; font-size: 12px; color: var(--muted); }
     }
 
     function poll() {
-        fetch(config.statusPath, { cache: 'no-store', credentials: 'same-origin', headers: { Accept: 'application/json' } })
+        // a poll on a connection that was taken and is never answered would otherwise hold the page for good,
+        // so one that takes longer than an answer ever does is given up, and counts as a missed poll
+        var abandon = typeof AbortController === 'function' && config.pollTimeoutMillis > 0 ? new AbortController() : null;
+        var limit = abandon ? window.setTimeout(function () {
+            abandon.abort();
+        }, config.pollTimeoutMillis) : 0;
+        fetch(config.statusPath, {
+            cache: 'no-store', credentials: 'same-origin', headers: { Accept: 'application/json' },
+            signal: abandon ? abandon.signal : undefined
+        })
             .then(function (response) {
                 if (!response.headers.has(config.phaseHeader)) {
+                    window.clearTimeout(limit);
                     // whatever answers on the port now knows nothing of the start, so it is the application
                     ready();
                     return null;
                 }
                 return response.json().then(function (status) {
+                    window.clearTimeout(limit);
                     misses = 0;
                     if (status.phase === 'READY') {
                         ready();
@@ -196,6 +207,7 @@ footer { margin-top: 22px; font-size: 12px; color: var(--muted); }
                 });
             })
             .catch(function () {
+                window.clearTimeout(limit);
                 misses++;
                 disconnected();
                 window.setTimeout(poll, Math.min(500 * misses, 3000));

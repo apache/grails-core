@@ -22,41 +22,46 @@ import groovy.transform.CompileStatic
 
 import org.springframework.context.ConfigurableApplicationContext
 
-import grails.util.Described
-import grails.util.GrailsNameUtils
-import grails.util.Named
+import org.apache.grails.gradle.model.cli.ToolDescriptor
 
 /**
- * Represents a command that runs with access to the
- * {@link org.springframework.context.ApplicationContext}.
+ * The name Grails 8 and 9 had for {@link ApplicationTool}: a class that implements it is an
+ * {@link ApplicationTool} and runs as before.
+ *
+ * <p>The members are those the trait had in Grails 8 and 9, and they stay here although
+ * {@link ApplicationTool} and {@link GrailsTool} have the same: a class that was compiled with
+ * Grails 8 or 9, as the commands in the jar of a plugin are, calls them in this trait. They also do
+ * what they did then: the name a class has by {@link #getName()} is the one Grails 8 and 9 gave it.</p>
  *
  * @since 3.0
+ * @deprecated implement {@link ApplicationTool}; nothing else changes, except the name of a class
+ * that ends with {@code Tool} and does not name itself: {@code ExportTool} is {@code export-tool} as a
+ * command and {@code export} as a tool, so return {@code 'export-tool'} from {@code getName()} to keep it
  */
+@Deprecated
 @CompileStatic
-trait ApplicationCommand implements Named, Described {
+trait ApplicationCommand implements ApplicationTool {
 
+    /** The context of the running application. */
     ConfigurableApplicationContext applicationContext
 
     /**
-     * Calculates the command name as used on the command line.
-     * <p>Example:
-     * {@code UrlMappingsReportCommand} -> {@code url-mappings-report}
-     * @return The command line name of the command
+     * The name of the command as it is typed, which its class name gives as it did in Grails 8 and 9:
+     * the class name without {@code Command} at its end, in words joined by hyphens.
+     * {@code UrlMappingsReportCommand} is {@code url-mappings-report}, and {@code ExportTool} is
+     * {@code export-tool}: unlike the name of a {@link GrailsTool}, the ending {@code Tool} stays.
+     *
+     * @return the name of the command
      */
     @Override
     String getName() {
-        GrailsNameUtils.getScriptName(
-                GrailsNameUtils.getLogicalName(
-                        getClass().name,
-                        'Command'
-                )
-        )
+        ToolDescriptor.commandConventionName(getClass().name)
     }
 
     /**
-     * The description of the command.
-     * By default this returns the name of the command.
-     * @return The description of the command
+     * The description of the command. By default this is the name of the command.
+     *
+     * @return the description of the command
      */
     @Override
     String getDescription() {
@@ -64,9 +69,9 @@ trait ApplicationCommand implements Named, Described {
     }
 
     /**
-     * Executes the command.
+     * Runs the command.
      *
-     * @param executionContext The execution context
+     * @param executionContext the command line the command was started with, and the directories of the project
      * @return {@code true} if the command was successful; {@code false} otherwise
      */
     abstract boolean handle(ExecutionContext executionContext)
