@@ -1592,7 +1592,7 @@ Apply this part when the application is on Grails 7 or on Grails 8.0.0.
 
 ## GORM: an aggregate inside the block of an embedded property
 
-As of 8.0.1, an aggregate on the right of a comparison, such as `stats { qty > avg(qty) }` in a `where` query or in the `@Where` of a data service, where `stats` is an embedded property, is refused when the query is compiled, with a message that names the function and the property. The subquery of an aggregate is built over an entity and an embedded value is not one, so the query failed when it ran, without saying why.
+As of 8.0.2, an aggregate on the right of a comparison, such as `stats { qty > avg(qty) }` in a `where` query or in the `@Where` of a data service, where `stats` is an embedded property, is refused when the query is compiled, with a message that names the function and the property. The subquery of an aggregate is built over an entity and an embedded value is not one, so the query failed when it ran, without saying why.
 
 - A block is taken for an embedded property only when the class that owns the property lists it in its `static embedded`. A property whose class is no entity at compile time but is registered as one when the application runs is not refused. A property that the owner lists in its `static embedded` is refused also when its class is registered as an entity when the application runs (its properties are columns of the owner, so there is no table of its own for the subquery); on 8.0.0 that query failed when it ran with a `ClassCastException` and returned no rows.
 - An aggregate on a property of an entity that the block reaches is not refused, whether by its own block, `stats { category { qty > avg(qty) } }`, or by a dotted path, `stats { category.qty > avg('qty') }`.
