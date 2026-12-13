@@ -1,0 +1,212 @@
+/*
+ *  Licensed to the Apache Software Foundation (ASF) under one
+ *  or more contributor license agreements.  See the NOTICE file
+ *  distributed with this work for additional information
+ *  regarding copyright ownership.  The ASF licenses this file
+ *  to you under the Apache License, Version 2.0 (the
+ *  "License"); you may not use this file except in compliance
+ *  with the License.  You may obtain a copy of the License at
+ *
+ *    https://www.apache.org/licenses/LICENSE-2.0
+ *
+ *  Unless required by applicable law or agreed to in writing,
+ *  software distributed under the License is distributed on an
+ *  "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY
+ *  KIND, either express or implied.  See the License for the
+ *  specific language governing permissions and limitations
+ *  under the License.
+ */
+package org.apache.grails.buildsrc
+
+import java.util.jar.JarEntry
+import java.util.jar.JarOutputStream
+
+import org.gradle.testkit.runner.GradleRunner
+import spock.lang.Specification
+import spock.lang.TempDir
+
+class BundledLicensesTaskSpec extends Specification {
+
+    private static final String SEPARATOR = '-' * 74
+
+    @TempDir
+    File projectDir
+
+    void setup() {
+        publishModule('org.example', 'apache-licensed', 'Apache-2.0')
+        publishModule('org.example', 'mit-with-license-file', 'MIT', 'META-INF/LICENSE.txt')
+        publishModule('org.example', 'bsd-without-license-file', 'BSD-3-Clause')
+        publishModule('org.example', 'unlicensed', null)
+        publishModule('org.bsd', 'first', 'BSD-3-Clause')
+        publishModule('org.bsd', 'second', 'BSD-3-Clause')
+        publishModule('org.bsd', 'with-license-file', 'BSD-3-Clause', 'LICENSE')
+    }
+
+    void 'the bundled components under other licenses are listed, followed by the license texts their jars lack'() {
+        given: 'a project that bundles a component under each kind of license, and one of its own subprojects'
+        writeBuild([
+                'org.example:apache-licensed:1.0',
+                'org.example:mit-with-license-file:1.0',
+                'org.example:bsd-without-license-file:1.0',
+        ], [
+                'org.example:bsd-without-license-file': 'Copyright (c) 2026 Example\n\nThe BSD text.\n',
+        ], true)
+
+        when: 'the licenses of the bundled components are written'
+        build('bundledLicenses')
+
+        then: 'they name the components that are not under the Apache License, and add the text the BSD one lacks'
+        new File(projectDir, 'build/bundled-licenses/LICENSE').text == """\
+            |$SEPARATOR
+            |
+            |This product bundles the following components, which are licensed under the
+            |licenses named here and not under the Apache License, Version 2.0. Their
+            |license texts are part of this file.
+            |
+            |    org.example:bsd-without-license-file 1.0 (BSD-3-Clause)
+            |    org.example:mit-with-license-file 1.0 (MIT)
+            |
+            |$SEPARATOR
+            |
+            |License of org.example:bsd-without-license-file 1.0:
+            |
+            |Copyright (c) 2026 Example
+            |
+            |The BSD text.
+            |""".stripMargin()
+    }
+
+    void 'a license text given for a group is added once for the components of the group whose jars carry none'() {
+        given: 'a project that bundles three components of one group, one of them with a license file'
+        writeBuild([
+                'org.bsd:first:1.0',
+                'org.bsd:second:1.0',
+                'org.bsd:with-license-file:1.0',
+        ], [
+                'org.bsd': 'The BSD text of the group.',
+        ])
+
+        when: 'the licenses of the bundled components are written'
+        build('bundledLicenses')
+
+        then: 'the text of the group follows the list once, for the two components without a license file'
+        new File(projectDir, 'build/bundled-licenses/LICENSE').text.endsWith("""\
+            |    org.bsd:first 1.0 (BSD-3-Clause)
+            |    org.bsd:second 1.0 (BSD-3-Clause)
+            |    org.bsd:with-license-file 1.0 (BSD-3-Clause)
+            |
+            |$SEPARATOR
+            |
+            |License of org.bsd:first 1.0, org.bsd:second 1.0:
+            |
+            |The BSD text of the group.
+            |""".stripMargin())
+    }
+
+    void 'nothing is written when every bundled component is licensed under the Apache License'() {
+        given: 'a project that only bundles a component under the Apache License'
+        writeBuild(['org.example:apache-licensed:1.0'], [:])
+
+        when: 'the licenses of the bundled components are written'
+        build('bundledLicenses')
+
+        then: 'the file is empty'
+        new File(projectDir, 'build/bundled-licenses/LICENSE').text == ''
+    }
+
+    void 'the build fails when #problem'() {
+        given: 'a project that bundles the components'
+        writeBuild(dependencies, licenseTexts)
+
+        when: 'the licenses of the bundled components are written'
+        final result = GradleRunner.create()
+                .withProjectDir(projectDir)
+                .withArguments('bundledLicenses', '--offline', '--stacktrace')
+                .withPluginClasspath()
+                .buildAndFail()
+
+        then: 'the failure says what is missing or not needed'
+        result.output.contains(message)
+
+        where:
+        problem                                                        | dependencies                                   | licenseTexts                                                                     || message
+        'a component without a license file has no license text'      | ['org.example:bsd-without-license-file:1.0']   | [:]                                                                              || 'org.example:bsd-without-license-file 1.0 is licensed under BSD-3-Clause, but its jar carries no license file and no license text is given for org.example:bsd-without-license-file.'
+        'the SBOM gives a bundled component no license'                | ['org.example:unlicensed:1.0']                 | [:]                                                                              || 'The SBOM gives org.example:unlicensed 1.0 no license.'
+        'a license text is given for a component with a license file'  | ['org.example:mit-with-license-file:1.0']      | ['org.example:mit-with-license-file': 'MIT']                                    || 'A license text is given for org.example:mit-with-license-file, but no bundled component of it needs one'
+        'a license text is given for a component under the Apache License' | ['org.example:apache-licensed:1.0']        | ['org.example:apache-licensed': 'Apache']                                       || 'A license text is given for org.example:apache-licensed, but no bundled component of it needs one'
+        'a license text is given for a component that is not bundled' | ['org.example:apache-licensed:1.0']            | ['org.example:bsd-without-license-file': 'BSD']                                 || 'A license text is given for org.example:bsd-without-license-file, but no bundled component of it needs one'
+    }
+
+    private void writeBuild(List<String> dependencies, Map<String, String> licenseTexts, boolean withSubproject = false) {
+        new File(projectDir, 'settings.gradle').text = """\
+            rootProject.name = 'cli'
+            ${withSubproject ? "include 'helper'" : ''}
+        """.stripIndent()
+        new File(projectDir, 'gradle.properties').text = 'projectVersion=1.0.0'
+        if (withSubproject) {
+            new File(projectDir, 'helper').mkdirs()
+            new File(projectDir, 'helper/build.gradle').text = "plugins { id 'java-library' }"
+        }
+        new File(projectDir, 'build.gradle').text = """\
+            import org.apache.grails.buildsrc.BundledLicensesTask
+            import org.cyclonedx.gradle.CycloneDxTask
+
+            plugins {
+                id 'java'
+                id 'org.apache.grails.buildsrc.sbom'
+            }
+
+            repositories {
+                maven {
+                    url = uri('repo')
+                }
+            }
+
+            dependencies {
+                ${dependencies.collect { "implementation '$it'" }.join('\n                ')}
+                ${withSubproject ? "implementation project(':helper')" : ''}
+            }
+
+            tasks.register('bundledLicenses', BundledLicensesTask) {
+                it.sbom = tasks.named('cyclonedxBom', CycloneDxTask).flatMap { it.jsonOutput }
+                it.bundle(configurations.runtimeClasspath.incoming.artifacts)
+                ${licenseTexts.collect { key, text -> "it.licenseTexts.put('$key', '${text.replace('\n', '\\n')}')" }.join('\n                ')}
+                it.outputFile = layout.buildDirectory.file('bundled-licenses/LICENSE')
+            }
+        """.stripIndent()
+    }
+
+    private void build(String task) {
+        GradleRunner.create()
+                .withProjectDir(projectDir)
+                .withArguments(task, '--offline', '--stacktrace')
+                .withPluginClasspath()
+                .build()
+    }
+
+    private void publishModule(String group, String name, String licenseName, String licenseFile = null) {
+        final moduleDir = new File(projectDir, "repo/${group.replace('.', '/')}/$name/1.0")
+        moduleDir.mkdirs()
+        final licenses = licenseName ? """
+                <licenses>
+                    <license>
+                        <name>$licenseName</name>
+                    </license>
+                </licenses>""" : ''
+        new File(moduleDir, "${name}-1.0.pom").text = """\
+            <project xmlns="http://maven.apache.org/POM/4.0.0">
+                <modelVersion>4.0.0</modelVersion>
+                <groupId>$group</groupId>
+                <artifactId>$name</artifactId>
+                <version>1.0</version>$licenses
+            </project>
+        """.stripIndent()
+        new JarOutputStream(new FileOutputStream(new File(moduleDir, "${name}-1.0.jar"))).withCloseable { jar ->
+            if (licenseFile) {
+                jar.putNextEntry(new JarEntry(licenseFile))
+                jar.write("The license of $name".bytes)
+                jar.closeEntry()
+            }
+        }
+    }
+}

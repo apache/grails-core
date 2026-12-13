@@ -15,9 +15,11 @@
  *  limitations under the License.
  */
 import com.github.jengelman.gradle.plugins.shadow.tasks.ShadowJar
+import org.apache.grails.buildsrc.BundledLicensesTask
 import org.apache.grails.forge.buildlogic.shadowjar.GrailsGroovyExtensionTransformer
 import org.apache.grails.forge.buildlogic.shadowjar.GrailsShadowLicenseTransform
 import org.apache.grails.forge.buildlogic.shadowjar.GrailsShadowNoticeTransform
+import org.cyclonedx.gradle.CycloneDxTask
 
 plugins {
     id 'groovy'
@@ -92,6 +94,25 @@ jarTask.configure { Jar it ->
     }
 }
 
+// The LICENSE of the shadow jar, and of the distribution, lists the bundled components that are not licensed under the
+// Apache License, followed by the license texts that their jars do not carry
+TaskProvider<BundledLicensesTask> bundledLicensesTask = tasks.register('bundledLicenses', BundledLicensesTask)
+bundledLicensesTask.configure { BundledLicensesTask task ->
+    task.sbom = tasks.named('cyclonedxBom', CycloneDxTask).flatMap { it.jsonOutput }
+    task.bundle(configurations.runtimeClasspath.incoming.artifacts)
+    [
+            'jline:jline'                             : 'jline-2.txt',
+            'org.jline:jline'                         : 'jline-3.txt',
+            'net.sf.jopt-simple:jopt-simple'          : 'jopt-simple.txt',
+            'org.eclipse.sisu:org.eclipse.sisu.inject': 'sisu-inject.txt',
+            'org.ow2.asm:asm'                         : 'asm.txt',
+            'org.reactivestreams:reactive-streams'    : 'reactive-streams.txt',
+    ].each { module, licenseFile ->
+        task.licenseTexts.put(module, providers.fileContents(layout.projectDirectory.file("licenses/$licenseFile")).asText)
+    }
+    task.outputFile = layout.buildDirectory.file('bundled-licenses/LICENSE')
+}
+
 TaskProvider<Jar> shadowJarTask = tasks.named('shadowJar', ShadowJar)
 shadowJarTask.configure { ShadowJar it ->
     it.archiveClassifier = 'all'
@@ -116,6 +137,7 @@ shadowJarTask.configure { ShadowJar it ->
     // combines all LICENSE files
     it.transform(GrailsShadowLicenseTransform) {
         it.licenseText = rootProject.layout.projectDirectory.file('../licenses/LICENSE-Apache-2.0.txt').getAsFile().text
+        it.additionalLicenses = project.files(bundledLicensesTask)
     }
 
     it.exclude(
@@ -191,8 +213,13 @@ project.extensions.getByType(DistributionContainer).configureEach {
             }
         }
 
-        from(rootProject.layout.projectDirectory.file('../LICENSE')) { it.into '' }
-        from(rootProject.layout.projectDirectory.file('../NOTICE')) { it.into '' }
+        // the LICENSE and NOTICE of the shadow jar cover everything the distribution bundles, unlike those of the
+        // source distribution
+        from(zipTree(shadowJarTask.flatMap { it.archiveFile })) {
+            it.include('META-INF/LICENSE', 'META-INF/NOTICE')
+            it.eachFile { FileCopyDetails details -> details.path = details.path.replace('META-INF/', '') }
+            it.includeEmptyDirs = false
+        }
         from(rootProject.layout.projectDirectory.file('../INSTALL')) { it.into '' }
     }
 }

@@ -22,8 +22,13 @@ import groovy.transform.CompileDynamic
 import groovy.transform.CompileStatic
 import org.apache.tools.zip.ZipEntry
 import org.apache.tools.zip.ZipOutputStream
+import org.gradle.api.file.FileCollection
 import org.gradle.api.file.FileTreeElement
 import org.gradle.api.tasks.Input
+import org.gradle.api.tasks.InputFiles
+import org.gradle.api.tasks.Optional
+import org.gradle.api.tasks.PathSensitive
+import org.gradle.api.tasks.PathSensitivity
 
 import java.util.regex.Pattern
 
@@ -60,6 +65,14 @@ class GrailsShadowLicenseTransform implements Transformer {
 
     @Input
     Boolean separators = false
+
+    /**
+     * License texts that are appended to the combined file, after the licenses found in the jar files.
+     */
+    @Optional
+    @InputFiles
+    @PathSensitive(PathSensitivity.NONE)
+    FileCollection additionalLicenses
 
     /**
      * Whether this transformer can process the given resource. If set to true, it's expected the transformer will
@@ -249,6 +262,10 @@ class GrailsShadowLicenseTransform implements Transformer {
                 if (separators && license.v2 < licenses.size() - 1) {
                     writer.println("-------------------------${license.v2}---------------------------")
                 }
+            }
+
+            additionalLicenses?.files?.each { File additionalLicense ->
+                writer.print(additionalLicense.getText('UTF-8'))
             }
 
             writer.flush()
