@@ -69,7 +69,8 @@ class IOFeatureUtil {
         if (Files.exists(path)) {
             try (Stream<Path> paths = Files.walk(path)) {
                 paths.filter(file -> Files.isRegularFile(file))
-                        .map(file -> path.getParent().relativize(file).toString())
+                        // a resource is named with '/', also where the file system separates with another character
+                        .map(file -> path.getParent().relativize(file).toString().replace(path.getFileSystem().getSeparator(), '/'))
                         .forEach(relativePath -> addTemplate.apply(relativePath, new URLTemplate(relativePath, classLoader.getResource(relativePath))))
             }
         }
