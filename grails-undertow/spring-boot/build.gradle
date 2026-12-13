@@ -75,6 +75,15 @@ dependencies {
     testRuntimeOnly 'org.junit.jupiter:junit-jupiter-engine'
 }
 
+// The configuration processor merges additional-spring-configuration-metadata.json into the generated
+// metadata only when processResources has already copied it. Without this input the two tasks run
+// concurrently under the configuration cache and the jar's metadata depends on which one finishes first.
+tasks.named('compileJava', JavaCompile) {
+    it.inputs.files(tasks.named('processResources'))
+            .withPropertyName('processedResources')
+            .withPathSensitivity(PathSensitivity.RELATIVE)
+}
+
 apply {
     from rootProject.layout.projectDirectory.file('gradle/docs-config.gradle')
     from rootProject.layout.projectDirectory.file('gradle/test-config.gradle')

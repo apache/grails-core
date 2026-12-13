@@ -27,6 +27,7 @@ import org.grails.orm.hibernate.HibernateDatastore
 import org.grails.plugins.databasemigration.liquibase.GormDatabase
 import org.hibernate.boot.Metadata
 import org.hibernate.dialect.PostgreSQLDialect
+import org.testcontainers.DockerClientFactory
 import org.testcontainers.containers.PostgreSQLContainer
 import org.testcontainers.spock.Testcontainers
 import spock.lang.AutoCleanup
@@ -38,7 +39,7 @@ import spock.lang.Specification
 @Requires({ isDockerAvailable() })
 abstract class HibernateSnapshotIntegrationSpec extends Specification {
 
-    @Shared PostgreSQLContainer postgres = new PostgreSQLContainer("postgres:16")
+    @Shared PostgreSQLContainer postgres = new PostgreSQLContainer(postgresImage())
 
     @AutoCleanup
     HibernateDatastore datastore
@@ -68,14 +69,28 @@ abstract class HibernateSnapshotIntegrationSpec extends Specification {
     abstract List<Class> getEntityClasses()
 
     /**
+     * The tag is the postgresContainerVersion Gradle property, which the build passes to the test JVM.
+     */
+    private static String postgresImage() {
+        String version = System.getProperty('postgresContainerVersion')
+        if (!version?.trim()) {
+            throw new IllegalStateException('The postgresContainerVersion system property is missing or blank: ' +
+                    'run the specs through Gradle, which sets it from gradle.properties')
+        }
+        "postgres:${version}"
+    }
+
+    /**
      * Returns true when a Docker daemon is reachable on this machine.
      */
     static boolean isDockerAvailable() {
-        def candidates = [
-            System.getProperty('user.home') + '/.docker/run/docker.sock',
-            '/var/run/docker.sock',
-            System.getenv('DOCKER_HOST') ?: ''
-        ]
-        candidates.any { it && new File(it).exists() }
+        if ([System.getProperty('user.home') + '/.docker/run/docker.sock', '/var/run/docker.sock'].any { new File(it).exists() }) {
+            return true
+        }
+        try {
+            return DockerClientFactory.instance().isDockerAvailable()
+        } catch (Throwable ignored) {
+            return false
+        }
     }
 }
