@@ -22,8 +22,8 @@ import org.gradle.testkit.runner.BuildResult
 
 /**
  * The system properties a build is given with {@code -Dgrails.<name>=<value>} reach the JVMs the
- * build starts, also when the build reuses a configuration cache entry that was stored by a build
- * that was given other properties, or none. The JVMs are real ones: the application, a
+ * build starts: a configuration cache entry that was stored by a build that was given other
+ * properties, or none, is not reused, and the properties are read again. The JVMs are real ones: the application, a
  * {@code JavaExec} task of the build script, and stand-ins for the classes that run a command and a
  * script, each of which says what its system properties are.
  */
@@ -45,11 +45,11 @@ class ForkSystemPropertiesSpec extends CommandProjectSpecification {
                 classpath = sourceSets.main.runtimeClasspath
                 mainClass = 'example.Probe'
             }
-            // a test task starts no JVM without tests: what its JVM would be started with, asked as the task would ask
+            // a test task starts no JVM without tests: the system properties its JVM would be started with
             tasks.register('testJvmArguments') {
-                def providers = tasks.named('test', Test).get().jvmArgumentProviders
+                def given = tasks.named('test', Test).map { it.systemProperties.findAll { it.key in ['server.port', 'probe.one'] }.collect { "-D${it.key}=${it.value}".toString() }.sort() }
                 doLast {
-                    println 'FORK test ' + providers.collectMany { it.asArguments().toList() }.findAll { it.contains('server.port') || it.contains('probe.one') }.sort()
+                    println 'FORK test ' + given.get()
                 }
             }
         ''')
@@ -84,7 +84,7 @@ class ForkSystemPropertiesSpec extends CommandProjectSpecification {
         """)
     }
 
-    def "a property given to a later build reaches every JVM, and the configuration cache entry is reused"() {
+    def "a property given to a later build reaches every JVM, and the configuration cache entry is not reused for it"() {
         when: 'a build that is given no property stores the entry'
         BuildResult without = executeTask(TASKS[0], TASKS.tail())
 
@@ -98,8 +98,8 @@ class ForkSystemPropertiesSpec extends CommandProjectSpecification {
         when: 'a later build is given two'
         BuildResult given = executeTask(TASKS[0], TASKS.tail() + ['-Dgrails.server.port=9090', '-Dgrails.probe.one=a b'])
 
-        then: 'the entry is reused, and the JVMs have them'
-        given.output.contains('Configuration cache entry reused')
+        then: 'the entry is not reused, and the JVMs have them'
+        given.output.contains('Configuration cache entry stored')
         forked(given, 'bootRun') == ['server.port': '9090', 'probe.one': 'a b', 'grails.server.port': 'null', 'grails.probe.one': 'null']
         forked(given, 'probe') == ['server.port': '9090', 'probe.one': 'a b', 'grails.server.port': 'null', 'grails.probe.one': 'null']
 
@@ -111,8 +111,8 @@ class ForkSystemPropertiesSpec extends CommandProjectSpecification {
         when: 'the next one is given another value for one and not the other'
         BuildResult other = executeTask(TASKS[0], TASKS.tail() + ['-Dgrails.server.port=9191'])
 
-        then: 'the entry is reused again, with the values of this build and nothing of the one before'
-        other.output.contains('Configuration cache entry reused')
+        then: 'the entry is not reused either, and the JVMs have the values of this build and nothing of the one before'
+        other.output.contains('Configuration cache entry stored')
         forked(other, 'bootRun') == ['server.port': '9191', 'probe.one': 'null', 'grails.server.port': 'null', 'grails.probe.one': 'null']
         forked(other, 'probe') == ['server.port': '9191', 'probe.one': 'null', 'grails.server.port': 'null', 'grails.probe.one': 'null']
         forked(other, 'runCommand') == ['server.port': '9191', 'probe.one': 'null', 'grails.server.port': '9191', 'grails.probe.one': 'null']
@@ -123,12 +123,12 @@ class ForkSystemPropertiesSpec extends CommandProjectSpecification {
         BuildResult none = executeTask(TASKS[0], TASKS.tail())
 
         then:
-        none.output.contains('Configuration cache entry reused')
+        none.output.contains('Configuration cache entry stored')
         forked(none, 'bootRun') == ['server.port': 'null', 'probe.one': 'null', 'grails.server.port': 'null', 'grails.probe.one': 'null']
         forked(none, 'runCommand') == ['server.port': 'null', 'probe.one': 'null', 'grails.server.port': 'null', 'grails.probe.one': 'null']
     }
 
-    def "a system property the build script sets on a task is kept, and a property without a value is not passed"() {
+    def "a system property the build script sets on a task is kept, and a property without a value is passed only under its full name"() {
         given:
         new File(projectDir, 'commands.gradle') << '''
             tasks.named('probe') {
@@ -142,7 +142,7 @@ class ForkSystemPropertiesSpec extends CommandProjectSpecification {
         then:
         forked(result, 'probe') == ['server.port': '7070', 'probe.one': 'null', 'grails.server.port': 'null', 'grails.probe.one': 'null']
         forked(result, 'bootRun') == ['server.port': '9090', 'probe.one': 'null', 'grails.server.port': 'null', 'grails.probe.one': 'null']
-        forked(result, 'runCommand') == ['server.port': '9090', 'probe.one': 'null', 'grails.server.port': '9090', 'grails.probe.one': 'null']
+        forked(result, 'runCommand') == ['server.port': '9090', 'probe.one': 'null', 'grails.server.port': '9090', 'grails.probe.one': '']
     }
 
     def "a system property a task sets when it runs is kept over the one the build is given, with the configuration cache disabled, stored and reused"() {

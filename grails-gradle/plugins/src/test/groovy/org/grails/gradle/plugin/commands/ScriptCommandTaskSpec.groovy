@@ -165,7 +165,7 @@ class ScriptCommandTaskSpec extends CommandProjectSpecification {
         !planned.output.readLines().contains(':classes SKIPPED')
     }
 
-    def "the stack trace of a script is asked for with the system property of the build, also by a build whose configuration is reused"() {
+    def "the stack trace of a script is asked for with the system property of the build, also by a build after one that stored its configuration"() {
         given:
         setupCommandProject(WITH_STAND_IN)
 
@@ -180,21 +180,24 @@ class ScriptCommandTaskSpec extends CommandProjectSpecification {
         again.output.contains('STACKTRACE=false')
     }
 
-    def "a system property of the build that starts with grails. reaches the JVM of the script, also in a build whose configuration is reused"() {
+    def "a system property of the build that starts with grails. reaches the JVM of the script, and the configuration is reused only by a build that is given the same"() {
         given:
         setupCommandProject(WITH_STAND_IN)
 
         when:
         BuildResult without = executeTask('runScriptCommand', ['--arg=data-import'])
         BuildResult with = executeTask('runScriptCommand', ['--arg=data-import', '-Dgrails.probe.one=a b'])
+        BuildResult same = executeTask('runScriptCommand', ['--arg=data-import', '-Dgrails.probe.one=a b'])
         BuildResult other = executeTask('runScriptCommand', ['--arg=data-import', '-Dgrails.probe.one=c'])
 
         then:
         without.output.contains('PROBE=null')
         with.output.contains('PROBE=a b')
-        with.output.contains('Configuration cache entry reused')
+        with.output.contains('Configuration cache entry stored')
+        same.output.contains('PROBE=a b')
+        same.output.contains('Configuration cache entry reused')
         other.output.contains('PROBE=c')
-        other.output.contains('Configuration cache entry reused')
+        other.output.contains('Configuration cache entry stored')
     }
 
     def "a system property the task sets as it starts is kept over the one the build is given, with the configuration cache disabled, stored and reused"() {

@@ -34,7 +34,7 @@ import org.gradle.api.tasks.options.Option
 import org.gradle.work.DisableCachingByDefault
 
 import org.apache.grails.gradle.model.cli.CommandArgumentsFile
-import org.grails.gradle.plugin.core.GrailsSystemPropertyArgumentProvider
+import org.grails.gradle.plugin.core.GrailsSystemPropertiesValueSource
 
 /**
  * Runs a script command: a script {@code src/main/scripts/<name>.groovy} of the project, or one a
@@ -76,9 +76,10 @@ abstract class ScriptCommandTask extends JavaExec {
     @Inject
     ScriptCommandTask() {
         mainClass.convention(RUNNER)
-        // read when the task runs, so that a build that reuses a configuration cache entry passes its own
-        jvmArgumentProviders.add(new GrailsSystemPropertyArgumentProvider(
-                project.providers.systemPropertiesPrefixedBy(GrailsSystemPropertyArgumentProvider.PREFIX), systemProperties, true))
+        // Obtained only so that the configuration cache is not reused when a grails. property is added. The values
+        // still come from System.properties.
+        project.providers.of(GrailsSystemPropertiesValueSource) {}.get()
+        systemProperties(System.properties.findAll { it.key.toString().startsWith('grails.') } as Map<String, Object>)
         argumentsFileBase.convention(project.layout.projectDirectory)
     }
 
@@ -144,14 +145,11 @@ abstract class ScriptCommandTask extends JavaExec {
     @Override
     void exec() {
         args(runnerArguments())
-        // The properties of the build reach the JVM of the script when the task runs (see the constructor),
-        // but not over a value the task has itself, and the Grails plugin gives every JavaExec one for this
-        // property: the build that is started for stack traces says so here.
+        // The Grails plugin gives every JavaExec a value for this property, also an empty one: the build that
+        // is started for stack traces says so here.
         if (Boolean.getBoolean(FULL_STACKTRACE)) {
             systemProperty(FULL_STACKTRACE, 'true')
         }
-        // a property the task was given as it started, also with a reused configuration cache entry, is kept
-        GrailsSystemPropertyArgumentProvider.readTaskSystemProperties(this)
         super.exec()
     }
 }

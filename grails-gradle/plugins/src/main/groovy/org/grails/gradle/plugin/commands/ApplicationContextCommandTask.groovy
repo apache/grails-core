@@ -34,7 +34,7 @@ import org.gradle.work.DisableCachingByDefault
 import javax.inject.Inject
 
 import org.apache.grails.gradle.model.cli.CommandArgumentsFile
-import org.grails.gradle.plugin.core.GrailsSystemPropertyArgumentProvider
+import org.grails.gradle.plugin.core.GrailsSystemPropertiesValueSource
 
 /**
  * Runs a tool of the project or of one of its plugins: the type of {@code runTool}, of its deprecated
@@ -77,17 +77,11 @@ abstract class ApplicationContextCommandTask extends JavaExec {
     ApplicationContextCommandTask() {
         mainClass.set('grails.ui.command.GrailsApplicationContextCommandRunner')
         dependsOn('classes', 'findMainClass')
-        // read when the task runs, so that a build that reuses a configuration cache entry passes its own
-        jvmArgumentProviders.add(new GrailsSystemPropertyArgumentProvider(
-                project.providers.systemPropertiesPrefixedBy(GrailsSystemPropertyArgumentProvider.PREFIX), systemProperties, true))
+        // Obtained only so that the configuration cache is not reused when a grails. property is added. The values
+        // still come from System.properties.
+        project.providers.of(GrailsSystemPropertiesValueSource) {}.get()
+        systemProperties(System.properties.findAll { it.key.toString().startsWith('grails.') } as Map<String, Object>)
         argumentsFileBase.convention(project.layout.projectDirectory)
-    }
-
-    @Override
-    void exec() {
-        // a property the task was given as it started, also with a reused configuration cache entry, is kept
-        GrailsSystemPropertyArgumentProvider.readTaskSystemProperties(this)
-        super.exec()
     }
 
     void setCommand(String commandName) {
