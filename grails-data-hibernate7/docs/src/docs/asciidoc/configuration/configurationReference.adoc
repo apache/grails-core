@@ -27,7 +27,7 @@ name,description,default value
 `grails.gorm.default.mapping`,The default mapping to apply to all classes, `null`
 `grails.gorm.default.constraints`,The default constraints to apply to all classes, `null`
 `grails.gorm.multiTenancy.mode`,The multi tenancy mode, `NONE`
-`grails.gorm.criteria.notEqualMatchesNull`,Whether `ne` in a criteria or where query also returns the rows whose value is `null`, `true`
+`grails.gorm.criteria.notEqualMatchesNull`,Whether `ne` in a criteria or where query also returns the rows whose value is `null`, unset (`true` on Hibernate 7)
 |===
 
 The following are common configuration options for the SQL connection:

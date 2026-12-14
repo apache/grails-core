@@ -142,6 +142,36 @@ class NotEqualMatchesNullSpec extends Specification {
         false   | false
     }
 
+    void 'a connection source takes the setting of the root, or its own'() {
+        given:
+        Map<String, Object> config = [
+                (Settings.SETTING_DB_CREATE): 'create-drop',
+                'grails.gorm.criteria.notEqualMatchesNull': false,
+                'dataSources.books': [url: 'jdbc:h2:mem:neNullBooks;LOCK_TIMEOUT=10000'],
+                'dataSources.other': [url: 'jdbc:h2:mem:neNullOther;LOCK_TIMEOUT=10000', criteria: [notEqualMatchesNull: true]]
+        ]
+        datastore = new HibernateDatastore(DatastoreUtils.createPropertyResolver(config), NeNullMember, NeNullBookMember, NeNullOtherMember)
+
+        expect: 'the default connection and the one without a setting of its own take the root setting, the other its own'
+        datastore.notEqualMatchesNull == false
+        datastore.getDatastoreForConnection('books').notEqualMatchesNull == false
+        datastore.getDatastoreForConnection('other').notEqualMatchesNull == true
+
+        when:
+        NeNullBookMember.withTransaction {
+            new NeNullBookMember(name: 'a', age: 30).save(failOnError: true)
+            new NeNullBookMember(name: 'c', age: null).save(failOnError: true)
+        }
+        NeNullOtherMember.withTransaction {
+            new NeNullOtherMember(name: 'a', age: 30).save(failOnError: true)
+            new NeNullOtherMember(name: 'c', age: null).save(failOnError: true)
+        }
+
+        then:
+        NeNullBookMember.withNewSession { NeNullBookMember.createCriteria().list { ne('age', 30) }*.name } == []
+        NeNullOtherMember.withNewSession { NeNullOtherMember.createCriteria().list { ne('age', 30) }*.name } == ['c']
+    }
+
     private HibernateDatastore datastoreWith(Boolean setting) {
         Map<String, Object> config = [(Settings.SETTING_DB_CREATE): 'create-drop']
         if (setting != null) {
@@ -160,5 +190,35 @@ class NeNullMember {
 
     static constraints = {
         age nullable: true
+    }
+}
+
+@Entity
+class NeNullBookMember {
+
+    String name
+    Integer age
+
+    static constraints = {
+        age nullable: true
+    }
+
+    static mapping = {
+        datasource 'books'
+    }
+}
+
+@Entity
+class NeNullOtherMember {
+
+    String name
+    Integer age
+
+    static constraints = {
+        age nullable: true
+    }
+
+    static mapping = {
+        datasource 'other'
     }
 }
