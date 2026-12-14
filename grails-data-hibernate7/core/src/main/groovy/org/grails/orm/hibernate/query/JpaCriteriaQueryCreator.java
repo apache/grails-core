@@ -97,6 +97,9 @@ public class JpaCriteriaQueryCreator<T> {
     // whether the subquery compares as the statement of an update or a delete, see setComparedAsStatement
     private boolean comparedAsStatement;
 
+    // whether ne also matches the rows whose value is null, see PredicateGenerator#setNotEqualMatchesNull
+    private boolean notEqualMatchesNull = true;
+
     public JpaCriteriaQueryCreator(
             Query.ProjectionList projections,
             CriteriaBuilder criteriaBuilder,
@@ -190,6 +193,16 @@ public class JpaCriteriaQueryCreator<T> {
      */
     void setComparedAsStatement(boolean comparedAsStatement) {
         this.comparedAsStatement = comparedAsStatement;
+    }
+
+    /**
+     * Sets whether {@code ne} in the criteria of a subquery also matches the rows whose value is null, as in the query
+     * that the subquery belongs to, see {@link PredicateGenerator#setNotEqualMatchesNull(boolean)}.
+     *
+     * @param notEqualMatchesNull whether {@code ne} also matches the rows whose value is null
+     */
+    void setNotEqualMatchesNull(boolean notEqualMatchesNull) {
+        this.notEqualMatchesNull = notEqualMatchesNull;
     }
 
     public JpaCriteriaQuery<?> createQuery() {
@@ -1294,6 +1307,7 @@ public class JpaCriteriaQueryCreator<T> {
             aliasRegistrar.discover(criteriaList, context);
             var predicateGenerator = new PredicateGenerator(criteriaBuilder, conversionService);
             predicateGenerator.setComparedAsStatement(comparedAsStatement || hibernateQuery != null && hibernateQuery.isComparedAsStatement());
+            predicateGenerator.setNotEqualMatchesNull(hibernateQuery != null ? hibernateQuery.isNotEqualMatchesNull() : notEqualMatchesNull);
             var predicate = predicateGenerator.generate(cq, root, criteriaList, context, entity);
             if (predicate != null) {
                 requestedJoinRestrictions.add(0, predicate);

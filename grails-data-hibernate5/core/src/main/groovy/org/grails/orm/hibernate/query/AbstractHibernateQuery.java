@@ -79,6 +79,7 @@ import org.grails.datastore.mapping.query.api.QueryableCriteria;
 import org.grails.datastore.mapping.query.criteria.FunctionCallingCriterion;
 import org.grails.datastore.mapping.query.event.PostQueryEvent;
 import org.grails.datastore.mapping.query.event.PreQueryEvent;
+import org.grails.orm.hibernate.AbstractHibernateDatastore;
 import org.grails.orm.hibernate.AbstractHibernateSession;
 import org.grails.orm.hibernate.IHibernateTemplate;
 import org.grails.orm.hibernate.cfg.AbstractGrailsDomainBinder;
@@ -407,6 +408,16 @@ public abstract class AbstractHibernateQuery extends Query {
             throw new InvalidDataAccessResourceUsageException("Unsupported function defined in query [" + functionName + "]");
         }
         return sqlRestriction;
+    }
+
+    /**
+     * Whether {@code ne} also matches the rows whose value is null, as the datastore of the session is set to by
+     * {@code grails.gorm.criteria.notEqualMatchesNull}; {@code false} where it is not set, and for a subquery, which has no session to read it from.
+     *
+     * @since 10.0
+     */
+    public boolean isNotEqualMatchesNull() {
+        return getSession() != null && getSession().getDatastore() instanceof AbstractHibernateDatastore datastore && datastore.isNotEqualMatchesNull();
     }
 
     protected abstract String render(BasicType basic, List<String> asList, SessionFactory sessionFactory, SQLFunction sqlFunction);

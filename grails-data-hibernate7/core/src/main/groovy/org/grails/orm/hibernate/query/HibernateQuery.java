@@ -91,6 +91,7 @@ import org.grails.datastore.mapping.query.api.QueryableCriteria;
 import org.grails.datastore.mapping.query.event.PostQueryEvent;
 import org.grails.datastore.mapping.query.event.PreQueryEvent;
 import org.grails.orm.hibernate.GrailsHibernateTemplate;
+import org.grails.orm.hibernate.HibernateDatastore;
 import org.grails.orm.hibernate.HibernateSession;
 import org.grails.orm.hibernate.IHibernateTemplate;
 import org.grails.orm.hibernate.cfg.domainbinding.hibernate.GrailsHibernatePersistentEntity;
@@ -682,6 +683,15 @@ public class HibernateQuery extends Query {
 
     boolean isComparedAsStatement() {
         return comparedAsStatement;
+    }
+
+    /**
+     * Whether {@code ne} also matches the rows whose value is null, as the datastore of the session is set to by
+     * {@code grails.gorm.criteria.notEqualMatchesNull}; {@code true} where it is not set, as Hibernate 7 has always
+     * answered.
+     */
+    boolean isNotEqualMatchesNull() {
+        return !(getSession().getDatastore() instanceof HibernateDatastore datastore) || datastore.isNotEqualMatchesNull();
     }
 
     /**

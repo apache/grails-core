@@ -23,6 +23,8 @@ Grails provides the following GORM configuration options:
 
 * `grails.gorm.failOnError`  - If set to `true`, causes the `save()` method on domain classes to throw a `grails.validation.ValidationException` if link:validation.html[validation] fails during a save.  This option may also be assigned a list of Strings representing package names.  If the value is a list of Strings then the failOnError behavior will only be applied to domain classes in those packages (including sub-packages).  See the link:{domainClassesRef}save.html[save] method docs for more information.
 
+* `grails.gorm.criteria.notEqualMatchesNull` - Whether `ne` in a criteria, detached criteria or where query also returns the rows whose value is `null`. SQL leaves them out, because the comparison of a null with a value is unknown, and GORM for Hibernate 5 does the same; GORM for Hibernate 7 returns them. Left unset, each store keeps its own answer. Set it to `false` on Hibernate 7 to leave them out, or to `true` on Hibernate 5 to return them, so that the same query returns the same rows on both. An update or a delete never matches them, and neither does the criteria of a subquery on Hibernate 5; a comparison of a property with a subquery is not affected by this setting.
+
 For example, to enable failOnError for all domain classes:
 
 [source,yaml]

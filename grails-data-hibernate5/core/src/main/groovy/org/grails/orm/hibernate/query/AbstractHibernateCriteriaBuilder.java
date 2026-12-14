@@ -1961,7 +1961,8 @@ public abstract class AbstractHibernateCriteriaBuilder extends GroovyObjectSuppo
 
         propertyName = calculatePropertyName(propertyName);
         propertyValue = calculatePropertyValue(propertyValue);
-        addToCriteria(Restrictions.ne(propertyName, propertyValue));
+        Criterion notEqual = Restrictions.ne(propertyName, propertyValue);
+        addToCriteria(propertyValue != null && datastore != null && datastore.isNotEqualMatchesNull() ? Restrictions.or(notEqual, Restrictions.isNull(propertyName)) : notEqual);
         return this;
     }
 
