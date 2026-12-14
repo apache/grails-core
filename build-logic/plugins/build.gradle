@@ -79,6 +79,11 @@ tasks.named('test') {
     // ConfigurationMetadataPluginSpec compiles its fixtures against the versions the framework ships with
     systemProperty('fixture.groovy.version', bomDependencyVersions['groovy.version'])
     systemProperty('fixture.spring-boot.version', gradleBomDependencyVersions['spring-boot.version'])
+    // SharedTestConfigSpec applies these files of the root build to its fixtures
+    inputs.files(layout.projectDirectory.files(
+            '../../gradle/test-config.gradle', '../../gradle/hibernate7-test-config.gradle', '../../gradle.properties'))
+            .withPropertyName('sharedTestConfig')
+            .withPathSensitivity(PathSensitivity.RELATIVE)
 }
 
 gradlePlugin {
