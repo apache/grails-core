@@ -671,6 +671,13 @@ Grails 8 failed at startup when the configuration defined a property under `grai
 - Search `application.yml`, `application.groovy`, system properties and other external configuration for `grails.controllers.upload`, and environment variables for `GRAILS_CONTROLLERS_UPLOAD_`.
 - Move each value to `spring.servlet.multipart`, such as `maxFileSize` and `maxRequestSize`, and remove the old property. Nothing reports one that is left behind; its limit is simply not applied.
 
+## Number and Range Inputs of the Fields Plugin Get a Plain Value
+
+With `grails.plugin.fields.localizeNumbers` on, its default, `f:field`, `f:widget` and `f:all` localized the value of a `number` or `range` input too: an `Integer` 1280 rendered as `value="1,280"`, which browsers discard (the field showed empty, and an optional one was bound as `null`), or as `1.280` in German, which browsers read as 1.28. Such an input now gets the plain value, such as `1280` or `1280.5`: integral properties, a property with a `range` constraint, and a numeric property whose `type` attribute is `number` or `range`. A `BigDecimal` renders without an exponent, and a decimal is no longer rounded to three fraction digits. The text field of a `BigDecimal`, `Double` or `Float` property and a `type="text"` input stay localized; `localizeNumbers: false` changes nothing.
+
+- Search functional and view tests for a number or range input's `value` asserted with a locale's separators, such as `value="1,280"` or `10,000`, and expect the plain number.
+- A decimal from a number input is still bound in the request locale, so `1280.5` does not bind back in a locale with a comma as decimal separator: give a decimal property a `number` or `range` input only where the request locale uses a `.`, or keep its default text field.
+
 # After the Upgrade
 
 ## Verification Checklist
