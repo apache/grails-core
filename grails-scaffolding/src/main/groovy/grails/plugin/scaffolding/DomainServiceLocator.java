@@ -25,6 +25,7 @@ import java.util.List;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentMap;
 
+import org.springframework.beans.factory.config.AutowireCapableBeanFactory;
 import org.springframework.context.ApplicationContext;
 
 import grails.util.Environment;
@@ -35,6 +36,11 @@ import org.grails.datastore.gorm.GormEntity;
  * Resolves the appropriate service bean for a given domain class by:
  *   - Scanning only beans of type GormService
  *   - Matching via: domainClass.isAssignableFrom(service.getResource())
+ *
+ * A domain class that no service bean matches gets a plain {@link GormService} for it, read-write and autowired by
+ * name as Grails wires its own services, so a {@code RestfulServiceController} or a {@code Domain.get(id)} that goes
+ * through the locator works for a domain class with no service of its own, in an application and in a unit test
+ * alike. That service is not registered as a bean. Two matching beans are refused.
  *
  * Outside development mode the result is cached for the application's main context. The cache belongs to the
  * context it was filled from: once the main context is a different one (each unit test spec builds its own, and
@@ -97,14 +103,15 @@ public final class DomainServiceLocator {
             }
         }
 
-        if (match == null) {
-            throw new IllegalStateException(
-                "No GormService bean found for domain " + domainClass.getName() +
-                ". Scanned " + names.length + " GormService beans."
-            );
-        }
+        return match != null ? match : unregisteredService(ctx, domainClass);
+    }
 
-        return match;
+    /** A plain service for a domain class that no bean matches, wired by name as Grails wires its services. */
+    private static <T extends GormEntity<T>> GormService<T> unregisteredService(ApplicationContext ctx, Class<T> domainClass) {
+        GormService<T> service = new GormService<>(domainClass, false);
+        ctx.getAutowireCapableBeanFactory()
+                .autowireBeanProperties(service, AutowireCapableBeanFactory.AUTOWIRE_BY_NAME, false);
+        return service;
     }
 
     /** The services found in one application context, keyed by domain class. */
