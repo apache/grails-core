@@ -19,6 +19,7 @@
 
 package grails.plugin.scaffolding;
 
+import java.lang.ref.WeakReference;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.ConcurrentHashMap;
@@ -35,37 +36,46 @@ import org.grails.datastore.gorm.GormEntity;
  *   - Scanning only beans of type GormService
  *   - Matching via: domainClass.isAssignableFrom(service.getResource())
  *
- * Keeps a single shared cache for the whole app.
+ * Outside development mode the result is cached for the application's main context. The cache belongs to the
+ * context it was filled from: once the main context is a different one (each unit test spec builds its own, and
+ * an application context can be refreshed), the next lookup starts a new cache for that context, so a service of a
+ * closed context is never returned. The cache holds the context it belongs to only weakly.
  */
 public final class DomainServiceLocator {
 
-    private static final ConcurrentMap<Class<?>, GormService<?>> CACHE = new ConcurrentHashMap<>();
+    private static volatile ContextCache cache = new ContextCache(null);
 
     private DomainServiceLocator() {}
 
-    /** Resolve (and cache) a service bean for the given domain class. */
+    /** Resolve (and cache) a service bean for the given domain class in the application's main context. */
     public static <T extends GormEntity<T>> GormService<T> resolve(Class<T> domainClass) {
-        if (!Environment.isDevelopmentMode()) {
-            @SuppressWarnings("unchecked")
-            GormService<T> cached = (GormService<T>) CACHE.get(domainClass);
-            if (cached != null) return cached;
+        ApplicationContext ctx = Holders.getGrailsApplication().getMainContext();
+        if (Environment.isDevelopmentMode()) {
+            return findService(ctx, domainClass);
         }
 
-        GormService<T> found = findService(domainClass);
-        if (!Environment.isDevelopmentMode()) {
-            CACHE.put(domainClass, found);
+        ContextCache current = cache;
+        if (!current.belongsTo(ctx)) {
+            current = new ContextCache(ctx);
+            cache = current;
         }
+        @SuppressWarnings("unchecked")
+        GormService<T> cached = (GormService<T>) current.services.get(domainClass);
+        if (cached != null) {
+            return cached;
+        }
+
+        GormService<T> found = findService(ctx, domainClass);
+        current.services.put(domainClass, found);
         return found;
     }
 
-    /** Clear cache (useful in tests/dev reloads). */
+    /** Clear the cache, so the next lookup scans the main context again. */
     public static void clear() {
-        CACHE.clear();
+        cache = new ContextCache(null);
     }
 
-    private static <T extends GormEntity<T>> GormService<T> findService(Class<T> domainClass) {
-        ApplicationContext ctx = Holders.getGrailsApplication().getMainContext();
-
+    private static <T extends GormEntity<T>> GormService<T> findService(ApplicationContext ctx, Class<T> domainClass) {
         String[] names = ctx.getBeanNamesForType(GormService.class);
         GormService<T> match = null;
         List<String> matchingBeanNames = new ArrayList<>();
@@ -96,5 +106,19 @@ public final class DomainServiceLocator {
 
         return match;
     }
-}
 
+    /** The services found in one application context, keyed by domain class. */
+    private static final class ContextCache {
+
+        private final WeakReference<ApplicationContext> context;
+        private final ConcurrentMap<Class<?>, GormService<?>> services = new ConcurrentHashMap<>();
+
+        private ContextCache(ApplicationContext context) {
+            this.context = new WeakReference<>(context);
+        }
+
+        private boolean belongsTo(ApplicationContext ctx) {
+            return ctx != null && context.get() == ctx;
+        }
+    }
+}

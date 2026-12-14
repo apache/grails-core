@@ -121,6 +121,8 @@ class BookController {
 
 This controller will automatically locate and use the corresponding `BookService` for all data operations.
 
+Outside development mode the service found for a domain class is remembered for the application context it was found in. When the application's main context is replaced, as it is when the context is refreshed and for each unit test specification, which builds a context of its own, the service is looked up again in the new context, so a test needs no clean-up to reach the service of its own context.
+
 ===== Extending Custom Classes
 
 You can specify a custom class to extend for your scaffolded controllers or services:
