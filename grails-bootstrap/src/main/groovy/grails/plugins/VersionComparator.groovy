@@ -24,20 +24,24 @@ import java.util.regex.Pattern
 import groovy.transform.CompileStatic
 
 /**
- * A comparator that orders versions from oldest to newest, following SemVer 2.0 precedence
- * rules while preserving Grails's established milestone/RC/snapshot tier order.
+ * A comparator that orders versions from oldest to newest using Grails's established pre-release
+ * tier order and SemVer-style dot-by-dot comparison within a tier.
  *
- * <p>Build metadata ({@code +build}) is ignored for precedence per SemVer 2.0 section 10.
- * Core numeric components are compared first (padding shorter versions with zeros so {@code 7.0}
- * equals {@code 7.0.0}). Any pre-release version sorts strictly before the final release of the
- * same core version:</p>
+ * <p>Build metadata ({@code +build}) is ignored for precedence. Core numeric components are
+ * compared first (padding shorter versions with zeros so {@code 7.0} equals {@code 7.0.0}).
+ * Standard Maven/Spring/Hibernate final qualifiers ({@code .RELEASE}, {@code .Final}, {@code .GA})
+ * sort equal to the final release. Any pre-release version sorts strictly before the final release
+ * of the same core version:</p>
  *
  * <pre>
  * 10.0.0-0 &lt; 10.0.0-alpha.1 &lt; 10.0.0-beta.1 &lt; 10.0.0-M1 &lt; 10.0.0-RC1 &lt; 10.0.0-SNAPSHOT &lt; 10.0.0
  * </pre>
  *
  * <p>Both dotted ({@code 7.0.0.M1}) and hyphenated ({@code 7.0.0-M1}) forms are accepted.
- * Other pre-release identifiers are compared dot-by-dot per SemVer 2.0 section 11.</p>
+ * Within a pre-release tier, dot-separated identifiers are compared left-to-right: purely numeric
+ * identifiers are compared with arbitrary numeric precision and sort before non-numeric
+ * identifiers, non-numeric identifiers are compared lexically, and a longer identifier list sorts
+ * after a shorter prefix.</p>
  */
 @CompileStatic
 class VersionComparator implements Comparator<String> {
@@ -53,7 +57,6 @@ class VersionComparator implements Comparator<String> {
 
     private static final Pattern DIGITS = ~/\d+/
     private static final Pattern NUMERIC_PREFIX = ~/(\d+)-(.+)/
-    private static final Pattern TRAILING_DIGITS = ~/(\d+)$/
 
     private static final int TIER_FINAL = 6
     private static final int TIER_SNAPSHOT = 5
@@ -151,17 +154,12 @@ class VersionComparator implements Comparator<String> {
             }
         }
         int tier = qualifierTier(qualifier)
-        int number = isNumberedTier(tier) ? qualifierNumber(qualifier) : 0
-        return new ParsedVersion(numbers, qualifier, tier, number)
+        return new ParsedVersion(numbers, qualifier, tier)
     }
 
     private static String stripBuildMetadata(String version) {
         int plus = version.indexOf('+')
         return plus >= 0 ? version.substring(0, plus) : version
-    }
-
-    private static boolean isNumberedTier(int tier) {
-        tier == TIER_ALPHA || tier == TIER_BETA || tier == TIER_MILESTONE || tier == TIER_RELEASE_CANDIDATE
     }
 
     private static int compareNumbers(List<Integer> a, List<Integer> b) {
@@ -181,16 +179,45 @@ class VersionComparator implements Comparator<String> {
         if (v1.qualifierTier != v2.qualifierTier) {
             return Integer.compare(v1.qualifierTier, v2.qualifierTier)
         }
-        if (isNumberedTier(v1.qualifierTier)) {
-            return Integer.compare(v1.qualifierNumber, v2.qualifierNumber)
+        if (v1.qualifierTier == TIER_FINAL || v1.qualifierTier == TIER_SNAPSHOT) {
+            return 0
         }
-        if (v1.qualifierTier == TIER_OTHER_PRERELEASE) {
-            return comparePreReleaseIdentifiers(v1.qualifier, v2.qualifier)
+        String r1 = tierRemainder(v1.qualifier, v1.qualifierTier)
+        String r2 = tierRemainder(v2.qualifier, v2.qualifierTier)
+        return comparePreReleaseIdentifiers(r1, r2)
+    }
+
+    private static String tierRemainder(String qualifier, int tier) {
+        String prefix
+        switch (tier) {
+            case TIER_ALPHA:
+                prefix = ALPHA
+                break
+            case TIER_BETA:
+                prefix = BETA
+                break
+            case TIER_MILESTONE:
+                prefix = MILESTONE
+                break
+            case TIER_RELEASE_CANDIDATE:
+                prefix = RELEASE_CANDIDATE
+                break
+            default:
+                return qualifier
         }
-        return 0
+        String rest = qualifier.substring(prefix.length())
+        if (!rest.isEmpty() && (rest.charAt(0) == (char) '.' || rest.charAt(0) == (char) '-')) {
+            rest = rest.substring(1)
+        }
+        return rest
     }
 
     private static int comparePreReleaseIdentifiers(String q1, String q2) {
+        boolean e1 = q1 == null || q1.isEmpty()
+        boolean e2 = q2 == null || q2.isEmpty()
+        if (e1 || e2) {
+            return e1 == e2 ? 0 : (e1 ? -1 : 1)
+        }
         String[] p1 = q1.split(/\./)
         String[] p2 = q2.split(/\./)
         int min = Math.min(p1.length, p2.length)
@@ -201,12 +228,12 @@ class VersionComparator implements Comparator<String> {
             boolean bNum = DIGITS.matcher(b).matches()
             int cmp
             if (aNum && bNum) {
-                cmp = Integer.compare(Integer.parseInt(a), Integer.parseInt(b))
+                cmp = new BigInteger(a).compareTo(new BigInteger(b))
             } else if (aNum != bNum) {
-                // SemVer 2.0 section 11.4.3: numeric identifiers always have lower precedence than non-numeric
+                // Numeric identifiers always have lower precedence than non-numeric
                 cmp = aNum ? -1 : 1
             } else {
-                cmp = a.compareTo(b)
+                cmp = Integer.signum(a.compareTo(b))
             }
             if (cmp != 0) {
                 return cmp
@@ -256,27 +283,17 @@ class VersionComparator implements Comparator<String> {
         return Character.isDigit(next) || next == (char) '.' || next == (char) '-'
     }
 
-    private static int qualifierNumber(String qualifier) {
-        if (qualifier == null) {
-            return 0
-        }
-        Matcher matcher = TRAILING_DIGITS.matcher(qualifier)
-        return matcher.find() ? Integer.parseInt(matcher.group(1)) : 0
-    }
-
     @CompileStatic
     private static class ParsedVersion {
 
         final List<Integer> numbers
         final String qualifier
         final int qualifierTier
-        final int qualifierNumber
 
-        ParsedVersion(List<Integer> numbers, String qualifier, int qualifierTier, int qualifierNumber) {
+        ParsedVersion(List<Integer> numbers, String qualifier, int qualifierTier) {
             this.numbers = numbers
             this.qualifier = qualifier
             this.qualifierTier = qualifierTier
-            this.qualifierNumber = qualifierNumber
         }
     }
 }

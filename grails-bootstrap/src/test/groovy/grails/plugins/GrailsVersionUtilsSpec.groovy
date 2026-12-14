@@ -70,7 +70,9 @@ class GrailsVersionUtilsSpec extends Specification {
         '10.0.0+build.5' | '>=10.0.0'                  || true
         '2.1.0.RELEASE'  | '>=2.1.0'                   || true
         '2.1.0.Final'    | '>=2.1.0'                   || true
-        '2.1.0.GA'       | '>=2.1.0'                   || true
-        '7.0.4.RELEASE'  | '^7.0.4'                    || true
+        '2.1.0.GA'              | '>=2.1.0'                   || true
+        '7.0.4.RELEASE'         | '^7.0.4'                    || true
+        '1.2.3-20261201120000'  | '>=1.2.3-20261101120000'    || true
+        '1.2.3-20261001120000'  | '>=1.2.3-20261101120000'    || false
     }
 }
