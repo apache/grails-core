@@ -76,6 +76,9 @@ import org.grails.io.support.UrlResource
  * and injector implementations. When compiling a plugin descriptor, it also creates or updates
  * the {@code META-INF/grails-plugin.xml} descriptor and records transformed plugin resources.</p>
  *
+ * <p>A unit test's {@code beans} block is the one thing it compiles in any source, project source
+ * or not, so a test outside {@code src/test} gets its beans too.</p>
+ *
  * @since 3.0
  */
 @Slf4j
@@ -128,6 +131,7 @@ class GlobalGrailsClassInjectorTransformation implements ASTTransformation, Comp
     void visit(ASTNode[] nodes, SourceUnit source) {
         def url = GrailsASTUtils.getSourceUrl(source)
         if (!shouldVisit(url)) {
+            compileUnitTestBeansDsl(source)
             return
         }
 
@@ -254,6 +258,33 @@ class GlobalGrailsClassInjectorTransformation implements ASTTransformation, Comp
      */
     private static boolean shouldVisit(@Nullable URL url) {
         url != null && GrailsResourceUtils.isProjectSource(new UrlResource(url))
+    }
+
+    /**
+     * Compiles the {@code beans} block of each unit test in a source that is not project source.
+     *
+     * <p>A unit test is not limited to {@code src/test}: a base specification shared through a
+     * test-fixtures source set, a test under {@code src/integration-test} or under any other
+     * source set the build declares is compiled from outside the project-source patterns. Its
+     * {@code beans} block is the test's own convention, independent of the artefact and plugin
+     * processing those patterns gate, so it compiles wherever the test does - as an explicit
+     * {@code @GrailsBeans} would. Nothing else this transformation does is applied here. A unit
+     * test's beans compile onto a nested class of the test and write no generated metadata, so the
+     * compilation's output directory is not resolved either: an isolated build refuses to resolve
+     * one for a source compiled without it, and that would fail a compilation that never needed it.</p>
+     *
+     * @param source the source unit being compiled
+     */
+    private void compileUnitTestBeansDsl(SourceUnit source) {
+        List<ClassNode> classes = source.AST?.classes
+        if (!classes) {
+            return
+        }
+        for (ClassNode classNode : classes.toList()) { // toList(): the nested configuration class is added to the AST
+            if (GrailsBeansASTTransformation.isUnitTest(classNode)) {
+                compileBeansDsl(classNode, source)
+            }
+        }
     }
 
     /**

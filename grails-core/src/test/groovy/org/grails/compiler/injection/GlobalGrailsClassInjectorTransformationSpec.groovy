@@ -521,6 +521,87 @@ class GlobalGrailsClassInjectorTransformationSpec extends Specification {
             cu.AST.getClass('UnrelatedClosureSpec$BeansConfiguration') == null
     }
 
+    void "a unit test's beans closure compiles outside the project-source directories (#sourceDirectory)"() {
+        given: "an abstract base spec shared through a source set other than src/test"
+            def spec = new File(tempDir, "${sourceDirectory}/BaseBeansSpec.groovy")
+            spec.parentFile.mkdirs()
+            spec.text = '''
+                abstract class BaseBeansSpec extends spock.lang.Specification implements org.grails.testing.GrailsUnitTest {
+                    def beans = {
+                        bean('greeting', String) { 'hello' }
+                    }
+                }
+            '''
+
+        when:
+            def cu = unitTestCompilation(spec)
+            cu.compile(Phases.CANONICALIZATION)
+            ClassNode configuration = cu.AST.getClass('BaseBeansSpec$BeansConfiguration')
+
+        then: "the property is consumed with no @GrailsBeans written"
+            cu.AST.getClass('BaseBeansSpec').getProperty('beans') == null
+
+        and: "the beans are on the nested class the testing support registers"
+            configuration != null
+            configuration.getMethod('greeting', [] as Parameter[]) != null
+
+        where:
+            sourceDirectory << ['src/testFixtures/groovy', 'src/integration-test/groovy', 'src/acceptanceTest/groovy']
+    }
+
+    @RestoreSystemProperties
+    void "a unit test compiled from a source with no file behind it compiles its beans closure"() {
+        given: "a source added as text, as an in-memory compilation does, in an isolated build"
+            System.setProperty(GlobalGrailsClassInjectorTransformation.ISOLATED_BUILD_PROPERTY, 'true')
+            def cu = new CompilationUnit(new CompilerConfiguration())
+            cu.addSource('GrailsUnitTest.groovy', 'package org.grails.testing\ninterface GrailsUnitTest { }\n')
+            cu.addSource('InMemoryBeansSpec.groovy', '''
+                class InMemoryBeansSpec extends spock.lang.Specification implements org.grails.testing.GrailsUnitTest {
+                    def beans = {
+                        bean('greeting', String) { 'hello' }
+                    }
+                }
+            ''')
+
+        when: "it compiles with no output directory"
+            cu.compile(Phases.CANONICALIZATION)
+            ClassNode configuration = cu.AST.getClass('InMemoryBeansSpec$BeansConfiguration')
+
+        then: "the beans are compiled, and no output directory was asked for"
+            noExceptionThrown()
+            configuration != null
+            configuration.getMethod('greeting', [] as Parameter[]) != null
+    }
+
+    void "outside the project-source directories only a unit test's beans closure is compiled"() {
+        given: "an application class and an artefact handler in a test-fixtures source set"
+            def sources = new File(tempDir, 'src/testFixtures/groovy')
+            def application = new File(sources, 'FixtureApplication.groovy')
+            application.parentFile.mkdirs()
+            application.text = '''
+                class FixtureApplication extends grails.boot.config.GrailsAutoConfiguration {
+                    def beans = {
+                        bean('greeting', String) { 'hello' }
+                    }
+                }
+            '''
+            def handler = new File(sources, 'FixtureArtefactHandler.groovy')
+            handler.text = artefactHandlerSource('FixtureArtefactHandler')
+            def targetDir = new File(tempDir, 'build/classes/groovy/testFixtures')
+
+        when:
+            def cu = new CompilationUnit(new CompilerConfiguration(targetDirectory: targetDir))
+            cu.addSource(application)
+            cu.addSource(handler)
+            cu.compile(Phases.CANONICALIZATION)
+
+        then: "the application class's beans property is left as it is, as before"
+            cu.AST.getClass('FixtureApplication').getProperty('beans') != null
+
+        and: "the artefact handler is not registered"
+            !new File(targetDir, 'META-INF/grails.factories').exists()
+    }
+
     /** A compilation of a test source alongside a stand-in for the testing support's trait. */
     private CompilationUnit unitTestCompilation(File spec) {
         def trait = new File(tempDir, 'src/test/groovy/org/grails/testing/GrailsUnitTest.groovy')
