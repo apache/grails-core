@@ -2912,7 +2912,9 @@ class's ABI, so the difference survived even Gradle's compile-classpath normaliz
 downstream of a jar containing precompiled GSPs missed the build cache.
 
 Grails 8 records a `SOURCE_CHECKSUM` of the page source instead, for pages compiled at build time and at
-runtime alike. Identical sources now compile to identical bytes on every machine.
+runtime alike. Identical sources now compile to identical bytes on every machine. `SOURCE_CHECKSUM` is not a
+compile-time constant, so editing a page changes no class's ABI either: the tasks of the module holding the
+page run again, and the modules compiled against its jar keep their cache hits.
 
 Runtime reloading, described in
 <<makingChangesToADeployedApplication,Making Changes to a Deployed Application>>, is unaffected: a page is
