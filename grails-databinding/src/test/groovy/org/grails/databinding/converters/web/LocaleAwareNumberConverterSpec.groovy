@@ -20,6 +20,7 @@ package org.grails.databinding.converters.web
 
 import spock.lang.Issue
 import spock.lang.Specification
+import spock.lang.Timeout
 import spock.lang.Unroll
 
 class LocaleAwareNumberConverterSpec extends Specification {
@@ -181,6 +182,9 @@ class LocaleAwareNumberConverterSpec extends Specification {
         EN     | Integer    | '3000000000'
         DE     | Short      | '40000'
         EN     | Long       | '9223372036854775808'
+        // beyond the range of the type, rather than an infinity
+        EN     | Double     | '1e400'
+        DE     | Float      | '-1e39'
         // a scale beyond 1000 either way, as for a number in a JSON request body
         EN     | BigDecimal | '1e-1001'
         DE     | BigDecimal | '1e1001'
@@ -221,5 +225,73 @@ class LocaleAwareNumberConverterSpec extends Specification {
         FR     | Double     | '1280.5'
         FR     | BigDecimal | '-0.5'
         EN     | Double     | '1e3'
+    }
+
+    void "#value at the edge of the range of #targetType.simpleName binds as #expected"() {
+        given:
+        Locale.default = EN
+
+        expect:
+        converterFor(targetType).convert(value) == expected
+
+        where:
+        targetType | value                   || expected
+        Integer    | '2147483647'            || Integer.MAX_VALUE
+        int        | '-2147483648'           || Integer.MIN_VALUE
+        Long       | '9223372036854775807'   || Long.MAX_VALUE
+        long       | '-9223372036854775808'  || Long.MIN_VALUE
+        Short      | '32767'                 || Short.MAX_VALUE
+        short      | '-32768'                || Short.MIN_VALUE
+        Byte       | '127'                   || Byte.MAX_VALUE
+        byte       | '-128'                  || Byte.MIN_VALUE
+        Double     | '1.7976931348623157e308' || Double.MAX_VALUE
+        Float      | '3.4028235e38'          || Float.MAX_VALUE
+        BigInteger | '9' * 1000              || new BigInteger('9' * 1000)
+        BigDecimal | '9' * 1000              || new BigDecimal('9' * 1000)
+        BigDecimal | '0.' + '9' * 998        || new BigDecimal('0.' + '9' * 998)
+    }
+
+    void "#value just beyond the range of #targetType.simpleName is not a number"() {
+        given:
+        Locale.default = EN
+
+        when:
+        converterFor(targetType).convert(value)
+
+        then:
+        thrown(NumberFormatException)
+
+        where:
+        targetType | value
+        Integer    | '2147483648'
+        int        | '-2147483649'
+        Long       | '9223372036854775808'
+        long       | '-9223372036854775809'
+        Short      | '32768'
+        short      | '-32769'
+        Byte       | '128'
+        byte       | '-129'
+        Double     | '1.8e308'
+        Float      | '3.5e38'
+        BigInteger | '9' * 1001
+        BigDecimal | '9' * 1001
+        BigDecimal | '0.' + '9' * 999
+    }
+
+    @Timeout(10)
+    void "a text of #length digits is rejected quickly for #targetType.simpleName"() {
+        given:
+        Locale.default = EN
+        String value = '1' * length
+
+        when:
+        converterFor(targetType).convert(value)
+
+        then:
+        thrown(NumberFormatException)
+
+        where:
+        targetType << [Integer, int, Long, long, Short, Byte, BigInteger, BigDecimal, Double, double, Float]
+        length = 2_000_000
     }
 }

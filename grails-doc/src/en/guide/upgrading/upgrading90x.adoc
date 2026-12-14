@@ -1727,7 +1727,7 @@ A browser shows a `number` or `range` input in the user's locale, but its `value
 
 *Binding.* A text is bound to a numeric property by reading it in the plain form first, and with the request locale's number format otherwise. In a locale with a comma as decimal separator, data binding used to read the `1280.5` that a number input submits with the locale's number format: as 12805 in German, where `0.5` became 5, and as a type mismatch in French.
 
-* A `Double`, `Float` or `BigDecimal` property is given a text in the plain form as that number, such as `1280.5`, `-0.5` or `1e3`, in every locale. A `BigDecimal` is read exactly.
+* A `Double`, `Float` or `BigDecimal` property is given a text in the plain form as that number, such as `1280.5`, `-0.5` or `1e3`, in every locale. A `BigDecimal` is read exactly. A plain number beyond the range of a `Double` or `Float`, such as `1e400`, is a type mismatch; it used to bind as infinity.
 * An `Integer`, `Long`, `Short`, `BigInteger` or other integral property reads the plain form only for digits with an optional leading `-`, such as `1280`. A plain number that does not fit the type, such as `3000000000` for an `Integer`, is a type mismatch; it used to bind as a number that had wrapped around.
 * Every other text is parsed with the request locale's number format, as before, so a text field can still hold `1.280,5` in German or `1,280.5` in English. In German, `1.280` and `1.000.000` still bind as 1280 and 1000000 to an integral property.
 * One text reads differently: a decimal property is given `1.280` as 1.28, where it used to bind as 1280 in a locale that groups digits with a `.`, such as German, Italian or Spanish. A text field there meant 1280; a number input means 1.28.
@@ -1738,6 +1738,6 @@ This applies wherever a text is bound to a numeric property of an object: domain
 
 * Search the views for text inputs that take a decimal, such as `<g:textField>`, `<input type="text">`, `f:field` or `f:widget` with `type="text"`, and scripts that post such a field. Where users of a locale that groups digits with a `.` type `1.280` meaning 1280, or where `f:field` or `f:widget` renders a decimal property with `type="text"`, which writes 1000.0 as `1.000` in German, either make the field a number input or set `grails.databinding.parsePlainNumbersFirst: false`. That setting, `true` by default, parses every number with the request locale's number format, as before Grails 9.0.0, so a decimal from a number input binds wrongly again in a locale with a comma as decimal separator.
 * Search functional and view tests for the `value` of a numeric input asserted with a locale's separators, such as `value="1,280"` or `10,000`, and for `type="number decimal"`, and expect the plain number and `type="number"` with `step="any"`. Search stylesheets and scripts for selectors on `number decimal`, such as `input[type="number decimal"]`.
-* Search tests that bind a number too large for its integral property for the value they expect; it is now a type mismatch.
+* Search tests that bind a number too large for its property, such as `3000000000` for an `Integer` or `1e400` for a `Double`, for the value they expect; it is now a type mismatch.
 
 See link:theWebLayer.html#dataBinding[Data Binding] for how numbers are bound.
