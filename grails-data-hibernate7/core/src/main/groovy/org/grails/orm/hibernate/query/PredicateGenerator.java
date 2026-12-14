@@ -358,6 +358,7 @@ public class PredicateGenerator {
     }
 
     private boolean comparedAsStatement;
+    private boolean notEqualMatchesNull = true;
 
     /**
      * Sets whether the criteria compare as the statement of an update or a delete does, also in their subqueries: a
@@ -373,12 +374,23 @@ public class PredicateGenerator {
     }
 
     /**
+     * Sets whether a property that is not equal to a value also matches when it is null, as it does in a query that
+     * lists instances; {@code false} leaves the rows whose value is null out, as SQL and Hibernate 5 do. A statement of
+     * an update or a delete never matches them, whatever this says. It is {@code true} unless
+     * {@code grails.gorm.criteria.notEqualMatchesNull} is set to {@code false}.
+     */
+    void setNotEqualMatchesNull(boolean notEqualMatchesNull) {
+        this.notEqualMatchesNull = notEqualMatchesNull;
+    }
+
+    /**
      * Creates the query of a subquery, which compares as the query that it belongs to does.
      */
     private JpaCriteriaQueryCreator<?> subqueryCreator(Query.ProjectionList projections, QueryableCriteria<?> subquery) {
         var creator = new JpaCriteriaQueryCreator<>(projections, criteriaBuilder,
                 (GrailsHibernatePersistentEntity) subquery.getPersistentEntity(), (DetachedCriteria<?>) subquery, conversionService);
         creator.setComparedAsStatement(comparedAsStatement);
+        creator.setNotEqualMatchesNull(notEqualMatchesNull);
         return creator;
     }
 
@@ -882,7 +894,7 @@ public class PredicateGenerator {
             return criteriaBuilder.or(criteriaBuilder.notEqual(propertyPath, subquery), criteriaBuilder.isNull(propertyPath));
         }
         Predicate notEqual = criteriaBuilder.notEqual(propertyPath, convertComparisonValue(entity, pc.getProperty(), value, fromsByProvider, propertyPath));
-        return comparedAsStatement ? notEqual : criteriaBuilder.or(notEqual, criteriaBuilder.isNull(propertyPath));
+        return comparedAsStatement || !notEqualMatchesNull ? notEqual : criteriaBuilder.or(notEqual, criteriaBuilder.isNull(propertyPath));
     }
 
     @SuppressWarnings("unchecked")

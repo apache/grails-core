@@ -101,6 +101,7 @@ import org.grails.datastore.mapping.core.DatastoreUtils;
 import org.grails.datastore.mapping.core.Session;
 import org.grails.datastore.mapping.core.connections.ConnectionSource;
 import org.grails.datastore.mapping.core.connections.ConnectionSourceFactory;
+import org.grails.datastore.mapping.core.connections.ConnectionSourceSettings;
 import org.grails.datastore.mapping.core.connections.ConnectionSources;
 import org.grails.datastore.mapping.core.connections.ConnectionSourcesInitializer;
 import org.grails.datastore.mapping.core.connections.DefaultConnectionSource;
@@ -216,6 +217,7 @@ public class HibernateDatastore extends AbstractDatastore
 
     /** The fail on error. */
     protected final boolean failOnError;
+    protected final boolean notEqualMatchesNull;
 
     /** The mark dirty. */
     protected final boolean markDirty;
@@ -278,6 +280,8 @@ public class HibernateDatastore extends AbstractDatastore
         Boolean cacheQueries = hibernateSettings.getCache().getQueries();
         this.isCacheQueries = cacheQueries != null && cacheQueries;
         this.failOnError = settings.isFailOnError();
+        Boolean notEqualMatchesNullSetting = settings.getCriteria().getNotEqualMatchesNull();
+        this.notEqualMatchesNull = notEqualMatchesNullSetting == null || notEqualMatchesNullSetting;
         Boolean markDirty = settings.getMarkDirty();
         this.markDirty = markDirty != null && markDirty;
         this.defaultFlushMode = FlushMode.valueOf(hibernateSettings.getFlush().getMode().name());
@@ -483,6 +487,7 @@ public class HibernateDatastore extends AbstractDatastore
             this.defaultFlushMode = config.getProperty(SETTING_FLUSH_MODE, FlushMode.class, FlushMode.COMMIT);
         }
         this.failOnError = config.getProperty(SETTING_FAIL_ON_ERROR, Boolean.class, false);
+        this.notEqualMatchesNull = config.getProperty(ConnectionSourceSettings.CriteriaSettings.SETTING_NOT_EQUAL_MATCHES_NULL, Boolean.class, true);
         this.markDirty = config.getProperty(SETTING_MARK_DIRTY, Boolean.class, false);
         this.tenantResolver = new FixedTenantResolver();
         this.multiTenantMode = MultiTenancySettings.MultiTenancyMode.NONE;
@@ -973,6 +978,16 @@ public class HibernateDatastore extends AbstractDatastore
 
     public boolean isFailOnError() {
         return failOnError;
+    }
+
+    /**
+     * Whether {@code ne} in a criteria query also matches the rows whose value is null, from
+     * {@code grails.gorm.criteria.notEqualMatchesNull}; {@code true} when the setting is not set.
+     *
+     * @since 10.0
+     */
+    public boolean isNotEqualMatchesNull() {
+        return notEqualMatchesNull;
     }
 
     public boolean isOsivReadOnly() {

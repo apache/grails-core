@@ -482,7 +482,8 @@ public abstract class AbstractHibernateCriterionAdapter {
                 if (value instanceof DetachedCriteria) {
                     return Property.forName(propertyName).ne((DetachedCriteria) value);
                 }
-                return Restrictions.ne(propertyName, value);
+                Criterion notEqual = Restrictions.ne(propertyName, value);
+                return value != null && hibernateQuery.isNotEqualMatchesNull() ? Restrictions.or(notEqual, Restrictions.isNull(propertyName)) : notEqual;
             }
         });
         criterionAdaptors.put(Query.GreaterThan.class, new CriterionAdaptor<Query.GreaterThan>() {

@@ -116,6 +116,13 @@ class ConnectionSourceSettings implements Settings {
     QueryTailSettings queryTail = new QueryTailSettings()
 
     /**
+     * The settings of the criteria, read from {@code grails.gorm.criteria}
+     *
+     * @since 10.0
+     */
+    CriteriaSettings criteria = new CriteriaSettings()
+
+    /**
      * @return Any defaults
      */
     DefaultSettings getDefault() {
@@ -157,5 +164,26 @@ class ConnectionSourceSettings implements Settings {
          * custom types
          */
         List<CustomTypeMarshaller> types = []
+    }
+
+    /**
+     * The settings of how criteria answer. A setting left unset keeps the answer of the store, which differs
+     * between stores where the documentation does not say, so that a store changes its answer only through a
+     * setting that is opted into first, then opted out of, then removed.
+     *
+     * @since 10.0
+     */
+    @Builder(builderStrategy = SimpleStrategy, prefix = '')
+    static class CriteriaSettings {
+
+        /** The setting of {@link #notEqualMatchesNull}: {@code grails.gorm.criteria.notEqualMatchesNull}. */
+        public static final String SETTING_NOT_EQUAL_MATCHES_NULL = Settings.PREFIX + '.criteria.notEqualMatchesNull'
+
+        /**
+         * Whether {@code ne} also matches the rows whose value is null. SQL, and Hibernate 5, leave them out, as the
+         * comparison with a null is unknown; Hibernate 7 returns them. Left unset, each store keeps its own answer:
+         * Hibernate 5 {@code false}, Hibernate 7 {@code true}.
+         */
+        Boolean notEqualMatchesNull
     }
 }
