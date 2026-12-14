@@ -54,6 +54,16 @@ import org.codehaus.groovy.transform.GroovyASTTransformationClass;
  * itself the construction, so this form takes no body; an interface with neither an implementation
  * nor a body is an error.</dd>
  *
+ * <dt>{@code bean(["name"]) { ... new Type(...) }}</dt>
+ * <dd>A bean whose type is left to the construction its body ends in:
+ * {@code bean("topicService") { new GormService<Topic>(Topic, false) }} declares a
+ * {@code GormService<Topic>}, type arguments included, exactly as
+ * {@code bean("topicService", GormService) { ... }} would. With no name either, the name is derived
+ * from the constructed type, as for {@code bean(Type)}. An anonymous class declares the type it
+ * extends or implements. A body ending in anything else - a factory method call, a variable - or in
+ * a diamond construction, whose type arguments would have to come from the type being inferred, is
+ * a compile error asking for the type to be named.</dd>
+ *
  * <dt>{@code group("name").<conditions> { ... }}</dt>
  * <dd>A nested static {@code @Configuration(proxyBeanMethods = false)} class holding the
  * declarations in its body, with the chained conditions on the class rather than on each bean -
