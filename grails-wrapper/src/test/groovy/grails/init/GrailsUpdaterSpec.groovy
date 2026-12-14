@@ -91,7 +91,7 @@ class GrailsUpdaterSpec extends Specification {
         !Files.exists(installedJar())
         downloadsInTempDirectory() == downloadsBefore
         errors.contains("There was an error downloading the wrapper jar from [${repositoryUrl()}/org/apache/grails/grails-cli]")
-        errors.contains("java.io.IOException: Download size mismatch for the Grails wrapper jar: received ${JAR_CONTENT.length.intdiv(4)} of ${JAR_CONTENT.length} bytes")
+        reportsDownloadEndedEarly()
     }
 
     def "a wrapper jar whose download ends early is downloaded from the next repository"() {
@@ -107,7 +107,7 @@ class GrailsUpdaterSpec extends Specification {
         installedJar().toFile().bytes == LOCAL_JAR_CONTENT
         downloadsInTempDirectory() == downloadsBefore
         errors.contains("There was an error downloading the wrapper jar from [${repositoryUrl()}/org/apache/grails/grails-cli]")
-        errors.contains("java.io.IOException: Download size mismatch for the Grails wrapper jar: received ${JAR_CONTENT.length.intdiv(4)} of ${JAR_CONTENT.length} bytes")
+        reportsDownloadEndedEarly()
     }
 
     def "a wrapper jar in a local repository is installed"() {
@@ -120,6 +120,15 @@ class GrailsUpdaterSpec extends Specification {
         then:
         updated
         installedJar().toFile().bytes == LOCAL_JAR_CONTENT
+    }
+
+    /**
+     * Whether the error output reports a download that ended before its announced length. Java 25's
+     * HttpURLConnection reports it itself; on Java 17 and 21 the stream just ends, and the updater's size check reports it.
+     */
+    private boolean reportsDownloadEndedEarly() {
+        errors.contains('java.io.IOException: Premature EOF') ||
+                errors.contains("java.io.IOException: Download size mismatch for the Grails wrapper jar: received ${JAR_CONTENT.length.intdiv(4)} of ${JAR_CONTENT.length} bytes")
     }
 
     private void publishToLocalRepository() {
