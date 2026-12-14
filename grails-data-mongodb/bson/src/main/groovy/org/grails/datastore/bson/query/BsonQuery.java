@@ -48,8 +48,10 @@ import org.grails.datastore.mapping.engine.types.CustomTypeMarshaller;
 import org.grails.datastore.mapping.model.MappingContext;
 import org.grails.datastore.mapping.model.PersistentEntity;
 import org.grails.datastore.mapping.model.PersistentProperty;
+import org.grails.datastore.mapping.model.types.Association;
 import org.grails.datastore.mapping.model.types.Custom;
 import org.grails.datastore.mapping.model.types.Embedded;
+import org.grails.datastore.mapping.model.types.EmbeddedCollection;
 import org.grails.datastore.mapping.model.types.ToOne;
 import org.grails.datastore.mapping.proxy.ProxyHandler;
 import org.grails.datastore.mapping.query.Query;
@@ -732,6 +734,25 @@ public abstract class BsonQuery extends Query {
         return getPropertyName(entity, propertyName);
     }
 
+    /**
+     * A name such as {@code team.name} is a property of an association, which is a join. MongoDB does not join, and the name
+     * is not a field of the document, so a query on it matches nothing, or everything, and says nothing. It fails as the
+     * association block does. A name that goes through a map or a collection of basic values is a field of the document, and
+     * is left alone.
+     */
+    private static void rejectPropertyOfAssociation(PersistentEntity entity, String propertyName) {
+        int dot = propertyName.indexOf('.');
+        if (dot > 0) {
+            PersistentProperty first = entity.getPropertyByName(propertyName.substring(0, dot));
+            if (first instanceof Association && !(first instanceof Embedded) && !(first instanceof EmbeddedCollection) &&
+                    ((Association) first).getAssociatedEntity() != null) {
+                throw new UnsupportedOperationException("Join queries are not supported by MongoDB: [" + propertyName +
+                    "] is a property of the association [" + first.getName() + "]. Query the association itself, as in eq('" +
+                    first.getName() + "', value)");
+            }
+        }
+    }
+
     protected static String getPropertyName(PersistentEntity entity, String propertyName) {
         if (entity.isIdentityName(propertyName)) {
             String targetIdentityName = entity.getIdentity().getMapping().getMappedForm().getTargetName();
@@ -750,6 +771,8 @@ public abstract class BsonQuery extends Query {
                         propertyName = propertyName + ID_REFERENCE_SUFFIX;
                     }
                 }
+            } else {
+                rejectPropertyOfAssociation(entity, propertyName);
             }
         }
 

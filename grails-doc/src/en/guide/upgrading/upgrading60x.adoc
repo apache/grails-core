@@ -1636,3 +1636,10 @@ This is the line in the message of a `GroovyPagesException` and of a `GrailsTagE
 A line of a page ends with a line feed. A carriage return by itself ends no line of a page, so a page that has carriage returns and no line feeds is one line, and every error in it is on line 1.
 
 A test that asserts the line of a GSP error asserts the line of the page instead.
+
+[[grails-7-0-19]]
+=== Grails 7.0.19
+
+==== GORM for MongoDB refuses a dotted property of an association
+
+With GORM for MongoDB, a criteria query, a detached criteria or a `where` query that names a property of an association with a dotted name, as in `eq('team.name', 'red')`, `ne('team.name', 'red')` or `eq('team.id', id)`, matched no instance (`eq`, `inList`) or every instance (`ne`, `isNull`) and said nothing, because the name was sent to the server as the name of a field of the document, which has no such field. As of Grails 7.0.19 it throws `UnsupportedOperationException`, as the association block, `team { eq('name', 'red') }`, does: MongoDB does not join. To restrict by the association, query the association itself, as in `eq('team', team)`. A dotted name that reaches a field of the document, such as the property of an embedded value, `eq('address.city', 'Paris')`, is not affected.

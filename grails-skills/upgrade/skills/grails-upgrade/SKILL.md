@@ -1028,6 +1028,12 @@ Grails 7.0.18 manages Log4j 2.25.6, which changes the Java serialized form of `L
 
 # After the Upgrade
 
+## GORM for MongoDB: a dotted property of an association is refused
+
+- A criteria query, a detached criteria or a `where` query that names a property of an association with a dotted name, as in `eq('team.name', 'red')` or `eq('team.id', id)`, now throws `UnsupportedOperationException` as of Grails 7.0.19. Before, it matched no instance (`eq`, `inList`) or every instance (`ne`, `isNull`) with no error, because the name was sent to the server as a field of the document.
+- MongoDB does not join, so look for such names in a query on a MongoDB domain class and restrict by the association itself, as in `eq('team', team)`.
+- A dotted name that reaches a field of the document, such as the property of an embedded value, `eq('address.city', 'Paris')`, is not affected.
+
 ## Verification Checklist
 
 Run verification through public application behavior, not only compilation.
@@ -1047,3 +1053,4 @@ Run verification through public application behavior, not only compilation.
 - Run the functional tests with a container runtime available when they extend `ContainerGebSpec`.
 - With the Spring Security REST plugin, exercise an OAuth login that passes a `callback` parameter, and with encrypted JWTs a login, a token refresh and a request with a token issued before the upgrade, which must be rejected.
 - With Micronaut, confirm that the build applies `grails-micronaut-bom` as `enforcedPlatform` and that `java -jar` starts the packaged application.
+- With MongoDB, search the criteria and where queries for a dotted name that goes through an association (`team.name`, `team.id`), which is now refused, and query the association itself.
