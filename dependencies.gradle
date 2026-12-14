@@ -101,6 +101,12 @@ ext {
             'commons-compress.version'      : '1.28.0',
             'commons-lang3.version'         : '3.20.0',
             'geb-spock.version'             : '8.0.1',
+            // Security: overrides spring-boot-dependencies (4.0.9) through jaxb-bom, which also manages
+            // jakarta.xml.bind-api, istack-commons-runtime and FastInfoset. 4.0.10 fixes CVE-2026-92877: the runtime's
+            // parsers disable DOCTYPE declarations and external entities and DTDs under secure processing, which it
+            // now enables by default. It also fixes CVE-2026-148633 in FastInfoset, which no Grails module pulls in.
+            // Hibernate 5 and Ehcache, which the Spring Security plugins use, depend on the runtime.
+            'glassfish-jaxb.version'        : '4.0.10',
             'groovy.version'                : '4.0.33',
             // Security: 33.8.0 fixes CVE-2026-118042 (GHSA-v5x9-67m3-7m56), hash flooding of HashBiMap and
             // LinkedHashMultimap, and retains the 33.7.2 fix for CVE-2026-102554, unbounded allocation when
@@ -209,6 +215,8 @@ ext {
             'jackson-bom'       : "com.fasterxml.jackson:jackson-bom:${bomDependencyVersions['jackson.version']}",
             // Security override of spring-boot-dependencies - see netty.version
             'netty-bom'         : "io.netty:netty-bom:${bomDependencyVersions['netty.version']}",
+            // Security override of spring-boot-dependencies - see glassfish-jaxb.version
+            'glassfish-jaxb-bom': "org.glassfish.jaxb:jaxb-bom:${bomDependencyVersions['glassfish-jaxb.version']}",
             'groovy-bom'        : "org.apache.groovy:groovy-bom:${bomDependencyVersions['groovy.version']}",
             'junit-bom'         : "org.junit:junit-bom:${bomDependencyVersions['junit.version']}",
             'selenium-bom'      : "org.seleniumhq.selenium:selenium-bom:${bomDependencyVersions['selenium.version']}",
