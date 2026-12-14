@@ -116,6 +116,41 @@ Set<Class<?>> getConfigurationClasses() {
 }
 ----
 
+==== Importing shared configuration
+
+Beans that several tests need belong in a configuration class of their own, which each test imports with Spring's `@Import`, as Spring Boot's test support allows. A trait can carry the annotation, so a test takes the beans by implementing it, beside the Grails testing traits:
+
+[source,groovy]
+----
+import org.springframework.context.annotation.Configuration
+import org.springframework.context.annotation.Import
+
+import grails.compiler.beans.GrailsBeans
+
+@GrailsBeans
+@Configuration
+class ReportingBeans {
+    def beans = {
+        bean(SomeHelper)
+        bean('reportCache', ReportCache) { SomeHelper someHelper ->
+        }
+    }
+}
+
+@Import(ReportingBeans)
+trait ReportingTest {
+}
+
+class ReportServiceSpec extends Specification implements ServiceUnitTest<ReportService>, ReportingTest {
+}
+----
+
+`@Import` is honored on the test class, on any class it extends and on any trait either implements, a trait it extends included, and inside an annotation of your own that is annotated with it. The imported class may be a configuration class, an `ImportSelector` or an `ImportBeanDefinitionRegistrar`, which work as they do when a configuration class imports them. A class imported more than once is applied once.
+
+The imported classes are read before the test's own configuration classes, as a configuration class's imports are read before its own beans, so a nested configuration class or the `beans` block wins a name it shares with an imported class. Among the imported classes, the later wins: those of a test win over those of the test it extends, and a class's own over those of its traits. Like the test's own configuration classes, they are registered ahead of the framework's auto-configurations, and a bean declared by a class named in `@Import` replaces a stand-in such as `messageSource`.
+
+Overriding `getConfigurationClasses` does not change what a test imports: it replaces only the nested classes. To register a class in addition to the nested ones, import it rather than override the method.
+
 ==== Using more than one
 
 A test may use more than one of these. For a name declared by more than one, the one applied last wins: `beanRegistrar`, then `doWithSpring`, then the `beans` block, then a hand-written nested configuration class.

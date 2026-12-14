@@ -30,8 +30,11 @@ import org.springframework.asm.ClassVisitor
 import org.springframework.asm.SpringAsmInfo
 import org.springframework.beans.BeansException
 import org.springframework.beans.MutablePropertyValues
+import org.springframework.beans.factory.BeanFactory
+import org.springframework.beans.factory.BeanFactoryAware
 import org.springframework.beans.factory.BeanRegistrar
 import org.springframework.beans.factory.annotation.AnnotatedBeanDefinition
+import org.springframework.beans.factory.annotation.AnnotatedGenericBeanDefinition
 import org.springframework.beans.factory.config.BeanDefinition
 import org.springframework.beans.factory.config.ConfigurableBeanFactory
 import org.springframework.beans.factory.config.ConfigurableListableBeanFactory
@@ -47,13 +50,20 @@ import org.springframework.boot.test.context.ConfigDataApplicationContextInitial
 import org.springframework.context.ConfigurableApplicationContext
 import org.springframework.context.annotation.AnnotationConfigRegistry
 import org.springframework.context.annotation.AnnotationConfigUtils
+import org.springframework.context.annotation.Configuration
+import org.springframework.context.annotation.Import
+import org.springframework.context.annotation.ImportSelector
 import org.springframework.context.support.ConversionServiceFactoryBean
 import org.springframework.context.support.PropertySourcesPlaceholderConfigurer
 import org.springframework.context.support.StaticMessageSource
 import org.springframework.core.Ordered
 import org.springframework.core.SimpleAliasRegistry
+import org.springframework.core.annotation.MergedAnnotation
+import org.springframework.core.annotation.MergedAnnotations
+import org.springframework.core.annotation.MergedAnnotations.SearchStrategy
 import org.springframework.core.env.ConfigurableEnvironment
 import org.springframework.core.env.MapPropertySource
+import org.springframework.core.type.AnnotationMetadata
 import org.springframework.util.ClassUtils
 import org.springframework.web.context.ConfigurableWebApplicationContext
 
@@ -102,6 +112,9 @@ class GrailsApplicationBuilder {
     static final String DECLARED_BY_TEST = GrailsApplicationBuilder.name + '.declaredByTest'
     private static final String GRAILS_BEANS_DESCRIPTOR = 'Lgrails/compiler/beans/GrailsBeans;'
     private static final String AUTO_CONFIGURATION_NAME_ATTRIBUTE = 'autoConfigurationName'
+    /** The bean of the configuration class that imports what the test's {@code @Import} annotations name. */
+    static final String TEST_IMPORTS_BEAN_NAME = GrailsApplicationBuilder.name + '.testImports'
+    private static final String IMPORTED_CLASSES_ATTRIBUTE = GrailsApplicationBuilder.name + '.importedClasses'
 
     Closure doWithSpring
     BeanRegistrar beanRegistrar
@@ -117,6 +130,9 @@ class GrailsApplicationBuilder {
 
     /** What the included plugins registered, which the harness's own defaults give way to. */
     private Map<String, BeanDefinition> pluginBeanDefinitions = [:]
+
+    /** What the test's {@code @Import} annotations name, less its configuration classes. */
+    private Set<Class<?>> importedClasses = new LinkedHashSet<>()
 
     GrailsApplicationBuilder build() {
 
@@ -207,6 +223,17 @@ class GrailsApplicationBuilder {
         def classLoader = this.class.classLoader
         // The test's own configuration first, as an application's comes before auto-configuration:
         // parsed ahead of them, its beans are what an auto-configuration's @ConditionalOnMissingBean sees.
+        // What it imports comes first of all, as a configuration class's imports are read before its own
+        // beans, and through Spring's import handling, so an ImportSelector or ImportBeanDefinitionRegistrar
+        // works as it does on a configuration class. The definition goes straight into the registry: a
+        // web context reads the classes given to register() only when it refreshes.
+        importedClasses = importsOf(testClass)
+        importedClasses.removeAll(configurationClasses ?: Collections.<Class<?>>emptySet())
+        if (importedClasses) {
+            def imports = new AnnotatedGenericBeanDefinition(TestImports)
+            imports.setAttribute(IMPORTED_CLASSES_ATTRIBUTE, importedClasses*.name as String[])
+            beanFactory.registerBeanDefinition(TEST_IMPORTS_BEAN_NAME, imports)
+        }
         configurationClasses?.each { Class<?> configurationClass ->
             ((AnnotationConfigRegistry) context).register(configurationClass)
         }
@@ -433,7 +460,8 @@ class GrailsApplicationBuilder {
                 keep[name] = definition
             }
         }
-        Map<String, BeanDefinition> declared = beanDefinitionsDeclaredBy(configurationClasses, registry)
+        Map<String, BeanDefinition> declared = beanDefinitionsDeclaredBy(
+                (configurationClasses ?: Collections.<Class<?>>emptySet()) + importedClasses, registry)
         declared.values().each { BeanDefinition definition -> definition.setAttribute(DECLARED_BY_TEST, Boolean.TRUE) }
         keep.putAll(declared)
 
@@ -459,6 +487,42 @@ class GrailsApplicationBuilder {
             if (!registry.getBeanDefinition(name).is(definition)) {
                 registry.registerBeanDefinition(name, definition)
             }
+        }
+    }
+
+    /**
+     * The classes named by the {@code @Import} annotations, directly present or meta-present, of the test
+     * class, the classes it extends and the interfaces, traits among them, that any of those implement.
+     * A base class's come first, and within one class those of its interfaces, each after the ones it
+     * extends, before its own, so a class's own import is read later and wins a bean name it shares with
+     * an inherited one. A class imported more than once keeps its first place.
+     */
+    static Set<Class<?>> importsOf(Class<?> testClass) {
+        List<Class<?>> hierarchy = []
+        for (Class<?> type = testClass; type != null && type != Object; type = type.superclass) {
+            hierarchy.add(0, type)
+        }
+        Set<Class<?>> imported = new LinkedHashSet<>()
+        Set<Class<?>> visitedInterfaces = new HashSet<>()
+        for (Class<?> type : hierarchy) {
+            addInterfaceImports(type.interfaces, visitedInterfaces, imported)
+            addImports(type, imported)
+        }
+        imported
+    }
+
+    private static void addInterfaceImports(Class<?>[] interfaces, Set<Class<?>> visited, Set<Class<?>> imported) {
+        for (Class<?> type : interfaces) {
+            if (visited.add(type)) {
+                addInterfaceImports(type.interfaces, visited, imported)
+                addImports(type, imported)
+            }
+        }
+    }
+
+    private static void addImports(Class<?> type, Set<Class<?>> imported) {
+        MergedAnnotations.from(type, SearchStrategy.DIRECT).stream(Import).each { MergedAnnotation<Import> annotation ->
+            imported.addAll(annotation.getClassArray(MergedAnnotation.VALUE))
         }
     }
 
@@ -598,6 +662,33 @@ class GrailsApplicationBuilder {
 
         @Override
         void postProcessBeanFactory(ConfigurableListableBeanFactory beanFactory) throws BeansException {
+        }
+    }
+
+    /**
+     * Imports what the test's {@code @Import} annotations name, through {@link TestImportSelector}.
+     */
+    @Configuration(proxyBeanMethods = false)
+    @Import(TestImportSelector)
+    static class TestImports {
+    }
+
+    /**
+     * Selects the classes the builder put on the definition of {@link TestImports}, so Spring imports
+     * each the way it imports one a configuration class names.
+     */
+    static class TestImportSelector implements ImportSelector, BeanFactoryAware {
+
+        private ConfigurableListableBeanFactory beanFactory
+
+        @Override
+        void setBeanFactory(BeanFactory beanFactory) {
+            this.beanFactory = (ConfigurableListableBeanFactory) beanFactory
+        }
+
+        @Override
+        String[] selectImports(AnnotationMetadata importingClassMetadata) {
+            (String[]) beanFactory.getBeanDefinition(TEST_IMPORTS_BEAN_NAME).getAttribute(IMPORTED_CLASSES_ATTRIBUTE)
         }
     }
 

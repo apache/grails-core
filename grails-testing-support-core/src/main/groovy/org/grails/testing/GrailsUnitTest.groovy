@@ -194,6 +194,11 @@ trait GrailsUnitTest {
      * - the convention Spring's own test support follows. A test's {@code beans} block compiles into
      * one of them, {@code BeansConfiguration}. Override to register other classes instead.</p>
      *
+     * <p>The classes named by {@code @Import} on the test, on a test it extends or on a trait either
+     * implements are imported whatever this returns: an override replaces the nested classes only. So
+     * importing a class adds it while keeping the nested ones. They are read before the classes this
+     * returns, so a nested class or the {@code beans} block wins a bean name it shares with one.</p>
+     *
      * @since 8.0
      */
     Set<Class<?>> getConfigurationClasses() {
