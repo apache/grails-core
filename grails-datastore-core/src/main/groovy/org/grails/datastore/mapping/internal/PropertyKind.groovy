@@ -59,6 +59,6 @@ enum PropertyKind {
     /** a property of an embedded value, written through it: {@code address.city} */
     EMBEDDED_PATH,
 
-    /** a name that the entity does not have, and no path through one of its properties reaches */
+    /** a name that the entity does not have, and that does not start at one of its associations or embedded values */
     UNKNOWN
 }

@@ -25,6 +25,8 @@ import spock.lang.Unroll
 
 import org.grails.datastore.mapping.keyvalue.mapping.config.KeyValueMappingContext
 import org.grails.datastore.mapping.model.PersistentEntity
+import org.grails.datastore.mapping.model.PersistentProperty
+import org.grails.datastore.mapping.model.types.ToOne
 
 /**
  * What a property name in a criterion means: one row for each kind, written against the entity shape of the criteria
@@ -67,12 +69,48 @@ class PropertyKindResolverSpec extends Specification {
         'team.lead.name'  | PropertyKind.ASSOCIATION_PATH      | 'team'       | 'lead.name' | ResolverTeam
         'colleagues.name' | PropertyKind.ASSOCIATION_PATH      | 'colleagues' | 'name' | ResolverMember
         'address.city'    | PropertyKind.EMBEDDED_PATH         | 'address'    | 'city' | ResolverAddress
+        'tags.foo'        | PropertyKind.UNKNOWN               | 'tags.foo'   | null   | null
+        'team.nosuch'     | PropertyKind.ASSOCIATION_PATH      | 'team'       | 'nosuch' | ResolverTeam
         'nothing'         | PropertyKind.UNKNOWN               | 'nothing'    | null   | null
         'nothing.name'    | PropertyKind.UNKNOWN               | 'nothing.name' | null | null
         'name.length'     | PropertyKind.UNKNOWN               | 'name.length' | null  | null
         'team.'           | PropertyKind.UNKNOWN               | 'team.'      | null   | null
         '.name'           | PropertyKind.UNKNOWN               | '.name'      | null   | null
         ''                | PropertyKind.UNKNOWN               | ''           | null   | null
+    }
+
+    void 'a part of a composite identifier is an identifier, and so is its name through an association'() {
+        given: 'entities that report a composite identifier, which a datastore with its own mapping layer does'
+        PersistentProperty first = Stub(PersistentProperty) { getName() >> 'first' }
+        PersistentProperty last = Stub(PersistentProperty) { getName() >> 'last' }
+        PersistentProperty label = Stub(PersistentProperty) { getName() >> 'label' }
+        PersistentEntity composite = Stub(PersistentEntity) {
+            getCompositeIdentity() >> ([first, last] as PersistentProperty[])
+            isIdentityName(_) >> { String name -> name == 'id' }
+            getPropertyByName('first') >> first
+            getPropertyByName('last') >> last
+            getPropertyByName('label') >> label
+            getPropertyByName('id') >> null
+        }
+        ToOne owner = Stub(ToOne) {
+            getName() >> 'owner'
+            getAssociatedEntity() >> composite
+        }
+        PersistentEntity holder = Stub(PersistentEntity) {
+            isIdentityName(_) >> { String name -> name == 'id' }
+            getPropertyByName('owner') >> owner
+        }
+
+        expect:
+        PropertyKindResolver.resolve(composite, 'first').kind == PropertyKind.IDENTITY
+        PropertyKindResolver.resolve(composite, 'first').property.name == 'first'
+        PropertyKindResolver.resolve(composite, 'last').kind == PropertyKind.IDENTITY
+        PropertyKindResolver.resolve(composite, 'id').kind == PropertyKind.IDENTITY
+        PropertyKindResolver.resolve(composite, 'id').property == null
+        PropertyKindResolver.resolve(composite, 'label').kind == PropertyKind.PLAIN
+        PropertyKindResolver.resolve(holder, 'owner.first').kind == PropertyKind.ASSOCIATION_ID
+        PropertyKindResolver.resolve(holder, 'owner.id').kind == PropertyKind.ASSOCIATION_ID
+        PropertyKindResolver.resolve(holder, 'owner.label').kind == PropertyKind.ASSOCIATION_PATH
     }
 
     void 'a missing entity or name is unknown, and does not throw'() {

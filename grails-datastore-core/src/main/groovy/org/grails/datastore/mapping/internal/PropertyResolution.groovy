@@ -19,7 +19,6 @@
 package org.grails.datastore.mapping.internal
 
 import groovy.transform.CompileStatic
-import groovy.transform.Immutable
 
 import org.grails.datastore.mapping.model.PersistentEntity
 import org.grails.datastore.mapping.model.PersistentProperty
@@ -35,20 +34,33 @@ import org.grails.datastore.mapping.model.PersistentProperty
  * @since 10.0
  */
 @CompileStatic
-@Immutable(knownImmutableClasses = [PersistentProperty, PersistentEntity])
-class PropertyResolution {
+final class PropertyResolution {
 
-    PropertyKind kind
+    /** what the name means */
+    final PropertyKind kind
 
     /** the name, or the first segment of a path */
-    String name
+    final String name
 
-    /** the property the name starts at; null for an unknown name */
-    PersistentProperty property
+    /** the property the name starts at; null for an unknown name, and for the name {@code id} of a composite identifier */
+    final PersistentProperty property
 
     /** what follows the first dot of a path; null when the name is not a path */
-    String rest
+    final String rest
 
     /** the entity of the association or embedded value; null for a plain property, the identifier and an unknown name */
-    PersistentEntity target
+    final PersistentEntity target
+
+    PropertyResolution(PropertyKind kind, String name, PersistentProperty property, String rest, PersistentEntity target) {
+        this.kind = kind
+        this.name = name
+        this.property = property
+        this.rest = rest
+        this.target = target
+    }
+
+    @Override
+    String toString() {
+        "PropertyResolution(${kind}, ${name}${rest == null ? '' : ', rest ' + rest})"
+    }
 }

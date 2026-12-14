@@ -38,6 +38,10 @@ import org.grails.datastore.mapping.model.types.ToOne
  * criterion asks one place. It reads the entity and nothing else: it renders nothing, joins nothing, and never throws
  * for a name it does not know. The caller decides what an {@link PropertyKind#UNKNOWN unknown} name does.</p>
  *
+ * <p>A path is only as deep as its first segment: the rest is not checked against the target, so {@code team.nosuch} is
+ * a path through {@code team}, and the caller finds out that the target has no such property when it resolves the rest. A
+ * path through a collection of basic values, which has no entity to resolve against, is {@link PropertyKind#UNKNOWN}.</p>
+ *
  * <p>A name is, in this order: an identifier name of the entity; a path whose first segment is an association or an
  * embedded value of the entity and whose rest is what is left after the first dot; or a property of the entity, whose kind
  * follows its type. A path through an embedded value is read before the entity is asked for the name, because the entity
@@ -62,8 +66,8 @@ final class PropertyKindResolver {
         if (entity == null || name == null || name.isEmpty()) {
             return new PropertyResolution(PropertyKind.UNKNOWN, name, null, null, null)
         }
-        if (entity.isIdentityName(name)) {
-            return new PropertyResolution(PropertyKind.IDENTITY, name, entity.getPropertyByName(name), null, null)
+        if (isIdentity(entity, name)) {
+            return new PropertyResolution(PropertyKind.IDENTITY, name, identityProperty(entity, name), null, null)
         }
         int dot = name.indexOf('.')
         if (dot > 0 && dot < name.length() - 1) {
@@ -73,9 +77,9 @@ final class PropertyKindResolver {
             if (through instanceof Embedded || through instanceof EmbeddedCollection) {
                 return new PropertyResolution(PropertyKind.EMBEDDED_PATH, first, through, rest, associatedEntity(through))
             }
-            if (through instanceof Association) {
-                PersistentEntity target = associatedEntity(through)
-                boolean id = target != null && target.isIdentityName(rest)
+            PersistentEntity target = through instanceof Association ? associatedEntity(through) : null
+            if (target != null) {
+                boolean id = isIdentity(target, rest)
                 return new PropertyResolution(id ? PropertyKind.ASSOCIATION_ID : PropertyKind.ASSOCIATION_PATH, first, through, rest, target)
             }
         }
@@ -84,6 +88,20 @@ final class PropertyKindResolver {
             return new PropertyResolution(kindOf(property), name, property, null, associatedEntity(property))
         }
         new PropertyResolution(PropertyKind.UNKNOWN, name, null, null, null)
+    }
+
+    private static boolean isIdentity(PersistentEntity entity, String name) {
+        entity.isIdentityName(name) || compositePart(entity, name) != null
+    }
+
+    /** the property of a simple identifier, or of one part of a composite identifier; null for the name {@code id} of a composite one */
+    private static PersistentProperty identityProperty(PersistentEntity entity, String name) {
+        compositePart(entity, name) ?: entity.getPropertyByName(name)
+    }
+
+    private static PersistentProperty compositePart(PersistentEntity entity, String name) {
+        PersistentProperty[] composite = entity.getCompositeIdentity()
+        composite == null ? null : composite.find { PersistentProperty part -> part.name == name }
     }
 
     private static PropertyKind kindOf(PersistentProperty property) {
