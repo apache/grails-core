@@ -19,7 +19,6 @@
 package grails.plugin.scaffolding
 
 import org.springframework.context.support.StaticApplicationContext
-import org.springframework.transaction.PlatformTransactionManager
 import spock.lang.Specification
 
 import grails.core.DefaultGrailsApplication
@@ -108,29 +107,21 @@ class DomainServiceLocatorSpec extends Specification {
         DomainServiceLocator.resolve(LocatorBook).is(replacement)
     }
 
-    void 'a domain class with no service bean gets a plain read-write GormService, autowired by name and cached'() {
+    void 'a context with no service for the domain class is refused, and nothing is cached'() {
         given:
         StaticApplicationContext context = contextWith()
-        PlatformTransactionManager transactionManager = Stub()
-        context.defaultListableBeanFactory.registerSingleton('transactionManager', transactionManager)
         useApplication(context)
 
         when:
-        GormService<LocatorBook> service = DomainServiceLocator.resolve(LocatorBook)
+        DomainServiceLocator.resolve(LocatorBook)
 
         then:
-        service.resource == LocatorBook
-        !service.readOnly
-        service.transactionManager.is(transactionManager)
+        IllegalStateException e = thrown()
+        e.message == "No GormService bean found for domain ${LocatorBook.name}. Scanned 0 GormService beans."
 
-        and: 'it is not a bean, and the same one answers until the cache is cleared'
-        context.getBeanNamesForType(GormService).length == 0
-        DomainServiceLocator.resolve(LocatorBook).is(service)
-
-        when: 'a service bean is added to the same context and the cache cleared'
+        when: 'the service is added to the same context'
         GormService<LocatorBook> added = new GormService<>(LocatorBook, false)
         context.defaultListableBeanFactory.registerSingleton('locatorBookService', added)
-        DomainServiceLocator.clear()
 
         then:
         DomainServiceLocator.resolve(LocatorBook).is(added)
