@@ -39,6 +39,7 @@ import org.grails.scaffolding.model.property.Constrained
 import spock.lang.Issue
 import spock.lang.Shared
 import spock.lang.Unroll
+import org.springframework.web.servlet.LocaleResolver
 import org.springframework.web.servlet.i18n.FixedLocaleResolver
 
 import java.sql.Blob
@@ -95,6 +96,9 @@ class DefaultInputRenderingSpec extends AbstractFormFieldsTagLibSpec  implements
 
 	def setup() {
 		people*.save(flush: true)
+		// The tag library outlives a feature: undo what a feature changes on it, the setting and a fixed locale
+		tagLib.localizeNumbers = true
+		tagLib.localeResolver = applicationContext.getBean('localeResolver', LocaleResolver)
 	}
 
 	Constrained buildConstraints(Map map, Class propertyType = String, Class owner = Object) {
