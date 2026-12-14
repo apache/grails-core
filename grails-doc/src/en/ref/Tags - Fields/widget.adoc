@@ -50,23 +50,27 @@ By default, properties instance of `String` renders a `<g:field type="text">` ty
 |====
 
 ====== Numeric and primitive types
-By default, properties instance of `Number` renders a `<g:field type="number">` or `<:field type="number decimal"/>` type field, but the `constraints` in the bean will alter this in these cases:
+By default, a numeric property, a `Number` or a primitive number, renders a `<g:field type="number"/>`. A `BigDecimal`,
+`Double` or `Float` property also gets `step="any"`, because a number input without a `step` takes whole numbers only.
+The `constraints` in the bean alter this in these cases:
 
 [cols="1,2"]
 |====
 |*`constraint`*|*Affects the rendered widget*
-|`scale`|Sets the `step` attribute on the input field
+|`scale`|Sets the `step` attribute on the input field, such as `step="0.01"` for a scale of 2
 |`min`|Set the `min` attribute on the input field
 |`max`|Set the `max` attribute on the input field
 |====
 
-By default, the value is formatted with the default `numberFormatter` based on the request locale, except in a
-`number` or `range` input. HTML requires the value of those to be a plain number, such as `1280.5`, which browsers
-display in the user's locale themselves; they discard a localized value such as `1,280.5` and show the field empty.
-The `number decimal` type that `BigDecimal`, `Double` and `Float` properties get is not a type browsers know, so they
-show a text field, whose value is localized and is read back in the request locale by data binding.
+The value of a `number` or `range` input is the plain number, such as `1280.5`, as HTML requires: browsers display it
+in the user's locale themselves and submit it in the same plain form, which data binding reads in every locale. They
+discard a localized value such as `1,280.5` and show the field empty. Only an input given another `type`, such as
+`type="text"`, gets a value formatted with the request locale's `numberFormatter`, such as `1,280.5` in English or
+`1.280,5` in German, which data binding reads in the request locale. A decimal without fraction digits, such as 1000.0,
+renders as `1.000` in German, which data binding reads as the plain number 1 for a decimal property: keep the number
+input for a decimal property, or turn formatting off.
 
-This behavior can be turned off in the configuration by setting:
+Formatting that value can be turned off in the configuration by setting:
 ```
 grails:
     plugin:
