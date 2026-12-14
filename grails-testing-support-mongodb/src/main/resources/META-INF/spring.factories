@@ -13,4 +13,4 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-org.springframework.boot.EnvironmentPostProcessor=org.apache.grails.testing.mongo.MongoIntegrationTestEnvironmentPostProcessor
+org.springframework.context.ApplicationContextInitializer=org.apache.grails.testing.mongo.MongoIntegrationTestInitializer

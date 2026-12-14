@@ -19,6 +19,9 @@
 
 package org.apache.grails.testing.mongo
 
+import java.nio.file.Files
+import java.nio.file.Path
+
 import org.springframework.boot.Banner
 import org.springframework.boot.SpringApplication
 import org.springframework.boot.WebApplicationType
@@ -27,12 +30,16 @@ import org.springframework.util.PlaceholderResolutionException
 import org.testcontainers.DockerClientFactory
 import spock.lang.Requires
 import spock.lang.Specification
+import spock.lang.TempDir
 import spock.util.environment.RestoreSystemProperties
 
 @RestoreSystemProperties
-class MongoIntegrationTestEnvironmentPostProcessorSpec extends Specification {
+class MongoIntegrationTestInitializerSpec extends Specification {
 
     StartMongoGrailsIntegrationExtension extension = new StartMongoGrailsIntegrationExtension()
+
+    @TempDir
+    Path directory
 
     void cleanup() {
         extension.stop()
@@ -60,6 +67,9 @@ class MongoIntegrationTestEnvironmentPostProcessorSpec extends Specification {
         'mongodb://db.example.com:27018'                                                                 || 'mongodb://localhost:27017'
         'mongodb://db.example.com:27018/?tls=true'                                                       || 'mongodb://localhost:27017/'
         'mongodb://root:secret@localhost:27018/app3?authSource=admin'                                    || 'mongodb://localhost:27017/app3'
+        'mongodb://root:secret@127.0.0.2/app3?authSource=admin'                                          || 'mongodb://localhost:27017/app3'
+        'mongodb://root:secret@[::ffff:127.0.0.2]/app3?authSource=admin'                                 || 'mongodb://localhost:27017/app3'
+        'mongodb://root:secret@[0:0:0:0:0:0:0:2]/app3?authSource=admin'                                  || 'mongodb://localhost:27017/app3'
     }
 
     void 'a URL #configured set only for the environment of the tests, as in application.properties, is pointed at the server of the integration tests'() {
@@ -116,9 +126,58 @@ class MongoIntegrationTestEnvironmentPostProcessorSpec extends Specification {
                 'mongodb://root:secret@LOCALHOST/app3?authSource=admin',
                 'mongodb://root:secret@127.0.0.1:27017/app3?authSource=admin',
                 'mongodb://root:secret@[::1]/app3?authSource=admin',
+                'mongodb://root:secret@[0:0:0:0:0:0:0:1]/app3?authSource=admin',
+                'mongodb://root:secret@[0000:0000:0000:0000:0000:0000:0000:0001]:27017/app3?authSource=admin',
+                'mongodb://root:secret@[::FFFF:127.0.0.1]/app3?authSource=admin',
                 'mongodb://root:secret@localhost:027017/app3?authSource=admin',
                 'mongodb://localhost:27017,localhost:27018/app3?replicaSet=rs0',
         ]
+    }
+
+    void 'an empty URL is the configured one, not the URL set for the environment of the tests, as Grails reads it'() {
+        given: 'an integration test run in the test environment that uses the MongoDB on localhost:27017'
+        System.setProperty('grails.env', 'test')
+        startIntegrationTestRun()
+
+        when: 'the configuration sets an empty URL, a URL for the test environment and a database name'
+        val environment = runApplication(['grails.mongodb.url': '',
+                                          'environments.test.grails.mongodb.url': 'mongodb://db.example.com/envdb',
+                                          'grails.mongodb.databaseName': 'appdb'])
+
+        then: 'the URL is left empty, which GORM ignores, so it uses the configured database name'
+        environment.getProperty('grails.mongodb.url') == ''
+        environment.getProperty('grails.mongodb.databaseName') == 'appdb'
+    }
+
+    void 'a URL whose host is #host in a file that grails.config.locations names is read with that host'() {
+        given: 'an integration test run that uses the MongoDB on localhost:27017'
+        startIntegrationTestRun()
+
+        and: 'a file that sets the host of the configured URL, which Grails loads after the configuration of the application'
+        val file = Files.writeString(directory.resolve('mongodb.properties'), "mongodb.host=${host}\n")
+
+        expect:
+        runApplication(['grails.config.locations': file.toUri().toString(),
+                        'grails.mongodb.url': 'mongodb://root:secret@${mongodb.host}/app3?authSource=admin'])
+                .getProperty('grails.mongodb.url') == expected
+
+        where:
+        host             || expected
+        'localhost'      || 'mongodb://root:secret@localhost/app3?authSource=admin'
+        'db.example.com' || 'mongodb://localhost:27017/app3'
+    }
+
+    void 'a URL set in a file that grails.config.locations names is pointed at the server of the integration tests'() {
+        given: 'an integration test run that uses the MongoDB on localhost:27017'
+        startIntegrationTestRun()
+
+        and: 'a file that sets the URL, which Grails reads in place of the one of the application'
+        val file = Files.writeString(directory.resolve('mongodb.properties'), 'grails.mongodb.url=mongodb://db.example.com/app3\n')
+
+        expect:
+        runApplication(['grails.config.locations': file.toUri().toString(),
+                        'grails.mongodb.url': 'mongodb://db.example.com/other'])
+                .getProperty('grails.mongodb.url') == 'mongodb://localhost:27017/app3'
     }
 
     @Requires({ os.linux || !System.getenv().containsKey('CI') })
@@ -156,6 +215,23 @@ class MongoIntegrationTestEnvironmentPostProcessorSpec extends Specification {
 
         then: 'the container is given with the database of that URL'
         forTests.getProperty('grails.mongodb.url') == "${server}/app3"
+
+        when: 'the configuration sets an empty URL next to a URL for the test environment, which Grails does not read'
+        val empty = runApplication(['grails.mongodb.url': '',
+                                    'environments.test.grails.mongodb.url': 'mongodb://root:secret@localhost:27017/envdb?authSource=admin',
+                                    'grails.mongodb.databaseName': 'appdb'])
+
+        then: 'the container is given as a URL without a database, as without a URL, so GORM uses the configured database name'
+        empty.getProperty('grails.mongodb.url') == server
+        empty.getProperty('grails.mongodb.databaseName') == 'appdb'
+
+        when: 'a file that grails.config.locations names sets the URL'
+        val file = Files.writeString(directory.resolve('mongodb.properties'),
+                'grails.mongodb.url=mongodb://root:secret@localhost:27017/app3?authSource=admin\n')
+        val external = runApplication(['grails.config.locations': file.toUri().toString()])
+
+        then: 'that URL is pointed at the container too'
+        external.getProperty('grails.mongodb.url') == "${server}/app3"
     }
 
     void 'a placeholder that is not set in the database of the configured URL still stops the application'() {
@@ -204,7 +280,8 @@ class MongoIntegrationTestEnvironmentPostProcessorSpec extends Specification {
 
     /**
      * Starts the extension as Spock does for an integration test run that uses the MongoDB on localhost:27017, so that
-     * no container is needed. The application is only configured and never connects, so nothing needs to listen there.
+     * no container is needed. The application is only configured and never connects, so nothing needs to listen there:
+     * the extension then fails only the specifications annotated with {@code @Integration}, which these are not.
      */
     private void startIntegrationTestRun() {
         System.setProperty('is.grails.integration.test', 'true')

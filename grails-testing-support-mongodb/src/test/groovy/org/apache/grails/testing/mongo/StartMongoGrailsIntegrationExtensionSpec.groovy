@@ -23,6 +23,7 @@ import org.junit.platform.engine.TestExecutionResult
 import org.testcontainers.DockerClientFactory
 import org.testcontainers.containers.GenericContainer
 import spock.config.RunnerConfiguration
+import spock.lang.IgnoreIf
 import spock.lang.Requires
 import spock.lang.Specification
 import spock.util.EmbeddedSpecRunner
@@ -38,6 +39,26 @@ class StartMongoGrailsIntegrationExtensionSpec extends Specification {
                 expect:
                 System.getProperty('grails.mongodb.host') == StartMongoGrailsIntegrationExtension.dbContainer.host
                 System.getProperty('grails.mongodb.port') == StartMongoGrailsIntegrationExtension.dbContainer.getMappedPort(27017) as String
+            }
+        }
+
+        class PlainSpec extends Specification {
+
+            void 'needs no MongoDB'() {
+                expect:
+                true
+            }
+        }
+    '''
+
+    private static final String RUNNING_SERVER_SPECIFICATIONS = '''
+        @Integration
+        class ApplicationSpec extends Specification {
+
+            void 'is given the MongoDB on localhost:27017'() {
+                expect:
+                System.getProperty('grails.mongodb.host') == 'localhost'
+                System.getProperty('grails.mongodb.port') == '27017'
             }
         }
 
@@ -104,6 +125,51 @@ class StartMongoGrailsIntegrationExtensionSpec extends Specification {
 
         then: 'the server is no longer given'
         StartMongoGrailsIntegrationExtension.connectionString == null
+    }
+
+    @RestoreSystemProperties
+    @IgnoreIf({ new StartMongoGrailsIntegrationExtension().mongoAlreadyRunning })
+    void 'with mongodbUseRunningServer the integration specifications fail when nothing listens on localhost:27017, and the others run'() {
+        given: 'an integration test run that asks for the MongoDB on localhost:27017, where nothing listens'
+        System.setProperty('is.grails.integration.test', 'true')
+        System.setProperty('mongodbUseRunningServer', 'true')
+
+        when: 'Spock runs an integration specification and a specification that needs no MongoDB'
+        final results = runIntegrationTests(RUNNING_SERVER_SPECIFICATIONS)
+
+        then: 'the specification that needs no MongoDB passes'
+        results.testsSucceededCount == 1
+        results.testsFailedCount == 0
+
+        and: 'the integration specification fails before the driver can reach another server that a configured URL lists'
+        with(results.containerEvents().failed().list()) {
+            size() == 1
+            first().testDescriptor.displayName == 'ApplicationSpec'
+            with(first().getRequiredPayload(TestExecutionResult).throwable.get()) {
+                it instanceof IllegalStateException
+                message == 'The integration tests use the MongoDB on localhost:27017, as the mongodbUseRunningServer system property is true, but nothing listens there. Start MongoDB on localhost:27017, or leave the property unset to have a container started.'
+            }
+        }
+
+        and: 'no container is started'
+        StartMongoGrailsIntegrationExtension.dbContainer == null
+    }
+
+    @RestoreSystemProperties
+    @Requires({ new StartMongoGrailsIntegrationExtension().mongoAlreadyRunning })
+    void 'with mongodbUseRunningServer the integration specifications are given the MongoDB listening on localhost:27017'() {
+        given: 'an integration test run that asks for the MongoDB on localhost:27017, where MongoDB listens'
+        System.setProperty('is.grails.integration.test', 'true')
+        System.setProperty('mongodbUseRunningServer', 'true')
+
+        when: 'Spock runs an integration specification and a specification that needs no MongoDB'
+        final results = runIntegrationTests(RUNNING_SERVER_SPECIFICATIONS)
+
+        then: 'both pass, without a container'
+        results.testsSucceededCount == 2
+        results.testsFailedCount == 0
+        results.containersFailedCount == 0
+        StartMongoGrailsIntegrationExtension.dbContainer == null
     }
 
     @RestoreSystemProperties
@@ -186,7 +252,7 @@ class StartMongoGrailsIntegrationExtensionSpec extends Specification {
         results.containersFailedCount == 0
     }
 
-    private static EmbeddedSpecRunner.SummarizedEngineExecutionResults runIntegrationTests() {
+    private static EmbeddedSpecRunner.SummarizedEngineExecutionResults runIntegrationTests(String specifications = SPECIFICATIONS) {
         // a run of its own, in which Spock starts, uses and stops only this extension
         final runner = new EmbeddedSpecRunner(
                 throwFailure: false,
@@ -196,6 +262,6 @@ class StartMongoGrailsIntegrationExtensionSpec extends Specification {
         )
         runner.addClassImport('grails.testing.mixin.integration.Integration')
         runner.addClassImport(StartMongoGrailsIntegrationExtension)
-        runner.runWithImports(SPECIFICATIONS)
+        runner.runWithImports(specifications)
     }
 }

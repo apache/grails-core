@@ -24,8 +24,8 @@ import java.util.regex.Pattern
 
 import groovy.transform.CompileStatic
 
-import org.springframework.boot.EnvironmentPostProcessor
-import org.springframework.boot.SpringApplication
+import org.springframework.context.ApplicationContextInitializer
+import org.springframework.context.ConfigurableApplicationContext
 import org.springframework.core.Ordered
 import org.springframework.core.env.ConfigurableEnvironment
 import org.springframework.core.env.MapPropertySource
@@ -36,17 +36,19 @@ import grails.util.Environment
 /**
  * Points the {@code grails.mongodb.url} of the application's configuration at the MongoDB server that
  * {@link StartMongoGrailsIntegrationExtension} provides for the integration tests, and keeps the database of that URL.
- * The hosts, credentials and options of the configured URL are not used, and a placeholder in them need not be set.
- * Where no source sets {@code grails.mongodb.url}, the URL set for the environment the tests run in, such as
+ * The configuration includes the files that {@code grails.config.locations} names. The hosts, credentials and options
+ * of the configured URL are not used, and a placeholder in them need not be set. Where no source sets
+ * {@code grails.mongodb.url}, not even to an empty value, the URL set for the environment the tests run in, such as
  * {@code environments.test.grails.mongodb.url} in {@code application.properties}, is the configured one, as it is for
  * Grails.
  *
  * <p>When the integration tests use the MongoDB listening on {@code localhost:27017}, as the
  * {@code mongodbUseRunningServer} system property asks, a configured URL that names that server among its hosts, such
- * as one with the credentials the server needs, is left as it is; {@code localhost}, {@code 127.0.0.1}
- * and {@code [::1]} name the same server. An application configured without {@code grails.mongodb.url} is then given
- * the server through the {@code grails.mongodb.host} and {@code grails.mongodb.port} system properties that the
- * extension sets, and keeps its database and credentials.</p>
+ * as one with the credentials the server needs, is left as it is; {@code localhost}, {@code 127.0.0.1} and the IPv6
+ * loopback address in any of its spellings, such as {@code [::1]} or {@code [0:0:0:0:0:0:0:1]}, name the same server.
+ * An application configured without {@code grails.mongodb.url} is then given the server through the
+ * {@code grails.mongodb.host} and {@code grails.mongodb.port} system properties that the extension sets, and keeps its
+ * database and credentials.</p>
  *
  * <p>A container that the extension starts has no users, so no credentials of the configuration reach it. An
  * application configured without {@code grails.mongodb.url}, or with one that is not a MongoDB connection string and
@@ -59,7 +61,7 @@ import grails.util.Environment
  * @since 9.0.0
  */
 @CompileStatic
-class MongoIntegrationTestEnvironmentPostProcessor implements EnvironmentPostProcessor, Ordered {
+class MongoIntegrationTestInitializer implements ApplicationContextInitializer<ConfigurableApplicationContext>, Ordered {
 
     public static final String PROPERTY_SOURCE_NAME = 'grailsMongoIntegrationTest'
     public static final String URL_PROPERTY = 'grails.mongodb.url'
@@ -71,7 +73,8 @@ class MongoIntegrationTestEnvironmentPostProcessor implements EnvironmentPostPro
     // the port as a number
     private static final Pattern HOST = ~'^(\\[[^\\]]*\\]|[^:]*)(?::0*(\\d+))?$'
 
-    private static final Set<String> LOOPBACK = ['localhost', '127.0.0.1', '[::1]'] as Set<String>
+    // the names of the loopback address, with the IPv6 one as Java writes it
+    private static final Set<String> LOOPBACK = ['localhost', '127.0.0.1', '[0:0:0:0:0:0:0:1]'] as Set<String>
 
     private static final String DEFAULT_PORT = '27017'
 
@@ -82,11 +85,12 @@ class MongoIntegrationTestEnvironmentPostProcessor implements EnvironmentPostPro
     private static final char BLANK = '_' as char
 
     @Override
-    void postProcessEnvironment(ConfigurableEnvironment environment, SpringApplication application) {
+    void initialize(ConfigurableApplicationContext applicationContext) {
         val server = StartMongoGrailsIntegrationExtension.connectionString
         if (!server) {
             return
         }
+        val environment = applicationContext.environment
         val containerStarted = StartMongoGrailsIntegrationExtension.dbContainer != null
         // Read with the placeholders that are not set left in it: only the database of the URL is kept, so a
         // placeholder in its hosts, credentials or options, such as one set only where the application is deployed,
@@ -94,7 +98,9 @@ class MongoIntegrationTestEnvironmentPostProcessor implements EnvironmentPostPro
         val resolver = new PropertySourcesPropertyResolver(environment.propertySources).tap {
             ignoreUnresolvableNestedPlaceholders = true
         }
-        val url = resolver.getProperty(URL_PROPERTY) ?: resolver.getProperty(environmentUrlProperty()) ?: ''
+        // As for Grails, the URL set for the environment counts only where no source sets grails.mongodb.url, not even
+        // to an empty value
+        val url = resolver.getProperty(URL_PROPERTY, resolver.getProperty(environmentUrlProperty(), ''))
         val matcher = CONNECTION_STRING.matcher(withPlaceholdersBlanked(url))
         if (!matcher.find()) {
             // GORM ignores a URL that is not a connection string, such as a placeholder that is not set, and without a
@@ -113,9 +119,9 @@ class MongoIntegrationTestEnvironmentPostProcessor implements EnvironmentPostPro
     /**
      * The key of the URL in the configuration of the environment the tests run in, such as
      * {@code environments.test.grails.mongodb.url} in {@code application.properties}. Grails reads that key as
-     * {@code grails.mongodb.url} only after this post-processor has run, and only where no source sets
-     * {@code grails.mongodb.url} itself, unlike an {@code environments} block of {@code application.yml} or
-     * {@code application.groovy}, which is read as {@code grails.mongodb.url} when the file is loaded.
+     * {@code grails.mongodb.url} only when it builds its configuration, after this initializer has run, and only where
+     * no source sets {@code grails.mongodb.url} itself, unlike an {@code environments} block of {@code application.yml}
+     * or {@code application.groovy}, which is read as {@code grails.mongodb.url} when the file is loaded.
      */
     private static String environmentUrlProperty() {
         "environments.${Environment.current.name}.${URL_PROPERTY}"
@@ -179,15 +185,37 @@ class MongoIntegrationTestEnvironmentPostProcessor implements EnvironmentPostPro
         if (!matcher.matches()) {
             return name
         }
-        val hostName = matcher.group(1)
+        val hostName = ipAddress(matcher.group(1))
         return (LOOPBACK.contains(hostName) ? 'localhost' : hostName) + ':' + (matcher.group(2) ?: DEFAULT_PORT)
     }
 
     /**
-     * Runs after the application's configuration has been loaded.
+     * A host in brackets, an IPv6 address, as Java writes it, such as {@code [0:0:0:0:0:0:0:1]} for {@code [::1]} and
+     * for {@code [0000::0001]}, or, for an IPv4-mapped address such as {@code [::ffff:127.0.0.1]}, the IPv4 address
+     * that Java, and so the driver, connects to. Java reads an address in brackets without a lookup, and one it cannot
+     * read is left as it is, as is any other host.
+     */
+    private static String ipAddress(String host) {
+        if (!host.startsWith('[')) {
+            return host
+        }
+        try {
+            val address = InetAddress.getByName(host)
+            return address instanceof Inet6Address ? '[' + address.hostAddress + ']' : address.hostAddress
+        }
+        catch (UnknownHostException ignored) {
+            return host
+        }
+    }
+
+    /**
+     * Runs once the run listeners have prepared the environment, so after Grails has loaded the files that
+     * {@code grails.config.locations} names, which it does after the environment post-processors have run, and before
+     * the other initializers, such as one that starts an embedded MongoDB for the URL. Grails builds its configuration
+     * from the environment later, when the context is refreshed.
      */
     @Override
     int getOrder() {
-        Ordered.LOWEST_PRECEDENCE
+        Ordered.HIGHEST_PRECEDENCE
     }
 }

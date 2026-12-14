@@ -49,12 +49,15 @@ dependencies {
 
     api 'org.testcontainers:testcontainers-mongodb'
 
-    compileOnly 'org.springframework.boot:spring-boot', {
-        // comp: EnvironmentPostProcessor, SpringApplication. Only Spring Boot loads the post-processor, from the
-        // application that runs the integration tests, so this module carries no Spring Boot of its own.
+    compileOnly 'org.springframework:spring-context', {
+        // comp: ApplicationContextInitializer, ConfigurableApplicationContext. Only Spring Boot loads the initializer,
+        // from the application that runs the integration tests, so this module carries no Spring of its own.
+    }
+    compileOnly 'org.springframework:spring-core', {
+        // comp: Ordered, ConfigurableEnvironment, MapPropertySource, PropertySourcesPropertyResolver
     }
     compileOnly project(':grails-bootstrap'), {
-        // comp: Environment, which names the environments block of application.properties that the post-processor
+        // comp: Environment, which names the environments block of application.properties that the initializer
         // reads. The Grails application that runs the integration tests provides it.
     }
 
@@ -73,7 +76,7 @@ dependencies {
 
     testImplementation "de.flapdoodle.embed:de.flapdoodle.embed.mongo:$flapdoodleVersion"
     testImplementation 'org.springframework.boot:spring-boot', {
-        // test: SpringApplication, which runs MongoIntegrationTestEnvironmentPostProcessor
+        // test: SpringApplication, which runs MongoIntegrationTestInitializer
     }
     testImplementation 'org.junit.platform:junit-platform-engine', {
         // test: TestExecutionResult
@@ -84,6 +87,10 @@ dependencies {
     }
     testRuntimeOnly project(':grails-testing-support-core'), {
         // test: Integration, on the specifications that EmbeddedSpecRunner compiles
+    }
+    testRuntimeOnly project(':grails-core'), {
+        // test: ExternalConfigRunListener, which loads the files that grails.config.locations names when
+        // SpringApplication runs MongoIntegrationTestInitializer
     }
 }
 
