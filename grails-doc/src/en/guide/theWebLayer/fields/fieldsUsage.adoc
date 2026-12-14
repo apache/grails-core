@@ -157,9 +157,9 @@ grails.plugin.fields.widgetPrefix = "input-"
 
 A numeric property is rendered as a `number` input, or as a `range` input when it has a `range` constraint, and its
 value is the plain number, such as `1000.5`, because HTML requires it: browsers display it in the user's locale
-themselves, and submit it in the same plain form, which data binding reads in every locale. The number input of a
-`BigDecimal`, `Double` or `Float` property gets `step="any"`, so that it takes fractions, unless the property's `scale`
-constraint sets the step.
+themselves, and submit it in the same plain form, which data binding reads in every locale. The number or range input
+of a `BigDecimal`, `Double` or `Float` property gets `step="any"`, so that it takes fractions, unless the property's
+`scale` constraint sets the step.
 
 Only an input given another type, such as `type="text"`, gets a localized value: with `Locale.ENGLISH` the number
 1000.50 is rendered as `1,000.50`, and with `Locale.GERMAN` as `1.000,50`, which data binding reads in the request

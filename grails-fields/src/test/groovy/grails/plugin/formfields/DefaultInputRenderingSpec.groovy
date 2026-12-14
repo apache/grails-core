@@ -409,6 +409,25 @@ class DefaultInputRenderingSpec extends AbstractFormFieldsTagLibSpec  implements
 		output =~ /max="10"/
 	}
 
+	def "the range input for a #type.simpleName property with #constraints constraints has the step #outputPattern"() {
+		given:
+		def model = [type: type, property: "prop", constraints: buildConstraints(constraints, type), persistentProperty: basicProperty]
+
+		when:
+		def output = tagLib.renderDefaultInput(model)
+
+		then:
+		output =~ /input type="range"/
+		output =~ outputPattern
+
+		where:
+		type       | constraints                               || outputPattern
+		Integer    | [range: (0..10)]                          || /input type="range"(?![^>]*step=)/
+		Double     | [range: (0d..1d)]                         || /step="any"/
+		BigDecimal | [range: (0.0G..1.0G)]                     || /step="any"/
+		BigDecimal | [range: (0.0G..1.0G), scale: 2]           || /step="0.01"/
+	}
+
 	def "input for a BigDecimal property with #constraints constraints has the step #outputPattern"() {
 		given:
 		def model = [type: BigDecimal, property: "prop", constraints: buildConstraints(constraints), persistentProperty: basicProperty]

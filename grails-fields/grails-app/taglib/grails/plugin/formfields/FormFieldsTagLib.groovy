@@ -841,14 +841,10 @@ class FormFieldsTagLib implements EnvironmentAware {
             attrs.type = attrs.type ?: 'range'
             attrs.min = constrained.range.from
             attrs.max = constrained.range.to
+            applyStep(constrained, model, attrs)
         } else {
             attrs.type = attrs.type ?: 'number'
-            if (constrained?.scale != null) {
-                attrs.step = "0.${'0' * (constrained.scale - 1)}1"
-            } else if (!attrs.step && isDecimalType(model) && isNumberInputType(attrs.type)) {
-                // without a step a number input takes whole numbers only
-                attrs.step = 'any'
-            }
+            applyStep(constrained, model, attrs)
             if (constrained?.min != null) attrs.min = constrained.min
             if (constrained?.max != null) attrs.max = constrained.max
         }
@@ -898,6 +894,16 @@ class FormFieldsTagLib implements EnvironmentAware {
             locale = Locale.default
         }
         return locale
+    }
+
+    private static void applyStep(Constrained constrained, Map model, Map attrs) {
+        if (constrained?.scale != null) {
+            attrs.step = "0.${'0' * (constrained.scale - 1)}1"
+        } else if (!attrs.step && isDecimalType(model) && isNumberInputType(attrs.type)) {
+            // without a step a number or range input takes whole numbers only, and a range input moves a stored
+            // fraction to the nearest one
+            attrs.step = 'any'
+        }
     }
 
     @CompileStatic
