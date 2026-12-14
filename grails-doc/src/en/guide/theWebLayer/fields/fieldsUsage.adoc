@@ -156,8 +156,10 @@ grails.plugin.fields.widgetPrefix = "input-"
 === Localized numbers
 
 All numbers are now rendered localized. This means that when using `Locale.ENGLISH` the number 1000.50 is represented
-as `1,000.50` but with `Locale.GERMAN` is represented as `1.000,50`. To use the old behavior (for backwards compatibility)
-without localizing the numbers, configure the following in `Config.groovy`:
+as `1,000.50` but with `Locale.GERMAN` is represented as `1.000,50`. The value of a `number` or `range` input is not
+localized: HTML requires it to be a plain number, such as `1000.5`, and browsers display it in the user's locale
+themselves. To use the old behavior (for backwards compatibility) without localizing the numbers, configure the
+following in `Config.groovy`:
 [source,groovy]
 ----
 grails.plugin.fields.localizeNumbers = false

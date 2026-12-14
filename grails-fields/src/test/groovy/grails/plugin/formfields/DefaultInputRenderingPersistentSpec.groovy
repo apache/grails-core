@@ -133,8 +133,8 @@ class DefaultInputRenderingPersistentSpec extends AbstractFormFieldsTagLibSpec i
 
 		where:
 		type       | outputPattern
-		int        | /value="10,000"/
-		Integer    | /value="10,000"/
+		int        | /value="10000"/
+		Integer    | /value="10000"/
 		BigDecimal | /value="10,000"/
 		Double     | /value="10,000"/
 		Float      | /value="10,000"/

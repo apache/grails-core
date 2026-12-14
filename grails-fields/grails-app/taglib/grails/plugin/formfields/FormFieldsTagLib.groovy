@@ -76,6 +76,7 @@ class FormFieldsTagLib implements EnvironmentAware {
 
     static final String STACK_PAGE_SCOPE_VARIABLE = 'f:with:stack'
     private static final List<String> DECIMAL_TYPES = ['double', 'float', 'bigdecimal']
+    private static final List<String> NUMBER_INPUT_TYPES = ['number', 'range']
 
     private static final String THEME_ATTR = 'theme'
     private static final String WIDGET_ATTR = 'widget'
@@ -848,10 +849,24 @@ class FormFieldsTagLib implements EnvironmentAware {
         }
 
         if (localizeNumbers && propertyAccessor?.value != null) {
-            attrs.value = numberFormatter.format(propertyAccessor.value)
+            Object value = propertyAccessor.value
+            // The value of a number or range input must be a plain floating-point number: browsers discard a localized
+            // one, such as 1,280, and show the field empty. They localize what they display themselves.
+            attrs.value = isNumberInputType(attrs.type) ? toInputNumber(value) : numberFormatter.format(value)
         }
 
         return g.field(attrs)
+    }
+
+    @CompileStatic
+    private static boolean isNumberInputType(Object type) {
+        type != null && type.toString().trim().toLowerCase(Locale.ROOT) in NUMBER_INPUT_TYPES
+    }
+
+    @CompileStatic
+    private static Object toInputNumber(Object value) {
+        // BigDecimal.toString() writes 1000 with a negative scale as 1E+3, which data binding does not read back
+        value instanceof BigDecimal ? ((BigDecimal) value).toPlainString() : value
     }
 
     @CompileStatic

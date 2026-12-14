@@ -25,6 +25,8 @@ import grails.plugin.formfields.mock.Person
 import grails.plugin.formfields.taglib.AbstractFormFieldsTagLibSpec
 import grails.testing.web.taglib.TagLibUnitTest
 import grails.util.Environment
+import grails.validation.Validateable
+import grails.web.databinding.DataBindingUtils
 import org.grails.datastore.gorm.validation.constraints.ScaleConstraint
 import org.grails.datastore.gorm.validation.constraints.registry.DefaultConstraintRegistry
 import org.grails.datastore.mapping.model.PersistentEntity
@@ -40,6 +42,7 @@ import spock.lang.Unroll
 import org.springframework.web.servlet.i18n.FixedLocaleResolver
 
 import java.sql.Blob
+import java.util.regex.Pattern
 import java.time.LocalDate
 import java.time.LocalDateTime
 
@@ -148,8 +151,8 @@ class DefaultInputRenderingSpec extends AbstractFormFieldsTagLibSpec  implements
 
 		where:
 		type       | outputPattern
-		int        | /value="10,000"/
-		Integer    | /value="10,000"/
+		int        | /value="10000"/
+		Integer    | /value="10000"/
 		BigDecimal | /value="10,000"/
 		Double     | /value="10,000"/
 		Float      | /value="10,000"/
@@ -720,6 +723,126 @@ class DefaultInputRenderingSpec extends AbstractFormFieldsTagLibSpec  implements
 		locale << ['nb_NO', 'nn_NO', 'sv_SE', 'fi_FI', 'en_US']
 	}
 
+	@Issue(['https://github.com/apache/grails-core/issues/14220', 'https://github.com/apache/grails-core/issues/14212'])
+	def "the value of a #type input for #property is the plain number #expected in #locale"() {
+		given:
+		request.addPreferredLocale(locale)
+		def command = new NumberInputCommand(count: 1280, total: 1000000L, level: 1280, share: 1280.5d)
+
+		when:
+		def output = renderInput(command, property)
+
+		then:
+		output =~ /input type="${type}"/
+		inputValue(output) == expected
+		inputValue(output) ==~ VALID_FLOATING_POINT_NUMBER
+
+		where:
+		[locale, property, type, expected] << [
+				[Locale.ENGLISH, Locale.GERMANY, Locale.FRANCE, Locale.forLanguageTag('de-CH')],
+				[
+						['count', 'number', '1280'],
+						['total', 'number', '1000000'],
+						['level', 'range', '1280'],
+						['share', 'range', '1280.5'],
+				]
+		].combinations().collect { Locale l, List row -> [l] + row }
+	}
+
+	def "the value of a #propertyType.simpleName property in an input of type '#typeAttribute' is the plain number #expected"() {
+		given:
+		request.addPreferredLocale(Locale.GERMANY)
+		def command = new NumberInputCommand(ratio: 1280.5d, amount: new BigDecimal('1E+3'))
+
+		when:
+		def output = renderInput(command, property, [type: typeAttribute])
+
+		then:
+		inputValue(output) == expected
+		inputValue(output) ==~ VALID_FLOATING_POINT_NUMBER
+
+		where:
+		property | propertyType | typeAttribute || expected
+		'ratio'  | Double       | 'number'      || '1280.5'
+		'amount' | BigDecimal   | 'number'      || '1000'
+		'amount' | BigDecimal   | 'Range'       || '1000'
+	}
+
+	def "a number in an input that is neither a number nor a range input is localized: #property with type '#typeAttribute' in #locale"() {
+		given:
+		request.addPreferredLocale(locale)
+		def command = new NumberInputCommand(count: 1280, ratio: 1280.5d)
+
+		expect:
+		inputValue(renderInput(command, property, typeAttribute ? [type: typeAttribute] : [:])) == expected
+
+		where:
+		locale         | property | typeAttribute || expected
+		Locale.ENGLISH | 'ratio'  | null          || '1,280.5'
+		Locale.GERMANY | 'ratio'  | null          || '1.280,5'
+		Locale.ENGLISH | 'count'  | 'text'        || '1,280'
+		Locale.GERMANY | 'count'  | 'text'        || '1.280'
+	}
+
+	def "without localizing numbers the value of a #property input is #expected in #locale"() {
+		given:
+		request.addPreferredLocale(locale)
+		tagLib.localizeNumbers = false
+		def command = new NumberInputCommand(count: 1280, ratio: 1280.5d)
+
+		expect:
+		inputValue(renderInput(command, property)) == expected
+
+		where:
+		locale         | property || expected
+		Locale.ENGLISH | 'count'  || '1280'
+		Locale.GERMANY | 'count'  || '1280'
+		Locale.GERMANY | 'ratio'  || '1280.5'
+	}
+
+	@Issue(['https://github.com/apache/grails-core/issues/14220', 'https://github.com/apache/grails-core/issues/14212'])
+	def "the value rendered for #property in #locale binds back to #value"() {
+		given:
+		request.addPreferredLocale(locale)
+		def rendered = new NumberInputCommand((property): value)
+		def submitted = inputValue(renderInput(rendered, property))
+
+		when:
+		def bound = new NumberInputCommand()
+		def bindingResult = DataBindingUtils.bindObjectToInstance(bound, [(property): submitted])
+
+		then:
+		!bindingResult?.hasErrors()
+		bound[property] == value
+
+		where:
+		[locale, property, value] << [
+				[Locale.ENGLISH, Locale.GERMANY, Locale.FRANCE, Locale.forLanguageTag('de-CH')],
+				[
+						['count', 1280],
+						['count', -1280],
+						['total', 1000000L],
+						['level', 1280],
+						['ratio', 1280.5d],
+				]
+		].combinations().collect { Locale l, List row -> [l] + row }
+	}
+
+	private static final Pattern VALID_FLOATING_POINT_NUMBER = ~/-?(\d+(\.\d+)?|\.\d+)([eE][-+]?\d+)?/
+
+	private String renderInput(Object bean, String property, Map attrs = [:]) {
+		BeanPropertyAccessor accessor = factory.accessorFor(bean, property)
+		def model = [type: accessor.propertyType, property: property, value: accessor.value, constraints: accessor.constraints, persistentProperty: basicProperty]
+		tagLib.renderDefaultInput(accessor, model, attrs).toString()
+	}
+
+	// the value as a browser reads it from the attribute, so with character references such as &rsquo; decoded
+	private static String inputValue(String output) {
+		def matcher = output =~ /value="([^"]*)"/
+		assert matcher.find() : output
+		matcher.group(1).decodeHTML()
+	}
+
 }
 
 enum EnumWithToString {
@@ -740,6 +863,20 @@ enum EnumWithToString {
 
 class DebugConstraint {
 	Integer prop
+}
+
+class NumberInputCommand implements Validateable {
+	Integer count
+	Long total
+	Integer level
+	Double ratio
+	Double share
+	BigDecimal amount
+
+	static constraints = {
+		level range: 0..5000
+		share range: 0d..5000d
+	}
 }
 
 class Thing {

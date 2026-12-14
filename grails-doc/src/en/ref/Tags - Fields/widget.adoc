@@ -60,7 +60,11 @@ By default, properties instance of `Number` renders a `<g:field type="number">` 
 |`max`|Set the `max` attribute on the input field
 |====
 
-By default, the value is formatted with the default `numberFormatter` based on the request locale.
+By default, the value is formatted with the default `numberFormatter` based on the request locale, except in a
+`number` or `range` input. HTML requires the value of those to be a plain number, such as `1280.5`, which browsers
+display in the user's locale themselves; they discard a localized value such as `1,280.5` and show the field empty.
+The `number decimal` type that `BigDecimal`, `Double` and `Float` properties get is not a type browsers know, so they
+show a text field, whose value is localized and is read back in the request locale by data binding.
 
 This behavior can be turned off in the configuration by setting:
 ```
