@@ -18,6 +18,8 @@
  */
 package org.grails.testing
 
+import org.springframework.core.ResolvableType
+
 import grails.testing.services.ServiceUnitTest
 import spock.lang.Specification
 
@@ -73,5 +75,25 @@ class InheritedBeansBlockSpec extends BeansBlockBaseSpec {
         expect:
         applicationContext.getBean('inheritedGreeting').toString() == 'inherited'
         applicationContext.getBean('sharedGreeting').toString() == 'subclass'
+    }
+}
+
+class ConstructedTypeBeansBlockSpec extends Specification implements GrailsUnitTest {
+
+    def beans = {
+        bean('greetingHelper') { new GreetingHelper(text: 'constructed') }
+
+        bean('helpers') { GreetingHelper greetingHelper -> new ArrayList<GreetingHelper>([greetingHelper]) }
+    }
+
+    void "a bean that names no type is declared as the type its body constructs, type arguments included"() {
+        expect:
+        applicationContext.getBean(GreetingHelper).text == 'constructed'
+
+        and:
+        applicationContext.getBeanProvider(ResolvableType.forClassWithGenerics(ArrayList, GreetingHelper))
+                .getObject()
+                .is(applicationContext.getBean('helpers'))
+        applicationContext.getBean('helpers')*.text == ['constructed']
     }
 }

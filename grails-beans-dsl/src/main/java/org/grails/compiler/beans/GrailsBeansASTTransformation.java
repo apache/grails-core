@@ -148,7 +148,9 @@ import grails.compiler.beans.GrailsBeans;
  * member, and falls back to a synthesized {@code <type>$N} name otherwise (a non-identifier name
  * like {@code "my-service"}, a reserved keyword, or a collision - a bean named {@code toString}
  * never overrides {@code Object.toString()}) - Spring resolves the bean by its {@code @Bean("name")}
- * value either way, never by the method name. One bean name may be declared by several
+ * value either way, never by the method name. The type may be left out - {@code bean("name") { ... }}
+ * or {@code bean { ... }} - when the body ends in a {@code new ...} expression, which then supplies it,
+ * type arguments included; the bean name is derived from it when none is given. One bean name may be declared by several
  * {@code bean(...)} statements when every declaration carries its own discriminating condition
  * (see {@link #validateSharedBeanNames}).</li>
  * <li>{@code field(["name", ] Type)}, optionally chained with {@code .value(...)} (config
@@ -914,11 +916,26 @@ public class GrailsBeansASTTransformation implements ASTTransformation, Compilat
         if (namesImplementation(args)) {
             args = withoutImplementation(args);
         }
-        if (args.isEmpty() || args.size() > 2 || !(args.get(args.size() - 1) instanceof ClassExpression)) {
+        String name;
+        if (namesNoType(args, declaringClass)) {
+            List<Expression> outerArgs = flatten(outerCall.getArguments());
+            Expression last = outerArgs.isEmpty() ? null : outerArgs.get(outerArgs.size() - 1);
+            ConstructorCallExpression construction = last instanceof ClosureExpression ?
+                    constructionEndingBody((ClosureExpression) last) : null;
+            if (!args.isEmpty()) {
+                name = resolveStringConstant(args.get(0), declaringClass);
+            }
+            else if (construction != null) {
+                name = decapitalize(simpleName(writtenType(construction)));
+            }
+            else {
+                return null;
+            }
+        }
+        else if (args.isEmpty() || args.size() > 2 || !(args.get(args.size() - 1) instanceof ClassExpression)) {
             return null;
         }
-        String name;
-        if (args.size() == 1) {
+        else if (args.size() == 1) {
             name = decapitalize(simpleName(((ClassExpression) args.get(0)).getType()));
         }
         else {
@@ -1307,6 +1324,19 @@ public class GrailsBeansASTTransformation implements ASTTransformation, Compilat
         List<Expression> baseArgs = flatten(baseCall.getArguments());
         if (factory != null && baseCall == outerCall && !baseArgs.isEmpty()) {
             baseArgs = baseArgs.subList(0, baseArgs.size() - 1);
+        }
+
+        // bean("name") { new Type(...) } and bean { new Type(...) } leave the type to the construction
+        // the body ends in. It is read here and handed on as the type literal the author would
+        // otherwise have written, so that naming, validation and type argument inference below see
+        // exactly what they see for bean("name", Type) { new Type(...) }.
+        if (namesNoType(baseArgs, declaringClass)) {
+            ClassExpression constructedType = typeFromConstruction(baseArgs, factory, baseCall, source, declaringClass);
+            if (constructedType == null) {
+                return;
+            }
+            baseArgs = new ArrayList<>(baseArgs);
+            baseArgs.add(constructedType);
         }
 
         TypeAndName typeAndName = parseNameAndType(baseArgs, baseCall, source, BEAN_CALL, false, true, declaringClass);
@@ -2225,6 +2255,12 @@ public class GrailsBeansASTTransformation implements ASTTransformation, Compilat
      * returns null rather than guess.
      */
     private ClassNode constructedTypeFromBody(ClosureExpression factory) {
+        ConstructorCallExpression construction = constructionEndingBody(factory);
+        return construction == null ? null : construction.getType();
+    }
+
+    /** The {@code new ...} expression a factory closure's body ends in, or null when it ends in anything else. */
+    private ConstructorCallExpression constructionEndingBody(ClosureExpression factory) {
         if (factory == null || !(factory.getCode() instanceof BlockStatement)) {
             return null;
         }
@@ -2240,7 +2276,69 @@ public class GrailsBeansASTTransformation implements ASTTransformation, Compilat
         else if (last instanceof ExpressionStatement) {
             expression = ((ExpressionStatement) last).getExpression();
         }
-        return expression instanceof ConstructorCallExpression ? expression.getType() : null;
+        return expression instanceof ConstructorCallExpression ? (ConstructorCallExpression) expression : null;
+    }
+
+    /**
+     * The type written after {@code new}: for an anonymous class, the type it extends or implements
+     * rather than the class the compiler generates for it.
+     */
+    private ClassNode writtenType(ConstructorCallExpression construction) {
+        ClassNode constructed = construction.getType();
+        if (!construction.isUsingAnonymousInnerClass()) {
+            return constructed;
+        }
+        ClassNode[] interfaces = constructed.getInterfaces();
+        return interfaces.length > 0 && ClassHelper.isObjectType(constructed.getSuperClass()) ?
+                interfaces[0] : constructed.getUnresolvedSuperClass();
+    }
+
+    /**
+     * Whether a {@code bean(...)} head leaves its type out: nothing at all ({@code bean { ... }}), or
+     * only a name ({@code bean("name") { ... }}). A single argument that is neither a type nor a
+     * String constant is not this form; it is left to {@link #parseNameAndType} to report as the
+     * malformed head it is.
+     */
+    private boolean namesNoType(List<Expression> args, ClassNode declaringClass) {
+        return args.isEmpty() || args.size() == 1 && !(args.get(0) instanceof ClassExpression) &&
+                resolveStringConstant(args.get(0), declaringClass) != null;
+    }
+
+    /**
+     * The type a {@code bean(...)} that names none declares: the one its body ends in constructing,
+     * as written after {@code new}. Its type arguments are not carried here; the declared type gets
+     * them from the same construction, by the inference every other bean gets.
+     *
+     * <p>An anonymous class declares the type it extends or implements, which is the only one its
+     * consumers can name. A diamond ({@code new Type<>()}) is refused: it asks for its type arguments
+     * to be inferred from the type being declared, which is the very thing being inferred from it, so
+     * the only answer is a raw bean type that no injection point naming the arguments would match.</p>
+     */
+    private ClassExpression typeFromConstruction(List<Expression> args, ClosureExpression factory,
+            MethodCallExpression call, SourceUnit source, ClassNode declaringClass) {
+        String head = args.isEmpty() ? BEAN_CALL :
+                BEAN_CALL + "(\"" + resolveStringConstant(args.get(0), declaringClass) + "\")";
+        String named = args.isEmpty() ? BEAN_CALL + "(SomeType)" :
+                BEAN_CALL + "(\"" + resolveStringConstant(args.get(0), declaringClass) + "\", SomeType)";
+        ConstructorCallExpression construction = constructionEndingBody(factory);
+        if (construction == null) {
+            addError(call, source, head + " { ... } names no type, so its body has to end in the construction " +
+                    "it declares, e.g. " + head + " { new SomeType() } - for a body that ends in anything else, " +
+                    "such as a factory method call, name the type: " + named + " { ... }");
+            return null;
+        }
+        ClassNode constructed = writtenType(construction);
+        if (!construction.isUsingAnonymousInnerClass() && constructed.getGenericsTypes() != null &&
+                constructed.getGenericsTypes().length == 0) {
+            String typeName = constructed.getNameWithoutPackage();
+            addError(construction, source, head + " { ... } takes its type from the construction, but new " +
+                    typeName + "<>() leaves the type arguments to be inferred from that type - write them " +
+                    "out, as in new " + typeName + "<String>(), or name the type: " + named + " { ... }");
+            return null;
+        }
+        ClassExpression type = new ClassExpression(constructed.getPlainNodeReference());
+        type.setSourcePosition(construction);
+        return type;
     }
 
     /**
