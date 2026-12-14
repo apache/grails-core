@@ -125,6 +125,29 @@ Closure doWithSpring() {{ ->
 
 NOTE: The syntax available in this closure is the same syntax that may be used in `grails-app/conf/spring/resources.groovy` for defining bean definitions.
 
+Moving these definitions to a `beans` block means rewriting them in the <<springdslAdditional,`beans` DSL>>: the bean builder's `name(Type, args...)` becomes `bean('name', Type)`, with a closure that constructs the bean when it takes arguments, and each `ref('other')` becomes a typed parameter of that closure.
+
+[source,groovy]
+----
+// doWithSpring
+Closure doWithSpring() {{ ->
+    namespaceCache(NamespaceCache, 'TEST-', 3600)
+    reportService(ReportService) {
+        reportCache = ref('reportCache')
+    }
+}}
+
+// beans
+def beans = {
+    bean('namespaceCache', NamespaceCache) { new NamespaceCache('TEST-', 3600) }
+    bean('reportService', ReportService) { ReportCache reportCache ->
+        new ReportService(reportCache: reportCache)
+    }
+}
+----
+
+A bean builder definition pasted into a test's `beans` block unchanged fails compilation, with a message showing the `beans` DSL declaration to write in its place, rather than registering nothing. A definition is recognised by its shape: a call whose first argument is a class, or whose closure calls `ref(...)`. A `beans` property that is not the DSL at all is left alone; if it holds calls of that shape, rename it.
+
 ==== resources.groovy
 
 If you want your application's resources file to be loaded into the context, override the `loadExternalBeans` method.
