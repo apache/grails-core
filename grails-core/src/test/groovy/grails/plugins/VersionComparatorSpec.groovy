@@ -87,6 +87,13 @@ class VersionComparatorSpec extends Specification {
         "7.0.0"                | "7.0.0-FOO2"           || 1
         "7.0.0-FOO"            | "7.0.0"                || -1
 
+        // Maven/Spring/Hibernate final release qualifiers (.RELEASE, .Final, .GA) equal the final release
+        "2.1.0.RELEASE"        | "2.1.0"                || 0
+        "2.1.0.Final"          | "2.1.0"                || 0
+        "2.1.0.GA"             | "2.1.0"                || 0
+        "7.0.4.RELEASE"        | "7.0.4-SNAPSHOT"       || 1
+        "7.0.4.Final"          | "7.0.4-RC1"            || 1
+
         // SemVer 2.0 build metadata (+build) is ignored for version precedence
         "7.0.0+build.1"        | "7.0.0"                || 0
         "7.0.0+20130313144700" | "7.0.0+exp.sha.5114f85" || 0

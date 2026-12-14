@@ -47,6 +47,7 @@ class VersionComparator implements Comparator<String> {
     private static final String MILESTONE = 'M'
     private static final String BETA = 'BETA'
     private static final String ALPHA = 'ALPHA'
+    private static final Set<String> FINAL_QUALIFIERS = ['RELEASE', 'FINAL', 'GA'].toSet().asImmutable()
 
     static private final List<String> SNAPSHOT_SUFFIXES = ['-SNAPSHOT', '.BUILD-SNAPSHOT'].asImmutable()
 
@@ -223,7 +224,7 @@ class VersionComparator implements Comparator<String> {
     }
 
     private static int qualifierTier(String qualifier) {
-        if (qualifier == null || qualifier.isEmpty()) {
+        if (qualifier == null || qualifier.isEmpty() || FINAL_QUALIFIERS.contains(qualifier)) {
             return TIER_FINAL
         }
         if (qualifier.contains(SNAPSHOT)) {
