@@ -131,13 +131,13 @@ class DefaultInputRenderingSpec extends AbstractFormFieldsTagLibSpec  implements
 		String  | /input type="text"/
 		Boolean | /input type="checkbox"/
 		boolean | /input type="checkbox"/
-		int     | /input type="number"/
-		Integer | /input type="number"/
-		BigDecimal | /input type="number decimal"/
-		Double | /input type="number decimal"/
-		Float | /input type="number decimal"/
-		float | /input type="number decimal"/
-		double | /input type="number decimal"/
+		int     | /input type="number"(?![^>]*step=)/
+		Integer | /input type="number"(?![^>]*step=)/
+		BigDecimal | /input type="number"[^>]*step="any"/
+		Double | /input type="number"[^>]*step="any"/
+		Float | /input type="number"[^>]*step="any"/
+		float | /input type="number"[^>]*step="any"/
+		double | /input type="number"[^>]*step="any"/
 		URL     | /input type="url"/
 		Byte[]  | /input type="file"/
 		byte[]  | /input type="file"/
@@ -157,11 +157,11 @@ class DefaultInputRenderingSpec extends AbstractFormFieldsTagLibSpec  implements
 		type       | outputPattern
 		int        | /value="10000"/
 		Integer    | /value="10000"/
-		BigDecimal | /value="10,000"/
-		Double     | /value="10,000"/
-		Float      | /value="10,000"/
-		float      | /value="10,000"/
-		double     | /value="10,000"/
+		BigDecimal | /value="10000"/
+		Double     | /value="10000"/
+		Float      | /value="10000"/
+		float      | /value="10000"/
+		double     | /value="10000"/
 	}
 
 	def "input value for a #type.simpleName property matches '#outputPattern' without localizing numbers"() {
@@ -409,7 +409,7 @@ class DefaultInputRenderingSpec extends AbstractFormFieldsTagLibSpec  implements
 		output =~ /max="10"/
 	}
 
-	def "input for a numeric property with a scale constraint has a step"() {
+	def "input for a BigDecimal property with #constraints constraints has the step #outputPattern"() {
 		given:
 		def model = [type: BigDecimal, property: "prop", constraints: buildConstraints(constraints), persistentProperty: basicProperty]
 
@@ -421,6 +421,7 @@ class DefaultInputRenderingSpec extends AbstractFormFieldsTagLibSpec  implements
 		[scale: 1]    | /step="0.1"/
 		[scale: 2]    | /step="0.01"/
 		[scale: 3]    | /step="0.001"/
+		[:]           | /step="any"/
 	}
 
 	def "input for a #type.simpleName property with #constraints constraints matches #outputPattern"() {
@@ -731,7 +732,7 @@ class DefaultInputRenderingSpec extends AbstractFormFieldsTagLibSpec  implements
 	def "the value of a #type input for #property is the plain number #expected in #locale"() {
 		given:
 		request.addPreferredLocale(locale)
-		def command = new NumberInputCommand(count: 1280, total: 1000000L, level: 1280, share: 1280.5d)
+		def command = new NumberInputCommand(count: 1280, total: 1000000L, level: 1280, ratio: 1280.5d, amount: new BigDecimal('1280.50'), share: 1280.5d)
 
 		when:
 		def output = renderInput(command, property)
@@ -747,6 +748,8 @@ class DefaultInputRenderingSpec extends AbstractFormFieldsTagLibSpec  implements
 				[
 						['count', 'number', '1280'],
 						['total', 'number', '1000000'],
+						['ratio', 'number', '1280.5'],
+						['amount', 'number', '1280.50'],
 						['level', 'range', '1280'],
 						['share', 'range', '1280.5'],
 				]
@@ -782,8 +785,8 @@ class DefaultInputRenderingSpec extends AbstractFormFieldsTagLibSpec  implements
 
 		where:
 		locale         | property | typeAttribute || expected
-		Locale.ENGLISH | 'ratio'  | null          || '1,280.5'
-		Locale.GERMANY | 'ratio'  | null          || '1.280,5'
+		Locale.ENGLISH | 'ratio'  | 'text'        || '1,280.5'
+		Locale.GERMANY | 'ratio'  | 'text'        || '1.280,5'
 		Locale.ENGLISH | 'count'  | 'text'        || '1,280'
 		Locale.GERMANY | 'count'  | 'text'        || '1.280'
 	}
@@ -828,6 +831,38 @@ class DefaultInputRenderingSpec extends AbstractFormFieldsTagLibSpec  implements
 						['total', 1000000L],
 						['level', 1280],
 						['ratio', 1280.5d],
+						['ratio', -0.5d],
+						['ratio', 1280d],
+						['share', 1280.5d],
+						['amount', new BigDecimal('1280.5')],
+						['amount', new BigDecimal('0.001')],
+						['amount', new BigDecimal('1E+3')],
+				]
+		].combinations().collect { Locale l, List row -> [l] + row }
+	}
+
+	def "the localized value rendered for #property in a text input in #locale binds back to #value"() {
+		given:
+		request.addPreferredLocale(locale)
+		def rendered = new NumberInputCommand((property): value)
+		def submitted = inputValue(renderInput(rendered, property, [type: 'text']))
+
+		when:
+		def bound = new NumberInputCommand()
+		def bindingResult = DataBindingUtils.bindObjectToInstance(bound, [(property): submitted])
+
+		then:
+		!bindingResult?.hasErrors()
+		bound[property] == value
+
+		where:
+		[locale, property, value] << [
+				[Locale.ENGLISH, Locale.GERMANY, Locale.FRANCE, Locale.forLanguageTag('de-CH')],
+				[
+						['count', 1280],
+						['total', 1000000L],
+						['ratio', 1280.5d],
+						['amount', new BigDecimal('1280.5')],
 				]
 		].combinations().collect { Locale l, List row -> [l] + row }
 	}

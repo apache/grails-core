@@ -842,8 +842,13 @@ class FormFieldsTagLib implements EnvironmentAware {
             attrs.min = constrained.range.from
             attrs.max = constrained.range.to
         } else {
-            attrs.type = attrs.type ?: getDefaultNumberType(model)
-            if (constrained?.scale != null) attrs.step = "0.${'0' * (constrained.scale - 1)}1"
+            attrs.type = attrs.type ?: 'number'
+            if (constrained?.scale != null) {
+                attrs.step = "0.${'0' * (constrained.scale - 1)}1"
+            } else if (!attrs.step && isDecimalType(model) && isNumberInputType(attrs.type)) {
+                // without a step a number input takes whole numbers only
+                attrs.step = 'any'
+            }
             if (constrained?.min != null) attrs.min = constrained.min
             if (constrained?.max != null) attrs.max = constrained.max
         }
@@ -896,16 +901,8 @@ class FormFieldsTagLib implements EnvironmentAware {
     }
 
     @CompileStatic
-    private String getDefaultNumberType(Map model) {
-        Class modelType = (Class) model.type
-
-        def typeName = modelType.simpleName.toLowerCase()
-        if (typeName in DECIMAL_TYPES) {
-            return 'number decimal'
-        } else {
-            return 'number'
-        }
-
+    private static boolean isDecimalType(Map model) {
+        ((Class) model.type).simpleName.toLowerCase(Locale.ROOT) in DECIMAL_TYPES
     }
 
     private CharSequence renderEnumInput(Map model, Map attrs) {

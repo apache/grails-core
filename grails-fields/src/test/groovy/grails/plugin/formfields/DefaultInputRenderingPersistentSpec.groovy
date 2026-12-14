@@ -109,13 +109,13 @@ class DefaultInputRenderingPersistentSpec extends AbstractFormFieldsTagLibSpec i
 		String  | /input type="text"/
 		Boolean | /input type="checkbox"/
 		boolean | /input type="checkbox"/
-		int     | /input type="number"/
-		Integer | /input type="number"/
-		BigDecimal | /input type="number decimal"/
-		Double | /input type="number decimal"/
-		Float | /input type="number decimal"/
-		float | /input type="number decimal"/
-		double | /input type="number decimal"/
+		int     | /input type="number"(?![^>]*step=)/
+		Integer | /input type="number"(?![^>]*step=)/
+		BigDecimal | /input type="number"[^>]*step="any"/
+		Double | /input type="number"[^>]*step="any"/
+		Float | /input type="number"[^>]*step="any"/
+		float | /input type="number"[^>]*step="any"/
+		double | /input type="number"[^>]*step="any"/
 		URL     | /input type="url"/
 		Byte[]  | /input type="file"/
 		byte[]  | /input type="file"/
@@ -135,11 +135,11 @@ class DefaultInputRenderingPersistentSpec extends AbstractFormFieldsTagLibSpec i
 		type       | outputPattern
 		int        | /value="10000"/
 		Integer    | /value="10000"/
-		BigDecimal | /value="10,000"/
-		Double     | /value="10,000"/
-		Float      | /value="10,000"/
-		float      | /value="10,000"/
-		double     | /value="10,000"/
+		BigDecimal | /value="10000"/
+		Double     | /value="10000"/
+		Float      | /value="10000"/
+		float      | /value="10000"/
+		double     | /value="10000"/
 	}
 
 	def "input for a #type.simpleName property with a value of '#value' matches '#outputPattern'"() {
@@ -353,7 +353,7 @@ class DefaultInputRenderingPersistentSpec extends AbstractFormFieldsTagLibSpec i
 		output =~ /max="10"/
 	}
 
-	def "input for a numeric property with a scale constraint has a step"() {
+	def "input for a BigDecimal property with #constraints constraints has the step #outputPattern"() {
 		given:
 		def model = [type: BigDecimal, property: "prop", constraints: buildConstraints(constraints), persistentProperty: basicProperty]
 
@@ -365,6 +365,7 @@ class DefaultInputRenderingPersistentSpec extends AbstractFormFieldsTagLibSpec i
 		[scale: 1]    | /step="0.1"/
 		[scale: 2]    | /step="0.01"/
 		[scale: 3]    | /step="0.001"/
+		[:]           | /step="any"/
 	}
 
 	def "input for a #type.simpleName property with #constraints constraints matches #outputPattern"() {
