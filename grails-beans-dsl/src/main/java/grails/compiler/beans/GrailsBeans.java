@@ -192,6 +192,14 @@ import org.codehaus.groovy.transform.GroovyASTTransformationClass;
  * {@code BeanPostProcessor} beans, which must be creatable without instantiating their declaring
  * class, and rejected at compile time when such a bean is declared without it.</dd>
  *
+ * <dt>{@code .autowireByName()}</dt>
+ * <dd>Fills the bean's properties by name once it is constructed, as a Grails application fills a
+ * service's: a property {@code bookService}, typed or {@code def}, receives the bean named
+ * {@code bookService}, and one no bean is named after is left as it was. Spring's {@code @Bean} has
+ * had no attribute for this since Spring Framework 7, so the bean definition is given the mode when
+ * the class is processed. Spring resolves a factory method's parameters only when autowiring by
+ * constructor, so such a bean's closure takes no parameters - a compile error.</dd>
+ *
  * <dt>{@code .typeArguments(Type, ...)}</dt>
  * <dd>Type arguments for the declared type, where the construction does not already settle them.
  * This matters because Spring resolves an injection point by its full generic type, and the type in

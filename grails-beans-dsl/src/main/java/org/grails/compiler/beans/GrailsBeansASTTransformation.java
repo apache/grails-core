@@ -136,7 +136,8 @@ import grails.compiler.beans.GrailsBeans;
  * {@code .conditionalOnMissingBeanName(...)} (backs off by this bean's own name, set
  * automatically), {@code .primary()}, {@code .lazy()},
  * {@code .scope("name")}, {@code .staticMethod()} (a static factory method, for
- * {@code BeanFactoryPostProcessor}/{@code BeanPostProcessor} beans), and (repeatably)
+ * {@code BeanFactoryPostProcessor}/{@code BeanPostProcessor} beans), {@code .autowireByName()}
+ * (the bean's properties filled by name after construction, as a Grails service's are), and (repeatably)
  * {@code .annotate(AnnotationType[, attr: value, ...])}. Synthesises a public method, returning
  * the declared type, annotated {@code @org.springframework.context.annotation.Bean("name")} plus
  * whichever qualifiers were chained. Its parameters are always the DSL closure's own, annotations
@@ -227,11 +228,12 @@ public class GrailsBeansASTTransformation implements ASTTransformation, Compilat
     private static final String TYPE_ARGUMENTS_CALL = "typeArguments";
     private static final String ALIASES_CALL = "aliases";
     private static final String CONDITIONAL_ON_GRAILS_ENV_CALL = "conditionalOnGrailsEnv";
+    private static final String AUTOWIRE_BY_NAME_CALL = "autowireByName";
     private static final Set<String> BEAN_QUALIFIER_CALL_NAMES = Set.of(
             CONDITIONAL_ON_BEAN_CALL, CONDITIONAL_ON_MISSING_BEAN_CALL, CONDITIONAL_ON_MISSING_BEAN_NAME_CALL,
             CONDITIONAL_ON_PROPERTY_CALL, CONDITIONAL_ON_EXPRESSION_CALL, CONDITIONAL_ON_CLASS_CALL,
             PRIMARY_CALL, LAZY_CALL, SCOPE_CALL, STATIC_METHOD_CALL,
-            ANNOTATE_CALL, TYPE_ARGUMENTS_CALL, CONDITIONAL_ON_GRAILS_ENV_CALL, ALIASES_CALL);
+            ANNOTATE_CALL, TYPE_ARGUMENTS_CALL, CONDITIONAL_ON_GRAILS_ENV_CALL, ALIASES_CALL, AUTOWIRE_BY_NAME_CALL);
     // field(...) and method(...) declare plain class members, not beans - bean-specific
     // qualifiers don't apply; .value(...) (@Value config injection) is field-only.
     private static final Set<String> FIELD_QUALIFIER_CALL_NAMES = Set.of(ANNOTATE_CALL, VALUE_CALL, TYPE_ARGUMENTS_CALL);
@@ -1437,6 +1439,10 @@ public class GrailsBeansASTTransformation implements ASTTransformation, Compilat
 
         if (!rejectNonStaticPostProcessor(beanMethod, beanType, baseCall, source)) {
             return;
+        }
+
+        if (!beanMethod.getAnnotations(AUTOWIRE_BY_NAME_TYPE).isEmpty()) {
+            importAutowireByNameRegistrar(classNode);
         }
 
         if (!rehomeAnonymousInnerClasses(beanMethod, classNode, Modifier.isStatic(beanMethod.getModifiers()),
@@ -2981,6 +2987,9 @@ public class GrailsBeansASTTransformation implements ASTTransformation, Compilat
         if (CONDITIONAL_ON_GRAILS_ENV_CALL.equals(name)) {
             return applyConditionalOnGrailsEnvQualifier(beanMethod, qualifierCall, args, source);
         }
+        if (AUTOWIRE_BY_NAME_CALL.equals(name)) {
+            return applyAutowireByNameQualifier(beanMethod, qualifierCall, args, source);
+        }
         return applyGenericAnnotation(beanMethod, qualifierCall, args, source);
     }
 
@@ -3090,6 +3099,68 @@ public class GrailsBeansASTTransformation implements ASTTransformation, Compilat
 
     /** {@code @Scope}'s attributes that name the scope; aliases of each other. */
     private static final Set<String> SCOPE_NAME_MEMBERS = Set.of("value", "scopeName");
+
+    private static final ClassNode AUTOWIRE_BY_NAME_TYPE = ClassHelper.make(AutowireByName.class);
+
+    /**
+     * {@code .autowireByName()}: the bean's properties are filled by name once it is constructed, as a
+     * Grails service's are - {@code def bookService} receives the bean named {@code bookService}.
+     *
+     * <p>Spring has one autowire mode per bean, and a {@code @Bean} method's parameters are resolved
+     * only in the constructor mode, so a bean autowired by name gets nothing for its factory method's
+     * parameters: Spring fails to create it. Refusing them here says so where it was written.</p>
+     */
+    private boolean applyAutowireByNameQualifier(MethodNode beanMethod, MethodCallExpression qualifierCall,
+            List<Expression> args, SourceUnit source) {
+        if (!args.isEmpty()) {
+            addError(qualifierCall, source, ".autowireByName() takes no arguments");
+            return false;
+        }
+        Parameter[] parameters = beanMethod.getParameters();
+        if (parameters.length > 0) {
+            addError(qualifierCall, source, ".autowireByName() fills the bean's properties after it is " +
+                    "constructed, and Spring resolves no factory method parameters for a bean autowired by " +
+                    "name, so its closure takes none - make " + parameters[0].getName() + " a property " +
+                    "of the bean, filled by name too, or drop .autowireByName() and pass it in");
+            return false;
+        }
+        return addAnnotationIfAbsent(beanMethod, qualifierCall, new AnnotationNode(AUTOWIRE_BY_NAME_TYPE), source);
+    }
+
+    /**
+     * Imports {@link AutowireByNameRegistrar} on the class a by-name bean's method lands on, adding it
+     * to an {@code @Import} the class already carries, since the annotation is not repeatable.
+     */
+    private void importAutowireByNameRegistrar(ClassNode host) {
+        ClassNode importType = ClassHelper.make(Import.class);
+        ClassNode registrarType = ClassHelper.make(AutowireByNameRegistrar.class);
+        List<AnnotationNode> imports = host.getAnnotations(importType);
+        if (imports.isEmpty()) {
+            AnnotationNode annotation = new AnnotationNode(importType);
+            annotation.setMember("value", new ClassExpression(registrarType));
+            host.addAnnotation(annotation);
+            return;
+        }
+        AnnotationNode annotation = imports.get(0);
+        Expression value = annotation.getMember("value");
+        ListExpression imported;
+        if (value instanceof ListExpression) {
+            imported = (ListExpression) value;
+        }
+        else {
+            imported = new ListExpression();
+            if (value != null) {
+                imported.addExpression(value);
+            }
+            annotation.setMember("value", imported);
+        }
+        for (Expression expression : imported.getExpressions()) {
+            if (expression instanceof ClassExpression && registrarType.equals(expression.getType())) {
+                return;
+            }
+        }
+        imported.addExpression(new ClassExpression(registrarType));
+    }
 
     /**
      * Compiles {@code .conditionalOnGrailsEnv("development"[, ...])} into {@code @ConditionalOnGrailsEnv}.

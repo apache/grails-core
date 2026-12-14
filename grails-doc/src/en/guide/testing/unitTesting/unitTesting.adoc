@@ -51,6 +51,16 @@ The block is compiled into a static nested configuration class, `BeansConfigurat
 
 A bean body cannot use the test's own fields or methods: the beans are created before any instance of the test exists. Declare what a bean depends on as a closure parameter instead, as `reportCache` does above. For the same reason the block cannot be `@Shared`, and would gain nothing from it: the beans are created once for the test class.
 
+A service that declares its collaborators as properties, as Grails services do, takes them the way the application gives them, by name, when it is declared with `.autowireByName()`. This is what a `doWithSpring` block's `patientService(PatientService) { patientPermissionService = ref('patientPermissionService') }` becomes, however many references it sets:
+
+[source,groovy]
+----
+def beans = {
+    bean(PatientPermissionService)
+    bean(PatientService).autowireByName()
+}
+----
+
 A bean the block declares replaces a bean of the same name that would give way to an application's: the context's own stand-ins for framework beans, such as `messageSource`, and framework beans declared `@ConditionalOnMissingBean`. It does not replace a framework configuration's unconditional bean, such as `codecLookup`, or a bean an included plugin registers (see <<Spring configuration from plugins>> below), even under the name of one of those stand-ins: the `core` plugin, which is included by default, registers `proxyHandler`. Those win, as they win over an application's `@Bean`. To replace one of them, use `beanRegistrar`, which is applied last.
 
 ==== beanRegistrar

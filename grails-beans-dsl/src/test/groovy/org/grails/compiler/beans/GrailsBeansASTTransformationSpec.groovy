@@ -6825,6 +6825,284 @@ class GrailsBeansASTTransformationSpec extends Specification {
         context?.close()
     }
 
+    private static final String BY_NAME_TYPES = '''
+        class PermissionService { }
+
+        class AuditService { }
+
+        class PatientService {
+            PermissionService permissionService
+            def auditService
+            def missingService
+            String greeting
+        }
+    '''
+
+    private static AnnotationConfigApplicationContext refreshed(GroovyClassLoader loader, Class<?>... classes) {
+        def context = new AnnotationConfigApplicationContext()
+        context.classLoader = loader
+        context.register(classes)
+        context.refresh()
+        context
+    }
+
+    def "autowireByName() fills the bean's properties from the beans of the same names, as a Grails service's are"() {
+        given:
+        String source = '''
+            import grails.compiler.beans.GrailsBeans
+            import org.springframework.boot.autoconfigure.AutoConfiguration
+
+            @GrailsBeans
+            @AutoConfiguration
+            class ByNameBeans {
+                def beans = {
+                    bean(PermissionService)
+                    bean(AuditService)
+                    bean('greeting', String) { 'hello' }
+
+                    bean(PatientService).autowireByName()
+                    bean('unwiredPatientService', PatientService)
+                }
+            }
+        ''' + BY_NAME_TYPES
+
+        and:
+        GroovyClassLoader loader = new GroovyClassLoader(getClass().classLoader)
+
+        when:
+        def context = refreshed(loader, loader.parseClass(source))
+        def patientService = context.getBean('patientService')
+
+        then: "typed and untyped properties alike are filled by their names"
+        patientService.permissionService.is(context.getBean('permissionService'))
+        patientService.auditService.is(context.getBean('auditService'))
+
+        and: "a property no bean is named after is left alone, and a simple-typed one is never autowired"
+        patientService.missingService == null
+        patientService.greeting == null
+
+        and: "without the qualifier nothing is filled"
+        context.getBean('unwiredPatientService').permissionService == null
+        context.getBean('unwiredPatientService').auditService == null
+
+        cleanup:
+        context?.close()
+    }
+
+    def "autowireByName() applies after a factory body, and to the bean the body returns"() {
+        given:
+        String source = '''
+            import grails.compiler.beans.GrailsBeans
+            import org.springframework.boot.autoconfigure.AutoConfiguration
+
+            @GrailsBeans
+            @AutoConfiguration
+            class ByNameBodyBeans {
+                def beans = {
+                    bean(PermissionService)
+                    bean(AuditService)
+
+                    bean('special').autowireByName().primary() { new PatientService(greeting: 'set in the body') }
+                    bean('subtype', Object).autowireByName() { new PatientService() }
+                    bean('static', PatientService).staticMethod().autowireByName()
+                }
+            }
+        ''' + BY_NAME_TYPES
+
+        and:
+        GroovyClassLoader loader = new GroovyClassLoader(getClass().classLoader)
+
+        when:
+        def context = refreshed(loader, loader.parseClass(source))
+
+        then: "what the body set is kept, and the rest is filled"
+        context.getBean('special').greeting == 'set in the body'
+        context.getBean('special').permissionService.is(context.getBean('permissionService'))
+
+        and: "the properties are the constructed object's, not the declared type's"
+        context.getBean('subtype').auditService.is(context.getBean('auditService'))
+
+        and: "a static factory method's bean is filled too"
+        context.getBean('static').permissionService.is(context.getBean('permissionService'))
+
+        cleanup:
+        context?.close()
+    }
+
+    def "autowireByName() resolves beans that refer to each other, as Grails services may"() {
+        given:
+        String source = '''
+            import grails.compiler.beans.GrailsBeans
+            import org.springframework.boot.autoconfigure.AutoConfiguration
+
+            @GrailsBeans
+            @AutoConfiguration
+            class CircularByNameBeans {
+                def beans = {
+                    bean(OrderService).autowireByName()
+                    bean(InvoiceService).autowireByName()
+                }
+            }
+
+            class OrderService { def invoiceService }
+            class InvoiceService { def orderService }
+        '''
+
+        and:
+        GroovyClassLoader loader = new GroovyClassLoader(getClass().classLoader)
+
+        when:
+        def context = refreshed(loader, loader.parseClass(source))
+
+        then:
+        context.getBean('orderService').invoiceService.is(context.getBean('invoiceService'))
+        context.getBean('invoiceService').orderService.is(context.getBean('orderService'))
+
+        cleanup:
+        context?.close()
+    }
+
+    def "autowireByName() keeps an @Import the class already declares"() {
+        given:
+        String source = '''
+            import grails.compiler.beans.GrailsBeans
+            import org.springframework.boot.autoconfigure.AutoConfiguration
+            import org.springframework.context.annotation.Bean
+            import org.springframework.context.annotation.Configuration
+            import org.springframework.context.annotation.Import
+
+            @GrailsBeans
+            @AutoConfiguration
+            @Import(PermissionConfiguration)
+            class ImportingByNameBeans {
+                def beans = {
+                    bean(AuditService)
+                    bean(PatientService).autowireByName()
+                }
+            }
+
+            @Configuration(proxyBeanMethods = false)
+            class PermissionConfiguration {
+                @Bean
+                PermissionService permissionService() { new PermissionService() }
+            }
+        ''' + BY_NAME_TYPES
+
+        and:
+        GroovyClassLoader loader = new GroovyClassLoader(getClass().classLoader)
+
+        when:
+        def context = refreshed(loader, loader.parseClass(source))
+        def patientService = context.getBean('patientService')
+
+        then: "the class imported before is still imported, and its bean is found by name like any other"
+        patientService.permissionService.is(context.getBean('permissionService'))
+        patientService.auditService.is(context.getBean('auditService'))
+
+        cleanup:
+        context?.close()
+    }
+
+    def "autowireByName() works on a plugin descriptor's sibling and inside a group"() {
+        given:
+        String source = '''
+            import grails.compiler.beans.GrailsBeans
+            import grails.plugins.Plugin
+            import org.springframework.boot.autoconfigure.AutoConfiguration
+
+            @GrailsBeans
+            @AutoConfiguration
+            class ByNameGrailsPlugin extends Plugin {
+                def beans = {
+                    bean(PermissionService)
+                    bean(AuditService)
+                    bean(PatientService).autowireByName()
+
+                    group('grouped').conditionalOnProperty('grouped.enabled', matchIfMissing: true) {
+                        bean('groupedPatientService', PatientService).autowireByName()
+                    }
+                }
+            }
+        ''' + BY_NAME_TYPES
+
+        and:
+        GroovyClassLoader loader = new GroovyClassLoader(getClass().classLoader)
+        loader.parseClass(source)
+
+        when:
+        def context = refreshed(loader, loader.loadClass('ByNameAutoConfiguration'))
+
+        then:
+        context.getBean('patientService').permissionService.is(context.getBean('permissionService'))
+        context.getBean('groupedPatientService').auditService.is(context.getBean('auditService'))
+
+        cleanup:
+        context?.close()
+    }
+
+    def "a unit test's beans may be autowired by name"() {
+        given:
+        GroovyClassLoader loader = new GroovyClassLoader(getClass().classLoader)
+        loader.parseClass(UNIT_TEST_TRAIT_STUB)
+        String source = '''
+            import grails.compiler.beans.GrailsBeans
+
+            @GrailsBeans
+            class ByNameFixtureSpec implements org.grails.testing.GrailsUnitTest {
+                def beans = {
+                    bean(PermissionService)
+                    bean(PatientService).autowireByName()
+                }
+            }
+        ''' + BY_NAME_TYPES
+
+        when:
+        loader.parseClass(source)
+        def context = refreshed(loader, loader.loadClass('ByNameFixtureSpec$BeansConfiguration'))
+
+        then:
+        context.getBean('patientService').permissionService.is(context.getBean('permissionService'))
+
+        cleanup:
+        context?.close()
+    }
+
+    def "autowireByName() is refused #description"() {
+        given:
+        String source = """
+            import grails.compiler.beans.GrailsBeans
+            import org.springframework.boot.autoconfigure.AutoConfiguration
+
+            @GrailsBeans
+            @AutoConfiguration
+            class RefusedByNameBeans {
+                def beans = {
+                    $statement
+                }
+            }
+
+            class PermissionService { }
+            class PatientService {
+                PatientService() { }
+                PatientService(PermissionService permissionService) { }
+            }
+        """
+
+        when:
+        compile(source)
+
+        then:
+        MultipleCompilationErrorsException e = thrown(MultipleCompilationErrorsException)
+        e.message.contains(message)
+
+        where:
+        description                       | statement                                                                                           | message
+        'with arguments'                  | 'bean(PatientService).autowireByName(true)'                                                         | '.autowireByName() takes no arguments'
+        'with a factory method parameter' | 'bean(PatientService).autowireByName() { PermissionService permissionService -> new PatientService(permissionService) }' | 'make permissionService a property of the bean'
+        'on a constructor-injected bean'  | 'bean(PatientService).autowireByName() { PermissionService permissionService -> }'                  | 'Spring resolves no factory method parameters for a bean autowired by name'
+        'twice'                           | 'bean(PatientService).autowireByName().autowireByName()'                                            | '.autowireByName(...) may only be chained once'
+    }
+
     def "annotate(Bean, ...) merges into the synthesized @Bean, reaching its own attributes"() {
         given:
         String source = '''

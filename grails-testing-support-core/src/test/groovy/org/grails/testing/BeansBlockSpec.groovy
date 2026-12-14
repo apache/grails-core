@@ -97,3 +97,31 @@ class ConstructedTypeBeansBlockSpec extends Specification implements GrailsUnitT
         applicationContext.getBean('helpers')*.text == ['constructed']
     }
 }
+
+class ByNameGreeter {
+    GreetingHelper greetingHelper
+    def greetingSource
+}
+
+class AutowireByNameBeansBlockSpec extends Specification implements GrailsUnitTest {
+
+    def beans = {
+        bean(GreetingHelper)
+        bean('greetingSource') { new StringBuilder('source') }
+
+        bean(ByNameGreeter).autowireByName()
+        bean('unwiredGreeter', ByNameGreeter)
+    }
+
+    void "a bean declared autowireByName() has its properties filled by name, as a service's are"() {
+        given:
+        ByNameGreeter greeter = applicationContext.getBean('byNameGreeter', ByNameGreeter)
+
+        expect:
+        greeter.greetingHelper.is(applicationContext.getBean('greetingHelper'))
+        greeter.greetingSource.toString() == 'source'
+
+        and: 'one declared without it is not'
+        applicationContext.getBean('unwiredGreeter', ByNameGreeter).greetingHelper == null
+    }
+}
