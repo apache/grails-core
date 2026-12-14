@@ -20,6 +20,7 @@ package org.grails.plugins.databinding
 
 import grails.databinding.converters.ValueConverter
 import grails.web.databinding.WebDataBinding
+import org.grails.databinding.converters.web.LocaleAwareNumberConverter
 import org.grails.testing.GrailsUnitTest
 import org.springframework.core.annotation.Order
 import spock.lang.PendingFeature
@@ -46,6 +47,33 @@ class DataBindingConfigurationSpec extends Specification implements GrailsUnitTe
 
         expect:
         grailsApplication.mainContext.containsBean("grailsWebDataBinder")
+    }
+
+    void "the number converters read the plain form of a number input first by default"() {
+        when:
+        def converters = grailsApplication.mainContext.getBeansOfType(LocaleAwareNumberConverter).values()
+
+        then:
+        converters*.targetType as Set == [Short, short, Integer, int, Long, long, Float, float, Double, double, BigDecimal, BigInteger] as Set
+        converters.every { it.parsePlainNumbersFirst }
+    }
+
+    void "a decimal in the plain form of a number input binds to the number it is in German too"() {
+        given:
+        Locale defaultLocale = Locale.default
+        Locale.default = Locale.GERMANY
+        def amounts = new ParsePlainNumbersFirstConfigurationSpec.Amounts()
+
+        when:
+        amounts.properties = [ratio: '1280.5', total: '1.280,5', count: '1.280']
+
+        then:
+        amounts.ratio == 1280.5d
+        amounts.total == new BigDecimal('1280.5')
+        amounts.count == 1280
+
+        cleanup:
+        Locale.default = defaultLocale
     }
 
     void "test custom ValueConverter are ordered if defined with @Order"() {
