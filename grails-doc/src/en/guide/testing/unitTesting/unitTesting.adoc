@@ -153,7 +153,15 @@ Overriding `getConfigurationClasses` does not change what a test imports: it rep
 
 ==== Using more than one
 
-A test may use more than one of these. For a name declared by more than one, the one applied last wins: `beanRegistrar`, then `doWithSpring`, then the `beans` block, then a hand-written nested configuration class.
+A test may use more than one of these. They are applied in this order, and for a name declared by more than one, the one applied last wins:
+
+. a class the test imports
+. a hand-written nested configuration class
+. the `beans` block
+. `doWithSpring`
+. `beanRegistrar`
+
+So `beanRegistrar` wins over all the others, and an imported class gives way to all of them. The configuration classes of a test come after those of the test it extends, so a subclass's nested class wins over its base's `beans` block.
 
 A condition on one of the test's beans, such as `.conditionalOnMissingBean()` in the block or `@ConditionalOnMissingBean` on a nested class's method, is evaluated while the test's configuration is read. It sees what an application's configuration would see at that point: the `doWithSpring` and `beanRegistrar` beans of included plugins, which are registered first, and those of the test's configuration classes read before it. It does not see the beans `doWithSpring` or `beanRegistrar` register, which come afterwards, as an application's own `doWithSpring` and `beanRegistrar` do.
 
@@ -170,28 +178,42 @@ Closure doWithSpring() {{ ->
 
 NOTE: The syntax available in this closure is the same syntax that may be used in `grails-app/conf/spring/resources.groovy` for defining bean definitions.
 
-Moving these definitions to a `beans` block means rewriting them in the <<springdslAdditional,`beans` DSL>>: the bean builder's `name(Type, args...)` becomes `bean('name', Type)`, with a closure that constructs the bean when it takes arguments, and each `ref('other')` becomes a typed parameter of that closure.
+===== Moving from doWithSpring
 
-[source,groovy]
-----
-// doWithSpring
-Closure doWithSpring() {{ ->
-    namespaceCache(NamespaceCache, 'TEST-', 3600)
-    reportService(ReportService) {
-        reportCache = ref('reportCache')
-    }
-}}
+Most `doWithSpring` declarations have a direct counterpart in a `beans` block:
 
-// beans
-def beans = {
-    bean('namespaceCache', NamespaceCache) { new NamespaceCache('TEST-', 3600) }
-    bean('reportService', ReportService) { ReportCache reportCache ->
-        new ReportService(reportCache: reportCache)
-    }
-}
-----
+[cols="1,1"]
+|===
+|`doWithSpring` |`beans` block
+
+|`fooService(FooService)`
+|`bean(FooService)`
+
+|`reports(ReportService)`, a name that is not the type's
+|`bean('reports', ReportService)`
+
+|`ledger(Ledger, 'accounts', 12)`, constructor arguments
+|`bean('ledger', Ledger) { new Ledger('accounts', 12) }`
+
+|`office(Office) { clerk = ref('clerk') }`
+|`bean('office', Office) { Clerk clerk -> new Office(clerk: clerk) }`
+
+|`roleHierarchy(RoleHierarchyImpl) { bean -> bean.factoryMethod = 'fromHierarchy'; bean.constructorArgs = ['ROLE_ADMIN > ROLE_USER'] }`
+|`bean(RoleHierarchy) { RoleHierarchyImpl.fromHierarchy('ROLE_ADMIN > ROLE_USER') }`
+
+|`fileStorage(InstanceFactoryBean, [:] as FileStorage, FileStorage)`
+|`bean('fileStorage', FileStorage) { [:] as FileStorage }`
+|===
+
+A bean another bean needs is a typed closure parameter, as `clerk` is above: the parameter's type finds the bean, as for any `@Bean` method parameter.
+
+Unlike one an `InstanceFactoryBean` supplies, a stub returned by a bean body is a bean like any other: Spring post-processes it, so its `@Autowired` fields are injected.
+
+A test that replaced a bean's `environment` with a `MockEnvironment` sets the values in `doWithConfig` instead (see <<Manipulating Configuration>>), which reaches the Spring `Environment` the bean is given.
 
 A bean builder definition pasted into a test's `beans` block unchanged fails compilation, with a message showing the `beans` DSL declaration to write in its place, rather than registering nothing. A definition is recognised by its shape: a call whose first argument is a class, or whose closure calls `ref(...)`. A `beans` property that is not the DSL at all is left alone; if it holds calls of that shape, rename it.
+
+A bean body cannot use the test's own fields or methods, as the `beans` section above describes: pass what a stub needs through a closure parameter, or build it in the body.
 
 ==== resources.groovy
 
