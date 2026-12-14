@@ -18,6 +18,7 @@
  */
 package org.grails.compiler.injection
 
+import java.beans.Introspector
 import java.lang.reflect.Modifier
 import java.nio.charset.StandardCharsets
 
@@ -602,28 +603,33 @@ class GlobalGrailsClassInjectorTransformation implements ASTTransformation, Comp
 
     /**
      * The error for one bean builder definition, with the declaration to write in its place: exact
-     * for a type with constant constructor arguments, and with a body to fill in otherwise.
+     * for a type with no constructor arguments or with constant ones, and with a body to fill in otherwise.
+     * The type is left out where the beans DSL infers it: from the name, for {@code bean(Type)}, and from
+     * the construction a body ends in.
      */
     private static String beanBuilderMessage(MethodCallExpression definition) {
         String name = definition.methodAsString
         List<Expression> arguments = positionalArguments(definition)
         ClassNode type = beanType(arguments)
-        String typeName = type?.nameWithoutPackage ?: '<type>'
+        String typeName = type == null ? '<type>' : type.nameWithoutPackage.tokenize('$').last()
         List<Expression> constructorArguments = type == null ? [] : arguments.drop(1)
-        String declaration = "bean('${name}', ${typeName})"
+        String declaration
         if (!constructorArguments.isEmpty() &&
                 constructorArguments.every { Expression argument -> argument instanceof ConstantExpression }) {
             String renderedArguments = constructorArguments.collect { Expression argument ->
                 renderConstant((ConstantExpression) argument)
             }.join(', ')
-            declaration += " { new ${typeName}(${renderedArguments}) }"
-        } else if (type == null || !constructorArguments.isEmpty()) {
-            declaration += ' { ... }'
+            declaration = "bean('${name}') { new ${typeName}(${renderedArguments}) }"
+        } else if (type != null && constructorArguments.isEmpty()) {
+            declaration = Introspector.decapitalize(typeName) == name ? "bean(${typeName})" : "bean('${name}', ${typeName})"
+        } else {
+            declaration = "bean('${name}', ${typeName}) { ... }"
         }
         "${name}(...) is a bean builder definition, the syntax of doWithSpring and resources.groovy, which a " +
                 "unit test's 'beans' block does not read, so the bean would never be registered. Declare it with " +
                 "the beans DSL instead: ${declaration}. A bean's closure returns the bean, and takes each bean " +
-                'it needs as a typed closure parameter in place of ref(...). ' +
+                'it needs as a typed closure parameter in place of ref(...); .autowireByName() fills its properties ' +
+                'by name instead, as a Grails service is wired. ' +
                 "If this 'beans' property is not the beans DSL at all, rename it."
     }
 

@@ -611,6 +611,7 @@ class GlobalGrailsClassInjectorTransformationSpec extends Specification {
                     NamespaceCache(String prefix, int ttl) { }
                 }
                 class PlaceService { }
+                class ReportService { }
                 class PatientService {
                     def patientPermissionService
                 }
@@ -618,6 +619,7 @@ class GlobalGrailsClassInjectorTransformationSpec extends Specification {
                     def beans = {
                         namespaceCache(NamespaceCache, 'TEST-MONGO-', 3600)
                         placeService(PlaceService)
+                        reports(ReportService)
                         patientService(PatientService) {
                             patientPermissionService = ref('patientPermissionService')
                         }
@@ -630,13 +632,15 @@ class GlobalGrailsClassInjectorTransformationSpec extends Specification {
 
         then: "each definition is reported, rather than the block registering nothing"
             MultipleCompilationErrorsException e = thrown(MultipleCompilationErrorsException)
-            e.errorCollector.errorCount == 3
+            e.errorCollector.errorCount == 4
 
-        and: "with the beans DSL declaration to write in its place"
-            e.message.contains("bean('namespaceCache', NamespaceCache) { new NamespaceCache('TEST-MONGO-', 3600) }")
-            e.message.contains("bean('placeService', PlaceService)")
+        and: "with the beans DSL declaration to write in its place, the type left out where the DSL infers it"
+            e.message.contains("bean('namespaceCache') { new NamespaceCache('TEST-MONGO-', 3600) }")
+            e.message.contains('Declare it with the beans DSL instead: bean(PlaceService).')
+            e.message.contains("bean('reports', ReportService).")
             e.message.contains("bean('patientService', PatientService) { ... }")
             e.message.contains('in place of ref(...)')
+            e.message.contains('.autowireByName() fills its properties by name')
     }
 
     void "a bean builder definition with no type is recognised by the ref(...) in its body"() {

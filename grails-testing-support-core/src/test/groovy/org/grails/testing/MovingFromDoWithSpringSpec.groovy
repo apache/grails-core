@@ -78,8 +78,9 @@ class MovingFromDoWithSpringSpec extends Specification implements GrailsUnitTest
     def beans = {
         bean(Clerk)
         bean('frontDesk', Office)
-        bean('ledger', Ledger) { new Ledger('accounts', 12) }
+        bean('ledger') { new Ledger('accounts', 12) }
         bean('office', Office) { Clerk clerk -> new Office(clerk: clerk) }
+        bean('backOffice', Office).autowireByName()
         bean('officeZone', ZoneId) { ZoneId.of('UTC') }
         bean('stubbedStorage', FileStorage) { [store: { String name -> 'stub' }] as FileStorage }
         bean('fileStorage', FileStorage) { new StubFileStorage() }
@@ -92,7 +93,7 @@ class MovingFromDoWithSpringSpec extends Specification implements GrailsUnitTest
         applicationContext.getBean('frontDesk') instanceof Office
     }
 
-    void "constructor arguments go in the body"() {
+    void "constructor arguments go in the body, which gives the bean its type"() {
         when:
         Ledger ledger = applicationContext.getBean('ledger', Ledger)
 
@@ -101,9 +102,10 @@ class MovingFromDoWithSpringSpec extends Specification implements GrailsUnitTest
         ledger.pages == 12
     }
 
-    void "a reference to another bean is a typed closure parameter"() {
+    void "a reference to another bean is a typed closure parameter, or a property filled by name"() {
         expect:
         applicationContext.getBean('office', Office).clerk.is(applicationContext.getBean('clerk'))
+        applicationContext.getBean('backOffice', Office).clerk.is(applicationContext.getBean('clerk'))
     }
 
     void "a factory method is called in the body"() {

@@ -193,10 +193,10 @@ Most `doWithSpring` declarations have a direct counterpart in a `beans` block:
 |`bean('reports', ReportService)`
 
 |`ledger(Ledger, 'accounts', 12)`, constructor arguments
-|`bean('ledger', Ledger) { new Ledger('accounts', 12) }`
+|`bean('ledger') { new Ledger('accounts', 12) }`, the type taken from the construction
 
 |`office(Office) { clerk = ref('clerk') }`
-|`bean('office', Office) { Clerk clerk -> new Office(clerk: clerk) }`
+|`bean('office', Office) { Clerk clerk -> new Office(clerk: clerk) }`, or `bean(Office).autowireByName()`, which fills `clerk` by name
 
 |`roleHierarchy(RoleHierarchyImpl) { bean -> bean.factoryMethod = 'fromHierarchy'; bean.constructorArgs = ['ROLE_ADMIN > ROLE_USER'] }`
 |`bean(RoleHierarchy) { RoleHierarchyImpl.fromHierarchy('ROLE_ADMIN > ROLE_USER') }`
