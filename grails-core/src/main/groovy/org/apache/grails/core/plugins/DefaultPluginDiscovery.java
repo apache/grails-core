@@ -482,7 +482,7 @@ public class DefaultPluginDiscovery implements PluginDiscovery {
      *
      * @return {@code true} if at least one plugin was evicted in this pass
      */
-    private boolean applyEvictions() {
+    private boolean applyEvictions(Set<String> appliedEvictors) {
         var evictions = new LinkedHashMap<PluginInfo, String[]>();
         for (var plugin : plugins.values()) {
             if (plugin.getEvictions().length > 0) {
@@ -496,6 +496,7 @@ public class DefaultPluginDiscovery implements PluginDiscovery {
                 var evicted = plugins.remove(PluginUtils.normalizePluginName(name));
                 if (evicted != null) {
                     evictedAny = true;
+                    appliedEvictors.add(evictor.getName());
                     evictedPlugins.putIfAbsent(evicted.getName(), evicted);
                     excludedPlugins.add(new ExcludedPlugin(
                             evicted.getName(),
@@ -547,7 +548,8 @@ public class DefaultPluginDiscovery implements PluginDiscovery {
      * Evictions declared by active plugins are then applied; if any plugin is evicted, presence conditions
      * are re-converged against the remaining candidates so {@code @ConditionalOnMissingPlugin} and
      * {@code @ConditionalOnPlugin} reflect the evicted state. An oscillating cycle (for example two plugins
-     * each declaring {@code @ConditionalOnMissingPlugin} on the other) fails fast with a {@link PluginException}.</p>
+     * each declaring {@code @ConditionalOnMissingPlugin} on the other) or an evicting plugin that becomes
+     * inactive after its own evictions are applied fails fast with a {@link PluginException}.</p>
      */
     private void resolvePresenceConditionsAndEvictions(Environment environment, ClassLoader classLoader) {
         if (plugins.isEmpty()) {
@@ -564,13 +566,28 @@ public class DefaultPluginDiscovery implements PluginDiscovery {
         ResourceLoader resourceLoader = new DefaultResourceLoader(classLoader);
         MetadataReaderFactory metadataReaderFactory = new CachingMetadataReaderFactory(resourceLoader);
         Map<String, String> finalExclusionReasons = new LinkedHashMap<>();
+        Set<String> appliedEvictors = new LinkedHashSet<>();
 
         boolean evictedAny;
         do {
             finalExclusionReasons = convergePluginPresenceConditions(
                     allCandidates, environment, classLoader, resourceLoader, metadataReaderFactory);
-            evictedAny = applyEvictions();
+            evictedAny = applyEvictions(appliedEvictors);
         } while (evictedAny);
+
+        List<String> inactiveEvictors = new ArrayList<>();
+        for (String evictorName : appliedEvictors) {
+            if (!plugins.containsKey(evictorName)) {
+                inactiveEvictors.add(evictorName);
+            }
+        }
+        if (!inactiveEvictors.isEmpty()) {
+            initialized = false;
+            throw new PluginException("Circular @ConditionalOnPlugin/@ConditionalOnMissingPlugin and eviction " +
+                    "dependency among Grails plug-ins: " + inactiveEvictors + " evicted another plugin but ended up " +
+                    "inactive after re-evaluating plugin presence conditions. Break the cycle so evicting plugins " +
+                    "remain active.");
+        }
 
         for (Map.Entry<String, PluginInfo> entry : allCandidates.entrySet()) {
             String name = entry.getKey();

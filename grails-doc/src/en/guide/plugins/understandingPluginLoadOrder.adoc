@@ -185,6 +185,7 @@ Conditions are evaluated during plugin discovery from bytecode metadata before t
 * Bean-level conditions (`@ConditionalOnBean`, `@ConditionalOnMissingBean`, `@ConditionalOnSingleCandidate`, or any `ConfigurationCondition` in the `REGISTER_BEAN` phase) are rejected on `Plugin` classes because plugin discovery runs before the bean factory is populated; place those on the plugin's `beans` block or `@AutoConfiguration` class instead.
 * `@ConditionalOnProperty` on a `Plugin` class evaluates against application configuration (`application.yml`, `application.groovy`, environment variables, and system properties), because plugin `plugin.yml` files are loaded after discovery determines which plugins are active.
 * If another plugin declares `dependsOn` on a plugin disabled by `@Conditional`, startup stops with an error naming the unmet dependency and why its condition did not match.
+* `@ConditionalOnPlugin`, `@ConditionalOnMissingPlugin`, and `evict` are resolved to an order-independent fixed point: evicted plugins are treated as absent by presence conditions and `requires` (while `dependsOn` on an evicted plugin still resolves via the evicting plugin). An oscillating presence-condition cycle or an evicting plugin that becomes inactive after its evictions are applied stops startup with a `PluginException`.
 
 ==== Observability, Diagnostics, and AOT
 

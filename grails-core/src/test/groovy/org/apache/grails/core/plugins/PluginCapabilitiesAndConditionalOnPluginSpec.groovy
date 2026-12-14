@@ -335,6 +335,81 @@ class PluginCapabilitiesAndConditionalOnPluginSpec extends Specification {
         gcl.close()
     }
 
+    def 'evicting plugin that becomes inactive via @ConditionalOnPlugin on its own eviction target fails fast'() {
+        given:
+        def gcl = new GroovyClassLoader(getClass().classLoader)
+        def victim = gcl.parseClass('''
+            import grails.plugins.Plugin
+            import grails.plugins.metadata.GrailsPluginDescriptor
+
+            @GrailsPluginDescriptor
+            class VictimTargetGrailsPlugin extends Plugin {}
+        ''')
+        def evictor = gcl.parseClass('''
+            import grails.plugins.Plugin
+            import grails.plugins.condition.ConditionalOnPlugin
+            import grails.plugins.metadata.GrailsPluginDescriptor
+
+            @GrailsPluginDescriptor(evict = ['victimTarget'])
+            @ConditionalOnPlugin('victimTarget')
+            class SelfNegatingEvictorGrailsPlugin extends Plugin {}
+        ''')
+        def discovery = directDiscovery(victim, evictor)
+
+        when:
+        discovery.init(new StandardEnvironment())
+
+        then:
+        def e = thrown(PluginException)
+        e.message.contains('selfNegatingEvictor')
+        e.message.contains('Circular')
+
+        cleanup:
+        gcl.close()
+    }
+
+    def 'evicting plugin that becomes inactive transitively through @ConditionalOnMissingPlugin fails fast'() {
+        given:
+        def gcl = new GroovyClassLoader(getClass().classLoader)
+        def target = gcl.parseClass('''
+            import grails.plugins.Plugin
+            import grails.plugins.metadata.GrailsPluginDescriptor
+
+            @GrailsPluginDescriptor
+            class TransitiveTargetGrailsPlugin extends Plugin {}
+        ''')
+        def fallback = gcl.parseClass('''
+            import grails.plugins.Plugin
+            import grails.plugins.condition.ConditionalOnMissingPlugin
+            import grails.plugins.metadata.GrailsPluginDescriptor
+
+            @GrailsPluginDescriptor
+            @ConditionalOnMissingPlugin('transitiveTarget')
+            class TransitiveFallbackGrailsPlugin extends Plugin {}
+        ''')
+        def evictor = gcl.parseClass('''
+            import grails.plugins.Plugin
+            import grails.plugins.condition.ConditionalOnMissingPlugin
+            import grails.plugins.metadata.GrailsPluginDescriptor
+
+            @GrailsPluginDescriptor(evict = ['transitiveTarget'])
+            @ConditionalOnMissingPlugin('transitiveFallback')
+            class TransitiveEvictorGrailsPlugin extends Plugin {}
+        ''')
+        def discovery = directDiscovery(target, fallback, evictor)
+
+        when:
+        discovery.init(new StandardEnvironment())
+
+        then:
+        def e = thrown(PluginException)
+        e.message.contains('transitiveEvictor')
+        e.message.contains('Circular')
+
+        cleanup:
+        gcl.close()
+    }
+
     private static DefaultPluginDiscovery directDiscovery(Class<?>... classes) {
         new DefaultPluginDiscovery(classes).tap {
             loadPluginsFromClasspath = false
