@@ -48,10 +48,11 @@ import org.gradle.api.tasks.TaskAction
  * bundled component that is not licensed under the Apache License, Version 2.0, with its version and license,
  * followed by the license texts of those whose jars carry no license file.
  *
- * <p>The components and their licenses come from the CycloneDX SBOM of the project whose runtime classpath is
- * bundled. The build fails when such a component carries no license file and no license text is given for it, when
- * the SBOM gives a bundled component no license, and when a license text is given that no such component needs, so
- * the LICENSE keeps describing what the distribution bundles.</p>
+ * <p>The components are the modules of the bundled classpath, and their licenses come from a CycloneDX SBOM. The
+ * build fails when the SBOM does not list a bundled component or gives it no license, when such a component carries
+ * no license file and no license text is given for it, when a license text is blank, and when a license text is given
+ * that no such component needs, so the LICENSE keeps describing what the distribution bundles. A license file that
+ * holds only white space does not count.</p>
  */
 @CompileStatic
 @CacheableTask
@@ -68,20 +69,20 @@ abstract class BundledLicensesTask extends DefaultTask {
     ]
 
     /**
-     * The CycloneDX SBOM of the project whose runtime classpath is bundled.
+     * A CycloneDX SBOM that lists the bundled components with their licenses.
      */
     @InputFile
     @PathSensitive(PathSensitivity.NONE)
     abstract RegularFileProperty getSbom()
 
     /**
-     * The resolved artifacts of the bundled runtime classpath, set by {@link #bundle(ArtifactCollection)}.
+     * The resolved artifacts of the bundled classpath, set by {@link #bundle(ArtifactCollection)}.
      */
     @Internal
     abstract SetProperty<ResolvedArtifactResult> getArtifacts()
 
     /**
-     * The files of the bundled runtime classpath, set by {@link #bundle(ArtifactCollection)}.
+     * The files of the bundled classpath, set by {@link #bundle(ArtifactCollection)}.
      */
     @InputFiles
     @PathSensitive(PathSensitivity.NAME_ONLY)
@@ -98,7 +99,7 @@ abstract class BundledLicensesTask extends DefaultTask {
     abstract RegularFileProperty getOutputFile()
 
     /**
-     * Sets the bundled runtime classpath.
+     * Sets the bundled classpath.
      *
      * @param artifacts the artifacts of the configuration that is bundled
      */
@@ -109,16 +110,24 @@ abstract class BundledLicensesTask extends DefaultTask {
 
     @TaskAction
     void writeLicenses() {
-        final components = readComponents()
-        final errors = components.findAll { !it.license }.collect {
-            "The SBOM gives $it no license.".toString()
+        final listed = readListedComponents()
+        final errors = new ArrayList<String>()
+        final components = bundledComponents()
+        components.each { component ->
+            if (!listed.containsKey(component.coordinates)) {
+                errors << "$component is bundled, but the SBOM does not list it.".toString()
+                return
+            }
+            component.license = listed[component.coordinates]
+            if (!component.license) {
+                errors << "The SBOM gives $component no license.".toString()
+            }
         }
 
         final otherLicensed = components.findAll { it.license && it.license != 'Apache-2.0' }
-        final withLicenseFile = modulesWithLicenseFile()
         final texts = licenseTexts.get()
         final textsUsed = new LinkedHashMap<String, List<BundledComponent>>()
-        otherLicensed.findAll { !(it.coordinates in withLicenseFile) }.each { component ->
+        otherLicensed.findAll { !it.carriesLicenseFile }.each { component ->
             final key = [component.module, component.group].find { texts.containsKey(it) }
             if (key) {
                 textsUsed.computeIfAbsent(key) { [] } << component
@@ -126,6 +135,9 @@ abstract class BundledLicensesTask extends DefaultTask {
                 errors << ("$component is licensed under ${component.license}, but its jar carries no license file " +
                         "and no license text is given for ${component.module}.").toString()
             }
+        }
+        texts.findAll { !it.value?.trim() }.keySet().each {
+            errors << "The license text given for $it is blank.".toString()
         }
         (texts.keySet() - textsUsed.keySet()).each {
             errors << ("A license text is given for $it, but no bundled component of it needs one: " +
@@ -139,15 +151,28 @@ abstract class BundledLicensesTask extends DefaultTask {
         outputFile.get().asFile.setText(render(otherLicensed, textsUsed, texts), 'UTF-8')
     }
 
-    private List<BundledComponent> readComponents() {
+    // the license of each component the SBOM lists, by group:name:version
+    private Map<String, String> readListedComponents() {
         final bom = new JsonSlurper().parse(sbom.get().asFile) as Map
         final components = (bom.components ?: []) as List<Map>
-        components.findAll { (it['bom-ref'] as String)?.contains('type=jar') }.collect { Map component ->
+        components.findAll { (it['bom-ref'] as String)?.contains('type=jar') }.collectEntries { Map component ->
+            ["$component.group:$component.name:$component.version".toString(), licenseOf(component)]
+        } as Map<String, String>
+    }
+
+    // the modules of the bundled classpath; the projects of the build are left out, as they are under the Apache License
+    private List<BundledComponent> bundledComponents() {
+        final modules = artifacts.get().findAll { ResolvedArtifactResult artifact ->
+            artifact.id.componentIdentifier instanceof ModuleComponentIdentifier
+        }.groupBy { ResolvedArtifactResult artifact ->
+            artifact.id.componentIdentifier as ModuleComponentIdentifier
+        }
+        modules.collect { ModuleComponentIdentifier id, List<ResolvedArtifactResult> moduleArtifacts ->
             new BundledComponent(
-                    group: component.group as String,
-                    name: component.name as String,
-                    version: component.version as String,
-                    license: licenseOf(component)
+                    group: id.group,
+                    name: id.module,
+                    version: id.version,
+                    carriesLicenseFile: moduleArtifacts.any { carriesLicenseFile(it.file) }
             )
         }.sort { it.toString() }
     }
@@ -161,22 +186,14 @@ abstract class BundledLicensesTask extends DefaultTask {
         return (license?.id ?: license?.name ?: licenses.first().expression) as String
     }
 
-    private Set<String> modulesWithLicenseFile() {
-        artifacts.get().findAll { ResolvedArtifactResult artifact ->
-            artifact.id.componentIdentifier instanceof ModuleComponentIdentifier && carriesLicenseFile(artifact.file)
-        }.collect { ResolvedArtifactResult artifact ->
-            final id = artifact.id.componentIdentifier as ModuleComponentIdentifier
-            "$id.group:$id.module:$id.version".toString()
-        } as Set<String>
-    }
-
     private static boolean carriesLicenseFile(File jar) {
         if (!jar.file) {
             return false
         }
         return new ZipFile(jar).withCloseable { ZipFile zip ->
             zip.entries().toList().any { entry ->
-                !entry.directory && LICENSE_FILE_PATTERNS.any { it.matcher(entry.name).matches() }
+                !entry.directory && LICENSE_FILE_PATTERNS.any { it.matcher(entry.name).matches() } &&
+                        zip.getInputStream(entry).getText('UTF-8').trim()
             }
         }
     }
@@ -208,6 +225,7 @@ abstract class BundledLicensesTask extends DefaultTask {
         String name
         String version
         String license
+        boolean carriesLicenseFile
 
         String getModule() {
             "$group:$name"
