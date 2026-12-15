@@ -256,6 +256,9 @@ public class HibernateEventListener extends AbstractHibernateEventListener {
      */
     private static void nameConnection(ClosureEventListener listener, String connectionName) {
         Field field = ReflectionUtils.findField(ClosureEventListener.class, "connectionName");
+        if (field == null) {
+            throw new IllegalStateException("ClosureEventListener has no connectionName field to name the connection of the validation at a flush");
+        }
         ReflectionUtils.makeAccessible(field);
         ReflectionUtils.setField(field, listener, connectionName);
     }
