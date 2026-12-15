@@ -256,7 +256,7 @@ class SimpleMapQuery extends Query {
             }
         },
         (Query.IsNull): { allEntities, Association association, Query.IsNull eq, Closure function = { it } ->
-            queryAssociation(allEntities, association) {
+            queryAssociation(allEntities, association, true) {
                 function(resolveIfEmbedded(eq.property, it)) == null
             }
         },
@@ -315,12 +315,20 @@ class SimpleMapQuery extends Query {
     ]
 
     protected queryAssociation(allEntities, Association association, Closure callable) {
+        queryAssociation(allEntities, association, false, callable)
+    }
+
+    protected queryAssociation(allEntities, Association association, boolean matchesAbsentEmbedded, Closure callable) {
         allEntities?.findAll {
             def propertyName = association.name
             if (association instanceof Embedded) {
                 def embedded = it.value[propertyName]
                 if (embedded != null) {
                     callable.call(embedded)
+                }
+                else {
+                    // an embedded object that is absent has a null in every one of its properties
+                    matchesAbsentEmbedded
                 }
             }
             else if (association instanceof ToOne) {
