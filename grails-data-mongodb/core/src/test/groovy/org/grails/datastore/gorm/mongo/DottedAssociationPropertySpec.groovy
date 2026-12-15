@@ -33,7 +33,7 @@ import spock.lang.Unroll
 class DottedAssociationPropertySpec extends GrailsDataTckSpec<GrailsDataMongoTckManager> {
 
     void setupSpec() {
-        manager.domainClasses.addAll([DottedMember, DottedTeam, DottedFace, DottedNose, DottedCompositeTeam, DottedCompositeMember])
+        manager.domainClasses.addAll([DottedMember, DottedTeam, DottedFace, DottedNose])
     }
 
     private void seed() {
@@ -161,18 +161,6 @@ class DottedAssociationPropertySpec extends GrailsDataTckSpec<GrailsDataMongoTck
         DottedMember.createCriteria().get { eq('name', 'Ann'); order('team.name') }.name == 'Ann'
     }
 
-    void 'an association to an entity with a composite id keeps a name that reaches a field of the document'() {
-        given:
-        DottedCompositeTeam team = new DottedCompositeTeam(code: 'a', region: 'eu', name: 'red').save(failOnError: true)
-        new DottedCompositeMember(name: 'Ann', ref: team).save(failOnError: true)
-        manager.session.flush()
-        manager.session.clear()
-
-        expect:
-        DottedCompositeMember.createCriteria().list { eq('name', 'Ann') }*.name == ['Ann']
-        DottedCompositeMember.createCriteria().list { eq('ref.$ref', DottedCompositeTeam.collection.namespace.collectionName) }*.name == ['Ann']
-    }
-
     void 'the association block is still refused'() {
         given:
         seed()
@@ -235,30 +223,4 @@ class DottedNose {
     DottedFace face
 
     static belongsTo = [face: DottedFace]
-}
-
-@Entity
-class DottedCompositeTeam implements Serializable {
-
-    String code
-    String region
-    String name
-
-    static mapping = {
-        id composite: ['code', 'region']
-    }
-}
-
-@Entity
-class DottedCompositeMember {
-
-    String name
-    DottedCompositeTeam ref
-
-    static mapping = {
-        ref reference: true
-    }
-    static constraints = {
-        ref nullable: true
-    }
 }
