@@ -1038,7 +1038,8 @@ Grails 7.0.18 manages Log4j 2.25.6, which changes the Java serialized form of `L
 
 - A criteria query, a detached criteria or a `where` query that names a property of an association with a dotted name, as in `eq('team.name', 'red')` or `eq('team.id', id)`, now throws `UnsupportedOperationException` as of Grails 7.0.19. Before, it matched no instance (`eq`, `inList`) or every instance (`ne`, `isNull`) with no error, because the name was sent to the server as a field of the document.
 - MongoDB does not join, so look for such names in a query on a MongoDB domain class and restrict by the association itself, as in `eq('team', team)`.
-- A dotted name that reaches a field of the document, such as the property of an embedded value, `eq('address.city', 'Paris')`, is not affected.
+- A sort by such a name, `list(sort: 'team.name')` or `order('team.name')` in a criteria query, returned every instance unsorted and now throws too. Search for a `sort` that a list page takes from the request, and for the values it accepts.
+- A dotted name that reaches a field of the document is not affected: the property of an embedded value, `eq('address.city', 'Paris')`, the parts of a reference, `eq('ref.$id', id)`, or an element of a collection, `eq('teams.0', id)`.
 
 # After the Upgrade
 

@@ -39,8 +39,10 @@ class DottedAssociationPropertySpec extends GrailsDataTckSpec<GrailsDataMongoTck
     private void seed() {
         DottedTeam red = new DottedTeam(name: 'red').save(failOnError: true)
         DottedTeam blue = new DottedTeam(name: 'blue').save(failOnError: true)
-        new DottedMember(name: 'Ann', team: red, address: new DottedAddress(city: 'Paris')).save(failOnError: true)
-        new DottedMember(name: 'Bob', team: blue, address: new DottedAddress(city: 'Rome')).save(failOnError: true)
+        new DottedMember(name: 'Ann', team: red, ref: red, address: new DottedAddress(city: 'Paris'), teams: [red, blue])
+                .save(failOnError: true)
+        new DottedMember(name: 'Bob', team: blue, ref: blue, address: new DottedAddress(city: 'Rome'), teams: [blue, red])
+                .save(failOnError: true)
         new DottedMember(name: 'Cleo').save(failOnError: true)
         manager.session.flush()
         manager.session.clear()
@@ -84,6 +86,43 @@ class DottedAssociationPropertySpec extends GrailsDataTckSpec<GrailsDataMongoTck
         DottedMember.createCriteria().list { eq('name', 'Bob') }*.name == ['Bob']
     }
 
+    void 'a name that starts at an association and reaches a field of the document keeps working'() {
+        given:
+        seed()
+        DottedTeam red = DottedTeam.findByName('red')
+        String collection = DottedTeam.collection.namespace.collectionName
+
+        expect:
+        DottedMember.createCriteria().list { eq('ref.$id', red.id) }*.name == ['Ann']
+        new DetachedCriteria(DottedMember).build { eq('ref.$id', red.id) }.list()*.name == ['Ann']
+        DottedMember.createCriteria().list { eq('ref.$ref', collection) }*.name.sort() == ['Ann', 'Bob']
+        DottedMember.createCriteria().list { eq('teams.0', red.id) }*.name == ['Ann']
+        DottedMember.createCriteria().list { order('ref.$id', 'desc') }*.name.take(2) == ['Bob', 'Ann']
+    }
+
+    @Unroll
+    void 'a sort by #sort is refused'() {
+        given:
+        seed()
+
+        when:
+        if (form == 'list') {
+            DottedMember.list(sort: sort)
+        }
+        else {
+            DottedMember.createCriteria().list { order(sort) }
+        }
+
+        then:
+        UnsupportedOperationException error = thrown()
+        error.message.contains(sort)
+
+        where:
+        form       | sort
+        'list'     | 'team.name'
+        'criteria' | 'team.name'
+    }
+
     void 'the association block is still refused'() {
         given:
         seed()
@@ -101,11 +140,17 @@ class DottedMember {
 
     String name
     DottedTeam team
+    DottedTeam ref
     DottedAddress address
 
+    static hasMany = [teams: DottedTeam]
     static embedded = ['address']
+    static mapping = {
+        ref reference: true
+    }
     static constraints = {
         team nullable: true
+        ref nullable: true
         address nullable: true
     }
 }
