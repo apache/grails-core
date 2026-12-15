@@ -1036,7 +1036,7 @@ Grails 7.0.18 manages Log4j 2.25.6, which changes the Java serialized form of `L
 
 ## GORM: an aggregate on the right of a data service @Where comparison runs as a subquery
 
-A comparison with an aggregate of the entity, such as `qty > avg(qty)`, in the `@Where` of a data service now runs the aggregate as a subquery over the entity, as the same comparison in a `where` query does, with `avg`, `max`, `min`, `sum` and `count`. As of 7.0.18 a method that uses one returns what the same `where` query returns. No setting is needed, and none keeps the earlier result: the `where` API already ran these comparisons, and the earlier results contradicted the call.
+A comparison with an aggregate of the entity, such as `qty > avg(qty)`, in the `@Where` of a data service now runs the aggregate as a subquery over the entity, as the same comparison in a `where` query does, with `avg`, `max`, `min`, `sum` and `count`. As of 7.0.19 a method that uses one returns what the same `where` query returns. No setting is needed, and none keeps the earlier result: the `where` API already ran these comparisons, and the earlier results contradicted the call.
 
 - Search the `@Where` annotations of data services for a comparison whose right side is `avg`, `max`, `min`, `sum` or `count` of a property.
 - With GORM for Hibernate 5, a method that finds, lists or counts threw an `SQLGrammarException` before and now runs. A delete method with such a comparison still fails.
