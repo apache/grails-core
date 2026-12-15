@@ -647,10 +647,10 @@ The cache annotations and `GrailsCacheAdminService` cache with the bean named `g
 
 ## Pages Are Compiled Again Only for Changes They Can See
 
-`compileGroovyPages` and `compileWebappGroovyPages` compare the application's own classes by their ABI, so a change to a method body or a private member no longer compiles every page again, and `generateScaffoldedViews` no longer expands every scaffolded page again. Libraries, Groovy and the page compiler are still compared by content, as is the whole output of the `ast` source set (its classes, and the resources that register its transformations and extension modules), every file of the application's classes directories other than a class, and so are all of the application's classes when it has a `grails-app/conf/application.groovy`.
+`compileGroovyPages` and `compileWebappGroovyPages` compare the application's own classes by their ABI, so a change to a method body or a private member no longer compiles every page again, and `generateScaffoldedViews` no longer expands every scaffolded page again. The libraries other projects of the build supply, such as its plugins, are compared the same way, unless one of them has code that runs while pages are compiled (an AST transformation, a page injector, a macro, a type checking extension) or the project has an `ast` source set or an `application.groovy`. Libraries from outside the build, Groovy and the page compiler are still compared by content, as is the whole output of the `ast` source set (its classes, and the resources that register its transformations and extension modules), every file of the application's classes directories other than a class, and so are all of the application's classes when it has a `grails-app/conf/application.groovy`.
 
 - Search the main sources for classes implementing `ASTTransformation` that the pages apply. Move them to `src/ast` or a library to have the pages compiled again when only what they do changes; one in the main sources is compared by its ABI only, and its pages keep the previous result until a change they can see, or a `clean`.
-- A `GroovyPageForkCompileTask` the build registers itself still compares its whole `classpath` by content unless it sets `projectClasses`.
+- A `GroovyPageForkCompileTask` the build registers itself still compares its whole `classpath` by content unless it sets `projectClasses` and `projectLibraries`.
 
 # Grails 9.0.0
 

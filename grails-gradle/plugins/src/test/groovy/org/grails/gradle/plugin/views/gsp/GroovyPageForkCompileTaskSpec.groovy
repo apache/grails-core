@@ -42,5 +42,6 @@ class GroovyPageForkCompileTaskSpec extends Specification {
         then:
             task.classpathLayout == []
             task.libraryGaps == []
+            task.projectLibraryFiles == []
     }
 }

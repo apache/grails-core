@@ -32,6 +32,9 @@ import org.grails.gradle.plugin.core.GradleSpecification
  * leaves them as they were. The project's AST transformations run while the pages are compiled, so a
  * change to what one does, or to a resource of theirs that registers one, compiles the pages again.</p>
  *
+ * <p>The libraries other projects of the build supply are read the same way, as long as none of their
+ * code can run while the pages are compiled.</p>
+ *
  * @since 9.0
  */
 class GroovyPageCompileAvoidanceFunctionalSpec extends GradleSpecification {
@@ -455,6 +458,207 @@ class GroovyPageCompileAvoidanceFunctionalSpec extends GradleSpecification {
         then: 'what the configuration computes may have changed, so the pages are compiled again'
         result.task(':compileGroovy').outcome == TaskOutcome.SUCCESS
         result.task(':compileGroovyPages').outcome == TaskOutcome.SUCCESS
+    }
+
+    def "a change to a library of the build that a page cannot see leaves the pages as they were"() {
+        given:
+        projectWithLibraries()
+        compile('compileGroovyPages')
+
+        when: 'a method body changes, and a private method is added'
+        write('shelves/src/main/groovy/Rack.groovy', '''
+            class Rack {
+                String label() { 'rack ' + size() }
+                private int size() { 3 }
+            }
+        ''')
+        BuildResult result = compile('compileGroovyPages')
+
+        then: 'the library is built again, and the pages are not'
+        result.task(':shelves:compileGroovy').outcome == TaskOutcome.SUCCESS
+        result.task(':compileGroovyPages').outcome == TaskOutcome.UP_TO_DATE
+
+        and: 'the libraries are read when the pages are fingerprinted, not as the build is configured'
+        result.output.contains('Configuration cache entry reused')
+    }
+
+    def "a change to a library of the build that a page can see compiles the pages again"() {
+        given:
+        projectWithLibraries()
+        compile('compileGroovyPages')
+
+        when: 'a public method is added'
+        write('shelves/src/main/groovy/Rack.groovy', '''
+            class Rack {
+                String label() { 'rack' }
+                int capacity() { 3 }
+            }
+        ''')
+        BuildResult result = compile('compileGroovyPages')
+
+        then:
+        result.task(':compileGroovyPages').outcome == TaskOutcome.SUCCESS
+    }
+
+    def "a library of the build is compared the same way as an archive and as a directory: #packaging"() {
+        given: 'a classpath with the library in the form the build gives it'
+        projectWithLibraries()
+        new File(projectDir, 'build.gradle').append("""
+            configurations.compileClasspath.attributes {
+                attribute(LibraryElements.LIBRARY_ELEMENTS_ATTRIBUTE, objects.named(LibraryElements, '${elements}'))
+            }
+            tasks.named('compileGroovyPages') {
+                def libraries = projectLibraries
+                doLast { println "SHELVES=\${libraries.files.find { it.path.contains('shelves') }.name.endsWith('.jar') ? 'archive' : 'directory'}" }
+            }
+        """)
+        BuildResult first = compile('compileGroovyPages')
+        assert first.output.contains("SHELVES=${packaging}")
+
+        when:
+        write('shelves/src/main/groovy/Rack.groovy', "class Rack { String label() { 'another rack' } }")
+        BuildResult body = compile('compileGroovyPages')
+
+        then:
+        body.task(':shelves:compileGroovy').outcome == TaskOutcome.SUCCESS
+        body.task(':compileGroovyPages').outcome == TaskOutcome.UP_TO_DATE
+
+        when:
+        write('shelves/src/main/groovy/Rack.groovy', "class Rack { String label() { 'another rack' }; int capacity() { 3 } }")
+        BuildResult signature = compile('compileGroovyPages')
+
+        then:
+        signature.task(':compileGroovyPages').outcome == TaskOutcome.SUCCESS
+
+        where:
+        packaging   | elements
+        'archive'   | 'jar'
+        'directory' | 'classes'
+    }
+
+    def "a file of a library of the build has the pages compiled again where a compilation reads it: #path"() {
+        given:
+        projectWithLibraries()
+        // in a form each can be loaded in, an extension module's descriptor being properties
+        write("shelves/src/main/resources/${path}", 'moduleName=shelves\nmoduleVersion=1')
+        compile('compileGroovyPages')
+
+        when:
+        write("shelves/src/main/resources/${path}", 'moduleName=shelves\nmoduleVersion=2')
+        BuildResult result = compile('compileGroovyPages')
+
+        then:
+        result.task(':shelves:jar').outcome == TaskOutcome.SUCCESS
+        result.task(':compileGroovyPages').outcome == outcome
+
+        where:
+        path                                                        | outcome
+        'META-INF/groovy/org.codehaus.groovy.runtime.ExtensionModule' | TaskOutcome.SUCCESS
+        'META-INF/grails-plugin.xml'                                | TaskOutcome.SUCCESS
+        'checks/Extension.groovy'                                   | TaskOutcome.SUCCESS
+        'META-INF/assets/shelf.js'                                  | TaskOutcome.UP_TO_DATE
+        'META-INF/static/shelf.css'                                 | TaskOutcome.UP_TO_DATE
+        'gsp_shelves_rack_html.data'                                | TaskOutcome.UP_TO_DATE
+        'gsp_shelves_rack_linenumbers.data'                         | TaskOutcome.UP_TO_DATE
+        'gsp/views.properties'                                      | TaskOutcome.UP_TO_DATE
+    }
+
+    def "a library of the build with an AST transformation has them all compared by content"() {
+        given: 'a transformation in one library, which can call what another has'
+        projectWithLibraries()
+        write('stamps/src/main/groovy/StampTransformation.groovy', transformation('one'))
+        compile('compileGroovyPages')
+
+        when: 'a method body of the transformation changes'
+        write('stamps/src/main/groovy/StampTransformation.groovy', transformation('two'))
+        BuildResult own = compile('compileGroovyPages')
+
+        then: 'its ABI is the same, and the pages are compiled again all the same'
+        own.task(':compileGroovyPages').outcome == TaskOutcome.SUCCESS
+
+        when: 'a method body of the other library changes'
+        write('shelves/src/main/groovy/Rack.groovy', "class Rack { String label() { 'another rack' } }")
+        BuildResult other = compile('compileGroovyPages')
+
+        then:
+        other.task(':shelves:compileGroovy').outcome == TaskOutcome.SUCCESS
+        other.task(':compileGroovyPages').outcome == TaskOutcome.SUCCESS
+    }
+
+    def "code of the project that runs while the pages are compiled has the libraries of the build compared by content: #code"() {
+        given:
+        projectWithLibraries()
+        if (code == 'an AST transformation') {
+            astSourceSet()
+            write('src/ast/groovy/Stamp.groovy', "class Stamp { String stamp() { 'one' } }")
+        }
+        else {
+            write('grails-app/conf/application.groovy', "grails.views.gsp.codecs.expression = 'html'")
+        }
+        compile('compileGroovyPages')
+
+        when: 'a method body it can call changes'
+        write('shelves/src/main/groovy/Rack.groovy', "class Rack { String label() { 'another rack' } }")
+        BuildResult result = compile('compileGroovyPages')
+
+        then:
+        result.task(':shelves:compileGroovy').outcome == TaskOutcome.SUCCESS
+        result.task(':compileGroovyPages').outcome == TaskOutcome.SUCCESS
+
+        where:
+        code << ['an AST transformation', 'an application.groovy']
+    }
+
+    def "libraries of the build that change places on the classpath have the pages compiled again"() {
+        given:
+        projectWithLibraries()
+        compile('compileGroovyPages')
+
+        when: 'the one a class both have is loaded from is another'
+        new File(projectDir, 'build.gradle').append('''
+            tasks.named('compileGroovyPages') {
+                def libraries = classpath
+                def stamps = project(':stamps').layout.buildDirectory.dir('libs').get().asFile.path
+                classpath = files({ libraries.files.sort(false) { it.path.startsWith(stamps) ? 0 : 1 } }).builtBy(libraries)
+            }
+        ''')
+        BuildResult result = compile('compileGroovyPages')
+
+        then:
+        result.task(':compileGroovy').outcome == TaskOutcome.UP_TO_DATE
+        result.task(':compileGroovyPages').outcome == TaskOutcome.SUCCESS
+    }
+
+    /** The project with two others of its build it depends on, {@code shelves} ahead of {@code stamps}. */
+    private void projectWithLibraries() {
+        project()
+        new File(projectDir, 'settings.gradle').append("\ninclude 'shelves', 'stamps'\n")
+        new File(projectDir, 'build.gradle').append('''
+            dependencies {
+                implementation project(':shelves')
+                implementation project(':stamps')
+            }
+        ''')
+        ['shelves', 'stamps'].each { String library ->
+            // java-library offers the class directories beside the archive
+            write("${library}/build.gradle", "plugins { id 'groovy'; id 'java-library' }\ndependencies { implementation localGroovy() }")
+        }
+        write('shelves/src/main/groovy/Rack.groovy', "class Rack { String label() { 'rack' } }")
+        write('stamps/src/main/groovy/Ink.groovy', "class Ink { String colour() { 'blue' } }")
+    }
+
+    private static String transformation(String stamp) {
+        """
+            import org.codehaus.groovy.ast.ASTNode
+            import org.codehaus.groovy.control.CompilePhase
+            import org.codehaus.groovy.control.SourceUnit
+            import org.codehaus.groovy.transform.ASTTransformation
+            import org.codehaus.groovy.transform.GroovyASTTransformation
+            @GroovyASTTransformation(phase = CompilePhase.CANONICALIZATION)
+            class StampTransformation implements ASTTransformation {
+                void visit(ASTNode[] nodes, SourceUnit source) { println '${stamp}' }
+            }
+        """
     }
 
     private void project() {

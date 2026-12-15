@@ -1,0 +1,140 @@
+/*
+ *  Licensed to the Apache Software Foundation (ASF) under one
+ *  or more contributor license agreements.  See the NOTICE file
+ *  distributed with this work for additional information
+ *  regarding copyright ownership.  The ASF licenses this file
+ *  to you under the Apache License, Version 2.0 (the
+ *  "License"); you may not use this file except in compliance
+ *  with the License.  You may obtain a copy of the License at
+ *
+ *    https://www.apache.org/licenses/LICENSE-2.0
+ *
+ *  Unless required by applicable law or agreed to in writing,
+ *  software distributed under the License is distributed on an
+ *  "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY
+ *  KIND, either express or implied.  See the License for the
+ *  specific language governing permissions and limitations
+ *  under the License.
+ */
+package org.grails.gradle.plugin.views.gsp
+
+import java.nio.charset.StandardCharsets
+import java.security.MessageDigest
+import java.util.zip.ZipEntry
+import java.util.zip.ZipException
+import java.util.zip.ZipFile
+
+import groovy.transform.CompileStatic
+import groovy.transform.PackageScope
+
+/**
+ * Reads the libraries other projects of the build supply for what their ABI leaves out of a page
+ * compilation: the files other than classes, and, where code of a library can run while the pages are
+ * compiled, the classes by content.
+ *
+ * @since 9.0
+ */
+@CompileStatic
+@PackageScope
+class ProjectLibraryFiles {
+
+    /** Registers the global AST transformations of a library, which run on every page. */
+    private static final String TRANSFORMATION_REGISTRATION = 'META-INF/services/org.codehaus.groovy.transform.ASTTransformation'
+
+    /**
+     * What a class that can run while a page is compiled names among its constants: the syntax tree it
+     * works on, the annotation that marks a transformation or the one that applies it, the Grails
+     * injectors, or a type checking extension. Trait injectors and artefact handlers are not among
+     * them: a page is compiled from a source that is no file of a Grails project, which neither is
+     * applied to.
+     */
+    private static final List<String> COMPILE_TIME_TYPES = [
+            'org/codehaus/groovy/ast/',
+            'org/codehaus/groovy/transform/GroovyASTTransformation',
+            'grails/compiler/ast/',
+            'TypeCheckingExtension'
+    ]
+
+    /** Directories of an artifact that are only read when a page is rendered. */
+    private static final List<String> RENDERED_DIRECTORIES = ['META-INF/assets/', 'META-INF/static/']
+
+    /** The ends of the names of the files a compiled page is made of, its class apart. */
+    private static final List<String> COMPILED_PAGE_FILES = ['_html.data', '_linenumbers.data']
+
+    /** The index of an artifact's compiled pages. */
+    private static final String COMPILED_PAGE_INDEX = 'gsp/views.properties'
+
+    private ProjectLibraryFiles() {
+    }
+
+    /**
+     * A digest for each library, in order, of the files of it a page compilation can read. Every file
+     * of every library where {@code codeRuns}, or where any of them has code that can run while a page
+     * is compiled, since that code can call the others; otherwise those that are neither classes, which
+     * the pages are compiled against by their ABI, nor only read when a page is rendered.
+     */
+    static List<String> digests(Collection<File> libraries, boolean codeRuns) {
+        boolean all = codeRuns || libraries.any { File library -> hasCompileTimeCode(library) }
+        libraries.collect { File library -> digestOf(library, all) }
+    }
+
+    private static boolean hasCompileTimeCode(File library) {
+        boolean found = false
+        eachFile(library) { String path, Closure<byte[]> content ->
+            if (path == TRANSFORMATION_REGISTRATION) {
+                found = true
+            }
+            else if (!found && path.endsWith('.class')) {
+                // a class file keeps the names it refers to in a form that reads as ASCII
+                String constants = new String(content.call(), StandardCharsets.ISO_8859_1)
+                found = COMPILE_TIME_TYPES.any { String type -> constants.contains(type) }
+            }
+        }
+        found
+    }
+
+    private static String digestOf(File library, boolean all) {
+        MessageDigest digest = MessageDigest.getInstance('SHA-256')
+        eachFile(library) { String path, Closure<byte[]> content ->
+            if (all || isReadByCompilation(path)) {
+                byte[] bytes = content.call()
+                // the length keeps one file's content from reading as the next one's name
+                digest.update("${path}\n${bytes.length}\n".toString().getBytes(StandardCharsets.UTF_8))
+                digest.update(bytes)
+            }
+        }
+        digest.digest().encodeHex().toString()
+    }
+
+    private static boolean isReadByCompilation(String path) {
+        !(path.endsWith('.class') ||
+                path == COMPILED_PAGE_INDEX ||
+                COMPILED_PAGE_FILES.any { String end -> path.endsWith(end) } ||
+                RENDERED_DIRECTORIES.any { String directory -> path.startsWith(directory) })
+    }
+
+    /** Each file of a library by its path within it, in the order of the paths, whether an archive or a directory. */
+    private static void eachFile(File library, Closure<?> visitor) {
+        if (library.isDirectory()) {
+            Map<String, File> files = new TreeMap<>()
+            library.eachFileRecurse { File file ->
+                if (file.isFile()) {
+                    files.put(library.toPath().relativize(file.toPath()).toString().replace(File.separatorChar, '/' as char), file)
+                }
+            }
+            files.each { String path, File file -> visitor.call(path, { -> file.bytes }) }
+        }
+        else if (library.isFile()) {
+            try (ZipFile archive = new ZipFile(library)) {
+                archive.entries().toList()
+                        .findAll { ZipEntry entry -> !entry.directory }
+                        .sort { ZipEntry entry -> entry.name }
+                        .each { ZipEntry entry -> visitor.call(entry.name, { -> archive.getInputStream(entry).bytes }) }
+            }
+            catch (ZipException ignored) {
+                // not an archive: the file itself is all there is to compare
+                visitor.call(library.name, { -> library.bytes })
+            }
+        }
+    }
+}
