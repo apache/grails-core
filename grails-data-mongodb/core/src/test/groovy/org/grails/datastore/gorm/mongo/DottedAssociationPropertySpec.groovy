@@ -33,7 +33,7 @@ import spock.lang.Unroll
 class DottedAssociationPropertySpec extends GrailsDataTckSpec<GrailsDataMongoTckManager> {
 
     void setupSpec() {
-        manager.domainClasses.addAll([DottedMember, DottedTeam])
+        manager.domainClasses.addAll([DottedMember, DottedTeam, DottedFace, DottedNose])
     }
 
     private void seed() {
@@ -123,6 +123,35 @@ class DottedAssociationPropertySpec extends GrailsDataTckSpec<GrailsDataMongoTck
         'criteria' | 'team.name'
     }
 
+    void 'the advice names the association itself when this entity stores it'() {
+        given:
+        seed()
+
+        when:
+        DottedMember.createCriteria().list { eq('team.name', 'red') }
+
+        then:
+        UnsupportedOperationException error = thrown()
+        error.message.contains("eq('team', value)")
+    }
+
+    void 'the advice does not send a hasOne whose key is stored on the other entity to eq on the association'() {
+        given:
+        DottedFace face = new DottedFace(name: 'f1').save(failOnError: true)
+        new DottedNose(name: 'n1', face: face).save(failOnError: true)
+        manager.session.flush()
+        manager.session.clear()
+
+        when:
+        DottedFace.createCriteria().list { eq('nose.name', 'n1') }
+
+        then:
+        UnsupportedOperationException error = thrown()
+        error.message.contains('nose.name')
+        error.message.contains('stored on the associated entity')
+        !error.message.contains("eq('nose'")
+    }
+
     void 'the association block is still refused'() {
         given:
         seed()
@@ -164,4 +193,25 @@ class DottedTeam {
 class DottedAddress {
 
     String city
+}
+
+@Entity
+class DottedFace {
+
+    String name
+    DottedNose nose
+
+    static hasOne = [nose: DottedNose]
+    static constraints = {
+        nose nullable: true
+    }
+}
+
+@Entity
+class DottedNose {
+
+    String name
+    DottedFace face
+
+    static belongsTo = [face: DottedFace]
 }
