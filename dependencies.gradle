@@ -110,10 +110,14 @@ ext {
             // 1.6.5 completes that fix (CVE-2026-104721). The 1.6.x line keeps SLF4J 2.0.x and JDK 11.
             // Spring Boot 4.1.3 manages SLF4J 2.0.20, so SLF4J is not pinned.
             'logback.version'               : '1.6.5',
-            // Security: overrides the 5.8.1 Spring Boot 4.1 manages. 5.9.2 stopped ProxySettings
-            // .toString() writing the SOCKS5 proxy credentials into the application log
-            // (CVE-2026-18710); 5.12.0 is the current release of that line.
-            'mongodb.version'               : '5.12.0',
+            // Security: overrides the 5.8.1 Spring Boot 4.1 manages. 5.16.0 fixes CVE-2026-141347 (a type name
+            // in a decoded document makes the POJO codec load and populate any class on the classpath). It
+            // retains the 5.15.0 fixes for CVE-2026-129931 (credentials in connection string parse errors) and
+            // CVE-2026-129933 (NUL bytes in SASL PLAIN credentials), the 5.14.0 fix for CVE-2026-118581 (raw
+            // document size prefix not checked against its bytes), the 5.13.0 fix for CVE-2026-129932 (SRV
+            // parent-domain check bypass), the 5.11.1 fix for CVE-2026-88033 (GridFS query-operator injection in
+            // file identifiers) and the 5.9.2 fix for CVE-2026-18710 (SOCKS5 proxy credentials exposed in logs).
+            'mongodb.version'               : '5.16.0',
             'nimbus-jose-jwt.version'       : '10.11',
             // Overrides the 1.62.0 Spring Boot 4.1 manages, on every classpath, so the BOM manages the
             // version Selenium 4.49.0 pulls in transitively - see selenium.version. Can return to Boot's
