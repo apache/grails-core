@@ -752,9 +752,10 @@ public abstract class BsonQuery extends Query {
                     int next = rest.indexOf('.');
                     String segment = next > 0 ? rest.substring(0, next) : rest;
                     if (associated.getPropertyByName(segment) != null || associated.isIdentityName(segment)) {
-                        String advice = first instanceof ToOne && ((ToOne) first).isForeignKeyInChild()
-                            ? "The association is stored on the associated entity, not on this one: query that entity and find this one from it"
-                            : "Query the association itself, as in eq('" + first.getName() + "', value)";
+                        String advice = "Query the association itself, as in eq('" + first.getName() + "', value)";
+                        if (first instanceof ToOne && ((ToOne) first).isForeignKeyInChild()) {
+                            advice = "The association is stored on the associated entity, not on this one: query that entity and find this one from it";
+                        }
                         throw new UnsupportedOperationException("Join queries are not supported by MongoDB: [" + propertyName +
                             "] is a property of the association [" + first.getName() + "]. " + advice);
                     }
