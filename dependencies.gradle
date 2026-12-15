@@ -126,6 +126,13 @@ ext {
             // parent-domain check bypass), the 5.11.1 fix for CVE-2026-88033 (GridFS query-operator injection in
             // file identifiers) and the 5.9.2 fix for CVE-2026-18710 (SOCKS5 proxy credentials exposed in logs).
             'mongodb.version'               : '5.16.0',
+            // Security: overrides the 4.2.20.Final Spring Boot 4.1.3 manages. 4.2.22.Final fixes 20
+            // advisories published on 2026-12-08, among them HTTP request smuggling after a rejected
+            // Expect (CVE-2026-147420), a buffer overflow in AdaptivePoolingAllocator (CVE-2026-147409),
+            // CAs that OpenSSL TRUSTED CERTIFICATE restrictions reject becoming trust anchors
+            // (CVE-2026-147407) and HTTP/2 header names used as a format string in HpackDecoder
+            // (CVE-2026-147423). Can return to Boot's version once Boot manages 4.2.22.Final or later.
+            'netty.version'                 : '4.2.22.Final',
             'nimbus-jose-jwt.version'       : '10.11',
             // Overrides the 1.62.0 Spring Boot 4.1 manages, on every classpath, so the BOM manages the
             // version Selenium 4.49.0 pulls in transitively - see selenium.version. Can return to Boot's
@@ -165,6 +172,14 @@ ext {
             // grails-shell-cli SpringRetryCompilerAutoConfiguration's unversioned
             // reference resolves and consumer apps using @Retryable get a known version.
             'spring-retry.version'          : '2.0.13',
+            // Security: overrides the 11.0.27 Spring Boot 4.1.3 manages. 11.0.29 fixes the Important
+            // CVE-2026-116600 (OWB memory leak), CVE-2026-116830 (HTTP/2 frame size DoS), CVE-2026-118028
+            // (RewriteValve rules that do not stop processing) and CVE-2026-121649 (ExpiresFilter drops
+            // Cache-Control: private) and five Moderate or Low CVEs. 11.0.30 fixes the Critical
+            // CVE-2026-133325 (a cluster secured with TLS-PSK over TLS 1.3 lets an unauthenticated node
+            // join), which affects only 11.0.28 and 11.0.29. Keep the Tomcat family aligned. Can return to
+            // Boot's version once Boot manages 11.0.30 or later.
+            'tomcat.version'                : '11.0.30',
             // Undertow is no longer managed by spring-boot-dependencies: Spring Boot 4
             // removed its Undertow support before GA. Servlet 6.1 support ships as
             // undertow-core 2.4.x plus the io.undertow.ee servlet/websockets artifacts,
@@ -179,6 +194,8 @@ ext {
             'asset-pipeline-bom': "cloud.wondrify:asset-pipeline-bom:${bomDependencyVersions['asset-pipeline-bom.version']}",
             'groovy-bom'        : "org.apache.groovy:groovy-bom:${bomDependencyVersions['groovy.version']}",
             'jackson-bom'       : "tools.jackson:jackson-bom:${bomDependencyVersions['jackson-bom.version']}",
+            // Security override of spring-boot-dependencies - see netty.version
+            'netty-bom'         : "io.netty:netty-bom:${bomDependencyVersions['netty.version']}",
             'opentelemetry-bom' : "io.opentelemetry:opentelemetry-bom:${bomDependencyVersions['opentelemetry.version']}",
             'selenium-bom'      : "org.seleniumhq.selenium:selenium-bom:${bomDependencyVersions['selenium.version']}",
             'spock-bom'         : "org.spockframework:spock-bom:${bomDependencyVersions['spock.version']}",
@@ -274,6 +291,14 @@ ext {
             'swagger-models-jakarta'   : "io.swagger.core.v3:swagger-models-jakarta:${bomDependencyVersions['swagger.version']}",
             'starter-sitemesh'         : "org.sitemesh:spring-boot-starter-sitemesh:${bomDependencyVersions['starter-sitemesh.version']}",
             'spring-webmvc-sitemesh'   : "org.sitemesh:spring-webmvc-sitemesh:${bomDependencyVersions['spring-webmvc-sitemesh.version']}",
+            // Security override of spring-boot-dependencies - see tomcat.version
+            'tomcat-annotations-api'   : "org.apache.tomcat:tomcat-annotations-api:${bomDependencyVersions['tomcat.version']}",
+            'tomcat-jdbc'              : "org.apache.tomcat:tomcat-jdbc:${bomDependencyVersions['tomcat.version']}",
+            'tomcat-jsp-api'           : "org.apache.tomcat:tomcat-jsp-api:${bomDependencyVersions['tomcat.version']}",
+            'tomcat-embed-core'        : "org.apache.tomcat.embed:tomcat-embed-core:${bomDependencyVersions['tomcat.version']}",
+            'tomcat-embed-el'          : "org.apache.tomcat.embed:tomcat-embed-el:${bomDependencyVersions['tomcat.version']}",
+            'tomcat-embed-jasper'      : "org.apache.tomcat.embed:tomcat-embed-jasper:${bomDependencyVersions['tomcat.version']}",
+            'tomcat-embed-websocket'   : "org.apache.tomcat.embed:tomcat-embed-websocket:${bomDependencyVersions['tomcat.version']}",
             // Not managed by spring-boot-dependencies - see undertow.version
             'undertow-core'            : "io.undertow:undertow-core:${bomDependencyVersions['undertow.version']}",
             'undertow-servlet'         : "io.undertow.ee:undertow-servlet:${bomDependencyVersions['undertow-servlet.version']}",
