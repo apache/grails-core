@@ -923,9 +923,9 @@ This release has no upgrade notes.
 
 From Grails 7.0.11 onwards, the CLIs (`grails-shell-cli` and `grails-forge-cli`) and the https://start.grails.org[Grails Forge website] no longer include several previously generated properties in `application.yml`.
 
-Most of the removed entries simply restated framework defaults, so omitting them reduces clutter without changing behavior. However, `grails.urlmapping.cache.maxsize` is a special case: older generated applications explicitly set it to `1000`, while the framework default is now `5000`. If you want to preserve the older generated cache size, keep that property in your application.
+The removed entries restated framework defaults or were redundant, so omitting them reduces clutter without changing behavior. This includes `grails.urlmapping.cache.maxsize`: older generated applications set it to `1000`, which is also the framework default.
 
-If the application you are upgrading relies on a custom value for any of the following properties, or if you want to preserve the previous generated value of `grails.urlmapping.cache.maxsize`, keep that setting in your `application.yml` file.
+If the application you are upgrading relies on a custom value for any of the following properties, keep that setting in your `application.yml` file.
 
 These are the properties that were removed from generated `application.yml` files:
 
@@ -948,7 +948,7 @@ grails:
             - Trident
   urlmapping:
     cache:
-      maxsize: 1000 # Attention! framework default: 5000
+      maxsize: 1000 # already framework default
   views:
     default:
       codec: html # redundant because GSP expressions already default to html encoding
@@ -1627,3 +1627,29 @@ feature method, also when the validation was turned on under the full name.
 
 No compatibility setting is needed to keep the earlier result: the two properties already turn the report and the check
 on and off, and a test task that sets one to `false` under its full name keeps it off.
+
+==== A GSP error names the line of the page it is on
+
+The line that an error in a GSP names was wrong for many pages. As of Grails 7.0.18 it is the line of the page:
+
+* An expression, a tag or a scriptlet on the last line of a page that does not end with a line break was reported on line 1. It is reported on the last line.
+* What follows a `<%-- --%>` or `%{-- --}%` comment could be reported on an earlier line than it is on, also after a comment of one line, and by more the longer the comments before it are. It is reported where it is.
+* After an expression, a scriptlet or a tag attribute that spans several lines, an error the compiler finds and the line a stack trace is mapped to were later than the line they are on, by the line breaks inside it. They are on their line. An error inside a scriptlet or an expression of several lines, and the line a stack trace inside a scriptlet is mapped to, are the line of the page the code is on, not the line the scriptlet or the expression starts on. This holds for a `%{ }%` scriptlet too, whose line breaks still end no statement, except after a `/` or the word `assert` in its code, also in a string or a quoted name such as `m.'assert'` (a name that only contains assert, such as `assertValid`, does not count): up to the end of the scriptlet, or to a line break of HTML in it such as `<br>`, they are the line that `/` or `assert` is on. An error on the line after one whose code ends with a backslash is reported on the line of the backslash.
+* In a page whose generated class has more than 1,000 lines, an error could be reported on a line that is not its own, and an error near the end of such a page on line 1. They are right for a page of any length.
+* What is only found where the page ends, such as a tag or a block that is never closed, was reported on line 1 for a page that ends with a line break. It is reported on the last line of the page.
+* An expression that is never closed, `${` without its `}`, was reported on the line the text in front of it starts on. It is reported on the line the expression starts on.
+* A bracket that closes nothing in an expression, as in `${a]}`, failed with an `EmptyStackException`. It is a compile error that names its line.
+
+This is the line in the message of a `GroovyPagesException` and of a `GrailsTagException` (`on line [12]`, `[/book/show.gsp:12]`) and what their `getLineNumber()` returns. What a page renders is not changed. A precompiled page carries these lines, as arguments in its class and in the table of lines beside it, so the compiled pages of an application differ from those of earlier versions for the same source; they are compiled again when the application is built.
+
+A line of a page ends with a line feed. A carriage return by itself ends no line of a page, so a page that has carriage returns and no line feeds is one line, and every error in it is on line 1.
+
+A test that asserts the line of a GSP error asserts the line of the page instead.
+
+=== Grails 7.0.19
+
+==== Subqueries in MongoDB where queries
+
+`Person.where { age > avg(age) }` and the other aggregate subqueries documented for `where` returned no rows on MongoDB, because the subquery was compared as an object instead of being run (issue https://github.com/apache/grails-core/issues/16809[#16809]). MongoDB now runs the subquery first and compares with its result: `==`, `!=`, `>`, `>=`, `<` and `<=` against `avg`, `max`, `min` and `sum`, and `inList` / `notIn` against a subquery that selects a property. A `!=` against a subquery returned every row when the subquery returned none, and `notIn` threw `Queries of type NotIn are not supported`. A comparison against a subquery that returns more than one row, and the `exists`, `notExists`, `all`, `some`, `count`, `countDistinct` and `groupProperty` forms, and a subquery that selects more than one value per row, now throw an `InvalidDataAccessResourceUsageException` that names the form, and so does `inList` or `notIn` against a subquery for an embedded property, which returned the wrong rows, and a comparison other than `==` of an embedded property with a subquery. `inList` and `notIn` against a subquery leave out a row that has no value for the property, as SQL does.
+
+A comparison against a subquery that returns no row matches no row, as in SQL, where the comparison is unknown. A comparison against a subquery also leaves out a row that has no value for the property, also under `not`: `where { age != max(age) }` lists the rows whose `age` is another value than the maximum and leaves out a row with no `age`, where the literal `where { age != 40 }` lists it, so an application that replaces a literal with a subquery sees that difference. A subquery over a sum compares with the sum that MongoDB returns for the same criteria, which is `0` when no row has a value, as `projections { sum('age') }` returns it. Its negation is unknown too, so `not { age > (an empty subquery) }` matches no row either. A subquery runs on the connection of its own criteria: a subquery written with `Person.where { }` or `avg(age).of { }` runs on the default connection, so for a query on another connection build the subquery with `withConnection`, as in `Person.where { }.withConnection('archive').property('age')`. A subquery used with `get()` is run too. A subquery inside an association block is not run, and behaves as before. `deleteAll()` and `updateAll()` of such a query run the subquery as well, so they select the rows a `list()` of the same query finds.
