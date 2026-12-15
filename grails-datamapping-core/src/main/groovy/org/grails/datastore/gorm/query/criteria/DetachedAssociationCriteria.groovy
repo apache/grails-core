@@ -41,7 +41,7 @@ class DetachedAssociationCriteria<T> extends DetachedCriteria<T> implements Crit
      * The join type given to the block, as in {@code club(1) { }}, or {@code null} when it names none. Unlike
      * {@code join(String, JoinType)} it belongs to this block alone and asks for no fetch.
      *
-     * @since 8.0.1
+     * @since 8.0.2
      */
     JoinType requestedJoinType
 
