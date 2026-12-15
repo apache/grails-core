@@ -497,6 +497,8 @@ class NestedAliasPathSubqueryHibernateSpec extends GrailsDataTckSpec<GrailsDataH
         names { RankedTeam.where { def t = RankedTeam; rank == max(rank).of { club.id == t.club.id } }.list() } == ['t2', 't4']
         names { RankedTeam.where { def t = RankedTeam; rank == min(rank).of { club.id == t.club.id } }.list() } == ['A', 't1']
         names { RankedTeam.where { def t = RankedTeam; rank > count(rank).of { club.id == t.club.id } }.list() } == ['A', 'none', 't4']
+        names { RankedTeam.where { def t = RankedTeam; rank < sum(rank).of { club.id == t.club.id } }.list() } == ['A', 't1', 't2', 't4']
+        names { RankedTeam.where { def t = RankedTeam; rank == max(rank).of { club.name == t.club.name } }.list() } == ['t2', 't4']
     }
 }
 
