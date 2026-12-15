@@ -18,6 +18,7 @@
  */
 package grails.gorm.tests
 
+import grails.gorm.annotation.Entity
 import org.apache.grails.data.hibernate5.core.GrailsDataHibernate5TckManager
 import org.apache.grails.data.testing.tck.base.GrailsDataTckSpec
 import spock.lang.Issue
@@ -31,7 +32,7 @@ import spock.lang.Issue
 class NestedAliasPathSubqueryHibernateSpec extends GrailsDataTckSpec<GrailsDataHibernate5TckManager> {
 
     void setupSpec() {
-        manager.domainClasses.addAll([Club, Team])
+        manager.domainClasses.addAll([Club, Team, RankedClub, RankedTeam])
     }
 
     void setup() {
@@ -461,5 +462,56 @@ class NestedAliasPathSubqueryHibernateSpec extends GrailsDataTckSpec<GrailsDataH
         then:
         Exception e = thrown()
         (e.message + e.cause?.message).contains('could not resolve property')
+    }
+
+    private static List<String> names(Closure<List<RankedTeam>> query) {
+        query.call()*.name.sort()
+    }
+
+    private void rankedTeams() {
+        RankedClub a = new RankedClub(name: 'A').save(failOnError: true)
+        RankedClub b = new RankedClub(name: 'B').save(failOnError: true)
+        new RankedTeam(name: 't1', rank: 1, club: a).save(failOnError: true)
+        new RankedTeam(name: 't2', rank: 2, club: a).save(failOnError: true)
+        new RankedTeam(name: 'A', rank: 3, club: b).save(failOnError: true)
+        new RankedTeam(name: 't4', rank: 4, club: b).save(failOnError: true)
+        new RankedTeam(name: 'none', rank: 5).save(flush: true, failOnError: true)
+        manager.session.clear()
+    }
+
+    void "an aggregate subquery compares with the id of the association of the enclosing alias"() {
+        given: 'two teams of club A, two of club B, one without a club'
+        rankedTeams()
+
+        expect: 'the average is taken over the teams of the same club, as it is for the name of the club'
+        names { RankedTeam.where { def t = RankedTeam; rank > avg(rank).of { club.id == t.club.id } }.list() } == ['t2', 't4']
+        names { RankedTeam.where { def t = RankedTeam; rank > avg(rank).of { club.name == t.club.name } }.list() } == ['t2', 't4']
+        names { RankedTeam.where { def t = RankedTeam; rank > avg(rank).of { club == t.club } }.list() } == ['t2', 't4']
+    }
+
+    void "the other aggregate subqueries compare with the id of the association of the enclosing alias"() {
+        given:
+        rankedTeams()
+
+        expect:
+        names { RankedTeam.where { def t = RankedTeam; rank == max(rank).of { club.id == t.club.id } }.list() } == ['t2', 't4']
+        names { RankedTeam.where { def t = RankedTeam; rank == min(rank).of { club.id == t.club.id } }.list() } == ['A', 't1']
+        names { RankedTeam.where { def t = RankedTeam; rank > count(rank).of { club.id == t.club.id } }.list() } == ['A', 'none', 't4']
+    }
+}
+
+@Entity
+class RankedClub {
+    String name
+}
+
+@Entity
+class RankedTeam {
+    String name
+    Integer rank
+    RankedClub club
+
+    static constraints = {
+        club nullable: true
     }
 }

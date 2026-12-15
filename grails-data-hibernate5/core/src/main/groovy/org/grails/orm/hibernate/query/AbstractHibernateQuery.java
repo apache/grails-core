@@ -1095,7 +1095,7 @@ public abstract class AbstractHibernateQuery extends Query {
         return propertyPath;
     }
 
-    private String getRootAlias() {
+    String getRootAlias() {
         if (criteria != null) {
             return criteria.getAlias();
         }
