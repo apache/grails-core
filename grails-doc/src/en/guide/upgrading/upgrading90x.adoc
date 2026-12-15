@@ -51,6 +51,7 @@ The changes are listed by release. Apply the section of every release after the 
 Grails 9 builds on Groovy {groovyVersion} and the matching Spock {spockVersion}; Java 21 is unchanged from Grails 8.
 The Grails BOM manages Groovy and Spock, so remove any version an application pins for them and review the https://groovy-lang.org/releasenotes/groovy-6.0.html[Groovy 6 release notes] for language changes that affect application code.
 
+[[upgradingSpringBoot42]]
 ==== Spring Boot 4.2 and Spring Framework 7.1
 
 Grails 9 moves from Spring Boot 4.1 and Spring Framework 7.0, which Grails 8 uses, to Spring Boot {springBootVersion} and Spring Framework {springVersion}.
@@ -223,7 +224,6 @@ The nullability annotations document existing behavior and do not change what gr
 
 The plugin continues to use graphql-java-extended-scalars 24.0, its latest release, which works with graphql-java 26.1.
 
-[[upgradingGparsDeprecated]]
 ==== GPars Integration Deprecated in Favour of Groovy Concurrency
 
 Groovy 6 brings a unified concurrency and parallel-processing toolkit into core under https://groovy-lang.org/releasenotes/groovy-6.0.html#concurrency-toolkit[GEP-18: Integrated Concurrency and Parallel Processing]. The `groovy.concurrent` package provides `Awaitable`, `DataflowVariable`, `Actor`, `Agent`, `Pool`, `ParallelScope` and the parallel collection methods such as `eachParallel` and `collectParallel`. The Groovy release notes describe the toolkit as modernising the patterns from GPars around virtual threads, structured concurrency and Groovy 6's `async`/`await`, and state that previous users of GPars will find much of its functionality there.
@@ -269,6 +269,7 @@ Classic call sites on Groovy 6 need `org.apache.groovy:groovy-callsite` on the c
 
 A library compiled with classic call sites needs the module too, whatever the application's own setting, because Groovy 6 loads such a class only with it; the failure is a `NoClassDefFoundError` naming `org.codehaus.groovy.runtime.callsite.CallSiteArray`. Spock 2.5, Geb 8 and the Asset Pipeline 5.2 are compiled with invokedynamic, but `org.testcontainers:testcontainers-spock` is not, so an application that uses it declares `testRuntimeOnly 'org.apache.groovy:groovy-callsite'` next to it.
 
+[[upgradingXmlModule]]
 ==== XML Web Support Moves to a Separate Module
 
 XML conversion, request-body binding, and REST renderers now live in the optional
@@ -384,12 +385,13 @@ settings, with the exceptions that <<upgradingRestProblemDetails,REST Validation
 headers matched whatever their case, are in this section, where `grails-converters` now brings Boot's `JsonMapper`, which
 Spring MVC's JSON converter then writes with, and in these entries:
 
-* <<upgradingGparsDeprecated,GPars Integration Deprecated in Favour of Groovy Concurrency>>
+* <<upgradingXmlModule,XML Web Support Moves to a Separate Module>>
 * <<upgradingConvertersJsonMapper,`grails.converters.JSON` Can Write JSON With Spring Boot's JsonMapper>>
 * <<upgradingSingleValuesJson,Rendering Single Values as JSON>>
 * <<upgradingRestProblemDetails,REST Validation Errors Use RFC 9457 Problems>>
-* <<upgradingHalRendering,HAL Rendering>>
+* <<upgradingGrailsFormatResolution,Grails Format Resolution and Spring MVC Content Negotiation>>
 * <<upgradingWebUnitTests,Web Unit Tests Set Up More of the Web Layer>>
+* <<upgradingSpringMvcResponses,Actions Can Return Spring MVC Responses>>
 
 [cols="2,3,1,2", options="header"]
 |===
@@ -514,7 +516,9 @@ persistent properties and the id, associated instances as references of their id
 `grails.converters.json.default.deep`, the version and class name with the `grails.converters.json.domain.*`
 settings, and what Jackson applies to a bean, such as `@JsonIgnore`, `@JsonInclude` and the naming strategy.
 Per-response `includes` and `excludes` apply to domain classes too. On top of that serializer, the converter applies what
-this section and <<upgradingJsonConverterCustomization,JSON Converter Customization Moves to Jackson>> describe, which the mapper does not, such as the marshallers registered with `JSON.registerObjectMarshaller(...)`
+<<upgradingConvertersJsonMapper,`grails.converters.JSON` Can Write JSON With Spring Boot's JsonMapper>> and
+<<upgradingDomainClassesJackson,Domain Classes Render as Jackson Beans of Their Persistent Properties>> describe, which
+the mapper does not, such as the marshallers registered with `JSON.registerObjectMarshaller(...)`
 or an `ObjectMarshallerRegisterer`, subclasses of `DomainClassMarshaller`, enums written by their names, and strings escaped
 for an HTML `<script>` element. Ordinary non-domain beans retain Jackson's property rules. Application-provided converter
 subclasses and per-type mapper registrations keep their configured behavior and precedence.
@@ -560,7 +564,6 @@ evaluating its conditional beans. A mapper registered by the deprecated `doWithS
 configurations work through `render` and `respond` in `ControllerUnitTest`.
 <<upgradingWebUnitTests,Web Unit Tests Set Up More of the Web Layer>> covers the other changes to web unit tests.
 
-[[upgradingJsonConverterCustomization]]
 ==== JSON Converter Customization Moves to Jackson
 
 The `grails.converters.JSON.registerObjectMarshaller(...)` API remains supported for
@@ -928,6 +931,7 @@ JSON.registerObjectMarshaller(Locale) { Locale locale -> locale.toString() }
 JSON.registerObjectMarshaller(byte[]) { byte[] bytes -> bytes as List }
 ----
 
+[[upgradingDomainClassesJackson]]
 ==== Domain Classes Render as Jackson Beans of Their Persistent Properties
 
 With `grails.converters.json.legacy` set to `false`, the JSON converter renders a domain class instance with Jackson's own
@@ -1152,7 +1156,6 @@ ValidationProblemDetailFactory includingRejectedValues(MessageSource messageSour
 }
 ----
 
-[[upgradingHalRendering]]
 ==== HAL Rendering
 
 Existing Grails HAL JSON renderers remain available through explicit renderer registration.
@@ -1526,7 +1529,7 @@ Data services choose their transaction manager in code generated at compile time
 
 ==== Unit Tests Run Domain Class Events for Every Data Source and Tenant
 
-In a unit test that implements `DataTest` or `DomainUnitTest`, a save through a data source other than the default one, as `book.secondary.save()` makes, and a save for a tenant with a database or a schema of its own, now run the domain class's events, such as `beforeInsert`, and set its `dateCreated` and `lastUpdated` properties, as they do in the application. In Grails 8 they ran neither. Unit tests still do not set the `@CreatedBy` and `@LastModifiedBy` properties, on any data source, even when the test defines an `AuditorAware` bean, as in Grails 8: the in-memory datastore is not given the application context, so note 28 does not apply to them.
+In a unit test that implements `DataTest` or `DomainUnitTest`, a save through a data source other than the default one, as `book.secondary.save()` makes, and a save for a tenant with a database or a schema of its own, now run the domain class's events, such as `beforeInsert`, and set its `dateCreated` and `lastUpdated` properties, as they do in the application. In Grails 8 they ran neither. Unit tests still do not set the `@CreatedBy` and `@LastModifiedBy` properties, on any data source, even when the test defines an `AuditorAware` bean, as in Grails 8: the in-memory datastore is not given the application context, so <<upgradingAuditorProperties,Every Data Source Sets the Auditor Properties and Follows the Auto-Timestamp Settings>> does not apply to them.
 
 ===== Required Actions
 
@@ -1542,6 +1545,7 @@ Every domain class now has a static `autoTimestampEventListener` property, the l
 
 * Rename a property of a domain class named `autoTimestampEventListener`. Code that used an injected `autoTimestampEventListener` bean in a domain class reads `Book.autoTimestampEventListener` instead, which is the listener of the data source the class's saves go to.
 
+[[upgradingAuditorProperties]]
 ==== Every Data Source Sets the Auditor Properties and Follows the Auto-Timestamp Settings
 
 In an application with several data sources, or with a database or a schema per tenant, a save through a data source other than the default one:
