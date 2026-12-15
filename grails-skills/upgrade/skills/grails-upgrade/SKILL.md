@@ -1,6 +1,6 @@
 ---
 name: grails-upgrade
-description: "Upgrades a Grails application to Grails 7.0 (releases 7.0.0 to 7.0.18). Base version: Grails 6; use it for an application on Grails 6 or on an earlier Grails 7.0 release. An application on Grails 5 or earlier first upgrades to the last Grails 6 release. Covers Java 17, Groovy 4, Spring Boot 3, Spring Framework 6, Jakarta EE packages, Apache coordinates, the Grails BOM, Gradle plugin changes, Micronaut, Spring Security, Quartz, layouts, JSON rendering, data binding, interceptors, multi-tenancy and the encoding of GSP tag attributes."
+description: "Upgrades a Grails application to Grails 7.0 (releases 7.0.0 to 7.0.19). Base version: Grails 6; use it for an application on Grails 6 or on an earlier Grails 7.0 release. An application on Grails 5 or earlier first upgrades to the last Grails 6 release. Covers Java 17, Groovy 4, Spring Boot 3, Spring Framework 6, Jakarta EE packages, Apache coordinates, the Grails BOM, Gradle plugin changes, Micronaut, Spring Security, Quartz, layouts, JSON rendering, data binding, interceptors, multi-tenancy and the encoding of GSP tag attributes."
 license: Apache-2.0
 ---
 
@@ -31,7 +31,7 @@ Activate this skill when:
 The base version of this skill is Grails 6. After this section the skill has one part per release, in ascending order, each under a heading such as "Grails 7.0.0", and a last part, "After the Upgrade". A change sits in the part of the first release that carried it, as in the upgrade guide. A change that adds a configuration setting names the setting and its default.
 
 1. Read the application's current Grails version from `grailsVersion` in `gradle.properties`.
-2. Establish the target version. This skill covers targets up to Grails 7.0.18.
+2. Establish the target version. This skill covers targets up to Grails 7.0.19.
 3. Apply the part of every release after the application's current version, up to and including the target version, in ascending order.
 4. An application on Grails 6 starts at "Grails 7.0.0" and applies every part from there up to and including the target version. An application on Grails 5 or earlier first upgrades to the last Grails 6 release.
 5. Finish with "After the Upgrade".
@@ -1044,26 +1044,11 @@ Grails 7.0.18 manages Log4j 2.25.6, which changes the Java serialized form of `L
 
 # Grails 7.0.19
 
-## GORM for Hibernate 5: bulk deleteAll and updateAll reject max and offset
+## Subqueries in MongoDB where queries
 
-- `deleteAll()` and `updateAll(Map)` on a `where` query or `DetachedCriteria` run one statement with no row limit, so a query with `max` or an `offset` other than 0 wrote to every matching row. It now throws `InvalidDataAccessResourceUsageException` and writes nothing; an `offset` of 0 is accepted. Search for `deleteAll` and `updateAll` after `max` or `offset`.
-- To keep writing every matching row, call `deleteAll()` or `updateAll(Map)` on the query before `max` or `offset` are applied to it. To limit the rows written, select the ids with the limit, then delete or update by id: `Person.where { id in ids }.deleteAll()`.
-
-## GORM for Hibernate 5: sorts, empty in lists and paged totals
-
-- A map as the `sort` argument, `list(sort: [a: 'asc', b: 'desc'])`, orders by every property in the order listed; the static `list(sort: map)` kept only the last one. Sorting by a property of a composite id works. A sort no longer joins an association that the query's own block already joined. Review code that relied on the old order.
-- An empty list given to `inList`, or to `in`, is an explicit false, so its negation matches every row: `not { inList('year', []) }` and `findAllByYearNotInList([])` matched nothing on PostgreSQL, MySQL and MariaDB, where Hibernate writes an empty list as `in (null)`. On H2, which accepts an empty `IN` list, they already matched every row. To keep the earlier result on those three databases, when the negated list is required for every match, return an empty list before running the query when the input list is empty; dropping the criterion would return every row. When the negated list is one side of an `or`, leave that side out when the list is empty: it matched nothing there, so the other sides alone gave the earlier result, and returning an empty list would drop their rows. An `or` that is itself inside a `not` gives the same result as before, so leave it as it is: dropping a side of it would change the result.
-- The `totalCount` of a paged criteria with a `groupProperty` projection is the number of groups, not the number of rows before grouping. Remove workarounds for the larger number.
-- A default `sort` of a `hasMany` that names a property the associated entity does not have fails at startup with an error that names the association and the sort.
-
-## GORM for Hibernate 5: the query cache follows the cache option
-
-- A query is cached when the mapping of its entity caches, when `cache: true` or `cache(true)` asks for it, or when `grails.hibernate.cache.queries` is `true`; an explicit `false` always keeps it out of the cache. A criteria `cache(false)` and a `cache: false` argument were overridden before, and a sort through a cached association cached a query that nothing asked to cache. To keep the old result for one query, pass `cache: true`.
-
-## Spring Security: remember-me redirect
-
-- Search for subclasses of `GrailsRememberMeAuthenticationFilter` and for calls to `setAuthenticationSuccessHandler`. A remember-me login is redirected only for a GET page request that is not an Ajax call and not the request for the login form. A POST, PUT, PATCH, DELETE, HEAD or Ajax request goes on to the controller as the remembered user instead of being turned into a GET, and the login form request reaches the login controller.
-- `GrailsRememberMeAuthenticationFilter.setAuthenticationSuccessHandler` no longer sets Spring Security's handler; the redirect is decided in `onSuccessfulAuthentication`. A subclass that overrides it without calling `super` no longer redirects. To redirect another kind of request, subclass the filter, override `redirects(request)` to return `true` for it, and register it as the `rememberMeAuthenticationFilter` bean.
+- `where { age > avg(age) }` and the other aggregate subqueries returned no rows on MongoDB, because the subquery was compared as an object. MongoDB runs the subquery first now: `==`, `!=`, `>`, `>=`, `<`, `<=` against `avg`, `max`, `min` and `sum`, and `inList` / `notIn` against a subquery that selects a property. A `!=` against an empty subquery returned every row, and `notIn` threw; both give the SQL result now. Search the application for `where` queries with an aggregate on the right of a comparison and review what each returns.
+- A comparison against a subquery that returns more than one row, and the `exists`, `notExists`, `all`, `some`, `count`, `countDistinct` and `groupProperty` forms, and a subquery that selects more than one value per row, throw an `InvalidDataAccessResourceUsageException` that names the form, and so do `inList` and `notIn` against a subquery for an embedded property, which returned the wrong rows, and a comparison other than `==` of an embedded property with a subquery. `inList` and `notIn` against a subquery leave out a row that has no value for the property, as SQL does, and so does a comparison against a subquery, also under `not`: `where { age != max(age) }` leaves out a row with no `age`, where the literal `where { age != 40 }` lists it. A subquery over a sum compares with the sum MongoDB returns, `0` when no row has a value. A subquery runs on the connection of its own criteria, so for a query on another connection build the subquery with `withConnection`.
+- `deleteAll()` and `updateAll()` of such a query run the subquery too, so they select the rows a `list()` of the same query finds. `where { age != max(age) }.deleteAll()` deleted every row.
 
 # After the Upgrade
 
