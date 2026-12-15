@@ -87,19 +87,27 @@ ext {
             // Security: 33.7.2 addresses CVE-2026-102554 (uncontrolled resource consumption).
             'guava.version'                 : '33.7.2-jre',
             // Groovy YAML 5.1.0 requires a minimum of Jackson 2.22.1, so this overrides the 2.21.8
-            // Spring Boot 4.1.3 manages. 2.22.4 is the first 2.22 release with the fixes 2.21.8 also
-            // carries: the StreamReadConstraints length limit for GregorianCalendar/Duration
-            // (CVE-2026-68497), the URI schemes java.nio.file.Path deserialization accepts
-            // (CVE-2026-19032), CVE-2026-89425, CVE-2026-89407, CVE-2026-91777, CVE-2026-91776 and the
-            // type id validation in jackson-databind (CVE-2026-110879). Jackson 2 only releases
-            // jackson-annotations on the minor, hence the separate 2.22 below.
-            'jackson-2-bom.version'         : '2.22.4',
-            'jackson2-annotations.version'  : '2.22',
-            // Overrides Jackson 3.1.8 from Spring Boot 4.1.3, which keeps applications on the 3.2 line
-            // earlier Grails 8.0 releases moved them to. The 3.2.4 BOM aligns the family and fixes
-            // CVE-2026-89425, CVE-2026-89407, CVE-2026-91777, CVE-2026-91776 and CVE-2026-110879,
-            // which 3.1.8 fixes too, and CVE-2026-110729, which affects only jackson-core 3.2.0 to 3.2.3.
-            'jackson-bom.version'           : '3.2.4',
+            // Spring Boot 4.1.3 manages. Jackson closed the 2.22 branch with 2.22.4 when 2.23.0 came
+            // out. 2.23.1 fixes CVE-2026-142546 (databind re-buffers buffered content once per nesting
+            // level), CVE-2026-142547 (hash collisions in the symbol table of long property names),
+            // CVE-2026-142548 (BLOCK_UNSAFE_POLYMORPHIC_BASE_TYPES did not apply to default typing) and
+            // CVE-2026-150521 (polymorphic deduction accepted type ids from the input). It retains the
+            // fixes 2.21.8 also carries: the StreamReadConstraints length limit for
+            // GregorianCalendar/Duration (CVE-2026-68497), the URI schemes java.nio.file.Path
+            // deserialization accepts (CVE-2026-19032), CVE-2026-89425, CVE-2026-89407, CVE-2026-91777,
+            // CVE-2026-91776 and the type id validation in jackson-databind (CVE-2026-110879). Jackson 2
+            // only releases jackson-annotations on the minor, hence the separate 2.23 below.
+            'jackson-2-bom.version'         : '2.23.1',
+            'jackson2-annotations.version'  : '2.23',
+            // Overrides Jackson 3.1.8 from Spring Boot 4.1.3. Grails 8.0.1 moved applications to the
+            // 3.2 line, which Jackson closed with 3.2.4 when 3.3.0 came out, so this follows it to 3.3.
+            // 3.3.1 fixes CVE-2026-142546 (databind re-buffers buffered content once per nesting
+            // level), CVE-2026-142547 (hash collisions in the symbol table of long property names),
+            // CVE-2026-150521 (polymorphic deduction accepted type ids from the input) and
+            // GHSA-268j-6pjg-73vh (polymorphic type validation checked the raw rather than the resolved
+            // content type). The BOM aligns the family and retains the fixes for CVE-2026-89425,
+            // CVE-2026-89407, CVE-2026-91777, CVE-2026-91776, CVE-2026-110879 and CVE-2026-110729.
+            'jackson-bom.version'           : '3.3.1',
             'jquery.version'                : '4.0.0',
             // Security: jedis 7.4.1, which Spring Boot 4.1.3 manages, pulls 20251224. 20260719 and later fix
             // CVE-2026-59171 (GHSA-ghc9-756g-vrcv), unbounded numeric strings in JSONTokener that take
@@ -217,13 +225,13 @@ ext {
             'groovy-xml'               : "org.apache.groovy:groovy-xml:${bomDependencyVersions['groovy.version']}",
             'groovy-yaml'              : "org.apache.groovy:groovy-yaml:${bomDependencyVersions['groovy.version']}",
             'guava'                       : "com.google.guava:guava:${bomDependencyVersions['guava.version']}",
-            // Security override of the 2.21.7 spring-boot-dependencies imports through
+            // Security override of the 2.21.8 spring-boot-dependencies imports through
             // com.fasterxml.jackson:jackson-bom - see jackson-2-bom.version
             'jackson2-annotations'     : "com.fasterxml.jackson.core:jackson-annotations:${bomDependencyVersions['jackson2-annotations.version']}",
             'jackson-2-bom-core'       : "com.fasterxml.jackson.core:jackson-core:${bomDependencyVersions['jackson-2-bom.version']}",
             'jackson-2-bom-databind'   : "com.fasterxml.jackson.core:jackson-databind:${bomDependencyVersions['jackson-2-bom.version']}",
             'jackson-2-bom-datatype-jsr310': "com.fasterxml.jackson.datatype:jackson-datatype-jsr310:${bomDependencyVersions['jackson-2-bom.version']}",
-            // Security override of the 3.1.7 spring-boot-dependencies imports through
+            // Security override of the 3.1.8 spring-boot-dependencies imports through
             // tools.jackson:jackson-bom - see jackson-bom.version
             'jackson-bom-core'         : "tools.jackson.core:jackson-core:${bomDependencyVersions['jackson-bom.version']}",
             'jackson-bom-databind'     : "tools.jackson.core:jackson-databind:${bomDependencyVersions['jackson-bom.version']}",
