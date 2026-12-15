@@ -17,9 +17,9 @@ specific language governing permissions and limitations
 under the License.
 ////
 
-// The entries are not numbered. A number has to change whenever an entry is added or moved, and two pull requests
-// adding one each take the same number, so the second has to renumber the rest when it is merged. To point at an
-// entry, give it an anchor and link to it, as with <<upgradingRestProblemDetails,...>>.
+// Asciidoctor numbers the releases and their entries (see :sectnums: below), so write no number in a heading: two pull
+// requests adding an entry each would take the same one. A number changes when an entry is added above it, so to point at
+// an entry from the text, give it an anchor and link to it, as with <<upgradingRestProblemDetails,...>>.
 
 === Upgrade Instructions for Grails 8 to Grails 9
 
@@ -40,6 +40,8 @@ skill 'org.apache.grails.skills:grails-upgrade:{version}'
 ====
 
 The changes are listed by release. Apply the section of every release after the one the application is on, up to and including the release it is upgrading to.
+
+:sectnums:
 
 [[grails-9-0-0-M1]]
 === Grails 9.0.0-M1
