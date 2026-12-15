@@ -33,7 +33,7 @@ class IdentityLengthSpec extends GrailsDataTckSpec<GrailsDataHibernate5TckManage
         manager.domainClasses.addAll([BuilderIdLength, ClosureIdLength, BuilderIdLengthWildcard, ClosureIdLengthWildcard,
                                       IdLengthThenColumn, ColumnThenIdLength, IdLengthThenSqlType,
                                       IdLengthThenName, NameThenIdLength, ColumnNameThenIdLengthThenName, IdLengthThenColumnNameThenName,
-                                      InheritedLengthColumn, InheritedBaseLengthColumn] + RENAME_CLASSES)
+                                      InheritedLengthColumn, InheritedBaseLengthColumn, IdLengthReferenced, IdLengthReferrer] + RENAME_CLASSES)
     }
 
     private int idColumnLength(String table) {
@@ -82,6 +82,11 @@ class IdentityLengthSpec extends GrailsDataTckSpec<GrailsDataHibernate5TckManage
         'ID_LENGTH_THEN_COLUMN'        | 20
         'COLUMN_THEN_ID_LENGTH'        | 20
         lengthText = "sized ${length}"
+    }
+
+    void 'a foreign key to an entity whose id has a length gets that length'() {
+        expect:
+        columnType('ID_LENGTH_REFERRER', 'REFERENCED_ID').length == 20
     }
 
     void 'a later declaration of the id that gives no name keeps the id column and its length'() {
@@ -461,4 +466,18 @@ class InheritedBaseLengthColumn extends InheritedLengthBase {
     static mapping = MappingBuilder.orm {
         property('id') { column { name 'ident' } }
     }
+}
+
+@Entity
+class IdLengthReferenced {
+    String id
+
+    static mapping = MappingBuilder.orm {
+        id generator: 'assigned', length: 20
+    }
+}
+
+@Entity
+class IdLengthReferrer {
+    IdLengthReferenced referenced
 }
