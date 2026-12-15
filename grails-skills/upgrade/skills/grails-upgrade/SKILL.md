@@ -993,7 +993,7 @@ With GORM for Hibernate, a where query, a detached criteria, a dynamic finder or
 
 ## GORM for Hibernate 5: enum columns take the length of maxSize
 
-- Search for enum properties with a `maxSize` or an `inList` constraint. An enum stored as a string ignored a `maxSize` constraint, so its column was `VARCHAR(255)`; it takes the length a `String` property takes now, and a column created from an `inList` of enum constants is as long as the longest constant name. Only a schema that Hibernate creates changes: an application that manages its schema by hand or by migration keeps its columns, and `hbm2ddl.auto: update` does not change an existing one. A `maxSize` shorter than the longest constant name does not shorten the column below that name, because `maxSize` does not validate an enum. No setting keeps the earlier column length of a schema that Hibernate creates.
+- Search for enum properties with a `maxSize` or an `inList` constraint. An enum stored as a string ignored a `maxSize` constraint, so its column was `VARCHAR(255)`; it takes the length a `String` property takes now, and a column created from an `inList` of enum constants is as long as the longest constant name. Only a schema that Hibernate creates changes: an application that manages its schema by hand or by migration keeps its columns, and `hbm2ddl.auto: update` does not change an existing one. A `maxSize` shorter than the longest constant name does not shorten the column below that name, because `maxSize` does not validate an enum.
 
 ## GORM for Hibernate 5: a finder with `lock: false` no longer locks
 
