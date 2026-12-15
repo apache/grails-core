@@ -801,14 +801,6 @@ A where query, a detached criteria or a dynamic finder that requests a left join
 - Search for `JoinType.LEFT` in calls to `join` and in `fetch` arguments of queries that also sort by a property of the same association.
 - To leave out the instances without the association, as before, request `JoinType.INNER`, or add a criterion such as `owner != null`.
 
-## GORM for Hibernate 5: a tenant schema that cannot map an association fails with a message that names it
-
-With `SCHEMA` multi-tenancy, a tenant schema whose `SessionFactory` Hibernate cannot build because an association of a `MultiTenant` entity refers to an entity that the schema does not map fails, as of 7.0.18, with a `ConfigurationException`: `Multi-tenancy mode SCHEMA could not map the tenant schema [t1]: An association from the table ... refers to an unmapped class: ...`, followed by the ways out. Before, the same call failed with Hibernate's `MappingException`. It happens at startup for a schema that the `AllTenantsResolver` returns and from `addTenantForSchema` for a schema added later.
-
-- No application that started stops starting and none that failed starts: only the type and the text of the exception change. No setting is involved.
-- Search for code that catches `MappingException` around the start of the datastore or `addTenantForSchema`: it no longer catches this failure, because a `ConfigurationException` is not a `MappingException`, a `HibernateException` or a `PersistenceException`: catch `ConfigurationException` too (its `cause` is the `MappingException`). A `MappingException` that does not report an unmapped class is thrown as before.
-- Make the target entity `MultiTenant`, map it on every tenant schema with `datasource 'ALL'` or by naming each schema, or use the `DISCRIMINATOR` mode.
-
 ## Data binding white lists
 
 Data binding white lists apply wherever a class is compiled.
@@ -1041,6 +1033,14 @@ Grails 7.0.18 manages Log4j 2.25.6, which changes the Java serialized form of `L
 - `where { age > avg(age) }` and the other aggregate subqueries returned no rows on MongoDB, because the subquery was compared as an object. MongoDB runs the subquery first now: `==`, `!=`, `>`, `>=`, `<`, `<=` against `avg`, `max`, `min` and `sum`, and `inList` / `notIn` against a subquery that selects a property. A `!=` against an empty subquery returned every row, and `notIn` threw; both give the SQL result now. Search the application for `where` queries with an aggregate on the right of a comparison and review what each returns.
 - A comparison against a subquery that returns more than one row, and the `exists`, `notExists`, `all`, `some`, `count`, `countDistinct` and `groupProperty` forms, and a subquery that selects more than one value per row, throw an `InvalidDataAccessResourceUsageException` that names the form, and so do `inList` and `notIn` against a subquery for an embedded property, which returned the wrong rows, and a comparison other than `==` of an embedded property with a subquery. `inList` and `notIn` against a subquery leave out a row that has no value for the property, as SQL does, and so does a comparison against a subquery, also under `not`: `where { age != max(age) }` leaves out a row with no `age`, where the literal `where { age != 40 }` lists it. A subquery over a sum compares with the sum MongoDB returns, `0` when no row has a value. A subquery runs on the connection of its own criteria, so for a query on another connection build the subquery with `withConnection`.
 - `deleteAll()` and `updateAll()` of such a query run the subquery too, so they select the rows a `list()` of the same query finds. `where { age != max(age) }.deleteAll()` deleted every row.
+
+## GORM for Hibernate 5: a tenant schema that cannot map an association fails with a message that names it
+
+With `SCHEMA` multi-tenancy, a tenant schema whose `SessionFactory` Hibernate cannot build because an association of a `MultiTenant` entity refers to an entity that the schema does not map fails, as of 7.0.19, with a `ConfigurationException`: `Multi-tenancy mode SCHEMA could not map the tenant schema [t1]: An association from the table ... refers to an unmapped class: ...`, followed by the ways out. Before, the same call failed with Hibernate's `MappingException`. It happens at startup for a schema that the `AllTenantsResolver` returns and from `addTenantForSchema` for a schema added later.
+
+- No application that started stops starting and none that failed starts: only the type and the text of the exception change. No setting is involved.
+- Search for code that catches `MappingException` around the start of the datastore or `addTenantForSchema`: it no longer catches this failure, because a `ConfigurationException` is not a `MappingException`, a `HibernateException` or a `PersistenceException`: catch `ConfigurationException` too (its `cause` is the `MappingException`). A `MappingException` that does not report an unmapped class is thrown as before.
+- Make the target entity `MultiTenant`, map it on every tenant schema with `datasource 'ALL'` or by naming each schema, or use the `DISCRIMINATOR` mode.
 
 # After the Upgrade
 
