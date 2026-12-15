@@ -100,6 +100,14 @@ The Grails 9 upgrade guide announces these defaults for Grails 10. The Grails 10
 
 The `grails-upgrade` skill of the last Grails 9 release describes what each setting changes and how to check an application with it.
 
+## MongoDB Subqueries Carried Forward from Grails 9
+
+Grails 10 includes the MongoDB subquery correction carried by Grails 9.0.0. An application that has already applied those upgrade notes needs no further change for it.
+
+- `where { age > avg(age) }` and other comparisons against aggregate subqueries now run the subquery and compare its result; `inList` and `notIn` use the values it selects. Review queries that previously returned no rows or, for `!=` against an empty subquery, every row.
+- Comparisons and membership follow SQL null semantics, including under negation. Unsupported forms fail with `InvalidDataAccessResourceUsageException`. A subquery runs on its own connection; use `withConnection` when it should use a named connection.
+- `updateAll()` and `deleteAll()` run the subquery too and select the rows the corresponding read finds. In particular, `where { age != max(age) }.deleteAll()` previously deleted every row. See the `where` reference and the Grails 9 upgrade skill for the supported forms and limitations.
+
 ## Verification Checklist
 
 - [ ] The application was on the last Grails 9 release, with its tests passing, before the upgrade.
