@@ -32,6 +32,7 @@ import org.gradle.api.artifacts.result.ResolvedArtifactResult
 import org.gradle.api.file.ConfigurableFileCollection
 import org.gradle.api.file.RegularFileProperty
 import org.gradle.api.provider.MapProperty
+import org.gradle.api.provider.Provider
 import org.gradle.api.provider.SetProperty
 import org.gradle.api.tasks.CacheableTask
 import org.gradle.api.tasks.Input
@@ -50,9 +51,10 @@ import org.gradle.api.tasks.TaskAction
  *
  * <p>The components are the modules of the bundled classpath, and their licenses come from a CycloneDX SBOM. The
  * build fails when the SBOM does not list a bundled component or gives it no license, when such a component carries
- * no license file and no license text is given for it, when a license text is blank, and when a license text is given
- * that no such component needs, so the LICENSE keeps describing what the distribution bundles. A license file that
- * holds only white space does not count.</p>
+ * no license file of its own and no license text is given for it, when a license text is blank, and when a license
+ * text is given that no such component needs, so the LICENSE keeps describing what the distribution bundles. A license
+ * file that holds only white space does not count, and neither do the files under {@code licenses/} and
+ * {@code META-INF/licenses/}, which hold the licenses of what a jar bundles.</p>
  */
 @CompileStatic
 @CacheableTask
@@ -60,12 +62,11 @@ abstract class BundledLicensesTask extends DefaultTask {
 
     private static final String SEPARATOR = '-' * 74
 
-    // the files that the license transform of the CLI shadow jars merges into META-INF/LICENSE
+    // the files of a jar that hold its own license; the license transform of the CLI shadow jars also merges the files
+    // under licenses/ and META-INF/licenses/, but those hold the licenses of what the jar bundles, such as Groovy's ASM
     private static final List<Pattern> LICENSE_FILE_PATTERNS = [
             ~'(?i)META-INF/[^/]*LICENSE[^/]*',
-            ~'(?i)META-INF/LICENSES/.*',
-            ~'(?i)[^/]*LICENSE[^/]*',
-            ~'(?i)LICENSES/.*'
+            ~'(?i)[^/]*LICENSE[^/]*'
     ]
 
     /**
@@ -89,8 +90,17 @@ abstract class BundledLicensesTask extends DefaultTask {
     abstract ConfigurableFileCollection getArtifactFiles()
 
     /**
-     * License texts of bundled components whose jars carry no license file, keyed by the {@code group:name} of a
-     * component, or by a group for all its components.
+     * The ids of the bundled artifacts, which name the component of each file of {@link #getArtifactFiles()}, so that
+     * the task runs again when the same jar belongs to another component.
+     */
+    @Input
+    Provider<List<String>> getArtifactIds() {
+        artifacts.map { Set<ResolvedArtifactResult> resolved -> resolved.collect { it.id.displayName }.sort() }
+    }
+
+    /**
+     * License texts of bundled components whose jars carry no license file of their own, keyed by the
+     * {@code group:name} of a component, or by a group for all its components.
      */
     @Input
     abstract MapProperty<String, String> getLicenseTexts()
@@ -133,15 +143,16 @@ abstract class BundledLicensesTask extends DefaultTask {
                 textsUsed.computeIfAbsent(key) { [] } << component
             } else {
                 errors << ("$component is licensed under ${component.license}, but its jar carries no license file " +
-                        "and no license text is given for ${component.module}.").toString()
+                        "of its own and no license text is given for ${component.module}.").toString()
             }
         }
         texts.findAll { !it.value?.trim() }.keySet().each {
             errors << "The license text given for $it is blank.".toString()
         }
         (texts.keySet() - textsUsed.keySet()).each {
-            errors << ("A license text is given for $it, but no bundled component of it needs one: " +
-                    'it is not bundled, it is licensed under the Apache License, or its jar carries a license file.').toString()
+            errors << ("A license text is given for $it, but no bundled component of it needs one: it is not " +
+                    'bundled, it is licensed under the Apache License, or its jar carries a license file of its ' +
+                    'own.').toString()
         }
 
         if (errors) {

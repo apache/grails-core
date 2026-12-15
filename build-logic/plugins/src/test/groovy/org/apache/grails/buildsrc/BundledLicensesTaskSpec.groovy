@@ -23,6 +23,7 @@ import java.util.jar.JarOutputStream
 
 import org.gradle.testkit.runner.BuildResult
 import org.gradle.testkit.runner.GradleRunner
+import org.gradle.testkit.runner.TaskOutcome
 import spock.lang.Specification
 import spock.lang.TempDir
 
@@ -37,6 +38,7 @@ class BundledLicensesTaskSpec extends Specification {
         publishModule('org.example', 'apache-licensed', 'Apache-2.0')
         publishModule('org.example', 'mit-with-license-file', 'MIT', 'META-INF/LICENSE.txt')
         publishModule('org.example', 'mit-with-empty-license-file', 'MIT', 'META-INF/LICENSE', ' \n')
+        publishModule('org.example', 'mit-with-bundled-license-only', 'MIT', 'META-INF/licenses/asm-license.txt')
         publishModule('org.example', 'bsd-without-license-file', 'BSD-3-Clause')
         publishModule('org.example', 'unlicensed', null)
         publishModule('org.bsd', 'first', 'BSD-3-Clause')
@@ -128,8 +130,9 @@ class BundledLicensesTaskSpec extends Specification {
 
         where:
         problem                                                        | dependencies                                   | licenseTexts                                                                     || message
-        'a component without a license file has no license text'      | ['org.example:bsd-without-license-file:1.0']   | [:]                                                                              || 'org.example:bsd-without-license-file 1.0 is licensed under BSD-3-Clause, but its jar carries no license file and no license text is given for org.example:bsd-without-license-file.'
-        'the license file of a component is blank'                    | ['org.example:mit-with-empty-license-file:1.0'] | [:]                                                                             || 'org.example:mit-with-empty-license-file 1.0 is licensed under MIT, but its jar carries no license file and no license text is given for org.example:mit-with-empty-license-file.'
+        'a component without a license file has no license text'      | ['org.example:bsd-without-license-file:1.0']   | [:]                                                                              || 'org.example:bsd-without-license-file 1.0 is licensed under BSD-3-Clause, but its jar carries no license file of its own and no license text is given for org.example:bsd-without-license-file.'
+        'the license file of a component is blank'                    | ['org.example:mit-with-empty-license-file:1.0'] | [:]                                                                             || 'org.example:mit-with-empty-license-file 1.0 is licensed under MIT, but its jar carries no license file of its own and no license text is given for org.example:mit-with-empty-license-file.'
+        'a jar carries only the license of what it bundles'           | ['org.example:mit-with-bundled-license-only:1.0'] | [:]                                                                           || 'org.example:mit-with-bundled-license-only 1.0 is licensed under MIT, but its jar carries no license file of its own and no license text is given for org.example:mit-with-bundled-license-only.'
         'a license text is blank'                                      | ['org.example:bsd-without-license-file:1.0']   | ['org.example:bsd-without-license-file': ' \n ']                                 || 'The license text given for org.example:bsd-without-license-file is blank.'
         'the SBOM gives a bundled component no license'                | ['org.example:unlicensed:1.0']                 | [:]                                                                              || 'The SBOM gives org.example:unlicensed 1.0 no license.'
         'a license text is given for a component with a license file'  | ['org.example:mit-with-license-file:1.0']      | ['org.example:mit-with-license-file': 'MIT']                                    || 'A license text is given for org.example:mit-with-license-file, but no bundled component of it needs one'
@@ -148,8 +151,32 @@ class BundledLicensesTaskSpec extends Specification {
         result.output.contains('org.example:bsd-without-license-file 1.0 is bundled, but the SBOM does not list it.')
     }
 
+    // bundled lists the components that are bundled when they are not those of the runtime classpath
+    void 'the licenses are written again when the bundled jar is the same but belongs to another component'() {
+        given: 'two components of different groups with the same jar, which the SBOM both lists'
+        publishModule('org.first', 'same', 'MIT', 'META-INF/LICENSE')
+        publishModule('org.second', 'same', 'MIT', 'META-INF/LICENSE')
+        new File(projectDir, 'repo/org/second/same/1.0/same-1.0.jar').bytes =
+                new File(projectDir, 'repo/org/first/same/1.0/same-1.0.jar').bytes
+        final listed = ['org.first:same:1.0', 'org.second:same:1.0']
+
+        and: 'the licenses written while the component of the first group is bundled'
+        writeBuild(listed, [:], false, ['org.first:same:1.0'])
+        build('bundledLicenses')
+
+        when: 'the component of the second group is bundled instead'
+        writeBuild(listed, [:], false, ['org.second:same:1.0'])
+        final result = runner('bundledLicenses').build()
+
+        then: 'the licenses are written again and name the component of the second group'
+        result.task(':bundledLicenses').outcome == TaskOutcome.SUCCESS
+        final licenses = new File(projectDir, 'build/bundled-licenses/LICENSE').text
+        licenses.contains('    org.second:same 1.0 (MIT)\n')
+        !licenses.contains('org.first')
+    }
+
     private void writeBuild(List<String> dependencies, Map<String, String> licenseTexts, boolean withSubproject = false,
-                            List<String> bundledOnly = []) {
+                            List<String> bundled = []) {
         new File(projectDir, 'settings.gradle').text = """\
             rootProject.name = 'cli'
             ${withSubproject ? "include 'helper'" : ''}
@@ -175,20 +202,18 @@ class BundledLicensesTaskSpec extends Specification {
             }
 
             configurations {
-                bundled {
-                    extendsFrom configurations.implementation
-                }
+                bundled
             }
 
             dependencies {
                 ${dependencies.collect { "implementation '$it'" }.join('\n                ')}
                 ${withSubproject ? "implementation project(':helper')" : ''}
-                ${bundledOnly.collect { "bundled '$it'" }.join('\n                ')}
+                ${bundled.collect { "bundled '$it'" }.join('\n                ')}
             }
 
             tasks.register('bundledLicenses', BundledLicensesTask) {
                 it.sbom = tasks.named('cyclonedxBom', CycloneDxTask).flatMap { it.jsonOutput }
-                it.bundle(configurations.${bundledOnly ? 'bundled' : 'runtimeClasspath'}.incoming.artifacts)
+                it.bundle(configurations.${bundled ? 'bundled' : 'runtimeClasspath'}.incoming.artifacts)
                 ${licenseTexts.collect { key, text -> "it.licenseTexts.put('$key', '${text.replace('\n', '\\n')}')" }.join('\n                ')}
                 it.outputFile = layout.buildDirectory.file('bundled-licenses/LICENSE')
             }

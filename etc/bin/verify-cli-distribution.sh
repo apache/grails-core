@@ -87,7 +87,9 @@ done
 # If LICENSE or NOTICE refer to a file in the licenses directory (for example
 # "See licenses/LICENSE-MIT.txt for the full license terms." or
 # "For details, see licenses/asm-license.txt."), that file must exist in the cli distribution
-# at the referenced path relative to the distribution root.
+# at the referenced path relative to the distribution root. A reference is licenses/ followed
+# by the characters of a path, where licenses/ does not go on from a longer path or a URL,
+# so it is also found in quotes or parentheses.
 echo "Checking for referenced license files existence..."
 MISSING_REFERENCED_LICENSES=()
 for META_FILE in LICENSE NOTICE; do
@@ -98,7 +100,7 @@ for META_FILE in LICENSE NOTICE; do
     else
       echo "✅ Found referenced license file: ${REFERENCED_LICENSE} (from ${META_FILE})"
     fi
-  done < <(grep -oE '(^|[[:space:]])licenses/[^[:space:]]*[^[:space:].,;:)]' "${SRC_DIR}/${META_FILE}" | sed -E 's/^[[:space:]]+//' | sort -u)
+  done < <(grep -oE '(^|[^[:alnum:]_./+-])licenses/[[:alnum:]_./+-]*[[:alnum:]_+-]' "${SRC_DIR}/${META_FILE}" | grep -oE 'licenses/.*' | sort -u)
 done
 
 if ((${#MISSING_REFERENCED_LICENSES[@]})); then
