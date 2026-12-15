@@ -36,6 +36,7 @@ import org.springframework.validation.Validator
 import grails.gorm.validation.CascadingValidator
 import org.grails.datastore.gorm.GormInstanceApi
 import org.grails.datastore.gorm.GormValidateable
+import org.grails.datastore.gorm.internal.ValidationConnection
 import org.grails.datastore.mapping.core.Datastore
 import org.grails.datastore.mapping.dirty.checking.DirtyCheckable
 import org.grails.datastore.mapping.engine.event.ValidationEvent
@@ -126,7 +127,7 @@ abstract class AbstractHibernateGormInstanceApi<D> extends GormInstanceApi<D> {
             if (validator) {
                 // on the connection this API names, which a connection block around the save does not decide, and the
                 // listeners of the event run on it too: one that checks the target checks that connection
-                inConnection {
+                ValidationConnection.call(datastore) {
                     datastore.applicationEventPublisher?.publishEvent(new ValidationEvent(datastore, target))
 
                     if (validator instanceof CascadingValidator) {

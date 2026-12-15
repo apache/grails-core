@@ -25,8 +25,8 @@ import org.springframework.context.MessageSource
 import org.springframework.validation.Errors
 
 import grails.gorm.DetachedCriteria
-import org.grails.datastore.gorm.AbstractGormApi
 import org.grails.datastore.gorm.GormEnhancer
+import org.grails.datastore.gorm.internal.ValidationConnection
 import org.grails.datastore.gorm.validation.constraints.AbstractConstraint
 import org.grails.datastore.mapping.core.connections.ConnectionSourcesSupport
 import org.grails.datastore.mapping.dirty.checking.DirtyCheckable
@@ -100,7 +100,7 @@ class UniqueConstraint extends AbstractConstraint {
         // a save or a validation that names a connection, such as book.third.save(), checks that connection
         // and an entity that is not mapped to it, such as a child of the saved instance that validation cascades to, is
         // checked on its own connection
-        String namedConnection = AbstractGormApi.validationConnection()
+        String namedConnection = ValidationConnection.current()
         if (namedConnection != null && targetEntity != null && ConnectionSourcesSupport.usesConnectionSource(targetEntity, namedConnection)) {
             detachedCriteria = detachedCriteria.withConnection(namedConnection)
         }

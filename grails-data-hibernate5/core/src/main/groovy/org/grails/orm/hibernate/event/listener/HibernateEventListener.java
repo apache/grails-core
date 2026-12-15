@@ -18,6 +18,7 @@
  */
 package org.grails.orm.hibernate.event.listener;
 
+import java.lang.reflect.Field;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentMap;
 
@@ -36,6 +37,7 @@ import org.hibernate.event.spi.PreUpdateEvent;
 import org.hibernate.event.spi.SaveOrUpdateEvent;
 
 import org.springframework.context.ApplicationEvent;
+import org.springframework.util.ReflectionUtils;
 
 import grails.gorm.MultiTenant;
 import org.grails.datastore.gorm.timestamp.DefaultTimestampProvider;
@@ -210,8 +212,8 @@ public class HibernateEventListener extends AbstractHibernateEventListener {
                     PersistentEntity persistentEntity = datastore.getMappingContext().getPersistentEntity(clazz.getName());
                     shouldTrigger = (persistentEntity != null && isValidSessionFactory);
                     if (shouldTrigger) {
-                        eventListener = new ClosureEventListener(persistentEntity, failOnError, failOnErrorPackages,
-                                datastore.getConnectionSources().getDefaultConnectionSource().getName());
+                        eventListener = new ClosureEventListener(persistentEntity, failOnError, failOnErrorPackages);
+                        nameConnection(eventListener, datastore.getConnectionSources().getDefaultConnectionSource().getName());
                         ClosureEventListener previous = eventListeners.putIfAbsent(key, eventListener);
                         if (previous != null) {
                             eventListener = previous;
@@ -246,5 +248,15 @@ public class HibernateEventListener extends AbstractHibernateEventListener {
     @Deprecated
     public void setTimestampProvider(TimestampProvider timestampProvider) {
         // no-op
+    }
+
+    /**
+     * Names the connection of this datastore for the validation at a flush. The field is private so that {@code ClosureEventListener}
+     * gains no public constructor or setter on a maintenance branch.
+     */
+    private static void nameConnection(ClosureEventListener listener, String connectionName) {
+        Field field = ReflectionUtils.findField(ClosureEventListener.class, "connectionName");
+        ReflectionUtils.makeAccessible(field);
+        ReflectionUtils.setField(field, listener, connectionName);
     }
 }

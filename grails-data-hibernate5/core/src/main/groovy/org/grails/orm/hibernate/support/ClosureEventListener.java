@@ -112,22 +112,17 @@ public class ClosureEventListener implements SaveOrUpdateEventListener,
     private final boolean isMultiTenant;
     private final boolean failOnErrorEnabled;
     private final Map validateParams;
-    private final String connectionName;
+    /**
+     * The name of the connection of the datastore that flushes: the entity is validated at a flush through the validation API of
+     * that connection, as {@code ValidationEventListener} does, and not through the API of the default connection; null validates
+     * through the instance, as before. Set by {@link HibernateEventListener} through reflection, so that this class gains no public member.
+     */
+    private String connectionName;
 
     private Field actionQueueUpdatesField;
     private Field entityUpdateActionStateField;
 
     public ClosureEventListener(PersistentEntity persistentEntity, boolean failOnError, List failOnErrorPackages) {
-        this(persistentEntity, failOnError, failOnErrorPackages, null);
-    }
-
-    /**
-     * @param connectionName the name of the connection of the datastore that flushes: the entity is validated at a flush
-     *                       through the validation API of that connection, as {@code ValidationEventListener} does, and not
-     *                       through the API of the default connection; null validates through the instance, as before
-     */
-    public ClosureEventListener(PersistentEntity persistentEntity, boolean failOnError, List failOnErrorPackages, String connectionName) {
-        this.connectionName = connectionName;
         this.persistentEntity = persistentEntity;
         Class domainClazz = persistentEntity.getJavaClass();
         this.domainMetaClass = GroovySystem.getMetaClassRegistry().getMetaClass(domainClazz);
