@@ -25,8 +25,10 @@ import org.apache.grails.data.hibernate5.core.GrailsDataHibernate5TckManager
 import org.apache.grails.data.testing.tck.base.GrailsDataTckSpec
 
 /**
- * A sort that the call gives replaces the default sort of the mapping, whether it is a string or a map, and a map
- * of sort properties joins what the query has not joined and reuses what it has, down to the start of its path.
+ * A map of sort properties, or a string sort that the query did not join through a block, replaces the default sort of the
+ * mapping, and a map of sort properties joins what the query has not joined and reuses what it has, down to the start of
+ * its path. A string sort through an association that a block joined is followed by the default sort as a tie-break, which
+ * keeps every page exact (see PagedSortKeepsDefaultSortHibernateSpec).
  */
 @Issue('https://github.com/apache/grails-core/issues/14653')
 class ExplicitSortKeepsDefaultSortOffHibernateSpec extends GrailsDataTckSpec<GrailsDataHibernate5TckManager> {

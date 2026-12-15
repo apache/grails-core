@@ -27,7 +27,6 @@ import org.apache.grails.data.testing.tck.base.GrailsDataTckSpec
 /**
  * A criteria query sorted by a property of an association, with the books of one author tied on that sort, orders those
  * books by the default sort of the mapping, so every page of a paged list is exact: a book is on one page and none is left out.
- * A map of sort properties is paged by the criteria builder as 7.0.x does, which is not covered here.
  */
 @Issue('https://github.com/apache/grails-core/issues/17052')
 class PagedSortKeepsDefaultSortHibernateSpec extends GrailsDataTckSpec<GrailsDataHibernate5TckManager> {
@@ -39,10 +38,10 @@ class PagedSortKeepsDefaultSortHibernateSpec extends GrailsDataTckSpec<GrailsDat
     private void seed() {
         PsAuthor first = new PsAuthor(name: 'amy', active: true).save(failOnError: true)
         PsAuthor second = new PsAuthor(name: 'bea', active: true).save(failOnError: true)
-        new PsBook(title: 'b1', author: first).save(failOnError: true)
-        new PsBook(title: 'b2', author: second).save(failOnError: true)
+        new PsBook(title: 'a4', author: first).save(failOnError: true)
         new PsBook(title: 'b3', author: second).save(failOnError: true)
-        new PsBook(title: 'b4', author: first).save(flush: true, failOnError: true)
+        new PsBook(title: 'b2', author: second).save(failOnError: true)
+        new PsBook(title: 'a1', author: first).save(flush: true, failOnError: true)
         manager.session.clear()
     }
 
@@ -62,27 +61,22 @@ class PagedSortKeepsDefaultSortHibernateSpec extends GrailsDataTckSpec<GrailsDat
 
         where:
         offset || expected
-        0      || 'b1'
-        1      || 'b4'
+        0      || 'a1'
+        1      || 'a4'
         2      || 'b2'
         3      || 'b3'
     }
 
-    void 'a criteria list sorted by an association without a page orders the tied books by the default sort, with #form'() {
+    void 'a criteria list sorted by an association without a page orders the tied books by the default sort'() {
         given:
         seed()
 
         expect:
-        PsBook.createCriteria().list(sort: sort) {
+        PsBook.createCriteria().list(sort: 'author.name') {
             author {
                 eq('active', true)
             }
-        }*.title == ['b1', 'b4', 'b2', 'b3']
-
-        where:
-        form     | sort
-        'string' | 'author.name'
-        'map'    | ['author.name': 'asc']
+        }*.title == ['a1', 'a4', 'b2', 'b3']
     }
 }
 

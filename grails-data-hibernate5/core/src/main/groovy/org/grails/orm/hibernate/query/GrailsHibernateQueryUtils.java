@@ -149,7 +149,8 @@ public class GrailsHibernateQueryUtils {
             if (sortObj instanceof Map) {
                 Map sortMap = (Map) sortObj;
                 for (Object sort : sortMap.keySet()) {
-                    addOrderPossiblyNested(c, null, entity, (String) sort, sortDirection(sort, sortMap.get(sort)), ignoreCase, fetch);
+                    final String order = DynamicFinder.ORDER_DESC.equalsIgnoreCase((String) sortMap.get(sort)) ? DynamicFinder.ORDER_DESC : DynamicFinder.ORDER_ASC;
+                    addOrderPossiblyNested(c, null, entity, (String) sort, order, ignoreCase, fetch);
                 }
             } else {
                 final String sort = (String) sortObj;
@@ -274,7 +275,8 @@ public class GrailsHibernateQueryUtils {
             if (sortObj instanceof Map) {
                 Map sortMap = (Map) sortObj;
                 for (Object sort : sortMap.keySet()) {
-                    addOrderPossiblyNested(query, queryRoot, criteriaBuilder, entity, null, (String) sort, sortDirection(sort, sortMap.get(sort)), ignoreCase, deferredFetchJoinTypes);
+                    final String order = DynamicFinder.ORDER_DESC.equalsIgnoreCase((String) sortMap.get(sort)) ? DynamicFinder.ORDER_DESC : DynamicFinder.ORDER_ASC;
+                    addOrderPossiblyNested(query, queryRoot, criteriaBuilder, entity, null, (String) sort, order, ignoreCase, deferredFetchJoinTypes);
                 }
             } else {
                 final String sort = (String) sortObj;
@@ -349,14 +351,6 @@ public class GrailsHibernateQueryUtils {
 
     }
 
-    /**
-     * The direction of one entry of a map of sort properties: {@code desc} in any case sorts descending, and anything
-     * else sorts ascending, as the direction of a sort always has on this line.
-     */
-    static String sortDirection(Object property, Object direction) {
-        if (direction instanceof CharSequence && DynamicFinder.ORDER_DESC.equalsIgnoreCase(direction.toString())) {
-            return DynamicFinder.ORDER_DESC;
-        }
         return DynamicFinder.ORDER_ASC;
     }
 
