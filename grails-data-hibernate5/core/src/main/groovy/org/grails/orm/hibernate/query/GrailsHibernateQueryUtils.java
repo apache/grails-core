@@ -351,9 +351,6 @@ public class GrailsHibernateQueryUtils {
 
     }
 
-        return DynamicFinder.ORDER_ASC;
-    }
-
     /**
      * Fetches the association that the {@code fetch} argument requests a join type for, with the
      * associations before it on the path.
