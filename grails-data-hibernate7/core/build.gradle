@@ -136,6 +136,13 @@ sourceSets {
     }
 }
 
+// The GORM AST transformations of the many @Entity test classes need more than the 2G that CompilePlugin gives every
+// compiler daemon. A later -Xmx in the fork options is what reaches the daemon; memoryMaximumSize is replaced by the
+// plugin's -Xmx2G.
+tasks.named('compileTestGroovy', GroovyCompile) {
+    options.forkOptions.jvmArgs += ['-Xmx4G']
+}
+
 apply {
     from rootProject.layout.projectDirectory.file('gradle/hibernate7-test-config.gradle')
     from rootProject.layout.projectDirectory.file('gradle/grails-data-tck-config.gradle')

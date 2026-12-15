@@ -1,0 +1,147 @@
+/*
+ *  Licensed to the Apache Software Foundation (ASF) under one
+ *  or more contributor license agreements.  See the NOTICE file
+ *  distributed with this work for additional information
+ *  regarding copyright ownership.  The ASF licenses this file
+ *  to you under the Apache License, Version 2.0 (the
+ *  "License"); you may not use this file except in compliance
+ *  with the License.  You may obtain a copy of the License at
+ *
+ *    https://www.apache.org/licenses/LICENSE-2.0
+ *
+ *  Unless required by applicable law or agreed to in writing,
+ *  software distributed under the License is distributed on an
+ *  "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY
+ *  KIND, either express or implied.  See the License for the
+ *  specific language governing permissions and limitations
+ *  under the License.
+ */
+package org.grails.orm.hibernate.proxy
+
+import java.lang.reflect.Method
+import java.util.function.Supplier
+
+import groovy.transform.CompileStatic
+import org.hibernate.engine.spi.SharedSessionContractImplementor
+import org.hibernate.proxy.pojo.bytebuddy.ByteBuddyInterceptor
+import org.hibernate.type.CompositeType
+
+/**
+ * A ByteBuddy interceptor that avoids initializing the proxy for Groovy-specific methods.
+ *
+ * @since 8.0
+ */
+@CompileStatic
+class ByteBuddyGroovyInterceptor extends ByteBuddyInterceptor {
+
+    protected final Method getIdentifierMethod
+
+    private final Class<?>[] interfaces
+    private final boolean lazyToString
+
+    /**
+     * The metaclass last answered for the entity behind the initialized proxy.
+     */
+    private transient MetaClass entityMetaClass
+
+    ByteBuddyGroovyInterceptor(
+            String entityName,
+            Class<?> persistentClass,
+            Class<?>[] interfaces,
+            Object id,
+            Method getIdentifierMethod,
+            Method setIdentifierMethod,
+            CompositeType componentIdType,
+            SharedSessionContractImplementor session,
+            boolean overridesEquals,
+            boolean lazyToString) {
+        super(
+                entityName,
+                persistentClass,
+                interfaces,
+                id,
+                getIdentifierMethod,
+                setIdentifierMethod,
+                componentIdType,
+                session,
+                overridesEquals)
+        this.getIdentifierMethod = getIdentifierMethod
+        this.interfaces = interfaces
+        this.lazyToString = lazyToString    }
+
+    @Override
+    Object intercept(Object proxy, Method method, Object[] args) throws Throwable {
+        String methodName = method.getName()
+
+        // Only the mapped getter can return the identifier without invoking the entity.
+        if (getIdentifierMethod != null && getIdentifierMethod == method) {
+            return getIdentifier()
+        }
+
+        if (proxy instanceof GroovyObject) {
+            Object answer = metaClassAnswer((GroovyObject) proxy, methodName, args)
+            if (!GroovyProxyInterceptorLogic.INVOKE_IMPLEMENTATION.is(answer)) {
+                return answer
+            }
+        }
+
+        // Hibernate's getIdentifier() loads the entity when hibernate.jpa.compliance.proxy is enabled, so it only
+        // answers the calls that read the identifier. Any other call, such as the one Hibernate makes to reach the
+        // lazy initializer, reads it without loading the entity.
+        Object identifier = GroovyProxyInterceptorLogic.isIdentifierRequest(methodName, args) ?
+                getIdentifier() : getInternalIdentifier()
+        GroovyProxyInterceptorLogic.InterceptorState state = new GroovyProxyInterceptorLogic.InterceptorState(
+                getEntityName(), getPersistentClass(), identifier, lazyToString)
+
+        if (isUninitialized()) {
+            Object result = GroovyProxyInterceptorLogic.handleUninitialized(state, methodName, args)
+            if (!GroovyProxyInterceptorLogic.INVOKE_IMPLEMENTATION.is(result)) { // NOPMD: sentinel comparison
+                return result
+            }
+        }
+
+        return this.invoke(method, args, proxy)
+    }
+
+    /**
+     * Answers a call that reads the metaclass of the proxy. An uninitialized proxy answers the metaclass of its
+     * persistent class without loading the entity, and an initialized one that of the entity, through a metaclass that
+     * makes on the entity the calls the proxy cannot take. A metaclass given to the proxy, and a change made through
+     * its {@code metaClass} property, go to the entity, as with Hibernate's own proxies.
+     *
+     * @return the answer, or {@link GroovyProxyInterceptorLogic#INVOKE_IMPLEMENTATION} for any other call
+     */
+    private Object metaClassAnswer(GroovyObject proxy, String methodName, Object[] args) {
+        if (isUninitialized()) {
+            return GroovyProxyInterceptorLogic.handleMetaClass(getPersistentClass(), { -> getImplementation() } as Supplier<Object>, methodName, args)
+        }
+        if (GroovyProxyInterceptorLogic.isGetMetaClass(methodName, args)) {
+            entityMetaClass = GroovyProxyInterceptorLogic.entityMetaClass(proxy, getImplementation(), entityMetaClass)
+            return entityMetaClass
+        }
+        // The metaClass property of the initialized proxy, and a metaclass given to it, are the entity's
+        return GroovyProxyInterceptorLogic.INVOKE_IMPLEMENTATION
+    }
+
+    /**
+     * Writes the proxy as a {@link SerializableGroovyProxy}, which reads back through
+     * {@link ByteBuddyGroovyProxyFactory} as the same Groovy-aware proxy. Hibernate's own serialized form
+     * only rebuilds stock proxies, and rejects {@link GrailsBytecodeProvider}.
+     */
+    @Override
+    protected Object serializableProxy() {
+        return new SerializableGroovyProxy(
+                getEntityName(),
+                getPersistentClass(),
+                interfaces,
+                getInternalIdentifier(),
+                isReadOnlySettingAvailable() ? Boolean.valueOf(isReadOnly()) : isReadOnlyBeforeAttachedToSession(),
+                getSessionFactoryUuid(),
+                getSessionFactoryName(),
+                isAllowLoadOutsideTransaction(),
+                getIdentifierMethod,
+                setIdentifierMethod,
+                componentIdType,
+                lazyToString)
+    }
+}
