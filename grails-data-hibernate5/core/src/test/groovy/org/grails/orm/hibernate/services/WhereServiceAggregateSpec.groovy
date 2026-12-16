@@ -150,6 +150,29 @@ class WhereServiceAggregateSpec extends Specification {
         'local variable' | { WsaReadingFinder finder -> finder.aboveAverageWithLocalVariable() }
     }
 
+    void "an aggregate over an of block in a where query of a transactional method runs when the method has a #variable named delegate"() {
+        expect: 'the quantities are 1, 2, 3, 4 and 10, so the average of those below 10 is 2.5'
+        found(query(new WsaReadingFinder())) == [3, 4, 10]
+
+        where:
+        variable                         | query
+        'parameter'                      | { WsaReadingFinder finder -> finder.aboveAverageOfBelowTenWithParameter('x') }
+        'local variable'                 | { WsaReadingFinder finder -> finder.aboveAverageOfBelowTenWithLocalVariable() }
+        'parameter that the block reads' | { WsaReadingFinder finder -> finder.aboveAverageOfBelowDelegate(10) }
+        'parameter, with an or block'    | { WsaReadingFinder finder -> finder.aboveAverageOfEitherWithParameter('x') }
+        'parameter, with a not block'    | { WsaReadingFinder finder -> finder.aboveAverageOfAllButTenWithParameter('x') }
+    }
+
+    void "an aggregate over an of block in a data service @Where runs when the method has a #variable named delegate"() {
+        expect:
+        found(call(service)) == [3, 4, 10]
+
+        where:
+        variable         | call
+        'parameter'      | { WsaReadingService s -> s.aboveAverageOfBelowTenWithDelegateParameter('x') }
+        'local variable' | { WsaReadingService s -> s.aboveAverageOfBelowTenWithDelegateLocal() }
+    }
+
     void "an aggregate in a data service @Where runs when a parameter of the service method is named like the generated one"() {
         expect: 'the quantities are 1, 2, 3, 4 and 10, so the average is 4 and the parameter is the other bound'
         found(service.aboveAverageAndParameter(9)) == [10]
@@ -280,6 +303,27 @@ class WsaReadingFinder {
         def delegate = 'x'
         WsaReading.where { qty > avg(qty) }.list()
     }
+
+    List<WsaReading> aboveAverageOfBelowTenWithParameter(Object delegate) {
+        WsaReading.where { qty > avg(qty).of { qty < 10 } }.list()
+    }
+
+    List<WsaReading> aboveAverageOfBelowTenWithLocalVariable() {
+        def delegate = 'x'
+        WsaReading.where { qty > avg(qty).of { qty < 10 } }.list()
+    }
+
+    List<WsaReading> aboveAverageOfEitherWithParameter(Object delegate) {
+        WsaReading.where { qty > avg(qty).of { qty < 3 || qty == 4 } }.list()
+    }
+
+    List<WsaReading> aboveAverageOfAllButTenWithParameter(Object delegate) {
+        WsaReading.where { qty > avg(qty).of { !(qty == 10) } }.list()
+    }
+
+    List<WsaReading> aboveAverageOfBelowDelegate(Integer delegate) {
+        WsaReading.where { qty > avg(qty).of { qty < delegate } }.list()
+    }
 }
 
 @Service(WsaReading)
@@ -314,6 +358,15 @@ interface WsaReadingService {
 
     @Where({ qty <= count(qty) })
     List<WsaReading> atMostTheCount()
+
+    @Where({ qty > avg(qty).of { qty < 10 } })
+    List<WsaReading> aboveAverageOfBelowTenWithDelegateParameter(Object delegate)
+
+    @Where({
+        def delegate = 'x'
+        qty > avg(qty).of { qty < 10 }
+    })
+    List<WsaReading> aboveAverageOfBelowTenWithDelegateLocal()
 
     @Where({ qty > avg(qty) && qty > $subquery })
     List<WsaReading> aboveAverageAndParameter(Integer $subquery)

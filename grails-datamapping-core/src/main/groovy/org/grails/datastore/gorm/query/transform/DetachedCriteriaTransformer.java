@@ -1562,7 +1562,9 @@ public class DetachedCriteriaTransformer extends ClassCodeVisitorSupport {
     /**
      * Gives the calls that the transformation generated, whose receiver is a variable of its own named this, the delegate
      * of their closure as their receiver, which is the criteria that the closure is built into, also in the block of a
-     * disjunction inside it. A call the application wrote, a this included, is left as it is.
+     * disjunction inside it. The delegate is asked from the closure with a call and not read from a variable named
+     * delegate, which a variable of the application of that name would take the place of; only a variable named getDelegate
+     * could now. A call the application wrote, a this included, is left as it is.
      */
     private static final class CriteriaCallReceiver extends CodeVisitorSupport {
         private final Set<Expression> generatedReceivers;
@@ -1575,7 +1577,8 @@ public class DetachedCriteriaTransformer extends ClassCodeVisitorSupport {
         public void visitMethodCallExpression(MethodCallExpression call) {
             Expression receiver = call.getObjectExpression();
             if (generatedReceivers.contains(receiver)) {
-                call.setObjectExpression(new VariableExpression("delegate"));
+                // getDelegate() is a call on the closure, so a variable of the application named delegate cannot take its place
+                call.setObjectExpression(new MethodCallExpression(new VariableExpression("this"), "getDelegate", new ArgumentListExpression()));
                 call.setImplicitThis(false);
             }
             super.visitMethodCallExpression(call);
