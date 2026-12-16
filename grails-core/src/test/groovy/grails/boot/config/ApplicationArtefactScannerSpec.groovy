@@ -24,6 +24,8 @@ import java.lang.annotation.RetentionPolicy
 import java.lang.reflect.Field
 import java.net.URL
 import java.net.URLClassLoader
+import java.util.jar.JarEntry
+import java.util.jar.JarOutputStream
 
 import groovy.transform.CompileStatic
 
@@ -34,15 +36,85 @@ import grails.boot.config.indexed.IncludedArtefact
 import org.apache.grails.core.testing.support.LogCapture
 import org.grails.compiler.injection.AbstractGrailsArtefactTransformer
 import spock.lang.Specification
+import spock.util.environment.RestoreSystemProperties
 
 class ApplicationArtefactScannerSpec extends Specification {
 
     private final List<File> temporaryDirectories = []
     private final List<URLClassLoader> classLoaders = []
-    private Collection<String> transformedClassNames
+    private static final String DISABLED_PROPERTY = 'grails.artefactIndex.disabled'
 
-    void setup() {
-        transformedClassNames = new ArrayList<>(knownTransformedClassNames())
+    @RestoreSystemProperties
+    void 'the application discovers the same annotated classes with the generated index format and with scanning'() {
+        given:
+        Class<?> type = applicationClass([ExcludedArtefact.name, FallbackArtefact.name, IncludedArtefact.name].join('\n'))
+        GrailsAutoConfiguration application = type.getDeclaredConstructor().newInstance() as GrailsAutoConfiguration
+
+        when:
+        Collection<Class> indexed = application.classes()
+        System.setProperty(DISABLED_PROPERTY, 'true')
+        Collection<Class> scanned = application.classes()
+
+        then:
+        indexed*.name.containsAll([IncludedArtefact.name, ExcludedArtefact.name, FallbackArtefact.name])
+        (indexed as Set) == (scanned as Set)
+    }
+
+    void 'an executable archive reads the index beside its application classes'() {
+        given:
+        applicationClass(IndexedFirstArtefact.name)
+        File classes = temporaryDirectories.first()
+        File output = File.createTempDir()
+        temporaryDirectories << output
+        File archive = new File(output, 'example.jar')
+        new JarOutputStream(archive.newOutputStream()).withCloseable { JarOutputStream jar ->
+            classes.eachFileRecurse(groovy.io.FileType.FILES) { File file ->
+                String path = classes.toURI().relativize(file.toURI()).path
+                jar.putNextEntry(new JarEntry("BOOT-INF/classes/${path}"))
+                jar.write(file.bytes)
+                jar.closeEntry()
+            }
+        }
+        URL root = URI.create("jar:${archive.toURI()}!/BOOT-INF/classes/").toURL()
+        URLClassLoader loader = new TestApplicationClassLoader([root] as URL[], getClass().classLoader, null)
+        classLoaders << loader
+        Class<?> type = loader.loadClass(IndexedApplication.name)
+
+        when:
+        GrailsAutoConfiguration application = type.getDeclaredConstructor().newInstance() as GrailsAutoConfiguration
+        Collection<Class> result = application.classes()
+
+        then:
+        indexedClassNames(result) == [IndexedFirstArtefact.name]
+        !result*.name.contains(FallbackArtefact.name)
+    }
+
+    void 'falls back for an incomplete or unknown index: #content'() {
+        given:
+        Class<?> type = applicationClass(null)
+        File index = new File(temporaryDirectories.first(), 'META-INF/grails/artefacts.idx')
+        index.parentFile.mkdirs()
+        index.setText(content, 'UTF-8')
+
+        when:
+        Collection<Class> classes = ApplicationArtefactScanner.scanApplicationClasses(type)
+
+        then:
+        classes*.name.contains(FallbackArtefact.name)
+        !classes*.name.contains(IndexedFirstArtefact.name)
+
+        where:
+        content << ['', 'grails-artefacts-v2 0', 'grails-artefacts-v1 NaN',
+                    "grails-artefacts-v1 2\n${IndexedFirstArtefact.name}\n",
+                    "grails-artefacts-v1 0\n${IndexedFirstArtefact.name}\n"]
+    }
+
+    void 'the index respects the same ignored root packages as scanning'() {
+        given:
+        Class<?> type = applicationClass('org.grails.compiler.injection.AbstractGrailsArtefactTransformer')
+
+        expect:
+        !ApplicationArtefactScanner.scanApplicationClasses(type, ['org']).contains(AbstractGrailsArtefactTransformer)
     }
 
     void 'uses indexed artefacts in declaration order'() {
@@ -123,7 +195,7 @@ grails.boot.config.IndexedSecondArtefact
 
     void 'logs at debug when the artefact index is used'() {
         given:
-        LogCapture logCapture = new LogCapture(ArtefactIndexReader, Level.DEBUG)
+        LogCapture logCapture = new LogCapture(IndexedClassPathScanner, Level.DEBUG)
         Class<?> applicationClass = applicationClass("""
 ${IndexedFirstArtefact.name}
 ${IndexedSecondArtefact.name}
@@ -149,7 +221,7 @@ ${IndexedSecondArtefact.name}
 
     void 'logs at debug when the artefact index is rejected and scanning is used'() {
         given:
-        LogCapture logCapture = new LogCapture(ArtefactIndexReader, Level.DEBUG)
+        LogCapture logCapture = new LogCapture(IndexedClassPathScanner, Level.DEBUG)
         Class<?> applicationClass = applicationClass('grails.boot.config.MissingArtefact')
 
         when:
@@ -170,7 +242,7 @@ ${IndexedSecondArtefact.name}
 
     void 'falls back to classpath scanning when the application class resource cannot be resolved'() {
         given:
-        LogCapture logCapture = new LogCapture(ArtefactIndexReader, Level.DEBUG)
+        LogCapture logCapture = new LogCapture(IndexedClassPathScanner, Level.DEBUG)
         Class<?> applicationClass = applicationClass(IndexedFirstArtefact.name)
         ((TestApplicationClassLoader) applicationClass.classLoader).failNextApplicationClassResourceLookup = true
 
@@ -182,7 +254,7 @@ ${IndexedSecondArtefact.name}
         !classes*.name.contains(IndexedFirstArtefact.name)
         logCapture.events.any {
             it.level == Level.DEBUG &&
-                    it.formattedMessage.contains('could not be read') &&
+                    it.formattedMessage.contains('is invalid') &&
                     it.formattedMessage.contains('falling back to classpath scanning')
         }
 
@@ -190,9 +262,10 @@ ${IndexedSecondArtefact.name}
         logCapture?.close()
     }
 
+    @RestoreSystemProperties
     void 'forces classpath scanning when the artefact index is disabled via system property'() {
         given:
-        System.setProperty(ArtefactIndexReader.DISABLED_PROPERTY, 'true')
+        System.setProperty(DISABLED_PROPERTY, 'true')
         Class<?> applicationClass = applicationClass(IndexedFirstArtefact.name)
 
         when:
@@ -201,9 +274,6 @@ ${IndexedSecondArtefact.name}
         then:
         classes*.name.contains(FallbackArtefact.name)
         !classes*.name.contains(IndexedFirstArtefact.name)
-
-        cleanup:
-        System.clearProperty(ArtefactIndexReader.DISABLED_PROPERTY)
     }
 
     void 'falls back to classpath scanning when reading an indexed class throws a runtime exception'() {
@@ -306,6 +376,7 @@ ${IndexedFirstArtefact.name}
 
     void 'appends transformed artefacts to indexed artefacts without duplicates'() {
         given:
+        Collection<String> transformedClassNames = new ArrayList<>(knownTransformedClassNames())
         AbstractGrailsArtefactTransformer.addToTransformedClasses(IndexedFirstArtefact.name)
         AbstractGrailsArtefactTransformer.addToTransformedClasses(IndexedSecondArtefact.name)
         Class<?> applicationClass = applicationClass(IndexedFirstArtefact.name)
@@ -318,14 +389,16 @@ ${IndexedFirstArtefact.name}
                 IndexedFirstArtefact.name,
                 IndexedSecondArtefact.name
         ]
+
+        cleanup:
+        Collection<String> knownTransformedClassNames = knownTransformedClassNames()
+        knownTransformedClassNames.clear()
+        knownTransformedClassNames.addAll(transformedClassNames)
     }
 
     void cleanup() {
         classLoaders.each { URLClassLoader classLoader -> classLoader.close() }
         temporaryDirectories.each { File directory -> directory.deleteDir() }
-        Collection<String> knownTransformedClassNames = knownTransformedClassNames()
-        knownTransformedClassNames.clear()
-        knownTransformedClassNames.addAll(transformedClassNames)
     }
 
     private Class<?> applicationClass(String index, String dependencyIndex = null, String linkageErrorClassName = null, String runtimeExceptionClassName = null, boolean preserveIndexWhitespace = false) {
@@ -354,9 +427,11 @@ ${IndexedFirstArtefact.name}
     }
 
     private static void writeIndex(File directory, String index, boolean preserveWhitespace = false) {
-        File indexFile = new File(directory, ArtefactIndexReader.RESOURCE_NAME)
+        File indexFile = new File(directory, 'META-INF/grails/artefacts.idx')
         indexFile.parentFile.mkdirs()
-        indexFile.text = preserveWhitespace ? index : index.stripIndent().trim()
+        String entries = preserveWhitespace ? index : index.stripIndent().trim()
+        int count = entries.readLines().count { !it.isBlank() }
+        indexFile.setText("grails-artefacts-v1 ${count}\n${entries}", 'UTF-8')
     }
 
     private static Collection<String> knownTransformedClassNames() {
@@ -384,7 +459,7 @@ ${IndexedFirstArtefact.name}
     }
 }
 
-class IndexedApplication {
+class IndexedApplication extends GrailsAutoConfiguration {
 }
 
 class IndexedFirstArtefact {

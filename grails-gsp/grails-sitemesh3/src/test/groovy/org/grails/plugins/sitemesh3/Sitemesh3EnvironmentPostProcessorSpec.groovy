@@ -97,4 +97,44 @@ class Sitemesh3EnvironmentPostProcessorSpec extends Specification {
         then:
         environment.propertySources.get(Sitemesh3EnvironmentPostProcessor.PROPERTY_SOURCE_NAME) == null
     }
+
+    void "no default is contributed when the application excludes Sitemesh3AutoConfiguration as #form"() {
+        given: 'an application that decorates with SiteMesh\'s own integration'
+        MockEnvironment environment = new MockEnvironment()
+        excludes.each { String key, String value -> environment.setProperty(key, value) }
+        environment.setProperty('grails.sitemesh.default.layout', 'main')
+
+        when:
+        postProcessor.postProcessEnvironment(environment, null)
+
+        then: 'SiteMesh\'s own defaults apply'
+        environment.propertySources.get(Sitemesh3EnvironmentPostProcessor.PROPERTY_SOURCE_NAME) == null
+        environment.getProperty('sitemesh.decorator.prefix') == null
+        environment.getProperty('sitemesh.decorator.metaTag') == null
+        environment.getProperty('sitemesh.decorator.default') == null
+
+        where:
+        form               | excludes
+        'the only name'    | ['spring.autoconfigure.exclude': Sitemesh3AutoConfiguration.name]
+        'one of a list'    | ['spring.autoconfigure.exclude': "com.example.Other, ${Sitemesh3AutoConfiguration.name}".toString()]
+        'an indexed entry' | ['spring.autoconfigure.exclude[0]': 'com.example.Other',
+                              'spring.autoconfigure.exclude[1]': Sitemesh3AutoConfiguration.name]
+    }
+
+    void "the defaults are contributed when the application excludes #excluded"() {
+        given:
+        MockEnvironment environment = new MockEnvironment()
+        environment.setProperty(key, value)
+
+        when:
+        postProcessor.postProcessEnvironment(environment, null)
+
+        then: 'Spring Boot keeps the auto-configuration, so the GSP defaults apply'
+        environment.getProperty('sitemesh.decorator.prefix') == '/layouts/'
+
+        where:
+        excluded                                       | key                                | value
+        'other auto-configurations'                    | 'spring.autoconfigure.exclude'     | 'com.example.Other'
+        'an indexed entry Spring Boot does not match'  | 'spring.autoconfigure.exclude[0]'  | " ${Sitemesh3AutoConfiguration.name} ".toString()
+    }
 }

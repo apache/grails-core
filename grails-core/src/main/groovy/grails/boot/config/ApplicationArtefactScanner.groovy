@@ -20,7 +20,6 @@ package grails.boot.config
 
 import groovy.transform.CompileStatic
 
-import grails.boot.config.tools.ClassPathScanner
 import org.grails.compiler.injection.AbstractGrailsArtefactTransformer
 
 /**
@@ -60,14 +59,7 @@ final class ApplicationArtefactScanner {
      * @return The classes that constitute the Grails application
      */
     static Collection<Class> scanApplicationClasses(Class<?> applicationClass, Collection<String> packageNames) {
-        Collection<Class> classes = new LinkedHashSet<>()
-        Collection<Class> indexedClasses = ArtefactIndexReader.read(applicationClass, packageNames)
-        if (indexedClasses == null) {
-            classes.addAll(new ClassPathScanner().scan(applicationClass, packageNames))
-        }
-        else {
-            classes.addAll(indexedClasses)
-        }
+        Collection<Class> classes = new IndexedClassPathScanner().scanApplication(applicationClass, packageNames)
         classes.addAll(loadTransformedClasses(applicationClass.classLoader))
         return classes
     }

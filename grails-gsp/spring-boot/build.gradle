@@ -44,6 +44,8 @@ dependencies {
     // WebMvc auto-configuration classes (e.g., WebMvcAutoConfiguration) moved to spring-boot-webmvc.
     api 'org.springframework.boot:spring-boot-webmvc'
 
+    testImplementation 'net.bytebuddy:byte-buddy' // Stubs BinaryGrailsPlugin, a class
+    testImplementation 'org.objenesis:objenesis'
     testImplementation 'org.spockframework:spock-core'
     testImplementation 'org.springframework.boot:spring-boot-test' // ApplicationContextRunner
     testImplementation 'org.assertj:assertj-core' // required by the spring-boot-test context runners
