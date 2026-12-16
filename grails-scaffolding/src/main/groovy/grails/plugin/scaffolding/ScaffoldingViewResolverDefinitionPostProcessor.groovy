@@ -26,12 +26,15 @@ import org.springframework.beans.BeansException
 import org.springframework.beans.MutablePropertyValues
 import org.springframework.beans.factory.config.BeanDefinition
 import org.springframework.beans.factory.config.ConfigurableBeanFactory
+import org.springframework.beans.factory.config.ConfigurableListableBeanFactory
 import org.springframework.beans.factory.support.AbstractBeanDefinition
 import org.springframework.beans.factory.support.BeanDefinitionRegistry
 import org.springframework.beans.factory.support.BeanDefinitionRegistryPostProcessor
 import org.springframework.beans.factory.support.GenericBeanDefinition
+import org.springframework.context.ConfigurableApplicationContext
 import org.springframework.context.EnvironmentAware
 import org.springframework.core.Ordered
+import org.springframework.core.SimpleAliasRegistry
 import org.springframework.core.env.Environment
 import org.springframework.util.ClassUtils
 
@@ -108,33 +111,63 @@ class ScaffoldingViewResolverDefinitionPostProcessor implements BeanDefinitionRe
      * say what it builds.
      */
     private void applyNamespaceViewDefaults(BeanDefinitionRegistry registry, BeanDefinition definition) {
-        Boolean configured = this.environment?.getProperty(NAMESPACE_VIEW_DEFAULTS, Boolean)
+        if (this.environment == null || !isEligibleForNamespaceViewDefaults(registry, definition)) {
+            return
+        }
+        Boolean configured = this.environment.getProperty(NAMESPACE_VIEW_DEFAULTS, Boolean)
         if (configured == null) {
             return
         }
+        if (!configured) {
+            warnNamespaceViewDefaultsOff()
+        }
+        definition.propertyValues.addPropertyValue(NAMESPACE_VIEW_DEFAULTS_PROPERTY, configured)
+    }
+
+    /**
+     * Whether an existing {@code jspViewResolver} definition is a class-based
+     * {@link ScaffoldingViewResolver} (directly or via a parent definition, resolving bean aliases)
+     * that is not built by code and does not set {@code enableNamespaceViewDefaults} itself or on
+     * any ancestor definition.
+     */
+    private static boolean isEligibleForNamespaceViewDefaults(BeanDefinitionRegistry registry, BeanDefinition definition) {
         Class<?> beanClass = null
         Set<String> visited = new HashSet<>()
+        visited.add(resolveCanonicalName(registry, JSP_VIEW_RESOLVER_BEAN_NAME))
         BeanDefinition current = definition
         while (current != null) {
             if (isBuiltByCode(current) || current.propertyValues.contains(NAMESPACE_VIEW_DEFAULTS_PROPERTY)) {
-                return
+                return false
             }
             if (beanClass == null && current.beanClassName != null) {
                 beanClass = resolveBeanClass(registry, current)
                 if (beanClass == null) {
-                    return
+                    return false
                 }
             }
             String parentName = current.parentName
-            current = parentName != null && visited.add(parentName) && registry.containsBeanDefinition(parentName) ?
-                    registry.getBeanDefinition(parentName) : null
-        }
-        if (beanClass != null && ScaffoldingViewResolver.isAssignableFrom(beanClass)) {
-            if (!configured) {
-                warnNamespaceViewDefaultsOff()
+            if (parentName == null) {
+                current = null
+            } else {
+                String canonicalParentName = resolveCanonicalName(registry, parentName)
+                current = visited.add(canonicalParentName) && registry.containsBeanDefinition(canonicalParentName) ?
+                        registry.getBeanDefinition(canonicalParentName) : null
             }
-            definition.propertyValues.addPropertyValue(NAMESPACE_VIEW_DEFAULTS_PROPERTY, configured)
         }
+        return beanClass != null && ScaffoldingViewResolver.isAssignableFrom(beanClass)
+    }
+
+    private static String resolveCanonicalName(BeanDefinitionRegistry registry, String name) {
+        if (registry instanceof SimpleAliasRegistry) {
+            return ((SimpleAliasRegistry) registry).canonicalName(name)
+        }
+        if (registry instanceof ConfigurableApplicationContext) {
+            ConfigurableListableBeanFactory beanFactory = ((ConfigurableApplicationContext) registry).beanFactory
+            if (beanFactory instanceof SimpleAliasRegistry) {
+                return ((SimpleAliasRegistry) beanFactory).canonicalName(name)
+            }
+        }
+        return name
     }
 
     /** Whether the bean is built by code, whose properties Spring would set over what the code chose. */
