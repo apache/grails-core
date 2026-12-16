@@ -131,4 +131,16 @@ This release carries the changes of <<grails-7-1-7,Grails 7.1.7>>. It has no upg
 [[grails-7-2-5]]
 === Grails 7.2.5
 
-This release carries the changes of <<grails-7-1-8,Grails 7.1.8>>. It has no upgrade notes of its own.
+This release carries the changes of <<grails-7-1-8,Grails 7.1.8>>.
+
+==== A SiteMesh 3 layout name cannot reach above grails-app/views
+
+With the SiteMesh 3 layouts (`grails-sitemesh3`), a layout name that reaches above `grails-app/views` with `..`
+segments, such as `../../main`, or whose path still contains `%` once its `..` segments are applied, now names no
+layout, as a layout that does not exist does: the page is rendered without one, or, in a comma-separated list of
+layouts, that name is skipped. Nor does a name whose path the view locator would read as a resource location, such as
+`file:` or `classpath:` followed by a path, or as a path above the directory it looks the layout up in. This applies to
+a name from `<meta name="layout">`, the `layout` argument of `render`, `<g:applyLayout>` and a controller's `layout`
+property. Previously such a name was resolved as a view path. A name that uses `..` and stays in `grails-app/views`,
+such as `../shared/main` for `grails-app/views/shared/main.gsp`, works as before. Grails 7.0.18 makes the same change
+for the SiteMesh 2 layouts (`grails-layout`), and for view and template names.
