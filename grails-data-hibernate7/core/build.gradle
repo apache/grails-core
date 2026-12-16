@@ -112,6 +112,17 @@ dependencies {
 
     testImplementation 'org.apache.groovy:groovy-test-junit5'
     testImplementation 'org.apache.groovy:groovy-sql'
+    testImplementation project(':grails-web-common'), {
+        // JSONObject and JSONArray, which are stored as JSON without a mapping
+        transitive = false
+    }
+    testRuntimeOnly project(':grails-encoder'), {
+        // JSONObject writes itself through the streaming encoders
+        transitive = false
+    }
+    testImplementation 'tools.jackson.core:jackson-databind', {
+        // the JsonMapper beans of an application
+    }
     testImplementation 'org.apache.groovy:groovy-json'
     testImplementation 'org.hibernate.orm:hibernate-jcache'
     testImplementation 'org.spockframework:spock-core'

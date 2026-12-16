@@ -53,6 +53,7 @@ import org.hibernate.cfg.BytecodeSettings;
 import org.hibernate.cfg.Configuration;
 import org.hibernate.cfg.Environment;
 import org.hibernate.cfg.JdbcSettings;
+import org.hibernate.cfg.MappingSettings;
 import org.hibernate.cfg.QuerySettings;
 import org.hibernate.context.spi.CurrentSessionContext;
 import org.hibernate.internal.util.config.ConfigurationHelper;
@@ -74,7 +75,9 @@ import org.springframework.core.type.filter.AnnotationTypeFilter;
 import org.springframework.core.type.filter.TypeFilter;
 import org.springframework.util.ClassUtils;
 
+import org.apache.grails.data.hibernate7.core.json.GrailsJsonFormatMapper;
 import org.apache.grails.data.hibernate7.core.querytail.QueryTailSessionFactoryObserver;
+import org.apache.grails.datastore.core.json.JsonValueCodec;
 import org.grails.datastore.gorm.GormEntity;
 import org.grails.datastore.gorm.jdbc.connections.DataSourceSettings;
 import org.grails.datastore.mapping.core.connections.ConnectionSource;
@@ -123,6 +126,7 @@ public class HibernateMappingContextConfiguration extends Configuration
     private transient NamingStrategyProvider namingStrategyProvider = new NamingStrategyProvider();
     protected GrailsBytecodeProvider bytecodeProvider;
     private transient File queryTailFile;
+    private transient ApplicationContext applicationContext;
 
     public void setBytecodeProvider(GrailsBytecodeProvider bytecodeProvider) {
         this.bytecodeProvider = bytecodeProvider;
@@ -146,6 +150,7 @@ public class HibernateMappingContextConfiguration extends Configuration
 
     @Override
     public void setApplicationContext(@Nullable ApplicationContext applicationContext) throws BeansException {
+        this.applicationContext = applicationContext;
         resourcePatternResolver = ResourcePatternUtils.getResourcePatternResolver(applicationContext);
         String dsName = ConnectionSource.DEFAULT.equals(dataSourceName) ? "dataSource" : "dataSource_" + dataSourceName;
         Properties properties = getProperties();
@@ -378,6 +383,12 @@ public class HibernateMappingContextConfiguration extends Configuration
                 .applyIntegrator(new MetadataIntegrator())
                 .applyClassLoaderService(classLoaderService)
                 .build();
+
+        // JSON values are written and read with the application's JsonMapper, looked up when the first one is, as
+        // the application context may still be starting while the session factory is built
+        ApplicationContext context = applicationContext;
+        getProperties().putIfAbsent(MappingSettings.JSON_FORMAT_MAPPER,
+                new GrailsJsonFormatMapper(new JsonValueCodec(() -> context)));
 
         StandardServiceRegistryBuilder standardServiceRegistryBuilder =
                 createStandardServiceRegistryBuilder(bootstrapServiceRegistry).applySettings((Map) getProperties());

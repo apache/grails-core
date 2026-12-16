@@ -142,6 +142,12 @@ dependencies {
     compileOnly 'org.slf4j:slf4j-nop' // Prevents warning about missing slf4j implementation during compilation
 
     testImplementation project(':grails-validation')
+    testImplementation 'tools.jackson.core:jackson-databind', {
+        // the JsonMapper beans of an application
+    }
+    testImplementation 'org.springframework.boot:spring-boot-jackson', {
+        // Spring Boot's JsonMapper
+    }
 }
 
 apply {

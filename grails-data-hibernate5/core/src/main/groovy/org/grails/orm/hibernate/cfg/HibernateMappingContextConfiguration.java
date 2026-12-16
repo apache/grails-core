@@ -85,6 +85,7 @@ import org.springframework.core.type.filter.TypeFilter;
 import org.springframework.util.ClassUtils;
 
 import org.apache.grails.data.hibernate5.core.querytail.QueryTailSessionFactoryObserver;
+import org.apache.grails.datastore.core.json.JsonValueCodec;
 import org.grails.datastore.gorm.GormEntity;
 import org.grails.datastore.gorm.jdbc.connections.DataSourceSettings;
 import org.grails.datastore.mapping.core.connections.ConnectionSource;
@@ -126,6 +127,7 @@ public class HibernateMappingContextConfiguration extends Configuration implemen
     private MetadataContributor metadataContributor;
     private Set<Class> additionalClasses = new HashSet<>();
     private transient File queryTailFile;
+    private transient ApplicationContext applicationContext;
 
     public void setHibernateMappingContext(HibernateMappingContext hibernateMappingContext) {
         this.hibernateMappingContext = hibernateMappingContext;
@@ -133,6 +135,7 @@ public class HibernateMappingContextConfiguration extends Configuration implemen
 
     @Override
     public void setApplicationContext(ApplicationContext applicationContext) throws BeansException {
+        this.applicationContext = applicationContext;
         resourcePatternResolver = ResourcePatternUtils.getResourcePatternResolver(applicationContext);
         String dsName = ConnectionSource.DEFAULT.equals(dataSourceName) ?
                 Settings.SETTING_DATASOURCE :
@@ -271,6 +274,10 @@ public class HibernateMappingContextConfiguration extends Configuration implemen
                 sessionFactoryBeanName,
                 hibernateMappingContext
         );
+        // JSON values are written and read with the application's JsonMapper, looked up when the first one is, as
+        // the application context may still be starting while the session factory is built
+        ApplicationContext context = applicationContext;
+        domainBinder.setJsonValueCodec(new JsonValueCodec(() -> context));
 
         List<Class> annotatedClasses = new ArrayList<>();
         for (PersistentEntity persistentEntity : hibernateMappingContext.getPersistentEntities()) {

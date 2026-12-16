@@ -41,6 +41,11 @@ import org.springframework.validation.DataBinder
 class Property implements Cloneable {
 
     /**
+     * The {@link #getType() type} that stores the value of a property as one JSON document.
+     */
+    public static final String JSON_TYPE = 'json'
+
+    /**
      * @return Whether this property is index
      */
     boolean index = false
@@ -93,6 +98,14 @@ class Property implements Cloneable {
      * @return The native storage class, or {@code null} to use the declared property type.
      */
     Class<?> storedAs
+    /**
+     * The type the property is stored as. A datastore decides which values it understands; {@code 'json'}
+     * stores the value of the property, whatever its Java type, as one JSON document.
+     * A property declared as one of the JSON types of Grails has this type unless the mapping names another.
+     *
+     * @return The storage type as a name or a class, or {@code null} to derive it from the declared type
+     */
+    Object type
     /**
      * @return The maximum size
      */
@@ -156,6 +169,15 @@ class Property implements Cloneable {
      * Indicates whether this property is annotated for auditing (timestamps or auditor tracking).
      */
     AuditMetadataType auditMetadataType
+
+    /**
+     * @return Whether the value of the property is stored as one JSON document, that is whether
+     * {@link #getType()} is the name {@code json}, in any case
+     */
+    boolean isJson() {
+        Object storageType = getType()
+        storageType instanceof CharSequence && JSON_TYPE.equalsIgnoreCase(storageType.toString())
+    }
 
     protected void setUniquenessGroup(List<String> uniquenessGroup) {
         this.uniquenessGroup = uniquenessGroup

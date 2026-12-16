@@ -42,6 +42,9 @@ import org.hibernate.engine.spi.EntityEntry
 import org.hibernate.engine.spi.SessionImplementor
 import org.hibernate.engine.spi.Status
 import org.hibernate.persister.entity.EntityPersister
+import org.hibernate.type.BasicType
+import org.hibernate.type.CompositeType
+import org.hibernate.type.Type
 import org.slf4j.Logger
 import org.slf4j.LoggerFactory
 
@@ -73,7 +76,53 @@ class GrailsEntityDirtinessStrategy implements CustomEntityDirtinessStrategy {
 
     @Override
     boolean isDirty(Object entity, EntityPersister persister, Session session) {
-        !session.contains(entity) || cast(entity).hasChanged() || DirtyCheckingSupport.areEmbeddedDirty(GormEnhancer.findEntity(Hibernate.getClass(entity)), entity)
+        !session.contains(entity) || cast(entity).hasChanged() ||
+                DirtyCheckingSupport.areEmbeddedDirty(GormEnhancer.findEntity(Hibernate.getClass(entity)), entity) ||
+                isJsonValueChanged(entity, persister, session)
+    }
+
+    /**
+     * Whether a value stored as JSON differs from the one that was loaded. Such a value is changed in place,
+     * as in {@code book.attributes.color = 'red'}, which calls no setter of the entity and so marks nothing.
+     */
+    private static boolean isJsonValueChanged(Object entity, EntityPersister persister, Session session) {
+        if (persister == null) {
+            return false
+        }
+        Type[] types = persister.propertyTypes
+        Object[] loadedState = null
+        for (int index = 0; index < types.length; index++) {
+            if (!holdsJson(types[index])) {
+                continue
+            }
+            if (loadedState == null) {
+                loadedState = ((SessionImplementor) session).persistenceContext.getEntry(entity)?.loadedState
+                if (loadedState == null) {
+                    return false
+                }
+            }
+            if (types[index].isDirty(loadedState[index], persister.getValue(entity, index), (SessionImplementor) session)) {
+                return true
+            }
+        }
+        false
+    }
+
+    /**
+     * Whether a property is stored as JSON, or is a component with such a property, at any depth.
+     */
+    private static boolean holdsJson(Type type) {
+        if (type instanceof BasicType) {
+            return ((BasicType) type).jdbcType.isJson()
+        }
+        if (type instanceof CompositeType) {
+            for (Type subtype : ((CompositeType) type).subtypes) {
+                if (holdsJson(subtype)) {
+                    return true
+                }
+            }
+        }
+        false
     }
 
     @Override
@@ -125,7 +174,13 @@ class GrailsEntityDirtinessStrategy implements CustomEntityDirtinessStrategy {
             PersistentProperty prop = GormEnhancer.findEntity(Hibernate.getClass(entity))?.getPropertyByName(info.name)
             if (prop instanceof Embedded) {
                 def val = prop.reader.read(entity)
-                return val instanceof DirtyCheckable && val.hasChanged()
+                if (val instanceof DirtyCheckable && val.hasChanged()) return true
+            }
+            // a value stored as JSON, or a component that holds one, is changed in place
+            if (holdsJson(info.type)) {
+                Object[] loadedState = ((SessionImplementor) session).persistenceContext.getEntry(entity)?.loadedState
+                return loadedState != null && info.type.isDirty(
+                        loadedState[info.attributeIndex], info.currentValue, (SessionImplementor) session)
             }
             return false
         } as AttributeChecker)

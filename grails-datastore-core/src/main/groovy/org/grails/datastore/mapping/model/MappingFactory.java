@@ -425,6 +425,20 @@ public abstract class MappingFactory<R extends Entity, T extends Property> {
         return createBasicCollection(entity, context, property, null);
     }
 
+    /**
+     * Whether an entity stores a property as one JSON document: its mapping gives it the type
+     * {@code json}, or it is declared as one of the JSON types of Grails and has no other type. Such a property is a
+     * {@link Simple} one whatever its Java type: a map or a collection is not an association, and an
+     * object of any other class needs no custom type.
+     *
+     * @param entity the entity that declares the property
+     * @param property the property
+     * @return true if the value of the property is stored as JSON
+     */
+    public boolean isJsonType(PersistentEntity entity, PropertyDescriptor property) {
+        return false;
+    }
+
     public boolean isCustomType(Class<?> propertyType) {
         if (typeConverterMap.containsKey(propertyType)) {
             return true;

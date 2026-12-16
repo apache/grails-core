@@ -264,6 +264,11 @@ include::advancedGORMFeatures/ormdsl/derivedProperties.adoc[]
 
 include::advancedGORMFeatures/ormdsl/customNamingStrategy.adoc[]
 
+[[jsonProperties]]
+==== JSON Properties
+
+include::advancedGORMFeatures/ormdsl/jsonProperties.adoc[]
+
 [[defaultSortOrder]]
 === Default Sort Order
 

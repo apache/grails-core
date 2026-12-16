@@ -1,0 +1,192 @@
+////
+Licensed to the Apache Software Foundation (ASF) under one
+or more contributor license agreements.  See the NOTICE file
+distributed with this work for additional information
+regarding copyright ownership.  The ASF licenses this file
+to you under the Apache License, Version 2.0 (the
+"License"); you may not use this file except in compliance
+with the License.  You may obtain a copy of the License at
+
+https://www.apache.org/licenses/LICENSE-2.0
+
+Unless required by applicable law or agreed to in writing,
+software distributed under the License is distributed on an
+"AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY
+KIND, either express or implied.  See the License for the
+specific language governing permissions and limitations
+under the License.
+////
+
+[[ormdsl-jsonProperties]]
+== JSON Properties
+
+A property can be stored as one JSON document in a single column. Give it the type `json` in the `mapping` block:
+
+[source,groovy]
+----
+class Product {
+    String name
+    Map<String, Object> attributes
+    List<String> tags
+    Dimensions dimensions            // <1>
+    List<Line> lines
+    String raw                       // <2>
+
+    static mapping = {
+        attributes type: 'json'
+        tags type: 'json'
+        dimensions type: 'json'
+        lines type: 'json'
+        raw type: 'json'
+    }
+}
+
+class Dimensions {
+    BigDecimal width
+    BigDecimal height
+}
+----
+<1> Any class can be stored, not only maps and collections. It does not have to be a domain class, and it needs no `equals` method.
+<2> A `String` holds the JSON document itself. It is stored and returned as JSON text, not as a JSON string.
+
+A map or a collection with this type is one column of its owner. It is not a basic collection with a table of its own, and it is not listed in `hasMany`.
+
+A property declared as one of the JSON types of Grails, `org.grails.web.json.JSONObject`, `JSONArray` or their interface `JSONElement`, is stored as JSON without a mapping:
+
+[source,groovy]
+----
+import org.grails.web.json.JSONObject
+
+class Message {
+    JSONObject payload
+}
+----
+
+Such a property reads back as a `JSONObject` or a `JSONArray`, with the objects and arrays nested in it as such elements too.
+
+WARNING: Do not give a property declared as `JSONObject`, `JSONArray` or `JSONElement` another `type` in the mapping. The application then fails to start.
+
+=== The Column
+
+The column has the JSON type of the database, as Hibernate chooses it: `jsonb` on PostgreSQL, and `json` on MySQL, MariaDB and H2.
+
+A `null` value is stored as SQL `NULL`. An empty map or collection is stored as an empty document and reads back empty.
+
+=== What Is Read Back
+
+A value is written to JSON when the entity is saved and read from JSON when it is loaded, so it comes back with the types JSON has:
+
+* A property declared with type arguments reads back as declared: a `List<Line>` holds `Line` instances, a `Map<String, Dimensions>` holds `Dimensions`, and a `Set<String>` is a set. The typed properties of a class keep their types, including dates and `BigDecimal`.
+* In a `Map<String, Object>` or another untyped place, a whole number reads back as an `Integer`, a `Long` or a `BigInteger`, depending on its size, and a decimal number as a `Double`. A `BigDecimal` therefore comes back as a `Double` and a `Set` as a list. A date or an enum comes back as the text or number the mapper wrote for it. With Spring Boot's default settings, a `Date` or a `LocalDate` is written as ISO-8601 text, such as `2023-11-14T22:13:20.000Z` or `2020-01-02`, and an enum with its `toString()`, which is its name unless the enum overrides it. The mapper used without an application context writes a `Date` as the number of milliseconds since 1970, a `LocalDate` as an array such as `[2020,1,2]`, and an enum as its name.
+* The keys of a map keep their order, unless the mapper sorts them, as `spring.jackson.serialization.order-map-entries-by-keys` makes it do.
+* A `String` property returns the document as the database holds it. A database with a JSON column type rewrites the text: it may drop white space, and PostgreSQL also reorders the members of an object.
+
+Values are written and read with the application's Jackson `JsonMapper`, the one Spring Boot configures from the `spring.jackson.*` properties and the application's Jackson modules, so they are stored as the application writes JSON elsewhere. Where the application has more than one `JsonMapper`, the primary one is used, or else Spring Boot's `jacksonJsonMapper`. Changing that configuration changes how new values are written, while the documents already stored stay as they are, so a setting that changes the shape of a document, such as a property naming strategy, leaving out `null` values or the format of dates, must still read the documents written before it. Without an application context, as with GORM used on its own, or without one of these mappers, as in unit tests that mock the domain class without such a bean, a mapper with the defaults of Jackson 2 is used, with every Jackson module found on the class path. To write and read the values another way, name a Hibernate `FormatMapper` with the Hibernate setting `hibernate.type.json_format_mapper`.
+
+=== Changing a Value
+
+A new value assigned to the property is saved like any other change. A value can also be changed in place, and the change is written by the next flush, whether or not `save()` is called:
+
+[source,groovy]
+----
+Product product = Product.get(id)
+product.attributes.color = 'blue'
+product.tags << 'sale'
+product.dimensions.width = 2.5
+----
+
+`isDirty()`, `isDirty('attributes')`, `getDirtyPropertyNames()` and `getPersistentValue('attributes')` report such a change. `hasChanged('attributes')` and `listDirtyPropertyNames()` report only what was assigned through a setter, so they do not.
+
+An entity whose JSON values nobody changed is not updated by a flush, and its `version` stays as it is.
+
+JSON properties also work in an embedded object, in the subclasses of a table-per-hierarchy mapping, and with the second-level cache.
+
+=== Querying a Value Inside a Document
+
+A criterion can name a value inside a JSON property by its path: the property, then the members that lead to the value, separated by dots. An element of an array is named by its index in brackets, starting at 0. A member is named as the mapper writes it: with the property naming strategy `SNAKE_CASE`, the property `unitWidth` of a class is the member `unit_width`, while the keys of a map keep their names.
+
+[source,groovy]
+----
+Product.withCriteria {
+    eq 'attributes.color', 'red'
+    gt 'attributes.dimensions.width', 2
+    eq 'tags[0]', 'new'
+    like 'attributes.lines[1].code', 'A%'
+}
+
+new DetachedCriteria(Product).build {
+    isNull 'attributes.discontinued'
+}.list()
+----
+
+A where query can name the path as it names any property:
+
+[source,groovy]
+----
+Product.where {
+    attributes.color == 'red' && attributes.dimensions.width > 2 && tags[0] == 'new'
+}.list()
+----
+
+A criterion compares the scalar at the path, that is a text, a number or a boolean:
+
+* A path that leads to nothing, to the JSON `null`, to an object or to an array has no scalar. It matches `isNull` and nothing else. As in SQL, `ne` and a criterion inside `not` do not match it either.
+* The value of the criterion decides how the scalar is compared. A number compares numerically: `eq('attributes.size', 3)` matches the JSON numbers `3` and `3.0`, and also a text that holds a number, such as `"3"`. Any other value compares as text: `true` as the text `true`, an enum as its name, and any other object as its `toString()`.
+* Text is compared with its case. Use `ilike` to ignore it.
+
+The criteria that work on a path are `eq`, `ne`, `gt`, `ge`, `lt`, `le`, `between`, `like`, `ilike`, `inList`, `isNull` and `isNotNull`, alone or inside `and`, `or` and `not`. With Hibernate 7, `rlike` and `eq` with `ignoreCase: true` work as well. Criteria that compare two properties, such as `eqProperty`, the size criteria, projections and subqueries cannot name a path.
+
+In a where query, compare a path with `null` to find the entities without a value there: `attributes.discontinued == null`. In criteria, `eq` with a `null` value is the same as `isNull`.
+
+A member whose name contains a dot or a bracket cannot be named.
+
+==== Associations
+
+A path can start with the associations that lead to the entity of the property, in every form a property of an association can be named:
+
+[source,groovy]
+----
+Book.withCriteria {
+    eq 'author.profile.city', 'Oslo'
+}
+
+Book.withCriteria {
+    author {
+        eq 'profile.city', 'Oslo'
+    }
+}
+
+Book.where {
+    author { profile.city == 'Oslo' }
+}.list()
+----
+
+The association is joined as it is for any dotted name, with an inner join, so a book without an author does not match, not even `isNull`.
+
+A where query cannot write the association and the path as one expression, `author.profile.city == 'Oslo'`; use the block form shown above. A path cannot start with an alias of another name than the association.
+
+==== Ordering
+
+`order` and `sort` of a criteria query accept a path: `order 'attributes.color', 'desc'`. The values are ordered as text, so the number `10` comes before `9`, and where the entities without a value go depends on the database. The `sort` argument of `list()` does not accept a path.
+
+==== Databases
+
+Paths are compared with the JSON functions of Hibernate, and no Hibernate setting is needed. The results are the same on PostgreSQL, MySQL, MariaDB and H2, with these exceptions:
+
+* PostgreSQL orders and compares text with `gt`, `lt` and `between` by the collation of the database; the others compare it by code point.
+* On H2, a text written like a JSON object or array, such as `{x}` or `[1]`, counts as no value; a member whose name is not a plain name (letters, digits and `_`) never matches; and two indexes in a row, as in `grid[1][0]`, are refused.
+* `between` with a number as one bound and a text as the other compares both bounds as text.
+
+Numbers are told from other text with a regular expression, so on a database for which GORM has no regular expression function a criterion with a number matches nothing.
+
+A criterion on a path cannot use an ordinary index of the column.
+
+==== The Whole Document
+
+`isNull` and `isNotNull` on the property itself find the entities without and with a document. Comparing the property with a whole map or list depends on how the database compares JSON, and on most databases on the order of the keys; query the members instead.
+
+=== Unit Tests
+
+A unit test that mocks the domain class (`DataTest`) stores a JSON property as JSON too, and reads it from JSON each time the entity is loaded. It writes and reads the values with a `JsonMapper` bean the test declares, as an application does with its own, and else with the mapper used without an application context. A test therefore sees the types a database would give back, and never the object it saved. Criteria and where queries on a path give the same results as described above, ordered as text.
+
+The in-memory datastore of unit tests writes an entity only when `save()` is called, as it does for every property: a value changed in place is saved by `save()`, not by a flush alone, and `isDirty()` reports the change only after `save()`.

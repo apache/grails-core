@@ -18,6 +18,7 @@
  */
 package org.grails.orm.hibernate.cfg.domainbinding.binder;
 
+import java.lang.reflect.Type;
 import java.util.Optional;
 
 import org.hibernate.boot.spi.MetadataBuildingContext;
@@ -28,8 +29,11 @@ import org.hibernate.mapping.DependantValue;
 import org.hibernate.mapping.Formula;
 import org.hibernate.mapping.SimpleValue;
 import org.hibernate.mapping.Table;
+import org.hibernate.type.SqlTypes;
 import org.jspecify.annotations.NonNull;
 
+import org.apache.grails.data.hibernate7.core.json.GrailsJsonJavaType;
+import org.apache.grails.datastore.core.json.JsonValueCodec;
 import org.grails.datastore.mapping.model.types.TenantId;
 import org.grails.orm.hibernate.cfg.ColumnConfig;
 import org.grails.orm.hibernate.cfg.PersistentEntityNamingStrategy;
@@ -77,6 +81,21 @@ public class SimpleValueBinder {
         return basicValue;
     }
 
+    /**
+     * Gives a value Hibernate's JSON type: the JSON column type of the dialect, written and read by the
+     * JSON format mapper of the session factory. A {@code String} holds the JSON document itself and
+     * keeps its own Java type.
+     */
+    private static void bindJsonType(HibernatePersistentProperty property, BasicValue basicValue) {
+        basicValue.setExplicitJdbcTypeAccess(
+                typeConfiguration -> typeConfiguration.getJdbcTypeRegistry().getDescriptor(SqlTypes.JSON));
+        if (property.getType() != String.class) {
+            Type type = JsonValueCodec.typeOf(property);
+            basicValue.setExplicitJavaTypeAccess(
+                    typeConfiguration -> new GrailsJsonJavaType<>(type, typeConfiguration));
+        }
+    }
+
     public SimpleValue bindSimpleValue(
             @jakarta.annotation.Nonnull HibernatePersistentProperty property,
             HibernatePersistentProperty parentProperty,
@@ -84,9 +103,14 @@ public class SimpleValueBinder {
             String path) {
 
         PropertyConfig propertyConfig = property.getHibernateMappedForm();
-        String typeName = property.getTypeName(simpleValue);
-        simpleValue.setTypeName(typeName);
-        simpleValue.setTypeParameters(property.getTypeParameters(simpleValue));
+        boolean json = propertyConfig.isJson() && simpleValue instanceof BasicValue;
+        String typeName = json ? null : property.getTypeName(simpleValue);
+        if (json) {
+            bindJsonType(property, (BasicValue) simpleValue);
+        } else {
+            simpleValue.setTypeName(typeName);
+            simpleValue.setTypeParameters(property.getTypeParameters(simpleValue));
+        }
 
         if (propertyConfig.isDerived() && !(property instanceof TenantId)) {
             Formula formula = new Formula();

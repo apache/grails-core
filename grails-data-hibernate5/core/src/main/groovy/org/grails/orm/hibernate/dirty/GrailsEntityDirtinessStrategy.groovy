@@ -18,17 +18,23 @@
  */
 package org.grails.orm.hibernate.dirty
 
+import java.util.concurrent.ConcurrentHashMap
+
 import groovy.transform.CompileDynamic
 import groovy.transform.CompileStatic
 
 import org.hibernate.CustomEntityDirtinessStrategy
 import org.hibernate.Hibernate
 import org.hibernate.Session
+import org.hibernate.engine.spi.EntityEntry
 import org.hibernate.engine.spi.SessionImplementor
 import org.hibernate.engine.spi.Status
 import org.hibernate.persister.entity.EntityPersister
+import org.hibernate.type.Type
 import org.slf4j.Logger
 import org.slf4j.LoggerFactory
+
+import org.apache.grails.data.hibernate5.core.json.JsonUserType
 
 import org.grails.datastore.gorm.GormEnhancer
 import org.grails.datastore.mapping.dirty.checking.DirtyCheckable
@@ -51,6 +57,12 @@ class GrailsEntityDirtinessStrategy implements CustomEntityDirtinessStrategy {
 
     protected static final Logger LOG = LoggerFactory.getLogger(GrailsEntityDirtinessStrategy)
 
+    /**
+     * The indexes of the properties of each entity that hold a JSON document, which can change in place
+     * without the entity knowing.
+     */
+    private final Map<EntityPersister, int[]> jsonProperties = new ConcurrentHashMap<>()
+
     @Override
     boolean canDirtyCheck(Object entity, EntityPersister persister, Session session) {
         return entity instanceof DirtyCheckable
@@ -58,7 +70,48 @@ class GrailsEntityDirtinessStrategy implements CustomEntityDirtinessStrategy {
 
     @Override
     boolean isDirty(Object entity, EntityPersister persister, Session session) {
-        !session.contains(entity) || cast(entity).hasChanged() || DirtyCheckingSupport.areEmbeddedDirty(GormEnhancer.findEntity(Hibernate.getClass(entity)), entity)
+        !session.contains(entity) || cast(entity).hasChanged() ||
+                DirtyCheckingSupport.areEmbeddedDirty(GormEnhancer.findEntity(Hibernate.getClass(entity)), entity) ||
+                isJsonDirty(entity, persister, session)
+    }
+
+    /**
+     * Whether a JSON document the entity holds differs from the one it was loaded with or last written:
+     * a value changed in place, a key put in a map or a field of an object set, calls no setter that
+     * would mark the entity dirty. An entity reattached by an update has no loaded state to compare
+     * with, so its documents are written, as Hibernate writes every property of such an entity.
+     */
+    private boolean isJsonDirty(Object entity, EntityPersister persister, Session session) {
+        int[] indexes = jsonPropertiesOf(persister)
+        if (indexes.length == 0) {
+            return false
+        }
+        SessionImplementor sessionImplementor = (SessionImplementor) session
+        EntityEntry entry = sessionImplementor.persistenceContext.getEntry(entity)
+        Object[] loadedState = entry?.loadedState
+        if (loadedState == null) {
+            return true
+        }
+        Type[] types = persister.propertyTypes
+        for (int index : indexes) {
+            if (types[index].isDirty(loadedState[index], persister.getPropertyValue(entity, index), sessionImplementor)) {
+                return true
+            }
+        }
+        false
+    }
+
+    private int[] jsonPropertiesOf(EntityPersister persister) {
+        jsonProperties.computeIfAbsent(persister) { EntityPersister entityPersister ->
+            Type[] types = entityPersister.propertyTypes
+            List<Integer> indexes = []
+            for (int i = 0; i < types.length; i++) {
+                if (JsonUserType.holdsJson(types[i])) {
+                    indexes << i
+                }
+            }
+            indexes as int[]
+        }
     }
 
     @Override
@@ -106,7 +159,7 @@ class GrailsEntityDirtinessStrategy implements CustomEntityDirtinessStrategy {
                                     // perform dirty check
                                     DirtyCheckable dirtyCheckable = cast(entity)
                                     if (GormProperties.LAST_UPDATED == propertyName) {
-                                        return dirtyCheckable.hasChanged()
+                                        return dirtyCheckable.hasChanged() || isJsonDirty(entity, persister, session)
                                     }
                                     else {
                                         if (dirtyCheckable.hasChanged(propertyName)) {
@@ -117,16 +170,11 @@ class GrailsEntityDirtinessStrategy implements CustomEntityDirtinessStrategy {
                                             PersistentProperty prop = gormEntity.getPropertyByName(attributeInformation.name)
                                             if (prop instanceof Embedded) {
                                                 def val = prop.reader.read(entity)
-                                                if (val instanceof DirtyCheckable) {
-                                                    return ((DirtyCheckable) val).hasChanged()
-                                                }
-                                                else {
-                                                    return false
+                                                if (val instanceof DirtyCheckable && ((DirtyCheckable) val).hasChanged()) {
+                                                    return true
                                                 }
                                             }
-                                            else {
-                                                return false
-                                            }
+                                            return isJsonAttributeDirty(entity, attributeInformation, session)
                                         }
                                     }
                                 }
@@ -143,6 +191,22 @@ class GrailsEntityDirtinessStrategy implements CustomEntityDirtinessStrategy {
                     }
             )
         }
+    }
+
+    /**
+     * Whether the JSON document of a property, or of a property of a component, differs from the one it was
+     * loaded with or last written. The loaded value comes from the entry of the entity in the persistence
+     * context: the one the attribute offers is read from a snapshot of the database that a flush takes only
+     * to select before an update.
+     */
+    private static boolean isJsonAttributeDirty(Object entity, CustomEntityDirtinessStrategy.AttributeInformation attribute, Session session) {
+        Type type = attribute.type
+        if (!JsonUserType.holdsJson(type)) {
+            return false
+        }
+        SessionImplementor sessionImplementor = (SessionImplementor) session
+        Object[] loadedState = sessionImplementor.persistenceContext.getEntry(entity)?.loadedState
+        loadedState == null || type.isDirty(loadedState[attribute.attributeIndex], attribute.currentValue, sessionImplementor)
     }
 
     @CompileDynamic
