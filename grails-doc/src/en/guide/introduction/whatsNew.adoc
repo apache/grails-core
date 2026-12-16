@@ -38,11 +38,6 @@ Starting with Grails 8.0, the Grails Gradle plugins support the https://docs.gra
 A build that runs the same tasks again skips configuring the project, so repeated runs of tasks such as `bootRun` and `test` start faster.
 See xref:commandLine#gradleConfigurationCache[Using the Gradle Configuration Cache] for how to enable it in an existing project and what it asks of build scripts.
 
-==== Parsing JSON with Groovy
-
-Grails 8.1 adds `org.grails.web.json.GroovyJsonFacade` for applications that want Groovy's JSON parser and the Grails `JSONObject` and `JSONArray` APIs.
-Object members with explicit null values survive a round trip. Existing request parsing and rendering are unchanged.
-
 ==== Grails Micronaut Repository
 
 Grails Micronaut is maintained and released from the https://github.com/apache/grails-micronaut[Apache Grails Micronaut repository] and consumes published Grails Core artifacts.
@@ -53,6 +48,11 @@ Grails {grailsMajorVersion} is built on Spring Boot {springBootVersion} and Spri
 This brings the Spring Boot 4 modular artifact layout, Spring Framework 7 API removals, Jackson 3, Tomcat 11 and Jakarta Servlet 6.1, plus Spring Boot 4.1 dependency management for Spring Security 7.1, Spring Data 2026.0 and Micrometer 1.17.
 
 The Grails 8 upgrade guide calls out the major application-impacting changes and links to the Spring Boot 4.0 migration guide, Spring Boot 4.1 release notes and Spring Framework 7.0 release notes.
+
+==== Parsing JSON with Groovy
+
+Grails 8.1 adds `org.grails.web.json.GroovyJsonFacade` for applications that want Groovy's JSON parser and the Grails `JSONObject` and `JSONArray` APIs.
+Object members with explicit null values survive a round trip. Existing request parsing and rendering are unchanged.
 
 ==== JSON Dates and Times Render as Spring Boot Renders Them
 
