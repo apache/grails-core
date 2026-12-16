@@ -371,4 +371,28 @@ class IdentityLengthMappingSpec extends Specification {
         then:
         columnsOf(mapping).id == [['custom_id', 20, null]]
     }
+
+    void 'a copy of a property keeps the parameters of its type, those it inherits as defaults too, and does not share them'() {
+        given:
+        Properties base = new Properties()
+        base.setProperty('inherited', 'a')
+        Properties params = new Properties(base)
+        params.setProperty('own', 'b')
+        PropertyConfig original = new PropertyConfig(typeParams: params)
+
+        when:
+        PropertyConfig copy = (PropertyConfig) original.clone()
+        copy.typeParams.setProperty('own', 'changed')
+
+        then: 'the copy answers every lookup and lists every name'
+        copy.typeParams.getProperty('inherited') == 'a'
+        copy.typeParams.stringPropertyNames() == ['inherited', 'own'] as Set
+        original.typeParams.getProperty('own') == 'b'
+
+        when: 'there are no parameters'
+        PropertyConfig plain = (PropertyConfig) new PropertyConfig().clone()
+
+        then:
+        plain.typeParams == null
+    }
 }
