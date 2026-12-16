@@ -25,7 +25,6 @@ import java.sql.SQLException;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.List;
-import java.util.Objects;
 
 import javax.sql.DataSource;
 
@@ -53,6 +52,7 @@ import org.slf4j.LoggerFactory;
 import org.springframework.dao.DataAccessException;
 import org.springframework.dao.DataAccessResourceFailureException;
 import org.springframework.dao.InvalidDataAccessApiUsageException;
+import org.springframework.jdbc.UncategorizedSQLException;
 import org.springframework.jdbc.datasource.ConnectionHolder;
 import org.springframework.jdbc.datasource.DataSourceUtils;
 import org.springframework.jdbc.datasource.TransactionAwareDataSourceProxy;
@@ -406,8 +406,9 @@ public class GrailsHibernateTemplate implements IHibernateTemplate {
             }
             throw ex;
         } catch (SQLException ex) {
-            throw Objects.requireNonNull(
-                    jdbcExceptionTranslator.translate("Hibernate-related JDBC operation", null, ex));
+            String task = "Hibernate-related JDBC operation";
+            DataAccessException translated = jdbcExceptionTranslator.translate(task, null, ex);
+            throw translated != null ? translated : new UncategorizedSQLException(task, null, ex);
         } finally {
             if (existingTransaction) {
                 LOG.debug("Not closing pre-bound Hibernate Session after HibernateTemplate");

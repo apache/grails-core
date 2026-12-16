@@ -18,14 +18,19 @@
  */
 package org.grails.orm.hibernate
 
+import java.sql.Connection
+import java.sql.SQLException
+
 import javax.sql.DataSource
 
 import grails.gorm.annotation.Entity
+import org.apache.tomcat.jdbc.pool.PoolExhaustedException
 import org.grails.orm.hibernate.cfg.Settings
 import org.grails.orm.hibernate.support.hibernate7.SessionHolder
 import org.hibernate.Session
 import org.hibernate.engine.spi.SessionImplementor
 import org.hibernate.resource.jdbc.spi.LogicalConnectionImplementor
+import org.springframework.jdbc.UncategorizedSQLException
 import org.springframework.jdbc.datasource.DelegatingDataSource
 import org.springframework.transaction.TransactionDefinition
 import org.springframework.transaction.support.TransactionSynchronizationManager
@@ -79,6 +84,35 @@ class WithNewSessionNonLazyPoolSpec extends Specification {
                 logicalConnection.manualDisconnect()
             }
         }
+    }
+
+    void 'withNewSession preserves the JDBC failure from a closed pooled connection'() {
+        given:
+        Connection connection = tomcatDataSource.connection
+        connection.close()
+
+        when:
+        NonLazyBook.withNewSession { connection.createStatement() }
+
+        then:
+        UncategorizedSQLException translated = thrown()
+        translated.cause instanceof SQLException
+        translated.cause.message.contains('closed')
+    }
+
+    void 'withNewSession preserves the JDBC timeout when the only connection is in use'() {
+        given:
+        Connection held = tomcatDataSource.connection
+
+        when:
+        NonLazyBook.withNewSession { tomcatDataSource.connection.close() }
+
+        then:
+        UncategorizedSQLException translated = thrown()
+        translated.cause instanceof PoolExhaustedException
+
+        cleanup:
+        held?.close()
     }
 
     void "withNewSession works with non-lazy single connection pool after initial transaction disconnects session"() {

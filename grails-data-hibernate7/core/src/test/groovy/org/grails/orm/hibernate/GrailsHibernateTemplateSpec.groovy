@@ -38,6 +38,7 @@ import org.hibernate.exception.GenericJDBCException
 import org.hibernate.service.spi.ServiceRegistryImplementor
 import org.springframework.dao.DataAccessException
 import org.springframework.dao.DataIntegrityViolationException
+import org.springframework.jdbc.UncategorizedSQLException
 import org.springframework.transaction.support.TransactionSynchronizationManager
 
 class GrailsHibernateTemplateSpec extends HibernateGormDatastoreSpec {
@@ -1124,12 +1125,28 @@ class GrailsHibernateTemplateSpec extends HibernateGormDatastoreSpec {
         thrown(PersistenceException)
     }
 
-    void "doExecute wraps SQLException as DataAccessException"() {
-        when: "SQLException with a recognisable SQL state (23=constraint violation) is thrown from callback"
-        template.execute { sess -> throw new java.sql.SQLException("constraint violation", "23000", 23000) }
+    void 'execute translates a recognized SQL state to a data integrity violation'() {
+        given:
+        SQLException failure = new SQLException('constraint violation', '23000', 23000)
+
+        when:
+        template.execute { throw failure }
 
         then:
-        thrown(DataAccessException)
+        DataIntegrityViolationException translated = thrown()
+        translated.cause.is(failure)
+    }
+
+    void 'executeWithNewSession preserves an SQLException without a SQL state or vendor code'() {
+        given:
+        SQLException failure = new SQLException('untranslated')
+
+        when:
+        template.executeWithNewSession { throw failure }
+
+        then:
+        UncategorizedSQLException translated = thrown()
+        translated.cause.is(failure)
     }
 
     // -------------------------------------------------------------------------
