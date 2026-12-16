@@ -105,8 +105,21 @@ class ApplicationArtefactScannerSpec extends Specification {
 
         where:
         content << ['', 'grails-artefacts-v2 0', 'grails-artefacts-v1 NaN',
+                    'grails-artefacts-v1 1\ngrai',
                     "grails-artefacts-v1 2\n${IndexedFirstArtefact.name}\n",
                     "grails-artefacts-v1 0\n${IndexedFirstArtefact.name}\n"]
+    }
+
+    void 'package patterns retain classpath scan semantics'() {
+        given:
+        Class<?> type = applicationClass([IncludedArtefact.name, ExcludedArtefact.name].join('\n'))
+
+        when:
+        Collection<Class> classes = ApplicationArtefactScanner.scanApplicationClasses(type, ['grails.boot.config.*'])
+
+        then:
+        classes*.name.containsAll([IncludedArtefact.name, ExcludedArtefact.name])
+        !classes*.name.contains(FallbackArtefact.name)
     }
 
     void 'the index respects the same ignored root packages as scanning'() {
@@ -431,7 +444,7 @@ ${IndexedFirstArtefact.name}
         indexFile.parentFile.mkdirs()
         String entries = preserveWhitespace ? index : index.stripIndent().trim()
         int count = entries.readLines().count { !it.isBlank() }
-        indexFile.setText("grails-artefacts-v1 ${count}\n${entries}", 'UTF-8')
+        indexFile.setText("grails-artefacts-v1 ${count}\n${entries}\n", 'UTF-8')
     }
 
     private static Collection<String> knownTransformedClassNames() {

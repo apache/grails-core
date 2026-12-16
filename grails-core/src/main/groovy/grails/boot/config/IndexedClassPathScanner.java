@@ -19,6 +19,7 @@
 package grails.boot.config;
 
 import java.io.BufferedReader;
+import java.io.ByteArrayInputStream;
 import java.io.FileNotFoundException;
 import java.io.IOException;
 import java.io.InputStreamReader;
@@ -43,7 +44,7 @@ import grails.io.IOUtils;
  * the application can override its package names at runtime.
  *
  * <p>The UTF-8 header contains the format version and entry count, followed by one binary class
- * name per line. Blank lines are ignored. A truncated or unreadable index or an unloadable
+ * name per line, each terminated by LF. Blank lines are ignored. A truncated or unreadable index or an unloadable
  * selected class discards the entire result.</p>
  */
 final class IndexedClassPathScanner extends ClassPathScanner {
@@ -55,6 +56,8 @@ final class IndexedClassPathScanner extends ClassPathScanner {
     Collection<Class> scanApplication(Class<?> applicationClass, Collection<String> packageNames) {
         if (Boolean.getBoolean(DISABLED_PROPERTY)) {
             LOG.debug("Artefact index disabled via {}", DISABLED_PROPERTY);
+        } else if (packageNames.stream().anyMatch(IndexedClassPathScanner::isPattern)) {
+            LOG.debug("Using classpath scanning for package patterns");
         } else {
             try {
                 URL resource = ResourceUtils.toRelativeURL(
@@ -79,8 +82,16 @@ final class IndexedClassPathScanner extends ClassPathScanner {
         packages.removeAll(ignoredRootPackages());
         packages.remove(null);
         Set<Class> classes = new LinkedHashSet<>();
-        try (var input = resource.openStream();
-             var reader = new BufferedReader(new InputStreamReader(input, StandardCharsets.UTF_8.newDecoder()))) {
+        byte[] content;
+        try (var input = resource.openStream()) {
+            content = input.readAllBytes();
+        }
+        // readLine accepts an unterminated final name, even when truncation changed its package.
+        if (content.length == 0 || content[content.length - 1] != '\n') {
+            throw new IOException("Incomplete artefact index");
+        }
+        try (var reader = new BufferedReader(new InputStreamReader(
+                new ByteArrayInputStream(content), StandardCharsets.UTF_8.newDecoder()))) {
             String header = reader.readLine();
             if (header == null || !header.startsWith(HEADER)) {
                 throw new IOException("Unknown artefact index format");
@@ -101,6 +112,10 @@ final class IndexedClassPathScanner extends ClassPathScanner {
             }
         }
         return classes;
+    }
+
+    private static boolean isPattern(String name) {
+        return name != null && (name.contains("*") || name.contains("?") || name.contains("{"));
     }
 
     private static boolean inPackage(String className, Set<String> packages) {
