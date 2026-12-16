@@ -54,6 +54,8 @@ class DocPublisher {
 
     private static final Pattern INCLUDE_DIRECTIVE = ~/(?m)^include::([^\[\r\n]+)\[/
     private static final Pattern ATTRIBUTE_REFERENCE = ~/\{([\w-]+)\}/
+    // A URI scheme as Asciidoctor recognizes one: two or more characters, so a Windows drive letter is not one
+    private static final Pattern URI_TARGET = ~/^\p{Alpha}[\p{Alnum}.+-]+:/
 
     /** The source directory of the documentation */
     File src
@@ -737,23 +739,36 @@ class DocPublisher {
     }
 
     /**
-     * Returns the files under {@code baseDir} that the given files include, directly or through another included
-     * file, as paths relative to {@code baseDir} with '/' separators. Attribute references in the path of an
-     * include are replaced with the engine properties of the same name.
+     * Returns the files under {@code baseDir} that the given section pages include, directly or through another
+     * included file, as paths relative to {@code baseDir} with '/' separators. Attribute references in the path of an
+     * include are replaced with the engine properties of the same name. Conditional directives, such as
+     * {@code ifdef}, and the filters of an include are not evaluated, so an include that Asciidoctor leaves out still
+     * counts; at worst, a file that the guide does not show is not reported.
      */
     private Set<String> includedFiles(File baseDir, Collection<String> files) {
         final base = baseDir.toPath().toAbsolutePath().normalize()
         final included = [] as Set<String>
         final pending = new ArrayDeque<String>(files)
         while (pending) {
-            final file = new File(baseDir, pending.poll())
+            final source = pending.poll()
+            final file = new File(baseDir, source)
             if (!file.file) {
                 continue
             }
+            // A section page is rendered from a string, so Asciidoctor resolves its relative includes against the
+            // working directory; only the relative includes of an included file are resolved against its directory
+            final followsRelativeIncludes = source in included
             file.getText(StandardCharsets.UTF_8.name()).eachMatch(INCLUDE_DIRECTIVE) { String directive, String target ->
                 // The properties also hold files, such as the source directory, which getProperty does not return
                 final path = target.replaceAll(ATTRIBUTE_REFERENCE) { String reference, String name ->
                     engineProperties?.get(name)?.toString() ?: reference
+                }
+                if (path =~ URI_TARGET) {
+                    // Asciidoctor links to a URI rather than including it
+                    return
+                }
+                if (!followsRelativeIncludes && !new File(path).absolute) {
+                    return
                 }
                 final includedFile = file.parentFile.toPath().toAbsolutePath().resolve(path).normalize()
                 if (includedFile.startsWith(base)) {
