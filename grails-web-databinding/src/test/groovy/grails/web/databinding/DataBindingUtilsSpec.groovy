@@ -22,6 +22,7 @@ import spock.lang.Specification
 
 import org.springframework.context.ApplicationContext
 import org.springframework.context.support.StaticApplicationContext
+import org.springframework.validation.Errors
 
 import grails.config.Settings
 import grails.core.DefaultGrailsApplication
@@ -356,6 +357,35 @@ class DataBindingUtilsSpec extends Specification {
         secondContext.close()
     }
 
+    void 'test indexed binding error on a target without an errors property returns a BindingResult'() {
+        given:
+        def target = new PlainIndexedCommand()
+
+        when:
+        def bindingResult = DataBindingUtils.bindObjectToInstance(
+                target, ['amounts[0]': 'abc', note: 'saved'], ['amounts', 'note'], [], null)
+
+        then:
+        bindingResult != null
+        bindingResult.hasFieldErrors('amounts[0]')
+        target.note == 'saved'
+    }
+
+    void 'test indexed binding error on a target with an errors property records a field error and continues binding'() {
+        given:
+        def target = new ErrorAwareIndexedCommand()
+
+        when:
+        def bindingResult = DataBindingUtils.bindObjectToInstance(
+                target, ['amounts[0]': 'abc', note: 'saved'], ['amounts', 'note'], [], null)
+
+        then:
+        bindingResult == null
+        target.errors != null
+        target.errors.hasFieldErrors('amounts[0]')
+        target.note == 'saved'
+    }
+
     private static StaticApplicationContext createContext(Map<String, Object> beans) {
         def context = new StaticApplicationContext()
         context.refresh()
@@ -438,4 +468,17 @@ class UncreatableCommand {
     UncreatableCommand(String name) {
         this.name = name
     }
+}
+
+class PlainIndexedCommand {
+
+    List<BigDecimal> amounts
+    String note
+}
+
+class ErrorAwareIndexedCommand {
+
+    Errors errors
+    List<BigDecimal> amounts
+    String note
 }

@@ -297,6 +297,9 @@ class SimpleDataBinder implements DataBinder {
                                 try {
                                     processIndexedProperty(obj, metaProperty, descriptor, val, source, listener, errors)
                                 } catch (Exception e) {
+                                    if (listener == null) {
+                                        throw e
+                                    }
                                     addBindingError(obj, propName, val, e, listener, errors)
                                 }
                             }

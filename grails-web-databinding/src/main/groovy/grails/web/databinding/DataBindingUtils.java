@@ -45,6 +45,7 @@ import grails.core.GrailsApplication;
 import grails.databinding.CollectionDataBindingSource;
 import grails.databinding.DataBinder;
 import grails.databinding.DataBindingSource;
+import grails.databinding.events.DataBindingListenerAdapter;
 import grails.util.Environment;
 import grails.util.Holders;
 import grails.validation.ValidationErrors;
@@ -448,19 +449,37 @@ public class DataBindingUtils {
             include = Collections.singletonList(DefaultASTDatabindingHelper.NO_BINDABLE_PROPERTIES);
         }
         BindingResult bindingResult = null;
+        final MetaClass targetMetaClass = GroovySystem.getMetaClassRegistry().getMetaClass(object.getClass());
+        final boolean hasErrorsProperty = targetMetaClass.hasProperty(object, "errors") != null;
 
         try {
             final DataBindingSource bindingSource = createDataBindingSource(grailsApplication, object.getClass(), source);
             final DataBinder grailsWebDataBinder = getGrailsWebDataBinder(grailsApplication);
-            grailsWebDataBinder.bind(object, bindingSource, filter, include, exclude);
+            if (!hasErrorsProperty && grailsWebDataBinder instanceof GrailsWebDataBinder) {
+                final BindingResult[] capturedErrors = new BindingResult[1];
+                grailsWebDataBinder.bind(object, bindingSource, filter, include, exclude, new DataBindingListenerAdapter() {
+                    @Override
+                    public void afterBinding(Object target, Object errors) {
+                        if (target == object && errors instanceof BindingResult) {
+                            capturedErrors[0] = (BindingResult) errors;
+                        }
+                    }
+                });
+                if (capturedErrors[0] != null && capturedErrors[0].hasErrors()) {
+                    bindingResult = capturedErrors[0];
+                }
+            } else {
+                grailsWebDataBinder.bind(object, bindingSource, filter, include, exclude);
+            }
             if (clearMissing && explicitInclude && !include.isEmpty()) {
                 BeanPropertyBindingResult clearMissingResult = new BeanPropertyBindingResult(object, object.getClass().getName());
-                MetaClass targetMetaClass = GroovySystem.getMetaClassRegistry().getMetaClass(object.getClass());
-                if (targetMetaClass.hasProperty(object, "errors") != null) {
+                if (hasErrorsProperty) {
                     Object existingErrors = targetMetaClass.getProperty(object, "errors");
                     if (existingErrors instanceof BindingResult) {
                         clearMissingResult.addAllErrors((BindingResult) existingErrors);
                     }
+                } else if (bindingResult != null) {
+                    clearMissingResult.addAllErrors(bindingResult);
                 }
                 MissingPropertyClearer.clearMissingIncludedProperties(
                         object, bindingSource, include, exclude, filter, clearMissingResult);
@@ -508,11 +527,10 @@ public class DataBindingUtils {
             }
             bindingResult = newResult;
         }
-        MetaClass mc = GroovySystem.getMetaClassRegistry().getMetaClass(object.getClass());
-        if (mc.hasProperty(object, "errors") != null && bindingResult != null) {
+        if (hasErrorsProperty && bindingResult != null) {
             ValidationErrors errors = new ValidationErrors(object);
             errors.addAllErrors(bindingResult);
-            mc.setProperty(object, "errors", errors);
+            targetMetaClass.setProperty(object, "errors", errors);
         }
         return bindingResult;
     }

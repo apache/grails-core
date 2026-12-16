@@ -64,6 +64,24 @@ class BindingErrorSpec extends Specification {
         'list'  | 'listValues[0]'  | '3000000000'
         'map'   | 'mapValues[a]'   | '3000000000'
     }
+
+    void 'Test conversion error on indexed #kind property throws when no listener is supplied'() {
+        given:
+        def binder = new SimpleDataBinder()
+        def box = new Box()
+
+        when:
+        binder.bind box, new SimpleMapDataBindingSource([(indexedProp): badValue])
+
+        then:
+        thrown(NumberFormatException)
+
+        where:
+        kind    | indexedProp      | badValue
+        'array' | 'arrayValues[0]' | '3000000000'
+        'list'  | 'listValues[0]'  | '3000000000'
+        'map'   | 'mapValues[a]'   | '3000000000'
+    }
 }
 
 class BoxBindingListener extends DataBindingListenerAdapter {
