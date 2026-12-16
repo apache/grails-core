@@ -457,6 +457,30 @@ class DefaultInputRenderingSpec extends AbstractFormFieldsTagLibSpec  implements
 		tagLib.renderDefaultInput(null, model, [step: '0.05']) =~ /step="0.05"/
 	}
 
+	def "input for a scaled BigDecimal property with value #value and constraints #constraints has step #outputPattern"() {
+		given:
+		def model = [type: BigDecimal, property: "prop", value: value, constraints: buildConstraints(constraints, BigDecimal, BigDecimalConstraint), persistentProperty: basicProperty]
+
+		expect:
+		tagLib.renderDefaultInput(model) =~ outputPattern
+
+		where:
+		constraints                    | value  || outputPattern
+		[scale: 2]                     | 0.05G  || /step="0.01"/
+		[scale: 2]                     | 0.005G || /step="any"/
+		[scale: 0]                     | 0.5G   || /step="any"/
+		[scale: 2, min: BigDecimal.ZERO] | 0.005G || /step="0.01"/
+		[scale: 2, min: 0.0G]          | 0.005G || /step="0.01"/
+	}
+
+	def "explicit step attribute is preserved even when value is incompatible with scale step"() {
+		given:
+		def model = [type: BigDecimal, property: "prop", value: 0.005G, constraints: buildConstraints([scale: 2], BigDecimal, BigDecimalConstraint), persistentProperty: basicProperty]
+
+		expect:
+		tagLib.renderDefaultInput(null, model, [step: '0.05']) =~ /step="0.05"/
+	}
+
 	def "input for a #type.simpleName property with #constraints constraints matches #outputPattern"() {
 		given:
 		def model = [type: type, property: "prop", constraints: buildConstraints(constraints, type, owner), persistentProperty: basicProperty]
@@ -853,23 +877,74 @@ class DefaultInputRenderingSpec extends AbstractFormFieldsTagLibSpec  implements
 		given:
 		request.addPreferredLocale(Locale.GERMANY)
 		def rendered = new NumberInputCommand(amount: value)
-		def submitted = inputValue(renderInput(rendered, 'amount'))
+		def output = renderInput(rendered, 'amount')
+		def submitted = inputValue(output)
 
 		when:
 		def bound = new NumberInputCommand()
 		def bindingResult = DataBindingUtils.bindObjectToInstance(bound, [amount: submitted])
 
 		then:
+		output =~ /input type="${expectedType}"/
 		submitted.length() <= 1000
 		submitted == expectedText
 		!bindingResult?.hasErrors()
 		bound.amount == value
 
 		where:
-		value                             || expectedText
-		new BigDecimal(BigInteger.ONE, 999)  || '1E-999'
-		new BigDecimal(BigInteger.ONE, 998)  || '0.' + ('0' * 997) + '1'
-		new BigDecimal(BigInteger.ONE, -1000) || '1E+1000'
+		value                                  || expectedType | expectedText
+		BigDecimal.ONE.setScale(999)           || 'number'     | '1'
+		new BigDecimal('1.5').setScale(999)    || 'number'     | '1.5'
+		new BigDecimal(BigInteger.ONE, 999)    || 'number'     | '1E-999'
+		new BigDecimal(BigInteger.ONE, 998)    || 'number'     | '0.' + ('0' * 997) + '1'
+		new BigDecimal(BigInteger.ONE, -1000)  || 'text'       | '1E+1000'
+		new BigDecimal('1' + ('0' * 1000))     || 'text'       | '1E+1000'
+	}
+
+	def "BigDecimal value outside finite floating-point range falls back to an unlocalized text input and round-trips (localizeNumbers=#localize)"() {
+		given:
+		request.addPreferredLocale(Locale.GERMANY)
+		tagLib.localizeNumbers = localize
+		def rendered = new NumberInputCommand(amount: value)
+		def output = renderInput(rendered, 'amount')
+		def submitted = inputValue(output)
+
+		when:
+		def bound = new NumberInputCommand()
+		def bindingResult = DataBindingUtils.bindObjectToInstance(bound, [amount: submitted])
+
+		then:
+		output =~ /input type="text"/
+		!(output =~ /step=/)
+		submitted == expectedText
+		!bindingResult?.hasErrors()
+		bound.amount == value
+
+		where:
+		localize | value                                  || expectedText
+		true     | new BigDecimal('9' * 310)              || '9' * 310
+		false    | new BigDecimal('9' * 310)              || '9' * 310
+		true     | new BigDecimal('-' + ('9' * 310))      || '-' + ('9' * 310)
+		false    | new BigDecimal(BigInteger.ONE, -1000)  || '1E+1000'
+	}
+
+	def "BigInteger value outside finite floating-point range falls back to an unlocalized text input and round-trips"() {
+		given:
+		request.addPreferredLocale(Locale.GERMANY)
+		def value = new BigInteger('9' * 310)
+		def rendered = new NumberInputCommand(bigCount: value)
+		def output = renderInput(rendered, 'bigCount')
+		def submitted = inputValue(output)
+
+		when:
+		def bound = new NumberInputCommand()
+		def bindingResult = DataBindingUtils.bindObjectToInstance(bound, [bigCount: submitted])
+
+		then:
+		output =~ /input type="text"/
+		submitted == '9' * 310
+		!bindingResult?.hasErrors()
+		bound.bigCount == value
 	}
 
 	@Issue(['https://github.com/apache/grails-core/issues/14220', 'https://github.com/apache/grails-core/issues/14212'])
@@ -980,6 +1055,7 @@ class NumberInputCommand implements Validateable {
 	Double ratio
 	Double share
 	BigDecimal amount
+	BigInteger bigCount
 
 	static constraints = {
 		level range: 0..5000

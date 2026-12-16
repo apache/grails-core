@@ -834,11 +834,19 @@ class FormFieldsTagLib implements EnvironmentAware {
 
     private CharSequence renderNumericInput(BeanPropertyAccessor propertyAccessor, Map model, Map attrs) {
         Constrained constrained = (Constrained) model.constraints
+        boolean explicitType = attrs.type as boolean
+        boolean nonFiniteFallback = false
 
-        if (!attrs.type && constrained?.inList) {
+        if (!explicitType && constrained?.inList) {
             attrs.from = constrained.inList
             if (!model.required) attrs.noSelection = ['': '']
             return g.select(attrs)
+        } else if (!explicitType && !isFiniteNumberInputValue(attrs.value)) {
+            // Native number/range inputs parse values as IEEE 754 doubles and sanitize values outside the
+            // finite floating-point range (such as BigDecimal values larger than Double.MAX_VALUE) to empty.
+            // Fall back to an unlocalized text input so the value round-trips losslessly.
+            attrs.type = 'text'
+            nonFiniteFallback = true
         } else if (constrained?.range) {
             attrs.type = attrs.type ?: 'range'
             attrs.min = constrained.range.from
@@ -851,7 +859,7 @@ class FormFieldsTagLib implements EnvironmentAware {
             applyStep(constrained, model, attrs)
         }
 
-        if (isNumberInputType(attrs.type)) {
+        if (nonFiniteFallback || isNumberInputType(attrs.type)) {
             if (attrs.value != null) {
                 // The value of a number or range input must be a plain floating-point number: browsers discard a
                 // localized one, such as 1,280, and show a number field empty (or fall back to a default midpoint on
@@ -871,17 +879,54 @@ class FormFieldsTagLib implements EnvironmentAware {
     }
 
     @CompileStatic
+    private static boolean isFiniteNumberInputValue(Object value) {
+        if (value instanceof BigDecimal) {
+            return Double.isFinite(((BigDecimal) value).doubleValue())
+        }
+        if (value instanceof BigInteger) {
+            return Double.isFinite(((BigInteger) value).doubleValue())
+        }
+        if (value instanceof Double) {
+            return Double.isFinite(((Double) value).doubleValue())
+        }
+        if (value instanceof Float) {
+            return Float.isFinite(((Float) value).floatValue())
+        }
+        true
+    }
+
+    @CompileStatic
     private static Object toInputNumber(Object value) {
         if (value instanceof BigDecimal) {
             BigDecimal decimal = (BigDecimal) value
             if (plainStringLength(decimal) <= MAX_PLAIN_NUMBER_LENGTH) {
                 return decimal.toPlainString()
             }
-            // Fall back to BigDecimal.toString() (a valid HTML floating-point number with exponent)
-            // when plain expansion would exceed SimpleDataBinder's text length limit.
-            return decimal.toString()
+            // Fall back to a shorter lossless representation when plain expansion would exceed
+            // SimpleDataBinder's text length limit.
+            if (usesScientificNotation(decimal)) {
+                String scientific = decimal.toString()
+                if (scientific.length() <= MAX_PLAIN_NUMBER_LENGTH) {
+                    return scientific
+                }
+            }
+            BigDecimal stripped = decimal.stripTrailingZeros()
+            if (plainStringLength(stripped) <= MAX_PLAIN_NUMBER_LENGTH) {
+                return stripped.toPlainString()
+            }
+            return stripped.toString()
         }
         value
+    }
+
+    @CompileStatic
+    private static boolean usesScientificNotation(BigDecimal value) {
+        int scale = value.scale()
+        if (scale < 0) {
+            return true
+        }
+        long adjusted = -(long) scale + (value.precision() - 1L)
+        adjusted < -6L
     }
 
     @CompileStatic
@@ -933,7 +978,7 @@ class FormFieldsTagLib implements EnvironmentAware {
             return
         }
         if (constrained?.scale != null && constrained.scale >= 0) {
-            if (isStepCompatibleWithMin(constrained.scale, attrs.min)) {
+            if (isStepCompatibleWithStepBase(constrained.scale, attrs.min, attrs.value)) {
                 attrs.step = constrained.scale == 0 ? '1' : "0.${'0' * (constrained.scale - 1)}1"
             } else if (isNumberInputType(attrs.type)) {
                 attrs.step = 'any'
@@ -946,15 +991,33 @@ class FormFieldsTagLib implements EnvironmentAware {
     }
 
     @CompileStatic
-    private static boolean isStepCompatibleWithMin(int scale, Object min) {
-        if (min == null) {
+    private static boolean isStepCompatibleWithStepBase(int scale, Object min, Object value) {
+        BigDecimal stepBase = parseStepBase(min)
+        if (stepBase == null) {
+            stepBase = parseStepBase(value)
+        }
+        if (stepBase == null) {
             return true
         }
+        stepBase.stripTrailingZeros().scale() <= scale
+    }
+
+    @CompileStatic
+    private static BigDecimal parseStepBase(Object candidate) {
+        if (candidate == null) {
+            return null
+        }
+        if (candidate instanceof BigDecimal) {
+            return (BigDecimal) candidate
+        }
+        String text = candidate.toString().trim()
+        if (text.isEmpty()) {
+            return null
+        }
         try {
-            BigDecimal minValue = min instanceof BigDecimal ? (BigDecimal) min : new BigDecimal(min.toString().trim())
-            return minValue.stripTrailingZeros().scale() <= scale
+            return new BigDecimal(text)
         } catch (NumberFormatException ignored) {
-            return true
+            return null
         }
     }
 
