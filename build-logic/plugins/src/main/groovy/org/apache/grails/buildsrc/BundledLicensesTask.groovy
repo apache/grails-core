@@ -52,9 +52,11 @@ import org.gradle.api.tasks.TaskAction
  * <p>The components are the modules of the bundled classpath, and their licenses come from a CycloneDX SBOM. The
  * build fails when the SBOM does not list a bundled component or gives it no license, when such a component carries
  * no license file of its own and no license text is given for it, when a license text is blank, and when a license
- * text is given that no such component needs, so the LICENSE keeps describing what the distribution bundles. A license
- * file that holds only white space does not count, and neither do the files under {@code licenses/} and
- * {@code META-INF/licenses/}, which hold the licenses of what a jar bundles.</p>
+ * text is given that no such component needs, so the LICENSE keeps describing what the distribution bundles. Only a
+ * file named {@code LICENSE}, {@code LICENSE.txt} or {@code LICENSE.md}, at the root of a jar or in {@code META-INF},
+ * counts as a license file of the jar's own, and only when it holds more than white space. Other files whose names
+ * contain LICENSE, such as {@code META-INF/THIRD-PARTY-LICENSES.txt} or the files under {@code META-INF/licenses/}, do
+ * not count, as they can hold the licenses of what a jar bundles.</p>
  */
 @CompileStatic
 @CacheableTask
@@ -62,12 +64,10 @@ abstract class BundledLicensesTask extends DefaultTask {
 
     private static final String SEPARATOR = '-' * 74
 
-    // the files of a jar that hold its own license; the license transform of the CLI shadow jars also merges the files
-    // under licenses/ and META-INF/licenses/, but those hold the licenses of what the jar bundles, such as Groovy's ASM
-    private static final List<Pattern> LICENSE_FILE_PATTERNS = [
-            ~'(?i)META-INF/[^/]*LICENSE[^/]*',
-            ~'(?i)[^/]*LICENSE[^/]*'
-    ]
+    // the files of a jar that hold its own license; the license transform of the CLI shadow jars also merges the other
+    // files whose names contain LICENSE and the files under licenses/ and META-INF/licenses/, but those can hold the
+    // licenses of what the jar bundles, such as Groovy's ASM
+    private static final Pattern LICENSE_FILE_PATTERN = ~/(?i)(META-INF\/)?LICENSE(\.(txt|md))?/
 
     /**
      * A CycloneDX SBOM that lists the bundled components with their licenses.
@@ -203,7 +203,7 @@ abstract class BundledLicensesTask extends DefaultTask {
         }
         return new ZipFile(jar).withCloseable { ZipFile zip ->
             zip.entries().toList().any { entry ->
-                !entry.directory && LICENSE_FILE_PATTERNS.any { it.matcher(entry.name).matches() } &&
+                !entry.directory && LICENSE_FILE_PATTERN.matcher(entry.name).matches() &&
                         zip.getInputStream(entry).getText('UTF-8').trim()
             }
         }
