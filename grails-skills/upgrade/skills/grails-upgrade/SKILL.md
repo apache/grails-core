@@ -108,6 +108,13 @@ Grails 10 includes the MongoDB subquery correction carried by Grails 9.0.0. An a
 - Comparisons and membership follow SQL null semantics, including under negation. Unsupported forms fail with `InvalidDataAccessResourceUsageException`. A subquery runs on its own connection; use `withConnection` when it should use a named connection.
 - `updateAll()` and `deleteAll()` run the subquery too and select the rows the corresponding read finds. In particular, `where { age != max(age) }.deleteAll()` previously deleted every row. See the `where` reference and the Grails 9 upgrade skill for the supported forms and limitations.
 
+## Spring Security Core X.509 Entry Point Carried Forward from Grails 9
+
+Grails 10 includes the Spring Security Core X.509 entry-point change carried by Grails 9.0.0. An application that has already applied those upgrade notes needs no further change for it.
+
+- With `useX509` and the default `x509.continueFilterChainOnUnsuccessfulAuthentication` of `true`, a request that needs authentication and has no usable certificate (or a certificate that maps to no user) now receives a 302 redirect to `/login/auth` (`/login/authAjax` for Ajax) instead of a bare 403.
+- To keep the 403 response, define `authenticationEntryPoint(Http403ForbiddenEntryPoint)` in `grails-app/conf/spring/resources.groovy` rather than setting `continueFilterChainOnUnsuccessfulAuthentication` to `false`. With `interceptUrlMap` or `Requestmap`, permit `/login/**`.
+
 ## Verification Checklist
 
 - [ ] The application was on the last Grails 9 release, with its tests passing, before the upgrade.
