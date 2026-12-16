@@ -1,0 +1,577 @@
+/*
+ *  Licensed to the Apache Software Foundation (ASF) under one
+ *  or more contributor license agreements.  See the NOTICE file
+ *  distributed with this work for additional information
+ *  regarding copyright ownership.  The ASF licenses this file
+ *  to you under the Apache License, Version 2.0 (the
+ *  "License"); you may not use this file except in compliance
+ *  with the License.  You may obtain a copy of the License at
+ *
+ *    https://www.apache.org/licenses/LICENSE-2.0
+ *
+ *  Unless required by applicable law or agreed to in writing,
+ *  software distributed under the License is distributed on an
+ *  "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY
+ *  KIND, either express or implied.  See the License for the
+ *  specific language governing permissions and limitations
+ *  under the License.
+ */
+package grails.gorm.tests
+
+import grails.gorm.DetachedCriteria
+import grails.gorm.PagedResultList
+import grails.gorm.annotation.Entity
+import org.apache.grails.data.hibernate7.core.GrailsDataHibernate7TckManager
+import org.apache.grails.data.testing.tck.base.GrailsDataTckSpec
+import org.hibernate.Hibernate
+
+import jakarta.persistence.criteria.JoinType
+
+/**
+ * What a finder and a list return, with what they fetched and the total of a page, when they fetch a collection and
+ * sort by an association of its elements: the offset of a finder that returns one instance, a page whose
+ * {@code max} is the largest integer, and a static {@code list} whose {@code sort} argument is neither a
+ * {@code String} nor a {@code Map}, for which the sort of the mapping applies. The mapping sorts a team by its name in
+ * descending order, and a team has its members as a bag or as a list. Each row was measured on 8.0.x as well: a
+ * feature says where its rows differ there.
+ */
+class RequestedJoinPagedFinderSpec extends GrailsDataTckSpec<GrailsDataHibernate7TckManager> {
+
+    private static final Map<String, String> EXPECTED = [
+            '1 BagTeam findWhere offset0 sort members.contract.name fetch=[members:join]': 'A[a1,a2,a3]',
+            '1 BagTeam findAllWhere max1 offset0 sort members.contract.name fetch=[members:join]': 'A[a1,a2,a3]',
+            '1 BagTeam findByKind offset0 sort members.contract.name fetch=[members:join]': 'A[a1,a2,a3]',
+            '1 BagTeam findAllByKind max1 offset0 sort members.contract.name fetch=[members:join]': 'A[a1,a2,a3]',
+            '1 BagTeam findWhere offset1 sort members.contract.name fetch=[members:join]': 'B[b1]',
+            '1 BagTeam findAllWhere max1 offset1 sort members.contract.name fetch=[members:join]': 'B[b1]',
+            '1 BagTeam findByKind offset1 sort members.contract.name fetch=[members:join]': 'B[b1]',
+            '1 BagTeam findAllByKind max1 offset1 sort members.contract.name fetch=[members:join]': 'B[b1]',
+            '1 BagTeam findWhere offset2 sort members.contract.name fetch=[members:join]': 'null',
+            '1 BagTeam findAllWhere max1 offset2 sort members.contract.name fetch=[members:join]': '',
+            '1 BagTeam findByKind offset2 sort members.contract.name fetch=[members:join]': 'null',
+            '1 BagTeam findAllByKind max1 offset2 sort members.contract.name fetch=[members:join]': '',
+            '1 BagTeam findWhere offset3 sort members.contract.name fetch=[members:join]': 'null',
+            '1 BagTeam findAllWhere max1 offset3 sort members.contract.name fetch=[members:join]': '',
+            '1 BagTeam findByKind offset3 sort members.contract.name fetch=[members:join]': 'null',
+            '1 BagTeam findAllByKind max1 offset3 sort members.contract.name fetch=[members:join]': '',
+            '1 BagTeam findAllWhere sort members.contract.name fetch=[members:join]': 'A[a1,a2,a3]+B[b1]',
+            '1 BagTeam findWhere offset0 sort members.contract.name fetch=[members:LEFT]': 'A[a1,a2,a3]',
+            '1 BagTeam findAllWhere max1 offset0 sort members.contract.name fetch=[members:LEFT]': 'A[a1,a2,a3]',
+            '1 BagTeam findByKind offset0 sort members.contract.name fetch=[members:LEFT]': 'A[a1,a2,a3]',
+            '1 BagTeam findAllByKind max1 offset0 sort members.contract.name fetch=[members:LEFT]': 'A[a1,a2,a3]',
+            '1 BagTeam findWhere offset1 sort members.contract.name fetch=[members:LEFT]': 'B[b1]',
+            '1 BagTeam findAllWhere max1 offset1 sort members.contract.name fetch=[members:LEFT]': 'B[b1]',
+            '1 BagTeam findByKind offset1 sort members.contract.name fetch=[members:LEFT]': 'B[b1]',
+            '1 BagTeam findAllByKind max1 offset1 sort members.contract.name fetch=[members:LEFT]': 'B[b1]',
+            '1 BagTeam findWhere offset2 sort members.contract.name fetch=[members:LEFT]': 'null',
+            '1 BagTeam findAllWhere max1 offset2 sort members.contract.name fetch=[members:LEFT]': '',
+            '1 BagTeam findByKind offset2 sort members.contract.name fetch=[members:LEFT]': 'null',
+            '1 BagTeam findAllByKind max1 offset2 sort members.contract.name fetch=[members:LEFT]': '',
+            '1 BagTeam findWhere offset3 sort members.contract.name fetch=[members:LEFT]': 'null',
+            '1 BagTeam findAllWhere max1 offset3 sort members.contract.name fetch=[members:LEFT]': '',
+            '1 BagTeam findByKind offset3 sort members.contract.name fetch=[members:LEFT]': 'null',
+            '1 BagTeam findAllByKind max1 offset3 sort members.contract.name fetch=[members:LEFT]': '',
+            '1 BagTeam findAllWhere sort members.contract.name fetch=[members:LEFT]': 'A[a1,a2,a3]+B[b1]',
+            '1 BagTeam findWhere offset0 sort members.contract.name fetch=[members:INNER]': 'A[a1,a2,a3]',
+            '1 BagTeam findAllWhere max1 offset0 sort members.contract.name fetch=[members:INNER]': 'A[a1,a2,a3]',
+            '1 BagTeam findByKind offset0 sort members.contract.name fetch=[members:INNER]': 'A[a1,a2,a3]',
+            '1 BagTeam findAllByKind max1 offset0 sort members.contract.name fetch=[members:INNER]': 'A[a1,a2,a3]',
+            '1 BagTeam findWhere offset1 sort members.contract.name fetch=[members:INNER]': 'B[b1]',
+            '1 BagTeam findAllWhere max1 offset1 sort members.contract.name fetch=[members:INNER]': 'B[b1]',
+            '1 BagTeam findByKind offset1 sort members.contract.name fetch=[members:INNER]': 'B[b1]',
+            '1 BagTeam findAllByKind max1 offset1 sort members.contract.name fetch=[members:INNER]': 'B[b1]',
+            '1 BagTeam findWhere offset2 sort members.contract.name fetch=[members:INNER]': 'null',
+            '1 BagTeam findAllWhere max1 offset2 sort members.contract.name fetch=[members:INNER]': '',
+            '1 BagTeam findByKind offset2 sort members.contract.name fetch=[members:INNER]': 'null',
+            '1 BagTeam findAllByKind max1 offset2 sort members.contract.name fetch=[members:INNER]': '',
+            '1 BagTeam findWhere offset3 sort members.contract.name fetch=[members:INNER]': 'null',
+            '1 BagTeam findAllWhere max1 offset3 sort members.contract.name fetch=[members:INNER]': '',
+            '1 BagTeam findByKind offset3 sort members.contract.name fetch=[members:INNER]': 'null',
+            '1 BagTeam findAllByKind max1 offset3 sort members.contract.name fetch=[members:INNER]': '',
+            '1 BagTeam findAllWhere sort members.contract.name fetch=[members:INNER]': 'A[a1,a2,a3]+B[b1]',
+            '1 BagTeam findWhere offset0 sort members.contract.name fetch=[:]': 'A[lazy]',
+            '1 BagTeam findAllWhere max1 offset0 sort members.contract.name fetch=[:]': 'A[lazy]',
+            '1 BagTeam findByKind offset0 sort members.contract.name fetch=[:]': 'A[lazy]',
+            '1 BagTeam findAllByKind max1 offset0 sort members.contract.name fetch=[:]': 'A[lazy]',
+            '1 BagTeam findWhere offset1 sort members.contract.name fetch=[:]': 'A[lazy]',
+            '1 BagTeam findAllWhere max1 offset1 sort members.contract.name fetch=[:]': 'A[lazy]',
+            '1 BagTeam findByKind offset1 sort members.contract.name fetch=[:]': 'A[lazy]',
+            '1 BagTeam findAllByKind max1 offset1 sort members.contract.name fetch=[:]': 'A[lazy]',
+            '1 BagTeam findWhere offset2 sort members.contract.name fetch=[:]': 'B[lazy]',
+            '1 BagTeam findAllWhere max1 offset2 sort members.contract.name fetch=[:]': 'B[lazy]',
+            '1 BagTeam findByKind offset2 sort members.contract.name fetch=[:]': 'B[lazy]',
+            '1 BagTeam findAllByKind max1 offset2 sort members.contract.name fetch=[:]': 'B[lazy]',
+            '1 BagTeam findWhere offset3 sort members.contract.name fetch=[:]': 'null',
+            '1 BagTeam findAllWhere max1 offset3 sort members.contract.name fetch=[:]': '',
+            '1 BagTeam findByKind offset3 sort members.contract.name fetch=[:]': 'null',
+            '1 BagTeam findAllByKind max1 offset3 sort members.contract.name fetch=[:]': '',
+            '1 BagTeam findAllWhere sort members.contract.name fetch=[:]': 'A[lazy]+B[lazy]',
+            '1 BagTeam criteria get offset0 {join members; order members.contract.name}': 'A[a1,a2,a3]',
+            '1 BagTeam detached find offset0 join members sort': 'A[a1,a2,a3] T=2',
+            '1 BagTeam criteria get offset1 {join members; order members.contract.name}': 'B[b1]',
+            '1 BagTeam detached find offset1 join members sort': 'B[b1] T=2',
+            '1 BagTeam criteria get offset2 {join members; order members.contract.name}': 'null',
+            '1 BagTeam detached find offset2 join members sort': ' T=2',
+            '1 ListTeam findWhere offset0 sort members.contract.name fetch=[members:join]': 'A[a1,a2,a3]',
+            '1 ListTeam findAllWhere max1 offset0 sort members.contract.name fetch=[members:join]': 'A[a1,a2,a3]',
+            '1 ListTeam findByKind offset0 sort members.contract.name fetch=[members:join]': 'A[a1,a2,a3]',
+            '1 ListTeam findAllByKind max1 offset0 sort members.contract.name fetch=[members:join]': 'A[a1,a2,a3]',
+            '1 ListTeam findWhere offset1 sort members.contract.name fetch=[members:join]': 'B[b1]',
+            '1 ListTeam findAllWhere max1 offset1 sort members.contract.name fetch=[members:join]': 'B[b1]',
+            '1 ListTeam findByKind offset1 sort members.contract.name fetch=[members:join]': 'B[b1]',
+            '1 ListTeam findAllByKind max1 offset1 sort members.contract.name fetch=[members:join]': 'B[b1]',
+            '1 ListTeam findWhere offset2 sort members.contract.name fetch=[members:join]': 'null',
+            '1 ListTeam findAllWhere max1 offset2 sort members.contract.name fetch=[members:join]': '',
+            '1 ListTeam findByKind offset2 sort members.contract.name fetch=[members:join]': 'null',
+            '1 ListTeam findAllByKind max1 offset2 sort members.contract.name fetch=[members:join]': '',
+            '1 ListTeam findWhere offset3 sort members.contract.name fetch=[members:join]': 'null',
+            '1 ListTeam findAllWhere max1 offset3 sort members.contract.name fetch=[members:join]': '',
+            '1 ListTeam findByKind offset3 sort members.contract.name fetch=[members:join]': 'null',
+            '1 ListTeam findAllByKind max1 offset3 sort members.contract.name fetch=[members:join]': '',
+            '1 ListTeam findAllWhere sort members.contract.name fetch=[members:join]': 'A[a1,a2,a3]+B[b1]',
+            '1 ListTeam findWhere offset0 sort members.contract.name fetch=[members:LEFT]': 'A[a1,a2,a3]',
+            '1 ListTeam findAllWhere max1 offset0 sort members.contract.name fetch=[members:LEFT]': 'A[a1,a2,a3]',
+            '1 ListTeam findByKind offset0 sort members.contract.name fetch=[members:LEFT]': 'A[a1,a2,a3]',
+            '1 ListTeam findAllByKind max1 offset0 sort members.contract.name fetch=[members:LEFT]': 'A[a1,a2,a3]',
+            '1 ListTeam findWhere offset1 sort members.contract.name fetch=[members:LEFT]': 'B[b1]',
+            '1 ListTeam findAllWhere max1 offset1 sort members.contract.name fetch=[members:LEFT]': 'B[b1]',
+            '1 ListTeam findByKind offset1 sort members.contract.name fetch=[members:LEFT]': 'B[b1]',
+            '1 ListTeam findAllByKind max1 offset1 sort members.contract.name fetch=[members:LEFT]': 'B[b1]',
+            '1 ListTeam findWhere offset2 sort members.contract.name fetch=[members:LEFT]': 'null',
+            '1 ListTeam findAllWhere max1 offset2 sort members.contract.name fetch=[members:LEFT]': '',
+            '1 ListTeam findByKind offset2 sort members.contract.name fetch=[members:LEFT]': 'null',
+            '1 ListTeam findAllByKind max1 offset2 sort members.contract.name fetch=[members:LEFT]': '',
+            '1 ListTeam findWhere offset3 sort members.contract.name fetch=[members:LEFT]': 'null',
+            '1 ListTeam findAllWhere max1 offset3 sort members.contract.name fetch=[members:LEFT]': '',
+            '1 ListTeam findByKind offset3 sort members.contract.name fetch=[members:LEFT]': 'null',
+            '1 ListTeam findAllByKind max1 offset3 sort members.contract.name fetch=[members:LEFT]': '',
+            '1 ListTeam findAllWhere sort members.contract.name fetch=[members:LEFT]': 'A[a1,a2,a3]+B[b1]',
+            '1 ListTeam findWhere offset0 sort members.contract.name fetch=[members:INNER]': 'A[a1,a2,a3]',
+            '1 ListTeam findAllWhere max1 offset0 sort members.contract.name fetch=[members:INNER]': 'A[a1,a2,a3]',
+            '1 ListTeam findByKind offset0 sort members.contract.name fetch=[members:INNER]': 'A[a1,a2,a3]',
+            '1 ListTeam findAllByKind max1 offset0 sort members.contract.name fetch=[members:INNER]': 'A[a1,a2,a3]',
+            '1 ListTeam findWhere offset1 sort members.contract.name fetch=[members:INNER]': 'B[b1]',
+            '1 ListTeam findAllWhere max1 offset1 sort members.contract.name fetch=[members:INNER]': 'B[b1]',
+            '1 ListTeam findByKind offset1 sort members.contract.name fetch=[members:INNER]': 'B[b1]',
+            '1 ListTeam findAllByKind max1 offset1 sort members.contract.name fetch=[members:INNER]': 'B[b1]',
+            '1 ListTeam findWhere offset2 sort members.contract.name fetch=[members:INNER]': 'null',
+            '1 ListTeam findAllWhere max1 offset2 sort members.contract.name fetch=[members:INNER]': '',
+            '1 ListTeam findByKind offset2 sort members.contract.name fetch=[members:INNER]': 'null',
+            '1 ListTeam findAllByKind max1 offset2 sort members.contract.name fetch=[members:INNER]': '',
+            '1 ListTeam findWhere offset3 sort members.contract.name fetch=[members:INNER]': 'null',
+            '1 ListTeam findAllWhere max1 offset3 sort members.contract.name fetch=[members:INNER]': '',
+            '1 ListTeam findByKind offset3 sort members.contract.name fetch=[members:INNER]': 'null',
+            '1 ListTeam findAllByKind max1 offset3 sort members.contract.name fetch=[members:INNER]': '',
+            '1 ListTeam findAllWhere sort members.contract.name fetch=[members:INNER]': 'A[a1,a2,a3]+B[b1]',
+            '1 ListTeam findWhere offset0 sort members.contract.name fetch=[:]': 'A[lazy]',
+            '1 ListTeam findAllWhere max1 offset0 sort members.contract.name fetch=[:]': 'A[lazy]',
+            '1 ListTeam findByKind offset0 sort members.contract.name fetch=[:]': 'A[lazy]',
+            '1 ListTeam findAllByKind max1 offset0 sort members.contract.name fetch=[:]': 'A[lazy]',
+            '1 ListTeam findWhere offset1 sort members.contract.name fetch=[:]': 'A[lazy]',
+            '1 ListTeam findAllWhere max1 offset1 sort members.contract.name fetch=[:]': 'A[lazy]',
+            '1 ListTeam findByKind offset1 sort members.contract.name fetch=[:]': 'A[lazy]',
+            '1 ListTeam findAllByKind max1 offset1 sort members.contract.name fetch=[:]': 'A[lazy]',
+            '1 ListTeam findWhere offset2 sort members.contract.name fetch=[:]': 'B[lazy]',
+            '1 ListTeam findAllWhere max1 offset2 sort members.contract.name fetch=[:]': 'B[lazy]',
+            '1 ListTeam findByKind offset2 sort members.contract.name fetch=[:]': 'B[lazy]',
+            '1 ListTeam findAllByKind max1 offset2 sort members.contract.name fetch=[:]': 'B[lazy]',
+            '1 ListTeam findWhere offset3 sort members.contract.name fetch=[:]': 'null',
+            '1 ListTeam findAllWhere max1 offset3 sort members.contract.name fetch=[:]': '',
+            '1 ListTeam findByKind offset3 sort members.contract.name fetch=[:]': 'null',
+            '1 ListTeam findAllByKind max1 offset3 sort members.contract.name fetch=[:]': '',
+            '1 ListTeam findAllWhere sort members.contract.name fetch=[:]': 'A[lazy]+B[lazy]',
+            '1 ListTeam criteria get offset0 {join members; order members.contract.name}': 'A[a1,a2,a3]',
+            '1 ListTeam detached find offset0 join members sort': 'A[a1,a2,a3] T=2',
+            '1 ListTeam criteria get offset1 {join members; order members.contract.name}': 'B[b1]',
+            '1 ListTeam detached find offset1 join members sort': 'B[b1] T=2',
+            '1 ListTeam criteria get offset2 {join members; order members.contract.name}': 'null',
+            '1 ListTeam detached find offset2 join members sort': ' T=2',
+            '2 BagTeam static list offset0 max MAX sort members.contract.name fetch=[members:join]': 'A[a1,a2,a3]+B[b1] T=2',
+            '2 BagTeam criteria list offset0 max MAX sort members.contract.name fetchArg=[members:join]': 'A[a1,a2,a3]+B[b1] T=2',
+            '2 BagTeam static list offset1 max MAX sort members.contract.name fetch=[members:join]': 'B[b1] T=2',
+            '2 BagTeam criteria list offset1 max MAX sort members.contract.name fetchArg=[members:join]': 'B[b1] T=2',
+            '2 BagTeam static list offset2 max MAX sort members.contract.name fetch=[members:join]': ' T=2',
+            '2 BagTeam criteria list offset2 max MAX sort members.contract.name fetchArg=[members:join]': ' T=2',
+            '2 BagTeam static list offset MAX max1 sort members.contract.name fetch=[members:join]': ' T=2',
+            '2 BagTeam static list offset1 no max sort members.contract.name fetch=[members:join]': 'B[b1]',
+            '2 BagTeam static list max0 sort members.contract.name fetch=[members:join]': ' T=2',
+            '2 BagTeam static list max -1 sort members.contract.name fetch=[members:join]': 'ERR:IllegalArgumentException/IllegalArgumentException',
+            '2 BagTeam static list offset0 max MAX sort members.contract.name fetch=[members:LEFT]': 'A[a1,a2,a3]+B[b1] T=2',
+            '2 BagTeam criteria list offset0 max MAX sort members.contract.name fetchArg=[members:LEFT]': 'A[a1,a2,a3]+B[b1] T=2',
+            '2 BagTeam static list offset1 max MAX sort members.contract.name fetch=[members:LEFT]': 'B[b1] T=2',
+            '2 BagTeam criteria list offset1 max MAX sort members.contract.name fetchArg=[members:LEFT]': 'B[b1] T=2',
+            '2 BagTeam static list offset2 max MAX sort members.contract.name fetch=[members:LEFT]': ' T=2',
+            '2 BagTeam criteria list offset2 max MAX sort members.contract.name fetchArg=[members:LEFT]': ' T=2',
+            '2 BagTeam static list offset MAX max1 sort members.contract.name fetch=[members:LEFT]': ' T=2',
+            '2 BagTeam static list offset1 no max sort members.contract.name fetch=[members:LEFT]': 'B[b1]',
+            '2 BagTeam static list max0 sort members.contract.name fetch=[members:LEFT]': ' T=2',
+            '2 BagTeam static list max -1 sort members.contract.name fetch=[members:LEFT]': 'ERR:IllegalArgumentException/IllegalArgumentException',
+            '2 BagTeam static list offset0 max MAX sort members.contract.name fetch=[:]': 'A[lazy]+A[lazy]+B[lazy] T=3',
+            '2 BagTeam criteria list offset0 max MAX sort members.contract.name fetchArg=[:]': 'A[lazy]+A[lazy]+B[lazy] T=3',
+            '2 BagTeam static list offset1 max MAX sort members.contract.name fetch=[:]': 'A[lazy]+B[lazy] T=3',
+            '2 BagTeam criteria list offset1 max MAX sort members.contract.name fetchArg=[:]': 'A[lazy]+B[lazy] T=3',
+            '2 BagTeam static list offset2 max MAX sort members.contract.name fetch=[:]': 'B[lazy] T=3',
+            '2 BagTeam criteria list offset2 max MAX sort members.contract.name fetchArg=[:]': 'B[lazy] T=3',
+            '2 BagTeam static list offset MAX max1 sort members.contract.name fetch=[:]': ' T=3',
+            '2 BagTeam static list offset1 no max sort members.contract.name fetch=[:]': 'A[lazy]+B[lazy]',
+            '2 BagTeam static list max0 sort members.contract.name fetch=[:]': ' T=3',
+            '2 BagTeam static list max -1 sort members.contract.name fetch=[:]': 'ERR:IllegalArgumentException/IllegalArgumentException',
+            '2 ListTeam static list offset0 max MAX sort members.contract.name fetch=[members:join]': 'A[a1,a2]+B[b1] T=2',
+            '2 ListTeam criteria list offset0 max MAX sort members.contract.name fetchArg=[members:join]': 'A[a1,a2,a3]+B[b1] T=2',
+            '2 ListTeam static list offset1 max MAX sort members.contract.name fetch=[members:join]': 'ERR:IllegalArgumentException/IllegalArgumentException',
+            '2 ListTeam criteria list offset1 max MAX sort members.contract.name fetchArg=[members:join]': 'B[b1] T=2',
+            '2 ListTeam static list offset2 max MAX sort members.contract.name fetch=[members:join]': 'ERR:IllegalArgumentException/IllegalArgumentException',
+            '2 ListTeam criteria list offset2 max MAX sort members.contract.name fetchArg=[members:join]': ' T=2',
+            '2 ListTeam static list offset MAX max1 sort members.contract.name fetch=[members:join]': ' T=2',
+            '2 ListTeam static list offset1 no max sort members.contract.name fetch=[members:join]': 'B[b1]',
+            '2 ListTeam static list max0 sort members.contract.name fetch=[members:join]': ' T=2',
+            '2 ListTeam static list max -1 sort members.contract.name fetch=[members:join]': 'ERR:IllegalArgumentException/IllegalArgumentException',
+            '2 ListTeam static list offset0 max MAX sort members.contract.name fetch=[members:LEFT]': 'A[a1,a2,a3]+B[b1] T=2',
+            '2 ListTeam criteria list offset0 max MAX sort members.contract.name fetchArg=[members:LEFT]': 'A[a1,a2,a3]+B[b1] T=2',
+            '2 ListTeam static list offset1 max MAX sort members.contract.name fetch=[members:LEFT]': 'B[b1] T=2',
+            '2 ListTeam criteria list offset1 max MAX sort members.contract.name fetchArg=[members:LEFT]': 'B[b1] T=2',
+            '2 ListTeam static list offset2 max MAX sort members.contract.name fetch=[members:LEFT]': ' T=2',
+            '2 ListTeam criteria list offset2 max MAX sort members.contract.name fetchArg=[members:LEFT]': ' T=2',
+            '2 ListTeam static list offset MAX max1 sort members.contract.name fetch=[members:LEFT]': ' T=2',
+            '2 ListTeam static list offset1 no max sort members.contract.name fetch=[members:LEFT]': 'B[b1]',
+            '2 ListTeam static list max0 sort members.contract.name fetch=[members:LEFT]': ' T=2',
+            '2 ListTeam static list max -1 sort members.contract.name fetch=[members:LEFT]': 'ERR:IllegalArgumentException/IllegalArgumentException',
+            '2 ListTeam static list offset0 max MAX sort members.contract.name fetch=[:]': 'A[lazy]+A[lazy]+B[lazy] T=3',
+            '2 ListTeam criteria list offset0 max MAX sort members.contract.name fetchArg=[:]': 'A[lazy]+A[lazy]+B[lazy] T=3',
+            '2 ListTeam static list offset1 max MAX sort members.contract.name fetch=[:]': 'A[lazy]+B[lazy] T=3',
+            '2 ListTeam criteria list offset1 max MAX sort members.contract.name fetchArg=[:]': 'A[lazy]+B[lazy] T=3',
+            '2 ListTeam static list offset2 max MAX sort members.contract.name fetch=[:]': 'B[lazy] T=3',
+            '2 ListTeam criteria list offset2 max MAX sort members.contract.name fetchArg=[:]': 'B[lazy] T=3',
+            '2 ListTeam static list offset MAX max1 sort members.contract.name fetch=[:]': ' T=3',
+            '2 ListTeam static list offset1 no max sort members.contract.name fetch=[:]': 'A[lazy]+B[lazy]',
+            '2 ListTeam static list max0 sort members.contract.name fetch=[:]': ' T=3',
+            '2 ListTeam static list max -1 sort members.contract.name fetch=[:]': 'ERR:IllegalArgumentException/IllegalArgumentException',
+            '3 BagTeam static list sort GString name fetch=[members:join]': 'C[]+B[b1]+A[a1,a2,a3]',
+            '3 BagTeam static list sort String name fetch=[members:join]': 'A[a1,a2,a3]+B[b1]+C[]',
+            '3 BagTeam static page2 sort GString name fetch=[members:join]': 'C[]+B[b1] T=3',
+            '3 BagTeam static list sort GString name order asc fetch=[members:join]': 'C[]+B[b1]+A[a1,a2,a3]',
+            '3 BagTeam static list sort GString kind fetch=[members:join]': 'C[]+B[b1]+A[a1,a2,a3]',
+            '3 BagTeam static list sort String kind fetch=[members:join]': 'A[a1,a2,a3]+B[b1]+C[]',
+            '3 BagTeam static page2 sort GString kind fetch=[members:join]': 'C[]+B[b1] T=3',
+            '3 BagTeam static list sort GString kind order asc fetch=[members:join]': 'C[]+B[b1]+A[a1,a2,a3]',
+            '3 BagTeam static list sort GString missing fetch=[members:join]': 'C[]+B[b1]+A[a1,a2,a3]',
+            '3 BagTeam static list sort String missing fetch=[members:join]': 'ERR:IllegalArgumentException/IllegalArgumentException',
+            '3 BagTeam static page2 sort GString missing fetch=[members:join]': 'C[]+B[b1] T=3',
+            '3 BagTeam static list sort GString missing order asc fetch=[members:join]': 'C[]+B[b1]+A[a1,a2,a3]',
+            '3 BagTeam static list sort GString members.name fetch=[members:join]': 'C[]+B[b1]+A[a1,a2,a3]',
+            '3 BagTeam static list sort String members.name fetch=[members:join]': 'C[]+A[a1,a2,a3]+B[b1]',
+            '3 BagTeam static page2 sort GString members.name fetch=[members:join]': 'C[]+B[b1] T=3',
+            '3 BagTeam static list sort GString members.name order asc fetch=[members:join]': 'C[]+B[b1]+A[a1,a2,a3]',
+            '3 BagTeam static list no sort fetch=[members:join]': 'C[]+B[b1]+A[a1,a2,a3]',
+            '3 BagTeam static list sort map GString key fetch=[members:join]': 'A[a1,a2,a3]+B[b1]+C[]',
+            '3 BagTeam static list sort Integer fetch=[members:join]': 'C[]+B[b1]+A[a1,a2,a3]',
+            '3 BagTeam static list sort StringBuilder name fetch=[members:join]': 'C[]+B[b1]+A[a1,a2,a3]',
+            '3 BagTeam static list sort GString name fetch=[members:LEFT]': 'C[]+B[b1]+A[a1,a2,a3]',
+            '3 BagTeam static list sort String name fetch=[members:LEFT]': 'A[a1,a2,a3]+B[b1]+C[]',
+            '3 BagTeam static page2 sort GString name fetch=[members:LEFT]': 'C[]+B[b1] T=3',
+            '3 BagTeam static list sort GString name order asc fetch=[members:LEFT]': 'C[]+B[b1]+A[a1,a2,a3]',
+            '3 BagTeam static list sort GString kind fetch=[members:LEFT]': 'C[]+B[b1]+A[a1,a2,a3]',
+            '3 BagTeam static list sort String kind fetch=[members:LEFT]': 'A[a1,a2,a3]+B[b1]+C[]',
+            '3 BagTeam static page2 sort GString kind fetch=[members:LEFT]': 'C[]+B[b1] T=3',
+            '3 BagTeam static list sort GString kind order asc fetch=[members:LEFT]': 'C[]+B[b1]+A[a1,a2,a3]',
+            '3 BagTeam static list sort GString missing fetch=[members:LEFT]': 'C[]+B[b1]+A[a1,a2,a3]',
+            '3 BagTeam static list sort String missing fetch=[members:LEFT]': 'ERR:IllegalArgumentException/IllegalArgumentException',
+            '3 BagTeam static page2 sort GString missing fetch=[members:LEFT]': 'C[]+B[b1] T=3',
+            '3 BagTeam static list sort GString missing order asc fetch=[members:LEFT]': 'C[]+B[b1]+A[a1,a2,a3]',
+            '3 BagTeam static list sort GString members.name fetch=[members:LEFT]': 'C[]+B[b1]+A[a1,a2,a3]',
+            '3 BagTeam static list sort String members.name fetch=[members:LEFT]': 'C[]+A[a1,a2,a3]+B[b1]',
+            '3 BagTeam static page2 sort GString members.name fetch=[members:LEFT]': 'C[]+B[b1] T=3',
+            '3 BagTeam static list sort GString members.name order asc fetch=[members:LEFT]': 'C[]+B[b1]+A[a1,a2,a3]',
+            '3 BagTeam static list no sort fetch=[members:LEFT]': 'C[]+B[b1]+A[a1,a2,a3]',
+            '3 BagTeam static list sort map GString key fetch=[members:LEFT]': 'A[a1,a2,a3]+B[b1]+C[]',
+            '3 BagTeam static list sort Integer fetch=[members:LEFT]': 'C[]+B[b1]+A[a1,a2,a3]',
+            '3 BagTeam static list sort StringBuilder name fetch=[members:LEFT]': 'C[]+B[b1]+A[a1,a2,a3]',
+            '3 BagTeam static list sort GString name fetch=[:]': 'C[lazy]+B[lazy]+A[lazy]',
+            '3 BagTeam static list sort String name fetch=[:]': 'A[lazy]+B[lazy]+C[lazy]',
+            '3 BagTeam static page2 sort GString name fetch=[:]': 'C[lazy]+B[lazy] T=3',
+            '3 BagTeam static list sort GString name order asc fetch=[:]': 'C[lazy]+B[lazy]+A[lazy]',
+            '3 BagTeam static list sort GString kind fetch=[:]': 'C[lazy]+B[lazy]+A[lazy]',
+            '3 BagTeam static list sort String kind fetch=[:]': 'A[lazy]+B[lazy]+C[lazy]',
+            '3 BagTeam static page2 sort GString kind fetch=[:]': 'C[lazy]+B[lazy] T=3',
+            '3 BagTeam static list sort GString kind order asc fetch=[:]': 'C[lazy]+B[lazy]+A[lazy]',
+            '3 BagTeam static list sort GString missing fetch=[:]': 'C[lazy]+B[lazy]+A[lazy]',
+            '3 BagTeam static list sort String missing fetch=[:]': 'ERR:IllegalArgumentException/IllegalArgumentException',
+            '3 BagTeam static page2 sort GString missing fetch=[:]': 'C[lazy]+B[lazy] T=3',
+            '3 BagTeam static list sort GString missing order asc fetch=[:]': 'C[lazy]+B[lazy]+A[lazy]',
+            '3 BagTeam static list sort GString members.name fetch=[:]': 'C[lazy]+B[lazy]+A[lazy]',
+            '3 BagTeam static list sort String members.name fetch=[:]': 'A[lazy]+A[lazy]+A[lazy]+B[lazy]',
+            '3 BagTeam static page2 sort GString members.name fetch=[:]': 'C[lazy]+B[lazy] T=3',
+            '3 BagTeam static list sort GString members.name order asc fetch=[:]': 'C[lazy]+B[lazy]+A[lazy]',
+            '3 BagTeam static list no sort fetch=[:]': 'C[lazy]+B[lazy]+A[lazy]',
+            '3 BagTeam static list sort map GString key fetch=[:]': 'A[lazy]+B[lazy]+C[lazy]',
+            '3 BagTeam static list sort Integer fetch=[:]': 'C[lazy]+B[lazy]+A[lazy]',
+            '3 BagTeam static list sort StringBuilder name fetch=[:]': 'C[lazy]+B[lazy]+A[lazy]',
+            '3 BagTeam criteria list sort GString name': 'ERR:ClassCastException/ClassCastException',
+            '3 BagTeam finder sort GString name': 'A[lazy]+B[lazy]+C[lazy]',
+            '3 BagTeam findAllWhere sort GString name fetch LEFT': 'A[a1,a2,a3]+B[b1]+C[]',
+            '3 BagTeam findAllWhere sort GString name': 'A[lazy]+B[lazy]+C[lazy]',
+            '3 ListTeam static list sort GString name fetch=[members:join]': 'C[]+B[b1]+A[a1,a2,a3]',
+            '3 ListTeam static list sort String name fetch=[members:join]': 'A[a1,a2,a3]+B[b1]+C[]',
+            '3 ListTeam static page2 sort GString name fetch=[members:join]': 'C[]+B[b1] T=3',
+            '3 ListTeam static list sort GString name order asc fetch=[members:join]': 'C[]+B[b1]+A[a1,a2,a3]',
+            '3 ListTeam static list sort GString kind fetch=[members:join]': 'C[]+B[b1]+A[a1,a2,a3]',
+            '3 ListTeam static list sort String kind fetch=[members:join]': 'A[a1,a2,a3]+B[b1]+C[]',
+            '3 ListTeam static page2 sort GString kind fetch=[members:join]': 'C[]+B[b1] T=3',
+            '3 ListTeam static list sort GString kind order asc fetch=[members:join]': 'C[]+B[b1]+A[a1,a2,a3]',
+            '3 ListTeam static list sort GString missing fetch=[members:join]': 'C[]+B[b1]+A[a1,a2,a3]',
+            '3 ListTeam static list sort String missing fetch=[members:join]': 'ERR:IllegalArgumentException/IllegalArgumentException',
+            '3 ListTeam static page2 sort GString missing fetch=[members:join]': 'C[]+B[b1] T=3',
+            '3 ListTeam static list sort GString missing order asc fetch=[members:join]': 'C[]+B[b1]+A[a1,a2,a3]',
+            '3 ListTeam static list sort GString members.name fetch=[members:join]': 'C[]+B[b1]+A[a1,a2,a3]',
+            '3 ListTeam static list sort String members.name fetch=[members:join]': 'C[]+A[a1,a2,a3]+B[b1]',
+            '3 ListTeam static page2 sort GString members.name fetch=[members:join]': 'C[]+B[b1] T=3',
+            '3 ListTeam static list sort GString members.name order asc fetch=[members:join]': 'C[]+B[b1]+A[a1,a2,a3]',
+            '3 ListTeam static list no sort fetch=[members:join]': 'C[]+B[b1]+A[a1,a2,a3]',
+            '3 ListTeam static list sort map GString key fetch=[members:join]': 'A[a1,a2,a3]+B[b1]+C[]',
+            '3 ListTeam static list sort Integer fetch=[members:join]': 'C[]+B[b1]+A[a1,a2,a3]',
+            '3 ListTeam static list sort StringBuilder name fetch=[members:join]': 'C[]+B[b1]+A[a1,a2,a3]',
+            '3 ListTeam static list sort GString name fetch=[members:LEFT]': 'C[]+B[b1]+A[a1,a2,a3]',
+            '3 ListTeam static list sort String name fetch=[members:LEFT]': 'A[a1,a2,a3]+B[b1]+C[]',
+            '3 ListTeam static page2 sort GString name fetch=[members:LEFT]': 'C[]+B[b1] T=3',
+            '3 ListTeam static list sort GString name order asc fetch=[members:LEFT]': 'C[]+B[b1]+A[a1,a2,a3]',
+            '3 ListTeam static list sort GString kind fetch=[members:LEFT]': 'C[]+B[b1]+A[a1,a2,a3]',
+            '3 ListTeam static list sort String kind fetch=[members:LEFT]': 'A[a1,a2,a3]+B[b1]+C[]',
+            '3 ListTeam static page2 sort GString kind fetch=[members:LEFT]': 'C[]+B[b1] T=3',
+            '3 ListTeam static list sort GString kind order asc fetch=[members:LEFT]': 'C[]+B[b1]+A[a1,a2,a3]',
+            '3 ListTeam static list sort GString missing fetch=[members:LEFT]': 'C[]+B[b1]+A[a1,a2,a3]',
+            '3 ListTeam static list sort String missing fetch=[members:LEFT]': 'ERR:IllegalArgumentException/IllegalArgumentException',
+            '3 ListTeam static page2 sort GString missing fetch=[members:LEFT]': 'C[]+B[b1] T=3',
+            '3 ListTeam static list sort GString missing order asc fetch=[members:LEFT]': 'C[]+B[b1]+A[a1,a2,a3]',
+            '3 ListTeam static list sort GString members.name fetch=[members:LEFT]': 'C[]+B[b1]+A[a1,a2,a3]',
+            '3 ListTeam static list sort String members.name fetch=[members:LEFT]': 'C[]+A[a1,a2,a3]+B[b1]',
+            '3 ListTeam static page2 sort GString members.name fetch=[members:LEFT]': 'C[]+B[b1] T=3',
+            '3 ListTeam static list sort GString members.name order asc fetch=[members:LEFT]': 'C[]+B[b1]+A[a1,a2,a3]',
+            '3 ListTeam static list no sort fetch=[members:LEFT]': 'C[]+B[b1]+A[a1,a2,a3]',
+            '3 ListTeam static list sort map GString key fetch=[members:LEFT]': 'A[a1,a2,a3]+B[b1]+C[]',
+            '3 ListTeam static list sort Integer fetch=[members:LEFT]': 'C[]+B[b1]+A[a1,a2,a3]',
+            '3 ListTeam static list sort StringBuilder name fetch=[members:LEFT]': 'C[]+B[b1]+A[a1,a2,a3]',
+            '3 ListTeam static list sort GString name fetch=[:]': 'C[lazy]+B[lazy]+A[lazy]',
+            '3 ListTeam static list sort String name fetch=[:]': 'A[lazy]+B[lazy]+C[lazy]',
+            '3 ListTeam static page2 sort GString name fetch=[:]': 'C[lazy]+B[lazy] T=3',
+            '3 ListTeam static list sort GString name order asc fetch=[:]': 'C[lazy]+B[lazy]+A[lazy]',
+            '3 ListTeam static list sort GString kind fetch=[:]': 'C[lazy]+B[lazy]+A[lazy]',
+            '3 ListTeam static list sort String kind fetch=[:]': 'A[lazy]+B[lazy]+C[lazy]',
+            '3 ListTeam static page2 sort GString kind fetch=[:]': 'C[lazy]+B[lazy] T=3',
+            '3 ListTeam static list sort GString kind order asc fetch=[:]': 'C[lazy]+B[lazy]+A[lazy]',
+            '3 ListTeam static list sort GString missing fetch=[:]': 'C[lazy]+B[lazy]+A[lazy]',
+            '3 ListTeam static list sort String missing fetch=[:]': 'ERR:IllegalArgumentException/IllegalArgumentException',
+            '3 ListTeam static page2 sort GString missing fetch=[:]': 'C[lazy]+B[lazy] T=3',
+            '3 ListTeam static list sort GString missing order asc fetch=[:]': 'C[lazy]+B[lazy]+A[lazy]',
+            '3 ListTeam static list sort GString members.name fetch=[:]': 'C[lazy]+B[lazy]+A[lazy]',
+            '3 ListTeam static list sort String members.name fetch=[:]': 'A[lazy]+A[lazy]+A[lazy]+B[lazy]',
+            '3 ListTeam static page2 sort GString members.name fetch=[:]': 'C[lazy]+B[lazy] T=3',
+            '3 ListTeam static list sort GString members.name order asc fetch=[:]': 'C[lazy]+B[lazy]+A[lazy]',
+            '3 ListTeam static list no sort fetch=[:]': 'C[lazy]+B[lazy]+A[lazy]',
+            '3 ListTeam static list sort map GString key fetch=[:]': 'A[lazy]+B[lazy]+C[lazy]',
+            '3 ListTeam static list sort Integer fetch=[:]': 'C[lazy]+B[lazy]+A[lazy]',
+            '3 ListTeam static list sort StringBuilder name fetch=[:]': 'C[lazy]+B[lazy]+A[lazy]',
+            '3 ListTeam criteria list sort GString name': 'ERR:ClassCastException/ClassCastException',
+            '3 ListTeam finder sort GString name': 'A[lazy]+B[lazy]+C[lazy]',
+            '3 ListTeam findAllWhere sort GString name fetch LEFT': 'A[a1,a2,a3]+B[b1]+C[]',
+            '3 ListTeam findAllWhere sort GString name': 'A[lazy]+B[lazy]+C[lazy]',
+    ]
+
+    private final Map<String, Closure> calls = [:]
+
+    void setupSpec() {
+        manager.registerDomainClasses(RequestedJoinPagedFinderBagTeam, RequestedJoinPagedFinderBagMember, RequestedJoinPagedFinderListTeam, RequestedJoinPagedFinderListMember, RequestedJoinPagedFinderContract)
+    }
+
+    void setup() {
+        RequestedJoinPagedFinderContract k1 = new RequestedJoinPagedFinderContract(name: 'k1').save(failOnError: true)
+        RequestedJoinPagedFinderContract k2 = new RequestedJoinPagedFinderContract(name: 'k2').save(failOnError: true)
+        RequestedJoinPagedFinderContract k3 = new RequestedJoinPagedFinderContract(name: 'k3').save(failOnError: true)
+        [RequestedJoinPagedFinderBagTeam, RequestedJoinPagedFinderListTeam].each { Class d ->
+            d.newInstance(name: 'A', kind: 'x').addToMembers(name: 'a1', contract: k1).addToMembers(name: 'a2', contract: k2).addToMembers(name: 'a3').save(failOnError: true)
+            d.newInstance(name: 'B', kind: 'x').addToMembers(name: 'b1', contract: k3).save(failOnError: true)
+            d.newInstance(name: 'C', kind: 'x').save(failOnError: true)
+        }
+        manager.session.flush()
+        manager.session.clear()
+    }
+
+    private static String show(Object result) {
+        (result instanceof Collection ? result : [result]).collect { it == null ? 'null' : "${it.name}[${Hibernate.isInitialized(it.members) ? it.members.collect { m -> m?.name }.sort().join(',') : 'lazy'}]" }.join('+') +
+                (result instanceof PagedResultList ? " T=${result.totalCount}" : '')
+    }
+
+    private String attempt(Closure body) {
+        String result
+        try {
+            result = String.valueOf(body.call())
+        }
+        catch (Throwable e) {
+            Throwable root = e
+            while (root.cause != null && root.cause != root) {
+                root = root.cause
+            }
+            result = "ERR:${e.class.simpleName}/${root.class.simpleName}"
+        }
+        manager.session.clear()
+        result
+    }
+
+    private void record(String key, Closure body) {
+        calls[key] = body
+    }
+
+    private void calls1() {
+        [RequestedJoinPagedFinderBagTeam, RequestedJoinPagedFinderListTeam].each { Class d ->
+            String n = d.simpleName - 'RequestedJoinPagedFinder'
+            [[members: 'join'], [members: JoinType.LEFT], [members: JoinType.INNER], [:]].each { Map f ->
+                Map fa = f ? [fetch: f] : [:]
+                [0, 1, 2, 3].each { int offset ->
+                    record("1 $n findWhere offset$offset sort members.contract.name fetch=${f}") { show(d.findWhere([kind: 'x'], [offset: offset, sort: 'members.contract.name'] + fa)) }
+                    record("1 $n findAllWhere max1 offset$offset sort members.contract.name fetch=${f}") { show(d.findAllWhere([kind: 'x'], [max: 1, offset: offset, sort: 'members.contract.name'] + fa)) }
+                    record("1 $n findByKind offset$offset sort members.contract.name fetch=${f}") { show(d.findByKind('x', [offset: offset, sort: 'members.contract.name'] + fa)) }
+                    record("1 $n findAllByKind max1 offset$offset sort members.contract.name fetch=${f}") { show(d.findAllByKind('x', [max: 1, offset: offset, sort: 'members.contract.name'] + fa)) }
+                }
+                record("1 $n findAllWhere sort members.contract.name fetch=${f}") { show(d.findAllWhere([kind: 'x'], [sort: 'members.contract.name'] + fa)) }
+            }
+            [0, 1, 2].each { int offset ->
+                record("1 $n criteria get offset$offset {join members; order members.contract.name}") { show(d.createCriteria().get { join('members'); order('members.contract.name'); firstResult(offset); maxResults(1) }) }
+                record("1 $n detached find offset$offset join members sort") { show(new DetachedCriteria(d).join('members').sort('members.contract.name').list(offset: offset, max: 1)) }
+            }
+        }
+    }
+
+    private void calls2() {
+        [RequestedJoinPagedFinderBagTeam, RequestedJoinPagedFinderListTeam].each { Class d ->
+            String n = d.simpleName - 'RequestedJoinPagedFinder'
+            [[members: 'join'], [members: JoinType.LEFT], [:]].each { Map f ->
+                Map fa = f ? [fetch: f] : [:]
+                [0, 1, 2].each { int offset ->
+                    record("2 $n static list offset$offset max MAX sort members.contract.name fetch=${f}") { show(d.list([offset: offset, max: Integer.MAX_VALUE, sort: 'members.contract.name'] + fa)) }
+                    record("2 $n criteria list offset$offset max MAX sort members.contract.name fetchArg=${f}") { show(d.createCriteria().list([offset: offset, max: Integer.MAX_VALUE, sort: 'members.contract.name'] + fa) { }) }
+                }
+                record("2 $n static list offset MAX max1 sort members.contract.name fetch=${f}") { show(d.list([offset: Integer.MAX_VALUE, max: 1, sort: 'members.contract.name'] + fa)) }
+                record("2 $n static list offset1 no max sort members.contract.name fetch=${f}") { show(d.list([offset: 1, sort: 'members.contract.name'] + fa)) }
+                record("2 $n static list max0 sort members.contract.name fetch=${f}") { show(d.list([max: 0, sort: 'members.contract.name'] + fa)) }
+                record("2 $n static list max -1 sort members.contract.name fetch=${f}") { show(d.list([max: -1, sort: 'members.contract.name'] + fa)) }
+            }
+        }
+    }
+
+    private void calls3() {
+        [RequestedJoinPagedFinderBagTeam, RequestedJoinPagedFinderListTeam].each { Class d ->
+            String n = d.simpleName - 'RequestedJoinPagedFinder'
+            [[members: 'join'], [members: JoinType.LEFT], [:]].each { Map f ->
+                Map fa = f ? [fetch: f] : [:]
+                ['name', 'kind', 'missing', 'members.name'].each { String field ->
+                    record("3 $n static list sort GString $field fetch=${f}") { show(d.list([sort: "${field}"] + fa)) }
+                    record("3 $n static list sort String $field fetch=${f}") { show(d.list([sort: field] + fa)) }
+                    record("3 $n static page2 sort GString $field fetch=${f}") { show(d.list([max: 2, sort: "${field}"] + fa)) }
+                    record("3 $n static list sort GString $field order asc fetch=${f}") { show(d.list([sort: "${field}", order: 'asc'] + fa)) }
+                }
+                record("3 $n static list no sort fetch=${f}") { show(d.list(fa)) }
+                record("3 $n static list sort map GString key fetch=${f}") { show(d.list([sort: [("${'name'}".toString()): 'asc']] + fa)) }
+                record("3 $n static list sort Integer fetch=${f}") { show(d.list([sort: 5] + fa)) }
+                record("3 $n static list sort StringBuilder name fetch=${f}") { show(d.list([sort: new StringBuilder('name')] + fa)) }
+            }
+            record("3 $n criteria list sort GString name") { show(d.createCriteria().list([sort: "${'name'}"]) { }) }
+            record("3 $n finder sort GString name") { show(d.findAllByKind('x', [sort: "${'name'}"])) }
+            record("3 $n findAllWhere sort GString name fetch LEFT") { show(d.findAllWhere([kind: 'x'], [sort: "${'name'}", fetch: [members: JoinType.LEFT]])) }
+            record("3 $n findAllWhere sort GString name") { show(d.findAllWhere([kind: 'x'], [sort: "${'name'}"])) }
+        }
+    }
+
+    private static List<String> keysOf(String prefix) {
+        EXPECTED.keySet().findAll { String key -> key.startsWith(prefix) }.toList()
+    }
+
+    void 'every measured call is a row'() {
+        when:
+        calls1()
+        calls2()
+        calls3()
+
+        then:
+        calls.keySet() == EXPECTED.keySet()
+        calls.size() == 336
+    }
+
+    void 'the offset of a finder that fetches the members and sorts by their contract goes through the teams: #key'() {
+        given:
+        calls1()
+
+        expect: 'as on 8.0.x, where the fetched members lacked the member without a contract'
+        attempt(calls[key]) == EXPECTED[key]
+
+        where:
+        key << keysOf('1 ')
+    }
+
+    void 'a page with the largest max that fetches the members and sorts by their contract lists the teams after the offset: #key'() {
+        given:
+        calls2()
+
+        expect: 'on 8.0.x a join type and the fetch argument of a criteria list fetched nothing, so the page went through the members, and the static list with a fetch mode and an offset failed'
+        attempt(calls[key]) == EXPECTED[key]
+
+        where:
+        key << keysOf('2 ')
+    }
+
+    void 'a sort argument of a static list that is neither a String nor a Map applies the sort of the mapping: #key'() {
+        given:
+        calls3()
+
+        expect: 'as on 8.0.x, where a join type fetched nothing'
+        attempt(calls[key]) == EXPECTED[key]
+
+        where:
+        key << keysOf('3 ')
+    }
+}
+
+@Entity
+class RequestedJoinPagedFinderContract {
+    String name
+}
+
+@Entity
+class RequestedJoinPagedFinderBagTeam {
+    String name
+    String kind
+    Collection<RequestedJoinPagedFinderBagMember> members
+    static hasMany = [members: RequestedJoinPagedFinderBagMember]
+    static mapping = {
+        sort name: 'desc'
+    }
+}
+
+@Entity
+class RequestedJoinPagedFinderBagMember {
+    String name
+    RequestedJoinPagedFinderContract contract
+    static belongsTo = [team: RequestedJoinPagedFinderBagTeam]
+    static constraints = {
+        contract nullable: true
+    }
+}
+
+@Entity
+class RequestedJoinPagedFinderListTeam {
+    String name
+    String kind
+    List<RequestedJoinPagedFinderListMember> members
+    static hasMany = [members: RequestedJoinPagedFinderListMember]
+    static mapping = {
+        sort name: 'desc'
+    }
+}
+
+@Entity
+class RequestedJoinPagedFinderListMember {
+    String name
+    RequestedJoinPagedFinderContract contract
+    static belongsTo = [team: RequestedJoinPagedFinderListTeam]
+    static constraints = {
+        contract nullable: true
+    }
+}

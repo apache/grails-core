@@ -18,9 +18,7 @@
  */
 package grails.plugin.cache
 
-import java.util.concurrent.ConcurrentMap
-
-import org.springframework.cache.support.SimpleValueWrapper
+import com.googlecode.concurrentlinkedhashmap.ConcurrentLinkedHashMap
 import spock.lang.Specification
 
 /**
@@ -28,130 +26,112 @@ import spock.lang.Specification
  */
 class GrailsConcurrentLinkedMapCacheTests extends Specification {
 
-   void 'creates caches with configured capacity and null value policy'() {
-      when:
-      GrailsConcurrentLinkedMapCache smallCache = new GrailsConcurrentLinkedMapCache('smallCache', 1000)
+    void 'cache exposes its name, native store, capacity and null policy'() {
+        given:
+        def small = new GrailsConcurrentLinkedMapCache('small', 1000)
+        def big = new GrailsConcurrentLinkedMapCache('big', 5000000, false)
 
-      then:
-      smallCache.name == 'smallCache'
-      smallCache.nativeCache instanceof ConcurrentMap
-      smallCache.capacity == 1000
-      smallCache.allowNullValues
+        expect:
+        small.name == 'small'
+        small.nativeCache instanceof ConcurrentLinkedHashMap
+        small.capacity == 1000
+        small.allowNullValues
+        big.name == 'big'
+        big.nativeCache instanceof ConcurrentLinkedHashMap
+        big.capacity == 5000000
+        !big.allowNullValues
+    }
 
-      when:
-      GrailsConcurrentLinkedMapCache bigCache = new GrailsConcurrentLinkedMapCache('bigCache', 5000000, false)
+    void 'putIfAbsent stores a null and keeps the existing null on subsequent writes'() {
+        given:
+        def cache = new GrailsConcurrentLinkedMapCache('cache', 10, true)
 
-      then:
-      bigCache.name == 'bigCache'
-      bigCache.nativeCache instanceof ConcurrentMap
-      bigCache.capacity == 5000000
-      !bigCache.allowNullValues
-   }
+        expect:
+        cache.get('empty') == null
+        cache.putIfAbsent('empty', null) == null
+        cache.get('empty').get() == null
+        cache.get('empty', String) == null
+        cache.putIfAbsent('empty', 'replacement').get() == null
+        cache.putIfAbsent('empty', null).get() == null
+        cache.get('empty').get() == null
+        cache.size == 1
+    }
 
-   void 'exposes Caffeine native cache as concurrent map'() {
-      given:
-      GrailsConcurrentLinkedMapCache cache = new GrailsConcurrentLinkedMapCache('cache', 10, true)
+    void 'putIfAbsent preserves an existing value when offered a null'() {
+        given:
+        def cache = new GrailsConcurrentLinkedMapCache('cache', 10)
+        cache.put('key', 'value')
 
-      when:
-      cache.put("key", "value")
+        expect:
+        cache.putIfAbsent('key', null).get() == 'value'
+        cache.get('key') instanceof GrailsValueWrapper
+        cache.get('key').get() == 'value'
+        cache.get('key', String) == 'value'
+        cache.size == 1
+    }
 
-      then:
-      cache.nativeCache.get('key') == 'value'
-      cache.hottestKeys.contains('key')
-   }
+    void 'a cache with null values disabled rejects null insertions'() {
+        given:
+        def cache = new GrailsConcurrentLinkedMapCache('cache', 10, false)
 
-   void 'puts and gets cache entries'() {
-      given:
-      GrailsConcurrentLinkedMapCache cache = new GrailsConcurrentLinkedMapCache('cache', 1000, true)
+        when:
+        cache.putIfAbsent('key', null)
 
-      when:
-      cache.put('key', 'value')
+        then:
+        thrown(NullPointerException)
+        cache.size == 0
+    }
 
-      then:
-      cache.size == 1
-      GrailsValueWrapper value = cache.get("key")
-      value.get() == 'value'
-   }
+    void 'typed reads still reject incompatible values'() {
+        given:
+        def cache = new GrailsConcurrentLinkedMapCache('cache', 10)
+        cache.put('key', 1)
 
-   void 'putIfAbsent keeps existing cache value'() {
-      given:
-      GrailsConcurrentLinkedMapCache cache = new GrailsConcurrentLinkedMapCache('cache', 1000, true)
-      cache.put('key', 'value')
+        when:
+        cache.get('key', String)
 
-      expect:
-      cache.putIfAbsent('key', 'value') instanceof SimpleValueWrapper
-      cache.size == 1
-   }
+        then:
+        thrown(IllegalStateException)
+    }
 
-   void 'evicts cache entries'() {
-      given:
-      GrailsConcurrentLinkedMapCache cache = new GrailsConcurrentLinkedMapCache('cache', 10, true)
-      cache.put('key', 'value')
+    void 'eviction removes one entry and clear removes the rest'() {
+        given:
+        def cache = new GrailsConcurrentLinkedMapCache('cache', 10)
+        cache.put('one', 'first')
+        cache.put('two', 'second')
 
-      expect:
-      cache.size == 1
+        when:
+        cache.evict('one')
 
-      when:
-      cache.evict('key')
+        then:
+        cache.get('one') == null
+        cache.get('two').get() == 'second'
+        cache.size == 1
 
-      then:
-      cache.size == 0
-   }
+        when:
+        cache.clear()
 
-   void 'limits cache size to configured capacity'() {
-      given:
-      GrailsConcurrentLinkedMapCache cache = new GrailsConcurrentLinkedMapCache('cache', 1000, true)
+        then:
+        cache.size == 0
+    }
 
-      when:
-      for (int i = 0; i < 2000; i++) {
-          cache.put(i, i)
-      }
+    void 'hottest keys follow access order and capacity evicts the least recently used entries'() {
+        given:
+        def cache = new GrailsConcurrentLinkedMapCache('cache', 10)
+        10.times { cache.put(it, it) }
 
-      then:
-      cache.capacity == 1000
-      cache.size == 1000
-   }
+        when:
+        cache.get(1)
+        cache.get(2)
 
-   void 'returns hottest keys from cache eviction policy'() {
-      given:
-      GrailsConcurrentLinkedMapCache cache = new GrailsConcurrentLinkedMapCache('cache', 10, true)
+        then:
+        cache.hottestKeys.toList() == [2, 1, 9, 8, 7, 6, 5, 4, 3, 0]
 
-      for (int i = 0; i < 10; i++) {
-         cache.put(i, i)
-      }
+        when:
+        (10..18).each { cache.put(it, it) }
 
-      when:
-      cache.get(1)
-      for (int i = 0; i < 20; i++) {
-         cache.get(2)
-      }
-
-      then:
-      cache.hottestKeys.containsAll([1, 2])
-
-      when:
-      for (int i = 10; i < 19; i++) {
-         cache.put(i, i)
-      }
-
-      then:
-      cache.hottestKeys.contains(2)
-   }
-
-   void 'clears all cache entries'() {
-      given:
-      GrailsConcurrentLinkedMapCache cache = new GrailsConcurrentLinkedMapCache('cache', 1000, true)
-      cache.put('key', 'value')
-
-      expect:
-      cache.capacity == 1000
-      cache.size == 1
-
-      when:
-      cache.clear()
-
-      then:
-      cache.size == 0
-   }
-
+        then:
+        cache.size == 10
+        cache.hottestKeys.toList() == [18, 17, 16, 15, 14, 13, 12, 11, 10, 2]
+    }
 }

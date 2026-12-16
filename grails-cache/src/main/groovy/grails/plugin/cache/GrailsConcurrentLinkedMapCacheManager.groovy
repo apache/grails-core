@@ -28,7 +28,7 @@ import org.springframework.cache.Cache
 import org.grails.plugin.cache.GrailsCacheManager
 
 /**
- * Creates bounded Grails cache instances.
+ * Based on com.googlecode.concurrentlinkedhashmap.ConcurrentLinkedHashMap.
  *
  * @author Jakob Drangmeister
  */

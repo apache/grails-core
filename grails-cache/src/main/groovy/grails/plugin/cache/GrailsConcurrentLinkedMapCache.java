@@ -20,13 +20,10 @@ package grails.plugin.cache;
 
 import java.io.Serializable;
 import java.util.Collection;
-import java.util.LinkedHashSet;
-import java.util.Optional;
 import java.util.concurrent.Callable;
 import java.util.concurrent.ConcurrentMap;
 
-import com.github.benmanes.caffeine.cache.Cache;
-import com.github.benmanes.caffeine.cache.Caffeine;
+import com.googlecode.concurrentlinkedhashmap.ConcurrentLinkedHashMap;
 
 import org.springframework.cache.support.SimpleValueWrapper;
 
@@ -38,8 +35,7 @@ public class GrailsConcurrentLinkedMapCache implements GrailsCache {
     private static final Object NULL_HOLDER = new NullHolder();
     private String name;
     private long capacity;
-    private final Cache<Object, Object> caffeineStore;
-    private final ConcurrentMap<Object, Object> store;
+    private final ConcurrentLinkedHashMap<Object, Object> store;
     private final boolean allowNullValues;
 
     /**
@@ -53,10 +49,11 @@ public class GrailsConcurrentLinkedMapCache implements GrailsCache {
         this.name = name;
         this.capacity = capacity;
         this.allowNullValues = allowNullValues;
-        this.caffeineStore = Caffeine.newBuilder()
-            .maximumSize(capacity)
+        // Workaround: using explicit type arguments to prevent groovydoc error (#53)
+        // Replace with diamond operator once a fix for GROOVY-8628 is included in groovy dependency
+        this.store = new ConcurrentLinkedHashMap.Builder<>()
+            .maximumWeightedCapacity(capacity)
             .build();
-        this.store = caffeineStore.asMap();
     }
 
     /**
@@ -70,7 +67,7 @@ public class GrailsConcurrentLinkedMapCache implements GrailsCache {
     }
 
     public final long getCapacity() {
-        return this.capacity;
+        return this.store.capacity();
     }
 
     @Override
@@ -84,7 +81,6 @@ public class GrailsConcurrentLinkedMapCache implements GrailsCache {
     }
 
     public final int getSize() {
-        this.caffeineStore.cleanUp();
         return this.store.size();
     }
 
@@ -100,7 +96,7 @@ public class GrailsConcurrentLinkedMapCache implements GrailsCache {
 
     @Override
     public <T> T get(Object key, Class<T> type) {
-        Object value = getNativeCache().get(key);
+        Object value = fromStoreValue(getNativeCache().get(key));
         if (value != null && type != null && !type.isInstance(value)) {
             throw new IllegalStateException("Cached value is not of required type [" + type.getName() + "]: " + value);
         }
@@ -118,12 +114,7 @@ public class GrailsConcurrentLinkedMapCache implements GrailsCache {
     }
 
     public Collection<Object> getHottestKeys() {
-        Optional<com.github.benmanes.caffeine.cache.Policy.Eviction<Object, Object>> eviction = this.caffeineStore.policy().eviction();
-        if (eviction.isPresent()) {
-            int limit = capacity > Integer.MAX_VALUE ? Integer.MAX_VALUE : (int) capacity;
-            return new LinkedHashSet<>(eviction.get().hottest(limit).keySet());
-        }
-        return this.store.keySet();
+        return this.store.descendingKeySet();
     }
 
     @Override
