@@ -17,6 +17,8 @@
  *  under the License.
  */
 
+import org.grails.gradle.plugin.urlmappings.GenerateUrlMappingsIndexTask
+
 plugins {
     id 'groovy'
     id 'java-library'
@@ -98,6 +100,21 @@ dependencies {
     testImplementation 'org.apache.grails:grails-controllers' // @Controller
     testImplementation 'org.apache.grails:grails-rest-transforms' // RestfulController, which a resource link resolves to
     testImplementation 'org.spockframework:spock-core'
+}
+
+// Exercise the runtime reader against the generator's output without adding an index to the
+// classpath root of unrelated tests.
+def fixtureIndex = tasks.register('generateTestUrlMappingsIndex', GenerateUrlMappingsIndexTask) {
+    sources.from(layout.projectDirectory.file('src/test/groovy/org/grails/web/mapping/IndexedUrlMappings.groovy'))
+    artifactType.set('application')
+    artifactName.set('indexed-app')
+    outputDirectory.set(layout.buildDirectory.dir('generated-resources/test-url-mappings'))
+}
+
+tasks.named('processTestResources') {
+    from(fixtureIndex) {
+        into 'indexed-fixture'
+    }
 }
 
 apply {

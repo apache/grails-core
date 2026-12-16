@@ -54,20 +54,6 @@ final class UrlMappingsSourceIndex {
     private UrlMappingsSourceIndex() {
     }
 
-    /**
-     * @param sources {@code *UrlMappings.groovy} files from one project
-     * @return the constant mappings those files declare, in a stable order
-     */
-    static List<Mapping> read(List<File> sources) {
-        List<Mapping> mappings = []
-        List<File> files = new ArrayList<>(sources)
-        files.sort { File left, File right -> left.absolutePath <=> right.absolutePath }
-        for (File source : files) {
-            mappings.addAll(readOne(source))
-        }
-        return ordered(mappings)
-    }
-
     static List<Mapping> ordered(List<Mapping> mappings) {
         List<Mapping> copy = new ArrayList<>(mappings)
         copy.sort { Mapping left, Mapping right ->
@@ -88,7 +74,7 @@ final class UrlMappingsSourceIndex {
         return copy
     }
 
-    private static List<Mapping> readOne(File source) {
+    static List<Mapping> read(File source) {
         CompilerConfiguration configuration = new CompilerConfiguration()
         configuration.setSourceEncoding('UTF-8')
         CompilationUnit unit = new CompilationUnit(configuration)

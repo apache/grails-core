@@ -25,9 +25,15 @@ import java.io.Reader;
 import java.net.URL;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Enumeration;
+import java.util.HashMap;
+import java.util.Iterator;
 import java.util.List;
+import java.util.Map;
+import java.util.NoSuchElementException;
 import java.util.Properties;
+import java.util.regex.Pattern;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -59,10 +65,14 @@ final class UrlMappingsIndex {
     private static final Logger LOG = LoggerFactory.getLogger(UrlMappingsIndex.class);
     private static final UrlMappingsIndex EMPTY = new UrlMappingsIndex(List.of());
 
-    private final List<Entry> entries;
+    // Members of this subset compile to literal paths with one optional trailing slash.
+    private static final Pattern LITERAL = Pattern.compile("/[\\p{L}\\p{N}_./+~-]*");
+    private final Map<String, List<Entry>> byPath = new HashMap<>();
 
     private UrlMappingsIndex(List<Entry> entries) {
-        this.entries = entries;
+        for (Entry entry : entries) {
+            byPath.computeIfAbsent(entry.pattern, ignored -> new ArrayList<>()).add(entry);
+        }
     }
 
     static UrlMappingsIndex empty() {
@@ -131,53 +141,105 @@ final class UrlMappingsIndex {
         return merged.isEmpty() ? EMPTY : new UrlMappingsIndex(List.copyOf(merged));
     }
 
-    List<Entry> getEntries() {
-        return entries;
-    }
-
-    boolean isEmpty() {
-        return entries.isEmpty();
-    }
-
     /**
-     * Whether any loaded index identifies this runtime mapping.
-     *
-     * <p>Pattern, controller, action, namespace, plugin, and view have to name the same values, including
-     * when both sides omit one. An omitted action, namespace, or plugin does not match a runtime value
-     * that is present, so a partial entry cannot be treated as the winner.</p>
+     * Partition the sorted runtime mappings without changing their precedence. Each mapping
+     * occurs once, either in a literal bucket or on the fallback list. Walking backwards lets
+     * us prepend to each list and retain the original sort order.
      */
-    boolean describes(String pattern, Object controller, Object action, Object namespace, Object plugin,
-            String httpMethod, Object view) {
-        for (Entry entry : entries) {
-            if (pattern.equals(entry.getPattern()) &&
-                    identifies(entry.getController(), controller) &&
-                    identifies(entry.getAction(), action) &&
-                    identifies(entry.getNamespace(), namespace) &&
-                    identifies(entry.getPlugin(), plugin) &&
-                    sameMethod(entry.getHttpMethod(), httpMethod) &&
-                    identifies(entry.getView(), view)) {
-                return true;
+    Routes bind(UrlMapping[] mappings) {
+        if (byPath.isEmpty()) {
+            return allRoutes(mappings);
+        }
+        Map<String, Route> literals = new HashMap<>();
+        Route fallback = null;
+        for (int i = mappings.length - 1; i >= 0; i--) {
+            UrlMapping mapping = mappings[i];
+            String path = verifiedPath(mapping);
+            if (path == null) {
+                fallback = new Route(i, mapping, fallback);
+            }
+            else {
+                literals.put(path, new Route(i, mapping, literals.get(path)));
             }
         }
-        return false;
+        if (literals.isEmpty()) {
+            return allRoutes(mappings);
+        }
+        Route remaining = fallback;
+        return uri -> {
+            String path = uri.endsWith("/") && uri.length() > 1 ? uri.substring(0, uri.length() - 1) : uri;
+            Route literal = literals.get(path);
+            return () -> new Candidates(literal, remaining);
+        };
     }
 
-    /**
-     * An omitted index field identifies only a runtime value that is absent. A closure action is present,
-     * so an entry that leaves the action out does not identify that mapping.
-     */
-    private static boolean identifies(String indexed, Object runtime) {
-        if (indexed == null || indexed.isEmpty()) {
-            return runtime == null;
-        }
-        return runtime instanceof String && indexed.equals(runtime);
+    private static Routes allRoutes(UrlMapping[] mappings) {
+        List<UrlMapping> all = Arrays.asList(mappings);
+        return uri -> all;
     }
 
-    private static boolean sameMethod(String indexed, String runtime) {
-        if (indexed == null || indexed.isEmpty() || UrlMapping.ANY_HTTP_METHOD.equals(indexed)) {
-            return true;
+    private String verifiedPath(UrlMapping mapping) {
+        // A custom matcher may accept other paths, even for apparently literal URL data.
+        if (mapping.getClass() != RegexUrlMapping.class ||
+                mapping.getUrlData().getClass() != DefaultUrlMappingData.class) {
+            return null;
         }
-        return indexed.equalsIgnoreCase(runtime);
+        String pattern = mapping.getUrlData().getUrlPattern();
+        List<Entry> entries = byPath.get(pattern);
+        if (entries == null || !LITERAL.matcher(pattern).matches()) {
+            return null;
+        }
+        String[] urls = mapping.getUrlData().getLogicalUrls();
+        if (urls.length != 1 || !pattern.equals(urls[0]) || pattern.endsWith("/")) {
+            return null;
+        }
+        for (Entry entry : entries) {
+            if (entry.describes(mapping)) {
+                return pattern;
+            }
+        }
+        return null;
+    }
+
+    interface Routes {
+        Iterable<UrlMapping> candidates(String uri);
+    }
+
+    private record Route(int position, UrlMapping mapping, Route next) {
+    }
+
+    /** Merge only the requested literal path and the runtime-only candidates, stopping on demand. */
+    private static final class Candidates implements Iterator<UrlMapping> {
+
+        private Route literal;
+        private Route fallback;
+
+        private Candidates(Route literal, Route fallback) {
+            this.literal = literal;
+            this.fallback = fallback;
+        }
+
+        @Override
+        public boolean hasNext() {
+            return literal != null || fallback != null;
+        }
+
+        @Override
+        public UrlMapping next() {
+            if (!hasNext()) {
+                throw new NoSuchElementException();
+            }
+            Route current;
+            if (fallback == null || (literal != null && literal.position < fallback.position)) {
+                current = literal;
+                literal = literal.next;
+            }
+            else {
+                current = fallback;
+                fallback = fallback.next;
+            }
+            return current.mapping;
+        }
     }
 
     private static List<Entry> read(URL url) throws IOException {
@@ -189,8 +251,6 @@ final class UrlMappingsIndex {
         if (!FORMAT_VERSION.equals(properties.getProperty("format.version"))) {
             return List.of();
         }
-        String artifactType = properties.getProperty("artifact.type");
-        String artifactName = properties.getProperty("artifact.name");
         int count = mappingCount(properties);
         List<Entry> read = new ArrayList<>(count);
         for (int i = 0; i < count; i++) {
@@ -205,9 +265,7 @@ final class UrlMappingsIndex {
                     blankToNull(properties.getProperty(prefix + "method")),
                     blankToNull(properties.getProperty(prefix + "namespace")),
                     blankToNull(properties.getProperty(prefix + "plugin")),
-                    blankToNull(properties.getProperty(prefix + "view")),
-                    artifactType,
-                    artifactName));
+                    blankToNull(properties.getProperty(prefix + "view"))));
         }
         return read;
     }
@@ -237,7 +295,11 @@ final class UrlMappingsIndex {
             if (!name.startsWith("mapping.") || !name.endsWith(".pattern")) {
                 continue;
             }
-            String middle = name.substring("mapping.".length(), name.length() - ".pattern".length());
+            int end = name.length() - ".pattern".length();
+            if (end <= "mapping.".length()) {
+                throw new IllegalArgumentException("mapping.count");
+            }
+            String middle = name.substring("mapping.".length(), end);
             int index;
             try {
                 index = Integer.parseInt(middle);
@@ -259,68 +321,21 @@ final class UrlMappingsIndex {
         return value;
     }
 
-    /**
-     * One mapping line from one classpath root.
-     */
-    static final class Entry {
+    private record Entry(String pattern, String controller, String action, String method, String namespace,
+            String plugin, String view) {
 
-        private final String pattern;
-        private final String controller;
-        private final String action;
-        private final String httpMethod;
-        private final String namespace;
-        private final String plugin;
-        private final String view;
-        private final String artifactType;
-        private final String artifactName;
-
-        private Entry(String pattern, String controller, String action, String httpMethod, String namespace,
-                String plugin, String view, String artifactType, String artifactName) {
-            this.pattern = pattern;
-            this.controller = controller;
-            this.action = action;
-            this.httpMethod = httpMethod;
-            this.namespace = namespace;
-            this.plugin = plugin;
-            this.view = view;
-            this.artifactType = artifactType;
-            this.artifactName = artifactName;
+        boolean describes(UrlMapping mapping) {
+            String httpMethod = method == null ? UrlMapping.ANY_HTTP_METHOD : method;
+            return identifies(controller, mapping.getControllerName()) &&
+                    identifies(action, mapping.getActionName()) &&
+                    identifies(namespace, mapping.getNamespace()) &&
+                    identifies(plugin, mapping.getPluginName()) &&
+                    identifies(view, mapping.getViewName()) &&
+                    httpMethod.equalsIgnoreCase(mapping.getHttpMethod());
         }
 
-        String getPattern() {
-            return pattern;
-        }
-
-        String getController() {
-            return controller;
-        }
-
-        String getAction() {
-            return action;
-        }
-
-        String getHttpMethod() {
-            return httpMethod;
-        }
-
-        String getNamespace() {
-            return namespace;
-        }
-
-        String getPlugin() {
-            return plugin;
-        }
-
-        String getView() {
-            return view;
-        }
-
-        String getArtifactType() {
-            return artifactType;
-        }
-
-        String getArtifactName() {
-            return artifactName;
+        private static boolean identifies(String indexed, Object runtime) {
+            return indexed == null ? runtime == null : indexed.equals(runtime);
         }
     }
 }

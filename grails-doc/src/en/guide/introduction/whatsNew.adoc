@@ -40,10 +40,9 @@ See xref:commandLine#gradleConfigurationCache[Using the Gradle Configuration Cac
 
 ==== URL Mapping Index
 
-Grails writes one URL mapping index for the application and one for each plugin at build time.
-Request matching still uses the mappings evaluated at runtime.
-An index entry is used only when it names the same pattern, controller, action, namespace, and plugin as that mapping.
-See xref:theWebLayer#urlmappings[URL Mappings].
+Starting with Grails 8.1, the Grails Gradle plugins index literal URL mappings in applications and plugins.
+When matching a request, Grails can skip indexed paths that cannot match while preserving the order of all remaining routes.
+See xref:theWebLayer#buildTimeUrlMappingIndex[Build-time URL Mapping Index].
 
 ==== Grails Micronaut Repository
 

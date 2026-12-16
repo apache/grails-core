@@ -92,10 +92,11 @@ abstract class GenerateUrlMappingsIndexTask extends DefaultTask {
     void generate() {
         File index = outputDirectory.get().file(INDEX_PATH).asFile
         List<File> files = new ArrayList<>(sources.files)
+        files.sort { File left, File right -> left.absolutePath <=> right.absolutePath }
         List<UrlMappingsSourceIndex.Mapping> mappings = []
         for (File source : files) {
             try {
-                mappings.addAll(UrlMappingsSourceIndex.read(Collections.singletonList(source)))
+                mappings.addAll(UrlMappingsSourceIndex.read(source))
             }
             catch (Exception ex) {
                 // A source this parser cannot read is left to runtime evaluation. Failing the build

@@ -20,273 +20,193 @@ package org.grails.web.mapping
 
 import java.nio.charset.StandardCharsets
 
-import grails.artefact.Artefact
-import grails.core.DefaultGrailsApplication
-import grails.util.GrailsWebMockUtil
-import grails.web.Action
-import grails.web.mapping.UrlMappingInfo
-import org.grails.web.mapping.mvc.GrailsControllerUrlMappings
-import org.grails.web.mapping.mvc.UrlMappingsHandlerMapping
+import org.springframework.context.support.GenericApplicationContext
 import org.springframework.web.context.request.RequestContextHolder
 import spock.lang.Specification
 
+import grails.artefact.Artefact
+import grails.core.DefaultGrailsApplication
+import grails.core.GrailsApplication
+import grails.plugins.DefaultGrailsPluginManager
+import grails.plugins.GrailsPluginManager
+import grails.util.GrailsWebMockUtil
+import grails.web.Action
+import grails.web.mapping.UrlMappingsHolder
+import org.apache.grails.core.plugins.DefaultPluginDiscovery
+import org.apache.grails.core.testing.support.LogCapture
+import org.grails.web.mapping.mvc.UrlMappingsHandlerMapping
+
 class UrlMappingsIndexSpec extends Specification {
 
-    void 'every classpath root contributes an index'() {
+    private static final String LOCATION = 'META-INF/grails/url-mappings.index'
+
+    private final List<GenericApplicationContext> contexts = []
+
+    void cleanup() {
+        contexts.each { it.close() }
+    }
+
+    void 'the generated index skips unrelated literal paths for #operation without losing a runtime match'() {
+        given:
+        UrlMappingsHolder plain = holder([])
+        UrlMappingsHolder indexed = holder([generatedIndex()])
+        def capture = new LogCapture(DefaultUrlMappingsHolder)
+
+        when: 'neither lookup has been cached'
+        def expected = lookup(plain, operation)
+        List<String> withoutIndex = attempts(capture)
+        capture.events.clear()
+        def actual = lookup(indexed, operation)
+        List<String> withIndex = attempts(capture)
+
+        then: 'the wildcard still matches, but the unrelated literal matchers were never attempted'
+        expected
+        actual == expected
+        withoutIndex.containsAll(['/tools', '/bücher', '/api/books', '/posts'])
+        !withIndex.intersect(['/tools', '/bücher', '/api/books', '/posts'])
+        withIndex.contains('/**')
+        withIndex.size() < withoutIndex.size()
+
+        cleanup:
+        capture?.close()
+
+        where:
+        operation << ['match', 'matchAll', 'versioned']
+    }
+
+    void 'the generated index preserves the order of every runtime match for #method #uri version #version'() {
+        given:
+        UrlMappingsHolder plain = holder([])
+        UrlMappingsHolder indexed = holder([generatedIndex()])
+
         when:
-        UrlMappingsIndex index = UrlMappingsIndex.load(loaderFor([
-                memoryUrl(indexText('plugin-sample', 'plugin', '/tools', 'tool', 'index')),
-                memoryUrl(indexText('my-app', 'application', '/books', 'book', 'list'))
-        ]))
+        def expected = plain.matchAll(uri, method, version)*.actionName
+        def actual = indexed.matchAll(uri, method, version)*.actionName
 
         then:
-        index.entries*.pattern as Set == ['/tools', '/books'] as Set
-        index.entries*.artifactName as Set == ['plugin-sample', 'my-app'] as Set
-        index.entries*.artifactType as Set == ['plugin', 'application'] as Set
+        expected.contains(action)
+        actual == expected
+        indexed.match(uri)?.actionName == plain.match(uri)?.actionName
+
+        where:
+        uri         | method | version | action
+        '/books'    | 'GET'  | '2.0'   | 'other'
+        '/books/'   | 'GET'  | '1.0'   | 'list'
+        '/books'    | 'POST' | '1.0'   | 'show'
+        '/tools/'   | 'GET'  | '1.0'   | 'show'
+        '/bücher'   | 'GET'  | '1.0'   | 'list'
+        '/choice2'  | 'GET'  | '1.0'   | 'other'
+        '/items/42' | 'GET'  | '1.0'   | 'show'
     }
 
-    void 'the first classpath match does not hide a later index'() {
+    void 'dispatch still chooses the same action for #method when duplicate and trailing slash routes compete'() {
         given:
-        URL first = memoryUrl(indexText('first', 'application', '/first', 'first', 'show'))
-        URL second = memoryUrl(indexText('second', 'plugin', '/second', 'second', 'index'))
-        ClassLoader loader = new ClassLoader(null) {
-            @Override
-            InputStream getResourceAsStream(String name) {
-                name == UrlMappingsIndex.LOCATION ? first.openStream() : null
-            }
+        def request = GrailsWebMockUtil.bindMockWebRequest().request
+        request.requestURI = '/books'
+        request.method = method
 
-            @Override
-            Enumeration<URL> getResources(String name) {
-                name == UrlMappingsIndex.LOCATION ? Collections.enumeration([first, second]) : Collections.emptyEnumeration()
-            }
-        }
+        when:
+        def plain = new UrlMappingsHandlerMapping(holder([])).getHandler(request)
+        def indexed = new UrlMappingsHandlerMapping(holder([generatedIndex()])).getHandler(request)
 
-        expect:
-        UrlMappingsIndex.load(loader).entries*.pattern as Set == ['/first', '/second'] as Set
+        then:
+        plain.handler.actionName
+        indexed.handler.actionName == plain.handler.actionName
+
+        cleanup:
+        RequestContextHolder.resetRequestAttributes()
+
+        where:
+        method << ['GET', 'POST']
     }
 
-    void 'a failing index is ignored when a later classpath root is readable'() {
-        when:
-        UrlMappingsIndex malformed = UrlMappingsIndex.load(loaderFor([
-                memoryUrl('format.version=\\uZZZZ\n'.getBytes(StandardCharsets.UTF_8)),
-                memoryUrl(indexText('my-app', 'application', '/books', 'book', 'list'))
-        ]))
-        UrlMappingsIndex unreadable = UrlMappingsIndex.load(loaderFor([
+    void 'each readable application and plugin index contributes even when another copy fails'() {
+        given:
+        UrlMappingsHolder mappings = holder([
+                memoryUrl(descriptor('/tools', 'show')),
+                memoryUrl('format.version=\\uZZZZ\n'),
                 unreadableUrl(),
-                memoryUrl(indexText('my-app', 'application', '/tools', 'tool', 'index'))
-        ]))
+                memoryUrl(descriptor('/bücher', 'list').replace('application', 'plugin'))
+        ])
+        def capture = new LogCapture(DefaultUrlMappingsHolder)
+
+        when:
+        mappings.matchAll('/unknown', 'GET')
 
         then:
-        malformed.entries*.pattern == ['/books']
-        unreadable.entries*.pattern == ['/tools']
+        attempts(capture).contains('/posts')
+        !attempts(capture).contains('/tools')
+        !attempts(capture).contains('/bücher')
+        mappings.match('/tools').actionName == 'show'
+        mappings.match('/bücher').actionName == 'list'
+
+        cleanup:
+        capture?.close()
     }
 
-    void 'an explicit class loader is used even when the thread context loader has an index'() {
+    void 'a stale, incomplete or unsupported index leaves its mapping in the fallback scan: #reason'() {
+        given:
+        def mappings = holder([memoryUrl(body)])
+        def capture = new LogCapture(DefaultUrlMappingsHolder)
+
+        when:
+        mappings.matchAll('/unknown', 'GET')
+
+        then:
+        attempts(capture).contains(path)
+        mappings.match(path)?.controllerName == 'book'
+
+        cleanup:
+        capture?.close()
+
+        where:
+        reason               | path         | body
+        'wrong controller'   | '/tools'     | descriptor('/tools', 'show').replace('=book', '=other')
+        'missing action'     | '/tools'     | descriptor('/tools', '')
+        'closure action'     | '/dynamic'   | descriptor('/dynamic', '')
+        'wrong namespace'    | '/api/books' | descriptor('/api/books', 'list') + 'mapping.0.namespace=other\nmapping.0.plugin=books\n'
+        'wrong plugin'       | '/api/books' | descriptor('/api/books', 'list') + 'mapping.0.namespace=api\nmapping.0.plugin=other\n'
+        'missing method'     | '/posts'     | descriptor('/posts', 'show')
+        'unsupported format' | '/tools'     | descriptor('/tools', 'show').replace('format.version=1', 'format.version=2')
+        'missing entry'      | '/tools'     | descriptor('/tools', 'show').replace('count=1', 'count=2')
+        'missing number'     | '/tools'     | descriptor('/tools', 'show') + 'mapping.pattern=/other\n'
+        'unexpected entry'   | '/tools'     | descriptor('/tools', 'show') + 'mapping.2.pattern=/other\n'
+    }
+
+    void 'the application class loader takes precedence over an unrelated thread context loader'() {
         given:
         Thread current = Thread.currentThread()
         ClassLoader original = current.contextClassLoader
-        current.contextClassLoader = loaderFor([
-                memoryUrl(indexText('tccl', 'application', '/from-tccl', 'tccl', 'show'))
-        ])
-        ClassLoader explicit = loaderFor([
-                memoryUrl(indexText('explicit', 'application', '/from-explicit', 'explicit', 'index'))
-        ])
+        current.contextClassLoader = loaderFor([memoryUrl(descriptor('/bücher', 'list'))])
+        def mappings = holder([memoryUrl(descriptor('/tools', 'show'))])
+        def capture = new LogCapture(DefaultUrlMappingsHolder)
 
         when:
-        UrlMappingsIndex index = UrlMappingsIndex.load(explicit)
+        mappings.matchAll('/unknown', 'GET')
 
         then:
-        index.entries*.pattern == ['/from-explicit']
+        !attempts(capture).contains('/tools')
+        attempts(capture).contains('/bücher')
 
         cleanup:
         current.contextClassLoader = original
+        capture?.close()
     }
 
-    void 'a programming error from the class loader is not treated as a missing index'() {
-        when:
-        UrlMappingsIndex.load(new ClassLoader(null) {
+    void 'a denied enumeration element does not hide a later index'() {
+        given:
+        def loader = new ClassLoader(UrlMappingsIndexSpec.classLoader) {
             @Override
             Enumeration<URL> getResources(String name) {
-                throw new NullPointerException('bug')
-            }
-        })
-
-        then:
-        thrown NullPointerException
-    }
-
-    void 'index files are read as UTF-8'() {
-        given:
-        String pattern = '/b\u00fccher'
-        byte[] body = """format.version=1
-artifact.type=application
-artifact.name=my-app
-mapping.count=1
-mapping.0.pattern=${pattern}
-mapping.0.controller=book
-mapping.0.action=list
-""".getBytes(StandardCharsets.UTF_8)
-
-        expect:
-        UrlMappingsIndex.load(loaderFor([memoryUrl(body)])).entries*.pattern == [pattern]
-    }
-
-    void 'building a holder does not read an index until that index is used'() {
-        given:
-        boolean[] seen = [false]
-        ClassLoader loader = new ClassLoader(null) {
-            @Override
-            Enumeration<URL> getResources(String name) {
-                seen[0] = true
-                return Collections.emptyEnumeration()
-            }
-        }
-        Thread current = Thread.currentThread()
-        ClassLoader original = current.contextClassLoader
-        current.contextClassLoader = loader
-        DefaultUrlMappingsHolder holder = new DefaultUrlMappingsHolder(booksMapping(), null, true)
-
-        when:
-        holder.initialize()
-        UrlMappingInfo info = holder.match('/books')
-
-        then:
-        !seen[0]
-        !holder.matchedFromIndex('/books')
-        info.controllerName == 'book'
-        info.actionName == 'list'
-
-        cleanup:
-        current.contextClassLoader = original
-    }
-
-    void 'runtime matching stays authoritative when an index names a different controller'() {
-        given:
-        DefaultUrlMappingsHolder holder = holder(booksMapping(), loaderFor([
-                memoryUrl(indexText('my-app', 'application', '/books', 'other', 'show'))
-        ]))
-
-        when:
-        UrlMappingInfo info = holder.match('/books')
-
-        then:
-        holder.urlMappingsIndex.entries*.controller == ['other']
-        !holder.matchedFromIndex('/books')
-        info.controllerName == 'book'
-        info.actionName == 'list'
-    }
-
-    void 'an index entry is used when it describes the runtime mapping'() {
-        given:
-        DefaultUrlMappingsHolder holder = holder(booksMapping(), loaderFor([
-                memoryUrl(indexText('my-app', 'application', '/books', 'book', 'list'))
-        ]))
-
-        when:
-        UrlMappingInfo info = holder.match('/books')
-
-        then:
-        holder.matchedFromIndex('/books')
-        info.controllerName == 'book'
-        info.actionName == 'list'
-    }
-
-    void 'matches use the index from every classpath root'() {
-        given:
-        List mappings = new DefaultUrlMappingEvaluator(null).evaluateMappings {
-            '/books'(controller: 'book', action: 'list')
-            '/tools'(controller: 'tool', action: 'index')
-        }
-        DefaultUrlMappingsHolder holder = holder(mappings, loaderFor([
-                memoryUrl(indexText('plugin-sample', 'plugin', '/tools', 'tool', 'index')),
-                memoryUrl(indexText('my-app', 'application', '/books', 'book', 'list'))
-        ]))
-
-        when:
-        UrlMappingInfo books = holder.match('/books')
-        UrlMappingInfo tools = holder.match('/tools')
-
-        then:
-        holder.matchedFromIndex('/books')
-        holder.matchedFromIndex('/tools')
-        books.controllerName == 'book'
-        books.actionName == 'list'
-        tools.controllerName == 'tool'
-        tools.actionName == 'index'
-    }
-
-    void 'an entry that omits the action or names another namespace or plugin is not the runtime mapping'() {
-        given:
-        DefaultUrlMappingsHolder missingAction = holder(booksMapping(), loaderFor([
-                memoryUrl('''format.version=1
-artifact.type=application
-artifact.name=my-app
-mapping.count=1
-mapping.0.pattern=/books
-mapping.0.controller=book
-''')
-        ]))
-        DefaultUrlMappingsHolder otherNamespace = holder(namespacedMapping(), loaderFor([
-                memoryUrl(indexText('my-app', 'application', '/books', 'book', 'list') + 'mapping.0.namespace=other\n')
-        ]))
-        DefaultUrlMappingsHolder otherPlugin = holder(namespacedMapping(), loaderFor([
-                memoryUrl(indexText('my-app', 'application', '/books', 'book', 'list') +
-                        'mapping.0.namespace=api\nmapping.0.plugin=other\n')
-        ]))
-        DefaultUrlMappingsHolder identified = holder(namespacedMapping(), loaderFor([
-                memoryUrl(indexText('my-app', 'application', '/books', 'book', 'list') +
-                        'mapping.0.namespace=api\nmapping.0.plugin=books\n')
-        ]))
-
-        expect:
-        missingAction.match('/books').actionName == 'list'
-        !missingAction.matchedFromIndex('/books')
-        otherNamespace.match('/books').controllerName == 'book'
-        !otherNamespace.matchedFromIndex('/books')
-        otherPlugin.match('/books').controllerName == 'book'
-        !otherPlugin.matchedFromIndex('/books')
-        identified.match('/books').actionName == 'list'
-        identified.matchedFromIndex('/books')
-    }
-
-    void 'an index entry with no action does not identify a closure action'() {
-        given:
-        DefaultUrlMappingsHolder closureAction = holder(new DefaultUrlMappingEvaluator(null).evaluateMappings {
-            '/books'(controller: 'book', action: { 'show' })
-        }, loaderFor([
-                memoryUrl('''format.version=1
-artifact.type=application
-artifact.name=my-app
-mapping.count=1
-mapping.0.pattern=/books
-mapping.0.controller=book
-''')
-        ]))
-
-        when:
-        UrlMappingInfo info = closureAction.match('/books')
-
-        then:
-        info != null
-        info.controllerName == 'book'
-        !closureAction.matchedFromIndex('/books')
-    }
-
-    void 'an access denial while enumerating indexes does not drop a later index'() {
-        when:
-        URL later = memoryUrl(indexText('my-app', 'application', '/books', 'book', 'list'))
-        UrlMappingsIndex continued = UrlMappingsIndex.load(new ClassLoader(null) {
-            @Override
-            Enumeration<URL> getResources(String name) {
-                if (name != UrlMappingsIndex.LOCATION) {
-                    return Collections.emptyEnumeration()
+                if (name != LOCATION) {
+                    return super.getResources(name)
                 }
                 return new Enumeration<URL>() {
                     private int cursor
 
                     @Override
                     boolean hasMoreElements() {
-                        return cursor < 2
+                        cursor < 2
                     }
 
                     @Override
@@ -294,163 +214,118 @@ mapping.0.controller=book
                         if (cursor++ == 0) {
                             throw new SecurityException('denied')
                         }
-                        return later
+                        generatedIndex()
                     }
                 }
             }
-        })
-        UrlMappingsIndex gapped = UrlMappingsIndex.load(loaderFor([
-                memoryUrl('''format.version=1
-artifact.type=application
-artifact.name=bad
-mapping.count=1
-mapping.5.pattern=/skipped
-mapping.5.controller=skipped
-mapping.5.action=show
-'''),
-                memoryUrl(indexText('my-app', 'application', '/tools', 'tool', 'index'))
-        ]))
-
-        then:
-        continued.entries*.pattern == ['/books']
-        gapped.entries*.pattern == ['/tools']
-    }
-
-    void 'dispatch considers the indexed runtime mapping ahead of the others'() {
-        given:
-        DefaultGrailsApplication application = new DefaultGrailsApplication(BookController)
-        application.initialise()
-        def webRequest = GrailsWebMockUtil.bindMockWebRequest()
-        webRequest.request.requestURI = '/books'
-        webRequest.request.method = 'GET'
-        DefaultUrlMappingsHolder plain = new DefaultUrlMappingsHolder(duplicateBooks())
-        String withoutIndex = new UrlMappingsHandlerMapping(new GrailsControllerUrlMappings(application, plain))
-                .getHandler(webRequest.request).handler.actionName
-        DefaultUrlMappingsHolder chosen = holder(duplicateBooks(), loaderFor([
-                memoryUrl(indexText('my-app', 'application', '/books', 'book', withoutIndex))
-        ]))
-        List slashFirst = new DefaultUrlMappingEvaluator(null).evaluateMappings {
-            '/books/'(controller: 'book', action: 'show')
-            '/books'(controller: 'book', action: 'list')
         }
-        DefaultUrlMappingsHolder slashPlain = new DefaultUrlMappingsHolder(new ArrayList(slashFirst))
-        String slashWithout = new UrlMappingsHandlerMapping(new GrailsControllerUrlMappings(application, slashPlain))
-                .getHandler(webRequest.request).handler.actionName
-        DefaultUrlMappingsHolder slashIndexed = holder(new ArrayList(slashFirst), loaderFor([
-                memoryUrl(indexText('my-app', 'application', '/books', 'book', 'list'))
-        ]))
-        DefaultUrlMappingsHolder posted = holder(methodFilteredBooks(), loaderFor([
-                memoryUrl(indexText('my-app', 'application', '/books', 'book', 'list') + 'mapping.0.method=GET\n')
-        ]))
+        def mappings = createHolder(loader)
+        def capture = new LogCapture(DefaultUrlMappingsHolder)
 
         when:
-        def chosenChain = new UrlMappingsHandlerMapping(new GrailsControllerUrlMappings(application, chosen))
-                .getHandler(webRequest.request)
+        mappings.matchAll('/unknown', 'GET')
 
         then:
-        chosenChain.handler.actionName == withoutIndex
-        chosen.matchedFromIndex('/books')
-
-        when:
-        def slashChain = new UrlMappingsHandlerMapping(new GrailsControllerUrlMappings(application, slashIndexed))
-                .getHandler(webRequest.request)
-
-        then:
-        slashChain.handler.actionName == slashWithout
-
-        when:
-        webRequest.request.method = 'POST'
-        def postChain = new UrlMappingsHandlerMapping(new GrailsControllerUrlMappings(application, posted))
-                .getHandler(webRequest.request)
-
-        then:
-        postChain.handler.actionName == 'show'
-        !posted.matchedFromIndex('/books')
+        attempts(capture).contains('/**')
+        !attempts(capture).contains('/tools')
 
         cleanup:
-        RequestContextHolder.resetRequestAttributes()
+        capture?.close()
     }
 
-    void 'the holder uses the class loader it was given'() {
+    void 'an unexpected programming error during index discovery propagates to the caller'() {
+        when:
+        createHolder(new ClassLoader(UrlMappingsIndexSpec.classLoader) {
+            @Override
+            Enumeration<URL> getResources(String name) {
+                if (name == LOCATION) {
+                    throw new NullPointerException('bug')
+                }
+                super.getResources(name)
+            }
+        })
+
+        then:
+        def error = thrown(NullPointerException)
+        error.message == 'bug'
+    }
+
+    void 'constructing a holder directly does not trigger a classpath lookup'() {
         given:
         Thread current = Thread.currentThread()
         ClassLoader original = current.contextClassLoader
-        current.contextClassLoader = loaderFor([
-                memoryUrl(indexText('tccl', 'plugin', '/tools', 'tool', 'index'))
-        ])
-        List mappings = new DefaultUrlMappingEvaluator(null).evaluateMappings {
-            '/books'(controller: 'book', action: 'list')
-            '/tools'(controller: 'tool', action: 'index')
+        def mappings = new DefaultUrlMappingEvaluator(null).evaluateMappings {
+            '/tools'(controller: 'book', action: 'show')
         }
-        DefaultUrlMappingsHolder holder = holder(mappings, loaderFor([
-                memoryUrl(indexText('explicit', 'application', '/books', 'book', 'list'))
-        ]))
+        current.contextClassLoader = new ClassLoader(original) {
+            @Override
+            Enumeration<URL> getResources(String name) {
+                assert name != LOCATION
+                super.getResources(name)
+            }
+        }
 
-        when:
-        holder.match('/books')
-        holder.match('/tools')
-
-        then:
-        holder.matchedFromIndex('/books')
-        !holder.matchedFromIndex('/tools')
-        holder.match('/books').controllerName == 'book'
-        holder.match('/tools').controllerName == 'tool'
+        expect:
+        new DefaultUrlMappingsHolder(mappings).match('/tools').actionName == 'show'
 
         cleanup:
         current.contextClassLoader = original
     }
 
-    private static List booksMapping() {
-        new DefaultUrlMappingEvaluator(null).evaluateMappings {
-            '/books'(controller: 'book', action: 'list')
+    private static List<String> lookup(UrlMappingsHolder mappings, String operation) {
+        switch (operation) {
+            case 'match':
+                return [mappings.match('/unknown').actionName]
+            case 'matchAll':
+                return mappings.matchAll('/unknown', 'GET')*.actionName
+            default:
+                return mappings.matchAll('/unknown', 'GET', '2.0')*.actionName
         }
     }
 
-    private static List namespacedMapping() {
-        new DefaultUrlMappingEvaluator(null).evaluateMappings {
-            '/books'(controller: 'book', action: 'list', namespace: 'api', plugin: 'books')
-        }
+    private static List<String> attempts(LogCapture capture) {
+        capture.events.findAll { it.message.startsWith('Attempting to match URI') }
+                .collect { it.argumentArray[1] as String }
     }
 
-    private static List duplicateBooks() {
-        new DefaultUrlMappingEvaluator(null).evaluateMappings {
-            '/books'(controller: 'book', action: 'list')
-            '/books'(controller: 'book', action: 'show')
-        }
+    private UrlMappingsHolder holder(List<URL> urls) {
+        createHolder(loaderFor(urls))
     }
 
-    private static List methodFilteredBooks() {
-        new DefaultUrlMappingEvaluator(null).evaluateMappings {
-            '/books'(controller: 'book', action: 'show')
-            '/books'(controller: 'book', action: 'list', method: 'GET')
-        }
+    private UrlMappingsHolder createHolder(ClassLoader loader) {
+        def app = new DefaultGrailsApplication([IndexedUrlMappings, BookController] as Class[], loader)
+        def context = new GenericApplicationContext()
+        contexts.add(context)
+        context.refresh()
+        def discovery = new DefaultPluginDiscovery()
+        discovery.init(context.environment)
+        context.beanFactory.registerSingleton(GrailsApplication.APPLICATION_ID, app)
+        context.beanFactory.registerSingleton(GrailsPluginManager.BEAN_NAME, new DefaultGrailsPluginManager(app, discovery))
+        app.initialise()
+        def factory = new UrlMappingsHolderFactoryBean()
+        factory.setApplicationContext(context)
+        factory.afterPropertiesSet()
+        factory.getObject()
     }
 
-    private static DefaultUrlMappingsHolder holder(List mappings, ClassLoader loader) {
-        DefaultUrlMappingsHolder created = new DefaultUrlMappingsHolder(mappings, null, true)
-        created.indexClassLoader = loader
-        created.initialize()
-        created
-    }
-
-    private static String indexText(String artifactName, String artifactType, String pattern, String controller, String action) {
-        """format.version=1
-artifact.type=${artifactType}
-artifact.name=${artifactName}
-mapping.count=1
-mapping.0.pattern=${pattern}
-mapping.0.controller=${controller}
-mapping.0.action=${action}
-"""
+    private static URL generatedIndex() {
+        URL resource = UrlMappingsIndexSpec.classLoader.getResource("indexed-fixture/${LOCATION}")
+        assert resource
+        resource
     }
 
     private static ClassLoader loaderFor(List<URL> urls) {
-        new ClassLoader(null) {
+        new ClassLoader(UrlMappingsIndexSpec.classLoader) {
             @Override
             Enumeration<URL> getResources(String name) {
-                name == UrlMappingsIndex.LOCATION ? Collections.enumeration(urls) : Collections.emptyEnumeration()
+                name == LOCATION ? Collections.enumeration(urls) : super.getResources(name)
             }
         }
+    }
+
+    private static String descriptor(String pattern, String action) {
+        'format.version=1\nartifact.type=application\nartifact.name=demo\nmapping.count=1\n' +
+                "mapping.0.pattern=${pattern}\nmapping.0.controller=book\nmapping.0.action=${action}\n"
     }
 
     private static URL memoryUrl(String text) {
