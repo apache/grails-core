@@ -452,6 +452,7 @@ class HibernateMappingBuilder implements MappingConfigurationBuilder<Mapping, Pr
                 }
             }
 
+            mapping.declared(name)
             PropertyConfig property = mapping.columns[name] ?: newConfig
             property.name = namedArgs.name ?: property.name
             property.generator = namedArgs.generator ?: property.generator

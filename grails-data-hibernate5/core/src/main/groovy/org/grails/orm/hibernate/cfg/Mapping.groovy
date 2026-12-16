@@ -214,25 +214,33 @@ class Mapping extends Entity<PropertyConfig> {
 
     /**
      * Gives the column of the identifier the length that {@code id length: n} asked for. It runs when the mapping closure has ended, so
-     * the column is the one of the final name of the identifier, whatever order its declarations came in, and the mapping of any other
-     * property is left as it was. The column starts from the wildcard defaults, as that of every other property does, so the id keeps
-     * the SQL type they give, and a column that a declaration of the identifier made is sized where it is, unless that declaration sets its own length.
+     * the column is the one of the final name of the identifier, whatever order its declarations came in. The column starts from the
+     * wildcard defaults as they are now, as that of every other property does, so the id keeps the SQL type they give. A column that a
+     * declaration of the identifier made is sized where it is, unless that declaration sets its own length; it is sized on a copy of the
+     * property, since the property may be shared with another one.
      */
     @PackageScope
     void sizeIdentityColumn() {
-        if (identityLength == null || !(identity instanceof Identity)) {
+        if (identityLength == null) {
             return
         }
-        String name = ((Identity) identity).name ?: 'id'
-        if (sizedIdentity != null && sizedIdentityName != name) {
-            // a mapping built on this one named the identifier since: the column made for the earlier name goes, so the identifier keeps one
-            if (columns[sizedIdentityName].is(sizedIdentity)) {
-                columns.remove(sizedIdentityName)
-            }
-            sizedIdentity = null
-            sizedIdentityName = null
+        String name = identity instanceof Identity ? (((Identity) identity).name ?: 'id') : null
+        if (sizedIdentityName != null && sizedIdentityName != name) {
+            // the identifier has another name since, or is composite: the property made for the earlier name goes
+            releaseSizedIdentity(sizedIdentityName)
+        }
+        if (lengthedName != null && lengthedName != name) {
+            releaseLengthedColumn()
+        }
+        if (name == null) {
+            return
         }
         PropertyConfig pc = columns[name]
+        if (pc != null && pc.is(sizedIdentity)) {
+            // made here earlier: it starts again from the wildcard defaults, which a later mapping may have declared
+            releaseSizedIdentity(name)
+            pc = null
+        }
         if (pc == null) {
             pc = getOrInitializePropertyConfig(name)
             columns[name] = pc
@@ -241,22 +249,27 @@ class Mapping extends Entity<PropertyConfig> {
             sizedIdentityName = name
             return
         }
-        if (pc.columns.isEmpty()) {
-            pc.columns << new ColumnConfig()
-        }
-        if (pc.is(sizedIdentity)) {
-            // the column this method made, sized again: a length given since is the one that stands
-            pc.columns[0].length = identityLength
-        }
-        else {
-            ColumnConfig column = pc.columns[0]
-            if (column.length <= 0 || (column.is(lengthedColumn) && column.length == lengthedValue)) {
-                // a length that the declaration of the column sets itself stays (a column length that is not set is -1), and the length
-                // this method gave it is not one the declaration set: the last length given to the identifier replaces it
-                column.length = identityLength
-                lengthedColumn = column
-                lengthedValue = identityLength
+        ColumnConfig column = pc.columns.isEmpty() ? null : pc.columns[0]
+        boolean ours = column != null && column.is(lengthedColumn) && column.length == lengthedValue
+        if (column == null || column.length <= 0 || ours) {
+            // a length that the declaration of the column sets itself stays (a column length that is not set is -1), and the length
+            // this method gave it is not one the declaration set: the last length given to the identifier replaces it
+            int original = ours ? lengthedOriginal : (column == null ? -1 : column.length)
+            pc = (PropertyConfig) pc.clone()
+            columns[name] = pc
+            if (pc.columns.isEmpty()) {
+                syntheticColumn = new ColumnConfig()
+                pc.columns << syntheticColumn
             }
+            else if (!ours) {
+                syntheticColumn = null
+            }
+            column = pc.columns[0]
+            column.length = identityLength
+            lengthedColumn = column
+            lengthedValue = identityLength
+            lengthedOriginal = original
+            lengthedName = name
         }
     }
 
@@ -268,20 +281,58 @@ class Mapping extends Entity<PropertyConfig> {
     private String sizedIdentityName
 
     /**
-     * The column of a declaration of the identifier that {@link #sizeIdentityColumn()} gave a length, and that length: while the column
-     * still has it, the application has not set a length of its own, so a later {@code id length: n} replaces it.
+     * The column of a declaration of the identifier that {@link #sizeIdentityColumn()} gave a length, that length, the length the column
+     * had before, the name of the property, and the column that was added because the declaration had none: while the column still has
+     * that length, the application has not set a length of its own, so a later {@code id length: n} replaces it.
      */
     private ColumnConfig lengthedColumn
     private int lengthedValue
+    private int lengthedOriginal
+    private String lengthedName
+    private ColumnConfig syntheticColumn
 
-    /** A property the application declares is its own, whatever {@link #sizeIdentityColumn()} made under that name. */
-    private void declared(String name) {
+    /**
+     * The application declares a property, which makes it its own, whatever {@link #sizeIdentityColumn()} made under that name: the
+     * property it made goes, so the declaration starts from the wildcard defaults, and the column it sized is the application's.
+     */
+    @PackageScope
+    void declared(String name) {
         if (name == sizedIdentityName) {
-            // the column it made held only the length: the declaration brings its own column, and the length reaches it when the closure ends
-            sizedIdentity.columns.clear()
-            sizedIdentity = null
-            sizedIdentityName = null
+            releaseSizedIdentity(name)
         }
+        if (name == lengthedName) {
+            PropertyConfig pc = columns[name]
+            if (pc != null && pc.columns.size() == 1 && pc.columns[0].is(syntheticColumn)) {
+                // the column was added only to hold the length: the declaration brings its own, and the length reaches it when the closure ends
+                pc.columns.clear()
+            }
+            lengthedColumn = null
+            lengthedName = null
+            syntheticColumn = null
+        }
+    }
+
+    private void releaseSizedIdentity(String name) {
+        if (columns[name].is(sizedIdentity)) {
+            columns.remove(name)
+        }
+        sizedIdentity = null
+        sizedIdentityName = null
+    }
+
+    private void releaseLengthedColumn() {
+        PropertyConfig pc = columns[lengthedName]
+        if (pc != null && lengthedColumn != null && lengthedColumn.length == lengthedValue) {
+            if (syntheticColumn != null) {
+                pc.columns.remove(syntheticColumn)
+            }
+            else {
+                lengthedColumn.length = lengthedOriginal
+            }
+        }
+        lengthedColumn = null
+        lengthedName = null
+        syntheticColumn = null
     }
 
     /**
@@ -646,13 +697,8 @@ class Mapping extends Entity<PropertyConfig> {
     protected PropertyConfig getOrInitializePropertyConfig(String name) {
         PropertyConfig pc = columns[name]
         if (pc != null) {
-            if (pc.is(sizedIdentity)) {
-                // the property that the length made is not one the application declared: its declaration starts from the wildcard defaults,
-                // as that of any other property does, so the SQL type of the wildcard is kept
-                columns.remove(name)
-                pc = null
-            }
             declared(name)
+            pc = columns[name]
         }
         if (pc == null && columns.containsKey('*')) {
             // apply global constraints constraints

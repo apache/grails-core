@@ -19,6 +19,7 @@
 
 package grails.gorm.hibernate.mapping
 
+import org.grails.orm.hibernate.cfg.HibernateMappingBuilder
 import org.grails.orm.hibernate.cfg.Mapping
 import org.grails.orm.hibernate.cfg.PropertyConfig
 import spock.lang.Issue
@@ -221,5 +222,86 @@ class IdentityLengthMappingSpec extends Specification {
 
         where:
         value << [0, -5]
+    }
+
+    private static Map<String, List> columnsOf(Mapping mapping) {
+        mapping.columns.findAll { String k, PropertyConfig v -> k != '*' }.collectEntries { String k, PropertyConfig v ->
+            [(k): v.columns.collect { [it.name, it.length, it.sqlType] }]
+        }
+    }
+
+    void 'a column added later to a property declared with no column replaces the column that held the length'() {
+        when:
+        Mapping mapping = buildOn({ property('id') { insertable true }; id generator: 'assigned', length: 20 }, { property('id') { column 'custom_id' } })
+
+        then: 'one column, with the declared name and the length'
+        columnsOf(mapping) == [id: [['custom_id', 20, null]]]
+    }
+
+    void 'a rename of the identifier takes the length back from the column of the property it left'() {
+        when:
+        Mapping mapping = buildOn({ property('oldCode') { column 'legacy_code' }; id name: 'oldCode', generator: 'assigned', length: 20 }, { id name: 'code' })
+
+        then: 'the property that was declared keeps its column as it was declared, and the new identifier has the length'
+        columnsOf(mapping) == [oldCode: [['legacy_code', -1, null]], code: [[null, 20, null]]]
+    }
+
+    void 'a rename of the identifier keeps a property that an ordinary mapping closure declared under the old name'() {
+        when:
+        Mapping base = define({ id name: 'oldCode', generator: 'assigned', length: 20 }).build()
+        Mapping mapping = new HibernateMappingBuilder(base, 'Sample').evaluate({ oldCode column: 'legacy_code', length: 80; id name: 'code' })
+
+        then:
+        columnsOf(mapping) == [oldCode: [['legacy_code', 80, null]], code: [[null, 20, null]]]
+    }
+
+    void 'a length given in an ordinary mapping closure stands over the length of an earlier id length'() {
+        when:
+        Mapping base = define({ id generator: 'assigned', length: 20 }).build()
+        Mapping mapping = new HibernateMappingBuilder(base, 'Sample').evaluate({ id column: 'ident', length: 40 })
+
+        then:
+        columnsOf(mapping) == [id: [['ident', 40, null]]]
+    }
+
+    void 'a composite identifier leaves no column of the simple identifier it replaced'() {
+        when:
+        Mapping mapping = buildOn({ id name: 'oldCode', generator: 'assigned', length: 20 }, { id composite('a', 'b') })
+
+        then:
+        columnsOf(mapping) == [:]
+    }
+
+    void 'a wildcard declared in a later mapping reaches the identifier'() {
+        when:
+        Mapping mapping = buildOn({ id generator: 'assigned', length: 20 }, { '*'(property { column { sqlType 'char(30)' } }) })
+
+        then:
+        columnsOf(mapping) == [id: [[null, 20, 'char(30)']]]
+    }
+
+    void 'a length that the application set on the column stays, whether or not it is the length id length gave before'() {
+        when:
+        Mapping mapping = buildOn({ property('id') { column 'ident' }; id generator: 'assigned', length: 20 },
+                { property('id', [length: explicit]); id length: 40 })
+
+        then:
+        columnsOf(mapping) == [id: [['ident', explicit, null]]]
+
+        where:
+        explicit << [20, 21]
+    }
+
+    void 'the property of the identifier that is shared with another property is not changed for the other'() {
+        when:
+        Mapping mapping = define {
+            PropertyConfig common = property { column { index 'idx' } }
+            code(common)
+            other(common)
+            id name: 'code', generator: 'assigned', length: 20
+        }.build()
+
+        then:
+        columnsOf(mapping) == [code: [[null, 20, null]], other: [[null, -1, null]]]
     }
 }
