@@ -26,6 +26,7 @@ import org.codehaus.groovy.ast.ClassNode
 import org.codehaus.groovy.ast.MethodNode
 import org.codehaus.groovy.ast.expr.ClosureExpression
 import org.codehaus.groovy.ast.expr.Expression
+import org.codehaus.groovy.ast.expr.MethodCallExpression
 import org.codehaus.groovy.ast.expr.VariableExpression
 import org.codehaus.groovy.ast.stmt.BlockStatement
 import org.codehaus.groovy.ast.stmt.Statement
@@ -97,16 +98,16 @@ abstract class AbstractWhereImplementer extends AbstractReadOperationImplementer
                     declS(queryVar, ctorX(getDetachedCriteriaType(domainClassNode), args(classX(domainClassNode.plainNodeReference))))
             )
             body.addStatement(
-                    assignS(queryVar, callX(queryVar, 'build', closureExpression))
+                    assignS(queryVar, onQuery(callX(queryVar, 'build', closureExpression)))
             )
             Expression connectionId = findConnectionId(abstractMethodNode)
 
             if (connectionId != null) {
                 body.addStatement(
-                        assignS(queryVar, callX(queryVar, 'withConnection', connectionId))
+                        assignS(queryVar, onQuery(callX(queryVar, 'withConnection', connectionId)))
                 )
             }
-            Expression queryExpression = callX(queryVar, getQueryMethodToExecute(domainClassNode, newMethodNode), argsExpression != null ? argsExpression : AstUtils.ZERO_ARGUMENTS)
+            Expression queryExpression = onQuery(callX(queryVar, getQueryMethodToExecute(domainClassNode, newMethodNode), argsExpression != null ? argsExpression : AstUtils.ZERO_ARGUMENTS))
             body.addStatement(
                 buildReturnStatement(domainClassNode, abstractMethodNode, newMethodNode, queryExpression)
             )
@@ -115,6 +116,15 @@ abstract class AbstractWhereImplementer extends AbstractReadOperationImplementer
         else {
             AstUtils.error(sourceUnit, annotationNode, '@Where value must be a closure')
         }
+    }
+
+    /**
+     * A call on the query is not a call on the implicit this, which the pass that computes the variable scopes reads as a
+     * call on a variable of the same name, such as a parameter named build.
+     */
+    private static MethodCallExpression onQuery(MethodCallExpression call) {
+        call.setImplicitThis(false)
+        call
     }
 
     // domainClassNode is unused here, but kept so subclasses can override this as a
