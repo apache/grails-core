@@ -1033,7 +1033,7 @@ Grails 7.0.18 manages Log4j 2.25.6, which changes the Java serialized form of `L
 With GORM for Hibernate 5, `id generator: 'assigned', length: 20` in `MappingBuilder.orm` was ignored, so the id column was created with the default length of 255. As of 7.0.19 the length sizes the id column, as it does in a `mapping` closure, and the foreign key columns that refer to the entity get it too.
 
 - Search for `MappingBuilder.orm` and `MappingBuilder.define` mappings, including statically imported `orm` and `define` calls, whose `id` has a `length`.
-- A column that Grails creates is now shorter, and an identifier longer than the length is refused. Check the longest identifier that the application stores for each such entity.
+- Check the effective generated identifier and foreign key column lengths for each affected entity. If a column becomes shorter, compare its new length with the longest identifier the application stores.
 - Compare the schema Grails generates with the production schema before deploying, for each such entity.
 - To keep the previous column, remove `length` from the identifier. No setting does it.
 

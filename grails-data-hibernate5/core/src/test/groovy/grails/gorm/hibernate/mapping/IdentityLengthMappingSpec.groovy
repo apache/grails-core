@@ -332,4 +332,43 @@ class IdentityLengthMappingSpec extends Specification {
         columnsOf(mapping).code == [['d', -1, null]]
         columnsOf(mapping).other == [[null, 20, null]]
     }
+
+    void 'a length the wildcard gives is not a length of the declaration of the identifier, so the identifier length goes ahead of it'() {
+        when:
+        Mapping mapping = buildOn({ '*'(property { column { length 80 } }); id generator: 'assigned', length: 20 }, { property('id') { nullable false } })
+
+        then: 'the identifier has the length that was given, not the 80 of the wildcard'
+        columnsOf(mapping).id*.getAt(1) == [20]
+    }
+
+    void 'a length that the declaration of the identifier column sets is kept over the wildcard and the identifier length'() {
+        when:
+        Mapping mapping = define { property('id') { column { length 40 } }; '*'(property { column { length 80 } }); id generator: 'assigned', length: 20 }.build()
+
+        then:
+        columnsOf(mapping).id*.getAt(1) == [40]
+    }
+
+    void 'sizing an identifier whose declaration has parameters for its generator keeps them'() {
+        given:
+        Properties params = new Properties()
+        params.setProperty('sequence', 'orders_seq')
+
+        when:
+        Mapping mapping = define { id generator: 'sequence', length: 20; property('id') { generator = 'sequence'; typeParams = params } }.build()
+        PropertyConfig id = mapping.columns['id']
+        Properties copied = new Properties()
+        copied.putAll(id.typeParams)
+
+        then:
+        copied.getProperty('sequence') == 'orders_seq'
+    }
+
+    void 'sizing an identifier whose declaration has no join table does not fail'() {
+        when:
+        Mapping mapping = define { property('id') { joinTable = null; column { name 'custom_id' } }; id generator: 'assigned', length: 20 }.build()
+
+        then:
+        columnsOf(mapping).id == [['custom_id', 20, null]]
+    }
 }
