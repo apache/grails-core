@@ -17,9 +17,9 @@ specific language governing permissions and limitations
 under the License.
 ////
 
-The scaffolding markup renderer renders the markup of the three views of a domain class: its list, its show page, and the form that creates or edits an instance. It renders them the way the Fields plugin renders fields, and the rules of the Fields plugin apply to it as well.
+The scaffolding markup renderer renders the markup of the three views of a domain class: its list, its show page, and the form that creates or edits an instance. It picks the properties of each view with the same `domainModelService` bean as the tags of the Fields plugin, so a property with the `display: false` constraint is left out by both. It renders the properties with renderers of its own, though, so the <<customizingFieldRendering,templates>> and <<fieldsThemes,themes>> of the Fields plugin do not apply to it. The properties it picks by default also differ from those of the tags: its show page includes `dateCreated` and `lastUpdated`, which `f:display` leaves out, and its list starts with `id`, which `f:table` leaves out.
 
-The renderer works from the definition of a domain class, not from instances that hold data: where a value goes, the markup holds an expression for a template engine to fill in, such as `${book.title}` in a Groovy page. It is an API that returns the markup as a string, for a plugin or an application that generates views of its own, and is neither the <<scaffolding,scaffolding>> of controllers and views nor the <<fieldsScaffolding,scaffolding templates>> of the Fields plugin.
+The renderer works from the definition of a domain class, not from instances that hold data. Where a value goes on the show page and in the list, the markup holds an expression for a template engine to fill in, such as `${book.title}` in a Groovy page. The inputs of the form hold no value; to fill them in when the form edits an instance, register input renderers that add one, as <<scaffoldingMarkupRendererExtending,Extending>> describes. It is an API that returns the markup as a string, for a plugin or an application that generates views of its own, and is neither the <<scaffolding,scaffolding>> of controllers and views nor the <<fieldsScaffolding,scaffolding templates>> of the Fields plugin.
 
 To use it:
 

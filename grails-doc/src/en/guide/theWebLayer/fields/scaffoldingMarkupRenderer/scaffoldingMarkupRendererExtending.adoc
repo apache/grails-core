@@ -21,7 +21,9 @@ Every aspect of how the markup is created can be changed.
 
 === Which properties are rendered
 
-The link:{api}org/grails/scaffolding/model/DomainModelService.html[DomainModelService] decides which properties each view renders. To change that, define a bean named `domainModelService` in `resources.groovy` that implements the link:{api}org/grails/scaffolding/model/DomainModelService.html[DomainModelService] interface. It can extend the default implementation, link:{api}org/grails/scaffolding/model/DomainModelServiceImpl.html[DomainModelServiceImpl].
+The link:{api}org/grails/scaffolding/model/DomainModelService.html[DomainModelService] decides which properties each view renders. To change that, define a bean named `domainModelService` in `resources.groovy` that implements the link:{api}org/grails/scaffolding/model/DomainModelService.html[DomainModelService] interface. It can extend the default implementation, link:{api}org/grails/scaffolding/model/DomainModelServiceImpl.html[DomainModelServiceImpl]. It also changes what `f:all`, `f:table` and `f:display` show, as the tags of the Fields plugin use the same bean.
+
+The list shows no more than seven columns: the first seven of the properties the service returns, after the properties of an embedded property have taken its place. To show more, define a bean named `domainMarkupRenderer` in `resources.groovy` that extends link:{api}org/grails/scaffolding/markup/DomainMarkupRendererImpl.html[DomainMarkupRendererImpl] and returns a larger number from `getMaxListOutputSize()`.
 
 === How the different contexts are rendered
 
