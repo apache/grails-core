@@ -23,6 +23,8 @@ import java.lang.reflect.ParameterizedType
 import groovy.transform.CompileDynamic
 import groovy.transform.CompileStatic
 
+import org.jspecify.annotations.Nullable
+
 import org.springframework.web.servlet.ModelAndView
 
 import grails.artefact.Interceptor
@@ -67,7 +69,7 @@ trait InterceptorUnitTest<T> implements ParameterizedGrailsUnitTest<T>, GrailsWe
      * @param callable A callable containing an invocation of a controller action
      * @return The result of the callable execution, or {@code null} if an interceptor stops the request or an exception is thrown
      */
-    Object withInterceptors(Map<String, Object> arguments, Closure callable) {
+    @Nullable Object withInterceptors(Map<String, Object> arguments, Closure callable) {
         ensureInterceptorHasBeenMocked()
         def urlMappingInfo = withRequest(arguments)
         def handlerInterceptor = getHandlerInterceptor()
