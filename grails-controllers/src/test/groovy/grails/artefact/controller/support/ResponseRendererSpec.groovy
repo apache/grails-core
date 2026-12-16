@@ -241,6 +241,20 @@ class ResponseRendererSpec extends Specification {
         response.contentAsString == "['unsafe':'<script>alert(1)</script>', 'contentType':'text/html']"
     }
 
+    void 'inspect output with an explicit encoding retains the response media type'() {
+        given:
+        bindRequest()
+        def response = GrailsWebRequest.lookup().currentResponse
+        response.contentType = 'text/html'
+        def renderer = new FileRenderingController()
+
+        when:
+        renderer.render([foo: 'bar', encoding: 'UTF-8'])
+
+        then:
+        response.contentType == 'text/html;charset=UTF-8'
+    }
+
     void 'rendering text keeps the html content type'() {
         given:
         bindRequest()
