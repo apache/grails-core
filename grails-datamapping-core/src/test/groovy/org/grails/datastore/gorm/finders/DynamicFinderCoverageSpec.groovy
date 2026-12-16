@@ -18,6 +18,7 @@
  */
 package org.grails.datastore.gorm.finders
 
+import grails.gorm.DetachedCriteria
 import grails.gorm.annotation.Entity
 import jakarta.persistence.FetchType
 import org.grails.datastore.mapping.query.Query
@@ -364,6 +365,23 @@ class DynamicFinderCoverageSpec extends Specification {
         DynamicFinderOwner.list(sort: 'c1.name', order: 'desc') == []
         DynamicFinderOwner.findAllByName('nobody', [sort: 'c1.name']) == []
         DynamicFinderOwner.where { eq('name', 'nobody') }.list(sort: 'c1.name') == []
+    }
+
+    void "a detached criteria alias that the datastore does not give its query leaves the sort key checked as a path from the queried class"() {
+        // the session of this datastore creates a query without the alias, so a key that resolves only
+        // through the alias is rejected, and a dotted key whose root is not a property is left to the query
+        when:
+        new DetachedCriteria(DynamicFinderOwner, 'name').list(sort: 'name.name')
+
+        then:
+        def e = thrown(IllegalArgumentException)
+        e.message == 'Invalid sort property'
+
+        when:
+        def listed = new DetachedCriteria(DynamicFinderOwner, 'o').list(sort: 'o.unknown')
+
+        then:
+        listed == []
     }
 
     @Unroll

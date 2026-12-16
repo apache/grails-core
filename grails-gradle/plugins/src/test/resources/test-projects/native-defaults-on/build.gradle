@@ -70,3 +70,67 @@ tasks.register('inspectBytecode') {
         println "CALL_SITES=${bytes.contains('IndyInterface') ? 'indy' : bytes.contains('getCallSiteArray') ? 'classic' : 'none'}"
     }
 }
+
+// -PfixtureDoFirstIndy=false flips indy off at execution time in a doFirst that runs before verifyNativeImageIndy
+if (providers.gradleProperty('fixtureDoFirstIndy').present) {
+    boolean targetIndy = providers.gradleProperty('fixtureDoFirstIndy').get().toBoolean()
+    afterEvaluate {
+        tasks.named('compileGroovy', GroovyCompile).configure { GroovyCompile compile ->
+            compile.doFirst { Task t ->
+                ((GroovyCompile) t).groovyOptions.optimizationOptions.put('indy', targetIndy)
+            }
+        }
+    }
+}
+
+tasks.register('runForwardedVerifyAction') { Task forwarded ->
+    def verifyAction = tasks.named('compileGroovy', GroovyCompile).get().actions.first()
+    forwarded.doLast(verifyAction)
+    forwarded.doLast {
+        println 'FORWARDED_VERIFY_PASSED=true'
+    }
+}
+
+tasks.register('indyOnCompile', GroovyCompile) {
+    groovyOptions.optimizationOptions.put('indy', true)
+}
+
+tasks.register('indyOffCompile', GroovyCompile) {}
+
+tasks.register('forwardIndyOffVerifierToIndyOn', GroovyCompile) { GroovyCompile t ->
+    t.groovyOptions.optimizationOptions.put('indy', true)
+    t.source = fileTree('src/main/groovy')
+    t.classpath = configurations.compileClasspath
+    t.groovyClasspath = configurations.compileClasspath
+    t.destinationDirectory.set(layout.buildDirectory.dir('tmp/forwardIndyOffVerifierToIndyOn'))
+}
+
+tasks.register('forwardIndyOnVerifierToIndyOff', GroovyCompile) { GroovyCompile t ->
+    t.source = fileTree('src/main/groovy')
+    t.classpath = configurations.compileClasspath
+    t.groovyClasspath = configurations.compileClasspath
+    t.destinationDirectory.set(layout.buildDirectory.dir('tmp/forwardIndyOnVerifierToIndyOff'))
+}
+
+afterEvaluate {
+    tasks.named('indyOffCompile', GroovyCompile).configure {
+        groovyOptions.optimizationOptions.put('indy', false)
+    }
+    tasks.named('forwardIndyOffVerifierToIndyOn', GroovyCompile).configure { GroovyCompile t ->
+        def verifyAction = tasks.named('indyOffCompile', GroovyCompile).get().actions.first()
+        t.actions = []
+        t.doLast(verifyAction)
+        t.doLast {
+            println 'CROSS_GROOVY_PASSED=true'
+        }
+    }
+    tasks.named('forwardIndyOnVerifierToIndyOff', GroovyCompile).configure { GroovyCompile t ->
+        t.groovyOptions.optimizationOptions.put('indy', false)
+        def verifyAction = tasks.named('indyOnCompile', GroovyCompile).get().actions.first()
+        t.actions = []
+        t.doLast(verifyAction)
+        t.doLast {
+            println 'CROSS_GROOVY_PASSED=true'
+        }
+    }
+}

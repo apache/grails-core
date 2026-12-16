@@ -19,6 +19,7 @@
 
 package org.apache.grails.buildsrc
 
+import java.lang.module.ModuleDescriptor
 import java.nio.charset.StandardCharsets
 import java.util.concurrent.atomic.AtomicBoolean
 
@@ -149,28 +150,17 @@ class CompilePlugin implements Plugin<Project> {
                     'Implementation-Version': lookupPropertyByType(project, 'grailsVersion', String),
                     'Implementation-Vendor': 'grails.apache.org'
             )
-            // archiveClassifier is present on the main jar with an empty value, so present alone
-            // would skip Automatic-Module-Name there and only the classified jars would be considered.
-            String classifier = jar.archiveClassifier.getOrNull()
-            if (classifier == null || classifier.isEmpty()) {
-                jar.manifest.attributes('Automatic-Module-Name': automaticModuleName(project))
+            // Only name a main jar after its packages and stable name have been reviewed.
+            if (jar.name == 'jar' && !jar.archiveClassifier.orNull) {
+                String name = project.providers.gradleProperty("grails.automaticModuleName.${project.name}").orNull
+                if (name != null) {
+                    ModuleDescriptor.newAutomaticModule(name) // validate using the JDK's module-name rules
+                    jar.manifest.attributes('Automatic-Module-Name': name)
+                }
             }
             // Explicitly fail since duplicates indicate a double configuration that needs fixed
             jar.duplicatesStrategy = DuplicatesStrategy.FAIL
         }
-    }
-
-    static String automaticModuleName(Project project) {
-        String configuredModuleName = project.findProperty('automaticModuleName') as String
-        if (configuredModuleName) {
-            return configuredModuleName
-        }
-        String groupPrefix = project.group == null ? 'org.apache.grails' : project.group.toString()
-        return "${groupPrefix}.${project.name}"
-                .replace('-', '.')
-                .replaceAll('[^A-Za-z0-9_.]', '.')
-                .replaceAll('\\.+', '.')
-                .replaceAll('^\\.|\\.$', '')
     }
 
     private static void configureCompiler(Project project) {

@@ -199,6 +199,58 @@ class JSONTokenerApiSpec extends Specification {
         '{"name":"Grails"}'            | new JSONObject([name: 'Grails'])   | JSONObject
     }
 
+    void "nextValue converts an unquoted value of up to 1000 characters to a number and keeps a longer one as it is"() {
+        expect:
+        final actual = new JSONTokener(source).nextValue()
+        actual == expected
+        actual.getClass() == type
+
+        where:
+        source                 | expected                         | type
+        '7' * 1000             | new BigInteger('7' * 1000)       | BigInteger
+        '7' * 1001             | '7' * 1001                       | String
+        '-' + '7' * 999        | new BigInteger('-' + '7' * 999)  | BigInteger
+        '-' + '7' * 1000       | '-' + '7' * 1000                 | String
+        '0.' + '5' * 998       | new BigDecimal('0.' + '5' * 998) | BigDecimal
+        '0.' + '5' * 999       | '0.' + '5' * 999                 | String
+        '0' + '7' * 999        | new BigInteger('7' * 999)        | BigInteger
+        '0' + '7' * 1000       | '0' + '7' * 1000                 | String
+        '0' * 999 + '1'        | 1                                | Integer
+        '0' * 1000 + '1'       | '0' * 1000 + '1'                 | String
+        '0x' + '0' * 997 + 'f' | 15                               | Integer
+        '0x' + '0' * 998 + 'f' | '0x' + '0' * 998 + 'f'           | String
+    }
+
+    void "a tokener constructed to convert values of any length converts an unquoted value of more than 1000 characters to a number"() {
+        expect:
+        final actual = new JSONTokener(source, true).nextValue()
+        actual == expected
+        actual.getClass() == type
+
+        where:
+        source                 | expected                         | type
+        '7' * 1001             | new BigInteger('7' * 1001)       | BigInteger
+        '-' + '7' * 1000       | new BigInteger('-' + '7' * 1000) | BigInteger
+        '0.' + '5' * 999       | new BigDecimal('0.' + '5' * 999) | BigDecimal
+        '0x' + '0' * 998 + 'f' | 15                               | Integer
+        '"' + '7' * 1001 + '"' | '7' * 1001                       | String
+    }
+
+    void "a tokener constructed to convert values of any length does so in nested objects and arrays too"() {
+        when:
+        final object = new JSONTokener("{'value': ${'7' * 1001}, 'list': [${'7' * 1001}]}", true).nextValue()
+
+        then:
+        object.get('value') == new BigInteger('7' * 1001)
+        object.getJSONArray('list').get(0) == new BigInteger('7' * 1001)
+    }
+
+    void "a tokener constructed not to convert values of any length keeps a longer one as it is, as the default one does"() {
+        expect:
+        new JSONTokener('7' * 1001, false).nextValue() == '7' * 1001
+        new JSONTokener('7' * 1000, false).nextValue() == new BigInteger('7' * 1000)
+    }
+
     void "missing values are rejected"() {
         when:
         new JSONTokener(source).nextValue()
