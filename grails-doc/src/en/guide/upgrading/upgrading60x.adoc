@@ -1690,3 +1690,7 @@ the login form is itself rejected.
 ==== A where query with a subquery that uses the enclosing alias inside `||` or `&&` compiles
 
 As of Grails 7.0.19, a `where` query such as `name == 'x' || exists(Club.where { id == t.club }.property('name'))`, where `t` is an alias of the enclosing query declared with `def t = Team`, compiles (issue https://github.com/apache/grails-core/issues/17177[#17177]). It failed to compile with a `NullPointerException` from the Groovy class generator, with `||` and `&&` alike and in a method or a static property. An explicit `or { }` or `and { }` block was not affected.
+
+==== A where query beside a variable named like a criterion runs
+
+As of Grails 7.0.19, a variable or parameter named like a criterion, such as `eq`, `or` or `add`, no longer takes the place of that criterion in a `where` query (issue https://github.com/apache/grails-core/issues/17209[#17209]). Such a query failed with a `MissingMethodException` or a `MissingPropertyException` when it used the value of the variable, as in `title == eq`, and in a `@Transactional` or `@ReadOnly` method also when it didn't. A data service `@Where` method with such a parameter failed in the same way. A `@Where` method parameter named `delegate` is still not supported.

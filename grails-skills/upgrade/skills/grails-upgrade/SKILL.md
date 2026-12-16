@@ -1042,6 +1042,10 @@ Grails 7.0.18 manages Log4j 2.25.6, which changes the Java serialized form of `L
   - `authenticationEntryPointBeanClass` applies to the entry point that X.509 keeps when the entry point can be built for the login form. The plugin builds it once at startup, as the default definition does: `auth.loginFormUrl` as the constructor argument, then `ajaxLoginFormUrl`, `forceHttps`, `useForward`, `portMapper`, `portResolver` and `redirectStrategy`, then its initialization. A class with no login-URL constructor or without those properties, such as `Http403ForbiddenEntryPoint`, or one whose constructor, setter or initialization throws for the configured values (a blank or relative `auth.loginFormUrl` for the default class), gives the bare 403 built with no arguments, as before, and the application still starts. A warning in the log names the class and the cause.
   - With `interceptUrlMap` or `Requestmap`, add a rule that permits `/login/**`.
 
+## A where query beside a variable named like a criterion runs
+
+A where query beside a variable or parameter named like a criterion, such as `eq`, now runs where it failed with a `MissingMethodException` or a `MissingPropertyException`: when the query used the variable, in a `@Transactional` or `@ReadOnly` method, and in a data service `@Where` method. A `@Where` parameter named `delegate` is still not supported. Nothing needs to change.
+
 # After the Upgrade
 
 ## Verification Checklist
