@@ -73,7 +73,7 @@ ext {
             'asset-pipeline-bom.version'    : '5.2.3',
             'cas-client-core.version'       : '4.1.1',
             'bootstrap-icons.version'       : '1.13.2',
-            'bootstrap.version'             : '5.3.8',
+            'bootstrap.version'             : '5.3.9',
             'checker-qual.version'          : '3.55.1',
             'commons-codec.version'         : '1.22.1',
             'geb-spock.version'             : '8.0.1',
