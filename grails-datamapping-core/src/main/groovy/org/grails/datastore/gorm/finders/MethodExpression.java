@@ -71,6 +71,16 @@ public abstract class MethodExpression {
         return argumentsRequired;
     }
 
+    /**
+     * Returns the operator type whose argument contract this expression uses.
+     * Negation wrappers delegate to their underlying expression.
+     *
+     * @return The underlying operator type
+     */
+    public Class<? extends MethodExpression> getExpressionType() {
+        return getClass();
+    }
+
     public void convertArguments(PersistentEntity persistentEntity) {
         ConversionService conversionService = persistentEntity
                 .getMappingContext().getConversionService();

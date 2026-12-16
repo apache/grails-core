@@ -209,7 +209,7 @@ public class DynamicFinder implements FinderGrammar {
                     for (String queryParameter : queryParameters) {
                         MethodExpression currentExpression = findMethodExpression(queryParameter);
                         // add to list of expressions
-                        totalRequiredArguments += currentExpression.argumentsRequired;
+                        totalRequiredArguments += currentExpression.getArgumentsRequired();
                         expressions.add(currentExpression);
                     }
                     break;
@@ -340,7 +340,7 @@ public class DynamicFinder implements FinderGrammar {
                         }
 
                         // add to list of expressions
-                        totalRequiredArguments += currentExpression.argumentsRequired;
+                        totalRequiredArguments += requiredArgs;
                         expressions.add(currentExpression);
                     }
                     break;
@@ -735,6 +735,11 @@ public class DynamicFinder implements FinderGrammar {
                 @Override
                 public int getArgumentsRequired() {
                     return finalMe.getArgumentsRequired();
+                }
+
+                @Override
+                public Class<? extends MethodExpression> getExpressionType() {
+                    return finalMe.getExpressionType();
                 }
 
                 @Override

@@ -76,11 +76,39 @@ class DynamicFinderSpec extends Specification {
         "findBy" | "findByActiveIsNull"          | 0          | 1           | "ActiveIsNull"         | ['active']
         "findBy" | "findByActiveIsNotNull"       | 0          | 1           | "ActiveIsNotNull"      | ['active']
         "findBy" | "findByAuthorNot"             | 1          | 1           | "AuthorNot"            | ['author']
+        "findBy" | "findByAgeNotBetweenAndTitle" | 3          | 2           | "AgeNotBetweenAndTitle" | ['age', 'title']
+        "findBy" | "findByTitleOrAgeNotBetween"  | 3          | 2           | "TitleOrAgeNotBetween"  | ['title', 'age']
+        "findBy" | "findByTitleNotIsNullAndAge"  | 1          | 2           | "TitleNotIsNullAndAge"  | ['title', 'age']
     }
 
     void "buildMatchSpec returns null when there are fewer parameters than the expression requires"() {
         expect:
         DynamicFinder.buildMatchSpec("findBy", "findByTitleBetween", 1) == null
+    }
+
+    void 'compound negated finder #methodName requires the delegated argument count'() {
+        expect:
+        DynamicFinder.buildMatchSpec('findBy', methodName, 2) == null
+        DynamicFinder.buildMatchSpec('findBy', methodName, 3).requiredArguments == 3
+        DynamicFinder.buildMatchSpec('findBy', methodName, 4).requiredArguments == 3
+
+        where:
+        methodName << ['findByAgeNotBetweenAndTitle', 'findByTitleOrAgeNotBetween']
+    }
+
+    void 'finder operator #operator exposes its underlying expression type'() {
+        expect:
+        DynamicFinder.buildMatchSpec('findBy', "findByAge${operator}", 2)
+                .methodCallExpressions[0].expressionType == expressionType
+
+        where:
+        operator     | expressionType
+        'InRange'    | MethodExpression.InRange
+        'NotInRange' | MethodExpression.InRange
+        'InList'     | MethodExpression.InList
+        'NotInList'  | MethodExpression.NotInList
+        'NotBetween' | MethodExpression.Between
+        'NotIsNull'  | MethodExpression.IsNull
     }
 
     void "buildMatchSpec returns null when a lone expression's arguments exceed the given parameter count"() {

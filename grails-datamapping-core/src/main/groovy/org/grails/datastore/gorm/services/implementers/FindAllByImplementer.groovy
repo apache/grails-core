@@ -38,13 +38,11 @@ import org.grails.datastore.gorm.finders.MethodExpression
 import org.grails.datastore.gorm.services.transform.ServiceTransformation
 import org.grails.datastore.mapping.core.Ordered
 
-import static org.codehaus.groovy.ast.ClassHelper.MAP_TYPE
 import static org.codehaus.groovy.ast.tools.GeneralUtils.args
 import static org.codehaus.groovy.ast.tools.GeneralUtils.callX
 import static org.codehaus.groovy.ast.tools.GeneralUtils.castX
 import static org.codehaus.groovy.ast.tools.GeneralUtils.constX
 import static org.codehaus.groovy.ast.tools.GeneralUtils.returnS
-import static org.codehaus.groovy.ast.tools.GeneralUtils.stmt
 import static org.codehaus.groovy.ast.tools.GeneralUtils.varX
 import static org.grails.datastore.mapping.reflect.AstUtils.error
 import static org.grails.datastore.mapping.reflect.AstUtils.findAnnotation
@@ -114,9 +112,9 @@ class FindAllByImplementer extends AbstractArrayOrIterableResultImplementer impl
         }
         else {
             if (matchSpec.methodCallExpressions.size() == 1 &&
-                    matchSpec.methodCallExpressions[0] instanceof MethodExpression.InRange &&
-                    parameterCount > 1 && isSubclassOfOrImplementsInterface(parameters[-1].type, Map.name)) {
-                error(abstractMethodNode.declaringClass.module.context, abstractMethodNode, "Cannot implement dynamic finder [$methodName] for domain class [$domainClassNode.name]. A single InRange expression does not support a query-options Map. Use Between with two bounds instead.")
+                    MethodExpression.InRange.isAssignableFrom(matchSpec.methodCallExpressions[0].expressionType) &&
+                    (parameterCount > 1 || findAnnotation(abstractMethodNode, Join) != null)) {
+                error(abstractMethodNode.declaringClass.module.context, abstractMethodNode, "Cannot implement dynamic finder [$methodName] for domain class [$domainClassNode.name]. A single InRange expression does not support a query-options Map, @Join or extra arguments. Use Between with two bounds for query options or @Join.")
                 return
             }
             // validate the properties
@@ -142,6 +140,13 @@ class FindAllByImplementer extends AbstractArrayOrIterableResultImplementer impl
                 parameterIndex += methodExpression.argumentsRequired
             }
 
+            int remainingParameters = parameterCount - parameterIndex
+            if (remainingParameters > 1 ||
+                    (remainingParameters == 1 && !isSubclassOfOrImplementsInterface(parameters[parameterIndex].type, Map.name))) {
+                error(abstractMethodNode.declaringClass.module.context, abstractMethodNode, "Cannot implement dynamic finder [$methodName] for domain class [$domainClassNode.name]. Only one optional query-options Map is allowed after the predicate arguments.")
+                return
+            }
+
             // add a method that invokes list()
             String methodPrefix = getDynamicFinderPrefix()
             String finderCallName = "${methodPrefix}${matchSpec.queryExpression}"
@@ -159,11 +164,16 @@ class FindAllByImplementer extends AbstractArrayOrIterableResultImplementer impl
     }
 
     private boolean isValidFinderParameter(ClassNode domainClassNode, Parameter parameter, MethodExpression methodExpression) {
-        if (methodExpression instanceof MethodExpression.InList || methodExpression instanceof MethodExpression.NotInList) {
+        Class<? extends MethodExpression> expressionType = methodExpression.expressionType
+        if (MethodExpression.InList.isAssignableFrom(expressionType) || MethodExpression.NotInList.isAssignableFrom(expressionType)) {
             return isSubclassOfOrImplementsInterface(parameter.type, Collection.name)
         }
-        if (methodExpression instanceof MethodExpression.InRange) {
+        if (MethodExpression.InRange.isAssignableFrom(expressionType)) {
             return isSubclassOfOrImplementsInterface(parameter.type, Range.name)
+        }
+        ClassNode propertyType = org.grails.datastore.gorm.transform.AstPropertyResolveUtils.getPropertyType(domainClassNode, methodExpression.propertyName)
+        if (propertyType != null && ClassHelper.getWrapper(propertyType) == ClassHelper.getWrapper(parameter.type)) {
+            return true
         }
         return isValidParameter(domainClassNode, parameter, methodExpression.propertyName)
     }
@@ -173,17 +183,11 @@ class FindAllByImplementer extends AbstractArrayOrIterableResultImplementer impl
         AnnotationNode joinAnn = findAnnotation(abstractMethodNode, Join)
         if (joinAnn != null) {
             def joinMap = mapX((joinAnn.getMember('value').text): constX('join'))
-            if (parameters.length > 0) {
-                if (parameters[-1].name == 'args' && parameters[-1].type == MAP_TYPE) {
-                    body.addStatement(
-                            stmt(callX(varX(parameters[-1]), 'put', args(constX('fetch'), joinMap)))
-                    )
-                }
-                else {
-                    argList.addExpression(mapX(fetch: joinMap))
-                }
-            } else {
-
+            if (parameters.length > 0 && isSubclassOfOrImplementsInterface(parameters[-1].type, Map.name)) {
+                argList.expressions.set(parameters.length - 1,
+                        callX(varX(parameters[-1]), 'plus', args(mapX(fetch: joinMap))))
+            }
+            else {
                 argList.addExpression(mapX(fetch: joinMap))
             }
         }
