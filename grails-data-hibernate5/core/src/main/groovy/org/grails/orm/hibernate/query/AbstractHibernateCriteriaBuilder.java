@@ -25,6 +25,7 @@ import java.util.Arrays;
 import java.util.Collection;
 import java.util.Collections;
 import java.util.HashMap;
+import java.util.Iterator;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -1717,10 +1718,12 @@ public abstract class AbstractHibernateCriteriaBuilder extends GroovyObjectSuppo
                 String joinPath = parentAlias != null ? parentAlias + '.' + tokens[i] : associationPath;
                 boolean requestedLeftJoin = isRequestedLeftSortJoin(associationPath);
                 // a right join that a fetch mode replaced is still the join of an order, as it is of criteria on the
-                // association, so that the order keeps its null rows
+                // association, so that the order keeps its null rows. The associations before it are joined as without
+                // the setting, since a left join of a collection there would fetch the collection from the rows that
+                // the right join keeps, and an inner join there keeps the same rows.
                 boolean replacedRightJoin = !(property instanceof ToMany) && supersededJoinTypes.get(associationPath) == JoinType.RIGHT;
-                boolean leftJoin = !replacedRightJoin &&
-                        (requestedLeftJoin || GrailsHibernateUtil.isLeftJoinAssociationSort(property.getOwner()));
+                boolean leftJoin = !replacedRightJoin && (requestedLeftJoin ||
+                        GrailsHibernateUtil.isLeftJoinAssociationSort(property.getOwner()) && !reachesReplacedRightJoin(associationPath, property, tokens, i + 1));
                 CriteriaImpl root = criteria instanceof CriteriaImpl ? (CriteriaImpl) criteria : null;
                 boolean pagedCollection = requestedLeftJoin && property instanceof ToMany && root != null &&
                         (root.getMaxResults() != null || root.getFirstResult() != null && root.getFirstResult() > 0);
@@ -1744,22 +1747,70 @@ public abstract class AbstractHibernateCriteriaBuilder extends GroovyObjectSuppo
     }
 
     /**
+     * Whether an order joins the association at the given path, or an association after it on the path of the
+     * order, with a right join that a fetch mode replaced: whether one of them is an association to a single
+     * instance that the query requested a right join for and then a fetch mode.
+     *
+     * @param associationPath The path of the association from the queried class
+     * @param association The association
+     * @param tokens The path of the order
+     * @param next The index in the path of the order of the token after the association
+     */
+    private boolean reachesReplacedRightJoin(String associationPath, PersistentProperty association, String[] tokens, int next) {
+        String path = associationPath;
+        PersistentProperty property = association;
+        for (int i = next; property instanceof Association && !(property instanceof Embedded); i++) {
+            if (!(property instanceof ToMany) && supersededJoinTypes.get(path) == JoinType.RIGHT) {
+                return true;
+            }
+            PersistentEntity associated = ((Association<?>) property).getAssociatedEntity();
+            property = associated != null && i < tokens.length - 1 ? associated.getPropertyByName(tokens[i]) : null;
+            path = path + '.' + tokens[i];
+        }
+        return false;
+    }
+
+    /**
      * Whether the query fetches a collection whose elements are of the class of the elements of the collection at
      * the given path, other than a collection that the left join of an order of the scroll joins. Hibernate reads
      * the elements of such a collection from the columns of a left join of the collection at the given path that
      * it does not fetch. Whether the left join of an order fetches its collection is what this method decides, so
      * such a collection is left out, and the left joins of the orders of the scroll that join collections of the
-     * same class either all fetch their collections or none does.
+     * same class either all fetch their collections or none does. A collection that an alias of the criteria
+     * joins with a left join without a restriction is fetched too, whatever fetch mode the query requests for it.
      */
     private boolean fetchesCollectionOfSameClass(String associationPath) {
         PersistentEntity elements = getCollectionElements(associationPath);
-        for (String fetched : GrailsHibernateUtil.findFetchedCollections(criteria)) {
+        List<String> fetchedCollections = new ArrayList<>(GrailsHibernateUtil.findFetchedCollections(criteria));
+        fetchedCollections.addAll(findUnrestrictedLeftJoins());
+        for (String fetched : fetchedCollections) {
             PersistentEntity entity = scrolledCollectionJoins.containsKey(fetched) ? null : getCollectionElements(fetched);
             if (elements != null && entity != null && elements.getName().equals(entity.getName())) {
                 return true;
             }
         }
         return false;
+    }
+
+    /**
+     * Returns the paths from the queried class of the associations that the aliases of the criteria join with a
+     * left join that has neither a restriction nor a with-clause. Hibernate fetches a collection through such a join.
+     */
+    private List<String> findUnrestrictedLeftJoins() {
+        List<String> paths = new ArrayList<>();
+        Iterator<CriteriaImpl.Subcriteria> joins = criteria instanceof CriteriaImpl ?
+                ((CriteriaImpl) criteria).iterateSubcriteria() : Collections.emptyIterator();
+        while (joins.hasNext()) {
+            CriteriaImpl.Subcriteria join = joins.next();
+            if (join.getJoinType() == org.hibernate.sql.JoinType.LEFT_OUTER_JOIN && join.getWithClause() == null && !join.hasRestriction()) {
+                for (Map.Entry<String, String> aliased : aliasMap.entrySet()) {
+                    if (aliased.getValue().equals(join.getAlias())) {
+                        paths.add(aliased.getKey());
+                    }
+                }
+            }
+        }
+        return paths;
     }
 
     /**

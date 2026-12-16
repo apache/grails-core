@@ -920,18 +920,44 @@ public abstract class AbstractHibernateQuery extends Query {
             }
             boolean joined = joinsByPath.containsKey(path);
             CriteriaAndAlias join = getOrRegisterJoinAt(path, token);
-            boolean replacedRightJoin = supersededJoinTypes.get(path) == JoinType.RIGHT && !(association instanceof ToMany);
-            if (!joined && (!leftJoin || replacedRightJoin) && !hasRequestedLeftJoinBelow(path)) {
+            if (!joined && (!leftJoin || reachesReplacedRightJoin(path, association, tokens, i + 1)) && !hasRequestedLeftJoinBelow(path)) {
                 // without the leftJoinAssociationSort setting, an association is joined for a sort as it is
                 // for criteria, with an inner join; with it, a right join that a fetch mode replaced is still
                 // the join of the sort, so that the sort keeps its null rows, as criteria on the association do,
-                // except for a collection, whose right join returns the instances of an inner join
+                // except for a collection, whose right join returns the instances of an inner join. The
+                // associations before such a right join are joined as without the setting, since a left join of
+                // a collection there would fetch the collection from the rows that the right join keeps, and an
+                // inner join there keeps the same rows.
                 join.usedByCriteria = true;
             }
             currentAlias = join.alias;
             currentEntity = association.getAssociatedEntity();
         }
         return currentAlias + '.' + tokens[tokens.length - 1];
+    }
+
+    /**
+     * Whether a sort joins the association at the given path, or an association after it on the path of the
+     * sort, with a right join that a fetch mode replaced: whether one of them is an association to a single
+     * instance that the query requested a right join for and then a fetch mode.
+     *
+     * @param associationPath The path of the association from the root entity
+     * @param association The association
+     * @param tokens The path of the sort
+     * @param next The index in the path of the sort of the token after the association
+     */
+    private boolean reachesReplacedRightJoin(String associationPath, PersistentProperty association, String[] tokens, int next) {
+        String path = associationPath;
+        PersistentProperty property = association;
+        for (int i = next; property instanceof Association && !(property instanceof Embedded); i++) {
+            if (!(property instanceof ToMany) && supersededJoinTypes.get(path) == JoinType.RIGHT) {
+                return true;
+            }
+            PersistentEntity associated = ((Association<?>) property).getAssociatedEntity();
+            property = associated != null && i < tokens.length - 1 ? associated.getPropertyByName(tokens[i]) : null;
+            path = path + '.' + tokens[i];
+        }
+        return false;
     }
 
     /**

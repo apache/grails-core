@@ -22,6 +22,7 @@ import jakarta.persistence.criteria.JoinType
 
 import org.hibernate.FetchMode
 import org.hibernate.Hibernate
+import org.hibernate.criterion.CriteriaSpecification
 import spock.lang.AutoCleanup
 import spock.lang.Specification
 
@@ -83,6 +84,28 @@ class AssociationSortReplacedJoinSpec extends Specification {
         true         | 'a criteria query with select'    | { ReplacedJoinSortSquad.createCriteria().list { join('members', JoinType.RIGHT); select('members'); order('members.name') } } || ['C', 'A', 'A', 'B']
     }
 
+    void 'with the setting #leftJoinSort, #query sorted through a right join that a fetch mode replaced after a fetched collection leaves the collection to be read'() {
+        given: 'a squad with a member with a contract and one without, a squad with a member with a contract, a squad without members, and a contract without a member'
+        startDatastore(leftJoinSort)
+        saveSquads()
+        ReplacedJoinSortContract.withTransaction {
+            new ReplacedJoinSortContract(name: 'contract-spare').save(failOnError: true, flush: true)
+        }
+
+        when: 'the query fetches the members and sorts by the names of their contracts'
+        final rows = ReplacedJoinSortSquad.withNewSession { describeSquads(list.call()) }
+
+        then: 'the right join keeps the contract without a member as a null row, and the members of each squad are left to be read and hold all of its members'
+        rows == [A_TO_READ, B_TO_READ, null]
+
+        where:
+        leftJoinSort | query                 | list
+        false        | 'a detached criteria' | { new DetachedCriteria(ReplacedJoinSortSquad).join('members').join('members.contract', JoinType.RIGHT).select('members.contract').list(sort: 'members.contract.name') }
+        true         | 'a detached criteria' | { new DetachedCriteria(ReplacedJoinSortSquad).join('members').join('members.contract', JoinType.RIGHT).select('members.contract').list(sort: 'members.contract.name') }
+        false        | 'a criteria query'    | { ReplacedJoinSortSquad.createCriteria().list { join('members'); join('members.contract', JoinType.RIGHT); select('members.contract'); order('members.contract.name') } }
+        true         | 'a criteria query'    | { ReplacedJoinSortSquad.createCriteria().list { join('members'); join('members.contract', JoinType.RIGHT); select('members.contract'); order('members.contract.name') } }
+    }
+
     void 'with the setting #leftJoinSort, a scroll with #join sorted through the members leaves the members to be read'() {
         given: 'a team with a member with a contract and one without, a team with a member with a contract, and a team without members'
         startDatastore(leftJoinSort)
@@ -132,13 +155,15 @@ class AssociationSortReplacedJoinSpec extends Specification {
         rows == expected
 
         where:
-        leftJoinSort | join                                   | criteria                                                         || expected
-        false        | "join('reserves')"                     | { join('reserves'); order('players.name') }                      || [A_ROSTER, B_ROSTER]
-        true         | "join('reserves')"                     | { join('reserves'); order('players.name') }                      || [C_ROSTER, A_ROSTER, B_ROSTER]
-        false        | "fetchMode('reserves', JOIN)"          | { fetchMode('reserves', FetchMode.JOIN); order('players.name') } || [A_ROSTER, B_ROSTER]
-        true         | "fetchMode('reserves', JOIN)"          | { fetchMode('reserves', FetchMode.JOIN); order('players.name') } || [C_ROSTER, A_ROSTER, B_ROSTER]
-        false        | "join('players') and join('reserves')" | { join('players'); join('reserves'); order('players.name') }     || [A_ROSTER, B_ROSTER]
-        true         | "join('players') and join('reserves')" | { join('players'); join('reserves'); order('players.name') }     || [C_ROSTER, A_ROSTER, B_ROSTER]
+        leftJoinSort | join                                                     | criteria                                                                                                    || expected
+        false        | "join('reserves')"                                       | { join('reserves'); order('players.name') }                                                                 || [A_ROSTER, B_ROSTER]
+        true         | "join('reserves')"                                       | { join('reserves'); order('players.name') }                                                                 || [C_ROSTER, A_ROSTER, B_ROSTER]
+        false        | "fetchMode('reserves', JOIN)"                            | { fetchMode('reserves', FetchMode.JOIN); order('players.name') }                                            || [A_ROSTER, B_ROSTER]
+        true         | "fetchMode('reserves', JOIN)"                            | { fetchMode('reserves', FetchMode.JOIN); order('players.name') }                                            || [C_ROSTER, A_ROSTER, B_ROSTER]
+        false        | "join('players') and join('reserves')"                   | { join('players'); join('reserves'); order('players.name') }                                                || [A_ROSTER, B_ROSTER]
+        true         | "join('players') and join('reserves')"                   | { join('players'); join('reserves'); order('players.name') }                                                || [C_ROSTER, A_ROSTER, B_ROSTER]
+        false        | "createAlias('reserves', LEFT_JOIN) and join('players')" | { createAlias('reserves', 'r', CriteriaSpecification.LEFT_JOIN); join('players'); order('players.name') } || [A_ROSTER, B_ROSTER]
+        true         | "createAlias('reserves', LEFT_JOIN) and join('players')" | { createAlias('reserves', 'r', CriteriaSpecification.LEFT_JOIN); join('players'); order('players.name') } || [C_ROSTER, A_ROSTER, B_ROSTER]
     }
 
     void 'with the setting #leftJoinSort, a scroll with #join sorted through the #sorted fills each collection with all of its own elements'() {
@@ -193,6 +218,14 @@ class AssociationSortReplacedJoinSpec extends Specification {
             a.save(failOnError: true)
             new ReplacedJoinSortSquad(name: 'B').addToMembers(member('b1', true)).save(failOnError: true)
             new ReplacedJoinSortSquad(name: 'C').save(failOnError: true, flush: true)
+        }
+    }
+
+    private static List<Map> describeSquads(List<ReplacedJoinSortSquad> squads) {
+        // whether the query fetched the members of each squad, before the members of any squad are read
+        final initialized = squads.collect { squad -> squad != null && Hibernate.isInitialized(squad.members) }
+        squads.indexed().collect { index, squad ->
+            squad == null ? null : [squad: squad.name, initialized: initialized[index], members: squad.members*.name.sort()]
         }
     }
 
