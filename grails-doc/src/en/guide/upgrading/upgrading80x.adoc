@@ -2912,7 +2912,11 @@ class's ABI, so the difference survived even Gradle's compile-classpath normaliz
 downstream of a jar containing precompiled GSPs missed the build cache.
 
 Grails 8 records a `SOURCE_CHECKSUM` of the page source instead, for pages compiled at build time and at
-runtime alike. Identical sources now compile to identical bytes on every machine.
+runtime alike. A source modification time alone no longer changes the precompiled page's bytes.
+`SOURCE_CHECKSUM` is initialized at class loading time, so a checksum change alone leaves the generated
+class's ABI unchanged. Downstream compilation tasks using ABI-based classpath normalization can therefore
+reuse cached results when the generated API is unchanged. Edits to page directives can still change the
+ABI, and tasks that fingerprint the full classpath can still miss the cache.
 
 Runtime reloading, described in
 <<makingChangesToADeployedApplication,Making Changes to a Deployed Application>>, is unaffected: a page is
