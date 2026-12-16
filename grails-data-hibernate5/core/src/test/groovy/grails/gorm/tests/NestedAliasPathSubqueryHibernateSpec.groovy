@@ -32,7 +32,7 @@ import spock.lang.Issue
 class NestedAliasPathSubqueryHibernateSpec extends GrailsDataTckSpec<GrailsDataHibernate5TckManager> {
 
     void setupSpec() {
-        manager.domainClasses.addAll([Club, Team, RankedClub, RankedTeam])
+        manager.domainClasses.addAll([Club, Team, RankedClub, RankedTeam, RankedPlayer, RankedContract])
     }
 
     void setup() {
@@ -500,6 +500,100 @@ class NestedAliasPathSubqueryHibernateSpec extends GrailsDataTckSpec<GrailsDataH
         names { RankedTeam.where { def t = RankedTeam; rank < sum(rank).of { club.id == t.club.id } }.list() } == ['A', 't1', 't2', 't4']
         names { RankedTeam.where { def t = RankedTeam; rank == max(rank).of { club.name == t.club.name } }.list() } == ['t2', 't4']
     }
+
+    private void rankedPlayers() {
+        rankedTeams()
+        List<RankedTeam> ranked = RankedTeam.list(sort: 'rank')
+        RankedPlayer pa = new RankedPlayer(name: 'pa', age: 20, team: ranked[0]).save(failOnError: true)
+        new RankedPlayer(name: 'pb', age: 30, team: ranked[1]).save(failOnError: true)
+        RankedPlayer pc = new RankedPlayer(name: 'pc', age: 25, team: ranked[2]).save(failOnError: true)
+        new RankedPlayer(name: 'pd', age: 35, team: ranked[3]).save(failOnError: true)
+        new RankedPlayer(name: 'pe', age: 40).save(failOnError: true)
+        new RankedContract(player: pa).save(failOnError: true)
+        new RankedContract(player: pc).save(flush: true, failOnError: true)
+        manager.session.clear()
+    }
+
+    void "an aggregate subquery that names no alias of the enclosing query keeps this_ and the aliases it declares"() {
+        given:
+        rankedTeams()
+
+        expect: 'this_ names the table of the subquery, as it did before aliases were given to subqueries'
+        names { RankedTeam.where { def t = RankedTeam; rank > avg(rank).of { eq('this.name', 't1') } }.list() } == ['A', 'none', 't2', 't4']
+
+        and: 'an alias the subquery declares may have the name that an alias given to a subquery has'
+        names { RankedTeam.where { rank > avg(rank).of { createAlias('club', 'RankedTeam_alias'); eq('RankedTeam_alias.name', 'A') } }.list() } == ['A', 'none', 't2', 't4']
+    }
+
+    void "an alias that an aggregate subquery declares does not reach the statements after it"() {
+        given:
+        rankedTeams()
+
+        expect: 'c is a map in the query, not the alias the subquery declared'
+        names {
+            RankedTeam.where {
+                rank > avg(rank).of { def c = RankedTeam; rank > 0 }
+                Map c = [club: [name: 't4']]
+                name == c.club.name
+            }.list()
+        } == ['t4']
+    }
+
+    void "a notExists subquery compares with a nested path of the enclosing alias of the same entity"() {
+        when:
+        def teams = Team.where {
+            def t = Team
+            notExists(Team.where { club.id == t.club.id && name == 'Arsenal First Team' }.property('id'))
+        }.list()
+
+        then: 'the teams of the club the subquery names are the ones that have a match'
+        teams*.name.sort() == ['United First Team', 'United Reserves']
+    }
+
+    void "a notExists subquery compares with a property of the enclosing alias of the same entity"() {
+        given:
+        rankedTeams()
+
+        expect: 'the team of the highest rank is the one that no other team ranks above'
+        names { RankedTeam.where { def t = RankedTeam; notExists(RankedTeam.where { rank > t.rank }.property('id')) }.list() } == ['none']
+    }
+
+    void "a query with an aggregate subquery of the enclosing alias gives the same rows each time it runs"() {
+        given:
+        rankedTeams()
+        def query = RankedTeam.where { def t = RankedTeam; rank > avg(rank).of { club.name == t.club.name } }
+
+        expect: 'a list, a count and a second list each build the subquery and its joins for their own execution'
+        query.list()*.name.sort() == ['t2', 't4']
+        query.count() == 2
+        query.list()*.name.sort() == ['t2', 't4']
+    }
+
+    void "a path through two associations of the enclosing alias is joined from the enclosing query outward"() {
+        given:
+        rankedPlayers()
+
+        when:
+        def total = RankedPlayer.where { def p = RankedPlayer; exists(RankedClub.where { name == p.team.club.name && name == 'A' }.property('id')) }.count()
+
+        then: 'the join of each association is made, in a count as in a list'
+        total == 2
+        names { RankedPlayer.where { def p = RankedPlayer; exists(RankedClub.where { name == p.team.club.name && name == 'A' }.property('id')) }.list() } == ['pa', 'pb']
+        names { RankedPlayer.where { def p = RankedPlayer; exists(RankedClub.where { id == p.team.club.id && name == 'A' }.property('id')) }.list() } == ['pa', 'pb']
+        names { RankedPlayer.where { def p = RankedPlayer; age > avg(age).of { team.club.id == p.team.club.id } }.list() } == ['pb', 'pd']
+    }
+
+    void "the identifier of an association whose key is in the other table is read through a join"() {
+        given:
+        rankedPlayers()
+
+        when:
+        def total = RankedPlayer.where { def p = RankedPlayer; exists(RankedContract.where { id == p.contract.id }.property('id')) }.count()
+
+        then:
+        total == 2
+        names { RankedPlayer.where { def p = RankedPlayer; exists(RankedContract.where { id == p.contract.id }.property('id')) }.list() } == ['pa', 'pc']
+    }
 }
 
 @Entity
@@ -516,4 +610,24 @@ class RankedTeam {
     static constraints = {
         club nullable: true
     }
+}
+
+@Entity
+class RankedPlayer {
+    String name
+    Integer age
+    RankedTeam team
+    RankedContract contract
+
+    static hasOne = [contract: RankedContract]
+
+    static constraints = {
+        team nullable: true
+        contract nullable: true
+    }
+}
+
+@Entity
+class RankedContract {
+    RankedPlayer player
 }

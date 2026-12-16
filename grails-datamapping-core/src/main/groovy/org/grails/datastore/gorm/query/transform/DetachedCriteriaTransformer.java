@@ -1326,7 +1326,8 @@ public class DetachedCriteriaTransformer extends ClassCodeVisitorSupport {
                 ArgumentListExpression arguments = (ArgumentListExpression) aggregateMethodCall.getArguments();
                 if (arguments.getExpressions().size() == 1 && arguments.getExpression(0) instanceof ClosureExpression) {
                     ClosureExpression ce = (ClosureExpression) arguments.getExpression(0);
-                    transformClosureExpression(this.currentClassNode, ce);
+                    // an alias the closure declares is the subquery's, as for any other subquery: it does not reach the statements after it
+                    inAliasScope(() -> transformClosureExpression(this.currentClassNode, ce));
                     aggregateMethodCall = (MethodCallExpression) aggregateMethodCall.getObjectExpression();
 
                     aggregateFunctionName = AGGREGATE_FUNCTIONS.get(aggregateMethodCall.getMethodAsString());

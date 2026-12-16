@@ -244,6 +244,18 @@ public abstract class AbstractHibernateQuery extends Query {
             Object value = pc.getValue();
             if (value instanceof QueryableCriteria) {
                 setDetachedCriteriaValue((QueryableCriteria) value, pc);
+                try {
+                    final org.hibernate.criterion.Criterion subqueryCriterion = getHibernateCriterionAdapter().toHibernateCriterion(this, criterion, getCurrentAlias());
+                    if (subqueryCriterion != null) {
+                        addToCriteria(subqueryCriterion);
+                    }
+                }
+                finally {
+                    // the criterion belongs to the query that was built once and can run again: the Hibernate subquery, with the joins it
+                    // registered in this execution, is for this execution only
+                    pc.setValue(value);
+                }
+                return;
             } else {
                 if (!(value instanceof DetachedCriteria)) {
                     doTypeConversionIfNeccessary(getEntity(), pc);
@@ -1095,6 +1107,33 @@ public abstract class AbstractHibernateQuery extends Query {
         return propertyPath;
     }
 
+    /**
+     * Whether a comparison of the criteria names the alias of an enclosing query, as {@code t.club.id} does for the alias {@code t}.
+     */
+    static boolean comparesWithAlias(List<Query.Criterion> criteria, String alias) {
+        if (criteria == null) {
+            return false;
+        }
+        String prefix = alias + '.';
+        for (Query.Criterion criterion : criteria) {
+            if (criterion instanceof Query.PropertyComparisonCriterion comparison) {
+                String other = comparison.getOtherProperty();
+                if (other != null && (other.equals(alias) || other.startsWith(prefix))) {
+                    return true;
+                }
+            }
+            else if (criterion instanceof Query.Junction junction) {
+                if (comparesWithAlias(junction.getCriteria(), alias)) {
+                    return true;
+                }
+            }
+            else if (criterion instanceof QueryableCriteria<?> nested && comparesWithAlias(nested.getCriteria(), alias)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
     String getRootAlias() {
         if (criteria != null) {
             return criteria.getAlias();
@@ -1107,17 +1146,28 @@ public abstract class AbstractHibernateQuery extends Query {
         String associationPath = pathFromRoot.substring(0, last);
         String propertyName = pathFromRoot.substring(last + 1);
         PersistentEntity currentEntity = entity;
-        for (String token : associationPath.split("\\.")) {
+        ToOne lastAssociation = null;
+        String[] tokens = associationPath.split("\\.");
+        for (String token : tokens) {
             PersistentProperty persistentProperty = currentEntity != null ? currentEntity.getPropertyByName(token) : null;
             if (!(persistentProperty instanceof ToOne) || persistentProperty instanceof Embedded) {
                 return propertyPath;
             }
-            currentEntity = ((Association) persistentProperty).getAssociatedEntity();
+            lastAssociation = (ToOne) persistentProperty;
+            currentEntity = lastAssociation.getAssociatedEntity();
         }
-        if (currentEntity == null || currentEntity.getIdentity() != null && propertyName.equals(currentEntity.getIdentity().getName())) {
+        // the identifier of an association whose key is in this table is read from it without a join; any other path, the identifier of
+        // an association a table further away or of one whose key is in the other table, needs the joins from this query outward
+        if (currentEntity == null || tokens.length == 1 && lastAssociation != null && !lastAssociation.isForeignKeyInChild() &&
+                currentEntity.getIdentity() != null && propertyName.equals(currentEntity.getIdentity().getName())) {
             return propertyPath;
         }
-        CriteriaAndAlias join = getOrRegisterJoinAt(associationPath, associationPath.substring(associationPath.lastIndexOf('.') + 1));
+        String joinPath = null;
+        CriteriaAndAlias join = null;
+        for (String token : tokens) {
+            joinPath = joinPath == null ? token : joinPath + '.' + token;
+            join = getOrRegisterJoinAt(joinPath, token);
+        }
         return join.alias + '.' + propertyName;
     }
 
