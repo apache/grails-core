@@ -18,15 +18,26 @@
  */
 package org.grails.plugins.web.async
 
+import java.time.Duration
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.RejectedExecutionException
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
 
+import jakarta.servlet.Filter
+import jakarta.servlet.ServletContext
+import jakarta.servlet.ServletRequestListener
+
 import org.springframework.beans.factory.support.BeanRegistryAdapter
 import org.springframework.beans.factory.support.DefaultListableBeanFactory
+import org.springframework.boot.web.servlet.FilterRegistrationBean
+import org.springframework.boot.web.servlet.ServletContextInitializer
+import org.springframework.boot.web.servlet.ServletContextInitializerBeans
+import org.springframework.boot.web.servlet.ServletListenerRegistrationBean
+import org.springframework.core.Ordered
 import org.springframework.core.env.StandardEnvironment
+import org.springframework.mock.env.MockEnvironment
 import org.springframework.core.task.AsyncTaskExecutor
 import org.springframework.core.task.TaskDecorator
 import org.springframework.core.task.SyncTaskExecutor
@@ -42,12 +53,18 @@ import org.springframework.beans.factory.BeanNotOfRequiredTypeException
 
 import grails.async.PromiseFactory
 import grails.async.Promises
+import grails.async.web.StreamItemRenderer
 import grails.async.web.WebPromises
 import grails.events.bus.EventBus
 import org.grails.events.bus.spring.EventBusFactoryBean
 import org.grails.web.servlet.mvc.GrailsWebRequest
 import org.grails.plugins.web.async.mvc.AsyncActionResultTransformer
+import org.grails.plugins.web.async.mvc.DefaultStreamItemRenderer
+import org.grails.plugins.web.async.mvc.JacksonStreamItemRenderer
+import org.grails.plugins.web.async.mvc.PublisherActionResultTransformer
+import reactor.core.publisher.Flux
 
+import spock.lang.Issue
 import spock.lang.Specification
 
 class ControllersAsyncGrailsPluginSpec extends Specification {
@@ -70,6 +87,144 @@ class ControllersAsyncGrailsPluginSpec extends Specification {
         beanFactory.getBeanDefinition('grailsPromiseFactory').beanClassName == PromiseFactory.name
         beanFactory.getBeanDefinition('grailsWebRequestTaskDecorator').beanClassName == TaskDecorator.name
         beanFactory.getBeanDefinition('grailsPromiseExecutor').fallback
+    }
+
+    @Issue('https://github.com/apache/grails-core/issues/15851')
+    void 'the exception filter goes ahead of the filters and leaves the initializers of the application after them'() {
+        given: 'a filter registration and an initializer of another kind of the application'
+        final beanFactory = new DefaultListableBeanFactory()
+        beanFactory.registerSingleton('servletContext', new MockServletContext())
+        final applicationFilter = new FilterRegistrationBean<Filter>({ request, response, chain -> chain.doFilter(request, response) } as Filter)
+        beanFactory.registerSingleton('applicationFilter', applicationFilter)
+        final applicationInitializer = { ServletContext servletContext -> } as ServletContextInitializer
+        beanFactory.registerSingleton('applicationInitializer', applicationInitializer)
+        final registrar = new ControllersAsyncGrailsPlugin().beanRegistrar()
+        new BeanRegistryAdapter(beanFactory, new StandardEnvironment(), registrar.getClass()).register(registrar)
+
+        when: 'Spring Boot puts the initializers in the order it runs them'
+        final initializers = new ServletContextInitializerBeans(beanFactory).toList()
+        final exceptionFilter = beanFactory.getBean('grailsJettyExceptionFilterRegistration')
+
+        then: 'the exception filter is registered first, and the initializer once the filters are'
+        initializers.indexOf(exceptionFilter) == 0
+        initializers.indexOf(applicationFilter) < initializers.indexOf(applicationInitializer)
+
+        and: 'the container is not Jetty'
+        !exceptionFilter.enabled
+    }
+
+    @Issue('https://github.com/apache/grails-core/issues/15851')
+    void 'the request listener goes ahead of the listeners of the application, so the container tells it last that a dispatch has ended'() {
+        given: 'a listener registration of the application ordered ahead of those whose order is not set, and a listener bean'
+        final beanFactory = new DefaultListableBeanFactory()
+        beanFactory.registerSingleton('servletContext', new MockServletContext())
+        final applicationListener = new ServletListenerRegistrationBean<ServletRequestListener>(new ServletRequestListener() {}).tap {
+            order = 0
+        }
+        beanFactory.registerSingleton('applicationListener', applicationListener)
+        final applicationListenerBean = new ServletRequestListener() {}
+        beanFactory.registerSingleton('applicationListenerBean', applicationListenerBean)
+        final registrar = new ControllersAsyncGrailsPlugin().beanRegistrar()
+        new BeanRegistryAdapter(beanFactory, new StandardEnvironment(), registrar.getClass()).register(registrar)
+
+        when: 'Spring Boot puts the initializers in the order it runs them'
+        final initializers = new ServletContextInitializerBeans(beanFactory).toList()
+        final listeners = initializers.findAll { it instanceof ServletListenerRegistrationBean }*.listener
+
+        then: 'the listener of the plugin is registered first'
+        listeners.size() == 3
+        listeners[0] instanceof TaskRequestListener
+        listeners[1].is(applicationListener.listener)
+        listeners[2].is(applicationListenerBean)
+
+        and: 'the exception filter is still registered ahead of it'
+        initializers.indexOf(beanFactory.getBean('grailsJettyExceptionFilterRegistration')) == 0
+    }
+
+    void "beanRegistrar registers the beans that stream a Publisher as server-sent events"() {
+        given:
+        def beanFactory = new DefaultListableBeanFactory()
+        def registrar = new ControllersAsyncGrailsPlugin().beanRegistrar()
+
+        when:
+        new BeanRegistryAdapter(beanFactory, new StandardEnvironment(), registrar.getClass()).register(registrar)
+
+        then:
+        beanFactory.getBeanDefinition('publisherActionResultTransformer').beanClassName == PublisherActionResultTransformer.name
+        beanFactory.getBeanDefinition('defaultStreamItemRenderer').beanClassName == DefaultStreamItemRenderer.name
+        beanFactory.getBeanDefinition('jacksonStreamItemRenderer').beanClassName == JacksonStreamItemRenderer.name
+        beanFactory.getBean('publisherActionResultTransformer', PublisherActionResultTransformer).timeout == null
+    }
+
+    void "the streaming beans are not registered when grails.async.streaming.enabled is false"() {
+        given:
+        def beanFactory = new DefaultListableBeanFactory()
+        def environment = new MockEnvironment().withProperty(ControllersAsyncGrailsPlugin.STREAMING_ENABLED, 'false')
+        def registrar = new ControllersAsyncGrailsPlugin().beanRegistrar()
+
+        when:
+        new BeanRegistryAdapter(beanFactory, environment, registrar.getClass()).register(registrar)
+
+        then:
+        !beanFactory.containsBeanDefinition('publisherActionResultTransformer')
+        !beanFactory.containsBeanDefinition('defaultStreamItemRenderer')
+        !beanFactory.containsBeanDefinition('jacksonStreamItemRenderer')
+        beanFactory.containsBeanDefinition('asyncPromiseResponseActionResultTransformer')
+    }
+
+    void "the transformer streams through every renderer in order with the configured timeout"() {
+        given:
+        def beanFactory = new DefaultListableBeanFactory()
+        def environment = new MockEnvironment().withProperty(ControllersAsyncGrailsPlugin.STREAMING_TIMEOUT, '2m')
+        beanFactory.registerSingleton('shoutingStreamItemRenderer', new ShoutingStreamItemRenderer())
+        def registrar = new ControllersAsyncGrailsPlugin().beanRegistrar()
+        new BeanRegistryAdapter(beanFactory, environment, registrar.getClass()).register(registrar)
+        def request = new MockHttpServletRequest(new MockServletContext())
+        request.asyncSupported = true
+        def response = new MockHttpServletResponse()
+        def webRequest = new GrailsWebRequest(request, response, request.servletContext)
+
+        when:
+        PublisherActionResultTransformer transformer = beanFactory.getBean('publisherActionResultTransformer', PublisherActionResultTransformer)
+        transformer.transformActionResult(webRequest, '/stream/index', Flux.just('hi', [count: 1]))
+
+        then:
+        transformer.timeout == Duration.ofMinutes(2)
+        response.contentAsString == 'data: HI\n\ndata: {"count":1}\n\nevent: complete\ndata: \n\n'
+    }
+
+    void "a renderer that is not Ordered, registered after the plugin's beans, still wins over the built-in ones"() {
+        given:
+        def beanFactory = new DefaultListableBeanFactory()
+        def registrar = new ControllersAsyncGrailsPlugin().beanRegistrar()
+        new BeanRegistryAdapter(beanFactory, new StandardEnvironment(), registrar.getClass()).register(registrar)
+        StreamItemRenderer unordered = { Object item -> item instanceof Map ? 'a map' : null } as StreamItemRenderer
+        beanFactory.registerSingleton('applicationStreamItemRenderer', unordered)
+        def request = new MockHttpServletRequest(new MockServletContext())
+        request.asyncSupported = true
+        def response = new MockHttpServletResponse()
+        def webRequest = new GrailsWebRequest(request, response, request.servletContext)
+
+        when:
+        PublisherActionResultTransformer transformer = beanFactory.getBean('publisherActionResultTransformer', PublisherActionResultTransformer)
+        transformer.transformActionResult(webRequest, '/stream/index', Flux.just([count: 1], 'text', 7))
+
+        then: 'the map goes to the application renderer, the rest to the built-in ones'
+        response.contentAsString == 'data: a map\n\ndata: text\n\ndata: 7\n\nevent: complete\ndata: \n\n'
+    }
+
+    static class ShoutingStreamItemRenderer implements StreamItemRenderer, Ordered {
+
+        @Override
+        String render(Object item) {
+            item instanceof CharSequence ? item.toString().toUpperCase() : null
+        }
+
+        @Override
+        int getOrder() {
+            Ordered.HIGHEST_PRECEDENCE
+        }
+
     }
 
     void 'promise factory uses the application task executor'() {

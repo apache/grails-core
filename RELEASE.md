@@ -162,6 +162,8 @@ After all jar files are verified to be signed by a valid Grails key, we need to 
 
 Further details on the building can be found in the [INSTALL](INSTALL) document.  Otherwise, run the `verify-reproducible.sh` shell script to compare the published jar files to a locally built version of them. 
 
+The release workflow and the verification scripts both build without the Gradle configuration cache (`GRADLE_OPTS` in `release.yml`, `--no-configuration-cache` in the scripts), although `gradle.properties` enables it for every other build. With the configuration cache, Gradle runs the tasks of one project concurrently, so a jar whose content depends on the order of two of its tasks can differ between two builds of the same source. When building a release by hand to compare it, pass `--no-configuration-cache` as well.
+
 If there are any jar file differences, confirm they are relevant by following the following steps: 
 1. Extract the differing jar file using the `etc/bin/extract-build-artifact.sh <jarfilepath from diff.txt>`
 2. In IntelliJ, under `etc/bin/results` there will now be a `firstArtifact` & `secondArtifact` folder. Select them both, right click, and select `Compared Directories`  
@@ -366,7 +368,7 @@ the date you moved the distribution artifacts and report the release.
 
 Publish the released version to [Grails Forge](https://start.grails.org) using [Forge - AWS Elastic Beanstalk Deploy](https://github.com/apache/grails-core/actions/workflows/forge-deploy-aws.yml).
 
-There is one workflow and two choices: **Use workflow from** (the ref to build) and **slot**. The workflow builds the ref you select, so the deployed Forge version is the version on that ref. For a release, select the release tag, for example `v7.0.17`. For a snapshot slot, select the maintenance branch.
+There is one workflow and two choices: **Use workflow from** (the ref to build) and **slot**. A third, optional input, **ref**, is described below. The workflow builds the ref you select, so the deployed Forge version is the version on that ref. For a release, select the release tag, for example `v7.0.17`. For a snapshot slot, select the maintenance branch.
 
 GitHub registers `workflow_dispatch` inputs from the **default branch**. The new `next-snapshot` and `older` choices appear in that UI only after this change is merged up from `7.0.x` through `7.1.x` / `7.2.x` onto the default line. Until then, dispatch from a maintenance branch that already contains the updated workflow file, or package and upload locally as below.
 
@@ -382,15 +384,17 @@ GitHub registers `workflow_dispatch` inputs from the **default branch**. The new
 
 Do not deploy a release slot from its maintenance branch. After the release, that branch has moved on to the next `-SNAPSHOT` version.
 
+A release tag keeps the workflow file it was cut with. When that file can no longer start, for example because it pins an action that has since been removed from the ASF allowlist (the run ends with a startup failure before any job starts), select the default branch under **Use workflow from** and enter the release tag, for example `v7.0.18`, in the optional **ref** input. The workflow file of the default branch then runs, and it checks out and builds the ref you entered, so the deployed Forge version is still the version on that tag.
+
 Forge reports the last supported day of its release line as `endOfSupport` (an ISO `yyyy-MM-dd` date) from `/versions`, and Forge UI uses it to flag deprecated or unsupported Grails versions. The date comes from `grailsEndOfSupport` in the root `gradle.properties` and is checked in per release branch, so keep each branch's own value when merging up. Both release and snapshot builds report it when the property is set. A value that is not a valid date fails the Forge build.
 
-Tags created before the AWS workflow was added (for example `v7.0.16`, `v7.1.6`, `v7.2.3`, and `v8.0.0-M6` or earlier) do not contain the workflow file, so they cannot be selected. Package these locally, then upload to Elastic Beanstalk. From a checkout of that tag, copy `grails-forge/grails-forge-web-netty/aws/` from the matching maintenance branch, then from `grails-forge` run:
+Tags created before the AWS workflow was added (for example `v7.0.16`, `v7.1.6`, `v7.2.3`, and `v8.0.0-M6` or earlier) do not contain the workflow file, so they cannot be selected. Package these locally, then upload to Elastic Beanstalk. These tags use the Micronaut-based Forge. From a checkout of that tag, copy `grails-forge/grails-forge-web-netty/aws/` from the matching maintenance branch, then from `grails-forge` run:
 
 ```bash
 ./gradlew grails-forge-web-netty:awsElasticBeanstalk
 ```
 
-The bundle is `grails-forge-web-netty/build/distributions/grails-forge-web-netty-aws.zip`. See [AWS Elastic Beanstalk Deployment Runbook](grails-forge/docs/aws-elastic-beanstalk.md).
+The bundle for these tags is `grails-forge-web-netty/build/distributions/grails-forge-web-netty-aws.zip`. See [AWS Elastic Beanstalk Deployment Runbook](grails-forge/docs/aws-elastic-beanstalk.md).
 
 (The `release` job in the `Release` workflow includes a step titled `🚀 MANUAL - Deploy Grails Forge` that serves as a reminder to perform the deployment described above.)
 

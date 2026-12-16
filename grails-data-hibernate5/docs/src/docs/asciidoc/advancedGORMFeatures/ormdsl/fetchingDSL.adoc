@@ -147,7 +147,7 @@ class Person {
 }
 ----
 
-Proxies can have confusing behavior when combined with inheritance. Because the proxy is only a subclass of the parent class, any attempt to cast or access data on the subclass will fail. Assuming we have a single `Person` instance with a `Dog` as the `pet`.
+Proxies can have confusing behavior when combined with inheritance. Because the proxy is only a subclass of the parent class, any attempt to cast it to the subclass, or to check it with `instanceof`, will fail. Dynamic Groovy code can still use what the subclass declares once the proxy is initialized: a property or method of `Dog`, a method that `Dog` overrides, and a method added to the metaclass of `Dog` run on the `Dog` behind the proxy, as they do on a `Dog`. Statically compiled code cannot, as it needs the cast. Assuming we have a single `Person` instance with a `Dog` as the `pet`.
 
 The code below will not fail because directly querying the `Pet` table does not require the resulting objects to be proxies because they are not lazy.
 
@@ -181,7 +181,7 @@ def person = Person.where { id == 1 }.join("pet").get()
 assert person.pet instanceof Dog
 ----
 
-In the above example the `pet` association is no longer lazy because it is being retrieved along with the `Person` and thus no proxies are necessary. There are cases when it makes sense for a proxy to be returned, mostly in the case where its impossible to know if the data will be used or not. For those cases in order to access properties of the subclasses, the proxy must be unwrapped. To unwrap a proxy inject an instance of link:../api/org/grails/datastore/mapping/proxy/ProxyHandler.html[ProxyHandler] and pass the proxy to the `unwrap` method.
+In the above example the `pet` association is no longer lazy because it is being retrieved along with the `Person` and thus no proxies are necessary. There are cases when it makes sense for a proxy to be returned, mostly in the case where its impossible to know if the data will be used or not. For those cases, in order to cast the proxy to a subclass, or to access the properties of the subclasses from statically compiled code, the proxy must be unwrapped. To unwrap a proxy inject an instance of link:../api/org/grails/datastore/mapping/proxy/ProxyHandler.html[ProxyHandler] and pass the proxy to the `unwrap` method.
 
 [source,groovy]
 ----

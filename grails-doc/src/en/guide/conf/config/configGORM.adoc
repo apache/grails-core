@@ -43,11 +43,11 @@ grails:
             - com.companyname.someotherpackage
 ----
 
-* `grails.gorm.leftJoinAssociationSort` - If set to `true`, a sort by a property of an association, such as `Book.list(sort: 'author.name')`, joins the association with a left join, so the sort keeps the instances whose association is `null`. By default the association is joined with an inner join, which leaves those instances out. Available with GORM for Hibernate as of Grails 7.0.18.
+* `grails.gorm.leftJoinAssociationSort` - Whether a sort by a property of an association, such as `Book.list(sort: 'author.name')`, joins the association with a left join, so the sort keeps the instances whose association is `null`. It is `true` by default as of Grails 8.1. Set to `false`, the association is joined with an inner join, which leaves those instances out, as it was by default before Grails 8.1, and a warning at startup says that Grails 9 removes the setting. Available with GORM for Hibernate as of Grails 7.0.18.
 
 [source,yaml]
 ----
 grails:
     gorm:
-        leftJoinAssociationSort: true
+        leftJoinAssociationSort: false
 ----

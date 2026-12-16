@@ -41,6 +41,7 @@ class AgentSkillsSpec extends Specification {
             'grails-developer': new File('../../grails-skills/developer/skills/grails-developer'),
             'grails-8-upgrade': new File('../../grails-skills/upgrade-guide-8/skills/grails-8-upgrade'),
             'grails-upgrade': new File('../../grails-skills/upgrade/skills/grails-upgrade'),
+            'grails-ai-developer': new File('../../grails-skills/ai/skills/grails-ai-developer'),
     ]
 
     private static final Map<String, File> EXTRACTED_BY = [
