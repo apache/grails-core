@@ -1921,6 +1921,11 @@ Since 8.0.0, work started during a request, such as `task { }`, a subscriber of 
 - The Mail plugin renders a view in such work as outside a request once the request has completed: in the default locale unless the mail sets one, and a relative view path fails with `IllegalArgumentException`, which the default event bus only logs, so a mail that a subscriber sends is lost. In 8.0.0 and 8.0.1 such a mail failed with Tomcat and Jetty. Undertow clears the attributes of a request when it completes it, so there a relative view path failed too, but the mail was rendered in the locale of the request's `Accept-Language` header. Where a mail sent from a task, a subscriber or an `@Async` method relies on the locale or the controller of the request, take the locale while the request is live and pass it with `locale(...)`, and use an absolute view path.
 - No setting restores the earlier result.
 
+## Jackson 2.23 and 3.3: overlong UTF-8 in JSON
+
+- Jackson 2.23.1 and 3.3.1 fail on JSON bytes that encode a character in more bytes than UTF-8 allows, such as `C0 AF` for `/`, or a code point above `U+10FFFF`. Jackson 2.22.4 and 3.2.4, which Grails 8.0.1 manages, read them. Only JSON that the application reads with Jackson, with a mapper of its own, the `JsonMapper` that Spring Boot configures, or through a library, is affected. Grails binds JSON requests with a parser of its own.
+- Jackson 3 throws a `StreamReadException`, also when it reads such a string into a property of a bean. Jackson 2 throws a `JsonParseException`, which an `ObjectMapper` that reads such a string into a property of a bean wraps in a `JsonMappingException`, as it already did for other invalid UTF-8; `JsonProcessingException` covers both.
+
 # After the Upgrade
 
 ## Verification Checklist

@@ -5567,3 +5567,9 @@ As of Grails 8.0.2, when the async plugin is active, `GrailsWebRequest.lookup()`
 ** work started during a request whose asynchronous processing ends with `complete()` rather than with a dispatch: on Jetty, processing started by a controller's `startAsync()` or by the servlet API's `request.startAsync()`, and on Tomcat, processing started by `request.startAsync()` that completes before the dispatch that started it returns;
 ** on Jetty, work started during a request that sends an error, or that an exception ends, that no error page answers.
 * No setting keeps the earlier result: the web request that `lookup()` returned could no longer reach its request.
+
+==== Jackson 2.23 and 3.3 reject overlong UTF-8 in JSON
+
+Grails 8.0.2 manages Jackson 2.23.1 and Jackson 3.3.1, which fail on JSON bytes that encode a character in more bytes than UTF-8 allows, such as `C0 AF` for `/`, or that encode a code point above `U+10FFFF`. Jackson 2.22.4 and 3.2.4, which Grails 8.0.1 manages, read them without an error. This affects only JSON that an application reads with Jackson, with a mapper of its own, the `JsonMapper` that Spring Boot configures, or through a library. Grails binds JSON requests with a parser of its own.
+
+Jackson 3 throws a `StreamReadException`, also when a `JsonMapper` reads a string with such bytes into a property of a bean. Jackson 2 throws a `JsonParseException`. When an `ObjectMapper` of Jackson 2 reads a string with such bytes into a property of a bean, it wraps the `JsonParseException` in a `JsonMappingException`, as it already did for other invalid UTF-8. A `catch` of `JsonProcessingException` covers both Jackson 2 exceptions.
