@@ -1648,3 +1648,45 @@ A comparison against a subquery that returns no row matches no row, as in SQL, w
 ==== URL generation with optional extensions
 
 When a mapping ends in an optional extension such as `(.$format)?`, Grails now encodes the captured path values and the format in generated links. A `?` or `#` in a value stays in the path. Pass the original value to the link generator, for example `a b` instead of `a%20b`. An existing percent sign is encoded as `%25`, so the latter produces `a%2520b`. Supply query parameters separately. There is no compatibility setting because these captures follow the same encoding rules as ordinary path values.
+
+==== A Request Without a Certificate Reaches the Login Form With X.509 (Spring Security Core)
+
+With `grails.plugin.springsecurity.useX509` and the default `x509.continueFilterChainOnUnsuccessfulAuthentication` of `true`,
+the plugin used to leave the entry point of the X.509 configuration, a bare 403, in place. A request that needs authentication
+and has no usable certificate was answered with 403. It is now answered like any other unauthenticated request: with a 302 to
+`/login/auth`, or to `/login/authAjax` for an Ajax request. This changes two results with the default:
+
+* A request without a certificate that needs authentication: 403 before, 302 to the login form now.
+* A request with a certificate that maps to no user, on a URL that needs authentication: 403 before, 302 to the login form now.
+
+A request with a certificate that maps to a user, a request with a certificate on a URL that needs a role the user lacks (403, and
+the forward to `/login/denied`), and the requests of an application with `x509.continueFilterChainOnUnsuccessfulAuthentication`
+set to `false` are unchanged.
+
+To keep the earlier result, define the entry point in `grails-app/conf/spring/resources.groovy`:
+
+[source,groovy]
+----
+import org.springframework.security.web.authentication.Http403ForbiddenEntryPoint
+
+beans = {
+    authenticationEntryPoint(Http403ForbiddenEntryPoint)
+}
+----
+
+Setting `x509.continueFilterChainOnUnsuccessfulAuthentication` to `false` is not the same. With `false`, a certificate that fails
+authentication is rethrown by the X.509 filter, which runs before the exception translation filter, so the request ends in a
+server error on every URL, public ones included, while the earlier default answered 403 on a secured URL and served public pages.
+
+Two more consequences:
+
+* `authenticationEntryPointBeanClass` applies to the entry point that X.509 keeps when it continues the filter chain, if Spring can create
+it for the login form. The plugin defines it as the default definition is defined, with `auth.loginFormUrl` as the constructor argument and the
+properties `ajaxLoginFormUrl`, `forceHttps`, `useForward`, `portMapper`, `portResolver` and `redirectStrategy`, and Spring creates it with the beans
+of the application when the entry point is first needed. A class that has no constructor of the login URL or lacks those properties, such as
+`Http403ForbiddenEntryPoint` itself, or a class whose constructor, setter or initialization throws for the configured values, such as
+a blank or relative `auth.loginFormUrl` for the default class, gets the entry point built with no arguments, as the X.509
+configuration always built it, so an application that started before still starts and answers 403 as before. A warning in the log
+names the bean and the cause.
+* An application that restricts URLs with `interceptUrlMap` or `Requestmap` needs a rule that permits `/login/**`, or the redirect to
+the login form is itself rejected.
