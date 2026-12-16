@@ -76,6 +76,24 @@ class GroupedCriteriaTotalCountSpec extends GrailsDataTckSpec<GrailsDataHibernat
         total == 2
     }
 
+    @spock.lang.Unroll
+    void "totalCount of a grouped criteria in a session with the flush mode #mode does not flush a change of a managed instance"() {
+        given: 'a session that flushes only as the mode says, and the only instance of the group c, loaded and managed by it'
+        manager.hibernateSession.setHibernateFlushMode(mode)
+        GroupedCountItem item = GroupedCountItem.findByCity('c')
+
+        when: 'a page of the groups is read, the instance moves to the group a, and the total is read'
+        def page = pageOfCities()
+        item.city = 'a'
+        int total = page.totalCount
+
+        then: 'the page does not flush in this mode, so neither does the count: the groups are still a, b and c'
+        total == 3
+
+        where:
+        mode << [org.hibernate.FlushMode.COMMIT, org.hibernate.FlushMode.MANUAL]
+    }
+
     void "totalCount of a grouped criteria outside a transaction does not write a change of a managed instance"() {
         given: 'rows that a transaction of their own committed'
         int total = -1
