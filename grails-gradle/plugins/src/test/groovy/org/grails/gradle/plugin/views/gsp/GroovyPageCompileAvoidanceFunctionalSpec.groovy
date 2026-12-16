@@ -918,6 +918,37 @@ class GroovyPageCompileAvoidanceFunctionalSpec extends GradleSpecification {
         result.task(':compileGroovyPages').outcome == TaskOutcome.SUCCESS
     }
 
+    def "a library of the build registering a CharsetProvider has project libraries compared by content"() {
+        given: 'a library registering a CharsetProvider service'
+        projectWithLibraries()
+        write('stamps/src/main/resources/META-INF/services/java.nio.charset.spi.CharsetProvider', 'demo.CustomCharsetProvider')
+        compile('compileGroovyPages')
+
+        when: 'a method body in a sibling project library changes'
+        write('shelves/src/main/groovy/Rack.groovy', "class Rack { String label() { 'another rack' } }")
+        BuildResult result = compile('compileGroovyPages')
+
+        then:
+        result.task(':shelves:compileGroovy').outcome == TaskOutcome.SUCCESS
+        result.task(':compileGroovyPages').outcome == TaskOutcome.SUCCESS
+    }
+
+    def "non-page files under src/main/webapp are not scanned for type-checking extensions"() {
+        given: 'a webapp page alongside a static non-page file containing TypeChecked extensions text'
+        projectWithLibraries()
+        write('src/main/webapp/index.gsp', 'a webapp page')
+        write('src/main/webapp/downloads/readme.txt', '@TypeChecked(extensions = "checks/rules.txt")')
+        compile('compileWebappGroovyPages')
+
+        when: 'a method body in a project library changes'
+        write('shelves/src/main/groovy/Rack.groovy', "class Rack { String label() { 'another rack' } }")
+        BuildResult result = compile('compileWebappGroovyPages')
+
+        then: 'the static file did not trigger content fallback, so webapp pages stay up to date'
+        result.task(':shelves:compileGroovy').outcome == TaskOutcome.SUCCESS
+        result.task(':compileWebappGroovyPages').outcome == TaskOutcome.UP_TO_DATE
+    }
+
     def "moving a class between libraries of the build across an external library compiles the pages again"() {
         given: 'two project library directories separated by an external library on the classpath'
         projectWithLibraries()

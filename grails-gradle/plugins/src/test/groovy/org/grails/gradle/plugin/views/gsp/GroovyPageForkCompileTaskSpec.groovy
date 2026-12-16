@@ -18,9 +18,14 @@
  */
 package org.grails.gradle.plugin.views.gsp
 
+import java.nio.charset.StandardCharsets
+import java.util.zip.ZipEntry
+import java.util.zip.ZipOutputStream
+
 import org.gradle.api.Project
 import org.gradle.testfixtures.ProjectBuilder
 import spock.lang.Specification
+import spock.lang.TempDir
 
 /**
  * Covers the inputs a page compilation the build registers itself is fingerprinted by.
@@ -28,6 +33,9 @@ import spock.lang.Specification
  * @since 9.0
  */
 class GroovyPageForkCompileTaskSpec extends Specification {
+
+    @TempDir
+    File tempDir
 
     void 'a task without a classpath has no libraries, and no order of them, to compare'() {
         given:
@@ -43,5 +51,77 @@ class GroovyPageForkCompileTaskSpec extends Specification {
             task.classpathLayout == []
             task.libraryGaps == []
             task.projectLibraryFiles == []
+    }
+
+    void 'large resources in project libraries and archives are streamed into digests accurately'() {
+        given:
+            Project project = ProjectBuilder.builder().withProjectDir(tempDir).build()
+            project.pluginManager.apply('groovy')
+            GroovyPageForkCompileTask task = project.tasks.register('compilePages', GroovyPageForkCompileTask).get()
+            File dirLib = new File(tempDir, 'dir-lib')
+            File resource = new File(dirLib, 'data/large.dat')
+            resource.parentFile.mkdirs()
+            byte[] payload = new byte[32768]
+            Arrays.fill(payload, (byte) 'a')
+            resource.bytes = payload
+
+            File jarLib = new File(tempDir, 'jar-lib.jar')
+            writeZip(jarLib, ['data/large.dat': payload, 'example/Model.class': 'v1'.getBytes(StandardCharsets.UTF_8)])
+
+            task.projectLibraries.from(dirLib, jarLib)
+            task.classpath = project.files(dirLib, jarLib)
+            List<String> before = task.projectLibraryFiles
+
+        when: 'a byte past the first buffer chunk changes in both the directory resource and the archive entry'
+            byte[] updated = payload.clone()
+            updated[20000] = (byte) 'b'
+            resource.bytes = updated
+            writeZip(jarLib, ['data/large.dat': updated, 'example/Model.class': 'v1'.getBytes(StandardCharsets.UTF_8)])
+            List<String> after = task.projectLibraryFiles
+
+        then: 'both entry digests change'
+            before.size() == 2
+            after.size() == 2
+            after[0] != before[0]
+            after[1] != before[1]
+    }
+
+    void 'a CharsetProvider registration triggers content digests for class files in project libraries'() {
+        given:
+            Project project = ProjectBuilder.builder().withProjectDir(tempDir).build()
+            project.pluginManager.apply('groovy')
+            GroovyPageForkCompileTask task = project.tasks.register('compilePages', GroovyPageForkCompileTask).get()
+            File providerJar = new File(tempDir, 'provider.jar')
+            File siblingJar = new File(tempDir, 'sibling.jar')
+            writeZip(providerJar, [
+                    'META-INF/services/java.nio.charset.spi.CharsetProvider': 'demo.CustomCharsetProvider'.getBytes(StandardCharsets.UTF_8),
+                    'demo/CustomCharsetProvider.class': 'body-v1'.getBytes(StandardCharsets.UTF_8)
+            ])
+            writeZip(siblingJar, [
+                    'example/Helper.class': 'helper-v1'.getBytes(StandardCharsets.UTF_8)
+            ])
+            task.projectLibraries.from(providerJar, siblingJar)
+            task.classpath = project.files(providerJar, siblingJar)
+            List<String> before = task.projectLibraryFiles
+
+        when: 'only class bytes change in the sibling library'
+            writeZip(siblingJar, [
+                    'example/Helper.class': 'helper-v2'.getBytes(StandardCharsets.UTF_8)
+            ])
+            List<String> after = task.projectLibraryFiles
+
+        then: 'the sibling library digest changes'
+            after[0] == before[0]
+            after[1] != before[1]
+    }
+
+    private static void writeZip(File target, Map<String, byte[]> entries) {
+        try (ZipOutputStream out = new ZipOutputStream(new FileOutputStream(target))) {
+            entries.each { String name, byte[] bytes ->
+                out.putNextEntry(new ZipEntry(name))
+                out.write(bytes)
+                out.closeEntry()
+            }
+        }
     }
 }

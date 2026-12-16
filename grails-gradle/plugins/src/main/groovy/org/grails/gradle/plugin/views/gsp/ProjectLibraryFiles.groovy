@@ -41,6 +41,12 @@ class ProjectLibraryFiles {
     /** Registers the global AST transformations of a library, which run on every page. */
     private static final String TRANSFORMATION_REGISTRATION = 'META-INF/services/org.codehaus.groovy.transform.ASTTransformation'
 
+    /** Registers custom charsets, which run while the page compiler decodes pages. */
+    private static final String CHARSET_PROVIDER_REGISTRATION = 'META-INF/services/java.nio.charset.spi.CharsetProvider'
+
+    /** Buffer size used when streaming files and archive entries into digests. */
+    private static final int STREAM_BUFFER_SIZE = 8192
+
     /** Registers Groovy extension modules, which can declare a {@code moduleFactory} that runs while pages compile. */
     private static final Set<String> EXTENSION_MODULE_DESCRIPTORS = [
             'META-INF/groovy/org.codehaus.groovy.runtime.ExtensionModule',
@@ -106,21 +112,25 @@ class ProjectLibraryFiles {
 
     private static boolean hasCompileTimeCode(File library, String compilerClassPath) {
         boolean found = false
-        eachFile(library) { String path, Closure<byte[]> content ->
+        eachFile(library) { String path, Closure<InputStream> content ->
             if (found) {
                 return
             }
             if (path == TRANSFORMATION_REGISTRATION ||
+                    path == CHARSET_PROVIDER_REGISTRATION ||
                     isCompilerClass(path, compilerClassPath) ||
                     isGroovyScript(path)) {
                 found = true
             }
             else if (EXTENSION_MODULE_DESCRIPTORS.contains(path)) {
-                found = declaresModuleFactory(content.call())
+                found = declaresModuleFactory(content)
             }
             else if (path.endsWith('.class')) {
                 // a class file keeps the names it refers to in a form that reads as ASCII
-                String constants = new String(content.call(), StandardCharsets.ISO_8859_1)
+                String constants
+                try (InputStream input = content.call()) {
+                    constants = new String(input.readAllBytes(), StandardCharsets.ISO_8859_1)
+                }
                 found = COMPILE_TIME_TYPES.any { String type -> constants.contains(type) }
             }
         }
@@ -145,10 +155,10 @@ class ProjectLibraryFiles {
         GROOVY_SCRIPT_EXTENSIONS.any { String ext -> path.endsWith(ext) }
     }
 
-    private static boolean declaresModuleFactory(byte[] bytes) {
+    private static boolean declaresModuleFactory(Closure<InputStream> content) {
         Properties properties = new Properties()
-        try {
-            properties.load(new ByteArrayInputStream(bytes))
+        try (InputStream input = content.call()) {
+            properties.load(input)
         }
         catch (IOException | IllegalArgumentException ignored) {
             return true
@@ -166,12 +176,21 @@ class ProjectLibraryFiles {
     private static String digestOf(File library, boolean all) {
         boolean includeAll = all || (library.isFile() && !isAbiArchive(library))
         MessageDigest digest = MessageDigest.getInstance('SHA-256')
-        eachFile(library) { String path, Closure<byte[]> content ->
+        byte[] buffer = new byte[STREAM_BUFFER_SIZE]
+        eachFile(library) { String path, Closure<InputStream> content ->
             if (includeAll || isReadByCompilation(path)) {
-                byte[] bytes = content.call()
-                // the length keeps one file's content from reading as the next one's name
-                digest.update("file\n${path}\n${bytes.length}\n".toString().getBytes(StandardCharsets.UTF_8))
-                digest.update(bytes)
+                MessageDigest entryDigest = MessageDigest.getInstance('SHA-256')
+                long length = 0L
+                try (InputStream input = content.call()) {
+                    int read
+                    while ((read = input.read(buffer)) != -1) {
+                        entryDigest.update(buffer, 0, read)
+                        length += read
+                    }
+                }
+                // the length and per-entry digest keep one entry's content from reading as the next one's name
+                digest.update("file\n${path}\n${length}\n".toString().getBytes(StandardCharsets.UTF_8))
+                digest.update(entryDigest.digest())
             }
             else if (path.endsWith('.class')) {
                 // keep class membership per entry so moving a class across an external library invalidates the task
@@ -197,18 +216,18 @@ class ProjectLibraryFiles {
                     files.put(library.toPath().relativize(file.toPath()).toString().replace(File.separatorChar, '/' as char), file)
                 }
             }
-            files.each { String path, File file -> visitor.call(path, { -> file.bytes }) }
+            files.each { String path, File file -> visitor.call(path, { -> new FileInputStream(file) }) }
         }
         else if (library.isFile()) {
             try (ZipFile archive = new ZipFile(library)) {
                 archive.entries().toList()
                         .findAll { ZipEntry entry -> !entry.directory }
                         .sort { ZipEntry entry -> entry.name }
-                        .each { ZipEntry entry -> visitor.call(entry.name, { -> archive.getInputStream(entry).bytes }) }
+                        .each { ZipEntry entry -> visitor.call(entry.name, { -> archive.getInputStream(entry) }) }
             }
             catch (ZipException ignored) {
                 // not an archive: the file itself is all there is to compare
-                visitor.call(library.name, { -> library.bytes })
+                visitor.call(library.name, { -> new FileInputStream(library) })
             }
         }
     }

@@ -314,7 +314,9 @@ abstract class GroovyPageForkCompileTask extends AbstractCompile {
 
     /** Whether any page being compiled names Groovy type-checking extensions, which can load arbitrary resource paths. */
     private boolean hasTypeCheckingExtensionPages() {
-        Set<File> pages = new LinkedHashSet<>(getSource().files)
+        Set<File> pages = new LinkedHashSet<>(getSource().matching { PatternFilterable files ->
+            files.include('**/*.' + fileExtension)
+        }.files)
         if (srcDir.isPresent()) {
             pages.addAll(getAllPages().files)
         }
