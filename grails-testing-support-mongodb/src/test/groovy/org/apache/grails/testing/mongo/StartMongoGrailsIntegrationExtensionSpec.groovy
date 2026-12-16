@@ -71,6 +71,21 @@ class StartMongoGrailsIntegrationExtensionSpec extends Specification {
         }
     '''
 
+    // @Integration is not inherited, so a subclass of an annotated base specification does not carry it itself
+    private static final String SUBCLASS_SPECIFICATIONS = '''
+        @Integration
+        abstract class AbstractIntegrationSpec extends Specification {
+        }
+
+        class SubclassSpec extends AbstractIntegrationSpec {
+
+            void 'is an integration specification through its base specification'() {
+                expect:
+                true
+            }
+        }
+    '''
+
     MongoContainerHolder holder = new MongoContainerHolder(AbstractMongoGrailsExtension.desiredMongoDockerName)
     StartMongoGrailsIntegrationExtension extension = new StartMongoGrailsIntegrationExtension()
 
@@ -134,21 +149,18 @@ class StartMongoGrailsIntegrationExtensionSpec extends Specification {
         System.setProperty('is.grails.integration.test', 'true')
         System.setProperty('mongodbUseRunningServer', 'true')
 
-        when: 'Spock runs an integration specification and a specification that needs no MongoDB'
-        final results = runIntegrationTests(RUNNING_SERVER_SPECIFICATIONS)
+        when: 'Spock runs an integration specification, a subclass of an abstract integration specification and a specification that needs no MongoDB'
+        final results = runIntegrationTests(RUNNING_SERVER_SPECIFICATIONS + SUBCLASS_SPECIFICATIONS)
 
         then: 'the specification that needs no MongoDB passes'
         results.testsSucceededCount == 1
         results.testsFailedCount == 0
 
-        and: 'the integration specification fails before the driver can reach another server that a configured URL lists'
-        with(results.containerEvents().failed().list()) {
-            size() == 1
-            first().testDescriptor.displayName == 'ApplicationSpec'
-            with(first().getRequiredPayload(TestExecutionResult).throwable.get()) {
-                it instanceof IllegalStateException
-                message == 'The integration tests use the MongoDB on localhost:27017, as the mongodbUseRunningServer system property is true, but nothing listens there. Start MongoDB on localhost:27017, or leave the property unset to have a container started.'
-            }
+        and: 'both integration specifications fail before the driver can reach another server that a configured URL lists'
+        with(failures(results)) {
+            keySet() == ['ApplicationSpec', 'SubclassSpec'] as Set
+            values()*.class.toSet() == [IllegalStateException] as Set
+            values()*.message.toSet() == ['The integration tests use the MongoDB on localhost:27017, as the mongodbUseRunningServer system property is true, but nothing listens there. Start MongoDB on localhost:27017, or leave the property unset to have a container started.'] as Set
         }
 
         and: 'no container is started'
@@ -217,22 +229,19 @@ class StartMongoGrailsIntegrationExtensionSpec extends Specification {
         System.setProperty('is.grails.integration.test', 'true')
         System.setProperty(AbstractMongoGrailsExtension.MONGO_VERSION_PROPERTY, 'no such version')
 
-        when: 'Spock runs an integration specification and a specification that needs no MongoDB'
-        final results = runIntegrationTests()
+        when: 'Spock runs an integration specification, a subclass of an abstract integration specification and a specification that needs no MongoDB'
+        final results = runIntegrationTests(SPECIFICATIONS + SUBCLASS_SPECIFICATIONS)
 
         then: 'the specification that needs no MongoDB passes'
         results.testsSucceededCount == 1
         results.testsFailedCount == 0
 
-        and: 'the integration specification fails with why MongoDB is missing'
-        with(results.containerEvents().failed().list()) {
-            size() == 1
-            first().testDescriptor.displayName == 'ApplicationSpec'
-            with(first().getRequiredPayload(TestExecutionResult).throwable.get()) {
-                it instanceof IllegalStateException
-                message == 'The MongoDB container for the integration tests could not be started. Make Docker available, or set the mongodbUseRunningServer system property to true to use a MongoDB on localhost:27017.'
-                cause
-            }
+        and: 'both integration specifications fail with why MongoDB is missing'
+        with(failures(results)) {
+            keySet() == ['ApplicationSpec', 'SubclassSpec'] as Set
+            values()*.class.toSet() == [IllegalStateException] as Set
+            values()*.message.toSet() == ['The MongoDB container for the integration tests could not be started. Make Docker available, or set the mongodbUseRunningServer system property to true to use a MongoDB on localhost:27017.'] as Set
+            values()*.cause.every()
         }
     }
 
@@ -263,5 +272,14 @@ class StartMongoGrailsIntegrationExtensionSpec extends Specification {
         runner.addClassImport('grails.testing.mixin.integration.Integration')
         runner.addClassImport(StartMongoGrailsIntegrationExtension)
         runner.runWithImports(specifications)
+    }
+
+    /**
+     * The exceptions that failed the specifications of a run, by the name of the specification
+     */
+    private static Map<String, Throwable> failures(EmbeddedSpecRunner.SummarizedEngineExecutionResults results) {
+        results.containerEvents().failed().list().collectEntries { event ->
+            [(event.testDescriptor.displayName): event.getRequiredPayload(TestExecutionResult).throwable.get()]
+        }
     }
 }

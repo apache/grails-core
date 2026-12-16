@@ -102,6 +102,39 @@ class MongoIntegrationTestInitializerSpec extends Specification {
         environment.getProperty('grails.mongodb.url') == null
     }
 
+    void 'a placeholder in the URL under #key is resolved with the value set for the environment of the tests before its default, as Grails resolves it'() {
+        given: 'an integration test run in the test environment that uses the MongoDB on localhost:27017'
+        System.setProperty('grails.env', 'test')
+        startIntegrationTestRun()
+
+        when: 'the URL has placeholders with defaults, and the configuration sets the database only for the test environment, as in application.properties'
+        val environment = runApplication([(key): 'mongodb://${db.host:db.example.com}/${db.name:development}',
+                                          'environments.test.db.name': 'integration'])
+
+        then: 'the URL is pointed at the server, with the database of the test environment'
+        environment.getProperty('grails.mongodb.url') == 'mongodb://localhost:27017/integration'
+
+        where:
+        key << ['grails.mongodb.url', 'environments.test.grails.mongodb.url']
+    }
+
+    void 'a URL under #key whose host the configuration sets for the environment of the tests to the MongoDB already running on localhost:27017 is left to Grails'() {
+        given: 'an integration test run in the test environment that uses the MongoDB on localhost:27017'
+        System.setProperty('grails.env', 'test')
+        startIntegrationTestRun()
+
+        when: 'the URL has placeholders with defaults and credentials, and the configuration sets the host and the database only for the test environment'
+        val environment = runApplication([(key): 'mongodb://root:secret@${db.host:db.example.com}/${db.name:development}?authSource=admin',
+                                          'environments.test.db.host': 'localhost',
+                                          'environments.test.db.name': 'integration'])
+
+        then: 'no URL is put in front of it, so Grails reads it with the credentials and with the values of the test environment'
+        !environment.propertySources.contains(MongoIntegrationTestInitializer.PROPERTY_SOURCE_NAME)
+
+        where:
+        key << ['grails.mongodb.url', 'environments.test.grails.mongodb.url']
+    }
+
     void 'a URL set for every environment is pointed at the server in place of the one set for the environment of the tests, as Grails reads the first'() {
         given: 'an integration test run in the test environment that uses the MongoDB on localhost:27017'
         System.setProperty('grails.env', 'test')
@@ -215,6 +248,14 @@ class MongoIntegrationTestInitializerSpec extends Specification {
 
         then: 'the container is given with the database of that URL'
         forTests.getProperty('grails.mongodb.url') == "${server}/app3"
+
+        when: 'the URL has placeholders with defaults, and the configuration sets their values only for the test environment'
+        val placeholders = runApplication(['environments.test.grails.mongodb.url': 'mongodb://${db.host:db.example.com}/${db.name:development}',
+                                           'environments.test.db.host': 'localhost',
+                                           'environments.test.db.name': 'integration'])
+
+        then: 'the container is given with the database of the test environment'
+        placeholders.getProperty('grails.mongodb.url') == "${server}/integration"
 
         when: 'the configuration sets an empty URL next to a URL for the test environment, which Grails does not read'
         val empty = runApplication(['grails.mongodb.url': '',

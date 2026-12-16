@@ -105,7 +105,7 @@ For a single run, give it on the command line with the `grails.` prefix, which t
 ./gradlew integrationTest -Dgrails.mongodbUseRunningServer=true
 ----
 
-Since Grails 7.0.18, if the container cannot be started, for example because Docker is not available, every specification annotated with `@Integration` fails with the reason, and the other specifications still run. With `mongodbUseRunningServer`, they fail the same way when nothing listens on `localhost:27017` as the test run starts, so that the tests do not reach another member of a replica set that the configured URL lists next to `localhost:27017`.
+Since Grails 7.0.18, if the container cannot be started, for example because Docker is not available, every specification annotated with `@Integration` fails with the reason, and the other specifications still run. Since Grails 9.0.0, a specification that extends a specification annotated with `@Integration` fails as well. With `mongodbUseRunningServer`, they fail the same way when nothing listens on `localhost:27017` as the test run starts, so that the tests do not reach another member of a replica set that the configured URL lists next to `localhost:27017`.
 
 == MongoDB Container Version
 

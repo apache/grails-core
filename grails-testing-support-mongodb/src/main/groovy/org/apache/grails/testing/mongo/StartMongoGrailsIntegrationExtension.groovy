@@ -37,7 +37,8 @@ import org.testcontainers.utility.DockerImageName
  *
  * <p>If the container cannot be started, for example because Docker is not available, or if nothing listens on
  * {@code localhost:27017} when the {@code mongodbUseRunningServer} system property asks for the MongoDB there, the
- * specifications annotated with {@code @Integration} fail with the reason, and the other specifications still run.</p>
+ * specifications annotated with {@code @Integration}, and those that extend one, fail with the reason, and the other
+ * specifications still run.</p>
  *
  * @since 7.0.0
  * @author James Daugherty
@@ -48,8 +49,9 @@ class StartMongoGrailsIntegrationExtension extends AbstractMongoGrailsExtension 
      * The system property that, set to {@code true}, has the integration tests use the MongoDB listening on
      * {@code localhost:27017} instead of a container, such as where Docker is not available. A container is started
      * otherwise, even when MongoDB listens there, as that server can hold data the tests must not change. When nothing
-     * listens there, the specifications annotated with {@code @Integration} fail, as the driver could otherwise reach
-     * another member of a replica set that a configured URL lists next to {@code localhost:27017}.
+     * listens there, the specifications annotated with {@code @Integration}, and those that extend one, fail, as the
+     * driver could otherwise reach another member of a replica set that a configured URL lists next to
+     * {@code localhost:27017}.
      *
      * @since 9.0.0
      */
@@ -110,16 +112,19 @@ class StartMongoGrailsIntegrationExtension extends AbstractMongoGrailsExtension 
     }
 
     /**
-     * Fails a specification annotated with {@code @Integration} when the MongoDB container could not be started, or
-     * when nothing listens on {@code localhost:27017} for the {@code mongodbUseRunningServer} system property. Spock
-     * reports the exception as the failure of that specification only.
+     * Fails a specification annotated with {@code @Integration}, or one that extends such a specification, when the
+     * MongoDB container could not be started, or when nothing listens on {@code localhost:27017} for the
+     * {@code mongodbUseRunningServer} system property. Spock reports the exception as the failure of that specification
+     * only.
      */
     @Override
     void visitSpec(SpecInfo spec) {
-        if (containerFailure && isIntegrationSpec(spec)) {
+        // @Integration is not inherited, so a subclass of an annotated specification does not carry it itself
+        val integrationSpec = spec.specsTopToBottom.any { isIntegrationSpec(it) }
+        if (containerFailure && integrationSpec) {
             throw new IllegalStateException("The MongoDB container for the integration tests could not be started. Make Docker available, or set the ${USE_RUNNING_SERVER_PROPERTY} system property to true to use a MongoDB on localhost:${DEFAULT_MONGO_PORT}.", containerFailure)
         }
-        if (runningServerMissing && isIntegrationSpec(spec)) {
+        if (runningServerMissing && integrationSpec) {
             throw new IllegalStateException("The integration tests use the MongoDB on localhost:${DEFAULT_MONGO_PORT}, as the ${USE_RUNNING_SERVER_PROPERTY} system property is true, but nothing listens there. Start MongoDB on localhost:${DEFAULT_MONGO_PORT}, or leave the property unset to have a container started.")
         }
     }

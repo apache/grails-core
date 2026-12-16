@@ -54,7 +54,8 @@ dependencies {
         // from the application that runs the integration tests, so this module carries no Spring of its own.
     }
     compileOnly 'org.springframework:spring-core', {
-        // comp: Ordered, ConfigurableEnvironment, MapPropertySource, PropertySourcesPropertyResolver
+        // comp: Ordered, ConfigurableEnvironment, EnumerablePropertySource, MapPropertySource, MutablePropertySources,
+        // PropertySourcesPropertyResolver
     }
     compileOnly project(':grails-bootstrap'), {
         // comp: Environment, which names the environments block of application.properties that the initializer

@@ -28,7 +28,9 @@ import org.springframework.context.ApplicationContextInitializer
 import org.springframework.context.ConfigurableApplicationContext
 import org.springframework.core.Ordered
 import org.springframework.core.env.ConfigurableEnvironment
+import org.springframework.core.env.EnumerablePropertySource
 import org.springframework.core.env.MapPropertySource
+import org.springframework.core.env.MutablePropertySources
 import org.springframework.core.env.PropertySourcesPropertyResolver
 
 import grails.util.Environment
@@ -37,10 +39,10 @@ import grails.util.Environment
  * Points the {@code grails.mongodb.url} of the application's configuration at the MongoDB server that
  * {@link StartMongoGrailsIntegrationExtension} provides for the integration tests, and keeps the database of that URL.
  * The configuration includes the files that {@code grails.config.locations} names. The hosts, credentials and options
- * of the configured URL are not used, and a placeholder in them need not be set. Where no source sets
- * {@code grails.mongodb.url}, not even to an empty value, the URL set for the environment the tests run in, such as
- * {@code environments.test.grails.mongodb.url} in {@code application.properties}, is the configured one, as it is for
- * Grails.
+ * of the configured URL are not used, and a placeholder in them need not be set. As in the configuration of Grails, a
+ * key that no source sets, not even to an empty value, is read as it is set for the environment the tests run in, such
+ * as {@code environments.test.grails.mongodb.url} in {@code application.properties}. That holds for the URL and for
+ * each placeholder in it, so a value set for the environment wins over the default of a placeholder.
  *
  * <p>When the integration tests use the MongoDB listening on {@code localhost:27017}, as the
  * {@code mongodbUseRunningServer} system property asks, a configured URL that names that server among its hosts, such
@@ -84,6 +86,8 @@ class MongoIntegrationTestInitializer implements ApplicationContextInitializer<C
 
     private static final char BLANK = '_' as char
 
+    private static final String ENVIRONMENT_PROPERTY_SOURCE_NAME = 'grailsEnvironment'
+
     @Override
     void initialize(ConfigurableApplicationContext applicationContext) {
         val server = StartMongoGrailsIntegrationExtension.connectionString
@@ -92,15 +96,18 @@ class MongoIntegrationTestInitializer implements ApplicationContextInitializer<C
         }
         val environment = applicationContext.environment
         val containerStarted = StartMongoGrailsIntegrationExtension.dbContainer != null
+        // Last, as in the configuration of Grails, the properties set for the environment: a key that no source sets,
+        // not even to an empty value, such as the URL or a placeholder in it, is read as it is set for the environment,
+        // before the default of a placeholder
+        val sources = new MutablePropertySources(environment.propertySources)
+        sources.addLast(new MapPropertySource(ENVIRONMENT_PROPERTY_SOURCE_NAME, environmentProperties(environment)))
         // Read with the placeholders that are not set left in it: only the database of the URL is kept, so a
         // placeholder in its hosts, credentials or options, such as one set only where the application is deployed,
         // must not stop the tests. One in the database is still resolved when the application reads the URL.
-        val resolver = new PropertySourcesPropertyResolver(environment.propertySources).tap {
+        val resolver = new PropertySourcesPropertyResolver(sources).tap {
             ignoreUnresolvableNestedPlaceholders = true
         }
-        // As for Grails, the URL set for the environment counts only where no source sets grails.mongodb.url, not even
-        // to an empty value
-        val url = resolver.getProperty(URL_PROPERTY, resolver.getProperty(environmentUrlProperty(), ''))
+        val url = resolver.getProperty(URL_PROPERTY, '')
         val matcher = CONNECTION_STRING.matcher(withPlaceholdersBlanked(url))
         if (!matcher.find()) {
             // GORM ignores a URL that is not a connection string, such as a placeholder that is not set, and without a
@@ -117,14 +124,25 @@ class MongoIntegrationTestInitializer implements ApplicationContextInitializer<C
     }
 
     /**
-     * The key of the URL in the configuration of the environment the tests run in, such as
-     * {@code environments.test.grails.mongodb.url} in {@code application.properties}. Grails reads that key as
-     * {@code grails.mongodb.url} only when it builds its configuration, after this initializer has run, and only where
-     * no source sets {@code grails.mongodb.url} itself, unlike an {@code environments} block of {@code application.yml}
-     * or {@code application.groovy}, which is read as {@code grails.mongodb.url} when the file is loaded.
+     * The properties set for the environment the tests run in, such as {@code environments.test.grails.mongodb.url} in
+     * {@code application.properties}, under their keys without the prefix, as Grails reads them: each from the first
+     * property source that sets it, and none from the default configuration of a plugin. Grails reads these keys only
+     * when it builds its configuration, after this initializer has run, unlike an {@code environments} block of
+     * {@code application.yml} or {@code application.groovy}, which is read without the prefix when the file is loaded.
      */
-    private static String environmentUrlProperty() {
-        "environments.${Environment.current.name}.${URL_PROPERTY}"
+    private static Map<String, Object> environmentProperties(ConfigurableEnvironment environment) {
+        val prefix = "environments.${Environment.current.name}." as String
+        val properties = [:] as Map<String, Object>
+        for (source in environment.propertySources) {
+            if (source instanceof EnumerablePropertySource && !source.name.contains('plugin')) {
+                for (name in source.propertyNames) {
+                    if (name.startsWith(prefix)) {
+                        properties.putIfAbsent(name.substring(prefix.length()), source.getProperty(name))
+                    }
+                }
+            }
+        }
+        properties
     }
 
     /**
