@@ -304,4 +304,32 @@ class IdentityLengthMappingSpec extends Specification {
         then:
         columnsOf(mapping) == [code: [[null, 20, null]], other: [[null, -1, null]]]
     }
+
+    void 'a column that held only the length through two mappings is removed when the identifier moves'() {
+        when:
+        Mapping mapping = buildOn({ property('code') { insertable true }; id name: 'code', generator: 'assigned', length: 20 }, { id length: 30 })
+        mapping = define({ id name: 'other' }).configure(mapping)
+
+        then: 'the property the application declared keeps no column that only held the length'
+        columnsOf(mapping).code == []
+        columnsOf(mapping).other == [[null, 30, null]]
+    }
+
+    void 'a column that held only the length through two mappings does not give its length to a column declared later'() {
+        when:
+        Mapping mapping = buildOn({ property('code') { insertable true }; id name: 'code', generator: 'assigned', length: 20 }, { id length: 30 })
+        mapping = define({ code(column: 'c') }).configure(mapping)
+
+        then: 'the column the application declared is sized by the identifier length, as any declared column is'
+        columnsOf(mapping).code == [['c', 30, null]]
+    }
+
+    void 'a property redeclared with a column of its own takes the length back when the identifier moves'() {
+        when:
+        Mapping mapping = buildOn({ code(column: 'c'); id name: 'code', generator: 'assigned', length: 20 }, { code(column: 'd'); id name: 'other' })
+
+        then: 'the application never set a length on the column, so it keeps none'
+        columnsOf(mapping).code == [['d', -1, null]]
+        columnsOf(mapping).other == [[null, 20, null]]
+    }
 }

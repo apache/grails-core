@@ -261,6 +261,10 @@ class Mapping extends Entity<PropertyConfig> {
                 syntheticColumn = new ColumnConfig()
                 pc.columns << syntheticColumn
             }
+            else if (ours && syntheticColumn != null) {
+                // the copy has its own column objects: the one added only to hold the length is the first of them
+                syntheticColumn = pc.columns[0]
+            }
             else if (!ours) {
                 syntheticColumn = null
             }
@@ -293,7 +297,7 @@ class Mapping extends Entity<PropertyConfig> {
 
     /**
      * The application declares a property, which makes it its own, whatever {@link #sizeIdentityColumn()} made under that name: the
-     * property it made goes, so the declaration starts from the wildcard defaults, and the column it sized is the application's.
+     * property it made goes, so the declaration starts from the wildcard defaults, and the length it gave a column goes back.
      */
     @PackageScope
     void declared(String name) {
@@ -301,14 +305,8 @@ class Mapping extends Entity<PropertyConfig> {
             releaseSizedIdentity(name)
         }
         if (name == lengthedName) {
-            PropertyConfig pc = columns[name]
-            if (pc != null && pc.columns.size() == 1 && pc.columns[0].is(syntheticColumn)) {
-                // the column was added only to hold the length: the declaration brings its own, and the length reaches it when the closure ends
-                pc.columns.clear()
-            }
-            lengthedColumn = null
-            lengthedName = null
-            syntheticColumn = null
+            // the length it gave the column goes back, and the length reaches the declaration when the closure ends
+            releaseLengthedColumn()
         }
     }
 
