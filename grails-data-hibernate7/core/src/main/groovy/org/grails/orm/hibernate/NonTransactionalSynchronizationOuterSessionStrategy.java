@@ -34,8 +34,8 @@ import org.grails.orm.hibernate.support.hibernate7.TransactionResources;
  *
  * <p>Leaves a disconnected outer session disconnected: it takes no connection of its own, so a pool of one
  * connection still serves a transaction in the nested session. Coordinates via {@link TransactionSynchronization}
- * to disconnect the outer session if it connects later, both on suspension (when a nested {@code REQUIRED}
- * transaction begins) and on beforeCompletion (before Spring's {@code ConnectionSynchronization} closes the
+ * to disconnect the outer session if it later borrows the scope's connection, both on suspension (when a nested
+ * {@code REQUIRED} transaction begins) and on beforeCompletion (before Spring's {@code ConnectionSynchronization} closes the
  * physical connection), preventing closed-connection failures on subsequent outer session access.</p>
  */
 class NonTransactionalSynchronizationOuterSessionStrategy extends AbstractOuterSessionLifecycleStrategy {
@@ -56,7 +56,7 @@ class NonTransactionalSynchronizationOuterSessionStrategy extends AbstractOuterS
         if (lazyConnection && !wasPhysicallyConnectedAtPrepare) {
             // When nothing in this scope uses the outer session, no session synchronization is registered, and
             // Spring's JDBC ConnectionSynchronization would close a connection that the outer session fetched in the
-            // scope. Disconnect the session first (on suspend, for a nested REQUIRED transaction, and before completion).
+            // scope. Disconnect that borrowed connection first, but retain any independently owned transaction's connection.
             txResources.registerSynchronization(new TransactionSynchronization() {
                 @Override
                 public int getOrder() {
@@ -65,12 +65,12 @@ class NonTransactionalSynchronizationOuterSessionStrategy extends AbstractOuterS
 
                 @Override
                 public void suspend() {
-                    disconnectIfConnected();
+                    disconnectIfHoldingTransactionConnection();
                 }
 
                 @Override
                 public void beforeCompletion() {
-                    disconnectIfConnected();
+                    disconnectIfHoldingTransactionConnection();
                 }
             });
         }
