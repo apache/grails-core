@@ -769,6 +769,67 @@ class GroovyPageCompileAvoidanceFunctionalSpec extends GradleSpecification {
         encoding << ['UTF-8', 'UTF-16LE']
     }
 
+    def "a page using an aliased TypeChecked import with an extension path has sibling libraries compared by content"() {
+        given: 'a page aliasing TypeChecked via import and referencing a non-standard extension script path'
+        projectWithLibraries()
+        write('stamps/src/main/resources/checks/rules.txt', 'unresolvedVariable { var -> null }')
+        write('grails-app/views/book/index.gsp',
+                '<%@ page import="groovy.transform.TypeChecked as TC" %><% def bean = new Object() { @TC(extensions=\'checks/rules.txt\') String label() { \'abc\' } } %>')
+        compile('compileGroovyPages')
+
+        when: 'a method body in another project library changes'
+        write('shelves/src/main/groovy/Rack.groovy', "class Rack { String label() { 'another rack' } }")
+        BuildResult result = compile('compileGroovyPages')
+
+        then:
+        result.task(':shelves:compileGroovy').outcome == TaskOutcome.SUCCESS
+        result.task(':compileGroovyPages').outcome == TaskOutcome.SUCCESS
+    }
+
+    def "changing a private field type in a library of the build compiles the pages again"() {
+        given: 'a library class with a private field and overloaded methods'
+        projectWithLibraries()
+        write('shelves/src/main/groovy/demo/Helper.groovy', '''
+            package demo
+            class Helper {
+                private Integer amount = 12
+                static String format(Integer value) { "int:${value}" }
+                static String format(String value) { "str:${value}" }
+            }
+        ''')
+        compile('compileGroovyPages')
+
+        when: 'only a method body changes'
+        write('shelves/src/main/groovy/demo/Helper.groovy', '''
+            package demo
+            class Helper {
+                private Integer amount = 12
+                static String format(Integer value) { "integer:${value}" }
+                static String format(String value) { "str:${value}" }
+            }
+        ''')
+        BuildResult bodyOnly = compile('compileGroovyPages')
+
+        then: 'pages stay up to date'
+        bodyOnly.task(':shelves:compileGroovy').outcome == TaskOutcome.SUCCESS
+        bodyOnly.task(':compileGroovyPages').outcome == TaskOutcome.UP_TO_DATE
+
+        when: 'the private field type changes from Integer to String'
+        write('shelves/src/main/groovy/demo/Helper.groovy', '''
+            package demo
+            class Helper {
+                private String amount = 'abc'
+                static String format(Integer value) { "integer:${value}" }
+                static String format(String value) { "str:${value}" }
+            }
+        ''')
+        BuildResult fieldTypeChange = compile('compileGroovyPages')
+
+        then: 'the pages compile again because Groovy static compilation can observe the private field type via .@'
+        fieldTypeChange.task(':shelves:compileGroovy').outcome == TaskOutcome.SUCCESS
+        fieldTypeChange.task(':compileGroovyPages').outcome == TaskOutcome.SUCCESS
+    }
+
     def "a multi-release project JAR supplying the forked compiler has itself and sibling libraries compared by content"() {
         given: 'a multi-release project JAR placing GroovyPageForkedCompiler exclusively under META-INF/versions/21'
         projectWithLibraries()

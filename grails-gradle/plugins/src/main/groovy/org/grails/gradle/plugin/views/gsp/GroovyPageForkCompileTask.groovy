@@ -105,7 +105,7 @@ import org.grails.gradle.plugin.views.ViewCompileOptions
 abstract class GroovyPageForkCompileTask extends AbstractCompile {
 
     private static final Pattern TYPE_CHECKING_EXTENSIONS =
-            Pattern.compile(/(?:TypeChecked|CompileStatic)\s*\([^)]*\bextensions\b/)
+            Pattern.compile(/@[\w.$]+\s*\([^)]*\bextensions\b\s*=/)
 
     @Input
     @Optional

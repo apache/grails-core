@@ -26,6 +26,10 @@ import java.util.zip.ZipFile
 
 import groovy.transform.CompileStatic
 import groovy.transform.PackageScope
+import groovyjarjarasm.asm.ClassReader
+import groovyjarjarasm.asm.ClassVisitor
+import groovyjarjarasm.asm.FieldVisitor
+import groovyjarjarasm.asm.Opcodes
 
 /**
  * Reads the libraries other projects of the build supply for what their ABI leaves out of a page
@@ -179,25 +183,56 @@ class ProjectLibraryFiles {
         byte[] buffer = new byte[STREAM_BUFFER_SIZE]
         eachFile(library) { String path, Closure<InputStream> content ->
             if (includeAll || isReadByCompilation(path)) {
-                MessageDigest entryDigest = MessageDigest.getInstance('SHA-256')
-                long length = 0L
-                try (InputStream input = content.call()) {
-                    int read
-                    while ((read = input.read(buffer)) != -1) {
-                        entryDigest.update(buffer, 0, read)
-                        length += read
-                    }
-                }
-                // the length and per-entry digest keep one entry's content from reading as the next one's name
-                digest.update("file\n${path}\n${length}\n".toString().getBytes(StandardCharsets.UTF_8))
-                digest.update(entryDigest.digest())
+                updateStreamDigest(digest, path, content, buffer)
             }
             else if (path.endsWith('.class')) {
-                // keep class membership per entry so moving a class across an external library invalidates the task
+                // keep class membership per entry so moving a class across an external library invalidates the task,
+                // and include non-synthetic private field declarations which Groovy static compilation can observe via .@
                 digest.update("class\n${path}\n".toString().getBytes(StandardCharsets.UTF_8))
+                updatePrivateFields(digest, path, content, buffer)
             }
         }
         digest.digest().encodeHex().toString()
+    }
+
+    private static void updateStreamDigest(MessageDigest digest, String path,
+                                           Closure<InputStream> content, byte[] buffer) {
+        MessageDigest entryDigest = MessageDigest.getInstance('SHA-256')
+        long length = 0L
+        try (InputStream input = content.call()) {
+            int read
+            while ((read = input.read(buffer)) != -1) {
+                entryDigest.update(buffer, 0, read)
+                length += read
+            }
+        }
+        // the length and per-entry digest keep one entry's content from reading as the next one's name
+        digest.update("file\n${path}\n${length}\n".toString().getBytes(StandardCharsets.UTF_8))
+        digest.update(entryDigest.digest())
+    }
+
+    private static void updatePrivateFields(MessageDigest digest, String path,
+                                            Closure<InputStream> content, byte[] buffer) {
+        List<String> privateFields = []
+        try (InputStream input = content.call()) {
+            new ClassReader(input).accept(new ClassVisitor(Opcodes.ASM9) {
+                @Override
+                FieldVisitor visitField(int access, String name, String descriptor, String signature, Object value) {
+                    if ((access & Opcodes.ACC_PRIVATE) != 0 && (access & Opcodes.ACC_SYNTHETIC) == 0) {
+                        privateFields.add("${access}:${name}:${descriptor}:${signature ?: ''}:${value ?: ''}".toString())
+                    }
+                    null
+                }
+            }, ClassReader.SKIP_CODE | ClassReader.SKIP_DEBUG | ClassReader.SKIP_FRAMES)
+        }
+        catch (IOException | RuntimeException ignored) {
+            updateStreamDigest(digest, path, content, buffer)
+            return
+        }
+        privateFields.sort()
+        for (String field : privateFields) {
+            digest.update("field\n${field}\n".toString().getBytes(StandardCharsets.UTF_8))
+        }
     }
 
     private static boolean isReadByCompilation(String path) {
