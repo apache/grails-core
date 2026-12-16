@@ -104,6 +104,23 @@ class HqlSelectResultTypeSpec extends HibernateGormDatastoreSpec {
         ]
     }
 
+    void 'a parenthesized union can select a different root entity from the calling domain'() {
+        when:
+        List authors = HqlResultTypeBook.executeQuery(
+                '(select a from HqlResultTypeAuthor a) union select a from HqlResultTypeBook b join b.author a')
+
+        then:
+        authors.every { it instanceof HqlResultTypeAuthor }
+        authors*.name.sort() == ['Austen', 'Tolkien']
+    }
+
+    void 'a scalar select without a space before its expression retains its type across a union'() {
+        expect:
+        HqlResultTypeBook.executeQuery(
+                '(select(b.title) from HqlResultTypeBook b) union select b.title from HqlResultTypeBook b'
+        ).sort() == ['Emma', 'Persuasion', 'The Hobbit']
+    }
+
     void 'parenthesized root queries retain entity aggregate and tuple results'() {
         expect:
         HqlResultTypeBook.executeQuery('(select b from HqlResultTypeBook b order by b.title)')*.title == ['Emma', 'Persuasion', 'The Hobbit']

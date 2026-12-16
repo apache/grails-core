@@ -53,6 +53,7 @@ final class HqlText {
     /** The select clause the normalized query has, in lower case, and the alias of its root. */
     private final @Nullable String normalizedClause;
     private final @Nullable String normalizedRootAlias;
+    private final @Nullable String groupedEntityName;
 
     private HqlText(String hql) {
         text = hql.trim();
@@ -60,7 +61,12 @@ final class HqlText {
         SqlText scan = SqlText.hql(lower);
         String group = firstQueryGroup(text, scan);
         if (group != null) {
+            // Only the analysis copy needs separation between SELECT and a parenthesized expression.
+            if (group.regionMatches(true, 0, SELECT + "(", 0, SELECT.length() + 1)) {
+                group = SELECT + " " + group.substring(SELECT.length());
+            }
             HqlText first = new HqlText(group);
+            groupedEntityName = first.rootEntityName();
             selectIndex = -1;
             fromIndex = -1;
             projectionCount = first.projectionCount;
@@ -71,6 +77,7 @@ final class HqlText {
             normalizedRootAlias = first.normalizedRootAlias;
             return;
         }
+        groupedEntityName = null;
         selectIndex = scan.indexOfTopLevel(SELECT + " ", 0);
         fromIndex = scan.indexOfTopLevel(" " + FROM + " ", Math.max(selectIndex, 0));
 
@@ -222,8 +229,12 @@ final class HqlText {
      * projection and {@code Object[]} for several.
      */
     @Nullable Class<?> target(Class<?> entityClass) {
+        // The first operand can select an entity other than the domain that executes the query.
+        Class<?> rootType = groupedEntityName == null || entityClass == null ||
+                groupedEntityName.equals(entityClass.getSimpleName()) ||
+                groupedEntityName.equals(entityClass.getName()) ? entityClass : Object.class;
         return switch (projectionCount) {
-            case 0 -> entityClass;
+            case 0 -> rootType;
             case 1 -> {
                 String clause = normalizedClause;
                 if (clause != null && (clause.startsWith("count(") || clause.startsWith("sum(") ||
@@ -232,7 +243,7 @@ final class HqlText {
                 }
                 boolean root = clause == null ||
                         (normalizedRootAlias != null && clause.equals(normalizedRootAlias.toLowerCase(Locale.ROOT)));
-                yield root ? entityClass : Object.class;
+                yield root ? rootType : Object.class;
             }
             default -> Object[].class;
         };
@@ -245,6 +256,17 @@ final class HqlText {
     static boolean isClauseAlias(String hql, int from, int to) {
         String token = hql.substring(from, to);
         return !token.isEmpty() && !HqlKeyword.startsClause(token);
+    }
+
+    private @Nullable String rootEntityName() {
+        if (fromIndex < 0 && !text.regionMatches(true, 0, FROM + " ", 0, FROM.length() + 1)) {
+            return groupedEntityName;
+        }
+        int start = fromIndex < 0 ? FROM.length() + 1 : fromIndex + FROM.length() + 2;
+        while (start < text.length() && Character.isWhitespace(text.charAt(start))) start++;
+        int end = start;
+        while (end < text.length() && !Character.isWhitespace(text.charAt(end))) end++;
+        return text.substring(start, end);
     }
 
     /** Whether the root entity ending at {@code entityEnd} is followed by an alias of the user's, with or without {@code as}. */
