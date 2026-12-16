@@ -1034,6 +1034,18 @@ Grails 7.0.18 manages Log4j 2.25.6, which changes the Java serialized form of `L
 - A comparison against a subquery that returns more than one row, and the `exists`, `notExists`, `all`, `some`, `count`, `countDistinct` and `groupProperty` forms, and a subquery that selects more than one value per row, throw an `InvalidDataAccessResourceUsageException` that names the form, and so do `inList` and `notIn` against a subquery for an embedded property, which returned the wrong rows, and a comparison other than `==` of an embedded property with a subquery. `inList` and `notIn` against a subquery leave out a row that has no value for the property, as SQL does, and so does a comparison against a subquery, also under `not`: `where { age != max(age) }` leaves out a row with no `age`, where the literal `where { age != 40 }` lists it. A subquery over a sum compares with the sum MongoDB returns, `0` when no row has a value. A subquery runs on the connection of its own criteria, so for a query on another connection build the subquery with `withConnection`.
 - `deleteAll()` and `updateAll()` of such a query run the subquery too, so they select the rows a `list()` of the same query finds. `where { age != max(age) }.deleteAll()` deleted every row.
 
+## JAXB 4.0.10: DOCTYPE declarations and numbers that do not fit their type
+
+Grails 7.0.19 manages JAXB 4.0.10, which rejects a `<!DOCTYPE>` in a document that it parses itself, and leaves a number that does not fit its type unset without an exception. Grails reads XML requests with `XmlSlurper`, and Hibernate 5 reads its mapping and configuration files with a parser of its own, so neither is affected.
+
+- Search the code for `JAXBContext`, `Unmarshaller` and `JAXB.unmarshal`, and the dependencies for libraries that unmarshal XML with JAXB, such as SOAP clients. Without any, nothing changes.
+- A document with a `<!DOCTYPE>` unmarshalled from an `InputStream`, a `Reader`, a `File` or a `StreamSource` now fails with an `UnmarshalException` whose cause reports `DOCTYPE is disallowed`. For documents the application trusts, parse them with a parser of its own, a `DocumentBuilder`, an `XMLStreamReader` or an `XMLReader` in a `SAXSource`, and unmarshal the result. Creating the `JAXBContext` with `org.glassfish.jaxb.disableXmlSecurity` set to `true`, or setting the system property of the same name, also reads them, but turns off all the XML security of JAXB, including the protection from external entities.
+- A decimal with an exponent, such as `1E3`, bound to a `BigDecimal`, and an integer outside the range of an `int`, bound to an `int` or an `Integer`, are left unset, `null` or `0` for an `int`, and only reported to the `ValidationEventHandler`. JAXB 4.0.9 read `1E3` and wrapped the integer around. To fail on such a value, set a handler that returns `false`. It also fails on the values JAXB 4.0.9 already left unset, such as `abc` for a number.
+
+## Jackson 2.23: overlong UTF-8 in JSON
+
+- Jackson 2.23.1 fails with a `JsonParseException` on JSON bytes that encode a character in more bytes than UTF-8 allows, such as `C0 AF` for `/`, or a code point above `U+10FFFF`. Jackson 2.22.4 read them. Only JSON that the application reads with Jackson, with an `ObjectMapper` of its own or through a library, is affected. Grails binds JSON requests with a parser of its own.
+
 # After the Upgrade
 
 ## Verification Checklist
