@@ -1644,3 +1644,45 @@ A test that asserts the line of a GSP error asserts the line of the page instead
 `Person.where { age > avg(age) }` and the other aggregate subqueries documented for `where` returned no rows on MongoDB, because the subquery was compared as an object instead of being run (issue https://github.com/apache/grails-core/issues/16809[#16809]). MongoDB now runs the subquery first and compares with its result: `==`, `!=`, `>`, `>=`, `<` and `<=` against `avg`, `max`, `min` and `sum`, and `inList` / `notIn` against a subquery that selects a property. A `!=` against a subquery returned every row when the subquery returned none, and `notIn` threw `Queries of type NotIn are not supported`. A comparison against a subquery that returns more than one row, and the `exists`, `notExists`, `all`, `some`, `count`, `countDistinct` and `groupProperty` forms, and a subquery that selects more than one value per row, now throw an `InvalidDataAccessResourceUsageException` that names the form, and so does `inList` or `notIn` against a subquery for an embedded property, which returned the wrong rows, and a comparison other than `==` of an embedded property with a subquery. `inList` and `notIn` against a subquery leave out a row that has no value for the property, as SQL does.
 
 A comparison against a subquery that returns no row matches no row, as in SQL, where the comparison is unknown. A comparison against a subquery also leaves out a row that has no value for the property, also under `not`: `where { age != max(age) }` lists the rows whose `age` is another value than the maximum and leaves out a row with no `age`, where the literal `where { age != 40 }` lists it, so an application that replaces a literal with a subquery sees that difference. A subquery over a sum compares with the sum that MongoDB returns for the same criteria, which is `0` when no row has a value, as `projections { sum('age') }` returns it. Its negation is unknown too, so `not { age > (an empty subquery) }` matches no row either. A subquery runs on the connection of its own criteria: a subquery written with `Person.where { }` or `avg(age).of { }` runs on the default connection, so for a query on another connection build the subquery with `withConnection`, as in `Person.where { }.withConnection('archive').property('age')`. A subquery used with `get()` is run too. A subquery inside an association block is not run, and behaves as before. `deleteAll()` and `updateAll()` of such a query run the subquery as well, so they select the rows a `list()` of the same query finds.
+
+==== A Request Without a Certificate Reaches the Login Form With X.509 (Spring Security Core)
+
+With `grails.plugin.springsecurity.useX509` and the default `x509.continueFilterChainOnUnsuccessfulAuthentication` of `true`,
+the plugin used to leave the entry point of the X.509 configuration, a bare 403, in place. A request that needs authentication
+and has no usable certificate was answered with 403. It is now answered like any other unauthenticated request: with a 302 to
+`/login/auth`, or to `/login/authAjax` for an Ajax request. This changes two results with the default:
+
+* A request without a certificate that needs authentication: 403 before, 302 to the login form now.
+* A request with a certificate that maps to no user, on a URL that needs authentication: 403 before, 302 to the login form now.
+
+A request with a certificate that maps to a user, a request with a certificate on a URL that needs a role the user lacks (403, and
+the forward to `/login/denied`), and the requests of an application with `x509.continueFilterChainOnUnsuccessfulAuthentication`
+set to `false` are unchanged.
+
+To keep the earlier result, define the entry point in `grails-app/conf/spring/resources.groovy`:
+
+[source,groovy]
+----
+import org.springframework.security.web.authentication.Http403ForbiddenEntryPoint
+
+beans = {
+    authenticationEntryPoint(Http403ForbiddenEntryPoint)
+}
+----
+
+Setting `x509.continueFilterChainOnUnsuccessfulAuthentication` to `false` is not the same. With `false`, a certificate that fails
+authentication is rethrown by the X.509 filter, which runs before the exception translation filter, so the request ends in a
+server error on every URL, public ones included, while the earlier default answered 403 on a secured URL and served public pages.
+
+Two more consequences:
+
+* `authenticationEntryPointBeanClass` applies to the entry point that X.509 keeps when it continues the filter chain, if Spring can create
+it for the login form. The plugin defines it as the default definition is defined, with `auth.loginFormUrl` as the constructor argument and the
+properties `ajaxLoginFormUrl`, `forceHttps`, `useForward`, `portMapper`, `portResolver` and `redirectStrategy`, and Spring creates it with the beans
+of the application when the entry point is first needed. A class that has no constructor of the login URL or lacks those properties, such as
+`Http403ForbiddenEntryPoint` itself, or a class whose constructor, setter or initialization throws for the configured values, such as
+a blank or relative `auth.loginFormUrl` for the default class, gets the entry point built with no arguments, as the X.509
+configuration always built it, so an application that started before still starts and answers 403 as before. A warning in the log
+names the bean and the cause.
+* An application that restricts URLs with `interceptUrlMap` or `Requestmap` needs a rule that permits `/login/**`, or the redirect to
+the login form is itself rejected.
