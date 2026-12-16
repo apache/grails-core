@@ -769,12 +769,11 @@ class GroovyPageCompileAvoidanceFunctionalSpec extends GradleSpecification {
         encoding << ['UTF-8', 'UTF-16LE']
     }
 
-    def "a page using an aliased TypeChecked import with an extension path has sibling libraries compared by content"() {
-        given: 'a page aliasing TypeChecked via import and referencing a non-standard extension script path'
+    def "a page using #form with an extension path has sibling libraries compared by content"() {
+        given: 'a page referencing a non-standard extension script path with valid Groovy annotation syntax'
         projectWithLibraries()
         write('stamps/src/main/resources/checks/rules.txt', 'unresolvedVariable { var -> null }')
-        write('grails-app/views/book/index.gsp',
-                '<%@ page import="groovy.transform.TypeChecked as TC" %><% def bean = new Object() { @TC(extensions=\'checks/rules.txt\') String label() { \'abc\' } } %>')
+        write('grails-app/views/book/index.gsp', pageContent)
         compile('compileGroovyPages')
 
         when: 'a method body in another project library changes'
@@ -784,6 +783,62 @@ class GroovyPageCompileAvoidanceFunctionalSpec extends GradleSpecification {
         then:
         result.task(':shelves:compileGroovy').outcome == TaskOutcome.SUCCESS
         result.task(':compileGroovyPages').outcome == TaskOutcome.SUCCESS
+
+        where:
+        form                             | pageContent
+        'an aliased TypeChecked import'  | '<%@ page import="groovy.transform.TypeChecked as TC" %><% def bean = new Object() { @TC(extensions=\'checks/rules.txt\') String label() { \'abc\' } } %>'
+        'whitespace after @'             | '<%@ page import="groovy.transform.TypeChecked as TC" %><% def bean = new Object() { @ TC(extensions=\'checks/rules.txt\') String label() { \'abc\' } } %>'
+        'a comment between key and ='    | '<%@ page import="groovy.transform.TypeChecked" %><% def bean = new Object() { @TypeChecked(extensions /* shared */ = \'checks/rules.txt\') String label() { \'abc\' } } %>'
+    }
+
+    def "changing a public method signature on a private nested superclass in a library compiles the pages again"() {
+        given: 'a public nested class extending a private nested superclass in a project library'
+        projectWithLibraries()
+        write('shelves/src/main/groovy/demo/NestedHelper.groovy', '''
+            package demo
+            class NestedHelper {
+                private static class Data {
+                    public Integer amount() { 12 }
+                }
+                public static class Details extends Data { }
+                public Details getData() { new Details() }
+            }
+        ''')
+        compile('compileGroovyPages')
+
+        when: 'only the method body on the private nested superclass changes'
+        write('shelves/src/main/groovy/demo/NestedHelper.groovy', '''
+            package demo
+            class NestedHelper {
+                private static class Data {
+                    public Integer amount() { 13 }
+                }
+                public static class Details extends Data { }
+                public Details getData() { new Details() }
+            }
+        ''')
+        BuildResult bodyOnly = compile('compileGroovyPages')
+
+        then: 'pages stay up to date'
+        bodyOnly.task(':shelves:compileGroovy').outcome == TaskOutcome.SUCCESS
+        bodyOnly.task(':compileGroovyPages').outcome == TaskOutcome.UP_TO_DATE
+
+        when: 'the return type of the inherited public method on the private nested superclass changes'
+        write('shelves/src/main/groovy/demo/NestedHelper.groovy', '''
+            package demo
+            class NestedHelper {
+                private static class Data {
+                    public String amount() { 'abc' }
+                }
+                public static class Details extends Data { }
+                public Details getData() { new Details() }
+            }
+        ''')
+        BuildResult signatureChange = compile('compileGroovyPages')
+
+        then: 'the pages compile again'
+        signatureChange.task(':shelves:compileGroovy').outcome == TaskOutcome.SUCCESS
+        signatureChange.task(':compileGroovyPages').outcome == TaskOutcome.SUCCESS
     }
 
     def "changing a private field type in a library of the build compiles the pages again"() {

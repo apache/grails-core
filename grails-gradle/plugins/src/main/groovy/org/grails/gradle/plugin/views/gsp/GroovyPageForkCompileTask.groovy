@@ -104,8 +104,10 @@ import org.grails.gradle.plugin.views.ViewCompileOptions
 @CacheableTask
 abstract class GroovyPageForkCompileTask extends AbstractCompile {
 
-    private static final Pattern TYPE_CHECKING_EXTENSIONS =
-            Pattern.compile(/@[\w.$]+\s*\([^)]*\bextensions\b\s*=/)
+    private static final String WS_OR_COMMENT = /(?:[\s]++|\/\*[^*]*+\*+(?:[^\/\*][^*]*+\*+)*\/|\/\/[^\r\n]*+)*+/
+
+    private static final Pattern TYPE_CHECKING_EXTENSIONS = Pattern.compile(
+            '@' + WS_OR_COMMENT + /[\w.$]+/ + WS_OR_COMMENT + /\([\s\S]*?\bextensions\b/ + WS_OR_COMMENT + '=')
 
     @Input
     @Optional
@@ -339,7 +341,8 @@ abstract class GroovyPageForkCompileTask extends AbstractCompile {
                 return false
             }
             try {
-                TYPE_CHECKING_EXTENSIONS.matcher(Files.readString(page.toPath(), charset)).find()
+                String text = Files.readString(page.toPath(), charset)
+                text.contains('extensions') && TYPE_CHECKING_EXTENSIONS.matcher(text).find()
             }
             catch (IOException ignored) {
                 true
