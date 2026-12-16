@@ -41,6 +41,7 @@ import org.springframework.core.io.Resource
 import org.springframework.core.io.ResourceLoader
 import org.springframework.web.context.request.RequestContextHolder
 import org.springframework.web.context.support.StaticWebApplicationContext
+import org.springframework.web.servlet.View
 import spock.lang.Specification
 
 class ScaffoldingViewResolverSpec extends Specification {
@@ -91,8 +92,9 @@ class ScaffoldingViewResolverSpec extends Specification {
     }
 
     // Helper methods
-    void setupScaffoldController(Class controllerClazz, Class scaffoldDomain = null) {
+    void setupScaffoldController(Class controllerClazz, Class scaffoldDomain = null, String logicalPropertyName = 'event') {
         mockControllerClass.clazz >> controllerClazz
+        mockControllerClass.logicalPropertyName >> logicalPropertyName
         mockControllerClass.getPropertyValue('scaffold') >> scaffoldDomain
         mockWebRequest.controllerClass >> mockControllerClass
     }
@@ -129,8 +131,8 @@ class ScaffoldingViewResolverSpec extends Specification {
         return view
     }
 
-    /** A view of the controller's views directory that the page locator finds for {@link #LIST_VIEW_NAME}. */
-    void declaredView(String uri) {
+    /** A view that the page locator finds for {@code viewName}. */
+    void declaredView(String uri, String viewName = LIST_VIEW_NAME) {
         def page = Stub(GroovyPageScriptSource) {
             getURI() >> uri
         }
@@ -138,8 +140,8 @@ class ScaffoldingViewResolverSpec extends Specification {
         mockWebRequest.attributes >> Stub(GrailsApplicationAttributes) {
             getController(_) >> null
         }
-        mockPageLocator.findView(_, LIST_VIEW_NAME) >> page
-        mockPageLocator.findViewByPath(LIST_VIEW_NAME) >> page
+        mockPageLocator.findView(_, viewName) >> page
+        mockPageLocator.findViewByPath(viewName) >> page
     }
 
     /** A namespaced scaffolded controller with a list template of its own and a general one. */
@@ -228,6 +230,80 @@ class ScaffoldingViewResolverSpec extends Specification {
 
         where:
         enabled << [true, false]
+    }
+
+    void "a namespaced controller preserves #description even when a matching namespace template exists"() {
+        given:
+        setupScaffoldController(TestScaffoldController, TestDomain, controllerName)
+        setupNamespaceController()
+        mockPageLocator.resolveViewFormat(_ as String) >> { String name -> name }
+        resolver.resourceLoader = templates(
+                'admin/list': 'admin list ${className}',
+                'admin/main': 'admin main ${className}'
+        )
+        declaredView(resolvedUri, viewName)
+
+        when:
+        def view = resolver.resolveViewName(viewName, Locale.ENGLISH)
+
+        then:
+        view instanceof GroovyPageView
+        (view as GroovyPageView).url == resolvedUri
+
+        where:
+        description                               | controllerName | viewName           | resolvedUri
+        'an explicitly selected shared view'      | 'event'        | '/shared/list'     | '/shared/list.gsp'
+        'a view in another controller directory'  | 'event'        | '/other/list'      | '/WEB-INF/grails-app/views/other/list.gsp'
+        'a layout decorator'                      | 'event'        | '/layouts/main'    | '/layouts/main.gsp'
+        'a layout decorator for a layouts controller' | 'layouts'  | '/layouts/main'    | '/layouts/main.gsp'
+        'a view in a nested controller directory' | 'event'        | '/event/sub/list'  | '/event/sub/list.gsp'
+        'a relative nested view'                  | 'event'        | 'sub/list'         | '/event/sub/list.gsp'
+        'a root-level view'                       | 'event'        | '/list'            | '/list.gsp'
+    }
+
+    void "a namespaced controller prefers its namespace template for #description"() {
+        given:
+        setupScaffoldController(TestScaffoldController, TestDomain, controllerName)
+        setupNamespaceController(namespace)
+        mockPageLocator.resolveViewFormat(_ as String) >> { String name -> name }
+        String templatePath = "${namespace}/list"
+        String templateText = "${namespace} list \${className}"
+        resolver.resourceLoader = templates([(templatePath): templateText])
+        String expected = pageFor(templatePath, templateText)
+        mockPageLocator.findPage(expected) >> Stub(GroovyPageScriptSource)
+        declaredView(resolvedUri, lookupName)
+
+        when:
+        def view = resolver.resolveViewName(viewName, Locale.ENGLISH)
+
+        then:
+        view instanceof GroovyPageView
+        (view as GroovyPageView).url == expected
+
+        where:
+        description                                   | controllerName | namespace | viewName          | lookupName    | resolvedUri
+        'a relative action view name'                 | 'event'        | 'admin'   | 'list'            | 'list'        | '/event/list.gsp'
+        'a view name with .gsp suffix'                | 'event'        | 'admin'   | '/event/list.gsp' | '/event/list' | '/event/list.gsp'
+        'a WEB-INF views fallback URL'                | 'event'        | 'admin'   | '/event/list'     | '/event/list' | '/WEB-INF/grails-app/views/event/list.gsp'
+        'a plugin views fallback URL'                 | 'event'        | 'admin'   | '/event/list'     | '/event/list' | '/plugins/demo-1.0/grails-app/views/event/list.gsp'
+        'a controller whose name matches its namespace' | 'admin'      | 'admin'   | '/admin/list'     | '/admin/list' | '/admin/list.gsp'
+        'a namespace named views'                     | 'event'        | 'views'   | '/event/list'     | '/event/list' | '/WEB-INF/grails-app/views/event/list.gsp'
+    }
+
+    void "a namespaced controller whose name matches its namespace keeps its own namespaced view"() {
+        given:
+        setupScaffoldController(TestScaffoldController, TestDomain, 'admin')
+        setupNamespaceController('admin')
+        mockPageLocator.resolveViewFormat(_ as String) >> { String name -> name }
+        resolver.resourceLoader = templates('admin/list': 'admin list ${className}')
+        declaredView('/admin/admin/list.gsp', '/admin/list')
+
+        when:
+        def view = resolver.resolveViewName('/admin/list', Locale.ENGLISH)
+
+        then:
+        view instanceof GroovyPageView
+        (view as GroovyPageView).url == '/admin/admin/list.gsp'
     }
 
     void "test scaffold value cache stores null values for non-scaffold controllers"() {
@@ -600,6 +676,63 @@ class ScaffoldingViewResolverSpec extends Specification {
         reports[0].formattedMessage.contains('a native image cannot expand it at runtime')
     }
 
+    void "in a native image a namespaced controller falls back to an existing compiled GSP when its namespace template was not compiled"() {
+        given: 'a native image with a static-scaffold controller whose namespace template was not compiled'
+        resolver = new ScaffoldingViewResolver() {
+            @Override
+            protected boolean inNativeImage() {
+                true
+            }
+        }
+        resolver.groovyPageLocator = mockPageLocator
+        resolver.templateEngine = mockTemplateEngine
+        resolver.applicationContext = context
+        setupScaffoldController(LegacyStaticScaffoldController, TestDomain)
+        setupNamespaceController()
+        mockPageLocator.precompiledAvailable >> true
+        mockPageLocator.resolveViewFormat(_ as String) >> { String name -> name }
+        resolver.resourceLoader = templates('admin/list': 'admin list ${className}')
+        mockPageLocator.findPage(pageFor('admin/list', 'admin list ${className}')) >> null
+        declaredView('/event/list.gsp')
+
+        when:
+        List<ILoggingEvent> warnings = []
+        View view = new LogCapture(ScaffoldingViewResolver, Level.WARN).withCloseable { LogCapture log ->
+            View resolved = resolver.resolveViewName(LIST_VIEW_NAME, Locale.ENGLISH)
+            warnings.addAll(log.events)
+            resolved
+        }
+
+        then: 'no runtime template expansion is attempted and the existing compiled view is returned'
+        0 * mockTemplateEngine.createTemplate(_ as Resource, _)
+        view instanceof GroovyPageView
+        (view as GroovyPageView).url == '/event/list.gsp'
+        warnings*.level == [Level.WARN]
+        warnings[0].formattedMessage.contains('a native image cannot expand it at runtime')
+    }
+
+    void "in a native image a namespaced controller still uses its precompiled namespace template when available"() {
+        given:
+        resolver = new ScaffoldingViewResolver() {
+            @Override
+            protected boolean inNativeImage() {
+                true
+            }
+        }
+        resolver.groovyPageLocator = mockPageLocator
+        resolver.templateEngine = mockTemplateEngine
+        resolver.applicationContext = context
+        String namespaced = namespacedControllerWithTemplates()
+        declaredView('/event/list.gsp')
+
+        when:
+        def view = resolver.resolveViewName(LIST_VIEW_NAME, Locale.ENGLISH)
+
+        then:
+        view instanceof GroovyPageView
+        (view as GroovyPageView).url == namespaced
+    }
+
     void "where no compiled pages are used, as in development or an application's tests, an expanded template is not reported"() {
         expect:
         reportsWhenExpanding(false).isEmpty()
@@ -607,6 +740,8 @@ class ScaffoldingViewResolverSpec extends Specification {
 
     // Test domain class for annotation testing
     static class TestDomain {}
+
+    static class LegacyStaticScaffoldController {}
 
     @Scaffold(domain = TestDomain)
     static class TestScaffoldController {}

@@ -183,24 +183,95 @@ class ScaffoldingViewResolver extends GroovyPageViewResolver implements Resource
                 return view
             }
 
-            def controllerClass = GrailsWebRequest.lookup()?.controllerClass
-            if (controllerClass?.namespace) {
-                // Check if the view found is already a namespace-specific view
-                def isNamespaceSpecificView = view instanceof GroovyPageView &&
-                        view.url?.contains("/${controllerClass.namespace}/")
-
-                if (!isNamespaceSpecificView) {
-                    // View is a fallback (non-namespaced), check for namespace-specific scaffolded template
-                    return tryGenerateScaffoldedView(viewName, controllerClass) { String shortViewName ->
-                        // Only check namespace-specific template
-                        ["${controllerClass.namespace}/${shortViewName}".toString()]
-                    } ?: view
-                }
+            GrailsWebRequest webRequest = GrailsWebRequest.lookup()
+            def controllerClass = webRequest?.controllerClass
+            if (controllerClass?.namespace &&
+                    isNonNamespacedControllerFallbackView(viewName, view, controllerClass, webRequest)) {
+                String normalizedViewName = viewName.endsWith(GSP_SUFFIX) ?
+                        viewName.substring(0, viewName.length() - GSP_SUFFIX.length()) : viewName
+                return tryGenerateScaffoldedView(normalizedViewName, controllerClass, !inNativeImage()) { String shortViewName ->
+                    // Only check namespace-specific template
+                    ["${controllerClass.namespace}/${shortViewName}".toString()]
+                } ?: view
             }
             return view
         }
 
         return tryGenerateScaffoldedView(viewName, GrailsWebRequest.lookup()?.controllerClass)
+    }
+
+    /**
+     * Whether {@code view} is a non-namespaced fallback GSP belonging to the current controller
+     * itself, rather than a namespace-specific view, an explicitly selected shared view, a view in
+     * another directory, or a layout decorator.
+     */
+    private boolean isNonNamespacedControllerFallbackView(String viewName, View view,
+            GrailsControllerClass controllerClass, GrailsWebRequest webRequest) {
+        if (!(view instanceof GroovyPageView)) {
+            return false
+        }
+        String url = ((GroovyPageView) view).url
+        if (!url) {
+            return false
+        }
+        String controllerName = controllerClass.logicalPropertyName ?: webRequest?.controllerName
+        String shortName = controllerShortViewName(viewName, controllerName)
+        if (shortName == null) {
+            return false
+        }
+        String relativePath = stripViewLocationPrefix(url)
+        String expectedPath = "/${controllerName}/${shortName}${GSP_SUFFIX}"
+        if (relativePath == expectedPath) {
+            return true
+        }
+        String formattedShortName = groovyPageLocator?.resolveViewFormat(shortName)
+        return formattedShortName != null && relativePath == "/${controllerName}/${formattedShortName}${GSP_SUFFIX}"
+    }
+
+    private static String controllerShortViewName(String viewName, String controllerName) {
+        if (!viewName || !controllerName) {
+            return null
+        }
+        String normalized = viewName.endsWith(GSP_SUFFIX) ?
+                viewName.substring(0, viewName.length() - GSP_SUFFIX.length()) : viewName
+        if (normalized.startsWith('/layouts/')) {
+            return null
+        }
+        String shortName
+        if (!normalized.startsWith('/')) {
+            shortName = normalized
+        } else {
+            String controllerPrefix = "/${controllerName}/"
+            if (!normalized.startsWith(controllerPrefix)) {
+                return null
+            }
+            shortName = normalized.substring(controllerPrefix.length())
+        }
+        if (!shortName || shortName.indexOf('/') >= 0 || shortName.indexOf('\\') >= 0 || shortName == '.' || shortName == '..') {
+            return null
+        }
+        return shortName
+    }
+
+    private static String stripViewLocationPrefix(String url) {
+        String path = url.startsWith('/') ? url : "/${url}"
+        if (path.startsWith('/WEB-INF/')) {
+            path = path.substring('/WEB-INF'.length())
+        }
+        if (path.startsWith('/plugins/')) {
+            int webInfViewsIdx = path.indexOf('/WEB-INF/grails-app/views/')
+            if (webInfViewsIdx >= 0) {
+                return path.substring(webInfViewsIdx + '/WEB-INF/grails-app/views'.length())
+            }
+            int viewsIdx = path.indexOf('/grails-app/views/')
+            if (viewsIdx >= 0) {
+                return path.substring(viewsIdx + '/grails-app/views'.length())
+            }
+        }
+        if (path.startsWith('/grails-app/views/')) {
+            return path.substring('/grails-app/views'.length())
+        }
+        return path
     }
 
     /**
@@ -227,6 +298,11 @@ class ScaffoldingViewResolver extends GroovyPageViewResolver implements Resource
      * @return The generated scaffolded view, or null if not applicable
      */
     protected View tryGenerateScaffoldedView(String viewName, GrailsControllerClass controllerClass, Closure<List<String>> templatePaths) {
+        return tryGenerateScaffoldedView(viewName, controllerClass, true, templatePaths)
+    }
+
+    private View tryGenerateScaffoldedView(String viewName, GrailsControllerClass controllerClass,
+            boolean allowRuntimeExpansion, Closure<List<String>> templatePaths) {
         def scaffoldValue = getScaffoldValue(controllerClass)
         if (!(scaffoldValue instanceof Class)) {
             return null
@@ -244,7 +320,7 @@ class ScaffoldingViewResolver extends GroovyPageViewResolver implements Resource
         for (String templatePath : templatePaths.call(shortViewName)) {
             Resource template = resolveResource(controllerClass.clazz, templatePath)
             if (template?.exists()) {
-                return generateScaffoldedView((Class) scaffoldValue, templatePath, template, cacheKey)
+                return generateScaffoldedView((Class) scaffoldValue, templatePath, template, cacheKey, allowRuntimeExpansion)
             }
         }
 
@@ -283,11 +359,15 @@ class ScaffoldingViewResolver extends GroovyPageViewResolver implements Resource
         return scaffoldValue
     }
 
-    private View generateScaffoldedView(Class scaffoldValue, String templatePath, Resource res, String cacheKey) {
+    private View generateScaffoldedView(Class scaffoldValue, String templatePath, Resource res, String cacheKey,
+            boolean allowRuntimeExpansion = true) {
         Map<String, Object> model = model(scaffoldValue).asMap()
         byte[] template = read(res)
         View view = enableReload ? null : findPrecompiledView(templatePath, model, template)
         if (view == null) {
+            if (!allowRuntimeExpansion) {
+                return null
+            }
             view = expandTemplate(model, template, cacheKey)
         }
         generatedViewCache.put(cacheKey, view)
