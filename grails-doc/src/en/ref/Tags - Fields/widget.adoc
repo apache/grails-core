@@ -50,7 +50,9 @@ By default, properties instance of `String` renders a `<g:field type="text">` ty
 |====
 
 ====== Numeric and primitive types
-By default, a numeric property, a `Number` or a primitive number, renders a `<g:field type="number"/>`. A `BigDecimal`,
+By default, a numeric property, a `Number` or a primitive number, renders a `<g:field type="number"/>` (or an unlocalized
+`<g:field type="text"/>` when a `BigDecimal` or `BigInteger` value falls outside the finite IEEE 754 floating-point range
+that native number inputs accept, so browsers do not clear the field). A `BigDecimal`,
 `Double` or `Float` property also gets `step="any"`, in a number input and in the range input of a `range` constraint,
 because without a `step` such an input takes whole numbers only.
 The `constraints` in the bean alter this in these cases:
@@ -58,7 +60,7 @@ The `constraints` in the bean alter this in these cases:
 [cols="1,2"]
 |====
 |*`constraint`*|*Affects the rendered widget*
-|`scale`|Sets the `step` attribute on the input field, such as `step="0.01"` for a scale of 2
+|`scale`|Sets the `step` attribute on the input field, such as `step="0.01"` for a scale of 2 or `step="1"` for a scale of 0, unless an explicit `step` attribute is supplied. When the effective HTML step base (`min`, or `value` when `min` is absent) is not a multiple of the scale step (for example `scale: 2` with `min: 0.005` or `value: 0.005`), falls back to `step="any"` on `number` and `range` inputs so valid scaled values are not rejected as a step mismatch
 |`min`|Set the `min` attribute on the input field
 |`max`|Set the `max` attribute on the input field
 |====
