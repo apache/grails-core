@@ -65,7 +65,8 @@ The `constraints` in the bean alter this in these cases:
 
 The value of a `number` or `range` input is the plain number, such as `1280.5`, as HTML requires: browsers display it
 in the user's locale themselves and submit it in the same plain form, which data binding reads in every locale. They
-discard a localized value such as `1,280.5` and show the field empty. Only an input given another `type`, such as
+discard a localized value such as `1,280.5`: a `number` input shows the field empty, while a `range` input cannot be
+empty and falls back to a browser-chosen default midpoint based on its bounds. Only an input given another `type`, such as
 `type="text"`, gets a value formatted with the request locale's `numberFormatter`, such as `1,280.5` in English or
 `1.280,5` in German, which data binding reads in the request locale. A decimal without fraction digits, such as 1000.0,
 renders as `1.000` in German, which data binding reads as the plain number 1 for a decimal property: keep the number
