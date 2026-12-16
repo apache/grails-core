@@ -26,6 +26,7 @@ import org.codehaus.groovy.ast.ASTNode;
 import org.codehaus.groovy.ast.CodeVisitorSupport;
 import org.codehaus.groovy.ast.Parameter;
 import org.codehaus.groovy.ast.Variable;
+import org.codehaus.groovy.ast.VariableScope;
 import org.codehaus.groovy.ast.expr.ArgumentListExpression;
 import org.codehaus.groovy.ast.expr.ClosureExpression;
 import org.codehaus.groovy.ast.expr.ConstantExpression;
@@ -69,6 +70,12 @@ final class ClosureReceivers {
         Set<String> held = new HashSet<>();
         for (Iterator<Variable> variables = closure.getVariableScope().getReferencedLocalVariablesIterator(); variables.hasNext(); ) {
             held.add(variables.next().getName());
+        }
+        // a variable of the method the query does not use is not held yet: a pass that computes the variable scopes again, as
+        // @Transactional does, makes the closure hold it as soon as the call of its name is read as a call on the variable
+        for (VariableScope scope = closure.getVariableScope() == null ? null : closure.getVariableScope().getParent();
+             scope != null && !scope.isClassScope(); scope = scope.getParent()) {
+            held.addAll(scope.getDeclaredVariables().keySet());
         }
         Set<String> inScope = new HashSet<>(held);
         if (closure.getParameters() != null) {
@@ -152,8 +159,9 @@ final class ClosureReceivers {
         public void visitMethodCallExpression(MethodCallExpression call) {
             super.visitMethodCallExpression(call);
             Expression receiver = call.getObjectExpression();
+            // a call the application wrote, such as the call of a closure it holds, has a position in the source
             boolean heldCall = call.isImplicitThis() && call.getMethod() instanceof ConstantExpression &&
-                    held.contains(call.getMethodAsString());
+                    call.getLineNumber() <= 0 && held.contains(call.getMethodAsString());
             boolean shadowedDelegate = receiver instanceof VariableExpression &&
                     DELEGATE.equals(((VariableExpression) receiver).getName()) &&
                     ((VariableExpression) receiver).getAccessedVariable() == null && inScope.contains(DELEGATE);

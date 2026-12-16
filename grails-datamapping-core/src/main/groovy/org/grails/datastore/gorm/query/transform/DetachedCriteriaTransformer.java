@@ -173,10 +173,15 @@ public class DetachedCriteriaTransformer extends ClassCodeVisitorSupport {
         this.sourceUnit = sourceUnit;
     }
 
+    /** Whether the whole class is being visited, which completes the closures it rewrote once it is rewritten. */
+    private boolean visitingClass;
+
     @Override
     public void visitClass(ClassNode node) {
+        boolean visitingBefore = visitingClass;
         try {
             this.currentClassNode = node;
+            visitingClass = true;
             super.visitClass(node);
             // once the whole class is rewritten, so that a closure is completed with the closures it holds as they end up
             rewrittenClosures.forEach(ClosureCaptures::complete);
@@ -185,6 +190,7 @@ public class DetachedCriteriaTransformer extends ClassCodeVisitorSupport {
         } catch (Exception e) {
             logTransformationError(node, e);
         } finally {
+            visitingClass = visitingBefore;
             currentClassNode = null;
             detachedCriteriaVariables.clear();
             rewrittenClosures.clear();
@@ -635,7 +641,14 @@ public class DetachedCriteriaTransformer extends ClassCodeVisitorSupport {
             if (!newCode.getStatements().isEmpty()) {
                 closureExpression.putNodeMetaData(TRANSFORMED_MARKER, Boolean.TRUE);
                 closureExpression.setCode(newCode);
-                rewrittenClosures.add(closureExpression);
+                if (visitingClass) {
+                    rewrittenClosures.add(closureExpression);
+                }
+                else {
+                    // a query of a data service method, transformed with no class around it: it is complete as it is
+                    ClosureCaptures.complete(closureExpression);
+                    ClosureReceivers.apply(closureExpression, sourceUnit);
+                }
             }
         } finally {
             this.currentClassNode = previousClassNode;
