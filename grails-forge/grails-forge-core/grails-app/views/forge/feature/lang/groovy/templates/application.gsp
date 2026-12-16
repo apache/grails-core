@@ -31,12 +31,17 @@ import groovy.transform.CompileStatic
 import io.micronaut.spring.boot.starter.EnableMicronaut
 
 <% } %>
+<% if (features.contains('component-scan')) { %>
+import org.springframework.context.annotation.ComponentScan
+<% } %>
 <% if (features.contains('spring-boot-starter-security')) { %>
 import org.springframework.security.config.annotation.web.builders.HttpSecurity
 import org.springframework.security.config.annotation.web.configuration.EnableWebSecurity
 import org.springframework.security.crypto.factory.PasswordEncoderFactories
 import org.springframework.security.crypto.password.PasswordEncoder
 import org.springframework.security.web.SecurityFilterChain
+<% } %>
+<% if (features.contains('component-scan') || features.contains('spring-boot-starter-security')) { %>
 
 <% } %>
 import grails.boot.GrailsApp
@@ -49,6 +54,9 @@ import grails.plugins.metadata.PluginSource
 @PluginSource
 <% } %>
 @CompileStatic
+<% if (features.contains('component-scan')) { %>
+@ComponentScan
+<% } %>
 <% if (features.contains('grails-micronaut')) { %>
 @EnableMicronaut
 <% } %>

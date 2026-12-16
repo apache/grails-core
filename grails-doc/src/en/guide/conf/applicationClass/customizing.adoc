@@ -23,7 +23,8 @@ There are several ways in which you can customize the `Application` class.
 === Customizing Scanning
 
 
-By default Grails will scan all known source directories for controllers, domain class etc., however if there are packages in other JAR files you wish to scan you can do so by overriding the `packageNames()` method of the `Application` class:
+Grails discovers artefacts such as controllers and domain classes in its known source directories.
+To include Grails artefacts from packages in other JARs, override the `packageNames()` method of the `Application` class.
 
 [source,groovy]
 ----
@@ -37,6 +38,24 @@ class Application extends GrailsAutoConfiguration {
 }
 ----
 
+==== Spring component scanning
+
+To discover Spring beans annotated with `@Component` or a Spring stereotype such as `@Repository`,
+select the `component-scan` feature when generating a project with Grails Forge.
+
+[source,bash]
+----
+grails -t forge create-app --features=component-scan com.example.demo
+----
+
+Forge adds {springapi}org/springframework/context/annotation/ComponentScan.html[`@ComponentScan`] to `Application`.
+Spring starts scanning in the package containing that class. In this example, it finds a component in
+`com.example.billing` but leaves `com.other` alone. For a plugin project the annotation applies to the
+generated plugin application. It does not enable scanning in applications that install the plugin.
+
+The feature is optional. Leave it out to avoid the extra startup scan when Grails conventions or explicit
+bean definitions already register the beans you need. In an existing project, you can add `@ComponentScan`
+to `Application` yourself. Check for duplicate registrations if you also define the same beans explicitly.
 
 === Registering Additional Beans
 
