@@ -143,15 +143,18 @@ public class PagedResultList extends grails.gorm.PagedResultList {
         OuterJoinLoadable persister = (OuterJoinLoadable) factory.getMetamodel().entityPersister(rootName);
         CriteriaLoader loader = new GroupCountLoader(persister, factory, grouped, rootName, implementor.getLoadQueryInfluencers());
         // CriteriaImpl.list() flushes what the query reads, as the flush mode of the criteria or the session says, before it calls the
-        // loader; the loader is called here, so that step is done here, or a change of a managed instance is not in the count
+        // loader, inside a transaction; the loader is called here, so that step is done here, or a change of a managed instance is not in the count
         org.hibernate.FlushMode previousFlushMode = implementor.getHibernateFlushMode();
         if (flushMode != null) {
             implementor.setHibernateFlushMode(flushMode);
         }
         List<?> counted;
         try {
-            factory.getServiceRegistry().getService(EventListenerRegistry.class).getEventListenerGroup(EventType.AUTO_FLUSH)
-                    .fireEventOnEachListener(new AutoFlushEvent(loader.getQuerySpaces(), (EventSource) session), AutoFlushEventListener::onAutoFlush);
+            // SessionImpl.autoFlushIfRequired flushes only inside a transaction: outside one, a query writes nothing
+            if (implementor.isTransactionInProgress()) {
+                factory.getServiceRegistry().getService(EventListenerRegistry.class).getEventListenerGroup(EventType.AUTO_FLUSH)
+                        .fireEventOnEachListener(new AutoFlushEvent(loader.getQuerySpaces(), (EventSource) session), AutoFlushEventListener::onAutoFlush);
+            }
             counted = loader.list(implementor);
         }
         finally {

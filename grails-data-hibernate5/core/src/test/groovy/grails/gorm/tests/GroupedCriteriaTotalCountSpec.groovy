@@ -76,6 +76,47 @@ class GroupedCriteriaTotalCountSpec extends GrailsDataTckSpec<GrailsDataHibernat
         total == 2
     }
 
+    void "totalCount of a grouped criteria outside a transaction does not write a change of a managed instance"() {
+        given: 'rows that a transaction of their own committed'
+        int total = -1
+        int movedStillThere = -1
+
+        when: 'the instance of the group nt-b is loaded, a page is read, the instance moves to nt-a, and the total is read'
+        GroupedCountItem.withNewTransaction {
+            ['nt-a', 'nt-a', 'nt-b'].eachWithIndex { String city, int i ->
+                new GroupedCountItem(name: "nt$i", city: city).save(failOnError: true)
+            }
+        }
+        GroupedCountItem.withNewSession { org.hibernate.Session session ->
+            session.setHibernateFlushMode(org.hibernate.FlushMode.AUTO)
+            try {
+                GroupedCountItem item = GroupedCountItem.findByCity('nt-b')
+                def page = GroupedCountItem.createCriteria().list(max: 2) {
+                    like('city', 'nt-%')
+                    projections {
+                        groupProperty('city')
+                    }
+                    order('city')
+                }
+                item.city = 'nt-a'
+                total = page.totalCount
+                movedStillThere = session.createQuery("select count(*) from GroupedCountItem where city = 'nt-b'").uniqueResult() as int
+                session.clear()
+            } finally {
+                session.clear()
+            }
+        }
+
+        then: 'the change was not written, so the database still holds the groups nt-a and nt-b'
+        total == 2
+        movedStillThere == 1
+
+        cleanup: 'the rows were committed'
+        GroupedCountItem.withNewTransaction {
+            GroupedCountItem.executeUpdate("delete from GroupedCountItem where name like 'nt%'")
+        }
+    }
+
     void "totalCount of a grouped native criteria with a named root alias is the number of groups"() {
         given:
         def template = new org.grails.orm.hibernate.GrailsHibernateTemplate(manager.sessionFactory, manager.hibernateDatastore, 0)
