@@ -1036,6 +1036,10 @@ Grails 7.0.18 manages Log4j 2.25.6, which changes the Java serialized form of `L
 
 # After the Upgrade
 
+## URL generation with optional extensions
+
+Check link generation for mappings ending in `(.$format)?`. Remove manual percent encoding of IDs and formats before passing them to the link generator. For example, `a%20b` now becomes `a%2520b`. Check raw paths and query parameters separately.
+
 ## Verification Checklist
 
 Run verification through public application behavior, not only compilation.
