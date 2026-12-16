@@ -94,6 +94,50 @@ class DynamicFinderTextAfterOperatorSpec extends GrailsDataTckSpec {
         'countByNameAndAgeOrName'      | ['Ada', 30]
     }
 
+    @Unroll
+    void "text after Equal, or after a property with no operator, is not refused: #finder"() {
+        when:
+        Exception thrown = null
+        try {
+            TestEntity."$finder"(*arguments)
+        }
+        catch (Exception e) {
+            thrown = e
+        }
+
+        then: 'the text stays part of the property name, so the finder is not refused for trailing text; a datastore that does not know that property may still refuse it for that reason'
+        !(thrown instanceof IllegalArgumentException && thrown.message.contains('sort and order arguments'))
+
+        where:
+        finder                         | arguments
+        'findAllByNameEqualOrderByAge' | ['Ada']
+        'findAllByNameOrderByAge'      | ['Ada']
+        'countByNameEqualOrderByAge'   | ['Ada']
+    }
+
+    void "a single-character final property after the other operator is not detected as a mixed operator"() {
+        when:
+        Exception thrown = null
+        try {
+            TestEntity.findAllByNameAndAgeOrY('Ada', 30)
+        }
+        catch (Exception e) {
+            thrown = e
+        }
+
+        then: 'the check needs two characters after the operator, so the finder is not refused for mixing operators, as the upgrade notes say'
+        !(thrown instanceof IllegalArgumentException && thrown.message.contains('A finder takes one operator'))
+    }
+
+    void "a final property of two characters after the other operator is detected as a mixed operator"() {
+        when:
+        TestEntity.findAllByNameAndAgeOrYy('Ada', 30)
+
+        then:
+        IllegalArgumentException e = thrown()
+        e.message.contains('A finder takes one operator')
+    }
+
     void "a property whose name holds an operator keeps its finders"() {
         given:
         new OperatorNamedItem(nameOrTitle: 'x', bitwiseOr: 3).save(flush: true, failOnError: true)

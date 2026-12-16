@@ -29,7 +29,7 @@ import spock.lang.Unroll
 class EnumMaxSizeColumnSpec extends GrailsDataTckSpec<GrailsDataHibernate5TckManager> {
 
     void setupSpec() {
-        manager.domainClasses.addAll([EnumSizedThing, EnumListedThing, EnumCollectionThing, EnumMatrixThing, EnumMatrixCollectionThing, EnumShortThing])
+        manager.domainClasses.addAll([EnumSizedThing, EnumListedThing, EnumCollectionThing, EnumMatrixThing, EnumMatrixCollectionThing, EnumShortThing, EnumMappedLengthThing])
     }
 
     void "maxSize constrains the column of an enum property like it does a string property"() {
@@ -130,6 +130,11 @@ class EnumMaxSizeColumnSpec extends GrailsDataTckSpec<GrailsDataHibernate5TckMan
         EnumShortThing.list().first().state == EnumMatrixKind.THREE
     }
 
+    void "an explicit column length in the mapping overrides the length inferred from the constraints"() {
+        expect: 'maxSize 40 would make the column 40 wide and the longest name is 5, but the mapping says 12'
+        lengthsOf('enum_mapped_length_thing')['state'] == 12
+    }
+
     void "an enum property stored as its ordinal has no character column to size"() {
         expect:
         lengthsOf('enum_matrix_thing')['ordinal_enum'] == null
@@ -158,6 +163,19 @@ class EnumMaxSizeColumnSpec extends GrailsDataTckSpec<GrailsDataHibernate5TckMan
 }
 
 enum EnumSizedKind { ONE, TWO }
+
+@Entity
+class EnumMappedLengthThing {
+    EnumMatrixKind state
+
+    static constraints = {
+        state maxSize: 40
+    }
+
+    static mapping = {
+        state length: 12
+    }
+}
 
 @Entity
 class EnumSizedThing {
