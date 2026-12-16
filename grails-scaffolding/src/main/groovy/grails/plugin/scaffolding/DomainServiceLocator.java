@@ -36,10 +36,11 @@ import org.grails.datastore.gorm.GormEntity;
  *   - Scanning only beans of type GormService
  *   - Matching via: domainClass.isAssignableFrom(service.getResource())
  *
- * Outside development mode the result is cached for the application's main context. The cache belongs to the
- * context it was filled from: once the main context is a different one (each unit test spec builds its own, and
- * an application context can be refreshed), the next lookup starts a new cache for that context, so a service of a
- * closed context is never returned. The cache holds the context it belongs to only weakly.
+ * Outside development mode the result is cached for the application's main context by context object identity.
+ * Replacing the main context with a different instance (as each unit test spec does) starts a new cache for
+ * that context, so a service from a previous context instance is never returned. If a refresh recreates
+ * services within the same context instance, call {@link #clear()} before the next lookup. The cache holds
+ * the context it belongs to only weakly.
  */
 public final class DomainServiceLocator {
 
