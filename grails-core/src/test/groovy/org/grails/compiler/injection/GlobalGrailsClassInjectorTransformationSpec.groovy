@@ -643,6 +643,41 @@ class GlobalGrailsClassInjectorTransformationSpec extends Specification {
             e.message.contains('.autowireByName() fills its properties by name')
     }
 
+    void "a bean builder definition with named properties or escaped string constants renders a safe migration hint"() {
+        given:
+            def spec = new File(tempDir, 'src/test/groovy/NamedAndEscapedSpec.groovy')
+            spec.parentFile.mkdirs()
+            spec.text = '''
+                class Office {
+                    String code
+                    Office() { }
+                    Office(String region) { }
+                }
+                class Cache {
+                    Cache(String path) { }
+                }
+                class NamedAndEscapedSpec extends spock.lang.Specification implements org.grails.testing.GrailsUnitTest {
+                    def beans = {
+                        office(Office, code: 'HQ')
+                        regionalOffice(Office, 'west', code: 'W1')
+                        cache(Cache, 'C:\\\\temp')
+                        multiline(Cache, "line1\\nline2")
+                    }
+                }
+            '''
+
+        when:
+            unitTestCompilation(spec).compile(Phases.CANONICALIZATION)
+
+        then: "named properties keep a factory-body placeholder instead of dropping them, and escaped strings round-trip safely"
+            MultipleCompilationErrorsException e = thrown(MultipleCompilationErrorsException)
+            e.errorCollector.errorCount == 4
+            e.message.contains("Declare it with the beans DSL instead: bean('office', Office) { ... }.")
+            e.message.contains("Declare it with the beans DSL instead: bean('regionalOffice', Office) { ... }.")
+            e.message.contains("bean('cache') { new Cache('C:\\\\temp') }")
+            e.message.contains("bean('multiline') { new Cache('line1\\nline2') }")
+    }
+
     void "a bean builder definition with no type is recognised by the ref(...) in its body"() {
         given:
             def spec = new File(tempDir, 'src/test/groovy/RefOnlySpec.groovy')

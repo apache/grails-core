@@ -582,6 +582,16 @@ class GlobalGrailsClassInjectorTransformation implements ASTTransformation, Comp
         last instanceof ClosureExpression && looksUpBean((ClosureExpression) last) ? call : null
     }
 
+    /** The leading named-argument map Groovy gathers for named properties, or {@code null} when absent/empty. */
+    private static @Nullable MapExpression namedArguments(MethodCallExpression call) {
+        if (!(call.arguments instanceof TupleExpression)) {
+            return null
+        }
+        List<Expression> arguments = ((TupleExpression) call.arguments).expressions
+        arguments && arguments[0] instanceof MapExpression && !((MapExpression) arguments[0]).mapEntryExpressions.isEmpty() ?
+                (MapExpression) arguments[0] : null
+    }
+
     /** A call's arguments, less the map Groovy gathers named arguments into. */
     private static List<Expression> positionalArguments(MethodCallExpression call) {
         if (!(call.arguments instanceof TupleExpression)) {
@@ -609,12 +619,15 @@ class GlobalGrailsClassInjectorTransformation implements ASTTransformation, Comp
      */
     private static String beanBuilderMessage(MethodCallExpression definition) {
         String name = definition.methodAsString
+        MapExpression named = namedArguments(definition)
         List<Expression> arguments = positionalArguments(definition)
         ClassNode type = beanType(arguments)
         String typeName = type == null ? '<type>' : type.nameWithoutPackage.tokenize('$').last()
         List<Expression> constructorArguments = type == null ? [] : arguments.drop(1)
         String declaration
-        if (!constructorArguments.isEmpty() &&
+        if (named != null) {
+            declaration = "bean('${name}', ${typeName}) { ... }"
+        } else if (!constructorArguments.isEmpty() &&
                 constructorArguments.every { Expression argument -> argument instanceof ConstantExpression }) {
             String renderedArguments = constructorArguments.collect { Expression argument ->
                 renderConstant((ConstantExpression) argument)
@@ -634,7 +647,7 @@ class GlobalGrailsClassInjectorTransformation implements ASTTransformation, Comp
     }
 
     private static String renderConstant(ConstantExpression constant) {
-        constant.value instanceof CharSequence ? "'${constant.value.toString().replace("'", "\\'")}'" : constant.text
+        constant.value instanceof CharSequence ? constant.value.toString().inspect() : constant.text
     }
 
     /** Finds an unqualified {@code ref(...)} call, the bean builder's lookup of another bean. */
