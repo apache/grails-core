@@ -28,6 +28,22 @@ import spock.lang.Specification
 
 class JSONObjectApiSpec extends Specification {
 
+    void 'parsing distinguishes explicit nulls from absent members at every level'() {
+        given:
+        def json = new JSONObject('{"empty":null,"nested":{"empty":null},"items":[null,{"empty":null}]}')
+
+        expect:
+        json.containsKey('empty')
+        json.get('empty') == null
+        json.getJSONObject('nested').has('empty')
+        json.getJSONObject('nested').get('empty') == null
+        json.getJSONArray('items').size() == 2
+        json.getJSONArray('items').opt(0) == null
+        json.getJSONArray('items').getJSONObject(1).has('empty')
+        json.getJSONArray('items').getJSONObject(1).get('empty') == null
+        !json.has('missing')
+    }
+
     void "parse nested values and coerce typed properties"() {
         given:
         def json = new JSONObject('{"array":[1,true,null],"object":{"name":"Grails"},"number":12,"decimal":"2.5","yes":"TRUE","no":"false","bool":false,"nil":null}')

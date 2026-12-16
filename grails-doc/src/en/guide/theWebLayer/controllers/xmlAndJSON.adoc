@@ -18,6 +18,25 @@ under the License.
 ////
 
 
+==== Parsing JSON with Groovy
+
+In Grails 8.1, you can use `GroovyJsonFacade` to parse object and array text with Groovy and keep the Grails `JSONObject` and `JSONArray` APIs.
+
+[source,groovy]
+----
+import org.grails.web.json.GroovyJsonFacade
+
+def book = GroovyJsonFacade.parse('{"title":"Emma","subtitle":null}')
+assert book.has('subtitle')
+assert book.get('subtitle') == null
+assert !book.has('isbn')
+String text = GroovyJsonFacade.toJson(book)
+----
+
+A scalar root or a parse error reported by Groovy raises `org.grails.web.json.JSONException`.
+Groovy controls parsing and serialization, so check any assumptions about accepted syntax and value types before switching.
+Existing JSON constructors, request parsing and controller rendering are unchanged.
+
 ==== Using the render method to output XML
 
 
