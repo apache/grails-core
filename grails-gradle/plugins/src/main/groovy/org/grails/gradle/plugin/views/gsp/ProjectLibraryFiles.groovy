@@ -69,22 +69,36 @@ class ProjectLibraryFiles {
 
     /**
      * A digest for each library, in order, of the files of it a page compilation can read. Every file
-     * of every library where {@code codeRuns}, or where any of them has code that can run while a page
-     * is compiled, since that code can call the others; otherwise those that are neither classes, which
-     * the pages are compiled against by their ABI, nor only read when a page is rendered.
+     * of every library where {@code codeRuns}, or where any of them or {@code projectClasses} has code
+     * that can run while a page is compiled, since that code can call the others; otherwise those that
+     * are neither classes, which the pages are compiled against by their ABI, nor only read when a page
+     * is rendered, together with the paths of its classes so moving a class across an external library
+     * changes its entry's digest.
      */
-    static List<String> digests(Collection<File> libraries, boolean codeRuns) {
-        boolean all = codeRuns || libraries.any { File library -> hasCompileTimeCode(library) }
+    static List<String> digests(Collection<File> libraries, Collection<File> projectClasses,
+                                String compilerName, boolean codeRuns) {
+        if (libraries.isEmpty()) {
+            return []
+        }
+        String compilerClassPath = compilerName ? "${compilerName.replace('.', '/')}.class".toString() : null
+        boolean all = codeRuns ||
+                libraries.any { File library -> hasCompileTimeCode(library, compilerClassPath) } ||
+                projectClasses.any { File classesDir -> hasCompileTimeCode(classesDir, compilerClassPath) }
         libraries.collect { File library -> digestOf(library, all) }
     }
 
-    private static boolean hasCompileTimeCode(File library) {
+    private static boolean hasCompileTimeCode(File library, String compilerClassPath) {
         boolean found = false
         eachFile(library) { String path, Closure<byte[]> content ->
-            if (path == TRANSFORMATION_REGISTRATION) {
+            if (found) {
+                return
+            }
+            if (path == TRANSFORMATION_REGISTRATION ||
+                    (compilerClassPath != null && path == compilerClassPath) ||
+                    (path.endsWith('.groovy') && isReadByCompilation(path))) {
                 found = true
             }
-            else if (!found && path.endsWith('.class')) {
+            else if (path.endsWith('.class')) {
                 // a class file keeps the names it refers to in a form that reads as ASCII
                 String constants = new String(content.call(), StandardCharsets.ISO_8859_1)
                 found = COMPILE_TIME_TYPES.any { String type -> constants.contains(type) }
@@ -99,8 +113,12 @@ class ProjectLibraryFiles {
             if (all || isReadByCompilation(path)) {
                 byte[] bytes = content.call()
                 // the length keeps one file's content from reading as the next one's name
-                digest.update("${path}\n${bytes.length}\n".toString().getBytes(StandardCharsets.UTF_8))
+                digest.update("file\n${path}\n${bytes.length}\n".toString().getBytes(StandardCharsets.UTF_8))
                 digest.update(bytes)
+            }
+            else if (path.endsWith('.class')) {
+                // keep class membership per entry so moving a class across an external library invalidates the task
+                digest.update("class\n${path}\n".toString().getBytes(StandardCharsets.UTF_8))
             }
         }
         digest.digest().encodeHex().toString()

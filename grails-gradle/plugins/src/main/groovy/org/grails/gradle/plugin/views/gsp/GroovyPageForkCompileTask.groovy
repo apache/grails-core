@@ -142,19 +142,21 @@ abstract class GroovyPageForkCompileTask extends AbstractCompile {
      * What {@link #getProjectLibraries()} hold that their ABI leaves out, a digest for each in order.
      *
      * <p>Their files other than classes, which register extension modules and describe tag libraries,
-     * but not the assets and the compiled pages they package, which are read when a page is rendered.
-     * And all of them by content, classes included, wherever code of theirs can run while the pages are
-     * compiled: where one of them has an AST transformation, a page injector, a macro or a type checking
-     * extension, where the project has AST transformations of its own, as
-     * {@link #getAstTransformationClasses()}, that can call them, or where an {@code application.groovy}
-     * can, as for {@link #getConfigurationClasses()}. All of them rather than the one that has the code,
-     * since it can call the others.</p>
+     * but not the assets and the compiled pages they package, which are read when a page is rendered,
+     * along with the paths of their classes so moving a class across an external library changes its
+     * entry's digest. And all of them by content, classes included, wherever code of theirs can run
+     * while the pages are compiled: where one of them or {@link #getProjectClasses()} has an AST
+     * transformation, a page injector, a macro, a type checking extension, a Groovy script, or the
+     * forked compiler named by {@link #getCompilerName()}, where the project has AST transformations
+     * of its own, as {@link #getAstTransformationClasses()}, that can call them, or where an
+     * {@code application.groovy} can, as for {@link #getConfigurationClasses()}. All of them rather
+     * than the one that has the code, since it can call the others.</p>
      *
      * @since 9.0
      */
     @Input
     List<String> getProjectLibraryFiles() {
-        ProjectLibraryFiles.digests(projectLibraries.files,
+        ProjectLibraryFiles.digests(projectLibraries.files, projectClasses.files, compilerName,
                 hasGroovyConfiguration() || !astTransformationClasses.asFileTree.isEmpty())
     }
 
