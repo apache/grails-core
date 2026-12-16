@@ -18,6 +18,7 @@
  */
 package org.grails.datastore.gorm.query.transform;
 
+import java.util.Collections;
 import java.util.HashSet;
 import java.util.Iterator;
 import java.util.Set;
@@ -62,12 +63,13 @@ final class ClosureReceivers {
     }
 
     static void apply(ClosureExpression whereClosure, SourceUnit sourceUnit) {
-        rewrite(whereClosure, sourceUnit, whereClosure);
+        rewrite(whereClosure, sourceUnit, whereClosure, Collections.emptySet());
     }
 
     /** @param position the nearest node of the source around the closure: a call or closure the transform wrote has none */
-    private static void rewrite(ClosureExpression closure, SourceUnit sourceUnit, ASTNode position) {
-        Set<String> held = new HashSet<>();
+    private static void rewrite(ClosureExpression closure, SourceUnit sourceUnit, ASTNode position, Set<String> heldAround) {
+        // a closure the transform writes inside another, for a negation, has no link to the variables the method around holds
+        Set<String> held = new HashSet<>(heldAround);
         for (Iterator<Variable> variables = closure.getVariableScope().getReferencedLocalVariablesIterator(); variables.hasNext(); ) {
             held.add(variables.next().getName());
         }
@@ -84,7 +86,7 @@ final class ClosureReceivers {
             }
         }
         closure.getCode().visit(new Declarations(inScope));
-        closure.getCode().visit(new Calls(held, inScope, sourceUnit, closure.getLineNumber() > 0 ? closure : position));
+        closure.getCode().visit(new Calls(held, inScope, sourceUnit, closure.getLineNumber() > 0 ? closure : position, new HashSet<>(held)));
     }
 
     /** What the code of one closure declares, not what the closures inside it do. */
@@ -137,8 +139,10 @@ final class ClosureReceivers {
         private final Set<String> inScope;
         private final SourceUnit sourceUnit;
         private final ASTNode position;
+        private final Set<String> heldForClosures;
 
-        private Calls(Set<String> held, Set<String> inScope, SourceUnit sourceUnit, ASTNode position) {
+        private Calls(Set<String> held, Set<String> inScope, SourceUnit sourceUnit, ASTNode position, Set<String> heldForClosures) {
+            this.heldForClosures = heldForClosures;
             this.held = held;
             this.inScope = inScope;
             this.sourceUnit = sourceUnit;
@@ -147,7 +151,7 @@ final class ClosureReceivers {
 
         @Override
         public void visitClosureExpression(ClosureExpression expression) {
-            rewrite(expression, sourceUnit, position);
+            rewrite(expression, sourceUnit, position, heldForClosures);
         }
 
         /** The call when it came from the source, else the nearest node of the source around it. */
