@@ -550,6 +550,7 @@ class MethodExpressionSpec extends Specification {
         expect:
         expression.propertyName == 'name'
         expression.argumentsRequired == argumentsRequired
+        expression.expressionType == expressionType
 
         where:
         expressionType                      | argumentsRequired

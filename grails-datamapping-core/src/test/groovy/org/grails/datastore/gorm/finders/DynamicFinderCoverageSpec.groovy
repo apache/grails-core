@@ -78,11 +78,26 @@ class DynamicFinderCoverageSpec extends Specification {
     void "a Not-negated clause inverts the underlying expression's criterion"() {
         expect:
         DynamicFinderThing.findAllByNameNot('Alice')*.name.sort() == ['Bob', 'Charlie']
+        DynamicFinderThing.findAllByAgeNotInRange(26..34)*.name.sort() == ['Bob', 'Charlie']
+        DynamicFinderThing.findAllByTitleIsNotNullAndAgeNotInRange(26..34, [sort: 'age', max: 1])*.name == ['Bob']
     }
 
     void "an And-combined multi-clause query requires every expression to match"() {
         expect:
         DynamicFinderThing.findAllByTitleAndAgeGreaterThan('Engineer', 32)*.name == ['Charlie']
+    }
+
+    void 'negated finder #methodName applies options after all predicate arguments'() {
+        expect:
+        DynamicFinderThing."$methodName"(*(arguments + [[sort: 'age', order: 'desc']]))*.name == ['Charlie', 'Alice']
+        DynamicFinderThing."$methodName"(*(arguments + [[sort: 'age', order: 'desc', max: 1, offset: 1]]))*.name == ['Alice']
+
+        where:
+        methodName                        | arguments
+        'findAllByAgeNotBetweenAndTitle'   | [20, 28, 'Engineer']
+        'findAllByTitleAndAgeNotBetween'   | ['Engineer', 20, 28]
+        'findAllByAgeNotBetweenOrName'     | [20, 28, 'Nobody']
+        'findAllByTitleNotIsNullAndAgeGreaterThan' | [28]
     }
 
     void "an Or-combined multi-clause query requires any expression to match"() {

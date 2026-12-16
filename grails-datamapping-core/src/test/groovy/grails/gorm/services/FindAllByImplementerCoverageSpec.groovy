@@ -57,12 +57,90 @@ class FindAllByImplementerCoverageSpec extends Specification {
         service.findAllByCreatorIsNull([max: 1])*.code == ['A']
         service.findAllByAgeBetweenAndCode(10, 25, 'A')*.code == ['A']
         service.findAllByAgeBetweenAndCode(10, 25, 'B').empty
+        service.findAllByAgeBetween(10, 25)*.code.sort() == ['A', 'C']
         service.findAllByCodeAndAgeBetween('B', 25, 35, [max: 1])*.code == ['B']
         service.findAllByAgeInRangeAndCode(15..25, 'C')*.code == ['C']
         service.findAllByAgeInRangeAndCode(15..25, 'C', [max: 1])*.code == ['C']
+        service.findAllByCreatorIsNullAndAgeNotInRange(25..35)*.code == ['A']
+        service.findAllByAgeNotInRangeAndCode(25..35, 'C', [max: 1])*.code == ['C']
+        service.findByAgeNotInRangeAndCode(25..35, 'C').code == 'C'
+        service.countByCreatorIsNullAndAgeNotInRange(25..35) == 1
 
         cleanup:
         datastore?.close()
+    }
+
+    @Issue('https://github.com/apache/grails-core/pull/17365#discussion_r4941185458')
+    void 'incomplete finder falls back to an equality query when the parameter names a domain property'() {
+        given:
+        def datastore = new SimpleMapDatastore(FinderRecord)
+        def service = datastore.getService(FinderRecordService)
+        new FinderRecord(code: 'A', age: 20).save(flush: true, failOnError: true)
+        new FinderRecord(code: 'B', age: 30).save(flush: true, failOnError: true)
+
+        expect:
+        service.findAllByAgeBetween(20)*.code == ['A']
+        service.findAllByAgeBetween(30)*.code == ['B']
+        service.findAllByAgeBetween(25).empty
+
+        cleanup:
+        datastore?.close()
+    }
+
+    @Issue('https://github.com/apache/grails-core/pull/17365#discussion_r4941185448')
+    void 'joined finder #methodName preserves caller options #options'() {
+        given:
+        def datastore = new SimpleMapDatastore(JoinedFinderRecord, JoinedFinderAuthor)
+        def service = datastore.getService(JoinedFinderService)
+        def author = new JoinedFinderAuthor(name: 'writer').save(flush: true, failOnError: true)
+        new JoinedFinderRecord(code: 'A', author: author).save(flush: true, failOnError: true)
+        new JoinedFinderRecord(code: 'B', author: author).save(flush: true, failOnError: true)
+        def originalOptions = new LinkedHashMap(options)
+
+        when:
+        def codes = methodName == 'findAllByCodeNotInList' ? ['Z'] : ['A', 'B']
+        def results = service."$methodName"(codes, options)
+
+        then:
+        results*.code == expectedCodes
+        results*.author*.name == expectedCodes.collect { 'writer' }
+        options == originalOptions
+
+        cleanup:
+        datastore?.close()
+
+        where:
+        methodName            | options                                                         | expectedCodes
+        'findAllByCodeInList'  | Collections.singletonMap('max', 1)                              | ['A']
+        'findAllByCodeInList'  | [max: 1, sort: 'code', order: 'desc']                             | ['B']
+        'findAllByCodeInList'  | Collections.unmodifiableMap([max: 1, sort: 'code', order: 'desc']) | ['B']
+        'findAllByCodeInList'  | [max: 1, fetch: [author: 'select']]                               | ['A']
+        'listByCodeInList'     | Collections.unmodifiableMap([max: 1, sort: 'code', order: 'desc']) | ['B']
+        'findAllByCodeNotInList' | Collections.unmodifiableMap([max: 1, sort: 'code', order: 'desc']) | ['B']
+    }
+
+    @Issue('https://github.com/apache/grails-core/pull/17365#discussion_r4941185424')
+    void 'negated finder #methodName preserves Data Service query options'() {
+        given:
+        def datastore = new SimpleMapDatastore(FinderRecord)
+        def service = datastore.getService(FinderRecordService)
+        new FinderRecord(code: 'A', age: 10).save(flush: true, failOnError: true)
+        new FinderRecord(code: 'A', age: 20).save(flush: true, failOnError: true)
+        new FinderRecord(code: 'A', age: 30).save(flush: true, failOnError: true)
+        new FinderRecord(code: 'B', age: 40).save(flush: true, failOnError: true)
+
+        expect:
+        service."$methodName"(*(arguments + [[sort: 'age', order: 'desc']]))*.age == expectedAges
+        service."$methodName"(*(arguments + [[sort: 'age', order: 'desc', max: 1, offset: 1]]))*.age == [expectedAges[1]]
+
+        cleanup:
+        datastore?.close()
+
+        where:
+        methodName                       | arguments      | expectedAges
+        'findAllByAgeNotBetweenAndCode'   | [20, 25, 'A']  | [30, 10]
+        'findAllByCodeAndAgeNotBetween'   | ['A', 20, 25]  | [30, 10]
+        'findAllByAgeNotBetweenOrCode'    | [20, 25, 'Z']  | [40, 30, 10]
     }
 
     @Issue('https://github.com/apache/grails-core/issues/17280')
@@ -78,6 +156,11 @@ import grails.gorm.services.Service
 class FinderItem {
     String code
     Integer age
+    FinderAuthor author
+}
+@Entity
+class FinderAuthor {
+    String name
 }
 
 interface FinderItemView {
@@ -113,13 +196,149 @@ interface FinderItemService {
             'List<FinderItem> findAllByCodeIsNullAndAge(Integer age)',
             'List<FinderItem> findAllByCodeIsNotNullAndAge(Integer age)',
             'List<FinderItem> findAllByCodeIsNull(Map args)',
+            'List<FinderItem> findAllByCodeIsNull()',
+            'List<FinderItem> findAllByCodeIsNull(HashMap args)',
+            'List<FinderItem> findAllByCodeIsNotNull(Map options)',
+            'List<FinderItem> findAllByCodeNotIsNull(Map args)',
+            'FinderItem findByCodeIsNull(Map args)',
+            'Long countByCodeIsNull(Map args)',
+            'FinderItem[] findAllByCodeIsNull(Map args)',
+            'List<FinderItemView> findAllByCodeIsNull(Map args)',
+            'FinderItemView findByCodeIsNull(Map args)',
             'List<FinderItem> findAllByAgeBetweenAndCode(Integer low, Integer high, String code)',
+            'List<FinderItem> findAllByAgeBetween(Integer lower, int upper)',
+            'List<FinderItem> findAllByAgeBetween(int lower, Integer upper)',
+            'List<FinderItem> findAllByAgeBetween(int lower, int upper)',
+            'List<FinderItem> findAllByAge(int age)',
+            'FinderItem findByAgeBetween(Integer lower, int upper)',
+            'FinderItem getByAgeBetween(Integer lower, int upper)',
+            'Long countByAgeBetween(Integer lower, int upper)',
+            'FinderItem[] findAllByAgeBetween(Integer lower, int upper)',
+            'List<FinderItemView> findAllByAgeBetween(Integer lower, int upper)',
+            'FinderItemView findByAgeBetween(Integer lower, int upper)',
             'List<FinderItem> findAllByAgeNotBetweenAndCode(Integer low, Integer high, String code)',
             'List<FinderItem> findAllByAgeNotBetweenAndCode(Integer low, Integer high, String code, Map args)',
             'List<FinderItem> findAllByCodeAndAgeBetween(String code, Integer low, Integer high, Map args)',
             'List<FinderItem> findAllByAgeInRange(Range<Integer> ages)',
+            'List<FinderItem> findAllByAgeNotInRange(Range<Integer> ages)',
+            'List<FinderItem> findAllByCodeIsNullAndAgeNotInRange(Range<Integer> ages)',
+            'List<FinderItem> findAllByAgeNotInRangeAndCode(IntRange ages, String code, Map args)',
+            'FinderItem findByCodeIsNullAndAgeNotInRange(Range<Integer> ages)',
+            'FinderItem getByCodeIsNullAndAgeNotInRange(Range<Integer> ages)',
+            'Long countByCodeIsNullAndAgeNotInRange(Range<Integer> ages)',
+            'FinderItem[] findAllByCodeIsNullAndAgeNotInRange(Range<Integer> ages)',
+            'List<FinderItemView> findAllByCodeIsNullAndAgeNotInRange(Range<Integer> ages)',
+            'FinderItemView findByCodeIsNullAndAgeNotInRange(Range<Integer> ages)',
+            '@grails.gorm.services.Join("author") List<FinderItem> findAllByAgeBetween(Integer lower, Integer upper)',
+            '@grails.gorm.services.Join("author") List<FinderItem> findAllByAgeBetween(Integer lower, Integer upper, Map args)',
+            '@grails.gorm.services.Join("author") List<FinderItem> findAllByCodeInList(List<String> codes, HashMap options)',
+            '@grails.gorm.services.Join("author") List<FinderItem> findAllByAgeInRangeAndCode(Range<Integer> ages, String code)',
+            '@grails.gorm.services.Join("author") List<FinderItem> findAllByAgeInRangeAndCode(Range<Integer> ages, String code, Map args)',
             'List<FinderItem> findAllByAgeInRangeAndCode(Range<Integer> ages, String code, Map args)',
             'List<FinderItem> findAllByAgeInRangeAndCode(IntRange ages, String code)'
+        ]
+    }
+
+    @Issue('https://github.com/apache/grails-core/pull/17365#discussion_r4941185441')
+    void 'finder arguments accept boxing equivalence for #propertyType and #parameterType'() {
+        given:
+        def loader = new GroovyClassLoader()
+
+        when:
+        loader.parseClass("""
+import grails.gorm.annotation.Entity
+import grails.gorm.services.Service
+@Entity
+class BoxingFinderItem {
+    $propertyType value
+}
+@Service(BoxingFinderItem)
+interface BoxingFinderService {
+    List<BoxingFinderItem> findAllByValue($parameterType value)
+    List<BoxingFinderItem> findAllByValueBetween($propertyType lower, $parameterType upper)
+    List<BoxingFinderItem> findAllByValueBetween($parameterType lower, $propertyType upper)
+}
+""")
+
+        then:
+        noExceptionThrown()
+
+        cleanup:
+        loader.close()
+
+        where:
+        propertyType | parameterType
+        'Integer'    | 'int'
+        'int'        | 'Integer'
+        'Long'       | 'long'
+        'long'       | 'Long'
+        'Short'      | 'short'
+        'short'      | 'Short'
+        'Byte'       | 'byte'
+        'byte'       | 'Byte'
+        'Double'     | 'double'
+        'double'     | 'Double'
+        'Float'      | 'float'
+        'float'      | 'Float'
+        'Boolean'    | 'boolean'
+        'boolean'    | 'Boolean'
+        'Character'  | 'char'
+        'char'       | 'Character'
+    }
+
+    @Issue('https://github.com/apache/grails-core/pull/17365#discussion_r4941185435')
+    void 'finder signature #signature rejects unconsumed non-options parameters'() {
+        given:
+        def loader = new GroovyClassLoader()
+
+        when:
+        loader.parseClass("""
+import grails.gorm.annotation.Entity
+import grails.gorm.services.Service
+@Entity
+class FinderItem {
+    String code
+    Integer age
+}
+interface FinderItemView {
+    String getCode()
+}
+@Service(FinderItem)
+interface FinderItemService {
+    $signature
+}
+""")
+
+        then:
+        def exception = thrown(MultipleCompilationErrorsException)
+        exception.message.contains('Cannot implement dynamic finder')
+        exception.message.contains('Only one optional query-options Map is allowed after the predicate arguments')
+
+        cleanup:
+        loader.close()
+
+        where:
+        signature << [
+            'List<FinderItem> findAllByCodeIsNull(Integer age)',
+            'List<FinderItem> findAllByCodeIsNotNull(Integer age)',
+            'List<FinderItem> findAllByCodeNotIsNull(Integer age)',
+            'List<FinderItem> listByCodeIsNull(Integer age)',
+            'FinderItem findByCodeIsNull(Integer age)',
+            'FinderItem getByCodeIsNull(Integer age)',
+            'Long countByCodeIsNull(Integer age)',
+            'FinderItem[] findAllByCodeIsNull(Integer age)',
+            'List<FinderItemView> findAllByCodeIsNull(Integer age)',
+            'FinderItemView findByCodeIsNull(Integer age)',
+            'List<FinderItem> findAllByCodeIsNull(Object args)',
+            'List<FinderItem> findAllByCodeIsNull(Map first, Map second)',
+            'List<FinderItem> findAllByCodeIsNull(Integer age, Map args)',
+            'List<FinderItem> findAllByCodeIsNull(Map args, Integer age)',
+            'List<FinderItem> findAllByAge(Integer age, String extra)',
+            'List<FinderItem> findAllByCodeInList(List<String> codes, Integer age)',
+            'List<FinderItem> findAllByCodeIsNullAndAge(Integer age, String extra)',
+            'List<FinderItem> findAllByAgeBetween(Integer lower, Integer upper, Map first, Map second)',
+            'List<FinderItem> findAllByAgeNotBetweenAndCode(Integer lower, Integer upper, String code, String extra)',
+            'List<FinderItem> findAllByAgeInRangeAndCode(Range<Integer> ages, String code, Map first, Map second)'
         ]
     }
 
@@ -160,10 +379,19 @@ interface FinderItemService {
         'List<FinderItem> findAllByAgeInRange(List<Integer> ages)'                                       | 'age'    | 'java.util.List'
         'List<FinderItem> findAllByAgeBetween(String low, Integer high)'                                 | 'age'    | 'java.lang.String'
         'List<FinderItem> findAllByAgeBetween(Integer low, String high)'                                 | 'age'    | 'java.lang.String'
+        'List<FinderItem> findAllByAgeBetween(Integer lower, long upper)'                               | 'age'    | 'long'
+        'List<FinderItem> findAllByAgeBetween(Integer lower, Long upper)'                               | 'age'    | 'java.lang.Long'
+        'List<FinderItem> findAllByAgeBetween(long lower, Integer upper)'                               | 'age'    | 'long'
+        'List<FinderItem> findAllByAge(long age)'                                                       | 'age'    | 'long'
         'List<FinderItem> findAllByCodeIsNullAndAge(String age)'                                         | 'age'    | 'java.lang.String'
         'List<FinderItem> findAllByAgeBetweenAndCode(Integer low, Integer high, Integer code)'            | 'code'   | 'java.lang.Integer'
         'List<FinderItem> findAllByCode(List<String> codes)'                                             | 'code'   | 'java.util.List'
         'List<FinderItem> findAllByCodeInListAndAge(List<String> codes, String age)'                      | 'age'    | 'java.lang.String'
+        'List<FinderItem> findAllByCodeIsNullAndAgeNotInRange(Integer age)'                              | 'age'    | 'java.lang.Integer'
+        'List<FinderItem> findAllByAgeNotInRangeAndCode(Integer age, String code)'                       | 'age'    | 'java.lang.Integer'
+        'FinderItem findByCodeIsNullAndAgeNotInRange(Integer age)'                                      | 'age'    | 'java.lang.Integer'
+        'Long countByCodeIsNullAndAgeNotInRange(Integer age)'                                           | 'age'    | 'java.lang.Integer'
+        'List<FinderItem> findAllByCodeIsNullAndAgeNotInRange(List<Integer> ages)'                       | 'age'    | 'java.util.List'
     }
 
     @Issue('https://github.com/apache/grails-core/pull/17365#discussion_r4830780408')
@@ -191,8 +419,8 @@ interface FinderItemService {
 
         then:
         def exception = thrown(MultipleCompilationErrorsException)
-        exception.message.contains('Cannot implement dynamic finder')
-        exception.message.contains('Not enough arguments for property [score]')
+        exception.message.contains('Cannot implement method for argument [lower]')
+        exception.message.contains('No property exists on domain class [FinderItem]')
         !exception.message.contains('ArrayIndexOutOfBoundsException')
 
         cleanup:
@@ -214,7 +442,8 @@ interface FinderItemService {
     }
 
     @Issue('https://github.com/apache/grails-core/pull/17365#discussion_r4833090193')
-    void 'single-expression range finder #signature rejects query options at compilation'() {
+    @Issue('https://github.com/apache/grails-core/pull/17365#discussion_r4941185406')
+    void 'single-expression range finder #signature rejects effective extra arguments at compilation'() {
         given:
         def loader = new GroovyClassLoader()
 
@@ -225,6 +454,11 @@ import grails.gorm.services.Service
 @Entity
 class FinderItem {
     Integer age
+    FinderAuthor author
+}
+@Entity
+class FinderAuthor {
+    String name
 }
 interface FinderItemView {
     Integer getAge()
@@ -239,6 +473,8 @@ interface FinderItemService {
         def exception = thrown(MultipleCompilationErrorsException)
         exception.message.contains('Cannot implement dynamic finder')
         exception.message.contains('A single InRange expression does not support a query-options Map')
+        exception.message.contains('@Join or extra arguments')
+        exception.message.contains('Use Between with two bounds for query options or @Join')
 
         cleanup:
         loader.close()
@@ -252,7 +488,19 @@ interface FinderItemService {
             'Long countByAgeInRange(Range<Integer> ages, Map args)',
             'FinderItem[] findAllByAgeInRange(Range<Integer> ages, Map args)',
             'List<FinderItemView> findAllByAgeInRange(Range<Integer> ages, Map args)',
-            'FinderItemView findByAgeInRange(Range<Integer> ages, Map args)'
+            'FinderItemView findByAgeInRange(Range<Integer> ages, Map args)',
+            '@grails.gorm.services.Join("author") List<FinderItem> findAllByAgeInRange(Range<Integer> ages)',
+            '@grails.gorm.services.Join("author") List<FinderItem> listByAgeInRange(IntRange ages)',
+            '@grails.gorm.services.Join("author") FinderItem findByAgeInRange(Range<Integer> ages)',
+            '@grails.gorm.services.Join("author") FinderItem getByAgeInRange(Range<Integer> ages)',
+            '@grails.gorm.services.Join("author") Long countByAgeInRange(Range<Integer> ages)',
+            '@grails.gorm.services.Join("author") FinderItem[] findAllByAgeInRange(Range<Integer> ages)',
+            '@grails.gorm.services.Join("author") List<FinderItemView> findAllByAgeInRange(Range<Integer> ages)',
+            '@grails.gorm.services.Join("author") FinderItemView findByAgeInRange(Range<Integer> ages)',
+            '@grails.gorm.services.Join("author") List<FinderItem> findAllByAgeInRange(Range<Integer> ages, Map args)',
+            'List<FinderItem> findAllByAgeInRange(Range<Integer> ages, String extra)',
+            'List<FinderItem> findAllByAgeNotInRange(Range<Integer> ages, Map args)',
+            '@grails.gorm.services.Join("author") List<FinderItem> findAllByAgeNotInRange(Range<Integer> ages)'
         ]
     }
 
@@ -343,7 +591,42 @@ interface FinderRecordService {
     List<FinderRecord> findAllByCreatorIsNotNullAndAge(Integer age)
     List<FinderRecord> findAllByCreatorIsNull(Map args)
     List<FinderRecord> findAllByAgeBetweenAndCode(Integer low, Integer high, String code)
+    List<FinderRecord> findAllByAgeBetween(Integer lower, int upper)
+    List<FinderRecord> findAllByAgeBetween(Integer age)
     List<FinderRecord> findAllByCodeAndAgeBetween(String code, Integer low, Integer high, Map args)
     List<FinderRecord> findAllByAgeInRangeAndCode(Range<Integer> ages, String code)
     List<FinderRecord> findAllByAgeInRangeAndCode(Range<Integer> ages, String code, Map args)
+    List<FinderRecord> findAllByAgeNotBetweenAndCode(Integer lower, Integer upper, String code, Map args)
+    List<FinderRecord> findAllByCodeAndAgeNotBetween(String code, Integer lower, Integer upper, Map args)
+    List<FinderRecord> findAllByAgeNotBetweenOrCode(Integer lower, Integer upper, String code, Map args)
+    List<FinderRecord> findAllByCreatorIsNullAndAgeNotInRange(Range<Integer> ages)
+    List<FinderRecord> findAllByAgeNotInRangeAndCode(Range<Integer> ages, String code, Map args)
+    FinderRecord findByAgeNotInRangeAndCode(Range<Integer> ages, String code)
+    Long countByCreatorIsNullAndAgeNotInRange(Range<Integer> ages)
+}
+
+@Entity
+class JoinedFinderRecord {
+
+    String code
+    JoinedFinderAuthor author
+}
+
+@Entity
+class JoinedFinderAuthor {
+
+    String name
+}
+
+@Service(JoinedFinderRecord)
+interface JoinedFinderService {
+
+    @Join('author')
+    List<JoinedFinderRecord> findAllByCodeInList(List<String> codes, Map args)
+
+    @Join('author')
+    List<JoinedFinderRecord> listByCodeInList(List<String> codes, Map options)
+
+    @Join('author')
+    List<JoinedFinderRecord> findAllByCodeNotInList(List<String> codes, Map args)
 }
