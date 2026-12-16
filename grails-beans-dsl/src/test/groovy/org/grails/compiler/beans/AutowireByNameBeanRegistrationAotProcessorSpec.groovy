@@ -1,0 +1,217 @@
+/*
+ *  Licensed to the Apache Software Foundation (ASF) under one
+ *  or more contributor license agreements.  See the NOTICE file
+ *  distributed with this work for additional information
+ *  regarding copyright ownership.  The ASF licenses this file
+ *  to you under the Apache License, Version 2.0 (the
+ *  "License"); you may not use this file except in compliance
+ *  with the License.  You may obtain a copy of the License at
+ *
+ *    https://www.apache.org/licenses/LICENSE-2.0
+ *
+ *  Unless required by applicable law or agreed to in writing,
+ *  software distributed under the License is distributed on an
+ *  "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY
+ *  KIND, either express or implied.  See the License for the
+ *  specific language governing permissions and limitations
+ *  under the License.
+ */
+package org.grails.compiler.beans
+
+import org.springframework.aot.generate.DefaultGenerationContext
+import org.springframework.aot.generate.InMemoryGeneratedFiles
+import org.springframework.aot.generate.NameGenerator
+import org.springframework.aot.hint.predicate.RuntimeHintsPredicates
+import org.springframework.beans.factory.aot.BeanRegistrationCode
+import org.springframework.beans.factory.aot.BeanRegistrationCodeFragments
+import org.springframework.beans.factory.support.AbstractBeanDefinition
+import org.springframework.beans.factory.support.RegisteredBean
+import org.springframework.beans.factory.support.RootBeanDefinition
+import org.springframework.context.annotation.AnnotationConfigApplicationContext
+import org.springframework.context.annotation.Bean
+import org.springframework.context.annotation.Configuration
+import org.springframework.context.annotation.Import
+import org.springframework.context.aot.ApplicationContextAotGenerator
+import org.springframework.javapoet.ClassName
+import org.springframework.javapoet.CodeBlock
+import spock.lang.Specification
+
+/**
+ * Covers standalone Spring AOT preservation of {@code AUTOWIRE_BY_NAME} and setter reflection hints
+ * for beans marked with {@link AutowireByName}, without requiring {@code grails-core}.
+ */
+class AutowireByNameBeanRegistrationAotProcessorSpec extends Specification {
+
+    void 'emits setAutowireMode(AUTOWIRE_BY_NAME) and registers unannotated setter hints for @AutowireByName beans'() {
+        given:
+        AnnotationConfigApplicationContext context = new AnnotationConfigApplicationContext()
+        context.register(ByNameAotConfiguration)
+        InMemoryGeneratedFiles files = new InMemoryGeneratedFiles()
+        DefaultGenerationContext generation = new DefaultGenerationContext(
+                new NameGenerator(ClassName.get('com.example', 'Aot')), files)
+
+        when: 'Spring AOT processes the context'
+        new ApplicationContextAotGenerator().processAheadOfTime(context, generation)
+        generation.writeGeneratedContent()
+        String generated = files.getGeneratedFiles(org.springframework.aot.generate.GeneratedFiles.Kind.SOURCE)
+                .values().collect { it.inputStream.text }.join('\n')
+
+        then: 'AUTOWIRE_BY_NAME is preserved once per @AutowireByName bean definition without duplication'
+        generated.count('beanDefinition.setAutowireMode(1);') == 2
+
+        and: 'unannotated setters on both concrete and interface-declared implementation types have reflection hints'
+        RuntimeHintsPredicates.reflection().onMethodInvocation(ConcreteConsumer, 'setCollaborator').test(generation.runtimeHints)
+        RuntimeHintsPredicates.reflection().onMethodInvocation(DefaultGreeter, 'setCollaborator').test(generation.runtimeHints)
+
+        cleanup:
+        context.close()
+    }
+
+    void 'ignores non-@AutowireByName beans even if autowired by name'() {
+        given:
+        AnnotationConfigApplicationContext context = new AnnotationConfigApplicationContext()
+        RootBeanDefinition plain = new RootBeanDefinition(ConcreteConsumer)
+        plain.autowireMode = AbstractBeanDefinition.AUTOWIRE_BY_NAME
+        context.registerBeanDefinition('plainByName', plain)
+
+        expect:
+        new AutowireByNameBeanRegistrationAotProcessor()
+                .processAheadOfTime(RegisteredBean.of(context.beanFactory, 'plainByName')) == null
+
+        cleanup:
+        context.close()
+    }
+
+    void 'contributes setAutowireMode and reflection hints directly for a single registered bean'() {
+        given:
+        AnnotationConfigApplicationContext context = new AnnotationConfigApplicationContext()
+        context.register(ByNameAotConfiguration)
+        context.refreshForAotProcessing(new org.springframework.aot.hint.RuntimeHints())
+        RegisteredBean bean = RegisteredBean.of(context.beanFactory, 'greeter')
+        DefaultGenerationContext generation = new DefaultGenerationContext(
+                new NameGenerator(ClassName.get('com.example', 'Single')), new InMemoryGeneratedFiles())
+
+        when:
+        def contribution = new AutowireByNameBeanRegistrationAotProcessor().processAheadOfTime(bean)
+        def delegate = Stub(BeanRegistrationCodeFragments) {
+            generateSetBeanDefinitionPropertiesCode(_, _, _, _) >> CodeBlock.builder().build()
+        }
+        def fragments = contribution.customizeBeanRegistrationCodeFragments(generation, delegate)
+        String propertiesCode = fragments.generateSetBeanDefinitionPropertiesCode(
+                generation, Mock(BeanRegistrationCode), bean.mergedBeanDefinition, { true }).toString()
+        contribution.applyTo(generation, Mock(BeanRegistrationCode))
+
+        then:
+        propertiesCode.contains('beanDefinition.setAutowireMode(1);')
+        RuntimeHintsPredicates.reflection().onMethodInvocation(DefaultGreeter, 'setCollaborator').test(generation.runtimeHints)
+
+        cleanup:
+        context.close()
+    }
+
+    void 'end-to-end @GrailsBeans autowireByName() preserves AUTOWIRE_BY_NAME and concrete setter hints under AOT'() {
+        given:
+        String source = '''
+            package com.example.aot
+
+            import grails.compiler.beans.GrailsBeans
+            import org.springframework.boot.autoconfigure.AutoConfiguration
+
+            @GrailsBeans
+            @AutoConfiguration
+            class EndToEndByNameAotBeans {
+                def beans = {
+                    bean(DslCollaborator)
+                    bean(DslGreeter, DslDefaultGreeter).autowireByName()
+                }
+            }
+
+            class DslCollaborator { }
+
+            interface DslGreeter {
+                String greet()
+            }
+
+            class DslDefaultGreeter implements DslGreeter {
+                DslCollaborator dslCollaborator
+
+                @Override
+                String greet() { dslCollaborator != null ? 'ok' : 'missing' }
+            }
+        '''
+        GroovyClassLoader loader = new GroovyClassLoader(getClass().classLoader)
+        Class<?> configClass = loader.parseClass(source)
+        Class<?> defaultGreeterClass = loader.loadClass('com.example.aot.DslDefaultGreeter')
+        AnnotationConfigApplicationContext context = new AnnotationConfigApplicationContext()
+        context.classLoader = loader
+        context.register(configClass)
+        InMemoryGeneratedFiles files = new InMemoryGeneratedFiles()
+        DefaultGenerationContext generation = new DefaultGenerationContext(
+                new NameGenerator(ClassName.get('com.example', 'DslAot')), files)
+
+        when:
+        new ApplicationContextAotGenerator().processAheadOfTime(context, generation)
+        generation.writeGeneratedContent()
+        String generated = files.getGeneratedFiles(org.springframework.aot.generate.GeneratedFiles.Kind.SOURCE)
+                .values().collect { it.inputStream.text }.join('\n')
+
+        then:
+        generated.count('beanDefinition.setAutowireMode(1);') == 1
+        RuntimeHintsPredicates.reflection().onMethodInvocation(defaultGreeterClass, 'setDslCollaborator').test(generation.runtimeHints)
+
+        cleanup:
+        context.close()
+    }
+
+    @Configuration(proxyBeanMethods = false)
+    @Import(AutowireByNameRegistrar)
+    static class ByNameAotConfiguration {
+
+        @Bean
+        Collaborator collaborator() {
+            new Collaborator()
+        }
+
+        @Bean
+        @AutowireByName
+        ConcreteConsumer concreteConsumer() {
+            new ConcreteConsumer()
+        }
+
+        @Bean
+        @AutowireByName(targetTypes = DefaultGreeter)
+        Greeter greeter() {
+            new DefaultGreeter()
+        }
+    }
+
+    static class Collaborator {
+    }
+
+    static class ConcreteConsumer {
+
+        Collaborator collaborator
+
+        void setCollaborator(Collaborator collaborator) {
+            this.collaborator = collaborator
+        }
+    }
+
+    interface Greeter {
+        String greet()
+    }
+
+    static class DefaultGreeter implements Greeter {
+
+        Collaborator collaborator
+
+        void setCollaborator(Collaborator collaborator) {
+            this.collaborator = collaborator
+        }
+
+        @Override
+        String greet() {
+            collaborator != null ? 'wired' : 'missing'
+        }
+    }
+}

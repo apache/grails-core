@@ -29,15 +29,23 @@ import org.springframework.beans.factory.BeanRegistry
 import org.springframework.beans.factory.annotation.Autowired
 import org.springframework.beans.factory.annotation.Value
 import org.springframework.beans.factory.aot.BeanFactoryInitializationCode
+import org.springframework.beans.factory.support.AbstractBeanDefinition
 import org.springframework.beans.factory.support.BeanRegistryAdapter
 import org.springframework.beans.factory.support.GenericBeanDefinition
 import org.springframework.beans.factory.support.RootBeanDefinition
+import org.springframework.context.annotation.AnnotationConfigApplicationContext
+import org.springframework.context.annotation.Bean
+import org.springframework.context.annotation.Configuration
+import org.springframework.context.annotation.Import
 import org.springframework.context.support.GenericApplicationContext
 import org.springframework.scheduling.annotation.ProxyAsyncConfiguration
 import org.springframework.core.env.Environment
 import org.springframework.javapoet.ClassName
 import org.springframework.util.StopWatch
 import spock.lang.Specification
+
+import org.grails.compiler.beans.AutowireByName
+import org.grails.compiler.beans.AutowireByNameRegistrar
 
 /**
  * Covers the beans the framework declares being creatable and wirable in an image.
@@ -167,6 +175,43 @@ class BeanReflectionBeanFactoryInitializationAotProcessorSpec extends Specificat
             !registered(hints, InjectedFixture, MemberCategory.INVOKE_DECLARED_CONSTRUCTORS)
     }
 
+    void 'a factory-method product autowired by name gets setter reflection hints for concrete and interface-backed beans'() {
+        given:
+            AnnotationConfigApplicationContext aotContext = new AnnotationConfigApplicationContext()
+            aotContext.register(ByNameFactoryConfiguration)
+            aotContext.refreshForAotProcessing(new RuntimeHints())
+
+        when:
+            def contribution = new BeanReflectionBeanFactoryInitializationAotProcessor()
+                    .processAheadOfTime(aotContext.beanFactory)
+            def generation = new DefaultGenerationContext(
+                    new NameGenerator(ClassName.get('com.example', 'ByNameHints')), new InMemoryGeneratedFiles())
+            contribution.applyTo(generation, Mock(BeanFactoryInitializationCode))
+            def hints = generation.runtimeHints
+
+        then: 'unannotated setters on both concrete and interface-declared @AutowireByName factory products are registered'
+            RuntimeHintsPredicates.reflection().onMethodInvocation(UnannotatedSetterFixture, 'setCollaborator').test(hints)
+            RuntimeHintsPredicates.reflection().onMethodInvocation(DefaultInterfaceFixture, 'setCollaborator').test(hints)
+
+        cleanup:
+            aotContext.close()
+    }
+
+    void 'a plain factory-method definition with AUTOWIRE_BY_NAME gets setter reflection hints'() {
+        given:
+            context.registerBeanDefinition('byNameProduced', new RootBeanDefinition(ByNameFactoryFixture).tap {
+                factoryMethodName = 'create'
+                autowireMode = AbstractBeanDefinition.AUTOWIRE_BY_NAME
+            })
+
+        when:
+            def hints = hints()
+
+        then:
+            RuntimeHintsPredicates.reflection().onMethodInvocation(UnannotatedSetterFixture, 'setCollaborator').test(hints)
+            !registered(hints, UnannotatedSetterFixture, MemberCategory.INVOKE_DECLARED_CONSTRUCTORS)
+    }
+
     void 'a context with no beans contributes nothing'() {
         expect:
             new BeanReflectionBeanFactoryInitializationAotProcessor().processAheadOfTime(context.beanFactory) == null
@@ -221,6 +266,51 @@ class BeanReflectionBeanFactoryInitializationAotProcessorSpec extends Specificat
         @Autowired
         protected void setEnvironment(Environment environment) {
             this.environment = environment
+        }
+    }
+
+    @Configuration(proxyBeanMethods = false)
+    @Import(AutowireByNameRegistrar)
+    static class ByNameFactoryConfiguration {
+
+        @Bean
+        @AutowireByName
+        UnannotatedSetterFixture concreteProduct() {
+            new UnannotatedSetterFixture()
+        }
+
+        @Bean
+        @AutowireByName(targetTypes = DefaultInterfaceFixture)
+        InterfaceFixture interfaceProduct() {
+            new DefaultInterfaceFixture()
+        }
+    }
+
+    static class ByNameFactoryFixture {
+
+        static UnannotatedSetterFixture create() {
+            new UnannotatedSetterFixture()
+        }
+    }
+
+    static class UnannotatedSetterFixture {
+
+        String collaborator
+
+        void setCollaborator(String collaborator) {
+            this.collaborator = collaborator
+        }
+    }
+
+    interface InterfaceFixture {
+    }
+
+    static class DefaultInterfaceFixture implements InterfaceFixture {
+
+        String collaborator
+
+        void setCollaborator(String collaborator) {
+            this.collaborator = collaborator
         }
     }
 }

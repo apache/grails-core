@@ -47,6 +47,8 @@ import org.springframework.core.annotation.AnnotatedElementUtils;
 import org.springframework.util.ClassUtils;
 import org.springframework.util.ReflectionUtils;
 
+import org.grails.compiler.beans.AutowireByNameBeanRegistrationAotProcessor;
+
 /**
  * Registers what Spring reaches reflectively when it creates and wires the beans the framework declares.
  *
@@ -120,23 +122,36 @@ public class BeanReflectionBeanFactoryInitializationAotProcessor implements Bean
             }
             Class<?> beanClass;
             int access;
+            boolean autowiredByProperty = isAutowiredByProperty(beanDefinition);
             if (beanDefinition.getFactoryMethodName() != null) {
                 beanClass = productOf(beanFactory, name);
-                access = INJECTED;
+                access = autowiredByProperty ? WIRED : INJECTED;
             }
             else {
                 beanClass = beanClassOf(beanDefinition, beanFactory.getBeanClassLoader());
                 access = (beanDefinition.getInstanceSupplier() == null) ? CREATED : WIRED;
             }
-            if (beanClass == null) {
-                continue;
+            if (beanClass != null) {
+                if (beanClass.getName().startsWith(SPRING_PACKAGE) &&
+                        !isLeftOutOfGeneration(beanDefinition) && !autowiredByProperty) {
+                    access = INJECTED;
+                }
+                beanClasses.merge(beanClass, access, Math::max);
             }
-            if (beanClass.getName().startsWith(SPRING_PACKAGE) && !isLeftOutOfGeneration(beanDefinition)) {
-                access = INJECTED;
+            if (autowiredByProperty) {
+                for (Class<?> targetType : AutowireByNameBeanRegistrationAotProcessor.targetTypesOf(
+                        beanFactory, name, beanDefinition)) {
+                    beanClasses.merge(targetType, WIRED, Math::max);
+                }
             }
-            beanClasses.merge(beanClass, access, Math::max);
         }
         return beanClasses;
+    }
+
+    private static boolean isAutowiredByProperty(AbstractBeanDefinition beanDefinition) {
+        int autowireMode = beanDefinition.getAutowireMode();
+        return autowireMode == AbstractBeanDefinition.AUTOWIRE_BY_NAME ||
+                autowireMode == AbstractBeanDefinition.AUTOWIRE_BY_TYPE;
     }
 
     /** A registrar's bean: the generated code does not create it, and the registrar declares it again. */

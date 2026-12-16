@@ -6651,6 +6651,7 @@ class GrailsBeansASTTransformationSpec extends Specification {
     def "bean(name) with a raw construction of a generic type declares it raw"() {
         given:
         String source = '''
+            import java.util.function.Supplier
             import grails.compiler.beans.GrailsBeans
             import org.springframework.boot.autoconfigure.AutoConfiguration
 
@@ -6659,17 +6660,36 @@ class GrailsBeansASTTransformationSpec extends Specification {
             class RawConstructedBeans {
                 def beans = {
                     bean('box') { new Box() }
+                    bean('provided') {
+                        new Supplier() {
+                            Object get() { 's' }
+                        }
+                    }
+                    bean('consumer') { Supplier<String> provided -> new Consumer(provided.get()) }
                 }
             }
 
             class Box<T> { }
+            class Consumer {
+                final String value
+                Consumer(String value) { this.value = value }
+            }
         '''
 
-        when:
-        def method = compile(source).getDeclaredMethod('box')
+        and:
+        GroovyClassLoader loader = new GroovyClassLoader(getClass().classLoader)
+        Class<?> beans = loader.parseClass(source)
 
-        then:
-        method.genericReturnType.typeName == 'Box'
+        when:
+        def context = refreshed(loader, beans)
+
+        then: "both ordinary and anonymous raw constructions stay raw so Spring injects them into parameterized targets"
+        beans.getDeclaredMethod('box').genericReturnType.typeName == 'Box'
+        beans.getDeclaredMethod('provided').genericReturnType.typeName == 'java.util.function.Supplier'
+        context.getBean('consumer').value == 's'
+
+        cleanup:
+        context?.close()
     }
 
     def "bean(name) compiles under @CompileStatic"() {
@@ -6756,6 +6776,7 @@ class GrailsBeansASTTransformationSpec extends Specification {
         'neither name nor type, and no body'      | 'bean()'                                                    | 'name the type: bean(SomeType) { ... }'
         'neither name nor type, nor construction' | "bean { Hierarchy.fromString('a') }"                        | 'bean { ... } names no type'
         'its construction is a diamond'           | "bean('box') { new Box<>() }"                               | 'new Box<>() leaves the type arguments to be inferred from that type'
+        'its anonymous construction is a diamond' | "bean('box') { new Box<>() { } }"                           | 'new Box<>() leaves the type arguments to be inferred from that type'
     }
 
     def "a name declared twice is caught when one declaration takes its type from the construction"() {
@@ -7101,6 +7122,45 @@ class GrailsBeansASTTransformationSpec extends Specification {
         'with a factory method parameter' | 'bean(PatientService).autowireByName() { PermissionService permissionService -> new PatientService(permissionService) }' | 'make permissionService a property of the bean'
         'on a constructor-injected bean'  | 'bean(PatientService).autowireByName() { PermissionService permissionService -> }'                  | 'Spring resolves no factory method parameters for a bean autowired by name'
         'twice'                           | 'bean(PatientService).autowireByName().autowireByName()'                                            | '.autowireByName(...) may only be chained once'
+        'via annotate() with parameters'  | 'bean(PatientService).annotate(org.grails.compiler.beans.AutowireByName) { PermissionService p -> new PatientService(p) }' | 'use .autowireByName() instead of .annotate(AutowireByName)'
+        'via annotate() without params'   | 'bean(PatientService).annotate(org.grails.compiler.beans.AutowireByName)'                           | 'use .autowireByName() instead of .annotate(AutowireByName)'
+    }
+
+    def "autowireByName() records concrete implementation targetTypes when the declared bean type is an interface or supertype"() {
+        given:
+        String source = '''
+            import grails.compiler.beans.GrailsBeans
+            import org.springframework.boot.autoconfigure.AutoConfiguration
+
+            @GrailsBeans
+            @AutoConfiguration
+            class InterfaceByNameBeans {
+                def beans = {
+                    bean(Greeter, DefaultGreeter).autowireByName()
+                    bean('bodyGreeter', Greeter).autowireByName() { new DefaultGreeter() }
+                    bean('localGreeter', Greeter).autowireByName() {
+                        def g = new DefaultGreeter()
+                        g
+                    }
+                    bean('concrete', DefaultGreeter).autowireByName()
+                }
+            }
+
+            interface Greeter { String greet() }
+            class DefaultGreeter implements Greeter {
+                String greet() { 'hi' }
+            }
+        '''
+
+        when:
+        Class<?> beans = compile(source)
+        Class<?> defaultGreeter = beans.classLoader.loadClass('DefaultGreeter')
+
+        then:
+        beans.getDeclaredMethod('greeter').getAnnotation(AutowireByName).targetTypes() == [defaultGreeter] as Class<?>[]
+        beans.getDeclaredMethod('bodyGreeter').getAnnotation(AutowireByName).targetTypes() == [defaultGreeter] as Class<?>[]
+        beans.getDeclaredMethod('localGreeter').getAnnotation(AutowireByName).targetTypes() == [defaultGreeter] as Class<?>[]
+        beans.getDeclaredMethod('concrete').getAnnotation(AutowireByName).targetTypes() == [] as Class<?>[]
     }
 
     def "annotate(Bean, ...) merges into the synthesized @Bean, reaching its own attributes"() {

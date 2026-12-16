@@ -38,4 +38,13 @@ import java.lang.annotation.Target;
 @Target(ElementType.METHOD)
 @Documented
 public @interface AutowireByName {
+
+    /**
+     * Concrete target types constructed by the bean method when the declared return type is an
+     * interface or supertype, so ahead-of-time processing can register reflective setter hints on
+     * the implementation type as well.
+     *
+     * @return concrete target types, or an empty array when the method's return type suffices
+     */
+    Class<?>[] targetTypes() default {};
 }

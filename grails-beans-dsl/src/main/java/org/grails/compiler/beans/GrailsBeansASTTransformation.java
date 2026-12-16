@@ -68,6 +68,7 @@ import org.codehaus.groovy.ast.expr.ClassExpression;
 import org.codehaus.groovy.ast.expr.ClosureExpression;
 import org.codehaus.groovy.ast.expr.ConstantExpression;
 import org.codehaus.groovy.ast.expr.ConstructorCallExpression;
+import org.codehaus.groovy.ast.expr.DeclarationExpression;
 import org.codehaus.groovy.ast.expr.Expression;
 import org.codehaus.groovy.ast.expr.FieldExpression;
 import org.codehaus.groovy.ast.expr.ListExpression;
@@ -1441,7 +1442,10 @@ public class GrailsBeansASTTransformation implements ASTTransformation, Compilat
             return;
         }
 
-        if (!beanMethod.getAnnotations(AUTOWIRE_BY_NAME_TYPE).isEmpty()) {
+        List<AnnotationNode> autowireByNameAnnotations = beanMethod.getAnnotations(AUTOWIRE_BY_NAME_TYPE);
+        if (!autowireByNameAnnotations.isEmpty()) {
+            attachAutowireByNameTargetType(autowireByNameAnnotations.get(0), beanType,
+                    constructsBean ? constructedType : concreteConstructedTypeFromBody(factory));
             importAutowireByNameRegistrar(classNode);
         }
 
@@ -2262,7 +2266,58 @@ public class GrailsBeansASTTransformation implements ASTTransformation, Compilat
      */
     private ClassNode constructedTypeFromBody(ClosureExpression factory) {
         ConstructorCallExpression construction = constructionEndingBody(factory);
-        return construction == null ? null : construction.getType();
+        return construction == null ? null : writtenType(construction);
+    }
+
+    /**
+     * Best-effort concrete type constructed by a factory closure for AOT setter-hint recording:
+     * either a trailing {@code new ...} expression or a trailing local variable initialized directly
+     * by {@code new ...} in the same block.
+     */
+    private ClassNode concreteConstructedTypeFromBody(ClosureExpression factory) {
+        ClassNode direct = constructedTypeFromBody(factory);
+        if (direct != null) {
+            return direct;
+        }
+        if (factory == null || !(factory.getCode() instanceof BlockStatement block)) {
+            return null;
+        }
+        List<Statement> statements = block.getStatements();
+        if (statements.isEmpty()) {
+            return null;
+        }
+        Statement last = statements.get(statements.size() - 1);
+        Expression expression = null;
+        if (last instanceof ReturnStatement returnStatement) {
+            expression = returnStatement.getExpression();
+        }
+        else if (last instanceof ExpressionStatement expressionStatement) {
+            expression = expressionStatement.getExpression();
+        }
+        if (!(expression instanceof VariableExpression variable)) {
+            return null;
+        }
+        String variableName = variable.getName();
+        for (int i = statements.size() - 2; i >= 0; i--) {
+            if (statements.get(i) instanceof ExpressionStatement es &&
+                    es.getExpression() instanceof DeclarationExpression declaration &&
+                    declaration.getLeftExpression() instanceof VariableExpression declared &&
+                    variableName.equals(declared.getName()) &&
+                    declaration.getRightExpression() instanceof ConstructorCallExpression construction) {
+                return writtenType(construction);
+            }
+        }
+        return null;
+    }
+
+    private void attachAutowireByNameTargetType(AnnotationNode annotation, ClassNode beanType, ClassNode concreteType) {
+        if (concreteType == null || concreteType.redirect().equals(beanType.redirect()) ||
+                concreteType.isInterface() || Modifier.isAbstract(concreteType.getModifiers())) {
+            return;
+        }
+        ListExpression targets = new ListExpression();
+        targets.addExpression(new ClassExpression(concreteType.getPlainNodeReference()));
+        annotation.setMember("targetTypes", targets);
     }
 
     /** The {@code new ...} expression a factory closure's body ends in, or null when it ends in anything else. */
@@ -2334,7 +2389,7 @@ public class GrailsBeansASTTransformation implements ASTTransformation, Compilat
             return null;
         }
         ClassNode constructed = writtenType(construction);
-        if (!construction.isUsingAnonymousInnerClass() && constructed.getGenericsTypes() != null &&
+        if (constructed.getGenericsTypes() != null &&
                 constructed.getGenericsTypes().length == 0) {
             String typeName = constructed.getNameWithoutPackage();
             addError(construction, source, head + " { ... } takes its type from the construction, but new " +
@@ -3216,6 +3271,13 @@ public class GrailsBeansASTTransformation implements ASTTransformation, Compilat
                 target.getAnnotations(ClassHelper.make(Bean.class)).isEmpty()) {
             addError(qualifierCall, source, ".annotate(Bean, ...) applies to bean(...) declarations - " +
                     "field(...) and method(...) declare plain members, which Spring never reads as beans");
+            return false;
+        }
+
+        if (annotationType.getName().equals(AutowireByName.class.getName())) {
+            addError(qualifierCall, source, "use .autowireByName() instead of .annotate(AutowireByName) - " +
+                    ".autowireByName() verifies the bean closure takes no parameters and registers " +
+                    "AutowireByNameRegistrar");
             return false;
         }
 
