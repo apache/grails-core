@@ -294,7 +294,11 @@ class SimpleDataBinder implements DataBinder {
                             if (scaleError != null) {
                                 addBindingError(obj, propName, val, scaleError, listener, errors)
                             } else {
-                                processIndexedProperty(obj, metaProperty, descriptor, val, source, listener, errors)
+                                try {
+                                    processIndexedProperty(obj, metaProperty, descriptor, val, source, listener, errors)
+                                } catch (Exception e) {
+                                    addBindingError(obj, propName, val, e, listener, errors)
+                                }
                             }
                         }
                     } else if (propName.startsWith('_') && propName.length() > 1) { // boolean special handling

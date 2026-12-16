@@ -146,14 +146,21 @@ class SimpleDataBinderNumberTextSpec extends Specification {
     void "an indexed element of more than 1000 characters fails the binding without being converted, as an invalid number does"() {
         given:
         final binder = new SimpleDataBinder()
+        final bindingErrors = []
+        final listener = new DataBindingListenerAdapter() {
+            void bindingError(BindingError error, errors) {
+                bindingErrors << error
+            }
+        }
         final texts = new NumberTexts()
 
         when:
-        binder.bind(texts, new SimpleMapDataBindingSource([(property + '[0]'): value]))
+        binder.bind(texts, new SimpleMapDataBindingSource([(property + '[0]'): value]), listener)
 
         then:
-        final e = thrown(NumberFormatException)
-        e.message.contains(message)
+        bindingErrors*.propertyName == [property + '[0]']
+        bindingErrors[0].cause instanceof NumberFormatException
+        bindingErrors[0].cause.message.contains(message)
 
         where:
         property      | value      | message
