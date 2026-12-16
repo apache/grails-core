@@ -569,6 +569,22 @@ class NestedAliasPathSubqueryHibernateSpec extends GrailsDataTckSpec<GrailsDataH
         query.list()*.name.sort() == ['t2', 't4']
     }
 
+    void "a notExists subquery that compares with the enclosing alias inside an association block has an alias of its own"() {
+        given:
+        rankedTeams()
+
+        expect: 'no team of the club of t1 is excluded by the subquery for the teams of the other club'
+        names { RankedTeam.where { def t = RankedTeam; notExists(RankedTeam.where { club { id == t.club.id } && name == 't1' }.property('id')) }.list() } == ['A', 'none', 't4']
+    }
+
+    void "an aggregate subquery with an exists subquery of its own that compares with the enclosing alias has an alias of its own"() {
+        given:
+        rankedTeams()
+
+        expect: 'every team has a team of its own rank, so the highest rank is 5 and no rank is above it'
+        names { RankedTeam.where { def t = RankedTeam; rank > max(rank).of { exists(RankedTeam.where { rank == t.rank }.property('id')) } }.list() } == []
+    }
+
     void "a path through two associations of the enclosing alias is joined from the enclosing query outward"() {
         given:
         rankedPlayers()
