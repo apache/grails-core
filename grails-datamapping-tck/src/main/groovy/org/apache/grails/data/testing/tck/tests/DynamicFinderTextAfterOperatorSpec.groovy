@@ -165,13 +165,38 @@ class DynamicFinderTextAfterOperatorSpec extends GrailsDataTckSpec {
         found == null
         refused == null || refused.message?.contains('nameEqualIgnoreCasex')
     }
-}
 
-@Entity
-class OperatorNamedItem {
+    void "a property that ends with the joining operator cannot be the last expression of a finder joined by it"() {
+        given:
+        new OperatorNamedItem(nameOrTitle: 'x', bitwiseOr: 3).save(flush: true, failOnError: true)
 
-    String nameOrTitle
-    Integer bitwiseOr
+        when:
+        OperatorNamedItem.findAllByNameOrTitleOrBitwiseOr('x', 'x', 3)
+
+        then:
+        IllegalArgumentException e = thrown()
+        e.message.contains('ends with the [Or] operator')
+
+        expect: 'joined by the other operator the property is found'
+        OperatorNamedItem.findAllByNameOrTitleAndBitwiseOr('x', 3).size() == 1
+    }
+
+    void "a property whose name holds an operator word is read as that operator and the text after it, so the finder is refused"() {
+        given:
+        new OperatorNamedItem(nameOrTitle: 'x', starLikeCount: 1).save(flush: true, failOnError: true)
+
+        when:
+        OperatorNamedItem.findAllByStarLikeCount(1)
+
+        then:
+        IllegalArgumentException e = thrown()
+        e.message.contains('Unexpected text [Count] after the [Like] operator')
+
+        expect: 'a where query or findAllWhere reaches the property'
+        OperatorNamedItem.findAllWhere(starLikeCount: 1).size() == 1
+        OperatorNamedItem.where { starLikeCount == 1 }.count() == 1
+    }
+
     void "moving the sort into the arguments works for a comparison, Between and Like, and countBy ignores it"() {
         given:
         new TestEntity(name: 'Bob', age: 40).save(flush: true, failOnError: true)
@@ -197,5 +222,19 @@ class OperatorNamedItem {
 
         expect:
         TestEntity.findAllByAgeBetween(18, 30, [sort: 'name'])*.name == ['Ada']
+    }
+}
+
+@Entity
+class OperatorNamedItem {
+
+    String nameOrTitle
+    Integer bitwiseOr
+    Integer starLikeCount
+
+    static constraints = {
+        nameOrTitle nullable: true
+        bitwiseOr nullable: true
+        starLikeCount nullable: true
     }
 }
