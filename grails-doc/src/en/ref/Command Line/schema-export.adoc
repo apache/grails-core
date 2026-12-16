@@ -27,7 +27,7 @@ under the License.
 
 Uses Hibernate's SchemaExport tool to generate the DDL for the domain classes of a datasource.
 
-NOTE: The command is part of the Hibernate 5 plugin. The `grails` command runs it through the `schemaExport` Gradle task, which the Grails Gradle plugin adds only when the Hibernate 5 plugin is on the build classpath. Applications created with Hibernate 5 have it there; otherwise add it to `build.gradle`:
+NOTE: The command is part of the Hibernate 5 plugin, which an application that uses GORM for Hibernate 5 has as a dependency. The `grails` command runs it through the `schemaExport` Gradle task, which the Grails Gradle plugin adds only when the plugin is also on the build classpath. Applications created with Hibernate 5 have it in both places; an application that added the plugin later also adds it to the build classpath in `build.gradle`:
 
 [source,groovy]
 ----
