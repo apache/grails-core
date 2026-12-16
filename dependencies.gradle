@@ -100,7 +100,7 @@ ext {
             // CVE-2026-89425, CVE-2026-89407, CVE-2026-91777, CVE-2026-91776 and CVE-2026-110879,
             // which 3.1.8 fixes too, and CVE-2026-110729, which affects only jackson-core 3.2.0 to 3.2.3.
             'jackson-bom.version'           : '3.2.4',
-            'jquery.version'                : '4.0.0',
+            'jquery.version'                : '4.1.0',
             // Security: jedis 7.4.1, which Spring Boot 4.1.3 manages, pulls 20251224. 20260719 and later fix
             // CVE-2026-59171 (GHSA-ghc9-756g-vrcv), unbounded numeric strings in JSONTokener that take
             // super-linear time to convert.

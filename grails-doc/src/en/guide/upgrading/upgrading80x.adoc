@@ -2270,11 +2270,11 @@ changes still requires an update.
 
 ==== 38. jQuery Webjar Upgraded to 4.0.0
 
-The jQuery webjar managed by the `grails-bom` (`org.webjars.npm:jquery`) moves from 3.7.1 to 4.0.0.
+The jQuery webjar managed by the `grails-bom` (`org.webjars.npm:jquery`) moves from 3.7.1 to 4.0.0, and to 4.1.0 in Grails 8.0.2.
 jQuery 4 is a major release: it drops Internet Explorer and other legacy browsers and removes long-deprecated utilities such as `jQuery.trim`, `jQuery.type`, `jQuery.isArray`, `jQuery.isFunction`, `jQuery.proxy`, and `jQuery.isWindow`.
 See the https://jquery.com/upgrade-guide/4.0/[jQuery 4.0 Upgrade Guide] for the complete list of changes.
 
-Because the version is managed by the BOM, any application that references the jQuery webjar without an explicit version picks up 4.0.0 automatically once it adopts the Grails 8 BOM.
+Because the version is managed by the BOM, any application that references the jQuery webjar without an explicit version picks up jQuery 4 automatically once it adopts the Grails 8 BOM.
 This includes the generated create-app welcome page, whose assets have been verified against 4.0.0.
 
 If your application's own JavaScript relies on the removed APIs, migrate those call sites.
