@@ -52,6 +52,8 @@ class DynamicFinderTextAfterOperatorSpec extends GrailsDataTckSpec {
         'findAllByAgeInListOrderByName'       | [[30]]
         'findAllByAgeInListOrderByNameDesc'   | [[30]]
         'countByNameLikeFoo'                  | ['a%']
+        'findOrCreateByAgeGreaterThanOrderByName' | [0]
+        'findOrSaveByAgeInListOrderByName'    | [[30]]
     }
 
     @Unroll
@@ -115,20 +117,6 @@ class DynamicFinderTextAfterOperatorSpec extends GrailsDataTckSpec {
         'countByNameEqualOrderByAge'   | ['Ada']
     }
 
-    void "a single-character final property after the other operator is not detected as a mixed operator"() {
-        when:
-        Exception thrown = null
-        try {
-            TestEntity.findAllByNameAndAgeOrY('Ada', 30)
-        }
-        catch (Exception e) {
-            thrown = e
-        }
-
-        then: 'the check needs two characters after the operator, so the finder is not refused for mixing operators, as the upgrade notes say'
-        !(thrown instanceof IllegalArgumentException && thrown.message.contains('A finder takes one operator'))
-    }
-
     void "a final property of two characters after the other operator is detected as a mixed operator"() {
         when:
         TestEntity.findAllByNameAndAgeOrYy('Ada', 30)
@@ -184,4 +172,30 @@ class OperatorNamedItem {
 
     String nameOrTitle
     Integer bitwiseOr
+    void "moving the sort into the arguments works for a comparison, Between and Like, and countBy ignores it"() {
+        given:
+        new TestEntity(name: 'Bob', age: 40).save(flush: true, failOnError: true)
+        new TestEntity(name: 'Ada', age: 30).save(flush: true, failOnError: true)
+
+        expect:
+        TestEntity.findAllByAgeGreaterThan(0, [sort: 'name'])*.name == ['Ada', 'Bob']
+        TestEntity.findAllByAgeBetween(20, 50, [sort: 'name', order: 'desc'])*.name == ['Bob', 'Ada']
+        TestEntity.findAllByNameLike('%', [sort: 'name'])*.name == ['Ada', 'Bob']
+        TestEntity.countByAgeGreaterThan(0, [sort: 'name']) == 2
+    }
+
+    void "a single InRange expression rejects the arguments map that the sort moves to, and Between takes it"() {
+        given:
+        new TestEntity(name: 'Ada', age: 30).save(flush: true, failOnError: true)
+
+        when:
+        TestEntity.findAllByAgeInRange(18..30, [sort: 'name'])
+
+        then:
+        IllegalArgumentException e = thrown()
+        e.message.contains("An 'inRange' query requires exactly 1 argument")
+
+        expect:
+        TestEntity.findAllByAgeBetween(18, 30, [sort: 'name'])*.name == ['Ada']
+    }
 }

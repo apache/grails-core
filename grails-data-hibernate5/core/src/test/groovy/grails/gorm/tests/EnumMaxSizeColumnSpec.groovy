@@ -29,7 +29,7 @@ import spock.lang.Unroll
 class EnumMaxSizeColumnSpec extends GrailsDataTckSpec<GrailsDataHibernate5TckManager> {
 
     void setupSpec() {
-        manager.domainClasses.addAll([EnumSizedThing, EnumListedThing, EnumCollectionThing, EnumMatrixThing, EnumMatrixCollectionThing, EnumShortThing, EnumMappedLengthThing])
+        manager.domainClasses.addAll([EnumSizedThing, EnumListedThing, EnumCollectionThing, EnumMatrixThing, EnumMatrixCollectionThing, EnumShortThing, EnumMappedLengthThing, EnumFloorThing, EnumFloorBase, EnumFloorSub])
     }
 
     void "maxSize constrains the column of an enum property like it does a string property"() {
@@ -138,6 +138,24 @@ class EnumMaxSizeColumnSpec extends GrailsDataTckSpec<GrailsDataHibernate5TckMan
     void "an enum property stored as its ordinal has no character column to size"() {
         expect:
         lengthsOf('enum_matrix_thing')['ordinal_enum'] == null
+    }
+
+    @Unroll
+    void "the column of an enum property is never narrower than the longest name of the enum, with #constraint, and a mapping overrides it"() {
+        expect:
+        lengthsOf('enum_floor_thing')[column] == expected
+
+        where:
+        constraint                          | column      | expected
+        'size 1..2'                         | 'size_enum' | 5
+        'inList of ONE only'                | 'list_enum' | 5
+        'an empty inList'                   | 'empty_enum' | 255
+        'maxSize 40 and a sqlType of 9'     | 'sql_enum'  | 9
+    }
+
+    void "the length of a constraint on an enum property of a subclass in the table of its parent applies like any other"() {
+        expect:
+        lengthsOf('enum_floor_base')['state'] == 40
     }
 
     @Unroll
@@ -266,5 +284,38 @@ class EnumShortThing {
     static constraints = {
         state maxSize: 2
         label maxSize: 2
+    }
+}
+
+@Entity
+class EnumFloorThing {
+    EnumMatrixKind sizeEnum
+    EnumMatrixKind listEnum
+    EnumMatrixKind emptyEnum
+    EnumMatrixKind sqlEnum
+
+    static constraints = {
+        sizeEnum nullable: true, size: 1..2
+        listEnum nullable: true, inList: [EnumMatrixKind.ONE]
+        emptyEnum nullable: true, inList: []
+        sqlEnum nullable: true, maxSize: 40
+    }
+
+    static mapping = {
+        sqlEnum sqlType: 'varchar(9)'
+    }
+}
+
+@Entity
+class EnumFloorBase {
+    String name
+}
+
+@Entity
+class EnumFloorSub extends EnumFloorBase {
+    EnumMatrixKind state
+
+    static constraints = {
+        state maxSize: 40
     }
 }
