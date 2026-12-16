@@ -44,6 +44,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.Stack;
+import java.util.TreeMap;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -96,7 +97,7 @@ public class GroovyPageParser implements Tokens {
     private static final String TAGLIB_DIRECTIVE = "taglib";
 
     private static final Pattern PRESCAN_PAGE_DIRECTIVE_PATTERN = Pattern.compile("<%@\\s*(?!" + TAGLIB_DIRECTIVE + " )(.*?)\\s*%>", Pattern.DOTALL);
-    private static final Pattern PRESCAN_COMMENT_PATTERN = Pattern.compile("<%--.*?%>", Pattern.DOTALL);
+    private static final Pattern PRESCAN_COMMENT_PATTERN = Pattern.compile("<%--.*?--%>|%\\{--.*?--}%", Pattern.DOTALL);
     private static final Pattern WHITESPACE_PATTERN = Pattern.compile("\\s");
     private static final Pattern NON_WHITESPACE_PATTERN = Pattern.compile("\\S");
     private static final Pattern IMPORT_SEMICOLON_PATTERN = Pattern.compile(";");
@@ -220,6 +221,11 @@ public class GroovyPageParser implements Tokens {
     private static final String OUT_CODEC_DIRECTIVE = OutputEncodingSettings.OUT_CODEC_NAME + CODEC_DIRECTIVE_POSTFIX;
     private static final String TAGLIB_CODEC_DIRECTIVE = OutputEncodingSettings.TAGLIB_CODEC_NAME + CODEC_DIRECTIVE_POSTFIX;
     private static final String GRAILS_LAYOUT_PREPROCESS_DIRECTIVE = "grailsLayoutPreprocess";
+    /**
+     * The page directive by which a page asks that the lines holding only directives, scriptlets and
+     * comments write nothing, for a page rendering text in which every line break counts.
+     */
+    private static final String TRIM_LOGIC_LINES_DIRECTIVE = "trimLogicLines";
 
     private String pluginAnnotation;
     public static final String GROOVY_SOURCE_CHAR_ENCODING = "UTF-8";
@@ -320,6 +326,9 @@ public class GroovyPageParser implements Tokens {
         applyCompileStaticSystemProperty();
 
         Map<String, String> directives = parseDirectives(gspSource);
+        if (GrailsStringUtils.toBoolean(directives.get(TRIM_LOGIC_LINES_DIRECTIVE))) {
+            gspSource = LogicLineTrimmer.trim(gspSource);
+        }
         if (isGrailsLayoutPreprocessingEnabled(directives.get(GRAILS_LAYOUT_PREPROCESS_DIRECTIVE))) {
             // GSP preprocessing for direct grails layout integration: replace head -> g:captureHead, title -> g:captureTitle, meta -> g:captureMeta, body -> g:captureBody
             gspSource = grailsLayoutPreprocessor.addGspGrailsLayoutCapturing(gspSource);
@@ -418,16 +427,17 @@ public class GroovyPageParser implements Tokens {
     }
 
     private Map<String, String> parseDirectives(String gspSource) {
-        Map<String, String> result = new HashMap<>();
+        Map<String, String> result = new TreeMap<>(String.CASE_INSENSITIVE_ORDER);
         // strip gsp comments
         String input = PRESCAN_COMMENT_PATTERN.matcher(gspSource).replaceAll("");
         // find page directives
         Matcher m = PRESCAN_PAGE_DIRECTIVE_PATTERN.matcher(input);
-        if (m.find()) {
+        while (m.find()) {
             Matcher mat = PAGE_DIRECTIVE_PATTERN.matcher(m.group(1));
             while (mat.find()) {
                 String name = mat.group(1);
-                String value = mat.group(3);
+                String value = mat.group(3).trim();
+                // Match directPage: later settings replace earlier ones.
                 result.put(name, value);
             }
         }
@@ -660,20 +670,35 @@ public class GroovyPageParser implements Tokens {
             return;
         }
 
-        String text = scan.getToken().trim();
-        out.printlnToResponse(text);
+        String token = scan.getToken();
+        out.printlnToResponse(GroovyPage.OUT_STATEMENT, token.trim(), getLineNumberOfTrimmedToken(token));
     }
 
     private void expr() {
         if (!finalPass) return;
 
-        String text = scan.getToken().trim();
-        text = getExpressionText(text);
+        String token = scan.getToken();
+        int line = getLineNumberOfTrimmedToken(token);
+        String text = getExpressionText(token.trim());
         if (text != null && text.length() > 2 && text.startsWith("(") && text.endsWith(")")) {
-            out.printlnToResponse(GroovyPage.EXPRESSION_OUT_STATEMENT, text.substring(1, text.length() - 1));
+            out.printlnToResponse(GroovyPage.EXPRESSION_OUT_STATEMENT, text.substring(1, text.length() - 1), line);
         } else {
-            out.printlnToResponse(GroovyPage.EXPRESSION_OUT_STATEMENT, text);
+            out.printlnToResponse(GroovyPage.EXPRESSION_OUT_STATEMENT, text, line);
         }
+    }
+
+    /**
+     * The line of the page that the text of the token starts on once the white space in front of it is
+     * left out, as {@link String#trim()} leaves it out.
+     */
+    private int getLineNumberOfTrimmedToken(String token) {
+        int line = getCurrentOutputLineNumber();
+        for (int i = 0; i < token.length() && token.charAt(i) <= ' '; i++) {
+            if (token.charAt(i) == '\n') {
+                line++;
+            }
+        }
+        return line;
     }
 
     /**
@@ -1552,27 +1577,58 @@ public class GroovyPageParser implements Tokens {
         if (!finalPass) return;
 
         out.println();
-        write(scan.getToken().trim(), gsp);
-        out.println();
+        String token = scan.getToken();
+        int line = getLineNumberOfTrimmedToken(token);
+        if (gsp) {
+            printlnGspScript(token.trim(), line);
+        } else {
+            out.printlnPageText(token.trim(), line);
+        }
         out.println();
     }
 
-    private void write(CharSequence text, boolean gsp) {
-        if (!gsp) {
-            out.print(text);
-            return;
-        }
-
+    /**
+     * Prints the code of a {@code %{ }%} scriptlet. Each run of white space in it is printed as one space,
+     * and a line break of HTML, such as {@code <br>}, as a line feed. Each line of the generated source is
+     * recorded with the line of the page that its code starts on.
+     * <p>
+     * A run of white space with a line break of the page in it ends the line instead, with a space and a
+     * backslash, so that the code after it is on a line of its own: Groovy takes a backslash in front of a
+     * line break for white space in code and leaves both out of a string, so the code means what it means
+     * with the one space. It is one space after code that ends with a backslash, and up to the end of the line
+     * after code that {@link #continuesOnNextLine(StringBuilder)} says cannot go on on the next line, so a
+     * line of the generated source can have the code of several lines of the page.
+     *
+     * @param line the line of the page that the code starts on
+     */
+    private void printlnGspScript(String text, int line) {
+        StringBuilder code = new StringBuilder();
+        // the line of the page that the character at ix is on
+        int pageLine = line;
+        // the line of the page that the code of the line being printed starts on, or 0 before its code starts
+        int codeLine = 0;
+        // whether the code of the line being printed cannot go on on the next line, which it then cannot up to its end
+        boolean joinsLines = false;
         for (int ix = 0, ixz = text.length(); ix < ixz; ix++) {
+            int from = ix;
             char c = text.charAt(ix);
             String rep = null;
+            boolean lineFeed = false;
+            boolean continued = false;
             if (Character.isWhitespace(c)) {
+                boolean pageLineBreak = c == '\n';
                 for (ix++; ix < ixz; ix++) {
-                    if (Character.isWhitespace(text.charAt(ix))) {
+                    char next = text.charAt(ix);
+                    if (Character.isWhitespace(next)) {
+                        pageLineBreak |= next == '\n';
                         continue;
                     }
                     ix--;
                     rep = " ";
+                    if (pageLineBreak && codeLine > 0) {
+                        joinsLines = joinsLines || !continuesOnNextLine(code);
+                        continued = !joinsLines && code.charAt(code.length() - 1) != '\\';
+                    }
                     break;
                 }
             } else if (c == '&') {
@@ -1591,26 +1647,70 @@ public class GroovyPageParser implements Tokens {
                 }
             } else if (c == '<') {
                 if (match("<br>", text, ix) || match("<hr>", text, ix)) {
-                    rep = "\n";
-                    //incrementLineNumber();
+                    lineFeed = true;
                     ix += 3;
                 } else {
                     int end = match(PARA_BREAK, text, ix);
                     if (end <= 0)
                         end = match(ROW_BREAK, text, ix);
                     if (end > 0) {
-                        rep = "\n";
-                        //incrementLineNumber();
+                        lineFeed = true;
                         ix = end;
                     }
                 }
             }
-            if (rep != null) {
-                out.print(rep);
+            if (continued) {
+                code.append(" \\");
+            }
+            if (lineFeed || continued) {
+                out.printlnCode(code.toString(), codeLine > 0 ? codeLine : pageLine, true);
+                code.setLength(0);
+                codeLine = 0;
+                joinsLines = false;
             } else {
-                out.print(c);
+                if (codeLine == 0 && (rep != null ? !" ".equals(rep) : !Character.isWhitespace(c))) {
+                    codeLine = pageLine;
+                }
+                if (rep != null) {
+                    code.append(rep);
+                } else {
+                    code.append(c);
+                }
+            }
+            // the line feeds of the page in the characters this has gone past, up to and including the one at ix
+            for (int i = from; i <= ix && i < ixz; i++) {
+                if (text.charAt(i) == '\n') {
+                    pageLine++;
+                }
             }
         }
+        out.printlnCode(code.toString(), codeLine > 0 ? codeLine : pageLine, false);
+    }
+
+    /**
+     * Whether the code of a line of a {@code %{ }%} scriptlet can go on on the next line after a backslash and
+     * mean what it means with a space in place of the line break. It cannot after a {@code /}, which can start
+     * a comment that a line break ends, nor after the word {@code assert}, as an assertion that fails quotes its
+     * code and would quote the backslash. A name that only contains assert, such as {@code assertValid}, does not
+     * count. The word in a string or in a quoted name, as in {@code m.'assert'}, does, as telling it apart from the
+     * keyword would take parsing Groovy; the code of that line then goes on up to the end of the line.
+     */
+    private static boolean continuesOnNextLine(StringBuilder code) {
+        return code.indexOf("/") < 0 && !containsWordAssert(code);
+    }
+
+    private static boolean containsWordAssert(StringBuilder code) {
+        int ix = code.indexOf("assert");
+        while (ix >= 0) {
+            int end = ix + "assert".length();
+            boolean wordStart = ix == 0 || !Character.isJavaIdentifierPart(code.charAt(ix - 1));
+            boolean wordEnd = end == code.length() || !Character.isJavaIdentifierPart(code.charAt(end));
+            if (wordStart && wordEnd) {
+                return true;
+            }
+            ix = code.indexOf("assert", ix + 1);
+        }
+        return false;
     }
 
     /**

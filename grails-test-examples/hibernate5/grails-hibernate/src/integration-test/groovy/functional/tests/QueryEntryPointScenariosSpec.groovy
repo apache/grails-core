@@ -146,7 +146,6 @@ class QueryEntryPointScenariosSpec extends Specification {
         }*.name == ['c1', 'c2', 'c3']
     }
 
-    @PendingFeature(reason = 'Hibernate 5 list(fetch: join) is an inner join and drops the club without a team (#16853)')
     void "a fetch join keeps the club that has no team"() {
         expect:
         QsClub.list(fetch: [team: 'join'], sort: 'name')*.name == ['c1', 'c2', 'c3', 'c4']
