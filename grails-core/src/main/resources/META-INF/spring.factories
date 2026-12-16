@@ -24,3 +24,4 @@ org.springframework.boot.EnvironmentPostProcessor=grails.boot.config.GrailsEnvir
 org.springframework.boot.SpringApplicationRunListener=grails.config.external.ExternalConfigRunListener
 org.springframework.boot.bootstrap.BootstrapRegistryInitializer=org.apache.grails.core.GrailsBootstrapRegistryInitializer
 org.springframework.context.ApplicationContextInitializer=grails.boot.config.GrailsPluginLifecycleInitializer
+org.springframework.boot.autoconfigure.AutoConfigurationImportFilter=grails.boot.config.GrailsPluginAutoConfigurationFilter

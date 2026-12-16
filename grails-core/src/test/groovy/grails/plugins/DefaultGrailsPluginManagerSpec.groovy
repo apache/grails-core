@@ -18,8 +18,11 @@
  */
 package grails.plugins
 
+import java.nio.file.Path
+
 import ch.qos.logback.classic.Level
 import spock.lang.Specification
+import spock.lang.TempDir
 import spock.lang.Unroll
 
 import org.springframework.context.support.GenericApplicationContext
@@ -27,7 +30,9 @@ import org.springframework.core.env.StandardEnvironment
 
 import grails.core.DefaultGrailsApplication
 import grails.core.GrailsApplication
+import grails.plugins.event.ResourceChangeEvent
 import org.apache.grails.core.plugins.DefaultPluginDiscovery
+import org.apache.grails.core.plugins.PluginClassFixtures
 import org.apache.grails.core.plugins.PluginDiscovery
 import org.apache.grails.core.plugins.PluginInfo
 import org.apache.grails.core.plugins.PluginUtils
@@ -37,6 +42,9 @@ import org.apache.grails.core.testing.support.LogCapture
  * Test suite for DefaultGrailsPluginManager
  */
 class DefaultGrailsPluginManagerSpec extends Specification {
+
+    @TempDir
+    Path temp
 
     def "plugin manager can be created with application and discovery bean"() {
         given:
@@ -114,19 +122,16 @@ class DefaultGrailsPluginManagerSpec extends Specification {
         '7.0.0-M2'       | '7.0.0-M1'                 || false
     }
 
-    def "per-plugin loaded messages are DEBUG and a single INFO summary reports the load order"() {
-        given: 'a discovery bean with two plugins registered in reverse of their load order'
-        def gcl = new GroovyClassLoader()
+    def "per-plugin loaded messages are DEBUG and a single INFO summary reports the plugin order"() {
+        given: 'a discovery bean with two plugins registered in reverse of their order'
+        def gcl = PluginClassFixtures.versionedPluginLoader(temp, [AlphaProbeGrailsPlugin: '1.0.0', BetaProbeGrailsPlugin: '2.0.0'])
         def alphaClass = gcl.parseClass('''
-            class AlphaProbeGrailsPlugin {
-                def version = '1.0.0'
-            }
+            @grails.plugins.metadata.GrailsPluginDescriptor
+            class AlphaProbeGrailsPlugin extends grails.plugins.Plugin { }
         ''')
         def betaClass = gcl.parseClass('''
-            class BetaProbeGrailsPlugin {
-                def version = '2.0.0'
-                def loadAfter = ['alphaProbe']
-            }
+            @grails.plugins.metadata.GrailsPluginDescriptor(after = ['alphaProbe'])
+            class BetaProbeGrailsPlugin extends grails.plugins.Plugin { }
         ''')
         def application = new DefaultGrailsApplication(mainContext: new GenericApplicationContext())
         def discovery = new DefaultPluginDiscovery([betaClass, alphaClass] as Class<?>[]).tap {
@@ -155,31 +160,127 @@ class DefaultGrailsPluginManagerSpec extends Specification {
         loadedEvents.size() == 2
         loadedEvents.every { it.level == Level.DEBUG }
 
-        and: 'a single INFO summary line reports the plugins in load order'
+        and: 'a single INFO summary line reports the plugins in order'
         def summaryLines = logCapture.events.findAll {
-            it.formattedMessage.contains('Grails plugins in load order')
+            it.formattedMessage.contains('Grails plugins in order')
         }
         summaryLines.size() == 1
         with(summaryLines[0]) {
             level == Level.INFO
-            formattedMessage.contains('Loaded 2 Grails plugins in load order: [alphaProbe (1.0.0), betaProbe (2.0.0)]')
+            formattedMessage.contains('Loaded 2 Grails plugins in order: [alphaProbe (1.0.0), betaProbe (2.0.0)]')
         }
 
         cleanup:
         logCapture.close()
+        gcl?.close()
+    }
+
+    def "getPluginForClass resolves overlapping artefacts deterministically in favor of the later plugin"() {
+        given: 'two plugins in topological order that both provide the same artefact class'
+        def gcl = new GroovyClassLoader(getClass().classLoader)
+        def sharedArtefact = gcl.parseClass('class SharedArtefact {}')
+        def earlier = gcl.parseClass("""
+            @grails.plugins.metadata.GrailsPluginDescriptor(providedArtefacts = [${sharedArtefact.name}])
+            class EarlierArtefactGrailsPlugin extends grails.plugins.Plugin { }
+        """)
+        def later = gcl.parseClass("""
+            @grails.plugins.metadata.GrailsPluginDescriptor(after = ['earlierArtefact'], providedArtefacts = [${sharedArtefact.name}])
+            class LaterArtefactGrailsPlugin extends grails.plugins.Plugin { }
+        """)
+        def discovery = new DefaultPluginDiscovery([later, earlier] as Class<?>[])
+        discovery.loadPluginsFromClasspath = false
+        discovery.init(new StandardEnvironment())
+        def application = new DefaultGrailsApplication(mainContext: new GenericApplicationContext())
+        def pluginManager = new DefaultGrailsPluginManager(application, discovery)
+        pluginManager.loadPlugins()
+
+        expect: 'later plugin always wins regardless of registration order'
+        pluginManager.getPluginForClass(sharedArtefact).name == 'laterArtefact'
+
+        cleanup:
+        gcl.close()
+    }
+
+    def "exposes findPlugin, getPluginOrder, capability lookup, observers, startup, and shutdown"() {
+        given:
+        def gcl = new GroovyClassLoader()
+        def providerClass = gcl.parseClass('''
+            import grails.plugins.Plugin
+            import grails.plugins.PluginCapabilities
+            import grails.plugins.event.PluginShutdownEvent
+            import grails.plugins.event.PluginStartupEvent
+            import grails.plugins.metadata.GrailsPluginDescriptor
+
+            @GrailsPluginDescriptor(provides = [PluginCapabilities.CACHING])
+            class CacheProviderGrailsPlugin extends Plugin {
+                boolean started = false
+                boolean stopped = false
+
+                @Override
+                void onStartup(PluginStartupEvent event) { started = true }
+
+                @Override
+                void onShutdown(PluginShutdownEvent event) { stopped = true }
+            }
+        ''')
+        def observerClass = gcl.parseClass('''
+            import grails.plugins.Plugin
+            import grails.plugins.PluginCapabilities
+            import grails.plugins.event.ResourceChangeEvent
+            import grails.plugins.metadata.GrailsPluginDescriptor
+
+            @GrailsPluginDescriptor(requires = [PluginCapabilities.CACHING], observe = ['cacheProvider'])
+            class CacheObserverGrailsPlugin extends Plugin {
+                List<ResourceChangeEvent> observed = []
+
+                @Override
+                void onChange(ResourceChangeEvent event) {
+                    observed << event
+                }
+            }
+        ''')
+        def discovery = new DefaultPluginDiscovery([observerClass, providerClass] as Class[])
+        discovery.loadPluginsFromClasspath = false
+        discovery.init(new StandardEnvironment())
+        def application = new DefaultGrailsApplication(mainContext: new GenericApplicationContext())
+        def manager = new DefaultGrailsPluginManager(application, discovery)
+        manager.loadPlugins()
+
+        expect:
+        manager.findPlugin('cacheProvider').present
+        manager.findPlugin('missing').empty
+        manager.getPluginOrder('cacheProvider') >= 0
+        manager.getPluginOrder('cacheObserver') > manager.getPluginOrder('cacheProvider')
+        manager.getPluginOrder('missing') == -1
+        manager.hasCapability(PluginCapabilities.CACHING)
+        !manager.hasCapability('non-existent')
+        manager.getPluginsProviding(PluginCapabilities.CACHING)*.name == ['cacheProvider']
+        manager.getGrailsPlugin('cacheProvider').providedCapabilities == [PluginCapabilities.CACHING]
+        manager.getGrailsPlugin('cacheObserver').requiredCapabilities == [PluginCapabilities.CACHING]
+        manager.getPluginObservers(manager.getGrailsPlugin('cacheProvider'))*.name == ['cacheObserver']
+
+        when:
+        def changeEvent = new ResourceChangeEvent('reloaded', manager.getGrailsPlugin('cacheProvider'), application, null, manager)
+        manager.informObservers('cacheProvider', changeEvent)
+        manager.onStartup([:])
+        manager.shutdown()
+
+        then:
+        manager.getGrailsPlugin('cacheObserver').pluginInstance.observed == [changeEvent]
+        manager.getGrailsPlugin('cacheProvider').pluginInstance.started
+        manager.getGrailsPlugin('cacheProvider').pluginInstance.stopped
+
+        cleanup:
+        gcl.close()
     }
 
     private static PluginInfo stubPluginWithGrailsVersion(String grailsVersion) {
         def gcl = new GroovyClassLoader()
         PluginUtils.createPluginInfo(
                 gcl.parseClass("""
-                    class ACustomGrailsPlugin {
-                        def version = '1.0.0'
-                        def grailsVersion = "$grailsVersion"
-                    }
-                """),
-                null,
-                true
+                    @grails.plugins.metadata.GrailsPluginDescriptor(grailsVersion = '$grailsVersion')
+                    class ACustomGrailsPlugin extends grails.plugins.Plugin { }
+                """)
         )
     }
 }

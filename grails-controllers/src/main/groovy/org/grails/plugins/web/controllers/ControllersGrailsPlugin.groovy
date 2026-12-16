@@ -18,20 +18,22 @@
  */
 package org.grails.plugins.web.controllers
 
-import groovy.transform.CompileDynamic
 import groovy.transform.CompileStatic
 import groovy.util.logging.Slf4j
 
 import org.springframework.beans.factory.BeanRegistrar
 import org.springframework.beans.factory.BeanRegistry
 import org.springframework.beans.factory.support.AbstractBeanDefinition
+import org.springframework.beans.factory.support.GenericBeanDefinition
 import org.springframework.context.ApplicationContext
 import org.springframework.core.env.Environment
 
 import grails.config.Settings
 import grails.core.GrailsControllerClass
 import grails.plugins.Plugin
-import grails.util.GrailsUtil
+import grails.plugins.PluginCapabilities
+import grails.plugins.event.ResourceChangeEvent
+import grails.plugins.metadata.GrailsPluginDescriptor
 import org.grails.core.artefact.ControllerArtefactHandler
 import org.grails.plugins.web.servlet.context.BootStrapClassRunner
 import org.grails.web.servlet.mvc.TokenResponseActionResultTransformer
@@ -45,15 +47,14 @@ import org.grails.web.servlet.view.CompositeViewResolver
  */
 @Slf4j
 @CompileStatic
+@GrailsPluginDescriptor(
+        provides = [PluginCapabilities.WEB_MVC],
+        dependsOn = ['core:${plugin.version}', 'i18n:${plugin.version}'],
+        observe = ['domainClass'],
+        watchedResources = [
+                'file:./grails-app/controllers/**/*Controller.groovy',
+                'file:./plugins/*/grails-app/controllers/**/*Controller.groovy'])
 class ControllersGrailsPlugin extends Plugin {
-
-    def watchedResources = [
-            'file:./grails-app/controllers/**/*Controller.groovy',
-            'file:./plugins/*/grails-app/controllers/**/*Controller.groovy']
-
-    def version = GrailsUtil.getGrailsVersion()
-    def observe = ['domainClass']
-    def dependsOn = [core: version, i18n: version, urlMappings: version]
 
     @Override
     BeanRegistrar beanRegistrar() {
@@ -84,28 +85,26 @@ class ControllersGrailsPlugin extends Plugin {
     }
 
     @Override
-    @CompileDynamic
-    void onChange(Map<String, Object> event) {
-        if (!(event.source instanceof Class)) {
+    void onChange(ResourceChangeEvent event) {
+        Object source = event.source()
+        if (!(source instanceof Class)) {
             return
         }
         def application = grailsApplication
-        if (application.isArtefactOfType(ControllerArtefactHandler.TYPE, (Class) event.source)) {
+        if (application.isArtefactOfType(ControllerArtefactHandler.TYPE, (Class) source)) {
             ApplicationContext context = applicationContext
             if (!context) {
                 log.debug("Application context not found. Can't reload")
                 return
             }
 
-            GrailsControllerClass controllerClass = (GrailsControllerClass) application.addArtefact(ControllerArtefactHandler.TYPE, (Class)event.source)
-            beans {
-                "${controllerClass.fullName}"(controllerClass.clazz) { bean ->
-                    def beanScope = controllerClass.getScope()
-                    bean.scope = beanScope
-                    bean.autowire = 'byName'
-                    if (beanScope == 'prototype') {
-                        bean.beanDefinition.dependencyCheck = AbstractBeanDefinition.DEPENDENCY_CHECK_NONE
-                    }
+            GrailsControllerClass controllerClass = (GrailsControllerClass) application.addArtefact(ControllerArtefactHandler.TYPE, (Class) source)
+            String beanScope = controllerClass.getScope()
+            registerReloadedBean(controllerClass.fullName, controllerClass.clazz) { GenericBeanDefinition bean ->
+                bean.scope = beanScope
+                bean.autowireMode = AbstractBeanDefinition.AUTOWIRE_BY_NAME
+                if (beanScope == 'prototype') {
+                    bean.dependencyCheck = AbstractBeanDefinition.DEPENDENCY_CHECK_NONE
                 }
             }
         }

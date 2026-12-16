@@ -19,51 +19,73 @@
 package org.grails.compiler.beans;
 
 import java.lang.reflect.Method;
+import java.util.Arrays;
 import java.util.Locale;
 import java.util.Map;
 
-import org.springframework.context.annotation.Condition;
+import org.springframework.boot.autoconfigure.condition.ConditionMessage;
+import org.springframework.boot.autoconfigure.condition.ConditionOutcome;
+import org.springframework.boot.autoconfigure.condition.SpringBootCondition;
 import org.springframework.context.annotation.ConditionContext;
 import org.springframework.core.type.AnnotatedTypeMetadata;
 import org.springframework.util.ClassUtils;
 
 /**
- * Matches when the current Grails environment is one of those named by
- * {@code grails.compiler.beans.ConditionalOnGrailsEnv}.
+ * Matches when the current Grails environment satisfies {@code grails.compiler.beans.ConditionalOnGrailsEnv}
+ * (matching {@code value} when specified and not excluded by {@code exclude}).
  *
- * <p>The environment comes from {@code grails.util.Environment.getCurrent()}, which is the only
- * answer that accounts for Grails inferring an environment nobody set. That class lives in a module
- * this one is a dependency of, so it is reached reflectively rather than by import; where it is
- * absent the {@code grails.env} property is consulted instead, which covers the case the property
- * was designed for - an explicitly set environment - and leaves the condition unmatched otherwise
- * rather than guessing.</p>
+ * <p>Extends {@link SpringBootCondition} so both plugin discovery and Spring Boot's
+ * {@code ConditionEvaluationReport} receive clear diagnostic messages.</p>
  */
-public class OnGrailsEnvCondition implements Condition {
+public class OnGrailsEnvCondition extends SpringBootCondition {
 
     private static final String ENVIRONMENT_CLASS = "grails.util.Environment";
     private static final String ENVIRONMENT_PROPERTY = "grails.env";
     private static final String ANNOTATION_NAME = "grails.compiler.beans.ConditionalOnGrailsEnv";
 
     @Override
-    public boolean matches(ConditionContext context, AnnotatedTypeMetadata metadata) {
+    public ConditionOutcome getMatchOutcome(ConditionContext context, AnnotatedTypeMetadata metadata) {
+        ConditionMessage.Builder message = ConditionMessage.forCondition("@ConditionalOnGrailsEnv");
         Map<String, Object> attributes = metadata.getAnnotationAttributes(ANNOTATION_NAME);
         if (attributes == null) {
-            return false;
+            return ConditionOutcome.noMatch(message.because("no @ConditionalOnGrailsEnv attributes present"));
         }
-        Object value = attributes.get("value");
-        if (!(value instanceof String[])) {
-            return false;
-        }
+        String[] includes = attributes.get("value") instanceof String[] arr ? arr : new String[0];
+        String[] excludes = attributes.get("exclude") instanceof String[] arr ? arr : new String[0];
         String current = currentEnvironmentName(context);
         if (current == null) {
-            return false;
+            return ConditionOutcome.noMatch(message.because("current Grails environment could not be determined"));
         }
-        for (String candidate : (String[]) value) {
-            if (current.equalsIgnoreCase(candidate)) {
-                return true;
+        String normalizedCurrent = normalizeEnvironmentName(current);
+        for (String excluded : excludes) {
+            if (normalizedCurrent.equalsIgnoreCase(normalizeEnvironmentName(excluded))) {
+                return ConditionOutcome.noMatch(message.because(
+                        "Grails environment [" + normalizedCurrent + "] is excluded by " + Arrays.toString(excludes)));
             }
         }
-        return false;
+        if (includes.length > 0) {
+            for (String included : includes) {
+                if (normalizedCurrent.equalsIgnoreCase(normalizeEnvironmentName(included))) {
+                    return ConditionOutcome.match(message.because(
+                            "Grails environment [" + normalizedCurrent + "] matched " + Arrays.toString(includes)));
+                }
+            }
+            return ConditionOutcome.noMatch(message.because(
+                    "Grails environment [" + normalizedCurrent + "] did not match " + Arrays.toString(includes)));
+        }
+        return ConditionOutcome.match(message.because("Grails environment [" + normalizedCurrent + "] is allowed"));
+    }
+
+    static String normalizeEnvironmentName(String name) {
+        if (name == null) {
+            return "";
+        }
+        String lower = name.trim().toLowerCase(Locale.ENGLISH);
+        return switch (lower) {
+            case "dev" -> "development";
+            case "prod" -> "production";
+            default -> lower;
+        };
     }
 
     private String currentEnvironmentName(ConditionContext context) {
@@ -76,10 +98,6 @@ public class OnGrailsEnvCondition implements Condition {
 
     private String currentEnvironmentNameFromGrails(ClassLoader classLoader) {
         try {
-            // ConditionContext.getClassLoader() is allowed to be null early in bootstrapping.
-            // Spring's own class-presence checks fall back to getDefaultClassLoader(), which tries
-            // the thread context loader first - the one that can see Grails when this class and the
-            // application are loaded by different loaders, as under Boot's LaunchedClassLoader.
             ClassLoader loader = classLoader != null ? classLoader : ClassUtils.getDefaultClassLoader();
             Class<?> environmentClass = Class.forName(ENVIRONMENT_CLASS, true, loader);
             Object current = environmentClass.getMethod("getCurrent").invoke(null);
@@ -91,19 +109,7 @@ public class OnGrailsEnvCondition implements Condition {
             return name == null ? null : name.toString().toLowerCase(Locale.ENGLISH);
         }
         catch (ReflectiveOperationException | RuntimeException | LinkageError ignored) {
-            // Not a Grails application, or an Environment that cannot answer - fall back to the
-            // property rather than fail a condition the rest of the context depends on.
-            //
-            // LinkageError is not paranoia: ClassNotFoundException only covers the class being
-            // absent from the loader that was asked. A class present but unlinkable - a transitive
-            // dependency missing, a version mismatch - raises NoClassDefFoundError, and initializing
-            // Environment (Class.forName with initialize = true, which is what reading getCurrent
-            // needs) can raise ExceptionInInitializerError. Both are LinkageError, neither is a
-            // ReflectiveOperationException, and either would otherwise be thrown out of matches()
-            // and fail the whole configuration this condition was meant to skip quietly.
-            // VirtualMachineError is deliberately still not caught.
             return null;
         }
     }
-
 }
