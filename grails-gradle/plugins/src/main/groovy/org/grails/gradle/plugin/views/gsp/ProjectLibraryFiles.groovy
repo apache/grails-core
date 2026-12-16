@@ -41,6 +41,23 @@ class ProjectLibraryFiles {
     /** Registers the global AST transformations of a library, which run on every page. */
     private static final String TRANSFORMATION_REGISTRATION = 'META-INF/services/org.codehaus.groovy.transform.ASTTransformation'
 
+    /** Registers Groovy extension modules, which can declare a {@code moduleFactory} that runs while pages compile. */
+    private static final Set<String> EXTENSION_MODULE_DESCRIPTORS = [
+            'META-INF/groovy/org.codehaus.groovy.runtime.ExtensionModule',
+            'META-INF/services/org.codehaus.groovy.runtime.ExtensionModule'
+    ] as Set<String>
+
+    /** Prefix for multi-release JAR entries. */
+    private static final String MULTI_RELEASE_PREFIX = 'META-INF/versions/'
+
+    /** Standard Groovy script extensions that can be loaded as type-checking extensions. */
+    private static final List<String> GROOVY_SCRIPT_EXTENSIONS = ['.groovy', '.gvy', '.gy', '.gsh']
+
+    /** Archive extensions that Gradle's {@code @CompileClasspath} normalizer fingerprints by ABI. */
+    private static final Set<String> ABI_ARCHIVE_EXTENSIONS = [
+            'zip', 'jar', 'war', 'rar', 'ear', 'apk', 'aar', 'klib'
+    ] as Set<String>
+
     /**
      * What a class that can run while a page is compiled names among its constants: the syntax tree it
      * works on, the annotation that marks a transformation or the one that applies it, the Grails
@@ -94,9 +111,12 @@ class ProjectLibraryFiles {
                 return
             }
             if (path == TRANSFORMATION_REGISTRATION ||
-                    (compilerClassPath != null && path == compilerClassPath) ||
-                    (path.endsWith('.groovy') && isReadByCompilation(path))) {
+                    isCompilerClass(path, compilerClassPath) ||
+                    isGroovyScript(path)) {
                 found = true
+            }
+            else if (EXTENSION_MODULE_DESCRIPTORS.contains(path)) {
+                found = declaresModuleFactory(content.call())
             }
             else if (path.endsWith('.class')) {
                 // a class file keeps the names it refers to in a form that reads as ASCII
@@ -107,10 +127,47 @@ class ProjectLibraryFiles {
         found
     }
 
+    private static boolean isCompilerClass(String path, String compilerClassPath) {
+        if (compilerClassPath == null) {
+            return false
+        }
+        if (path == compilerClassPath) {
+            return true
+        }
+        if (path.startsWith(MULTI_RELEASE_PREFIX)) {
+            int slash = path.indexOf('/', MULTI_RELEASE_PREFIX.length())
+            return slash > MULTI_RELEASE_PREFIX.length() && path.substring(slash + 1) == compilerClassPath
+        }
+        false
+    }
+
+    private static boolean isGroovyScript(String path) {
+        GROOVY_SCRIPT_EXTENSIONS.any { String ext -> path.endsWith(ext) }
+    }
+
+    private static boolean declaresModuleFactory(byte[] bytes) {
+        Properties properties = new Properties()
+        try {
+            properties.load(new ByteArrayInputStream(bytes))
+        }
+        catch (IOException | IllegalArgumentException ignored) {
+            return true
+        }
+        String factory = properties.getProperty('moduleFactory')
+        factory != null && !factory.trim().isEmpty()
+    }
+
+    private static boolean isAbiArchive(File library) {
+        String name = library.name
+        int dot = name.lastIndexOf('.')
+        dot >= 0 && ABI_ARCHIVE_EXTENSIONS.contains(name.substring(dot + 1).toLowerCase(Locale.ROOT))
+    }
+
     private static String digestOf(File library, boolean all) {
+        boolean includeAll = all || (library.isFile() && !isAbiArchive(library))
         MessageDigest digest = MessageDigest.getInstance('SHA-256')
         eachFile(library) { String path, Closure<byte[]> content ->
-            if (all || isReadByCompilation(path)) {
+            if (includeAll || isReadByCompilation(path)) {
                 byte[] bytes = content.call()
                 // the length keeps one file's content from reading as the next one's name
                 digest.update("file\n${path}\n${bytes.length}\n".toString().getBytes(StandardCharsets.UTF_8))

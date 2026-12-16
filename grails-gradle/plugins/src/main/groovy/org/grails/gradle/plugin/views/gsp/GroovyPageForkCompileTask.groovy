@@ -18,9 +18,11 @@
  */
 package org.grails.gradle.plugin.views.gsp
 
+import java.nio.charset.StandardCharsets
 import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.Paths
+import java.util.regex.Pattern
 
 import javax.inject.Inject
 
@@ -99,6 +101,9 @@ import org.grails.gradle.plugin.views.ViewCompileOptions
 @CacheableTask
 abstract class GroovyPageForkCompileTask extends AbstractCompile {
 
+    private static final Pattern TYPE_CHECKING_EXTENSIONS =
+            Pattern.compile(/(?:TypeChecked|CompileStatic)\s*\([^)]*\bextensions\b/)
+
     @Input
     @Optional
     final Property<String> packageName
@@ -156,8 +161,14 @@ abstract class GroovyPageForkCompileTask extends AbstractCompile {
      */
     @Input
     List<String> getProjectLibraryFiles() {
-        ProjectLibraryFiles.digests(projectLibraries.files, projectClasses.files, compilerName,
-                hasGroovyConfiguration() || !astTransformationClasses.asFileTree.isEmpty())
+        Set<File> libraries = projectLibraries.files
+        if (libraries.isEmpty()) {
+            return []
+        }
+        ProjectLibraryFiles.digests(libraries, projectClasses.files, compilerName,
+                hasGroovyConfiguration() ||
+                        !astTransformationClasses.asFileTree.isEmpty() ||
+                        hasTypeCheckingExtensionPages())
     }
 
     /**
@@ -298,7 +309,18 @@ abstract class GroovyPageForkCompileTask extends AbstractCompile {
 
     /** Whether a Groovy configuration, which runs while the pages are compiled, is there to run. */
     private boolean hasGroovyConfiguration() {
-        grailsConfigurationPaths.files.any { File file -> file.name.endsWith('.groovy') && file.isFile() }
+        grailsConfigurationPaths.files.any { File file -> file.isFile() && file.canonicalFile.name.endsWith('.groovy') }
+    }
+
+    /** Whether any page being compiled names Groovy type-checking extensions, which can load arbitrary resource paths. */
+    private boolean hasTypeCheckingExtensionPages() {
+        Set<File> pages = new LinkedHashSet<>(getSource().files)
+        if (srcDir.isPresent()) {
+            pages.addAll(getAllPages().files)
+        }
+        pages.any { File page ->
+            page.isFile() && TYPE_CHECKING_EXTENSIONS.matcher(page.getText(StandardCharsets.UTF_8.name())).find()
+        }
     }
 
     /**
