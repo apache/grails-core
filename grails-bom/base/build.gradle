@@ -26,7 +26,17 @@ plugins {
 
 ext.bomVersionProperties = bomDependencyVersions
 
+final springBootOverridePlatforms = ['jackson-bom', 'netty-bom', 'opentelemetry-bom', 'selenium-bom'] as Set
+
 dependencies {
+    for (String key : springBootOverridePlatforms) {
+        api platform(bomPlatformDependencies[key]), {
+            // Overrides versions that spring-boot-dependencies also manages. Maven, the Spring dependency
+            // management plugin and GrailsDependencyVersions in the Grails CLI keep the first import that
+            // manages an artifact, so this is imported before spring-boot-dependencies. Gradle picks the
+            // highest version whatever the order.
+        }
+    }
     api platform(gradleBomPlatformDependencies['spring-boot-bom']), {
         exclude group: 'org.apache.groovy'
         exclude group: 'org.spockframework'
@@ -36,6 +46,9 @@ dependencies {
     }
 
     for (def entry : bomPlatformDependencies.entrySet()) {
+        if (entry.key in springBootOverridePlatforms) {
+            continue
+        }
         api platform(entry.value)
     }
 
