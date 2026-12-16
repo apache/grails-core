@@ -18,7 +18,10 @@
  */
 package org.grails.gradle.plugin.views.gsp
 
+import java.nio.charset.Charset
+import java.nio.charset.IllegalCharsetNameException
 import java.nio.charset.StandardCharsets
+import java.nio.charset.UnsupportedCharsetException
 import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.Paths
@@ -320,8 +323,27 @@ abstract class GroovyPageForkCompileTask extends AbstractCompile {
         if (srcDir.isPresent()) {
             pages.addAll(getAllPages().files)
         }
+        if (pages.isEmpty()) {
+            return false
+        }
+        String encoding = compileOptions.encoding.getOrNull() ?: StandardCharsets.UTF_8.name()
+        Charset charset
+        try {
+            charset = Charset.forName(encoding)
+        }
+        catch (IllegalCharsetNameException | UnsupportedCharsetException ignored) {
+            return true
+        }
         pages.any { File page ->
-            page.isFile() && TYPE_CHECKING_EXTENSIONS.matcher(page.getText(StandardCharsets.UTF_8.name())).find()
+            if (!page.isFile()) {
+                return false
+            }
+            try {
+                TYPE_CHECKING_EXTENSIONS.matcher(Files.readString(page.toPath(), charset)).find()
+            }
+            catch (IOException ignored) {
+                true
+            }
         }
     }
 

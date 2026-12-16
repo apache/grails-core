@@ -18,6 +18,7 @@
  */
 package org.grails.gradle.plugin.views.gsp
 
+import java.nio.charset.Charset
 import java.nio.file.Files
 
 import org.gradle.testkit.runner.BuildResult
@@ -742,11 +743,18 @@ class GroovyPageCompileAvoidanceFunctionalSpec extends GradleSpecification {
         ]
     }
 
-    def "a page declaring a type-checking extension with an arbitrary path has sibling libraries compared by content"() {
-        given: 'a page referencing a non-standard extension script path'
+    def "a page declaring a type-checking extension with an arbitrary path has sibling libraries compared by content: #encoding"() {
+        given: 'a page encoded with the configured charset referencing a non-standard extension script path'
         projectWithLibraries()
+        new File(projectDir, 'build.gradle').append("""
+            tasks.named('compileGroovyPages') {
+                compileOptions.encoding.set('${encoding}')
+            }
+        """)
         write('stamps/src/main/resources/checks/rules.txt', 'unresolvedVariable { var -> null }')
-        write('grails-app/views/book/index.gsp', '<%! @groovy.transform.TypeChecked(extensions = "checks/rules.txt") def check() {} %>')
+        File page = new File(projectDir, 'grails-app/views/book/index.gsp')
+        page.parentFile.mkdirs()
+        Files.writeString(page.toPath(), '<%! @groovy.transform.TypeChecked(extensions = "checks/rules.txt") def check() {} %>', Charset.forName(encoding))
         compile('compileGroovyPages')
 
         when: 'a method body in another project library changes'
@@ -756,6 +764,9 @@ class GroovyPageCompileAvoidanceFunctionalSpec extends GradleSpecification {
         then:
         result.task(':shelves:compileGroovy').outcome == TaskOutcome.SUCCESS
         result.task(':compileGroovyPages').outcome == TaskOutcome.SUCCESS
+
+        where:
+        encoding << ['UTF-8', 'UTF-16LE']
     }
 
     def "a multi-release project JAR supplying the forked compiler has itself and sibling libraries compared by content"() {

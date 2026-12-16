@@ -115,6 +115,32 @@ class GroovyPageForkCompileTaskSpec extends Specification {
             after[1] != before[1]
     }
 
+    void 'an encoding that cannot be decoded in the Gradle process falls back to content digests'() {
+        given:
+            Project project = ProjectBuilder.builder().withProjectDir(tempDir).build()
+            project.pluginManager.apply('groovy')
+            GroovyPageForkCompileTask task = project.tasks.register('compilePages', GroovyPageForkCompileTask).get()
+            File viewsDir = new File(tempDir, 'grails-app/views')
+            File page = new File(viewsDir, 'index.gsp')
+            page.parentFile.mkdirs()
+            page.text = 'hello'
+            task.source = viewsDir
+            task.compileOptions.encoding.set('X-UNSUPPORTED-CUSTOM-CHARSET')
+
+            File libJar = new File(tempDir, 'lib.jar')
+            writeZip(libJar, ['example/Helper.class': 'helper-v1'.getBytes(StandardCharsets.UTF_8)])
+            task.projectLibraries.from(libJar)
+            task.classpath = project.files(libJar)
+            List<String> before = task.projectLibraryFiles
+
+        when: 'only class bytes change in the project library'
+            writeZip(libJar, ['example/Helper.class': 'helper-v2'.getBytes(StandardCharsets.UTF_8)])
+            List<String> after = task.projectLibraryFiles
+
+        then: 'the library digest changes conservatively'
+            after[0] != before[0]
+    }
+
     private static void writeZip(File target, Map<String, byte[]> entries) {
         try (ZipOutputStream out = new ZipOutputStream(new FileOutputStream(target))) {
             entries.each { String name, byte[] bytes ->
