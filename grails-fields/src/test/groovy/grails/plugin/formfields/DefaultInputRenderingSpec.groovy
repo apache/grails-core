@@ -425,22 +425,36 @@ class DefaultInputRenderingSpec extends AbstractFormFieldsTagLibSpec  implements
 		Integer    | [range: (0..10)]                          || /input type="range"(?![^>]*step=)/
 		Double     | [range: (0d..1d)]                         || /step="any"/
 		BigDecimal | [range: (0.0G..1.0G)]                     || /step="any"/
+		BigDecimal | [range: (0.0G..1.0G), scale: 0]           || /step="1"/
 		BigDecimal | [range: (0.0G..1.0G), scale: 2]           || /step="0.01"/
+		BigDecimal | [range: (0.005G..1.0G), scale: 2]         || /step="any"/
 	}
 
 	def "input for a BigDecimal property with #constraints constraints has the step #outputPattern"() {
 		given:
-		def model = [type: BigDecimal, property: "prop", constraints: buildConstraints(constraints), persistentProperty: basicProperty]
+		def model = [type: BigDecimal, property: "prop", constraints: buildConstraints(constraints, BigDecimal, BigDecimalConstraint), persistentProperty: basicProperty]
 
 		expect:
 		tagLib.renderDefaultInput(model) =~ outputPattern
 
 		where:
-		constraints   | outputPattern
-		[scale: 1]    | /step="0.1"/
-		[scale: 2]    | /step="0.01"/
-		[scale: 3]    | /step="0.001"/
-		[:]           | /step="any"/
+		constraints                | outputPattern
+		[scale: 0]                 | /step="1"/
+		[scale: 1]                 | /step="0.1"/
+		[scale: 2]                 | /step="0.01"/
+		[scale: 3]                 | /step="0.001"/
+		[scale: 2, min: 0.05G]     | /step="0.01"/
+		[scale: 2, min: 0.005G]    | /step="any"/
+		[scale: 0, min: 0.5G]      | /step="any"/
+		[:]                        | /step="any"/
+	}
+
+	def "explicit step attribute is preserved even when a scale constraint is present"() {
+		given:
+		def model = [type: BigDecimal, property: "prop", constraints: buildConstraints([scale: 2]), persistentProperty: basicProperty]
+
+		expect:
+		tagLib.renderDefaultInput(null, model, [step: '0.05']) =~ /step="0.05"/
 	}
 
 	def "input for a #type.simpleName property with #constraints constraints matches #outputPattern"() {
@@ -814,7 +828,7 @@ class DefaultInputRenderingSpec extends AbstractFormFieldsTagLibSpec  implements
 		given:
 		request.addPreferredLocale(locale)
 		tagLib.localizeNumbers = false
-		def command = new NumberInputCommand(count: 1280, ratio: 1280.5d)
+		def command = new NumberInputCommand(count: 1280, ratio: 1280.5d, amount: new BigDecimal('1E+3'))
 
 		expect:
 		inputValue(renderInput(command, property)) == expected
@@ -824,6 +838,38 @@ class DefaultInputRenderingSpec extends AbstractFormFieldsTagLibSpec  implements
 		Locale.ENGLISH | 'count'  || '1280'
 		Locale.GERMANY | 'count'  || '1280'
 		Locale.GERMANY | 'ratio'  || '1280.5'
+		Locale.GERMANY | 'amount' || '1000'
+	}
+
+	def "BigDecimal default value on a null property renders without an exponent in a number input"() {
+		given:
+		def model = [type: BigDecimal, property: "amount", value: new BigDecimal('1E+3'), constraints: null, persistentProperty: basicProperty]
+
+		expect:
+		inputValue(tagLib.renderDefaultInput(model).toString()) == '1000'
+	}
+
+	def "large-scale BigDecimal value avoids exceeding the binder text length limit and round-trips"() {
+		given:
+		request.addPreferredLocale(Locale.GERMANY)
+		def rendered = new NumberInputCommand(amount: value)
+		def submitted = inputValue(renderInput(rendered, 'amount'))
+
+		when:
+		def bound = new NumberInputCommand()
+		def bindingResult = DataBindingUtils.bindObjectToInstance(bound, [amount: submitted])
+
+		then:
+		submitted.length() <= 1000
+		submitted == expectedText
+		!bindingResult?.hasErrors()
+		bound.amount == value
+
+		where:
+		value                             || expectedText
+		new BigDecimal(BigInteger.ONE, 999)  || '1E-999'
+		new BigDecimal(BigInteger.ONE, 998)  || '0.' + ('0' * 997) + '1'
+		new BigDecimal(BigInteger.ONE, -1000) || '1E+1000'
 	}
 
 	@Issue(['https://github.com/apache/grails-core/issues/14220', 'https://github.com/apache/grails-core/issues/14212'])
@@ -921,6 +967,10 @@ enum EnumWithToString {
 
 class DebugConstraint {
 	Integer prop
+}
+
+class BigDecimalConstraint {
+	BigDecimal prop
 }
 
 class NumberInputCommand implements Validateable {

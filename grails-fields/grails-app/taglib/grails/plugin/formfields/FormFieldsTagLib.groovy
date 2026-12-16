@@ -830,6 +830,8 @@ class FormFieldsTagLib implements EnvironmentAware {
         return g.field(attrs)
     }
 
+    private static final int MAX_PLAIN_NUMBER_LENGTH = 1000
+
     private CharSequence renderNumericInput(BeanPropertyAccessor propertyAccessor, Map model, Map attrs) {
         Constrained constrained = (Constrained) model.constraints
 
@@ -844,16 +846,20 @@ class FormFieldsTagLib implements EnvironmentAware {
             applyStep(constrained, model, attrs)
         } else {
             attrs.type = attrs.type ?: 'number'
-            applyStep(constrained, model, attrs)
             if (constrained?.min != null) attrs.min = constrained.min
             if (constrained?.max != null) attrs.max = constrained.max
+            applyStep(constrained, model, attrs)
         }
 
-        if (localizeNumbers && propertyAccessor?.value != null) {
-            Object value = propertyAccessor.value
-            // The value of a number or range input must be a plain floating-point number: browsers discard a localized
-            // one, such as 1,280, and show the field empty. They localize what they display themselves.
-            attrs.value = isNumberInputType(attrs.type) ? toInputNumber(value) : numberFormatter.format(value)
+        if (isNumberInputType(attrs.type)) {
+            if (attrs.value != null) {
+                // The value of a number or range input must be a plain floating-point number: browsers discard a
+                // localized one, such as 1,280, and show a number field empty (or fall back to a default midpoint on
+                // a range input). They localize what they display themselves.
+                attrs.value = toInputNumber(attrs.value)
+            }
+        } else if (localizeNumbers && propertyAccessor?.value != null) {
+            attrs.value = numberFormatter.format(propertyAccessor.value)
         }
 
         return g.field(attrs)
@@ -866,8 +872,34 @@ class FormFieldsTagLib implements EnvironmentAware {
 
     @CompileStatic
     private static Object toInputNumber(Object value) {
-        // BigDecimal.toString() writes 1000 with a negative scale as 1E+3, which data binding does not read back
-        value instanceof BigDecimal ? ((BigDecimal) value).toPlainString() : value
+        if (value instanceof BigDecimal) {
+            BigDecimal decimal = (BigDecimal) value
+            if (plainStringLength(decimal) <= MAX_PLAIN_NUMBER_LENGTH) {
+                return decimal.toPlainString()
+            }
+            // Fall back to BigDecimal.toString() (a valid HTML floating-point number with exponent)
+            // when plain expansion would exceed SimpleDataBinder's text length limit.
+            return decimal.toString()
+        }
+        value
+    }
+
+    @CompileStatic
+    private static int plainStringLength(BigDecimal value) {
+        int sign = value.signum() < 0 ? 1 : 0
+        int precision = value.precision()
+        int scale = value.scale()
+        if (scale == 0) {
+            return sign + precision
+        }
+        if (scale < 0) {
+            long length = (long) sign + precision - scale
+            return length > Integer.MAX_VALUE ? Integer.MAX_VALUE : (int) length
+        }
+        long length = precision > scale
+                ? (long) sign + precision + 1
+                : (long) sign + scale + 2
+        return length > Integer.MAX_VALUE ? Integer.MAX_VALUE : (int) length
     }
 
     @CompileStatic
@@ -897,12 +929,32 @@ class FormFieldsTagLib implements EnvironmentAware {
     }
 
     private static void applyStep(Constrained constrained, Map model, Map attrs) {
-        if (constrained?.scale != null) {
-            attrs.step = "0.${'0' * (constrained.scale - 1)}1"
-        } else if (!attrs.step && isDecimalType(model) && isNumberInputType(attrs.type)) {
+        if (attrs.step) {
+            return
+        }
+        if (constrained?.scale != null && constrained.scale >= 0) {
+            if (isStepCompatibleWithMin(constrained.scale, attrs.min)) {
+                attrs.step = constrained.scale == 0 ? '1' : "0.${'0' * (constrained.scale - 1)}1"
+            } else if (isNumberInputType(attrs.type)) {
+                attrs.step = 'any'
+            }
+        } else if (isDecimalType(model) && isNumberInputType(attrs.type)) {
             // without a step a number or range input takes whole numbers only, and a range input moves a stored
             // fraction to the nearest one
             attrs.step = 'any'
+        }
+    }
+
+    @CompileStatic
+    private static boolean isStepCompatibleWithMin(int scale, Object min) {
+        if (min == null) {
+            return true
+        }
+        try {
+            BigDecimal minValue = min instanceof BigDecimal ? (BigDecimal) min : new BigDecimal(min.toString().trim())
+            return minValue.stripTrailingZeros().scale() <= scale
+        } catch (NumberFormatException ignored) {
+            return true
         }
     }
 
