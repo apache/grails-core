@@ -1492,27 +1492,6 @@ a value that cannot be converted. Previously such a number was bound, or convert
 class action argument whose request body has such a number as its `id` is not looked up either, and is `null`, as when the
 lookup fails. Numbers with a scale of up to 1,000 either way are bound and looked up as before.
 
-==== A cascadeValidate that names no mode is refused when the mapping is read
-
-`cascadeValidate` is one of `default`, `none`, `owned` or `dirty`, in any letter case. As of Grails 7.0.18 a value that names none of them, such as `true`, `false` or a misspelling, is refused when the mapping is read: the application fails to start with `cascadeValidate must be one of default, none, owned or dirty, but was 'true'`, in a `mapping` block, in a mapping map and as the global default. A mode written as a GString or as a `CascadeValidateType` constant is now applied where the mapping reader ignored it.
-
-What the mapping reader did with each value before, and does now, for the readers that bind a map (`Property.configureExisting`, `PropertyConfig.configureNew`, `MappingBuilder.define` and a map given to a property in a `mapping` block). The closure form of the Hibernate `mapping` block assigned the value directly, so a GString or an enum constant there was already applied by name, and a name that is no mode was stored; that form is refused now as well, as any assignment to `cascadeValidate` is:
-
-[cols="3,3,3"]
-|===
-| Value | Before | Now
-
-| a String that names a mode, such as `'none'` | the mode | the mode
-| a GString that names a mode, such as `"${'none'}"` | ignored, the default stayed | the mode
-| a `CascadeValidateType` constant, such as `CascadeValidateType.NONE` | ignored, the default stayed | the mode
-| a String that names no mode, such as `'sometimes'` | stored | refused at startup
-| a GString that names no mode | ignored, the default stayed | refused at startup
-| a Boolean | stored | refused at startup
-| `null` | the default | the default
-|===
-
-A String or a Boolean that names no mode was stored, and `validate()` failed with `No enum constant ...CascadeValidateType.TRUE` the first time it reached the association, so an application that used one failed on the first validation that reached the association, and now fails at startup instead. An application whose validation never reaches that association (an entity that is never validated, `save(validate: false)`, or a to-one that is null at every validation) ran on 7.0.17 and now fails at startup too: that is the point of the change, a mapping that names no mode is a mistake that is better found when the application starts. An invalid GString was ignored, so an application that used one ran with the default mode, and now fails at startup. A GString or an enum constant that names a mode was ignored too, so that association used the default mode, and now uses the mode that the mapping names: an association mapped with `"${'none'}"` or `CascadeValidateType.NONE` no longer validates its children when the owner is validated. Name one of the four modes as a plain String, or remove the option to get the default. No setting keeps the earlier result: the mode that the mapping names is the mode the application asked for.
-
 ==== Query arguments reach where queries and dynamic finders with Hibernate 5
 
 `findAll(Map queryParams, Closure whereCriteria)`, the dynamic finders and the `where` queries document the `readOnly`, `fetchSize`, `timeout` and `flushMode` arguments, but Hibernate 5 ignored them for these queries: `Person.where { age > 18 }.list(readOnly: true)`, `Person.findAll(readOnly: true) { age > 18 }` and `Person.findAllByAgeGreaterThan(18, [readOnly: true])` loaded modifiable entities (issue https://github.com/apache/grails-core/issues/16808[#16808]). They now apply, as they already did for `list(args)` and `createCriteria().list(args)`. For these queries and for `createCriteria().list(args)`, a `fetchSize` or `timeout` that is not a whole number, or a `flushMode` that is not the name of a Hibernate `FlushMode`, throws an `IllegalArgumentException` that names the argument, and the total of a paged list is read with the `flushMode` and `timeout` of the call, so a page read with `flushMode: 'MANUAL'` does not flush for its `totalCount` either. `list(args)` is unchanged: it still accepts a `timeout` such as `0.5`, and the total of `list(max: 10, flushMode: 'MANUAL')` is read with the default flush mode.
@@ -1665,3 +1644,26 @@ A test that asserts the line of a GSP error asserts the line of the page instead
 `Person.where { age > avg(age) }` and the other aggregate subqueries documented for `where` returned no rows on MongoDB, because the subquery was compared as an object instead of being run (issue https://github.com/apache/grails-core/issues/16809[#16809]). MongoDB now runs the subquery first and compares with its result: `==`, `!=`, `>`, `>=`, `<` and `<=` against `avg`, `max`, `min` and `sum`, and `inList` / `notIn` against a subquery that selects a property. A `!=` against a subquery returned every row when the subquery returned none, and `notIn` threw `Queries of type NotIn are not supported`. A comparison against a subquery that returns more than one row, and the `exists`, `notExists`, `all`, `some`, `count`, `countDistinct` and `groupProperty` forms, and a subquery that selects more than one value per row, now throw an `InvalidDataAccessResourceUsageException` that names the form, and so does `inList` or `notIn` against a subquery for an embedded property, which returned the wrong rows, and a comparison other than `==` of an embedded property with a subquery. `inList` and `notIn` against a subquery leave out a row that has no value for the property, as SQL does.
 
 A comparison against a subquery that returns no row matches no row, as in SQL, where the comparison is unknown. A comparison against a subquery also leaves out a row that has no value for the property, also under `not`: `where { age != max(age) }` lists the rows whose `age` is another value than the maximum and leaves out a row with no `age`, where the literal `where { age != 40 }` lists it, so an application that replaces a literal with a subquery sees that difference. A subquery over a sum compares with the sum that MongoDB returns for the same criteria, which is `0` when no row has a value, as `projections { sum('age') }` returns it. Its negation is unknown too, so `not { age > (an empty subquery) }` matches no row either. A subquery runs on the connection of its own criteria: a subquery written with `Person.where { }` or `avg(age).of { }` runs on the default connection, so for a query on another connection build the subquery with `withConnection`, as in `Person.where { }.withConnection('archive').property('age')`. A subquery used with `get()` is run too. A subquery inside an association block is not run, and behaves as before. `deleteAll()` and `updateAll()` of such a query run the subquery as well, so they select the rows a `list()` of the same query finds.
+
+==== A cascadeValidate that names no mode is refused when the mapping is read
+
+`cascadeValidate` is one of `default`, `none`, `owned` or `dirty`, in any letter case. As of Grails 7.0.19 a value that names none of them, such as `true`, `false` or a misspelling, is refused when the mapping is read: the application fails to start with `cascadeValidate must be one of default, none, owned or dirty, but was 'true'`, in a `mapping` block, in a mapping map and as the global default. A mode written as a GString or as a `CascadeValidateType` constant is now applied where the mapping reader ignored it.
+
+What the mapping reader did with each value before, and does now, for the readers that bind a map (`Property.configureExisting`, `PropertyConfig.configureNew`, `MappingBuilder.define` and a map given to a property in a `mapping` block). The closure form of the Hibernate `mapping` block assigned the value directly, so a GString or an enum constant there was already applied by name, and a name that is no mode was stored; that form is refused now as well, as any assignment to `cascadeValidate` is:
+
+[cols="3,3,3"]
+|===
+| Value | Before | Now
+
+| a String that names a mode, such as `'none'` | the mode | the mode
+| a GString that names a mode, such as `"${'none'}"` | ignored, the default stayed | the mode
+| a `CascadeValidateType` constant, such as `CascadeValidateType.NONE` | ignored, the default stayed | the mode
+| a String that names no mode, such as `'sometimes'` | stored | refused at startup
+| a GString that names no mode | ignored, the default stayed | refused at startup
+| a Boolean | stored | refused at startup
+| `null` | the default | the default
+|===
+
+A String or a Boolean that names no mode was stored, and `validate()` failed with `No enum constant ...CascadeValidateType.TRUE` the first time it reached the association, so an application that used one failed on the first validation that reached the association, and now fails at startup instead. An application whose validation never reaches that association (an entity that is never validated, `save(validate: false)`, or a to-one that is null at every validation) ran on 7.0.17 and now fails at startup too: that is the point of the change, a mapping that names no mode is a mistake that is better found when the application starts. An invalid GString was ignored, so an application that used one ran with the default mode, and now fails at startup. A GString or an enum constant that names a mode was ignored too, so that association used the default mode, and now uses the mode that the mapping names: an association mapped with `"${'none'}"` or `CascadeValidateType.NONE` no longer validates its children when the owner is validated. Name one of the four modes as a plain String, or remove the option to get the default. No setting keeps the earlier result: the mode that the mapping names is the mode the application asked for.
+
+The value is read only when validation cascades into the association, so an application can start today with such a value and fail at startup after this change: a value on a property that is not an association, a to-one that is null or an uninitialized proxy whenever it is validated, and an entity that is validated with `deepValidate: false` or never validated. Such a value either failed the first time validation cascaded into that association, or was never read.

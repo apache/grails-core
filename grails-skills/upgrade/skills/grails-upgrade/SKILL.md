@@ -801,15 +801,6 @@ A where query, a detached criteria or a dynamic finder that requests a left join
 - Search for `JoinType.LEFT` in calls to `join` and in `fetch` arguments of queries that also sort by a property of the same association.
 - To leave out the instances without the association, as before, request `JoinType.INNER`, or add a criterion such as `owner != null`.
 
-## GORM: a cascadeValidate that names no mode is refused when the mapping is read
-
-`cascadeValidate` is one of `default`, `none`, `owned` or `dirty`, in any letter case. As of 7.0.18 a value that names none of them, such as `true`, `false` or a misspelling, is refused when the mapping is read: the application fails to start with `cascadeValidate must be one of default, none, owned or dirty, but was 'true'`. This holds in a `mapping` block, in a mapping map, with `MappingBuilder.define` and as the global default in `grails.gorm.default.mapping`.
-
-- Search domain classes, `grails.gorm.default.mapping` and shared mapping blocks for `cascadeValidate`.
-- A String or a Boolean that names no mode was stored, and `validate()` failed with `No enum constant ...CascadeValidateType.TRUE` the first time it reached the association, so such an application now fails at startup instead, also when its validation never reached that association. An invalid GString was ignored and the application ran with the default mode; it now fails at startup.
-- A mode written as a GString, such as `"${'none'}"`, or as a `CascadeValidateType` constant, was ignored and the association used the default mode. It now uses the mode the mapping names, so an association mapped with `none` this way no longer validates its children when the owner is validated.
-- Write one of the four modes as a plain String, or remove the option to get the default. No setting keeps the earlier result: the mode the mapping names is the mode the application asked for.
-
 ## Data binding white lists
 
 Data binding white lists apply wherever a class is compiled.
@@ -1042,6 +1033,16 @@ Grails 7.0.18 manages Log4j 2.25.6, which changes the Java serialized form of `L
 - `where { age > avg(age) }` and the other aggregate subqueries returned no rows on MongoDB, because the subquery was compared as an object. MongoDB runs the subquery first now: `==`, `!=`, `>`, `>=`, `<`, `<=` against `avg`, `max`, `min` and `sum`, and `inList` / `notIn` against a subquery that selects a property. A `!=` against an empty subquery returned every row, and `notIn` threw; both give the SQL result now. Search the application for `where` queries with an aggregate on the right of a comparison and review what each returns.
 - A comparison against a subquery that returns more than one row, and the `exists`, `notExists`, `all`, `some`, `count`, `countDistinct` and `groupProperty` forms, and a subquery that selects more than one value per row, throw an `InvalidDataAccessResourceUsageException` that names the form, and so do `inList` and `notIn` against a subquery for an embedded property, which returned the wrong rows, and a comparison other than `==` of an embedded property with a subquery. `inList` and `notIn` against a subquery leave out a row that has no value for the property, as SQL does, and so does a comparison against a subquery, also under `not`: `where { age != max(age) }` leaves out a row with no `age`, where the literal `where { age != 40 }` lists it. A subquery over a sum compares with the sum MongoDB returns, `0` when no row has a value. A subquery runs on the connection of its own criteria, so for a query on another connection build the subquery with `withConnection`.
 - `deleteAll()` and `updateAll()` of such a query run the subquery too, so they select the rows a `list()` of the same query finds. `where { age != max(age) }.deleteAll()` deleted every row.
+
+## GORM: a cascadeValidate that names no mode is refused when the mapping is read
+
+`cascadeValidate` is one of `default`, `none`, `owned` or `dirty`, in any letter case. As of 7.0.19 a value that names none of them, such as `true`, `false` or a misspelling, is refused when the mapping is read: the application fails to start with `cascadeValidate must be one of default, none, owned or dirty, but was 'true'`. This holds in a `mapping` block, in a mapping map, with `MappingBuilder.define` and as the global default in `grails.gorm.default.mapping`.
+
+- Search domain classes, `grails.gorm.default.mapping` and shared mapping blocks for `cascadeValidate`.
+- A String or a Boolean that names no mode was stored, and `validate()` failed with `No enum constant ...CascadeValidateType.TRUE` the first time it reached the association, so such an application now fails at startup instead, also when its validation never reached that association. An invalid GString was ignored and the application ran with the default mode; it now fails at startup.
+- A mode written as a GString, such as `"${'none'}"`, or as a `CascadeValidateType` constant, was ignored and the association used the default mode. It now uses the mode the mapping names, so an association mapped with `none` this way no longer validates its children when the owner is validated.
+- Write one of the four modes as a plain String, or remove the option to get the default. No setting keeps the earlier result: the mode the mapping names is the mode the application asked for.
+- The value is read only when validation cascades into the association, so a value on a property that is not an association, on a to-one that is null or an uninitialized proxy when validated, or on an entity validated with `deepValidate: false` or never validated, was never read and now fails at startup.
 
 # After the Upgrade
 
