@@ -382,12 +382,15 @@ class IdentityLengthMappingSpec extends Specification {
 
         when:
         PropertyConfig copy = (PropertyConfig) original.clone()
-        copy.typeParams.setProperty('own', 'changed')
+        copy.typeParams.setProperty('extra', 'c')
+        Properties flat = new Properties()
+        flat.putAll(copy.typeParams)
 
         then: 'the copy answers every lookup and lists every name'
         copy.typeParams.getProperty('inherited') == 'a'
-        copy.typeParams.stringPropertyNames() == ['inherited', 'own'] as Set
-        original.typeParams.getProperty('own') == 'b'
+        copy.typeParams.stringPropertyNames() == ['inherited', 'own', 'extra'] as Set
+        original.typeParams.getProperty('extra') == null
+        flat.getProperty('own') == 'b'
 
         when: 'there are no parameters'
         PropertyConfig plain = (PropertyConfig) new PropertyConfig().clone()
