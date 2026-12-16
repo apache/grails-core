@@ -1649,28 +1649,44 @@ A comparison against a subquery that returns no row matches no row, as in SQL, w
 
 Grails 7.0.19 manages JAXB 4.0.10, `org.glassfish.jaxb:jaxb-runtime`, which unmarshals XML differently from 4.0.9 in
 two ways. This affects only an application that unmarshals XML with JAXB, in its own code or through a library, such as
-a SOAP client. Grails reads XML requests with `XmlSlurper`, and Hibernate 5 reads its mapping and configuration files
-with a parser of its own, so neither is affected.
+a SOAP client, or that calls `DatatypeConverter`, as described below. Grails reads XML requests with `XmlSlurper`, and
+Hibernate 5 reads its mapping and configuration files with a parser of its own, so neither is affected.
 
 A document with a `<!DOCTYPE>` declaration that JAXB parses itself, from an `InputStream`, a `Reader`, a `File` or a
-`StreamSource`, fails with an `UnmarshalException` whose cause reports `DOCTYPE is disallowed`. JAXB 4.0.9 read it. An
-application that trusts the documents it reads can parse them with a parser of its own, a `DocumentBuilder`, an
-`XMLStreamReader` or an `XMLReader` in a `SAXSource`, and unmarshal the result, which JAXB 4.0.10 still reads. Creating
-the `JAXBContext` with the property `org.glassfish.jaxb.disableXmlSecurity` set to `true`, or setting the system
-property of the same name, also reads such a document, but it turns off all the XML security of JAXB, including the
-protection from external entities.
+`StreamSource`, fails with an `UnmarshalException` whose cause reports `DOCTYPE is disallowed`, and `JAXB.unmarshal`
+wraps that exception in a `DataBindingException`. JAXB 4.0.9 read it. An application that trusts the documents it reads
+can parse them with a parser of its own, a `DocumentBuilder`, an `XMLStreamReader` or an `XMLReader` in a `SAXSource`,
+and unmarshal the result, which JAXB 4.0.10 still reads. Creating the `JAXBContext` with the property
+`org.glassfish.jaxb.disableXmlSecurity` set to `true`, or setting the system property of the same name, also reads such
+a document, but it turns off all the XML security of JAXB, including the protection from external entities.
 
 A decimal written with an exponent, such as `1E3`, in an element or an attribute bound to a `BigDecimal`, and an integer
-outside the range of an `int`, such as `99999999999`, bound to an `int` or an `Integer`, are left unset: the property
-stays `null`, or `0` for an `int`. JAXB 4.0.9 read `1E3` as `1E+3` and wrapped the integer around, to `1215752191`.
-JAXB reports each such value to the `ValidationEventHandler` of the `Unmarshaller`, and the default handler continues
-without an exception. To make such a value fail the unmarshalling with an `UnmarshalException`, set a handler that
-returns `false`, as in `unmarshaller.setEventHandler { event -> false }`. Such a handler also fails on the values that
-JAXB 4.0.9 already left unset, such as `abc` for a number.
+outside the range of an `int`, such as `99999999999`, bound to an `int` or an `Integer`, are left unset. JAXB 4.0.9 read
+`1E3` as `1E+3` and wrapped the integer around, to `1215752191`. A value that is not a number, such as `abc`, or `1.0`
+for an `Integer`, in an attribute bound to a number is left unset too. JAXB 4.0.9 threw a `NumberFormatException` out
+of `unmarshal` for it, without calling the `ValidationEventHandler`, and left such a value in an element unset, as
+4.0.10 does.
+
+A property that JAXB leaves unset keeps the value it had, which is `null`, or `0` for an `int`, unless the class
+initializes it. An `int` bound to an element is the exception: it is set to `0`. JAXB reports each value it leaves unset
+to the `ValidationEventHandler` of the `Unmarshaller`, and the default handler continues without an exception. To make
+such a value fail the unmarshalling with an `UnmarshalException`, set a handler that returns `false`, as in
+`+unmarshaller.setEventHandler { event -> false }+`. An application that relied on the `NumberFormatException` for an
+attribute needs such a handler. It also fails on a value that is not a number in an element, which JAXB 4.0.9 already
+left unset.
+
+Grails 7.0.19 also manages `jakarta.xml.bind-api` 4.0.6, whose `DatatypeConverter` rejects an integer, a decimal, a
+date or a time of more than 10,000 characters, also in an application that unmarshals no XML: `parseInteger` and
+`parseDecimal` throw a `NumberFormatException`, and `parseDateTime`, `parseDate` and `parseTime` an
+`IllegalArgumentException`. `jakarta.xml.bind-api` 4.0.5 read such values. The system property
+`jakarta.xml.bind.DatatypeConverter.maxLexicalLength` sets the limit, and `0` turns it off. Unmarshalling does not apply
+this limit.
 
 ==== Jackson 2.23 rejects overlong UTF-8 in JSON
 
 Grails 7.0.19 manages Jackson 2.23.1, which fails with a `JsonParseException` on JSON bytes that encode a character in
 more bytes than UTF-8 allows, such as `C0 AF` for `/`, or that encode a code point above `U+10FFFF`. Jackson 2.22.4 read
-them without an error. This affects only JSON that an application reads with Jackson, with an `ObjectMapper` of its own
-or through a library. Grails binds JSON requests with a parser of its own.
+them without an error. When an `ObjectMapper` reads a string with such bytes into a property of a bean, it wraps the
+`JsonParseException` in a `JsonMappingException`, as it already did for other invalid UTF-8. A `catch` of
+`JsonProcessingException` covers both. This affects only JSON that an application reads with Jackson, with an
+`ObjectMapper` of its own or through a library. Grails binds JSON requests with a parser of its own.
