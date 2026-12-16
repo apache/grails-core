@@ -76,6 +76,8 @@ class HqlTextSpec extends Specification {
         '(select distinct b from Book b)'                      | 1     | 'b'           | 'b'   | '(select distinct b from Book b)'                       | Book
         '(select Book from Book)'                              | 1     | 'book'        | null  | '(select Book from Book)'                               | Book
         '(select b from Book b where b.id in (select a.id from Author a))' | 1 | 'b'    | 'b'   | '(select b from Book b where b.id in (select a.id from Author a))' | Book
+        '/* ( */ (select b.title from Book b)' | 1 | 'b.title' | 'b' | '/* ( */ (select b.title from Book b)' | Object
+        'with x as (select b from Book b) (select x.title from x x)' | 1 | 'x.title' | 'x' | 'with x as (select b from Book b) (select x.title from x x)' | Object
         '(select b.title from Book b) limit 1'                 | 1     | 'b.title'     | 'b'   | '(select b.title from Book b) limit 1'                  | Object
         '(select b.title from Book b) unionized (select a.name from Author a)' | 1 | 'b.title' | 'b' | '(select b.title from Book b) unionized (select a.name from Author a)' | Object
         ''                                                     | 0     | null          | null  | ''                                                      | Book

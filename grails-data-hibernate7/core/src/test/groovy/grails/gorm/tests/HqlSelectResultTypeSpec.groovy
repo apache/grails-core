@@ -90,6 +90,20 @@ class HqlSelectResultTypeSpec extends HibernateGormDatastoreSpec {
         "(select b.title from HqlResultTypeBook b) union select 'extra' from HqlResultTypeBook"                                   | ['Emma', 'Persuasion', 'The Hobbit', 'extra']              | String
     }
 
+    void 'executeQuery reads the result type past comments and common table expressions'() {
+        expect:
+        HqlResultTypeBook.executeQuery(hql).sort() == ['Emma', 'Persuasion', 'The Hobbit']
+
+        where:
+        hql << [
+            '/* titles */ (select b.title from HqlResultTypeBook b)',
+            '(/* titles */ (select b.title from HqlResultTypeBook b))',
+            'with recent as (select b.title as title from HqlResultTypeBook b) (select r.title from recent r)',
+            'WITH recent AS (select b.title as title from HqlResultTypeBook b), ' +
+                'titles AS (select r.title as title from recent r) /* ( */ (select t.title from titles t)'
+        ]
+    }
+
     void 'parenthesized root queries retain entity aggregate and tuple results'() {
         expect:
         HqlResultTypeBook.executeQuery('(select b from HqlResultTypeBook b order by b.title)')*.title == ['Emma', 'Persuasion', 'The Hobbit']

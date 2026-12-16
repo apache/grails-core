@@ -56,11 +56,21 @@ final class HqlText {
 
     private HqlText(String hql) {
         text = hql.trim();
-        String group = firstQueryGroup(text);
-        HqlText analyzed = group.equals(text) ? null : new HqlText(group);
-
         String lower = lowerCaseKeepingLength(text);
         SqlText scan = SqlText.hql(lower);
+        String group = firstQueryGroup(text, scan);
+        if (group != null) {
+            HqlText first = new HqlText(group);
+            selectIndex = -1;
+            fromIndex = -1;
+            projectionCount = first.projectionCount;
+            selectClauseLower = first.selectClauseLower;
+            rootAlias = first.rootAlias;
+            normalized = text;
+            normalizedClause = first.normalizedClause;
+            normalizedRootAlias = first.normalizedRootAlias;
+            return;
+        }
         selectIndex = scan.indexOfTopLevel(SELECT + " ", 0);
         fromIndex = scan.indexOfTopLevel(" " + FROM + " ", Math.max(selectIndex, 0));
 
@@ -91,7 +101,7 @@ final class HqlText {
         String rewritten = text;
         String rewrittenClause = clauseLower;
         String rewrittenRootAlias = alias;
-        if (analyzed == null && selectIndex >= 0 && fromIndex >= 0) {
+        if (selectIndex >= 0 && fromIndex >= 0) {
             int afterFrom = fromIndex + FROM.length() + 2;
             int entityEnd = afterFrom;
             while (entityEnd < text.length() && !Character.isWhitespace(text.charAt(entityEnd))) entityEnd++;
@@ -104,14 +114,6 @@ final class HqlText {
                 rewrittenRootAlias = SYNTHETIC_ALIAS;
             }
         }
-        if (analyzed != null) {
-            count = analyzed.projectionCount;
-            clauseLower = analyzed.selectClauseLower;
-            alias = analyzed.rootAlias;
-            rewritten = text;
-            rewrittenClause = analyzed.normalizedClause;
-            rewrittenRootAlias = analyzed.normalizedRootAlias;
-        }
         projectionCount = count;
         selectClauseLower = clauseLower;
         rootAlias = alias;
@@ -121,20 +123,42 @@ final class HqlText {
     }
 
     /**
-     * The interior of a leading parenthesized group, unwrapped while the text starts with one. The projections
-     * and the result type are read from that group, whether a set operator, {@code limit} or anything else follows
-     * it. An unclosed group is left as written. This is not the text sent to Hibernate.
+     * Read the first operand for result typing only. A WITH definition has its own parenthesized query,
+     * which must be skipped before looking for the root group. Keep all operands and modifiers for execution.
      */
-    private static String firstQueryGroup(String text) {
-        String current = text;
-        while (current.startsWith("(")) {
-            int close = SqlText.hql(current).closingParen(0);
-            if (close < 0) {
-                return current;
-            }
-            current = current.substring(1, close).trim();
+    private static @Nullable String firstQueryGroup(String text, SqlText scan) {
+        int start = scan.skipTrivia(0);
+        if (text.regionMatches(true, start, "with", 0, 4) && start + 4 < text.length() &&
+                !Character.isJavaIdentifierPart(text.charAt(start + 4))) {
+            start += 4;
+            do {
+                int open = scan.nextOpeningParen(start);
+                int close = scan.closingParen(open);
+                if (close < 0) {
+                    return null;
+                }
+                start = scan.skipTrivia(close + 1);
+                if (start >= text.length() || text.charAt(start) != ',') {
+                    break;
+                }
+                start++;
+            } while (start < text.length());
         }
-        return current;
+        int close = scan.closingParen(start);
+        if (close < 0) {
+            return null;
+        }
+        // Unwrap nested groups iteratively, including comments between the parentheses.
+        int inner = scan.skipTrivia(start + 1);
+        while (inner < close && text.charAt(inner) == '(') {
+            int end = scan.closingParen(inner);
+            if (end < 0 || end >= close) {
+                break;
+            }
+            close = end;
+            inner = scan.skipTrivia(inner + 1);
+        }
+        return text.substring(Math.min(inner, close), close);
     }
 
     /**

@@ -91,7 +91,9 @@ Account.executeQuery("from Account a where a.branch = :branch",
 === Description
 
 
-The `executeQuery` method allows the execution of arbitrary HQL queries. HQL queries can return domain class instances, or `Array`s of specified data when the query selects individual fields or calculated values. The basic syntax is:
+The `executeQuery` method executes HQL queries. Selecting a domain object returns instances of that class. Selecting one property returns its values, and selecting several expressions returns an array per row. With Hibernate 7, a parenthesized projection such as `Book.executeQuery('(select b.title from Book b)')` also returns the property values.
+
+The basic syntax is:
 
 [source,groovy]
 ----

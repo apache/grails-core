@@ -80,6 +80,8 @@ def title = request.XML?.title
 render "The Title is $title"
 ----
 
+A number in a JSON request becomes an `Integer`, a `Long`, a `BigInteger`, a `Double` or a `BigDecimal`. An unquoted value of more than 1,000 characters is not converted and stays a `String`, which `new BigDecimal(value)` converts if the application needs the number.
+
 Request attributes which are normally accessible from the {jakartaee}jakarta/servlet/ServletRequest.html#getAttribute(java/lang/String)[getAttribute] can also be indexed into using the array index operator or de-reference operator:
 
 [source,groovy]

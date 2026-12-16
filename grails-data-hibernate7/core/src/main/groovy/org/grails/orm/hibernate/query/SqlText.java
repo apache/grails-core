@@ -117,6 +117,26 @@ final class SqlText {
         return -1;
     }
 
+    /** Skip whitespace and comments, stopping at the next token or the end of the query. */
+    int skipTrivia(int start) {
+        int i = start;
+        while (i < text.length() && (kind[i] == BLOCK_COMMENT || kind[i] == LINE_COMMENT ||
+                Character.isWhitespace(text.charAt(i)))) {
+            i++;
+        }
+        return i;
+    }
+
+    /** Find a group outside quoted text and comments, or return -1 if there is none. */
+    int nextOpeningParen(int start) {
+        for (int i = start; i < text.length(); i++) {
+            if (kind[i] == PLAIN && text.charAt(i) == '(') {
+                return i;
+            }
+        }
+        return -1;
+    }
+
     /**
      * Returns the index of the {@code )} that closes the {@code (} at {@code openIndex}. The two parentheses of a
      * pair carry the same depth, and a parenthesis inside a string literal, a quoted identifier or a comment is not
