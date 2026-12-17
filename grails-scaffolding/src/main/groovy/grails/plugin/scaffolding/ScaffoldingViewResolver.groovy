@@ -34,7 +34,7 @@ import org.springframework.core.io.Resource
 import org.springframework.core.io.ResourceLoader
 import org.springframework.core.io.UrlResource
 import org.springframework.web.servlet.View
-import org.springframework.web.servlet.view.AbstractUrlBasedView
+import org.springframework.web.servlet.view.InternalResourceView
 
 import grails.codegen.model.ModelBuilder
 import grails.core.GrailsControllerClass
@@ -114,6 +114,13 @@ class ScaffoldingViewResolver extends GroovyPageViewResolver implements Resource
      * set to {@code false} keeps the earlier resolution until Grails 10 removes the setting.
      */
     protected boolean enableNamespaceViewDefaults = true
+    private boolean resolveJspViewEnabled = false
+
+    @Override
+    void setResolveJspView(boolean resolveJspView) {
+        this.resolveJspViewEnabled = resolveJspView
+        super.setResolveJspView(resolveJspView)
+    }
 
     void setEnableReload(boolean enableReload) {
         this.enableReload = enableReload
@@ -193,8 +200,7 @@ class ScaffoldingViewResolver extends GroovyPageViewResolver implements Resource
             def controllerClass = webRequest?.controllerClass
             if (controllerClass?.namespace &&
                     isNonNamespacedControllerFallbackView(viewName, view, controllerClass, webRequest)) {
-                String normalizedViewName = viewName.endsWith(GSP_SUFFIX) ?
-                        viewName.substring(0, viewName.length() - GSP_SUFFIX.length()) : viewName
+                String normalizedViewName = stripGspSuffix(viewName)
                 Closure<List<String>> paths = { String shortViewName ->
                     // Only check namespace-specific template
                     ["${controllerClass.namespace}/${shortViewName}".toString()]
@@ -239,8 +245,12 @@ class ScaffoldingViewResolver extends GroovyPageViewResolver implements Resource
             String formattedShortName = groovyPageLocator?.resolveViewFormat(shortName)
             return formattedShortName != null && relativePath == "/${controllerName}/${formattedShortName}${GSP_SUFFIX}"
         }
-        if (view instanceof AbstractUrlBasedView) {
-            String url = ((AbstractUrlBasedView) view).url
+        if (resolveJspViewEnabled && view instanceof InternalResourceView) {
+            String url = ((InternalResourceView) view).url
+            String expectedJspUrl = "${getPrefix() ?: ''}${stripGspSuffix(viewName)}${getSuffix() ?: ''}"
+            if (url != expectedJspUrl) {
+                return false
+            }
             if (!jspResourceExists(url)) {
                 return true
             }
@@ -248,6 +258,11 @@ class ScaffoldingViewResolver extends GroovyPageViewResolver implements Resource
             return relativePath == "/${controllerName}/${shortName}${JSP_SUFFIX}"
         }
         return false
+    }
+
+    private static String stripGspSuffix(String viewName) {
+        return viewName.endsWith(GSP_SUFFIX) ?
+                viewName.substring(0, viewName.length() - GSP_SUFFIX.length()) : viewName
     }
 
     private boolean jspResourceExists(String url) {
@@ -269,8 +284,7 @@ class ScaffoldingViewResolver extends GroovyPageViewResolver implements Resource
         if (!viewName || !controllerName) {
             return null
         }
-        String normalized = viewName.endsWith(GSP_SUFFIX) ?
-                viewName.substring(0, viewName.length() - GSP_SUFFIX.length()) : viewName
+        String normalized = stripGspSuffix(viewName)
         if (normalized.startsWith('/layouts/')) {
             return null
         }

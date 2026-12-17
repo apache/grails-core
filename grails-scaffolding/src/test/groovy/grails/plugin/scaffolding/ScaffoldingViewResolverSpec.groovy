@@ -48,6 +48,7 @@ import org.springframework.web.context.request.RequestContextHolder
 import org.springframework.web.context.support.StaticWebApplicationContext
 import org.springframework.web.servlet.View
 import org.springframework.web.servlet.view.InternalResourceView
+import org.springframework.web.servlet.view.RedirectView
 import spock.lang.Specification
 
 class ScaffoldingViewResolverSpec extends Specification {
@@ -421,6 +422,93 @@ class ScaffoldingViewResolverSpec extends Specification {
         view instanceof InternalResourceView
         !(view instanceof GroovyPageView)
         (view as InternalResourceView).url == '/WEB-INF/grails-app/views/admin/event/list.jsp'
+    }
+
+    void "with JSTL fallback and view caching enabled repeated requests still resolve the namespace template"() {
+        given:
+        resolver.allowGrailsViewCaching = true
+        resolver.resolveJspView = true
+        resolver.prefix = '/WEB-INF/grails-app/views'
+        resolver.suffix = '.jsp'
+        String namespaced = namespacedControllerWithTemplates()
+        mockWebRequest.attributes >> Stub(GrailsApplicationAttributes) {
+            getController(_) >> null
+        }
+        mockPageLocator.findViewByPath(_) >> null
+
+        when:
+        def first = resolver.resolveViewName(LIST_VIEW_NAME, Locale.ENGLISH)
+        def second = resolver.resolveViewName(LIST_VIEW_NAME, Locale.ENGLISH)
+
+        then:
+        first instanceof GroovyPageView
+        (first as GroovyPageView).url == namespaced
+        second instanceof GroovyPageView
+        (second as GroovyPageView).url == namespaced
+    }
+
+    void "a subclass createFallbackView returning RedirectView is preserved over a namespace scaffold template"() {
+        given:
+        RedirectView redirectView = new RedirectView('/signIn')
+        resolver = new ScaffoldingViewResolver() {
+            @Override
+            protected View createFallbackView(String viewName) {
+                return redirectView
+            }
+        }
+        resolver.groovyPageLocator = mockPageLocator
+        resolver.templateEngine = mockTemplateEngine
+        resolver.applicationContext = context
+        resolver.resolveJspView = resolveJsp
+        resolver.prefix = '/WEB-INF/grails-app/views'
+        resolver.suffix = '.jsp'
+        namespacedControllerWithTemplates()
+        mockWebRequest.attributes >> Stub(GrailsApplicationAttributes) {
+            getController(_) >> null
+        }
+        mockPageLocator.findViewByPath(_) >> null
+
+        when:
+        View view = resolver.resolveViewName(LIST_VIEW_NAME, Locale.ENGLISH)
+
+        then:
+        view.is(redirectView)
+
+        where:
+        resolveJsp << [false, true]
+    }
+
+    void "a subclass createFallbackView returning a custom InternalResourceView is preserved over a namespace scaffold template"() {
+        given:
+        InternalResourceView customForward = new InternalResourceView(customUrl)
+        resolver = new ScaffoldingViewResolver() {
+            @Override
+            protected View createFallbackView(String viewName) {
+                return customForward
+            }
+        }
+        resolver.groovyPageLocator = mockPageLocator
+        resolver.templateEngine = mockTemplateEngine
+        resolver.applicationContext = context
+        resolver.resolveJspView = resolveJsp
+        resolver.prefix = '/WEB-INF/grails-app/views'
+        resolver.suffix = '.jsp'
+        namespacedControllerWithTemplates()
+        mockWebRequest.attributes >> Stub(GrailsApplicationAttributes) {
+            getController(_) >> null
+        }
+        mockPageLocator.findViewByPath(_) >> null
+
+        when:
+        View view = resolver.resolveViewName(LIST_VIEW_NAME, Locale.ENGLISH)
+
+        then:
+        view.is(customForward)
+
+        where:
+        resolveJsp | customUrl
+        true       | '/signIn'
+        false      | '/WEB-INF/grails-app/views/event/list.jsp'
     }
 
     void "on the JVM replacing a controller fallback view dispatches through the protected three-argument tryGenerateScaffoldedView hook"() {
