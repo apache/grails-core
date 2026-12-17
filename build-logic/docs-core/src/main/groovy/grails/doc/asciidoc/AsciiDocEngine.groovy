@@ -40,7 +40,13 @@ import static org.asciidoctor.Asciidoctor.Factory.create
 @InheritConstructors
 class AsciiDocEngine extends DocEngine {
 
-    Asciidoctor asciidoctor = create()
+    /**
+     * The document attribute that holds the number of the guide section being rendered. A section that numbers
+     * its headings with {@code :sectnums:} has them numbered within its own number: 3.1.1, 3.1.2 and so on.
+     */
+    static final String SECTION_NUMBER_ATTRIBUTE = 'guide-section-number'
+
+    Asciidoctor asciidoctor = createAsciidoctor()
     Map attributes = [
         'imagesdir': '../img',
         'source-highlighter': 'coderay',
@@ -54,6 +60,10 @@ class AsciiDocEngine extends DocEngine {
     String render(String content, RenderContext context) {
         Attributes attrs = Attributes.builder().build()
         attrs.setAttributes(attributes)
+        Object sectionNumber = context?.get(SECTION_NUMBER)
+        if (sectionNumber) {
+            attrs.setAttribute(SECTION_NUMBER_ATTRIBUTE, sectionNumber.toString())
+        }
 
         def optionsBuilder = Options.builder()
             .standalone(false)
@@ -63,5 +73,13 @@ class AsciiDocEngine extends DocEngine {
             optionsBuilder.safe(SafeMode.valueOf(attributes.get('safe').toString()))
         }
         asciidoctor.convert(content, optionsBuilder.build())
+    }
+
+    private static Asciidoctor createAsciidoctor() {
+        Asciidoctor asciidoctor = create()
+        AsciiDocEngine.getResourceAsStream('guide_section_numbers.rb').withCloseable { InputStream script ->
+            asciidoctor.rubyExtensionRegistry().loadClass(script).treeprocessor('GuideSectionNumbers')
+        }
+        asciidoctor
     }
 }

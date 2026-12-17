@@ -43,6 +43,7 @@ class DocPublisherSpec extends Specification {
             second:
               title: Second
               secondChild: Second Child
+              numberedChild: Numbered Child
             third: Third
             '''.stripIndent()
         new File(guideSourceDir, 'first.adoc').text = '''\
@@ -65,6 +66,25 @@ class DocPublisherSpec extends Specification {
             Paths: link:../ref/Tags/example.html[a reference page], https://grails.apache.org[an external site]
             and image:diagram.png[a diagram].
             '''.stripIndent()
+        new File(guideSourceDir, 'second/numberedChild.adoc').text = '''\
+            === Unnumbered Introduction
+
+            Written before the numbering is turned on.
+
+            :sectnums:
+
+            === First Release
+
+            ==== First Entry
+
+            ===== Required Actions
+
+            ==== Second Entry
+
+            === Second Release
+
+            ==== Only Entry
+            '''.stripIndent()
         new File(guideSourceDir, 'third.adoc').text = '''\
             [[sharedAnchor]]
             A later chapter defining the same anchor.
@@ -73,6 +93,11 @@ class DocPublisherSpec extends Specification {
         File referenceSourceDir = new File(sourceDir, 'ref/Tags')
         referenceSourceDir.mkdirs()
         new File(sourceDir, 'ref/Tags.adoc').text = 'See <<third>>.\n'
+        new File(referenceSourceDir, 'numbered.adoc').text = '''\
+            :sectnums:
+
+            === Reference Heading
+            '''.stripIndent()
         new File(referenceSourceDir, 'example.adoc').text = '''\
             [[referenceAnchor]]
             Links: <<customAnchor,an anchor>>, <<secondChild>>, <<referenceAnchor,an anchor on this page>>
@@ -171,5 +196,34 @@ class DocPublisherSpec extends Specification {
         single.contains('href="#second"')
         single.contains('href="#customAnchor"')
         !single.contains('href="second.html#')
+    }
+
+    void 'numbers the headings of a section that sets sectnums within the section number on #page'() {
+        when:
+        String html = new File(guideDir, page).text
+
+        then: 'a heading before the numbering is turned on stays unnumbered'
+        html.contains('<h3 id="_unnumbered_introduction">Unnumbered Introduction</h3>')
+
+        and: 'the numbered headings are numbered within section 2.2, and the ones below them within theirs'
+        html.contains('<h3 id="_first_release">2.2.1. First Release</h3>')
+        html.contains('<h4 id="_first_entry">2.2.1.1. First Entry</h4>')
+        html.contains('<h4 id="_second_entry">2.2.1.2. Second Entry</h4>')
+        html.contains('<h3 id="_second_release">2.2.2. Second Release</h3>')
+        html.contains('<h4 id="_only_entry">2.2.2.1. Only Entry</h4>')
+
+        and: 'a heading deeper than Asciidoctor numbers stays unnumbered'
+        html.contains('<h5 id="_required_actions">Required Actions</h5>')
+
+        where:
+        page << ['pages/numberedChild.html', 'second.html', 'single.html']
+    }
+
+    void 'numbers the headings of a reference page that sets sectnums without a section number'() {
+        when:
+        String numbered = new File(referenceDir, 'Tags/numbered.html').text
+
+        then: 'a reference page is not a guide section, so the number of the last section rendered is not used'
+        numbered.contains('<h3 id="_reference_heading">1. Reference Heading</h3>')
     }
 }

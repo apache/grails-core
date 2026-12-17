@@ -474,7 +474,10 @@ class DocPublisher {
         varsCopy.sectionToc = section.children
         varsCopy.sourcePath = section.file
         output.warn("Rendering document file $sourceFile.name")
+        context.set(DocEngine.SECTION_NUMBER, varsCopy.sectionNumber)
         varsCopy.content = engine.render(sourceFile.getText(StandardCharsets.UTF_8.name()), context)
+        // The reference pages, rendered after the guide, are not guide sections.
+        context.set(DocEngine.SECTION_NUMBER, null)
 
         // First create the section content, which usually consists of a header
         // and the translated gdoc content.
