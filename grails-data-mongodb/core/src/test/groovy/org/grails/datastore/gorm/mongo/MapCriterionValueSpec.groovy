@@ -25,8 +25,9 @@ import org.apache.grails.data.testing.tck.base.GrailsDataTckSpec
 import org.springframework.dao.InvalidDataAccessResourceUsageException
 
 /**
- * Verifies that a Map criterion value carrying a MongoDB operator key is rejected by every public
- * GORM query API, and that maps without such keys still compare as literal subdocuments.
+ * Verifies that a Map criterion value, such as the nested map Grails builds from a dotted
+ * request parameter like {@code ?token.$ne=x}, cannot be used to inject MongoDB query operators
+ * through the regular GORM query APIs.
  */
 class MapCriterionValueSpec extends GrailsDataTckSpec<GrailsDataMongoTckManager> {
 
@@ -49,7 +50,7 @@ class MapCriterionValueSpec extends GrailsDataTckSpec<GrailsDataMongoTckManager>
      * in a single feature rather than as unrolled rows. Any form that does not throw is reported by
      * its label.
      */
-    void "Test every query form rejects a Map criterion value that carries an operator key"() {
+    void "Test every query form refuses a Map criterion value instead of matching every document"() {
         given: 'Every public query form that takes a criterion value, with a Map value'
         Map<String, Closure> queries = [
                 'findWhere'               : { ApiToken.findWhere(token: OPERATOR_MAP) },
