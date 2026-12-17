@@ -44,7 +44,7 @@ dependencies {
     // those versions also in a build that does not put grails-bom on its classpath. jackson-bom is imported
     // before spring-boot-dependencies, as in grails-base-bom, because Maven keeps the first import that manages
     // an artifact.
-    api platform(bomPlatformDependencies['jackson-bom'])
+    api platform(gradleBomPlatformDependencies['jackson-bom'])
     api platform(gradleBomPlatformDependencies['spring-boot-bom']), {
         exclude group: 'org.apache.groovy'
         exclude group: 'org.spockframework'
@@ -59,10 +59,6 @@ dependencies {
         for (def entry : gradleBomDependencies.entrySet()) {
             api entry.value
         }
-        // see jackson-bom above
-        api bomDependencies['httpclient5']
-        api bomDependencies['httpcore5']
-        api bomDependencies['httpcore5-h2']
 
         for (Project subproject : rootProject.subprojects) {
             if (subproject.path == project.path) {
