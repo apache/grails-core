@@ -7174,6 +7174,50 @@ class GrailsBeansASTTransformationSpec extends Specification {
                         g = Boolean.getBoolean('swap') ? new AlternateGreeter() : g
                         g
                     }
+                    bean('loopReassignGreeter', Greeter).autowireByName() {
+                        def helper = new ArrayList<String>()
+                        Greeter g = new DefaultGreeter()
+                        for (int i = 0; i < 2; i++) {
+                            if (i == 1) {
+                                return g
+                            }
+                            g = new AlternateGreeter()
+                        }
+                        new DefaultGreeter()
+                    }
+                    bean('breakGreeter', Greeter).autowireByName() {
+                        Greeter g = new DefaultGreeter()
+                        for (int i = 0; i < 2; i++) {
+                            if (Boolean.getBoolean('stop')) {
+                                g = new AlternateGreeter()
+                                break
+                            }
+                        }
+                        g
+                    }
+                    bean('switchFallthroughGreeter', Greeter).autowireByName() {
+                        Greeter g = new DefaultGreeter()
+                        switch (Integer.getInteger('mode', 0)) {
+                            case 0:
+                                g = new AlternateGreeter()
+                            case 1:
+                                return g
+                        }
+                        new DefaultGreeter()
+                    }
+                    bean('tryCatchGreeter', Greeter).autowireByName() {
+                        Greeter g = new DefaultGreeter()
+                        try {
+                            g = new AlternateGreeter()
+                            if (Boolean.getBoolean('fail')) {
+                                throw new IllegalStateException('boom')
+                            }
+                            g = new DefaultGreeter()
+                        } catch (IllegalStateException ignored) {
+                            return g
+                        }
+                        g
+                    }
                     bean('anonymousGreeter').autowireByName() {
                         new Greeter() {
                             String collaborator
@@ -7204,11 +7248,15 @@ class GrailsBeansASTTransformationSpec extends Specification {
         beans.getDeclaredMethod('greeter').getAnnotation(AutowireByName).targetTypes() == [defaultGreeter] as Class<?>[]
         beans.getDeclaredMethod('bodyGreeter').getAnnotation(AutowireByName).targetTypes() == [defaultGreeter] as Class<?>[]
         beans.getDeclaredMethod('localGreeter').getAnnotation(AutowireByName).targetTypes() == [defaultGreeter] as Class<?>[]
-        beans.getDeclaredMethod('reassignedGreeter').getAnnotation(AutowireByName).targetTypes() == [alternateGreeter] as Class<?>[]
+        beans.getDeclaredMethod('reassignedGreeter').getAnnotation(AutowireByName).targetTypes() as Set == [defaultGreeter, alternateGreeter] as Set
         beans.getDeclaredMethod('branchGreeter').getAnnotation(AutowireByName).targetTypes() as Set == [defaultGreeter, alternateGreeter] as Set
         beans.getDeclaredMethod('earlyReturnGreeter').getAnnotation(AutowireByName).targetTypes() as Set == [defaultGreeter, alternateGreeter] as Set
         beans.getDeclaredMethod('implicitIfGreeter').getAnnotation(AutowireByName).targetTypes() as Set == [defaultGreeter, alternateGreeter] as Set
         beans.getDeclaredMethod('ternaryReassignGreeter').getAnnotation(AutowireByName).targetTypes() as Set == [defaultGreeter, alternateGreeter] as Set
+        beans.getDeclaredMethod('loopReassignGreeter').getAnnotation(AutowireByName).targetTypes() as Set == [defaultGreeter, alternateGreeter] as Set
+        beans.getDeclaredMethod('breakGreeter').getAnnotation(AutowireByName).targetTypes() as Set == [defaultGreeter, alternateGreeter] as Set
+        beans.getDeclaredMethod('switchFallthroughGreeter').getAnnotation(AutowireByName).targetTypes() as Set == [defaultGreeter, alternateGreeter] as Set
+        beans.getDeclaredMethod('tryCatchGreeter').getAnnotation(AutowireByName).targetTypes() as Set == [defaultGreeter, alternateGreeter] as Set
         beans.getDeclaredMethod('anonymousGreeter').getAnnotation(AutowireByName).targetTypes() == [anonymousClass] as Class<?>[]
         beans.getDeclaredMethod('concrete').getAnnotation(AutowireByName).targetTypes() == [] as Class<?>[]
     }

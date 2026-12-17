@@ -65,7 +65,6 @@ import org.codehaus.groovy.ast.PropertyNode;
 import org.codehaus.groovy.ast.Variable;
 import org.codehaus.groovy.ast.expr.ArgumentListExpression;
 import org.codehaus.groovy.ast.expr.BinaryExpression;
-import org.codehaus.groovy.ast.expr.CastExpression;
 import org.codehaus.groovy.ast.expr.ClassExpression;
 import org.codehaus.groovy.ast.expr.ClosureExpression;
 import org.codehaus.groovy.ast.expr.ConstantExpression;
@@ -77,24 +76,13 @@ import org.codehaus.groovy.ast.expr.MapEntryExpression;
 import org.codehaus.groovy.ast.expr.MapExpression;
 import org.codehaus.groovy.ast.expr.MethodCallExpression;
 import org.codehaus.groovy.ast.expr.PropertyExpression;
-import org.codehaus.groovy.ast.expr.TernaryExpression;
 import org.codehaus.groovy.ast.expr.TupleExpression;
 import org.codehaus.groovy.ast.expr.VariableExpression;
 import org.codehaus.groovy.ast.stmt.BlockStatement;
-import org.codehaus.groovy.ast.stmt.CaseStatement;
-import org.codehaus.groovy.ast.stmt.CatchStatement;
-import org.codehaus.groovy.ast.stmt.DoWhileStatement;
 import org.codehaus.groovy.ast.stmt.EmptyStatement;
 import org.codehaus.groovy.ast.stmt.ExpressionStatement;
-import org.codehaus.groovy.ast.stmt.ForStatement;
-import org.codehaus.groovy.ast.stmt.IfStatement;
 import org.codehaus.groovy.ast.stmt.ReturnStatement;
 import org.codehaus.groovy.ast.stmt.Statement;
-import org.codehaus.groovy.ast.stmt.SwitchStatement;
-import org.codehaus.groovy.ast.stmt.SynchronizedStatement;
-import org.codehaus.groovy.ast.stmt.ThrowStatement;
-import org.codehaus.groovy.ast.stmt.TryCatchStatement;
-import org.codehaus.groovy.ast.stmt.WhileStatement;
 import org.codehaus.groovy.ast.tools.GenericsUtils;
 import org.codehaus.groovy.control.CompilationUnit;
 import org.codehaus.groovy.control.CompilePhase;
@@ -1463,7 +1451,7 @@ public class GrailsBeansASTTransformation implements ASTTransformation, Compilat
         if (!autowireByNameAnnotations.isEmpty()) {
             List<ClassNode> targetTypes = constructsBean ?
                     List.of(constructedType) :
-                    concreteConstructedTypesFromBody(factory);
+                    concreteConstructedTypesFromBody(factory, beanType);
             attachAutowireByNameTargetTypes(autowireByNameAnnotations.get(0), beanType, targetTypes);
             importAutowireByNameRegistrar(classNode);
         }
@@ -2284,207 +2272,29 @@ public class GrailsBeansASTTransformation implements ASTTransformation, Compilat
     }
 
     /**
-     * Best-effort concrete types constructed by a factory closure for AOT setter-hint recording,
-     * preserving anonymous implementation classes and resolving local-variable types along each
-     * reachable explicit or implicit return path.
+     * Collects every concrete subtype of {@code beanType} constructed anywhere inside a factory
+     * closure body for AOT setter-hint recording. Over-approximating across all control-flow paths
+     * (loops, {@code break}, {@code switch} fallthrough, {@code try}/{@code catch}, and nested
+     * closures) ensures no reachable concrete runtime target can miss its reflection hints.
      */
-    private List<ClassNode> concreteConstructedTypesFromBody(ClosureExpression factory) {
+    private List<ClassNode> concreteConstructedTypesFromBody(ClosureExpression factory, ClassNode beanType) {
         if (factory == null || factory.getCode() == null) {
             return List.of();
         }
         Map<ClassNode, ClassNode> collected = new LinkedHashMap<>();
-        collectConcreteTypesFromStatement(factory.getCode(), new LinkedHashMap<>(), collected, true);
+        factory.getCode().visit(new CodeVisitorSupport() {
+            @Override
+            public void visitConstructorCallExpression(ConstructorCallExpression call) {
+                if (!call.isSuperCall() && !call.isThisCall()) {
+                    ClassNode type = call.getType();
+                    if (type != null && isSubtypeOf(type, beanType)) {
+                        collected.putIfAbsent(type.redirect(), type);
+                    }
+                }
+                super.visitConstructorCallExpression(call);
+            }
+        });
         return new ArrayList<>(collected.values());
-    }
-
-    /**
-     * Walks {@code statement} in forward control-flow order, updating {@code env} with the concrete
-     * constructed types reachable for each local variable and recording any returned types in
-     * {@code returned}. Returns {@code true} when execution may fall through past {@code statement}.
-     */
-    private boolean collectConcreteTypesFromStatement(Statement statement, Map<String, Set<ClassNode>> env,
-            Map<ClassNode, ClassNode> returned, boolean isImplicitReturn) {
-        if (statement == null || statement instanceof EmptyStatement) {
-            return true;
-        }
-        if (statement instanceof BlockStatement block) {
-            List<Statement> statements = block.getStatements();
-            for (int i = 0; i < statements.size(); i++) {
-                boolean lastInBlock = isImplicitReturn && i == statements.size() - 1;
-                if (!collectConcreteTypesFromStatement(statements.get(i), env, returned, lastInBlock)) {
-                    return false;
-                }
-            }
-            return true;
-        }
-        if (statement instanceof ReturnStatement returnStatement) {
-            recordConcreteTypes(resolveExpressionTypes(returnStatement.getExpression(), env), returned);
-            return false;
-        }
-        if (statement instanceof ThrowStatement) {
-            return false;
-        }
-        if (statement instanceof ExpressionStatement expressionStatement) {
-            Set<ClassNode> types = resolveExpressionTypes(expressionStatement.getExpression(), env);
-            if (isImplicitReturn) {
-                recordConcreteTypes(types, returned);
-            }
-            return true;
-        }
-        if (statement instanceof IfStatement ifStatement) {
-            Map<String, Set<ClassNode>> ifEnv = copyTypeEnvironment(env);
-            Map<String, Set<ClassNode>> elseEnv = copyTypeEnvironment(env);
-            boolean ifFallsThrough = collectConcreteTypesFromStatement(
-                    ifStatement.getIfBlock(), ifEnv, returned, isImplicitReturn);
-            boolean elseFallsThrough = collectConcreteTypesFromStatement(
-                    ifStatement.getElseBlock(), elseEnv, returned, isImplicitReturn);
-            if (ifFallsThrough && elseFallsThrough) {
-                replaceTypeEnvironment(env, mergeTypeEnvironments(ifEnv, elseEnv));
-                return true;
-            }
-            if (ifFallsThrough) {
-                replaceTypeEnvironment(env, ifEnv);
-                return true;
-            }
-            if (elseFallsThrough) {
-                replaceTypeEnvironment(env, elseEnv);
-                return true;
-            }
-            return false;
-        }
-        if (statement instanceof TryCatchStatement tryCatch) {
-            Map<String, Set<ClassNode>> preTryEnv = copyTypeEnvironment(env);
-            Map<String, Set<ClassNode>> tryEnv = copyTypeEnvironment(env);
-            boolean tryFallsThrough = collectConcreteTypesFromStatement(
-                    tryCatch.getTryStatement(), tryEnv, returned, isImplicitReturn);
-            Map<String, Set<ClassNode>> catchBaseEnv = mergeTypeEnvironments(preTryEnv, tryEnv);
-            Map<String, Set<ClassNode>> merged = tryFallsThrough ? copyTypeEnvironment(tryEnv) : null;
-            boolean anyFallsThrough = tryFallsThrough;
-            for (CatchStatement catchStatement : tryCatch.getCatchStatements()) {
-                Map<String, Set<ClassNode>> catchEnv = copyTypeEnvironment(catchBaseEnv);
-                boolean catchFallsThrough = collectConcreteTypesFromStatement(
-                        catchStatement.getCode(), catchEnv, returned, isImplicitReturn);
-                if (catchFallsThrough) {
-                    merged = merged == null ? catchEnv : mergeTypeEnvironments(merged, catchEnv);
-                    anyFallsThrough = true;
-                }
-            }
-            if (merged != null) {
-                replaceTypeEnvironment(env, merged);
-            }
-            if (tryCatch.getFinallyStatement() != null && !(tryCatch.getFinallyStatement() instanceof EmptyStatement)) {
-                if (!collectConcreteTypesFromStatement(tryCatch.getFinallyStatement(), env, returned, false)) {
-                    return false;
-                }
-            }
-            return anyFallsThrough;
-        }
-        if (statement instanceof SwitchStatement switchStatement) {
-            Map<String, Set<ClassNode>> merged = copyTypeEnvironment(env);
-            for (CaseStatement caseStatement : switchStatement.getCaseStatements()) {
-                Map<String, Set<ClassNode>> caseEnv = copyTypeEnvironment(env);
-                collectConcreteTypesFromStatement(caseStatement.getCode(), caseEnv, returned, isImplicitReturn);
-                merged = mergeTypeEnvironments(merged, caseEnv);
-            }
-            if (switchStatement.getDefaultStatement() != null &&
-                    !(switchStatement.getDefaultStatement() instanceof EmptyStatement)) {
-                Map<String, Set<ClassNode>> defaultEnv = copyTypeEnvironment(env);
-                collectConcreteTypesFromStatement(switchStatement.getDefaultStatement(), defaultEnv, returned, isImplicitReturn);
-                merged = mergeTypeEnvironments(merged, defaultEnv);
-            }
-            replaceTypeEnvironment(env, merged);
-            return true;
-        }
-        if (statement instanceof WhileStatement whileStatement) {
-            Map<String, Set<ClassNode>> loopEnv = copyTypeEnvironment(env);
-            collectConcreteTypesFromStatement(whileStatement.getLoopBlock(), loopEnv, returned, false);
-            replaceTypeEnvironment(env, mergeTypeEnvironments(env, loopEnv));
-            return true;
-        }
-        if (statement instanceof DoWhileStatement doWhileStatement) {
-            Map<String, Set<ClassNode>> loopEnv = copyTypeEnvironment(env);
-            collectConcreteTypesFromStatement(doWhileStatement.getLoopBlock(), loopEnv, returned, false);
-            replaceTypeEnvironment(env, mergeTypeEnvironments(env, loopEnv));
-            return true;
-        }
-        if (statement instanceof ForStatement forStatement) {
-            Map<String, Set<ClassNode>> loopEnv = copyTypeEnvironment(env);
-            collectConcreteTypesFromStatement(forStatement.getLoopBlock(), loopEnv, returned, false);
-            replaceTypeEnvironment(env, mergeTypeEnvironments(env, loopEnv));
-            return true;
-        }
-        if (statement instanceof SynchronizedStatement synchronizedStatement) {
-            return collectConcreteTypesFromStatement(synchronizedStatement.getCode(), env, returned, isImplicitReturn);
-        }
-        return true;
-    }
-
-    private Set<ClassNode> resolveExpressionTypes(Expression expression, Map<String, Set<ClassNode>> env) {
-        if (expression == null) {
-            return Set.of();
-        }
-        if (expression instanceof ConstructorCallExpression construction) {
-            return Set.of(construction.getType());
-        }
-        if (expression instanceof VariableExpression variable) {
-            Set<ClassNode> types = env.get(variable.getName());
-            return types == null ? Set.of() : new LinkedHashSet<>(types);
-        }
-        if (expression instanceof CastExpression cast) {
-            return resolveExpressionTypes(cast.getExpression(), env);
-        }
-        if (expression instanceof TernaryExpression ternary) {
-            Map<String, Set<ClassNode>> trueEnv = copyTypeEnvironment(env);
-            Map<String, Set<ClassNode>> falseEnv = copyTypeEnvironment(env);
-            Set<ClassNode> types = new LinkedHashSet<>();
-            types.addAll(resolveExpressionTypes(ternary.getTrueExpression(), trueEnv));
-            types.addAll(resolveExpressionTypes(ternary.getFalseExpression(), falseEnv));
-            replaceTypeEnvironment(env, mergeTypeEnvironments(trueEnv, falseEnv));
-            return types;
-        }
-        if (expression instanceof BinaryExpression binary &&
-                binary.getOperation().getType() == Types.ASSIGN &&
-                binary.getLeftExpression() instanceof VariableExpression target) {
-            Set<ClassNode> rhsTypes = resolveExpressionTypes(binary.getRightExpression(), env);
-            if (rhsTypes.isEmpty()) {
-                env.remove(target.getName());
-            }
-            else {
-                env.put(target.getName(), new LinkedHashSet<>(rhsTypes));
-            }
-            return rhsTypes;
-        }
-        return Set.of();
-    }
-
-    private static void recordConcreteTypes(Set<ClassNode> types, Map<ClassNode, ClassNode> collected) {
-        for (ClassNode type : types) {
-            if (type != null) {
-                collected.putIfAbsent(type.redirect(), type);
-            }
-        }
-    }
-
-    private static Map<String, Set<ClassNode>> copyTypeEnvironment(Map<String, Set<ClassNode>> env) {
-        Map<String, Set<ClassNode>> copy = new LinkedHashMap<>();
-        for (Map.Entry<String, Set<ClassNode>> entry : env.entrySet()) {
-            copy.put(entry.getKey(), new LinkedHashSet<>(entry.getValue()));
-        }
-        return copy;
-    }
-
-    private static Map<String, Set<ClassNode>> mergeTypeEnvironments(Map<String, Set<ClassNode>> first,
-            Map<String, Set<ClassNode>> second) {
-        Map<String, Set<ClassNode>> merged = copyTypeEnvironment(first);
-        for (Map.Entry<String, Set<ClassNode>> entry : second.entrySet()) {
-            merged.computeIfAbsent(entry.getKey(), k -> new LinkedHashSet<>()).addAll(entry.getValue());
-        }
-        return merged;
-    }
-
-    private static void replaceTypeEnvironment(Map<String, Set<ClassNode>> target, Map<String, Set<ClassNode>> source) {
-        target.clear();
-        target.putAll(source);
     }
 
     private void attachAutowireByNameTargetTypes(AnnotationNode annotation, ClassNode beanType,
