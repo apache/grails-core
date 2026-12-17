@@ -195,6 +195,8 @@ class JwtServiceSpec extends Specification implements TokenGeneratorSupport, Ser
         exception.message == message
 
         where:
+        // Except for the token whose claims were changed, which needs a token the plugin issued, anyone who has the
+        // public key can make each of these. Earlier versions accepted the first one as a valid token.
         description                                                | token                                                                                                                                       | message
         'an encrypted JWT whose claims are not signed'             | encryptClaims(accessTokenClaims(otherUser), keyProvider.publicKey)                                                                          | 'Encrypted JWT does not contain a signed JWT'
         'an encrypted JWT without a signature'                     | encryptJwt(new PlainJWT(accessTokenClaims(otherUser)), keyProvider.publicKey)                                                               | 'Encrypted JWT does not contain a signed JWT'

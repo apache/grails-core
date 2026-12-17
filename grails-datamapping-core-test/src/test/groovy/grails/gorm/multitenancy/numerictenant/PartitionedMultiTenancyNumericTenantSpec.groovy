@@ -33,6 +33,10 @@ import org.grails.datastore.mapping.multitenancy.exceptions.TenantException
 import org.grails.datastore.mapping.multitenancy.resolvers.SystemPropertyTenantResolver
 import org.grails.datastore.mapping.simple.SimpleMapDatastore
 
+/**
+ * A resolved tenant id of {@code default} with a numeric tenant id fails, instead of reading and writing the tenant
+ * {@code 0}, which GORM uses for a numeric tenant id only inside {@code withoutId}.
+ */
 @RestoreSystemProperties
 class PartitionedMultiTenancyNumericTenantSpec extends Specification {
 
