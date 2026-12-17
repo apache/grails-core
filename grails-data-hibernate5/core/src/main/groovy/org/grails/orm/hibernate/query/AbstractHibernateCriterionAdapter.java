@@ -156,7 +156,7 @@ public abstract class AbstractHibernateCriterionAdapter {
         criterionAdaptors.put(Query.NotIn.class, new CriterionAdaptor<Query.NotIn>() {
             @Override
             public Criterion toHibernateCriterion(AbstractHibernateQuery hibernateQuery, Query.NotIn criterion, String alias) {
-                DetachedCriteria detachedCriteria = toHibernateDetachedCriteria(hibernateQuery, criterion.getSubquery());
+                DetachedCriteria detachedCriteria = toHibernateDetachedCriteria(hibernateQuery, criterion.getSubquery(), subqueryAlias(criterion.getSubquery()));
                 return Property.forName(getPropertyName(criterion, alias)).notIn(detachedCriteria);
             }
         });
@@ -165,11 +165,7 @@ public abstract class AbstractHibernateCriterionAdapter {
             @Override
             public Criterion toHibernateCriterion(AbstractHibernateQuery hibernateQuery, Query.Exists criterion, String alias) {
                 final QueryableCriteria subquery = criterion.getSubquery();
-                String subqueryAlias = subquery.getAlias();
-                if (subquery.getAlias() == null) {
-                    subqueryAlias = criterion.getSubquery().getPersistentEntity().getJavaClass().getSimpleName() + ALIAS;
-                }
-                DetachedCriteria detachedCriteria = toHibernateDetachedCriteria(hibernateQuery, subquery, subqueryAlias);
+                DetachedCriteria detachedCriteria = toHibernateDetachedCriteria(hibernateQuery, subquery, subqueryAlias(subquery));
                 return Subqueries.exists(detachedCriteria);
             }
         });
@@ -264,13 +260,21 @@ public abstract class AbstractHibernateCriterionAdapter {
                 Query.In inListQuery = (Query.In) criterion;
                 QueryableCriteria subquery = inListQuery.getSubquery();
                 if (subquery != null) {
-                    return Property.forName(getPropertyName(criterion, alias)).in(toHibernateDetachedCriteria(hibernateQuery, subquery));
+                    return Property.forName(getPropertyName(criterion, alias)).in(toHibernateDetachedCriteria(hibernateQuery, subquery, subqueryAlias(subquery)));
                 }
                 else {
                     return Restrictions.in(getPropertyName(criterion, alias), inListQuery.getValues());
                 }
             }
         });
+    }
+
+    /**
+     * The alias of a subquery: the one it declares, or one made from its class, so that a comparison with the alias of the enclosing
+     * query does not read the table of the subquery.
+     */
+    private static String subqueryAlias(QueryableCriteria subquery) {
+        return subquery.getAlias() != null ? subquery.getAlias() : subquery.getPersistentEntity().getJavaClass().getSimpleName() + ALIAS;
     }
 
     protected void addLikeCriterionAdapters() {
@@ -302,43 +306,43 @@ public abstract class AbstractHibernateCriterionAdapter {
         criterionAdaptors.put(Query.EqualsProperty.class, new CriterionAdaptor<Query.EqualsProperty>() {
             @Override
             public Criterion toHibernateCriterion(AbstractHibernateQuery hibernateQuery, Query.EqualsProperty criterion, String alias) {
-                String propertyName = hibernateQuery.resolveEnclosingPath(getPropertyName(criterion, alias));
-                return Restrictions.eqProperty(propertyName, hibernateQuery.resolveEnclosingPath(criterion.getOtherProperty()));
+                String propertyName = getPropertyName(criterion, alias);
+                return Restrictions.eqProperty(propertyName, criterion.getOtherProperty());
             }
         });
         criterionAdaptors.put(Query.GreaterThanProperty.class, new CriterionAdaptor<Query.GreaterThanProperty>() {
             @Override
             public Criterion toHibernateCriterion(AbstractHibernateQuery hibernateQuery, Query.GreaterThanProperty criterion, String alias) {
-                String propertyName = hibernateQuery.resolveEnclosingPath(getPropertyName(criterion, alias));
-                return Restrictions.gtProperty(propertyName, hibernateQuery.resolveEnclosingPath(criterion.getOtherProperty()));
+                String propertyName = getPropertyName(criterion, alias);
+                return Restrictions.gtProperty(propertyName, criterion.getOtherProperty());
             }
         });
         criterionAdaptors.put(Query.GreaterThanEqualsProperty.class, new CriterionAdaptor<Query.GreaterThanEqualsProperty>() {
             @Override
             public Criterion toHibernateCriterion(AbstractHibernateQuery hibernateQuery, Query.GreaterThanEqualsProperty criterion, String alias) {
-                String propertyName = hibernateQuery.resolveEnclosingPath(getPropertyName(criterion, alias));
-                return Restrictions.geProperty(propertyName, hibernateQuery.resolveEnclosingPath(criterion.getOtherProperty()));
+                String propertyName = getPropertyName(criterion, alias);
+                return Restrictions.geProperty(propertyName, criterion.getOtherProperty());
             }
         });
         criterionAdaptors.put(Query.LessThanProperty.class, new CriterionAdaptor<Query.LessThanProperty>() {
             @Override
             public Criterion toHibernateCriterion(AbstractHibernateQuery hibernateQuery, Query.LessThanProperty criterion, String alias) {
-                String propertyName = hibernateQuery.resolveEnclosingPath(getPropertyName(criterion, alias));
-                return Restrictions.ltProperty(propertyName, hibernateQuery.resolveEnclosingPath(criterion.getOtherProperty()));
+                String propertyName = getPropertyName(criterion, alias);
+                return Restrictions.ltProperty(propertyName, criterion.getOtherProperty());
             }
         });
         criterionAdaptors.put(Query.LessThanEqualsProperty.class, new CriterionAdaptor<Query.LessThanEqualsProperty>() {
             @Override
             public Criterion toHibernateCriterion(AbstractHibernateQuery hibernateQuery, Query.LessThanEqualsProperty criterion, String alias) {
-                String propertyName = hibernateQuery.resolveEnclosingPath(getPropertyName(criterion, alias));
-                return Restrictions.leProperty(propertyName, hibernateQuery.resolveEnclosingPath(criterion.getOtherProperty()));
+                String propertyName = getPropertyName(criterion, alias);
+                return Restrictions.leProperty(propertyName, criterion.getOtherProperty());
             }
         });
         criterionAdaptors.put(Query.NotEqualsProperty.class, new CriterionAdaptor<Query.NotEqualsProperty>() {
             @Override
             public Criterion toHibernateCriterion(AbstractHibernateQuery hibernateQuery, Query.NotEqualsProperty criterion, String alias) {
-                String propertyName = hibernateQuery.resolveEnclosingPath(getPropertyName(criterion, alias));
-                return Restrictions.neProperty(propertyName, hibernateQuery.resolveEnclosingPath(criterion.getOtherProperty()));
+                String propertyName = getPropertyName(criterion, alias);
+                return Restrictions.neProperty(propertyName, criterion.getOtherProperty());
             }
         });
     }

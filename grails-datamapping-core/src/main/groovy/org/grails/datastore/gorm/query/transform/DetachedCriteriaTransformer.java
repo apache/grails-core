@@ -862,7 +862,8 @@ public class DetachedCriteriaTransformer extends ClassCodeVisitorSupport {
                     }
                     if (type != null) {
                         currentClassNode = type;
-                        addBlockStatementToNewQuery((BlockStatement) associationCode, currentBody, associationPropertyNames.isEmpty(), associationPropertyNames, variableScope);
+                        List<String> propertyNamesOfAssociation = associationPropertyNames;
+                        inAliasScope(() -> addBlockStatementToNewQuery((BlockStatement) associationCode, currentBody, propertyNamesOfAssociation.isEmpty(), propertyNamesOfAssociation, variableScope));
                     }
 
                 } finally {
