@@ -16,8 +16,6 @@ KIND, either express or implied.  See the License for the
 specific language governing permissions and limitations
 under the License.
 ////
-[[advancedGORMFeatures-defaultSortOrder]]
-== Default Sort Order
 
 You can configure a default sort order for `list()` and `findAll*` queries at the domain class level using the `mapping` block:
 
@@ -34,7 +32,7 @@ class Book {
 ----
 <1> All `Book.list()` calls will return results sorted by `title` in ascending order by default.
 
-=== Sort Direction
+==== Sort Direction
 
 [source,groovy]
 ----
@@ -44,7 +42,7 @@ static mapping = {
 ----
 <1> Sort by `title` descending.
 
-=== Default Sort on Associations
+==== Default Sort on Associations
 
 You can also define a default sort order on a `hasMany` collection:
 
