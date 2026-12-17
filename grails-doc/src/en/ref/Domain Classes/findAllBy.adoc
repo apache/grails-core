@@ -99,9 +99,15 @@ Negating an operator does not change its required argument types or count. For e
 
 Query options follow all predicate arguments, including both bounds of a negated `Between`. For example, `findAllByAgeNotBetweenAndCode(20, 30, 'A', [max: 1, sort: 'age'])` applies pagination and sorting after matching the age and code predicates.
 
+Incomplete compound `NotBetween` finders fail compilation even when their only parameter is an options map; for example, `findAllByAgeNotBetweenAndCodeIsNull(Map args)` is missing both age bounds.
+
+For a finder annotated with `@Join`, generated fetch options are merged with the caller's fetch map, preserving unrelated joins and other query options without modifying either caller map. The annotation takes precedence for its own association. A `null` options map is treated as empty. A `Map` consumed by a predicate, such as `findAllByAttributes(Map attributes)`, remains a predicate value, not a query-options map.
+
+Registered datastore-specific finder operators retain their own argument contracts. For example, MongoDB `Near` and `NearSphere` finders can accept an optional second distance argument.
+
 Finder parameter validation treats equivalent primitive and wrapper types as compatible. For an `Integer age` property, `findAllByAgeBetween(Integer lower, int upper)` is valid, as is using `Integer` arguments for an `int` property. This does not permit unrelated numeric types: a `long` or `Long` bound is not compatible with an `Integer` property.
 
-For supported Data Service finders annotated with `@Join`, generated fetch options are merged into a new options map. The caller's map is not modified and may be immutable. Caller-supplied pagination and sorting options are preserved; `@Join` supplies the fetch options.
+The caller's options and fetch maps may be immutable. Pagination and sorting options are preserved regardless of the options parameter's name.
 
 A Data Service finder consisting of a single `InRange` expression cannot declare a trailing query-options `Map`, use `@Join`, or accept extra arguments; such declarations fail compilation because the runtime range expression accepts exactly one argument. `@Join` adds a fetch-options map even when no map parameter is declared. To use query options, declare `findAllByAgeBetween(Integer lower, Integer upper, Map args)` and pass the two bounds instead. For a join, annotate a `Between` finder with `@Join`. Compound finders such as `findAllByAgeInRangeAndCode(Range ages, String code, Map args)` support the trailing options map and can also use `@Join`.
 

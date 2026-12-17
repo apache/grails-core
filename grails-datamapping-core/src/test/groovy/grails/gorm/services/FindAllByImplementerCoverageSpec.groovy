@@ -95,7 +95,7 @@ class FindAllByImplementerCoverageSpec extends Specification {
         def author = new JoinedFinderAuthor(name: 'writer').save(flush: true, failOnError: true)
         new JoinedFinderRecord(code: 'A', author: author).save(flush: true, failOnError: true)
         new JoinedFinderRecord(code: 'B', author: author).save(flush: true, failOnError: true)
-        def originalOptions = new LinkedHashMap(options)
+        def originalOptions = options == null ? null : new LinkedHashMap(options)
 
         when:
         def codes = methodName == 'findAllByCodeNotInList' ? ['Z'] : ['A', 'B']
@@ -115,8 +115,29 @@ class FindAllByImplementerCoverageSpec extends Specification {
         'findAllByCodeInList'  | [max: 1, sort: 'code', order: 'desc']                             | ['B']
         'findAllByCodeInList'  | Collections.unmodifiableMap([max: 1, sort: 'code', order: 'desc']) | ['B']
         'findAllByCodeInList'  | [max: 1, fetch: [author: 'select']]                               | ['A']
+        'findAllByCodeInList'  | null                                                            | ['A', 'B']
         'listByCodeInList'     | Collections.unmodifiableMap([max: 1, sort: 'code', order: 'desc']) | ['B']
         'findAllByCodeNotInList' | Collections.unmodifiableMap([max: 1, sort: 'code', order: 'desc']) | ['B']
+    }
+
+    @Issue('https://github.com/apache/grails-core/pull/17365#pullrequestreview-6381799226')
+    void 'joined map predicate is not mistaken for query options'() {
+        given:
+        def datastore = new SimpleMapDatastore(JoinedFinderRecord, JoinedFinderAuthor)
+        def service = datastore.getService(JoinedFinderService)
+        def author = new JoinedFinderAuthor(name: 'writer').save(flush: true, failOnError: true)
+        new JoinedFinderRecord(code: 'A', author: author, attributes: [colour: 'blue']).save(flush: true, failOnError: true)
+        new JoinedFinderRecord(code: 'B', author: author, attributes: [colour: 'red']).save(flush: true, failOnError: true)
+        Map attributes = Collections.singletonMap('colour', 'blue')
+
+        expect:
+        service.findAllByAttributes(attributes)*.code == ['A']
+        service.findByAttributes(attributes).code == 'A'
+        service.findAllByAttributes(attributes, null)*.code == ['A']
+        attributes == [colour: 'blue']
+
+        cleanup:
+        datastore?.close()
     }
 
     @Issue('https://github.com/apache/grails-core/pull/17365#discussion_r4941185424')
@@ -419,8 +440,7 @@ interface FinderItemService {
 
         then:
         def exception = thrown(MultipleCompilationErrorsException)
-        exception.message.contains('Cannot implement method for argument [lower]')
-        exception.message.contains('No property exists on domain class [FinderItem]')
+        exception.message.contains('Not enough arguments for property')
         !exception.message.contains('ArrayIndexOutOfBoundsException')
 
         cleanup:
@@ -428,6 +448,9 @@ interface FinderItemService {
 
         where:
         signature << [
+            'List<FinderItem> findAllByAgeNotBetweenAndScoreIsNull(Map args)',
+            'List<FinderItem> findAllByAgeNotBetweenAndScoreIsNull()',
+            'List<FinderItem> findAllByScoreIsNullAndAgeNotBetween(Map args)',
             'List<FinderItem> findAllByAgeNotBetweenAndScore(Integer lower, Integer upper)',
             'List<FinderItem> findAllByAgeNotBetweenOrScore(Integer lower, Integer upper)',
             'List<FinderItem> listByAgeNotBetweenAndScore(Integer lower, Integer upper)',
@@ -610,6 +633,7 @@ class JoinedFinderRecord {
 
     String code
     JoinedFinderAuthor author
+    Map attributes
 }
 
 @Entity
@@ -620,6 +644,15 @@ class JoinedFinderAuthor {
 
 @Service(JoinedFinderRecord)
 interface JoinedFinderService {
+
+    @Join('author')
+    List<JoinedFinderRecord> findAllByAttributes(Map attributes)
+
+    @Join('author')
+    JoinedFinderRecord findByAttributes(Map attributes)
+
+    @Join('author')
+    List<JoinedFinderRecord> findAllByAttributes(Map attributes, Map options)
 
     @Join('author')
     List<JoinedFinderRecord> findAllByCodeInList(List<String> codes, Map args)

@@ -20,6 +20,7 @@ package org.grails.datastore.gorm.mongo
 
 import grails.mongodb.geo.Box
 import grails.mongodb.geo.Circle
+import grails.mongodb.geo.Distance
 import grails.mongodb.geo.GeometryCollection
 import grails.mongodb.geo.LineString
 import grails.mongodb.geo.MultiLineString
@@ -221,6 +222,35 @@ class GeoJSONTypePersistenceSpec extends GrailsDataTckSpec<GrailsDataMongoTckMan
 
         then: "The results are correct"
         results.size() == 0
+    }
+
+    void 'Data Service #finder accepts an optional #distance distance'() {
+        given:
+        createGeoDataModel()
+        def loader = new GroovyClassLoader(getClass().classLoader)
+        Class serviceType = loader.parseClass("""
+import grails.gorm.services.Service
+import grails.mongodb.geo.Shape
+import org.grails.datastore.gorm.mongo.Loc
+@Service(Loc)
+interface GeoDistanceFinderService {
+    List<Loc> $finder(Shape shape, ${distance instanceof Distance ? 'grails.mongodb.geo.Distance' : 'Number'} distance)
+}
+""")
+
+        expect:
+        serviceType.getMethod(finder, Shape, distance instanceof Distance ? Distance : Number)
+        Loc."$finder"(Point.valueOf(1, 7), distance).empty
+
+        cleanup:
+        loader?.close()
+
+        where:
+        finder                     | distance
+        'findAllByShapeNear'        | 1d
+        'findAllByShapeNear'        | Distance.valueOf(1d)
+        'findAllByShapeNearSphere'  | 1d
+        'findAllByShapeNearSphere'  | Distance.valueOf(1d)
     }
 
 
