@@ -560,17 +560,18 @@ public class GrailsDomainBinder implements MetadataContributor {
                     bound = declared;
                 }
             }
-            // The column the mapping gives the tenant id, or else the default one, named as the binder's Column names
-            // it, so that a quoted name, such as [firm_id], is quoted for the dialect instead of sent as written. A
-            // tenant id mapped to several columns has no one column to compare, so it keeps the default one instead
-            // of failing
+            // The column the mapping gives the tenant id, its own or the one a '*' entry gives every property, or else
+            // the default one, named as the binder's Column names it, so that a quoted name, such as [firm_id], is
+            // quoted for the dialect instead of sent as written. A tenant id mapped to several columns has no one column
+            // to compare, so it keeps the default one instead of failing
             PropertyConfig config = getPropertyConfig(bound);
             String columnName;
             if (config != null && config.getColumns().size() > 1) {
                 columnName = getDefaultColumnName(bound, sessionFactoryBeanName);
             }
             else {
-                columnName = getColumnNameForPropertyAndPath(bound, EMPTY_PATH, null, sessionFactoryBeanName);
+                ColumnConfig column = config != null && !config.getColumns().isEmpty() ? config.getColumns().get(0) : null;
+                columnName = getColumnNameForPropertyAndPath(bound, EMPTY_PATH, column, sessionFactoryBeanName);
             }
             return ":tenantId = " + new Column(columnName).getQuotedName();
         }

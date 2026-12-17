@@ -16,7 +16,7 @@
  *  specific language governing permissions and limitations
  *  under the License.
  */
-package grails.gorm.tests.multitenancy
+package grails.gorm.tests.multitenancyTwoColumn
 
 import java.sql.PreparedStatement
 import java.sql.ResultSet

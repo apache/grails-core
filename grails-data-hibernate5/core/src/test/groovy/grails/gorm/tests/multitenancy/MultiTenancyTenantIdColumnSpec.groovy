@@ -33,7 +33,8 @@ import spock.lang.Specification
  * In discriminator mode the tenant filter compares the column the mapping gives the tenant id property, as in
  * {@code tenantId name: 'firmId'} with {@code firmId column: 'ledger_firm'}, not the default column of the property.
  * A subclass is filtered by the column its root maps, which is where an inherited property is stored, and a quoted
- * column name is quoted for the database.
+ * column name is quoted for the database. A column that a {@code '*'} entry of the mapping gives the tenant id is
+ * used too.
  */
 class MultiTenancyTenantIdColumnSpec extends Specification {
 
@@ -52,7 +53,7 @@ class MultiTenancyTenantIdColumnSpec extends Specification {
                 TenantColumnSubLedger, TenantColumnJournal, TenantColumnShelf, TenantColumnBook, TenantColumnCase,
                 TenantColumnItem, OverrideLedger, OverrideSubLedger, OverrideUnionLedger, OverrideUnionSubLedger,
                 OverrideShelf, OverrideUnionShelf, PlainRecord, TenantRecord, TenantRecordShelf, MiddleBase, MiddleLedger,
-                MiddleSubLedger, QuotedLedger, QuotedShelf, CaseQuotedLedger, CaseQuotedShelf)
+                MiddleSubLedger, QuotedLedger, QuotedShelf, CaseQuotedLedger, CaseQuotedShelf, WildcardLedger)
 
         // The data is written without reading a filtered collection, so that a broken filter fails the features
         System.setProperty(SystemPropertyTenantResolver.PROPERTY_NAME, 'acme')
@@ -93,10 +94,14 @@ class MultiTenancyTenantIdColumnSpec extends Specification {
                     .addToLedgers(new CaseQuotedLedger(name: 'An acme quoted ledger'))
                     .addToLedgers(new CaseQuotedLedger(name: 'A beta quoted ledger'))
                     .save(failOnError: true, flush: true)
+            // A tenant id that takes its column from a '*' entry of the mapping
+            new WildcardLedger().save(failOnError: true)
+            new WildcardLedger().save(failOnError: true, flush: true)
             def session = datastore.sessionFactory.currentSession
             session.createNativeQuery("update middle_base set middle_firm = 'beta' where name = 'A beta sub ledger'").executeUpdate()
             session.createNativeQuery('update quoted_ledger set "FIRM_ID" = \'beta\' where name = \'A beta quoted ledger\'').executeUpdate()
             session.createNativeQuery('update case_quoted_ledger set "ledgerFirm" = \'beta\' where name = \'A beta quoted ledger\'').executeUpdate()
+            session.createNativeQuery("update wildcard_ledger set org_ref = 'beta' where ledger_id = (select max(ledger_id) from wildcard_ledger)").executeUpdate()
             session.createNativeQuery("update tenant_column_book set book_firm = 'beta' where title = 'A beta book'").executeUpdate()
             session.createNativeQuery("update tenant_column_item set item_firm = 'beta' where title = 'A beta item'").executeUpdate()
             session.createNativeQuery("update plain_record set record_firm = 'beta' where name = 'A beta record'").executeUpdate()
@@ -244,6 +249,23 @@ class MultiTenancyTenantIdColumnSpec extends Specification {
         column           | ledger           | shelf
         '[FIRM_ID]'      | QuotedLedger     | QuotedShelf
         '[ledgerFirm]'   | CaseQuotedLedger | CaseQuotedShelf
+    }
+
+    void 'a tenant id that takes its column from a wildcard mapping is filtered by that column'() {
+        expect:
+        WildcardLedger.withTransaction { WildcardLedger.count() } == 1
+
+        when:
+        System.setProperty(SystemPropertyTenantResolver.PROPERTY_NAME, 'beta')
+
+        then:
+        WildcardLedger.withTransaction { WildcardLedger.count() } == 1
+
+        when:
+        System.setProperty(SystemPropertyTenantResolver.PROPERTY_NAME, 'other')
+
+        then:
+        WildcardLedger.withTransaction { WildcardLedger.count() } == 0
     }
 
     void 'a collection with a join table holds the elements of the current tenant only'() {
@@ -459,4 +481,17 @@ class CaseQuotedLedger implements MultiTenant<CaseQuotedLedger> {
 class CaseQuotedShelf {
     String name
     static hasMany = [ledgers: CaseQuotedLedger]
+}
+
+@Entity
+class WildcardLedger implements MultiTenant<WildcardLedger> {
+    String firmId
+
+    // The tenant id is the only property, so the '*' entry gives a column to it alone
+    static mapping = {
+        version false
+        id column: 'ledger_id'
+        '*'(column: 'org_ref')
+        tenantId name: 'firmId'
+    }
 }
