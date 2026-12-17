@@ -21,6 +21,8 @@ package org.grails.compiler.beans
 import org.springframework.aot.generate.DefaultGenerationContext
 import org.springframework.aot.generate.InMemoryGeneratedFiles
 import org.springframework.aot.generate.NameGenerator
+import org.springframework.aot.hint.MemberCategory
+import org.springframework.aot.hint.TypeReference
 import org.springframework.aot.hint.predicate.RuntimeHintsPredicates
 import org.springframework.beans.factory.aot.BeanRegistrationCode
 import org.springframework.beans.factory.aot.BeanRegistrationCodeFragments
@@ -123,6 +125,14 @@ class AutowireByNameBeanRegistrationAotProcessorSpec extends Specification {
                 def beans = {
                     bean(DslCollaborator)
                     bean(DslGreeter, DslDefaultGreeter).autowireByName()
+                    bean('anonymousGreeter').autowireByName() {
+                        new DslGreeter() {
+                            DslCollaborator dslCollaborator
+
+                            @Override
+                            String greet() { dslCollaborator != null ? 'anon' : 'missing' }
+                        }
+                    }
                 }
             }
 
@@ -142,6 +152,7 @@ class AutowireByNameBeanRegistrationAotProcessorSpec extends Specification {
         GroovyClassLoader loader = new GroovyClassLoader(getClass().classLoader)
         Class<?> configClass = loader.parseClass(source)
         Class<?> defaultGreeterClass = loader.loadClass('com.example.aot.DslDefaultGreeter')
+        Class<?> anonymousGreeterClass = configClass.getDeclaredConstructor().newInstance().anonymousGreeter().getClass()
         AnnotationConfigApplicationContext context = new AnnotationConfigApplicationContext()
         context.classLoader = loader
         context.register(configClass)
@@ -156,8 +167,10 @@ class AutowireByNameBeanRegistrationAotProcessorSpec extends Specification {
                 .values().collect { it.inputStream.text }.join('\n')
 
         then:
-        generated.count('beanDefinition.setAutowireMode(1);') == 1
+        generated.count('beanDefinition.setAutowireMode(1);') == 2
         RuntimeHintsPredicates.reflection().onMethodInvocation(defaultGreeterClass, 'setDslCollaborator').test(generation.runtimeHints)
+        RuntimeHintsPredicates.reflection().onType(TypeReference.of(anonymousGreeterClass.name))
+                .withMemberCategories(MemberCategory.INVOKE_PUBLIC_METHODS).test(generation.runtimeHints)
 
         cleanup:
         context.close()

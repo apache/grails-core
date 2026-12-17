@@ -29,6 +29,7 @@ import org.jspecify.annotations.Nullable;
 import org.springframework.aot.generate.GenerationContext;
 import org.springframework.aot.hint.MemberCategory;
 import org.springframework.aot.hint.ReflectionHints;
+import org.springframework.aot.hint.TypeReference;
 import org.springframework.beans.factory.annotation.AnnotatedBeanDefinition;
 import org.springframework.beans.factory.aot.BeanRegistrationAotContribution;
 import org.springframework.beans.factory.aot.BeanRegistrationAotProcessor;
@@ -184,7 +185,9 @@ public class AutowireByNameBeanRegistrationAotProcessor implements BeanRegistrat
         public void applyTo(GenerationContext generationContext, BeanRegistrationCode beanRegistrationCode) {
             ReflectionHints reflection = generationContext.getRuntimeHints().reflection();
             for (Class<?> type : this.hintTypes) {
-                reflection.registerType(type, MemberCategory.INVOKE_PUBLIC_METHODS);
+                TypeReference reference = type.getCanonicalName() != null ?
+                        TypeReference.of(type) : TypeReference.of(type.getName());
+                reflection.registerType(reference, MemberCategory.INVOKE_PUBLIC_METHODS);
             }
         }
     }

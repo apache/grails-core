@@ -32,6 +32,7 @@ import java.util.Collections;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -68,7 +69,6 @@ import org.codehaus.groovy.ast.expr.ClassExpression;
 import org.codehaus.groovy.ast.expr.ClosureExpression;
 import org.codehaus.groovy.ast.expr.ConstantExpression;
 import org.codehaus.groovy.ast.expr.ConstructorCallExpression;
-import org.codehaus.groovy.ast.expr.DeclarationExpression;
 import org.codehaus.groovy.ast.expr.Expression;
 import org.codehaus.groovy.ast.expr.FieldExpression;
 import org.codehaus.groovy.ast.expr.ListExpression;
@@ -1442,16 +1442,18 @@ public class GrailsBeansASTTransformation implements ASTTransformation, Compilat
             return;
         }
 
-        List<AnnotationNode> autowireByNameAnnotations = beanMethod.getAnnotations(AUTOWIRE_BY_NAME_TYPE);
-        if (!autowireByNameAnnotations.isEmpty()) {
-            attachAutowireByNameTargetType(autowireByNameAnnotations.get(0), beanType,
-                    constructsBean ? constructedType : concreteConstructedTypeFromBody(factory));
-            importAutowireByNameRegistrar(classNode);
-        }
-
         if (!rehomeAnonymousInnerClasses(beanMethod, classNode, Modifier.isStatic(beanMethod.getModifiers()),
                 typeAndName.name, source)) {
             return;
+        }
+
+        List<AnnotationNode> autowireByNameAnnotations = beanMethod.getAnnotations(AUTOWIRE_BY_NAME_TYPE);
+        if (!autowireByNameAnnotations.isEmpty()) {
+            List<ClassNode> targetTypes = constructsBean ?
+                    List.of(constructedType) :
+                    concreteConstructedTypesFromBody(factory);
+            attachAutowireByNameTargetTypes(autowireByNameAnnotations.get(0), beanType, targetTypes);
+            importAutowireByNameRegistrar(classNode);
         }
 
         classNode.addMethod(beanMethod);
@@ -2270,54 +2272,108 @@ public class GrailsBeansASTTransformation implements ASTTransformation, Compilat
     }
 
     /**
-     * Best-effort concrete type constructed by a factory closure for AOT setter-hint recording:
-     * either a trailing {@code new ...} expression or a trailing local variable initialized directly
-     * by {@code new ...} in the same block.
+     * Best-effort concrete types constructed by a factory closure for AOT setter-hint recording,
+     * preserving anonymous implementation classes and tracking local-variable reassignments and
+     * conditional branches.
      */
-    private ClassNode concreteConstructedTypeFromBody(ClosureExpression factory) {
-        ClassNode direct = constructedTypeFromBody(factory);
-        if (direct != null) {
-            return direct;
-        }
+    private List<ClassNode> concreteConstructedTypesFromBody(ClosureExpression factory) {
         if (factory == null || !(factory.getCode() instanceof BlockStatement block)) {
-            return null;
+            return List.of();
         }
         List<Statement> statements = block.getStatements();
         if (statements.isEmpty()) {
-            return null;
+            return List.of();
         }
+        List<Expression> returnedExpressions = new ArrayList<>();
+        block.visit(new CodeVisitorSupport() {
+            @Override
+            public void visitClosureExpression(ClosureExpression expression) {
+                // do not descend into nested closures
+            }
+
+            @Override
+            public void visitConstructorCallExpression(ConstructorCallExpression call) {
+                // do not descend into anonymous inner class bodies
+            }
+
+            @Override
+            public void visitReturnStatement(ReturnStatement statement) {
+                returnedExpressions.add(statement.getExpression());
+            }
+        });
         Statement last = statements.get(statements.size() - 1);
-        Expression expression = null;
-        if (last instanceof ReturnStatement returnStatement) {
-            expression = returnStatement.getExpression();
+        if (last instanceof ExpressionStatement expressionStatement) {
+            returnedExpressions.add(expressionStatement.getExpression());
         }
-        else if (last instanceof ExpressionStatement expressionStatement) {
-            expression = expressionStatement.getExpression();
-        }
-        if (!(expression instanceof VariableExpression variable)) {
-            return null;
-        }
-        String variableName = variable.getName();
-        for (int i = statements.size() - 2; i >= 0; i--) {
-            if (statements.get(i) instanceof ExpressionStatement es &&
-                    es.getExpression() instanceof DeclarationExpression declaration &&
-                    declaration.getLeftExpression() instanceof VariableExpression declared &&
-                    variableName.equals(declared.getName()) &&
-                    declaration.getRightExpression() instanceof ConstructorCallExpression construction) {
-                return writtenType(construction);
+        Map<ClassNode, ClassNode> collected = new LinkedHashMap<>();
+        for (Expression expression : returnedExpressions) {
+            if (expression instanceof ConstructorCallExpression construction) {
+                ClassNode constructed = construction.getType();
+                collected.putIfAbsent(constructed.redirect(), constructed);
+            }
+            else if (expression instanceof VariableExpression variable) {
+                for (ClassNode resolved : constructedTypesAssignedTo(block, variable.getName())) {
+                    collected.putIfAbsent(resolved.redirect(), resolved);
+                }
             }
         }
-        return null;
+        return new ArrayList<>(collected.values());
     }
 
-    private void attachAutowireByNameTargetType(AnnotationNode annotation, ClassNode beanType, ClassNode concreteType) {
-        if (concreteType == null || concreteType.redirect().equals(beanType.redirect()) ||
-                concreteType.isInterface() || Modifier.isAbstract(concreteType.getModifiers())) {
-            return;
+    private List<ClassNode> constructedTypesAssignedTo(BlockStatement block, String variableName) {
+        Set<ClassNode> current = new LinkedHashSet<>();
+        for (Statement statement : block.getStatements()) {
+            if (statement instanceof ExpressionStatement es && es.getExpression() instanceof BinaryExpression binary &&
+                    binary.getOperation().getType() == Types.ASSIGN &&
+                    binary.getLeftExpression() instanceof VariableExpression target &&
+                    variableName.equals(target.getName())) {
+                // Unconditional top-level declaration or reassignment supersedes any earlier type.
+                current.clear();
+                if (binary.getRightExpression() instanceof ConstructorCallExpression construction) {
+                    current.add(construction.getType());
+                }
+                continue;
+            }
+            statement.visit(new CodeVisitorSupport() {
+                @Override
+                public void visitClosureExpression(ClosureExpression expression) {
+                }
+
+                @Override
+                public void visitConstructorCallExpression(ConstructorCallExpression call) {
+                }
+
+                @Override
+                public void visitBinaryExpression(BinaryExpression binary) {
+                    if (binary.getOperation().getType() == Types.ASSIGN &&
+                            binary.getLeftExpression() instanceof VariableExpression target &&
+                            variableName.equals(target.getName()) &&
+                            binary.getRightExpression() instanceof ConstructorCallExpression construction) {
+                        current.add(construction.getType());
+                    }
+                    super.visitBinaryExpression(binary);
+                }
+            });
         }
+        return new ArrayList<>(current);
+    }
+
+    private void attachAutowireByNameTargetTypes(AnnotationNode annotation, ClassNode beanType,
+            List<ClassNode> concreteTypes) {
         ListExpression targets = new ListExpression();
-        targets.addExpression(new ClassExpression(concreteType.getPlainNodeReference()));
-        annotation.setMember("targetTypes", targets);
+        Set<ClassNode> seen = new LinkedHashSet<>();
+        for (ClassNode concreteType : concreteTypes) {
+            if (concreteType == null || concreteType.redirect().equals(beanType.redirect()) ||
+                    concreteType.isInterface() || Modifier.isAbstract(concreteType.getModifiers())) {
+                continue;
+            }
+            if (seen.add(concreteType.redirect())) {
+                targets.addExpression(new ClassExpression(concreteType.getPlainNodeReference()));
+            }
+        }
+        if (!targets.getExpressions().isEmpty()) {
+            annotation.setMember("targetTypes", targets);
+        }
     }
 
     /** The {@code new ...} expression a factory closure's body ends in, or null when it ends in anything else. */

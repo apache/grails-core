@@ -7142,6 +7142,24 @@ class GrailsBeansASTTransformationSpec extends Specification {
                         def g = new DefaultGreeter()
                         g
                     }
+                    bean('reassignedGreeter', Greeter).autowireByName() {
+                        Greeter g = new DefaultGreeter()
+                        g = new AlternateGreeter()
+                        g
+                    }
+                    bean('branchGreeter', Greeter).autowireByName() {
+                        Greeter g = new DefaultGreeter()
+                        if (Boolean.getBoolean('use.alternate')) {
+                            g = new AlternateGreeter()
+                        }
+                        g
+                    }
+                    bean('anonymousGreeter').autowireByName() {
+                        new Greeter() {
+                            String collaborator
+                            String greet() { collaborator }
+                        }
+                    }
                     bean('concrete', DefaultGreeter).autowireByName()
                 }
             }
@@ -7150,16 +7168,25 @@ class GrailsBeansASTTransformationSpec extends Specification {
             class DefaultGreeter implements Greeter {
                 String greet() { 'hi' }
             }
+            class AlternateGreeter implements Greeter {
+                String greet() { 'alt' }
+            }
         '''
 
         when:
         Class<?> beans = compile(source)
         Class<?> defaultGreeter = beans.classLoader.loadClass('DefaultGreeter')
+        Class<?> alternateGreeter = beans.classLoader.loadClass('AlternateGreeter')
+        def instance = beans.getDeclaredConstructor().newInstance()
+        Class<?> anonymousClass = instance.anonymousGreeter().getClass()
 
         then:
         beans.getDeclaredMethod('greeter').getAnnotation(AutowireByName).targetTypes() == [defaultGreeter] as Class<?>[]
         beans.getDeclaredMethod('bodyGreeter').getAnnotation(AutowireByName).targetTypes() == [defaultGreeter] as Class<?>[]
         beans.getDeclaredMethod('localGreeter').getAnnotation(AutowireByName).targetTypes() == [defaultGreeter] as Class<?>[]
+        beans.getDeclaredMethod('reassignedGreeter').getAnnotation(AutowireByName).targetTypes() == [alternateGreeter] as Class<?>[]
+        beans.getDeclaredMethod('branchGreeter').getAnnotation(AutowireByName).targetTypes() == [defaultGreeter, alternateGreeter] as Class<?>[]
+        beans.getDeclaredMethod('anonymousGreeter').getAnnotation(AutowireByName).targetTypes() == [anonymousClass] as Class<?>[]
         beans.getDeclaredMethod('concrete').getAnnotation(AutowireByName).targetTypes() == [] as Class<?>[]
     }
 

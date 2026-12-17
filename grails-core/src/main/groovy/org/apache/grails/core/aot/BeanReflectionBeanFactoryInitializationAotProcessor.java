@@ -34,6 +34,7 @@ import org.jspecify.annotations.Nullable;
 import org.springframework.aot.hint.ExecutableMode;
 import org.springframework.aot.hint.MemberCategory;
 import org.springframework.aot.hint.ReflectionHints;
+import org.springframework.aot.hint.TypeReference;
 import org.springframework.beans.factory.NoSuchBeanDefinitionException;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
@@ -192,12 +193,14 @@ public class BeanReflectionBeanFactoryInitializationAotProcessor implements Bean
     }
 
     private static void register(ReflectionHints reflection, Class<?> beanClass, int access) {
+        TypeReference typeReference = beanClass.getCanonicalName() != null ?
+                TypeReference.of(beanClass) : TypeReference.of(beanClass.getName());
         if (access == CREATED) {
-            reflection.registerType(beanClass, MemberCategory.INVOKE_DECLARED_CONSTRUCTORS,
+            reflection.registerType(typeReference, MemberCategory.INVOKE_DECLARED_CONSTRUCTORS,
                     MemberCategory.INVOKE_PUBLIC_METHODS);
         }
         else if (access == WIRED) {
-            reflection.registerType(beanClass, MemberCategory.INVOKE_PUBLIC_METHODS);
+            reflection.registerType(typeReference, MemberCategory.INVOKE_PUBLIC_METHODS);
         }
         try {
             ReflectionUtils.doWithMethods(beanClass, method -> reflection.registerMethod(method, ExecutableMode.INVOKE),
