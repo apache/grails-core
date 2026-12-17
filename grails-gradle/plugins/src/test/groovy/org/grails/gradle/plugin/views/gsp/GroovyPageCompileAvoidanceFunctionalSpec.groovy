@@ -785,10 +785,12 @@ class GroovyPageCompileAvoidanceFunctionalSpec extends GradleSpecification {
         result.task(':compileGroovyPages').outcome == TaskOutcome.SUCCESS
 
         where:
-        form                             | pageContent
-        'an aliased TypeChecked import'  | '<%@ page import="groovy.transform.TypeChecked as TC" %><% def bean = new Object() { @TC(extensions=\'checks/rules.txt\') String label() { \'abc\' } } %>'
-        'whitespace after @'             | '<%@ page import="groovy.transform.TypeChecked as TC" %><% def bean = new Object() { @ TC(extensions=\'checks/rules.txt\') String label() { \'abc\' } } %>'
-        'a comment between key and ='    | '<%@ page import="groovy.transform.TypeChecked" %><% def bean = new Object() { @TypeChecked(extensions /* shared */ = \'checks/rules.txt\') String label() { \'abc\' } } %>'
+        form                                       | pageContent
+        'an aliased TypeChecked import'            | '<%@ page import="groovy.transform.TypeChecked as TC" %><% def bean = new Object() { @TC(extensions=\'checks/rules.txt\') String label() { \'abc\' } } %>'
+        'whitespace after @'                       | '<%@ page import="groovy.transform.TypeChecked as TC" %><% def bean = new Object() { @ TC(extensions=\'checks/rules.txt\') String label() { \'abc\' } } %>'
+        'a comment between key and ='              | '<%@ page import="groovy.transform.TypeChecked" %><% def bean = new Object() { @TypeChecked(extensions /* shared */ = \'checks/rules.txt\') String label() { \'abc\' } } %>'
+        'a comment in a qualified annotation name' | '<% def bean = new Object() { @groovy.transform. /* shared */ TypeChecked(extensions=\'checks/rules.txt\') String label() { \'abc\' } } %>'
+        'non-ASCII whitespace before ='            | '%{ def bean = new Object() { @groovy.transform.TypeChecked(extensions\u2003=\'checks/rules.txt\') String label() { \'abc\' } } }%'
     }
 
     def "changing a public method signature on a private nested superclass in a library compiles the pages again"() {
@@ -839,6 +841,71 @@ class GroovyPageCompileAvoidanceFunctionalSpec extends GradleSpecification {
         then: 'the pages compile again'
         signatureChange.task(':shelves:compileGroovy').outcome == TaskOutcome.SUCCESS
         signatureChange.task(':compileGroovyPages').outcome == TaskOutcome.SUCCESS
+    }
+
+    def "changing a parameter annotation on a private nested superclass in a library compiles the pages again"() {
+        given: 'a public nested class inheriting a @ClosureParams-annotated method from a private nested superclass'
+        projectWithLibraries()
+        write('shelves/src/main/groovy/demo/A.groovy', "package demo\nclass A { String label() { 'a' } }")
+        write('shelves/src/main/groovy/demo/B.groovy', "package demo\nclass B { String label() { 'b' } }")
+        write('shelves/src/main/groovy/demo/NestedAnnotatedHelper.groovy', '''
+            package demo
+            import groovy.transform.stc.ClosureParams
+            import groovy.transform.stc.SimpleType
+            class NestedAnnotatedHelper {
+                private static class Data {
+                    public Object read(@ClosureParams(value = SimpleType, options = 'demo.A') Closure c) {
+                        c.call(new A())
+                    }
+                }
+                public static class Details extends Data { }
+                public Details getData() { new Details() }
+            }
+        ''')
+        compile('compileGroovyPages')
+
+        when: 'only the method body on the private nested superclass changes'
+        write('shelves/src/main/groovy/demo/NestedAnnotatedHelper.groovy', '''
+            package demo
+            import groovy.transform.stc.ClosureParams
+            import groovy.transform.stc.SimpleType
+            class NestedAnnotatedHelper {
+                private static class Data {
+                    public Object read(@ClosureParams(value = SimpleType, options = 'demo.A') Closure c) {
+                        Object result = c.call(new A())
+                        result
+                    }
+                }
+                public static class Details extends Data { }
+                public Details getData() { new Details() }
+            }
+        ''')
+        BuildResult bodyOnly = compile('compileGroovyPages')
+
+        then: 'pages stay up to date'
+        bodyOnly.task(':shelves:compileGroovy').outcome == TaskOutcome.SUCCESS
+        bodyOnly.task(':compileGroovyPages').outcome == TaskOutcome.UP_TO_DATE
+
+        when: 'the @ClosureParams annotation option on the private nested superclass changes from demo.A to demo.B'
+        write('shelves/src/main/groovy/demo/NestedAnnotatedHelper.groovy', '''
+            package demo
+            import groovy.transform.stc.ClosureParams
+            import groovy.transform.stc.SimpleType
+            class NestedAnnotatedHelper {
+                private static class Data {
+                    public Object read(@ClosureParams(value = SimpleType, options = 'demo.B') Closure c) {
+                        c.call(new B())
+                    }
+                }
+                public static class Details extends Data { }
+                public Details getData() { new Details() }
+            }
+        ''')
+        BuildResult annotationChange = compile('compileGroovyPages')
+
+        then: 'the pages compile again'
+        annotationChange.task(':shelves:compileGroovy').outcome == TaskOutcome.SUCCESS
+        annotationChange.task(':compileGroovyPages').outcome == TaskOutcome.SUCCESS
     }
 
     def "changing a private field type in a library of the build compiles the pages again"() {

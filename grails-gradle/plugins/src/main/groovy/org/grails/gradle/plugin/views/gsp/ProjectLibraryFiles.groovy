@@ -26,11 +26,14 @@ import java.util.zip.ZipFile
 
 import groovy.transform.CompileStatic
 import groovy.transform.PackageScope
+import groovyjarjarasm.asm.AnnotationVisitor
 import groovyjarjarasm.asm.ClassReader
 import groovyjarjarasm.asm.ClassVisitor
 import groovyjarjarasm.asm.FieldVisitor
 import groovyjarjarasm.asm.MethodVisitor
 import groovyjarjarasm.asm.Opcodes
+import groovyjarjarasm.asm.Type
+import groovyjarjarasm.asm.TypePath
 
 /**
  * Reads the libraries other projects of the build supply for what their ABI leaves out of a page
@@ -218,6 +221,7 @@ class ProjectLibraryFiles {
         String className = null
         String classHeader = null
         boolean privateClass = false
+        List<String> classAnnotations = []
         List<String> privateFields = []
         List<String> nonPrivateFields = []
         List<String> methods = []
@@ -234,6 +238,18 @@ class ProjectLibraryFiles {
                 }
 
                 @Override
+                AnnotationVisitor visitAnnotation(String annDescriptor, boolean visible) {
+                    StringBuilder sb = new StringBuilder("ann:${visible}:${annDescriptor}(")
+                    annotationRecorder(sb, ')', { classAnnotations.add(sb.toString()) })
+                }
+
+                @Override
+                AnnotationVisitor visitTypeAnnotation(int typeRef, TypePath typePath, String annDescriptor, boolean visible) {
+                    StringBuilder sb = new StringBuilder("tann:${typeRef}:${typePath ?: ''}:${visible}:${annDescriptor}(")
+                    annotationRecorder(sb, ')', { classAnnotations.add(sb.toString()) })
+                }
+
+                @Override
                 void visitInnerClass(String name, String outerName, String innerName, int access) {
                     if (name == className && (access & Opcodes.ACC_PRIVATE) != 0) {
                         privateClass = true
@@ -242,25 +258,90 @@ class ProjectLibraryFiles {
 
                 @Override
                 FieldVisitor visitField(int access, String name, String descriptor, String signature, Object value) {
-                    if ((access & Opcodes.ACC_SYNTHETIC) == 0) {
-                        String entry = "${access}:${name}:${descriptor}:${signature ?: ''}:${value ?: ''}".toString()
-                        if ((access & Opcodes.ACC_PRIVATE) != 0) {
-                            privateFields.add(entry)
+                    if ((access & Opcodes.ACC_SYNTHETIC) != 0) {
+                        return null
+                    }
+                    String header = "${access}:${name}:${descriptor}:${signature ?: ''}:${value ?: ''}".toString()
+                    List<String> annotations = []
+                    List<String> targetList = (access & Opcodes.ACC_PRIVATE) != 0 ? privateFields : nonPrivateFields
+                    new FieldVisitor(Opcodes.ASM9) {
+                        @Override
+                        AnnotationVisitor visitAnnotation(String annDescriptor, boolean visible) {
+                            StringBuilder sb = new StringBuilder("ann:${visible}:${annDescriptor}(")
+                            annotationRecorder(sb, ')', { annotations.add(sb.toString()) })
                         }
-                        else {
-                            nonPrivateFields.add(entry)
+
+                        @Override
+                        AnnotationVisitor visitTypeAnnotation(int typeRef, TypePath typePath, String annDescriptor, boolean visible) {
+                            StringBuilder sb = new StringBuilder("tann:${typeRef}:${typePath ?: ''}:${visible}:${annDescriptor}(")
+                            annotationRecorder(sb, ')', { annotations.add(sb.toString()) })
+                        }
+
+                        @Override
+                        void visitEnd() {
+                            annotations.sort()
+                            targetList.add(annotations.isEmpty() ? header : "${header}|${annotations.join('|')}".toString())
                         }
                     }
-                    null
                 }
 
                 @Override
                 MethodVisitor visitMethod(int access, String name, String descriptor, String signature, String[] exceptions) {
-                    if ((access & Opcodes.ACC_SYNTHETIC) == 0) {
-                        String ex = exceptions != null ? exceptions.join(',') : ''
-                        methods.add("${access}:${name}:${descriptor}:${signature ?: ''}:${ex}".toString())
+                    if ((access & Opcodes.ACC_SYNTHETIC) != 0) {
+                        return null
                     }
-                    null
+                    String ex = exceptions != null ? exceptions.join(',') : ''
+                    String header = "${access}:${name}:${descriptor}:${signature ?: ''}:${ex}".toString()
+                    List<String> annotations = []
+                    List<String> parameters = []
+                    new MethodVisitor(Opcodes.ASM9) {
+                        @Override
+                        void visitParameter(String paramName, int paramAccess) {
+                            parameters.add("${paramAccess}:${paramName ?: ''}".toString())
+                        }
+
+                        @Override
+                        AnnotationVisitor visitAnnotationDefault() {
+                            StringBuilder sb = new StringBuilder('default(')
+                            annotationRecorder(sb, ')', { annotations.add(sb.toString()) })
+                        }
+
+                        @Override
+                        AnnotationVisitor visitAnnotation(String annDescriptor, boolean visible) {
+                            StringBuilder sb = new StringBuilder("ann:${visible}:${annDescriptor}(")
+                            annotationRecorder(sb, ')', { annotations.add(sb.toString()) })
+                        }
+
+                        @Override
+                        AnnotationVisitor visitTypeAnnotation(int typeRef, TypePath typePath, String annDescriptor, boolean visible) {
+                            StringBuilder sb = new StringBuilder("tann:${typeRef}:${typePath ?: ''}:${visible}:${annDescriptor}(")
+                            annotationRecorder(sb, ')', { annotations.add(sb.toString()) })
+                        }
+
+                        @Override
+                        void visitAnnotableParameterCount(int parameterCount, boolean visible) {
+                            annotations.add("param-count:${visible}:${parameterCount}".toString())
+                        }
+
+                        @Override
+                        AnnotationVisitor visitParameterAnnotation(int parameter, String annDescriptor, boolean visible) {
+                            StringBuilder sb = new StringBuilder("pann:${parameter}:${visible}:${annDescriptor}(")
+                            annotationRecorder(sb, ')', { annotations.add(sb.toString()) })
+                        }
+
+                        @Override
+                        void visitEnd() {
+                            annotations.sort()
+                            StringBuilder entry = new StringBuilder(header)
+                            if (!parameters.isEmpty()) {
+                                entry.append('|params=').append(parameters.join(','))
+                            }
+                            if (!annotations.isEmpty()) {
+                                entry.append('|').append(annotations.join('|'))
+                            }
+                            methods.add(entry.toString())
+                        }
+                    }
                 }
             }, ClassReader.SKIP_CODE | ClassReader.SKIP_DEBUG | ClassReader.SKIP_FRAMES)
         }
@@ -276,6 +357,10 @@ class ProjectLibraryFiles {
             if (classHeader != null) {
                 digest.update("private-class\n${classHeader}\n".toString().getBytes(StandardCharsets.UTF_8))
             }
+            classAnnotations.sort()
+            for (String annotation : classAnnotations) {
+                digest.update("private-class-annotation\n${annotation}\n".toString().getBytes(StandardCharsets.UTF_8))
+            }
             nonPrivateFields.sort()
             for (String field : nonPrivateFields) {
                 digest.update("private-class-field\n${field}\n".toString().getBytes(StandardCharsets.UTF_8))
@@ -285,6 +370,97 @@ class ProjectLibraryFiles {
                 digest.update("private-class-method\n${method}\n".toString().getBytes(StandardCharsets.UTF_8))
             }
         }
+    }
+
+    private static AnnotationVisitor annotationRecorder(StringBuilder sb, String closing, Runnable onEnd) {
+        new AnnotationVisitor(Opcodes.ASM9) {
+            @Override
+            void visit(String name, Object value) {
+                sb.append('v:')
+                appendToken(sb, name)
+                appendValue(sb, value)
+            }
+
+            @Override
+            void visitEnum(String name, String descriptor, String value) {
+                sb.append('e:')
+                appendToken(sb, name)
+                appendToken(sb, descriptor)
+                appendToken(sb, value)
+            }
+
+            @Override
+            AnnotationVisitor visitAnnotation(String name, String descriptor) {
+                sb.append('a:')
+                appendToken(sb, name)
+                appendToken(sb, descriptor)
+                sb.append('{')
+                annotationRecorder(sb, '}', null)
+            }
+
+            @Override
+            AnnotationVisitor visitArray(String name) {
+                sb.append('r:')
+                appendToken(sb, name)
+                sb.append('[')
+                annotationRecorder(sb, ']', null)
+            }
+
+            @Override
+            void visitEnd() {
+                sb.append(closing)
+                onEnd?.run()
+            }
+        }
+    }
+
+    private static void appendToken(StringBuilder sb, String token) {
+        if (token == null) {
+            sb.append('-;')
+        }
+        else {
+            sb.append(token.length()).append(':').append(token).append(';')
+        }
+    }
+
+    private static void appendValue(StringBuilder sb, Object value) {
+        if (value == null) {
+            sb.append('null;')
+            return
+        }
+        appendToken(sb, value.getClass().name)
+        String rendered
+        if (value instanceof Type) {
+            rendered = ((Type) value).descriptor
+        }
+        else if (value instanceof byte[]) {
+            rendered = Arrays.toString((byte[]) value)
+        }
+        else if (value instanceof boolean[]) {
+            rendered = Arrays.toString((boolean[]) value)
+        }
+        else if (value instanceof short[]) {
+            rendered = Arrays.toString((short[]) value)
+        }
+        else if (value instanceof char[]) {
+            rendered = Arrays.toString((char[]) value)
+        }
+        else if (value instanceof int[]) {
+            rendered = Arrays.toString((int[]) value)
+        }
+        else if (value instanceof long[]) {
+            rendered = Arrays.toString((long[]) value)
+        }
+        else if (value instanceof float[]) {
+            rendered = Arrays.toString((float[]) value)
+        }
+        else if (value instanceof double[]) {
+            rendered = Arrays.toString((double[]) value)
+        }
+        else {
+            rendered = value.toString()
+        }
+        appendToken(sb, rendered)
     }
 
     private static boolean isReadByCompilation(String path) {
