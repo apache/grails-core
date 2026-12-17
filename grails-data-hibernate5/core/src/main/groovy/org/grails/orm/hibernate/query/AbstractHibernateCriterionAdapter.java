@@ -177,14 +177,7 @@ public abstract class AbstractHibernateCriterionAdapter {
         criterionAdaptors.put(Query.NotExists.class, new CriterionAdaptor<Query.NotExists>() {
             @Override
             public Criterion toHibernateCriterion(AbstractHibernateQuery hibernateQuery, Query.NotExists criterion, String alias) {
-                final QueryableCriteria subquery = criterion.getSubquery();
-                String subqueryAlias = subquery.getAlias();
-                if (subqueryAlias == null && hibernateQuery.getRootAlias() != null &&
-                        AbstractHibernateQuery.comparesWithAlias(subquery.getCriteria(), hibernateQuery.getRootAlias())) {
-                    // as for exists: a subquery that compares with the alias of this query needs a table name of its own
-                    subqueryAlias = subquery.getPersistentEntity().getJavaClass().getSimpleName() + ALIAS;
-                }
-                DetachedCriteria detachedCriteria = toHibernateDetachedCriteria(hibernateQuery, subquery, subqueryAlias);
+                DetachedCriteria detachedCriteria = toHibernateDetachedCriteria(hibernateQuery, criterion.getSubquery());
                 return Subqueries.notExists(detachedCriteria);
             }
         });

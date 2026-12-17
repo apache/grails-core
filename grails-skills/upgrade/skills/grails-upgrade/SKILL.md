@@ -1044,11 +1044,9 @@ Grails 7.0.18 manages Log4j 2.25.6, which changes the Java serialized form of `L
 
 ## A `where` query that compares a property of an alias the query cannot write
 
-A comparison that names an alias of a class (`def t = Team`), such as `t.club.id == id`, now keeps the criterion in either order. On Hibernate 5 a path through a to-one association to another property, such as `name == t.club.name`, used to fail when the query was built, with a Groovy `MissingPropertyException`, and now joins the association in the enclosing query (a left join). A path through a collection (`t.players.name`) still fails there. An alias of a property (`def c = club`) is written on the association as it always was. One the query cannot write, such as `t.club.id == someLocal` or `t.club == c` for `def c = Club`, used to be left out of the query without a message and now stops compilation with `Cannot write the comparison`.
+A comparison that names an alias of a class (`def t = Team`), such as `t.club.id == id`, now keeps the criterion in either order. On Hibernate 5 a path through a to-one association to another property, such as `name == t.club.name`, used to fail with `could not resolve property` and now joins the association in the enclosing query (a left join). A path through a collection (`t.players.name`) still fails there. An alias of a property (`def c = club`) is written on the association as it always was. One the query cannot write, such as `t.club.id == someLocal` or `t.club == c` for `def c = Club`, used to be left out of the query without a message and now stops compilation with `Cannot write the comparison`.
 
 - Search the `where` queries that declare an alias for a comparison of an alias path with a local variable, and compare with a property of the queried class or move the condition into a subquery.
-- A subquery of `avg`, `max`, `min`, `sum` or `count` that compares with an alias of the enclosing query, as in `rank > avg(rank).of { club == t.club }`, compared a column with itself and returned rows it should leave out. It has an alias of its own now, as the subquery of `exists` has, and so has a `notExists` subquery that compares with the alias; check the rows of such queries. A subquery that names no alias of the enclosing query is unchanged, and so is one inside a conjunction, disjunction or negation, which still names its table `this_`.
-
 # After the Upgrade
 
 ## Verification Checklist
@@ -1070,4 +1068,10 @@ Run verification through public application behavior, not only compilation.
 - Run the functional tests with a container runtime available when they extend `ContainerGebSpec`.
 - With the Spring Security REST plugin, exercise an OAuth login that passes a `callback` parameter, and with encrypted JWTs a login, a token refresh and a request with a token issued before the upgrade, which must be rejected.
 - With Micronaut, confirm that the build applies `grails-micronaut-bom` as `enforcedPlatform` and that `java -jar` starts the packaged application.
+
+## A `where` query that compares a property of an alias the query cannot write
+
+A comparison that names an alias of a class (`def t = Team`), such as `t.club.id == id`, now keeps the criterion in either order. On Hibernate 5 a path through a to-one association to another property, such as `name == t.club.name`, used to fail with `could not resolve property` and now joins the association in the enclosing query (a left join). A path through a collection (`t.players.name`) still fails there. An alias of a property (`def c = club`) is written on the association as it always was. One the query cannot write, such as `t.club.id == someLocal` or `t.club == c` for `def c = Club`, used to be left out of the query without a message and now stops compilation with `Cannot write the comparison`.
+
+- Search the `where` queries that declare an alias for a comparison of an alias path with a local variable, and compare with a property of the queried class or move the condition into a subquery.
 
