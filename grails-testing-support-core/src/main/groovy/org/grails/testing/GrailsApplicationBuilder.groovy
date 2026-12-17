@@ -21,7 +21,6 @@ package org.grails.testing
 
 import java.lang.annotation.Annotation
 import java.lang.reflect.Method
-import java.util.Comparator
 
 import groovy.transform.CompileDynamic
 import groovy.transform.CompileStatic
