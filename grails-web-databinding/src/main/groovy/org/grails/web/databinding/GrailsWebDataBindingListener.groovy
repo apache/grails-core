@@ -20,8 +20,10 @@ package org.grails.web.databinding
 
 import groovy.transform.CompileStatic
 
+import org.springframework.beans.ConfigurablePropertyAccessor
 import org.springframework.context.MessageSource
 import org.springframework.context.i18n.LocaleContextHolder
+import org.springframework.validation.AbstractPropertyBindingResult
 import org.springframework.validation.BindingResult
 import org.springframework.validation.FieldError
 
@@ -49,12 +51,26 @@ class GrailsWebDataBindingListener extends DataBindingListenerAdapter {
             className + '.' + propertyName + '.typeMismatch',
             classAsPropertyName + '.' + propertyName + '.typeMismatch.error',
             classAsPropertyName + '.' + propertyName + '.typeMismatch',
-            bindingResult.resolveMessageCodes('typeMismatch', propertyName),
+            resolveMessageCodesWithoutAutoGrow(bindingResult, 'typeMismatch', propertyName),
         ].flatten() as String[]
         Object[] args = [getPropertyName(className, classAsPropertyName, propertyName)] as Object[]
         def defaultMessage = error.cause?.message ?: 'Data Binding Failed'
         def fieldError = new FieldError(className, propertyName, error.getRejectedValue(), true, codes, args, defaultMessage)
         bindingResult.addError(fieldError)
+    }
+
+    static String[] resolveMessageCodesWithoutAutoGrow(BindingResult bindingResult, String errorCode, String fieldName) {
+        if (bindingResult instanceof AbstractPropertyBindingResult) {
+            ConfigurablePropertyAccessor accessor = ((AbstractPropertyBindingResult) bindingResult).propertyAccessor
+            boolean previousAutoGrow = accessor.autoGrowNestedPaths
+            accessor.autoGrowNestedPaths = false
+            try {
+                return bindingResult.resolveMessageCodes(errorCode, fieldName)
+            } finally {
+                accessor.autoGrowNestedPaths = previousAutoGrow
+            }
+        }
+        bindingResult.resolveMessageCodes(errorCode, fieldName)
     }
 
     protected String getPropertyName(String className, String classAsPropertyName, String propertyName) {

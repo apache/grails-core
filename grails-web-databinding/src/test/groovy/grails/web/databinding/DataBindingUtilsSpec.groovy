@@ -31,6 +31,8 @@ import grails.databinding.CollectionDataBindingSource
 import grails.databinding.DataBinder
 import grails.databinding.DataBindingSource
 import grails.databinding.SimpleMapDataBindingSource
+import grails.databinding.converters.ValueConverter
+import grails.databinding.events.DataBindingListenerAdapter
 import grails.util.Holders
 import grails.web.mime.MimeTypeResolver
 import org.grails.config.PropertySourcesConfig
@@ -482,6 +484,145 @@ class DataBindingUtilsSpec extends Specification {
         context.close()
     }
 
+    void 'test resolving nested error codes for staged collection elements does not duplicate list items'() {
+        given:
+        def parent = new PlainChildListParentCommand()
+
+        when:
+        def bindingResult = DataBindingUtils.bindObjectToInstance(
+                parent,
+                [children: [[amount: 'abc', note: 'saved']]],
+                ['children.amount', 'children.note'],
+                [],
+                null)
+
+        then:
+        parent.children.size() == 1
+        parent.children[0].note == 'saved'
+        parent.children[0].amount == null
+        bindingResult != null
+        bindingResult.hasFieldErrors('children[0].amount')
+    }
+
+    void 'test independent reentrant bind inside a listener does not contaminate outer binding result'() {
+        given:
+        def childResult = null
+        def binder = new GrailsWebDataBinder(null)
+        binder.listeners << new DataBindingListenerAdapter() {
+            @Override
+            boolean supports(Class<?> clazz) {
+                clazz == ErrorAwareParentCommand
+            }
+
+            @Override
+            Boolean beforeBinding(Object target, Object errors) {
+                childResult = DataBindingUtils.bindObjectToInstance(
+                        new PlainChildCommand(), [amount: 'abc'], ['amount'], [], null)
+                true
+            }
+        }
+        def context = createContext([(DataBindingUtils.DATA_BINDER_BEAN_NAME): binder])
+        def application = Stub(GrailsApplication) {
+            getMainContext() >> context
+            getMappingContext() >> Stub(MappingContext)
+        }
+        Holders.setGrailsApplication(application)
+        def parent = new ErrorAwareParentCommand()
+
+        when:
+        def parentResult = DataBindingUtils.bindObjectToInstance(
+                parent, [note: 'saved'], ['note'], [], null)
+
+        then:
+        parent.note == 'saved'
+        parentResult == null
+        parent.errors == null || !parent.errors.hasErrors()
+        childResult != null
+        childResult.hasFieldErrors('amount')
+
+        cleanup:
+        context.close()
+    }
+
+    void 'test independent reentrant two-arg bind inside a property listener or converter does not contaminate outer result'() {
+        given:
+        def binder = new GrailsWebDataBinder(null)
+        def listenerChild = new PlainChildCommand()
+        def converterChild = new PlainChildCommand()
+        binder.listeners << new DataBindingListenerAdapter() {
+            @Override
+            boolean supports(Class<?> clazz) {
+                clazz == ErrorAwareParentCommand
+            }
+
+            @Override
+            Boolean beforeBinding(Object target, String propertyName, Object value, Object errors) {
+                if (propertyName == 'note') {
+                    binder.bind(listenerChild, new SimpleMapDataBindingSource([amount: 'abc']))
+                }
+                true
+            }
+        }
+        binder.registerConverter(new ValueConverter() {
+            @Override
+            boolean canConvert(Object value) {
+                value instanceof String && value == 'trigger-converter'
+            }
+
+            @Override
+            Object convert(Object value) {
+                binder.bind(converterChild, new SimpleMapDataBindingSource([amount: 'xyz']))
+                42.5G
+            }
+
+            @Override
+            Class<?> getTargetType() {
+                BigDecimal
+            }
+        })
+        def context = createContext([(DataBindingUtils.DATA_BINDER_BEAN_NAME): binder])
+        def application = Stub(GrailsApplication) {
+            getMainContext() >> context
+            getMappingContext() >> Stub(MappingContext)
+        }
+        Holders.setGrailsApplication(application)
+        def parent = new ErrorAwareParentCommand()
+
+        when:
+        def parentResult = DataBindingUtils.bindObjectToInstance(
+                parent, [note: 'saved', amount: 'trigger-converter'], ['note', 'amount'], [], null)
+
+        then:
+        parent.note == 'saved'
+        parent.amount == 42.5G
+        parentResult == null
+        parent.errors == null || !parent.errors.hasErrors()
+        listenerChild.amount == null
+        converterChild.amount == null
+
+        cleanup:
+        context.close()
+    }
+
+    void 'test failed indexed conversion does not auto-grow a blank list element'() {
+        given:
+        def parent = new PlainChildListParentCommand()
+
+        when:
+        def bindingResult = DataBindingUtils.bindObjectToInstance(
+                parent,
+                ['children[0]': 'oops', note: 'saved'],
+                ['children', 'note'],
+                [],
+                null)
+
+        then:
+        parent.children.isEmpty()
+        parent.note == 'saved'
+        bindingResult != null
+        bindingResult.hasFieldErrors('children[0]')
+    }
+
     private static StaticApplicationContext createContext(Map<String, Object> beans) {
         def context = new StaticApplicationContext()
         context.refresh()
@@ -582,6 +723,8 @@ class ErrorAwareIndexedCommand {
 class ErrorAwareParentCommand {
 
     Errors errors
+    String note
+    BigDecimal amount
     PlainIndexedCommand child
     List<PlainIndexedCommand> children
 }
@@ -589,4 +732,16 @@ class ErrorAwareParentCommand {
 class PlainParentCommand {
 
     PlainIndexedCommand child
+}
+
+class PlainChildCommand {
+
+    BigDecimal amount
+    String note
+}
+
+class PlainChildListParentCommand {
+
+    List<PlainChildCommand> children = []
+    String note
 }
