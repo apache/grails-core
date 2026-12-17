@@ -20,6 +20,9 @@ package org.apache.grails.core.aot;
 
 import java.lang.annotation.Annotation;
 import java.lang.reflect.AnnotatedElement;
+import java.lang.reflect.Field;
+import java.lang.reflect.Method;
+import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -193,8 +196,10 @@ public class BeanReflectionBeanFactoryInitializationAotProcessor implements Bean
     }
 
     private static void register(ReflectionHints reflection, Class<?> beanClass, int access) {
-        TypeReference typeReference = beanClass.getCanonicalName() != null ?
-                TypeReference.of(beanClass) : TypeReference.of(beanClass.getName());
+        TypeReference typeReference = typeReferenceOf(beanClass);
+        if (typeReference == null) {
+            return;
+        }
         if (access == CREATED) {
             reflection.registerType(typeReference, MemberCategory.INVOKE_DECLARED_CONSTRUCTORS,
                     MemberCategory.INVOKE_PUBLIC_METHODS);
@@ -203,13 +208,55 @@ public class BeanReflectionBeanFactoryInitializationAotProcessor implements Bean
             reflection.registerType(typeReference, MemberCategory.INVOKE_PUBLIC_METHODS);
         }
         try {
-            ReflectionUtils.doWithMethods(beanClass, method -> reflection.registerMethod(method, ExecutableMode.INVOKE),
+            ReflectionUtils.doWithMethods(beanClass, method -> registerMethod(reflection, method),
                     BeanReflectionBeanFactoryInitializationAotProcessor::isInjectionPoint);
-            ReflectionUtils.doWithFields(beanClass, reflection::registerField,
+            ReflectionUtils.doWithFields(beanClass, field -> registerField(reflection, field),
                     BeanReflectionBeanFactoryInitializationAotProcessor::isInjectionPoint);
         }
         catch (LinkageError ex) {
             // a member naming a class that is absent here cannot be injected here either
+        }
+    }
+
+    @Nullable
+    private static TypeReference typeReferenceOf(Class<?> type) {
+        Class<?> component = type;
+        while (component.isArray()) {
+            component = component.getComponentType();
+        }
+        if (component.isHidden()) {
+            return null;
+        }
+        if (type.getCanonicalName() != null) {
+            return TypeReference.of(type);
+        }
+        if (type.isArray()) {
+            return null;
+        }
+        return TypeReference.of(type.getName());
+    }
+
+    private static void registerMethod(ReflectionHints reflection, Method method) {
+        TypeReference declaringType = typeReferenceOf(method.getDeclaringClass());
+        if (declaringType == null) {
+            return;
+        }
+        List<TypeReference> parameterTypes = new ArrayList<>(method.getParameterCount());
+        for (Class<?> parameterType : method.getParameterTypes()) {
+            TypeReference parameterReference = typeReferenceOf(parameterType);
+            if (parameterReference == null) {
+                return;
+            }
+            parameterTypes.add(parameterReference);
+        }
+        reflection.registerType(declaringType,
+                hint -> hint.withMethod(method.getName(), parameterTypes, ExecutableMode.INVOKE));
+    }
+
+    private static void registerField(ReflectionHints reflection, Field field) {
+        TypeReference declaringType = typeReferenceOf(field.getDeclaringClass());
+        if (declaringType != null) {
+            reflection.registerType(declaringType, hint -> hint.withField(field.getName()));
         }
     }
 

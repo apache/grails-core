@@ -18,17 +18,21 @@
  */
 package org.apache.grails.core.aot
 
+import java.util.function.Function
+
 import org.springframework.aot.generate.DefaultGenerationContext
 import org.springframework.aot.generate.InMemoryGeneratedFiles
 import org.springframework.aot.generate.NameGenerator
 import org.springframework.aot.hint.MemberCategory
 import org.springframework.aot.hint.RuntimeHints
+import org.springframework.aot.hint.TypeReference
 import org.springframework.aot.hint.predicate.RuntimeHintsPredicates
 import org.springframework.beans.factory.BeanRegistrar
 import org.springframework.beans.factory.BeanRegistry
 import org.springframework.beans.factory.annotation.Autowired
 import org.springframework.beans.factory.annotation.Value
 import org.springframework.beans.factory.aot.BeanFactoryInitializationCode
+import org.springframework.beans.factory.aot.BeanRegistrationAotProcessor
 import org.springframework.beans.factory.support.AbstractBeanDefinition
 import org.springframework.beans.factory.support.BeanRegistryAdapter
 import org.springframework.beans.factory.support.GenericBeanDefinition
@@ -210,6 +214,53 @@ class BeanReflectionBeanFactoryInitializationAotProcessorSpec extends Specificat
         then:
             RuntimeHintsPredicates.reflection().onMethodInvocation(UnannotatedSetterFixture, 'setCollaborator').test(hints)
             !registered(hints, UnannotatedSetterFixture, MemberCategory.INVOKE_DECLARED_CONSTRUCTORS)
+    }
+
+    void 'an anonymous by-name class registers both public setters and annotated members via binary-name TypeReference'() {
+        given:
+            InterfaceFixture anonymous = new InterfaceFixture() {
+                String dep
+
+                @Autowired
+                private String secondary
+
+                @Autowired
+                void injectExtra(String extra) {
+                }
+            }
+            Class<?> anonymousClass = anonymous.getClass()
+            RootBeanDefinition definition = new RootBeanDefinition(anonymousClass)
+            definition.autowireMode = AbstractBeanDefinition.AUTOWIRE_BY_NAME
+            definition.instanceSupplier = { anonymous }
+            context.registerBeanDefinition('anonymousByName', definition)
+
+        when:
+            def hints = hints()
+
+        then: 'binary-name TypeReference is used without throwing on null canonicalName'
+            anonymousClass.canonicalName == null
+            RuntimeHintsPredicates.reflection().onType(TypeReference.of(anonymousClass.name))
+                    .withMemberCategories(MemberCategory.INVOKE_PUBLIC_METHODS).test(hints)
+            hints.reflection().getTypeHint(TypeReference.of(anonymousClass.name))?.fields()?.any { it.name == 'secondary' }
+            hints.reflection().getTypeHint(TypeReference.of(anonymousClass.name))?.methods()?.any { it.name == 'injectExtra' }
+    }
+
+    void 'a hidden lambda bean class is skipped without throwing during reflection hint registration'() {
+        given:
+            Function<Object, Object> lambda = Function.identity()
+            Class<?> hiddenClass = lambda.getClass()
+            RootBeanDefinition definition = new RootBeanDefinition(hiddenClass)
+            definition.instanceSupplier = { lambda }
+            definition.setAttribute(BeanRegistrationAotProcessor.IGNORE_REGISTRATION_ATTRIBUTE, Boolean.TRUE)
+            context.registerBeanDefinition('hiddenLambda', definition)
+            context.registerBean('ordinary', DeclaredByClassFixture)
+
+        when:
+            def hints = hints()
+
+        then:
+            hiddenClass.isHidden()
+            registered(hints, DeclaredByClassFixture, MemberCategory.INVOKE_DECLARED_CONSTRUCTORS, MemberCategory.INVOKE_PUBLIC_METHODS)
     }
 
     void 'a context with no beans contributes nothing'() {
