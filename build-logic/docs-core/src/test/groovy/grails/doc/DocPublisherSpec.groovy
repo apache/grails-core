@@ -240,6 +240,12 @@ class DocPublisherSpec extends Specification {
         and: 'a page does not show the file its section includes by a relative path'
         !new File(pagesDir, 'third.html').text.contains('Content a section includes by a relative path')
 
+        and: 'the single page shows the same'
+        final single = new File(pagesDir, 'single.html').text
+        single.contains('Nested content')
+        single.contains('Shared content')
+        !single.contains('Content a section includes by a relative path')
+
         and: 'only the files that no page of the guide includes are reported as missing from the table of contents'
         warnings as Set == [
             "No TOC entry found for 'third/part.adoc'",
