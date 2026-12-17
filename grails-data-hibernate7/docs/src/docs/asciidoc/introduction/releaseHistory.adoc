@@ -17,9 +17,6 @@ specific language governing permissions and limitations
 under the License.
 ////
 
-[[introduction-releaseHistory]]
-== Release History
-
 ==== GORM for Hibernate 7 (Grails {grailsMajorVersion}.x)
 
 GORM for Hibernate 7 is a new integration module shipping with Grails {grailsMajorVersion}.x that targets Hibernate ORM 7.x and Jakarta EE 10.
