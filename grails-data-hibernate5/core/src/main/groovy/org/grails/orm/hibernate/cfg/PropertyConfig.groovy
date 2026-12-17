@@ -460,15 +460,9 @@ class PropertyConfig extends Property {
         pc.fetch = fetchMode
         pc.indexColumn = indexColumn != null ? (PropertyConfig) indexColumn.clone() : null
         pc.cache = cache != null ? cache.clone() : cache
-        pc.joinTable = joinTable != null ? joinTable.clone() : null
+        pc.joinTable = joinTable.clone()
         if (typeParams != null) {
-            // the entries themselves are copied, as the defaults of a Properties are not read by putAll
-            Properties copy = new Properties()
-            for (String key in typeParams.stringPropertyNames()) {
-                copy.setProperty(key, typeParams.getProperty(key))
-            }
-            copy.putAll(typeParams)
-            pc.typeParams = copy
+            pc.typeParams = new Properties(typeParams)
         }
 
         List newColumns = new ArrayList<ColumnConfig>(columns.size())
