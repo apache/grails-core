@@ -28,6 +28,8 @@ import grails.util.BuildSettings
 import grails.plugin.scaffolding.annotation.Scaffold
 import org.apache.grails.core.testing.support.LogCapture
 import org.apache.grails.scaffolding.ScaffoldedPages
+import org.apache.grails.web.layout.GroovyPageLayoutFinder
+import org.apache.grails.web.layout.SpringMVCViewDecorator
 import org.grails.gsp.GroovyPageTemplate
 import org.grails.gsp.GroovyPagesTemplateEngine
 import org.grails.gsp.io.GroovyPageScriptSource
@@ -39,9 +41,13 @@ import org.springframework.aot.AotDetector
 import org.springframework.core.io.ByteArrayResource
 import org.springframework.core.io.Resource
 import org.springframework.core.io.ResourceLoader
+import org.springframework.mock.web.MockHttpServletRequest
+import org.springframework.mock.web.MockHttpServletResponse
+import org.springframework.mock.web.MockServletContext
 import org.springframework.web.context.request.RequestContextHolder
 import org.springframework.web.context.support.StaticWebApplicationContext
 import org.springframework.web.servlet.View
+import org.springframework.web.servlet.view.InternalResourceView
 import spock.lang.Specification
 
 class ScaffoldingViewResolverSpec extends Specification {
@@ -78,6 +84,7 @@ class ScaffoldingViewResolverSpec extends Specification {
         context.servletContext = Stub(jakarta.servlet.ServletContext) {
             getInitParameterNames() >> Collections.emptyEnumeration()
             getAttributeNames() >> Collections.emptyEnumeration()
+            getResource(_ as String) >> null
         }
         context.refresh()
         resolver.applicationContext = context
@@ -304,6 +311,144 @@ class ScaffoldingViewResolverSpec extends Specification {
         then:
         view instanceof GroovyPageView
         (view as GroovyPageView).url == '/admin/admin/list.gsp'
+    }
+
+    void "a relative SiteMesh decorator targeting the controller directory is preserved when a matching namespace template exists"() {
+        given: 'a real request bound to GrailsWebRequest and GroovyPageLayoutFinder resolving ../event/main'
+        MockHttpServletRequest httpRequest = new MockHttpServletRequest()
+        MockHttpServletResponse httpResponse = new MockHttpServletResponse()
+        MockServletContext servletContext = new MockServletContext()
+        GrailsWebRequest realWebRequest = Stub(GrailsWebRequest, constructorArgs: [httpRequest, httpResponse, servletContext]) {
+            getControllerClass() >> mockControllerClass
+            getAttributes() >> Stub(GrailsApplicationAttributes) {
+                getController(_) >> null
+            }
+        }
+        RequestContextHolder.setRequestAttributes(realWebRequest)
+
+        mockControllerClass.clazz >> TestScaffoldController
+        mockControllerClass.logicalPropertyName >> 'event'
+        mockControllerClass.getPropertyValue('scaffold') >> TestDomain
+        mockControllerClass.namespace >> TEST_NAMESPACE
+        mockPageLocator.resolveViewFormat(_ as String) >> { String name -> name }
+        resolver.resourceLoader = templates('admin/main': 'admin main ${className}')
+        String scaffoldedMain = pageFor('admin/main', 'admin main ${className}')
+        mockPageLocator.findPage(scaffoldedMain) >> Stub(GroovyPageScriptSource)
+
+        def decoratorPage = Stub(GroovyPageScriptSource) {
+            getURI() >> '/event/main.gsp'
+        }
+        mockPageLocator.findView(_, '/event/main') >> decoratorPage
+        mockPageLocator.findViewByPath('/event/main') >> decoratorPage
+
+        GroovyPageLayoutFinder layoutFinder = new GroovyPageLayoutFinder()
+        layoutFinder.cacheEnabled = false
+        layoutFinder.viewResolver = resolver
+
+        when: 'SiteMesh resolves relative layout ../event/main normalized to /event/main'
+        SpringMVCViewDecorator decorator = layoutFinder.getNamedDecorator(httpRequest, '../event/main') as SpringMVCViewDecorator
+
+        then: 'the declared decorator GSP is preserved rather than replaced by the scaffold template'
+        decorator != null
+        decorator.view instanceof GroovyPageView
+        (decorator.view as GroovyPageView).url == '/event/main.gsp'
+    }
+
+    void "with JSTL fallback enabled a namespaced controller still uses its namespace template when no GSP or JSP exists"() {
+        given:
+        resolver.resolveJspView = true
+        resolver.prefix = '/WEB-INF/grails-app/views'
+        resolver.suffix = '.jsp'
+        String namespaced = namespacedControllerWithTemplates()
+        mockWebRequest.attributes >> Stub(GrailsApplicationAttributes) {
+            getController(_) >> null
+        }
+        mockPageLocator.findViewByPath(_) >> null
+
+        when:
+        def view = resolver.resolveViewName(LIST_VIEW_NAME, Locale.ENGLISH)
+
+        then:
+        view instanceof GroovyPageView
+        (view as GroovyPageView).url == namespaced
+    }
+
+    void "with JSTL fallback enabled an explicit shared view is not replaced by a namespace template"() {
+        given:
+        resolver.resolveJspView = true
+        resolver.prefix = '/WEB-INF/grails-app/views'
+        resolver.suffix = '.jsp'
+        namespacedControllerWithTemplates()
+        mockWebRequest.attributes >> Stub(GrailsApplicationAttributes) {
+            getController(_) >> null
+        }
+        mockPageLocator.findViewByPath(_) >> null
+
+        when:
+        def view = resolver.resolveViewName('/shared/list', Locale.ENGLISH)
+
+        then:
+        view instanceof InternalResourceView
+        !(view instanceof GroovyPageView)
+    }
+
+    void "with JSTL fallback enabled a declared namespace JSP is preserved over a namespace scaffold template"() {
+        given:
+        context = new StaticWebApplicationContext()
+        context.servletContext = Stub(jakarta.servlet.ServletContext) {
+            getInitParameterNames() >> Collections.emptyEnumeration()
+            getAttributeNames() >> Collections.emptyEnumeration()
+            getResource('/WEB-INF/grails-app/views/admin/event/list.jsp') >> new URL('file:/admin/event/list.jsp')
+        }
+        context.refresh()
+        resolver = new ScaffoldingViewResolver()
+        resolver.groovyPageLocator = mockPageLocator
+        resolver.templateEngine = mockTemplateEngine
+        resolver.applicationContext = context
+        resolver.resolveJspView = true
+        resolver.prefix = '/WEB-INF/grails-app/views/admin'
+        resolver.suffix = '.jsp'
+        namespacedControllerWithTemplates()
+        mockWebRequest.attributes >> Stub(GrailsApplicationAttributes) {
+            getController(_) >> null
+        }
+        mockPageLocator.findViewByPath(_) >> null
+
+        when:
+        def view = resolver.resolveViewName(LIST_VIEW_NAME, Locale.ENGLISH)
+
+        then:
+        view instanceof InternalResourceView
+        !(view instanceof GroovyPageView)
+        (view as InternalResourceView).url == '/WEB-INF/grails-app/views/admin/event/list.jsp'
+    }
+
+    void "on the JVM replacing a controller fallback view dispatches through the protected three-argument tryGenerateScaffoldedView hook"() {
+        given:
+        boolean hookInvoked = false
+        View customView = Mock(View)
+        resolver = new ScaffoldingViewResolver() {
+            @Override
+            protected View tryGenerateScaffoldedView(String viewName, GrailsControllerClass controllerClass,
+                    Closure<List<String>> templatePaths) {
+                hookInvoked = true
+                return customView
+            }
+        }
+        resolver.groovyPageLocator = mockPageLocator
+        resolver.templateEngine = mockTemplateEngine
+        resolver.applicationContext = context
+        setupScaffoldController(TestScaffoldController, TestDomain)
+        setupNamespaceController()
+        mockPageLocator.resolveViewFormat(_ as String) >> { String name -> name }
+        declaredView('/event/list.gsp')
+
+        when:
+        View view = resolver.resolveViewName(LIST_VIEW_NAME, Locale.ENGLISH)
+
+        then:
+        hookInvoked
+        view.is(customView)
     }
 
     void "test scaffold value cache stores null values for non-scaffold controllers"() {

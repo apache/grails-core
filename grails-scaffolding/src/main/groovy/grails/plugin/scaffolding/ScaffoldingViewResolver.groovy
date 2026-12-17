@@ -34,6 +34,7 @@ import org.springframework.core.io.Resource
 import org.springframework.core.io.ResourceLoader
 import org.springframework.core.io.UrlResource
 import org.springframework.web.servlet.View
+import org.springframework.web.servlet.view.AbstractUrlBasedView
 
 import grails.codegen.model.ModelBuilder
 import grails.core.GrailsControllerClass
@@ -46,6 +47,7 @@ import org.grails.gsp.io.GroovyPageScriptSource
 import org.grails.web.servlet.mvc.GrailsWebRequest
 import org.grails.web.servlet.view.GroovyPageView
 import org.grails.web.servlet.view.GroovyPageViewResolver
+import org.grails.web.util.WebUtils
 
 /**
  * @author Graeme Rocher
@@ -177,55 +179,90 @@ class ScaffoldingViewResolver extends GroovyPageViewResolver implements Resource
     @Override
     protected View loadView(String viewName, Locale locale) throws Exception {
         def view = super.loadView(viewName, locale)
+        GrailsWebRequest webRequest = GrailsWebRequest.lookup()
+
+        if (isResolvingLayout(webRequest)) {
+            return view
+        }
 
         if (view != null) {
             if (!enableNamespaceViewDefaults) {
                 return view
             }
 
-            GrailsWebRequest webRequest = GrailsWebRequest.lookup()
             def controllerClass = webRequest?.controllerClass
             if (controllerClass?.namespace &&
                     isNonNamespacedControllerFallbackView(viewName, view, controllerClass, webRequest)) {
                 String normalizedViewName = viewName.endsWith(GSP_SUFFIX) ?
                         viewName.substring(0, viewName.length() - GSP_SUFFIX.length()) : viewName
-                return tryGenerateScaffoldedView(normalizedViewName, controllerClass, !inNativeImage()) { String shortViewName ->
+                Closure<List<String>> paths = { String shortViewName ->
                     // Only check namespace-specific template
                     ["${controllerClass.namespace}/${shortViewName}".toString()]
-                } ?: view
+                }
+                return (inNativeImage() ?
+                        tryGenerateScaffoldedView(normalizedViewName, controllerClass, false, paths) :
+                        tryGenerateScaffoldedView(normalizedViewName, controllerClass, paths)) ?: view
             }
             return view
         }
 
-        return tryGenerateScaffoldedView(viewName, GrailsWebRequest.lookup()?.controllerClass)
+        return tryGenerateScaffoldedView(viewName, webRequest?.controllerClass)
+    }
+
+    private static boolean isResolvingLayout(GrailsWebRequest webRequest) {
+        return Boolean.TRUE == webRequest?.request?.getAttribute(WebUtils.RESOLVING_LAYOUT_ATTRIBUTE)
     }
 
     /**
-     * Whether {@code view} is a non-namespaced fallback GSP belonging to the current controller
-     * itself, rather than a namespace-specific view, an explicitly selected shared view, a view in
-     * another directory, or a layout decorator.
+     * Whether {@code view} is a non-namespaced fallback view belonging to the current controller
+     * itself (or an unresolved synthetic JSP fallback for an eligible controller request), rather
+     * than a namespace-specific view, an explicitly selected shared view, a view in another
+     * directory, or a layout decorator.
      */
     private boolean isNonNamespacedControllerFallbackView(String viewName, View view,
             GrailsControllerClass controllerClass, GrailsWebRequest webRequest) {
-        if (!(view instanceof GroovyPageView)) {
-            return false
-        }
-        String url = ((GroovyPageView) view).url
-        if (!url) {
-            return false
-        }
         String controllerName = controllerClass.logicalPropertyName ?: webRequest?.controllerName
         String shortName = controllerShortViewName(viewName, controllerName)
         if (shortName == null) {
             return false
         }
-        String relativePath = stripViewLocationPrefix(url)
-        String expectedPath = "/${controllerName}/${shortName}${GSP_SUFFIX}"
-        if (relativePath == expectedPath) {
-            return true
+        if (view instanceof GroovyPageView) {
+            String url = ((GroovyPageView) view).url
+            if (!url) {
+                return false
+            }
+            String relativePath = stripViewLocationPrefix(url)
+            String expectedPath = "/${controllerName}/${shortName}${GSP_SUFFIX}"
+            if (relativePath == expectedPath) {
+                return true
+            }
+            String formattedShortName = groovyPageLocator?.resolveViewFormat(shortName)
+            return formattedShortName != null && relativePath == "/${controllerName}/${formattedShortName}${GSP_SUFFIX}"
         }
-        String formattedShortName = groovyPageLocator?.resolveViewFormat(shortName)
-        return formattedShortName != null && relativePath == "/${controllerName}/${formattedShortName}${GSP_SUFFIX}"
+        if (view instanceof AbstractUrlBasedView) {
+            String url = ((AbstractUrlBasedView) view).url
+            if (!jspResourceExists(url)) {
+                return true
+            }
+            String relativePath = stripViewLocationPrefix(url)
+            return relativePath == "/${controllerName}/${shortName}${JSP_SUFFIX}"
+        }
+        return false
+    }
+
+    private boolean jspResourceExists(String url) {
+        if (!url) {
+            return false
+        }
+        try {
+            if (getServletContext()?.getResource(url) != null) {
+                return true
+            }
+        } catch (MalformedURLException ignored) {
+            // Invalid servlet resource path cannot match an existing JSP resource
+        }
+        Resource resource = getApplicationContext()?.getResource(url)
+        return resource != null && resource.exists()
     }
 
     private static String controllerShortViewName(String viewName, String controllerName) {
