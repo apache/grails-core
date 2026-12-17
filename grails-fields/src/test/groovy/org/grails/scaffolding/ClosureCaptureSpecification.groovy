@@ -28,7 +28,8 @@ abstract class ClosureCaptureSpecification extends Specification {
 
     protected ClosureCapture getClosureCapture(Closure closure) {
         ClosureCapture closureCapture = new ClosureCapture()
-        closure.resolveStrategy = Closure.DELEGATE_FIRST
+        // Like DomainMarkupRendererImpl.outputMarkupContent, keep the closure's default resolve strategy, owner first:
+        // the methods of the renderer that the closure calls, such as getLabelText, are not elements of the markup
         closure.delegate = closureCapture
         closure.call()
         closureCapture
