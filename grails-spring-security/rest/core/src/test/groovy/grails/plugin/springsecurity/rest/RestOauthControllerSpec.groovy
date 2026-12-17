@@ -469,7 +469,7 @@ class RestOauthControllerSpec extends Specification implements TokenGeneratorSup
         response.text == 'rendered json'
     }
 
-    void "an encrypted refresh token whose claims are not signed is forbidden"() {
+    void "a refresh token forged with the public key gets no access token"() {
         given:
         final tokenGenerator = useEncryptedJwt()
         final claims = new JWTClaimsSet.Builder()

@@ -133,6 +133,16 @@ return Book.list(max:safeMax)
 ----
 
 
+[[encryptedTokens]]
+==== Tokens that are encrypted but not signed
+
+Encryption keeps the content of a token secret, but it does not show who made the token. With public-key encryption, anyone who has the public key can make a token that decrypts correctly, and a public key is not kept secret like a private key. A token that grants access must therefore carry a signature that only the application can make, and the application must verify the signature before it uses anything from the token.
+
+With `grails.plugin.springsecurity.rest.token.storage.jwt.useEncryptedJwt` enabled, the Spring Security REST plugin signs the claims with the RSA private key before it encrypts them with the public key, and rejects an encrypted JWT that does not hold a JWT signed with that private key.
+
+Earlier versions of the plugin, including those released before it became part of Grails, only encrypted the claims, and accepted any JWT that decrypted with the private key. Anyone who had the public key could therefore make an access token for any username with any roles, or a refresh token that the plugin exchanged for an access token of an existing user. The plugin also deserialized the Java object in the `principal` claim of such a token, so a token could make the application deserialize an object of the sender's choosing, which can run code when a suitable class is on the classpath. Applications that use signed JWTs, the default, were not affected.
+
+
 ==== Guessable IDs
 
 
