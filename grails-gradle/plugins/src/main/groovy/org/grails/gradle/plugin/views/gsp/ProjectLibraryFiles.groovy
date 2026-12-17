@@ -75,14 +75,15 @@ class ProjectLibraryFiles {
     /**
      * What a class that can run while a page is compiled names among its constants: the syntax tree it
      * works on, the annotation that marks a transformation or the one that applies it, the Grails
-     * injectors, or a type checking extension. Trait injectors and artefact handlers are not among
-     * them: a page is compiled from a source that is no file of a Grails project, which neither is
-     * applied to.
+     * injectors, a Groovy annotation collector, or a type checking extension. Trait injectors and
+     * artefact handlers are not among them: a page is compiled from a source that is no file of a
+     * Grails project, which neither is applied to.
      */
     private static final List<String> COMPILE_TIME_TYPES = [
             'org/codehaus/groovy/ast/',
             'org/codehaus/groovy/transform/GroovyASTTransformation',
             'grails/compiler/ast/',
+            'groovy/transform/AnnotationCollector',
             'TypeCheckingExtension'
     ]
 
@@ -124,13 +125,14 @@ class ProjectLibraryFiles {
             if (found) {
                 return
             }
-            if (path == TRANSFORMATION_REGISTRATION ||
-                    path == CHARSET_PROVIDER_REGISTRATION ||
-                    isCompilerClass(path, compilerClassPath) ||
-                    isGroovyScript(path)) {
+            String logicalPath = stripMultiReleasePrefix(path)
+            if (logicalPath == TRANSFORMATION_REGISTRATION ||
+                    logicalPath == CHARSET_PROVIDER_REGISTRATION ||
+                    (compilerClassPath != null && logicalPath == compilerClassPath) ||
+                    isGroovyScript(logicalPath)) {
                 found = true
             }
-            else if (EXTENSION_MODULE_DESCRIPTORS.contains(path)) {
+            else if (EXTENSION_MODULE_DESCRIPTORS.contains(logicalPath)) {
                 found = declaresModuleFactory(content)
             }
             else if (path.endsWith('.class')) {
@@ -145,18 +147,14 @@ class ProjectLibraryFiles {
         found
     }
 
-    private static boolean isCompilerClass(String path, String compilerClassPath) {
-        if (compilerClassPath == null) {
-            return false
-        }
-        if (path == compilerClassPath) {
-            return true
-        }
+    private static String stripMultiReleasePrefix(String path) {
         if (path.startsWith(MULTI_RELEASE_PREFIX)) {
             int slash = path.indexOf('/', MULTI_RELEASE_PREFIX.length())
-            return slash > MULTI_RELEASE_PREFIX.length() && path.substring(slash + 1) == compilerClassPath
+            if (slash > MULTI_RELEASE_PREFIX.length()) {
+                return path.substring(slash + 1)
+            }
         }
-        false
+        path
     }
 
     private static boolean isGroovyScript(String path) {
@@ -261,7 +259,8 @@ class ProjectLibraryFiles {
                     if ((access & Opcodes.ACC_SYNTHETIC) != 0) {
                         return null
                     }
-                    String header = "${access}:${name}:${descriptor}:${signature ?: ''}:${value ?: ''}".toString()
+                    String constantValue = value != null ? "${value.getClass().name}:${value}" : ''
+                    String header = "${access}:${name}:${descriptor}:${signature ?: ''}:${constantValue}".toString()
                     List<String> annotations = []
                     List<String> targetList = (access & Opcodes.ACC_PRIVATE) != 0 ? privateFields : nonPrivateFields
                     new FieldVisitor(Opcodes.ASM9) {

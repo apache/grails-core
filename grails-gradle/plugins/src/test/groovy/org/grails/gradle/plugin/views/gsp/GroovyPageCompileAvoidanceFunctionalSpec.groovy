@@ -789,8 +789,54 @@ class GroovyPageCompileAvoidanceFunctionalSpec extends GradleSpecification {
         'an aliased TypeChecked import'            | '<%@ page import="groovy.transform.TypeChecked as TC" %><% def bean = new Object() { @TC(extensions=\'checks/rules.txt\') String label() { \'abc\' } } %>'
         'whitespace after @'                       | '<%@ page import="groovy.transform.TypeChecked as TC" %><% def bean = new Object() { @ TC(extensions=\'checks/rules.txt\') String label() { \'abc\' } } %>'
         'a comment between key and ='              | '<%@ page import="groovy.transform.TypeChecked" %><% def bean = new Object() { @TypeChecked(extensions /* shared */ = \'checks/rules.txt\') String label() { \'abc\' } } %>'
-        'a comment in a qualified annotation name' | '<% def bean = new Object() { @groovy.transform. /* shared */ TypeChecked(extensions=\'checks/rules.txt\') String label() { \'abc\' } } %>'
-        'non-ASCII whitespace before ='            | '%{ def bean = new Object() { @groovy.transform.TypeChecked(extensions\u2003=\'checks/rules.txt\') String label() { \'abc\' } } }%'
+        'a comment in a qualified annotation name'      | '<% def bean = new Object() { @groovy.transform. /* shared */ TypeChecked(extensions=\'checks/rules.txt\') String label() { \'abc\' } } %>'
+        'non-ASCII whitespace before ='               | '%{ def bean = new Object() { @groovy.transform.TypeChecked(extensions\u2003=\'checks/rules.txt\') String label() { \'abc\' } } }%'
+        'a line continuation before ='                | '<% def bean = new Object() { @groovy.transform.TypeChecked(extensions \\\n = \'checks/rules.txt\') String label() { \'abc\' } } %>'
+        'an HTML <br> tag before = in a %{ }% block'  | '%{ def bean = new Object() { @groovy.transform.TypeChecked(extensions<br>=\'checks/rules.txt\') String label() { \'abc\' } } }%'
+    }
+
+    def "changing collected annotations on an @AnnotationCollector in a library compiles the pages again"() {
+        given: 'a project library declaring an @AnnotationCollector and a sibling library'
+        projectWithLibraries()
+        write('shelves/src/main/groovy/demo/Rules.groovy', '''
+            package demo
+            import groovy.transform.AnnotationCollector
+            import groovy.transform.CompileStatic
+            @AnnotationCollector
+            @CompileStatic
+            @interface Rules { }
+        ''')
+        write('shelves/src/main/groovy/demo/Helper.groovy', '''
+            package demo
+            class Helper {
+                static String format(Object value) { 'object' }
+                static String format(String value) { 'string' }
+            }
+        ''')
+        compile('compileGroovyPages')
+
+        when: 'only the collected annotation changes from @CompileStatic to @CompileDynamic'
+        write('shelves/src/main/groovy/demo/Rules.groovy', '''
+            package demo
+            import groovy.transform.AnnotationCollector
+            import groovy.transform.CompileDynamic
+            @AnnotationCollector
+            @CompileDynamic
+            @interface Rules { }
+        ''')
+        BuildResult collectorChange = compile('compileGroovyPages')
+
+        then: 'the pages compile again because @AnnotationCollector stores collected annotations in generated helper bytecode'
+        collectorChange.task(':shelves:compileGroovy').outcome == TaskOutcome.SUCCESS
+        collectorChange.task(':compileGroovyPages').outcome == TaskOutcome.SUCCESS
+
+        when: 'a method body changes in a sibling project library'
+        write('stamps/src/main/groovy/Ink.groovy', "class Ink { String colour() { 'red' } }")
+        BuildResult siblingChange = compile('compileGroovyPages')
+
+        then: 'sibling project libraries are also compared by content'
+        siblingChange.task(':stamps:compileGroovy').outcome == TaskOutcome.SUCCESS
+        siblingChange.task(':compileGroovyPages').outcome == TaskOutcome.SUCCESS
     }
 
     def "changing a public method signature on a private nested superclass in a library compiles the pages again"() {

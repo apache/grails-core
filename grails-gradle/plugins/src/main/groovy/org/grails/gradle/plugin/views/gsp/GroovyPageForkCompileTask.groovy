@@ -104,10 +104,7 @@ import org.grails.gradle.plugin.views.ViewCompileOptions
 @CacheableTask
 abstract class GroovyPageForkCompileTask extends AbstractCompile {
 
-    private static final String WS_OR_COMMENT = /(?:[\s\p{IsWhite_Space}\u001C-\u001F]++|\/\*[^*]*+\*+(?:[^\/\*][^*]*+\*+)*\/|\/\/[^\r\n]*+)*+/
-
-    private static final Pattern TYPE_CHECKING_EXTENSIONS = Pattern.compile(
-            /\bextensions\b/ + WS_OR_COMMENT + /=(?!=)/)
+    private static final Pattern TYPE_CHECKING_EXTENSIONS = Pattern.compile(/\bextensions\b/)
 
     @Input
     @Optional

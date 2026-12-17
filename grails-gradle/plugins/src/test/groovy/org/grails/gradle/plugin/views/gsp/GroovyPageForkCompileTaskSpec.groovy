@@ -22,6 +22,8 @@ import java.nio.charset.StandardCharsets
 import java.util.zip.ZipEntry
 import java.util.zip.ZipOutputStream
 
+import groovyjarjarasm.asm.ClassWriter
+import groovyjarjarasm.asm.Opcodes
 import org.gradle.api.Project
 import org.gradle.testfixtures.ProjectBuilder
 import spock.lang.Specification
@@ -139,6 +141,62 @@ class GroovyPageForkCompileTaskSpec extends Specification {
 
         then: 'the library digest changes conservatively'
             after[0] != before[0]
+    }
+
+    void 'a multi-release JAR service registration triggers content digests for sibling libraries'() {
+        given:
+            Project project = ProjectBuilder.builder().withProjectDir(tempDir).build()
+            project.pluginManager.apply('groovy')
+            GroovyPageForkCompileTask task = project.tasks.register('compilePages', GroovyPageForkCompileTask).get()
+            File mrJar = new File(tempDir, 'mr-transform.jar')
+            File siblingJar = new File(tempDir, 'sibling.jar')
+            writeZip(mrJar, [
+                    'META-INF/versions/21/META-INF/services/org.codehaus.groovy.transform.ASTTransformation': 'demo.Transform'.getBytes(StandardCharsets.UTF_8),
+                    'demo/Transform.class': 'v1'.getBytes(StandardCharsets.UTF_8)
+            ])
+            writeZip(siblingJar, [
+                    'example/Helper.class': 'helper-v1'.getBytes(StandardCharsets.UTF_8)
+            ])
+            task.projectLibraries.from(mrJar, siblingJar)
+            task.classpath = project.files(mrJar, siblingJar)
+            List<String> before = task.projectLibraryFiles
+
+        when: 'only class bytes change in the sibling library'
+            writeZip(siblingJar, [
+                    'example/Helper.class': 'helper-v2'.getBytes(StandardCharsets.UTF_8)
+            ])
+            List<String> after = task.projectLibraryFiles
+
+        then: 'the sibling library digest changes'
+            after[0] == before[0]
+            after[1] != before[1]
+    }
+
+    void 'a private field constant value of 0 is distinguished from no constant value'() {
+        given:
+            Project project = ProjectBuilder.builder().withProjectDir(tempDir).build()
+            project.pluginManager.apply('groovy')
+            GroovyPageForkCompileTask task = project.tasks.register('compilePages', GroovyPageForkCompileTask).get()
+            File libJar = new File(tempDir, 'constants.jar')
+            writeZip(libJar, ['demo/Holder.class': classWithPrivateIntField(0)])
+            task.projectLibraries.from(libJar)
+            task.classpath = project.files(libJar)
+            List<String> withZero = task.projectLibraryFiles
+
+        when: 'the constant value is removed while keeping the field descriptor identical'
+            writeZip(libJar, ['demo/Holder.class': classWithPrivateIntField(null)])
+            List<String> withNull = task.projectLibraryFiles
+
+        then: 'the library digest changes'
+            withNull[0] != withZero[0]
+    }
+
+    private static byte[] classWithPrivateIntField(Integer constantValue) {
+        ClassWriter writer = new ClassWriter(0)
+        writer.visit(Opcodes.V21, Opcodes.ACC_PUBLIC, 'demo/Holder', null, 'java/lang/Object', null)
+        writer.visitField(Opcodes.ACC_PRIVATE | Opcodes.ACC_STATIC | Opcodes.ACC_FINAL, 'COUNT', 'I', null, constantValue).visitEnd()
+        writer.visitEnd()
+        writer.toByteArray()
     }
 
     private static void writeZip(File target, Map<String, byte[]> entries) {
