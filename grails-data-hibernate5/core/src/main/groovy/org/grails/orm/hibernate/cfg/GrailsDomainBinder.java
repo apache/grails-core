@@ -570,7 +570,11 @@ public class GrailsDomainBinder implements MetadataContributor {
                 columnName = getDefaultColumnName(bound, sessionFactoryBeanName);
             }
             else {
-                ColumnConfig column = config != null && !config.getColumns().isEmpty() ? config.getColumns().get(0) : null;
+                // An enum without a user type is bound by bindEnumType, which reads only the property's own entry, so a
+                // '*' column does not reach it; any other property takes the column config the binder resolves
+                boolean boundAsEnum = bound.getType().isEnum() && getUserType(bound) == null;
+                ColumnConfig column = !boundAsEnum && config != null && !config.getColumns().isEmpty() ?
+                        config.getColumns().get(0) : null;
                 columnName = getColumnNameForPropertyAndPath(bound, EMPTY_PATH, column, sessionFactoryBeanName);
             }
             return ":tenantId = " + new Column(columnName).getQuotedName();
