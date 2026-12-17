@@ -87,20 +87,22 @@ done
 # If LICENSE or NOTICE refer to a file in the licenses directory (for example
 # "See licenses/LICENSE-MIT.txt for the full license terms." or
 # "For details, see licenses/asm-license.txt."), that file must exist in the cli distribution
-# at the referenced path relative to the distribution root. A reference is licenses/, or
-# ./licenses/, followed by the characters of a path, where it does not go on from a longer
-# path or a URL, so it is also found in quotes or parentheses.
+# at the referenced path relative to the distribution root, as a directory when the reference
+# ends in /. A reference is licenses/, or ./licenses/, followed by the characters of a path,
+# where it does not go on from a longer path or a URL, so it is also found in quotes or
+# parentheses.
 echo "Checking for referenced license files existence..."
 MISSING_REFERENCED_LICENSES=()
 for META_FILE in LICENSE NOTICE; do
   while IFS= read -r REFERENCED_LICENSE; do
     [ -z "${REFERENCED_LICENSE}" ] && continue
-    if [ ! -f "${SRC_DIR}/${REFERENCED_LICENSE}" ]; then
+    if [[ "${REFERENCED_LICENSE}" == */ ]]; then FILE_TEST=-d; else FILE_TEST=-f; fi
+    if [ ! "${FILE_TEST}" "${SRC_DIR}/${REFERENCED_LICENSE}" ]; then
       MISSING_REFERENCED_LICENSES+=("${META_FILE} references '${REFERENCED_LICENSE}' but ${REFERENCED_LICENSE} does not exist")
     else
       echo "✅ Found referenced license file: ${REFERENCED_LICENSE} (from ${META_FILE})"
     fi
-  done < <(grep -oE '(^|[^[:alnum:]_./+-])(\./)?licenses/[[:alnum:]_./+-]*[[:alnum:]_+-]' "${SRC_DIR}/${META_FILE}" | grep -oE 'licenses/.*' | sort -u)
+  done < <(grep -oE '(^|[^[:alnum:]_./+-])(\./)?licenses/[[:alnum:]_./+-]*[[:alnum:]_+-]/?' "${SRC_DIR}/${META_FILE}" | grep -oE 'licenses/.*' | sort -u)
 done
 
 if ((${#MISSING_REFERENCED_LICENSES[@]})); then
