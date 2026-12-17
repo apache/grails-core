@@ -147,6 +147,14 @@ class DynamicFinderTextAfterOperatorSpec extends GrailsDataTckSpec {
         TestEntity.findAllByAgeInList([30], [sort: 'name', order: 'desc'])*.name == ['cat', 'bob', 'ann']
     }
 
+    void "findOrCreateBy with a comparison that finds no match cannot create an instance"() {
+        when:
+        TestEntity.findOrCreateByAgeGreaterThan(99)
+
+        then:
+        thrown(MissingMethodException)
+    }
+
     void "text after Equal is part of the property name, so it never finds the row of the property before it"() {
         given:
         new TestEntity(name: 'Ada').save(flush: true, failOnError: true)
