@@ -33,7 +33,7 @@ public class GrailsUtilTests {
 
     @Test
     public void testGrailsVersion() {
-        assertEquals("8.1.0-SNAPSHOT", GrailsUtil.getGrailsVersion());
+        assertEquals("8.1.1-SNAPSHOT", GrailsUtil.getGrailsVersion());
     }
 
     @AfterEach
