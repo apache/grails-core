@@ -45,7 +45,6 @@ import grails.core.GrailsApplication;
 import grails.databinding.CollectionDataBindingSource;
 import grails.databinding.DataBinder;
 import grails.databinding.DataBindingSource;
-import grails.databinding.events.DataBindingListenerAdapter;
 import grails.util.Environment;
 import grails.util.Holders;
 import grails.validation.ValidationErrors;
@@ -456,17 +455,16 @@ public class DataBindingUtils {
             final DataBindingSource bindingSource = createDataBindingSource(grailsApplication, object.getClass(), source);
             final DataBinder grailsWebDataBinder = getGrailsWebDataBinder(grailsApplication);
             if (!hasErrorsProperty && grailsWebDataBinder instanceof GrailsWebDataBinder) {
-                final BindingResult[] capturedErrors = new BindingResult[1];
-                grailsWebDataBinder.bind(object, bindingSource, filter, include, exclude, new DataBindingListenerAdapter() {
-                    @Override
-                    public void afterBinding(Object target, Object errors) {
-                        if (target == object && errors instanceof BindingResult) {
-                            capturedErrors[0] = (BindingResult) errors;
-                        }
-                    }
-                });
-                if (capturedErrors[0] != null && capturedErrors[0].hasErrors()) {
-                    bindingResult = capturedErrors[0];
+                GrailsWebDataBinder webDataBinder = (GrailsWebDataBinder) grailsWebDataBinder;
+                GrailsWebDataBinder.ResultCapture capture = new GrailsWebDataBinder.ResultCapture(object);
+                GrailsWebDataBinder.ResultCapture previousCapture = webDataBinder.beginTopLevelResultCapture(capture);
+                try {
+                    webDataBinder.bind(object, bindingSource, filter, include, exclude);
+                } finally {
+                    webDataBinder.endTopLevelResultCapture(previousCapture);
+                }
+                if (capture.getResult() != null && capture.getResult().hasErrors()) {
+                    bindingResult = capture.getResult();
                 }
             } else {
                 grailsWebDataBinder.bind(object, bindingSource, filter, include, exclude);

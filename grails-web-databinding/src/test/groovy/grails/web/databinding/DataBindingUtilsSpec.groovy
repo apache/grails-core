@@ -29,6 +29,7 @@ import grails.core.DefaultGrailsApplication
 import grails.core.GrailsApplication
 import grails.databinding.CollectionDataBindingSource
 import grails.databinding.DataBinder
+import grails.databinding.DataBindingSource
 import grails.databinding.SimpleMapDataBindingSource
 import grails.util.Holders
 import grails.web.mime.MimeTypeResolver
@@ -386,6 +387,101 @@ class DataBindingUtilsSpec extends Specification {
         target.note == 'saved'
     }
 
+    void 'test nested plain bean indexed binding error propagates to a validation-aware parent with nested property path'() {
+        given:
+        def parent = new ErrorAwareParentCommand()
+
+        when:
+        def bindingResult = DataBindingUtils.bindObjectToInstance(
+                parent,
+                [child: ['amounts[0]': 'abc', note: 'saved']],
+                ['child.amounts', 'child.note'],
+                [],
+                null)
+
+        then:
+        bindingResult == null
+        parent.child.note == 'saved'
+        parent.errors != null
+        parent.errors.hasErrors()
+        parent.errors.hasFieldErrors('child.amounts[0]')
+    }
+
+    void 'test nested plain bean indexed binding error propagates to a plain parent BindingResult'() {
+        given:
+        def parent = new PlainParentCommand()
+
+        when:
+        def bindingResult = DataBindingUtils.bindObjectToInstance(
+                parent,
+                [child: ['amounts[0]': 'abc', note: 'saved']],
+                ['child.amounts', 'child.note'],
+                [],
+                null)
+
+        then:
+        parent.child.note == 'saved'
+        bindingResult != null
+        bindingResult.hasFieldErrors('child.amounts[0]')
+    }
+
+    void 'test nested plain bean in a collection propagates indexed binding error with indexed path'() {
+        given:
+        def parent = new ErrorAwareParentCommand()
+
+        when:
+        def bindingResult = DataBindingUtils.bindObjectToInstance(
+                parent,
+                ['children[0]': ['amounts[0]': 'abc', note: 'saved']],
+                ['children.amounts', 'children.note'],
+                [],
+                null)
+
+        then:
+        bindingResult == null
+        parent.children[0].note == 'saved'
+        parent.errors != null
+        parent.errors.hasFieldErrors('children[0].amounts[0]')
+    }
+
+    void 'test custom GrailsWebDataBinder five-argument bind override runs for targets with and without errors property'() {
+        given:
+        def fiveArgInvocations = []
+        def customBinder = new GrailsWebDataBinder(null) {
+            @Override
+            void bind(obj, DataBindingSource source, String filter, List whiteList, List blackList) {
+                fiveArgInvocations << obj.getClass().simpleName
+                super.bind(obj, source, filter, whiteList, blackList)
+            }
+        }
+        def context = createContext([(DataBindingUtils.DATA_BINDER_BEAN_NAME): customBinder])
+        def application = Stub(GrailsApplication) {
+            getMainContext() >> context
+            getMappingContext() >> Stub(MappingContext)
+        }
+        Holders.setGrailsApplication(application)
+        def plainTarget = new PlainIndexedCommand()
+        def errorAwareTarget = new ErrorAwareIndexedCommand()
+
+        when:
+        def plainResult = DataBindingUtils.bindObjectToInstance(
+                plainTarget, ['amounts[0]': 'abc', note: 'plain'], ['amounts', 'note'], [], null)
+        def errorAwareResult = DataBindingUtils.bindObjectToInstance(
+                errorAwareTarget, ['amounts[0]': 'abc', note: 'aware'], ['amounts', 'note'], [], null)
+
+        then:
+        fiveArgInvocations == ['PlainIndexedCommand', 'ErrorAwareIndexedCommand']
+        plainResult != null
+        plainResult.hasFieldErrors('amounts[0]')
+        plainTarget.note == 'plain'
+        errorAwareResult == null
+        errorAwareTarget.errors.hasFieldErrors('amounts[0]')
+        errorAwareTarget.note == 'aware'
+
+        cleanup:
+        context.close()
+    }
+
     private static StaticApplicationContext createContext(Map<String, Object> beans) {
         def context = new StaticApplicationContext()
         context.refresh()
@@ -481,4 +577,16 @@ class ErrorAwareIndexedCommand {
     Errors errors
     List<BigDecimal> amounts
     String note
+}
+
+class ErrorAwareParentCommand {
+
+    Errors errors
+    PlainIndexedCommand child
+    List<PlainIndexedCommand> children
+}
+
+class PlainParentCommand {
+
+    PlainIndexedCommand child
 }
