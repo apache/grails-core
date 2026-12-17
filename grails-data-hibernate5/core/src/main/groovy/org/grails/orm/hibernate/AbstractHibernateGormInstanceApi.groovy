@@ -288,9 +288,9 @@ abstract class AbstractHibernateGormInstanceApi<D> extends GormInstanceApi<D> {
             // instance, not dropped as the state of a new insert
             Object managedTwin = targetId == null ? null : implementor.persistenceContext.getEntity(implementor.generateEntityKey(targetId, persister))
             boolean alreadyManaged = managedTwin != null
-            // Hibernate's own test for an instance that merge() inserts: the id and version unsaved values, and for
-            // an id it cannot judge a look at the row. The changes of the instance given are not marked on a new
-            // instance, whatever id type it has.
+            // Hibernate's own test for an instance that merge() inserts, by the id and version unsaved values. For an id
+            // it cannot judge, as an assigned one, the entry of the merged instance below says whether merge inserted
+            // it. The changes of the instance given are not marked on a new instance, whatever id type it has.
             boolean transientBefore = !alreadyManaged && ForeignKeys.isTransient(target.getClass().name, target, Boolean.FALSE, implementor)
             Object merged = session.merge(target)
             // an interceptor that says the instance is not transient sends merge down the detached path, which finds
