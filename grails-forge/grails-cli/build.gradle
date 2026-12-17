@@ -266,9 +266,11 @@ tasks.named('distTar').configure {
 }
 
 // The shadow jar's LICENSE must hold the licenses of the bundled components, the distribution's LICENSE and NOTICE
-// must be those of the shadow jar, and every license file they refer to must be a file in the distribution, or a
-// directory when the reference ends in /. A reference is licenses/, or ./licenses/, followed by the characters of a
-// path, where it does not go on from a longer path or a URL, so it is also found in quotes or parentheses
+// must be those of the shadow jar, and every license file they refer to must be a file in the distribution. A
+// reference is licenses/, or ./licenses/, followed by the characters of a path, where it does not go on from a longer
+// path or a URL, so it is also found in quotes or parentheses. A reference that ends in / before white space or the
+// end of the text, also with closing punctuation between them, must be a directory; a / before another character
+// ends the reference before it
 TaskProvider<Task> verifyBundledLicensesTask = tasks.register('verifyBundledLicenses') { Task task ->
     final shadowJar = shadowJarTask.flatMap { it.archiveFile }
     final distribution = distZipTask.flatMap { (it as Zip).archiveFile }
@@ -294,7 +296,7 @@ TaskProvider<Task> verifyBundledLicensesTask = tasks.register('verifyBundledLice
                 if (text != jarText) {
                     failures << "The $name of the distribution is not the $name of the shadow jar."
                 }
-                final references = (text ?: '').findAll(/(?<![\w.\/+-])(?:\.\/)?(licenses\/[\w.\/+-]*[\w+-]\/?)/) { String match, String path -> path }
+                final references = (text ?: '').findAll(/(?<![\w.\/+@-])(?:\.\/)?(licenses\/[\w.\/+@-]*[\w+-](?:\/(?=[)\]"'>.,;:]*(?:\s|\z)))?)/) { String match, String path -> path }
                 references.each { reference ->
                     final target = zip.getEntry("$root$reference")
                     if (target == null || target.directory != reference.endsWith('/')) {
