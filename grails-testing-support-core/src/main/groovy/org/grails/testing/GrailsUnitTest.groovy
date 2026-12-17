@@ -200,10 +200,10 @@ trait GrailsUnitTest {
      * returns (even when a nested class is annotated {@code @Order} or an imported class is a
      * {@code DeferredImportSelector}), so a {@code @Bean} method of a nested class or the {@code beans}
      * block wins a bean name it shares with an imported configuration's {@code @Bean} method. A
-     * non-infrastructure bean definition registered directly by an imported
+     * {@code ROLE_APPLICATION} bean definition registered directly by an imported
      * {@code ImportBeanDefinitionRegistrar} keeps Spring's override rules over {@code @Bean} methods
-     * (whereas a {@code ROLE_INFRASTRUCTURE} definition can be replaced by a {@code @Bean} method) and
-     * can be overridden with {@link #doWithSpring()} or {@link #beanRegistrar()}.</p>
+     * (whereas a {@code ROLE_SUPPORT} or {@code ROLE_INFRASTRUCTURE} definition can be replaced by a
+     * {@code @Bean} method) and can be overridden with {@link #doWithSpring()} or {@link #beanRegistrar()}.</p>
      *
      * @since 8.0
      */
