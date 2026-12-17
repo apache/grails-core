@@ -16,10 +16,8 @@ KIND, either express or implied.  See the License for the
 specific language governing permissions and limitations
 under the License.
 ////
-[[gormAssociation-manyToOneAndOneToOne]]
-== Many-to-One and One-to-One Associations
 
-=== Many-to-One
+===== Many-to-One
 
 Declare a many-to-one association by adding a property of the target domain class type:
 
@@ -47,7 +45,7 @@ class Book {
 ----
 <1> The `author` property is added implicitly; deleting `Author` cascades to `Book`.
 
-=== One-to-One
+===== One-to-One
 
 A one-to-one association is also declared as a simple property, but each `Author` can only have one `Biography`:
 
@@ -65,7 +63,7 @@ class Biography {
 ----
 <1> A unique foreign key `biography_id` is added to `author`.
 
-=== Configuring the Foreign Key Column
+===== Configuring the Foreign Key Column
 
 Override the foreign key column name in the `mapping` block:
 
@@ -80,7 +78,7 @@ class Book {
 }
 ----
 
-=== Nullable Associations
+===== Nullable Associations
 
 By default, GORM-managed foreign key columns are non-nullable. To allow null:
 
