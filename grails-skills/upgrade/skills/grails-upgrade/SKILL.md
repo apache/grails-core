@@ -1633,10 +1633,6 @@ Apply this part when the application is on Grails 7 or on Grails 8.0.0.
   - These classes carry new `public static final` fields. Declare a `serialVersionUID` on a `Serializable` class that has none and is kept in a persisted HTTP session or a distributed cache, or instances serialized before the upgrade do not deserialize.
   - A compiler warning that the lists of a subclass are derived from the parent's bytecode, or that a command object is bound without restriction, means the plugin or module holding the parent or the command object must be recompiled with Grails 8.0.1 or later.
 
-## Data Binding of Dynamically Provided Constraint Accessors
-
-- **Data binding reads only the constraint accessors a class has.** Only an application on Grails 8.0.0 is affected. To find the properties an object constrains `bindable: false`, Grails 8.0.0 also read accessors that only `propertyMissing` or `methodMissing` provides: `constraintsMap`, `constraints` or `getConstraintsMap()` on the bound object, and `metaConstraints`, `property` or `getMetaConstraintValue` on each constrained property. Grails 7 read none of them. As of 8.0.1 they are read only when the class declares or inherits them, or adds them through its metaclass, so a property that only such a dynamically provided accessor marks `bindable: false` is bound again, as in Grails 7. Search the classes bound from request data for `propertyMissing` or `methodMissing` that answer those names. To keep such a property out of a bind, declare the accessor in the class or add it through its metaclass. No setting keeps the 8.0.0 result.
-
 ## Exception Mappings and the HTTP Server Observation
 
 - **A `"500"` mapping that names an exception matches the thrown exception before its root cause.** Search `UrlMappings` for `"500"` mappings with an `exception`. Where the thrown exception and its root cause each match a mapping, the mapping for the thrown exception now answers: with mappings for `SQLException` and `RuntimeException`, a `DataAccessException` caused by a `SQLException` now goes to the `RuntimeException` mapping. To keep the previous routing, also map `DataAccessException` to the first handler, declared after the `RuntimeException` mapping, since the mapping declared last answers. In the error handler, the `cause` of `request.exception` is now the exception the action threw.
@@ -1903,6 +1899,10 @@ Apply this part when the application is on Grails 7 or on Grails 8.0.0 or 8.0.1.
   - An `include` list entry of `item.*` no longer binds every key of the nested value. It binds what the white list of the nested class allows, as naming `item` does. Search for `include` lists with such an entry that were written to bind all of a nested object.
   - To have such a property bound from a nested value, mark it `bindable: true` in the constraints of the nested class, or bind the nested object itself with `bindData` and an `include` list. No setting keeps the result of 8.0.0 and 8.0.1.
   - With `grails.databinding.denyByDefault` set to `true` nothing changes.
+
+## Data Binding of Dynamically Provided Constraint Accessors
+
+- **Data binding reads only the constraint accessors a class has.** Only an application on Grails 8.0.0 or 8.0.1 is affected. To find the properties an object constrains `bindable: false`, Grails 8.0.0 and 8.0.1 also read accessors that only `propertyMissing` or `methodMissing` provides: `constraintsMap`, `constraints` or `getConstraintsMap()` on the bound object, and `metaConstraints`, `property` or `getMetaConstraintValue` on each constrained property. Grails 7 read none of them. As of 8.0.2 they are read only when the class declares or inherits them, or adds them through its metaclass, so a property that only such a dynamically provided accessor marks `bindable: false` is bound again, as in Grails 7. Search the classes bound from request data for `propertyMissing` or `methodMissing` that answer those names. To keep such a property out of a bind, declare the accessor in the class or add it through its metaclass. No setting keeps the 8.0.0 and 8.0.1 result.
 
 ## GSP Error Lines
 
