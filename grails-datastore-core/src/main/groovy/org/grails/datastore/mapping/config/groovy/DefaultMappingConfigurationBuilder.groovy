@@ -87,7 +87,7 @@ class DefaultMappingConfigurationBuilder implements MappingConfigurationBuilder 
                 MutablePropertyValues values = new MutablePropertyValues(args[0])
                 // a binder keeps the exception of a setter in its result, so a name that is no mode is refused here, before it binds
                 for (PropertyValue propertyValue : values.propertyValueList) {
-                    if (propertyValue.name == 'cascadeValidate' && propertyValue.value != null) {
+                    if ((propertyValue.name == 'cascadeValidate' || propertyValue.name == 'CascadeValidate') && propertyValue.value != null) {
                         CascadeValidateType.fromMappedName(String.valueOf(propertyValue.value))
                     }
                 }

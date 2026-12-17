@@ -166,6 +166,15 @@ class PropertyCascadeValidateSpec extends Specification {
         e.message.contains('cascadeValidate')
     }
 
+    void "a mapping map that spells the key with a capital C is refused for a value that names no mode"() {
+        when:
+        Property.configureExisting(new Property(), [CascadeValidate: true])
+
+        then:
+        IllegalArgumentException e = thrown()
+        e.message.contains('cascadeValidate')
+    }
+
     void "a refused value leaves the earlier mode in place"() {
         given:
         Property property = new Property()
