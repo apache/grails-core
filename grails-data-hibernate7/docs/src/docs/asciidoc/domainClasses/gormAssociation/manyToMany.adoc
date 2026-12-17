@@ -16,12 +16,10 @@ KIND, either express or implied.  See the License for the
 specific language governing permissions and limitations
 under the License.
 ////
-[[gormAssociation-manyToMany]]
-== Many-to-Many Associations
 
 A many-to-many association is created when both domain classes declare `hasMany` pointing at each other, and one side also declares `belongsTo`.
 
-=== Declaring the Relationship
+===== Declaring the Relationship
 
 [source,groovy]
 ----
@@ -68,7 +66,7 @@ user.followers.toList().each { it.removeFromFollowing(user) }
 user.delete()
 ----
 
-=== Saving a Many-to-Many
+===== Saving a Many-to-Many
 
 Always save from the owning side (the side that does **not** have `belongsTo`):
 
@@ -82,7 +80,7 @@ author.save()           // <1>
 ----
 <1> `book` is cascade-saved because `Author` is the owning side.
 
-=== Join Table Customisation
+===== Join Table Customisation
 
 Override the join table name and columns in the `mapping` block:
 
@@ -100,7 +98,7 @@ class Author {
 }
 ----
 
-=== Bidirectional Access
+===== Bidirectional Access
 
 Both sides of the relationship can be navigated:
 

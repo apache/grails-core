@@ -16,12 +16,10 @@ KIND, either express or implied.  See the License for the
 specific language governing permissions and limitations
 under the License.
 ////
-[[persistenceBasics-modificationChecking]]
-== Modification Checking
 
 Hibernate tracks which properties have been modified since the entity was loaded. GORM exposes this via `isDirty()` and related methods.
 
-=== Checking if an Instance is Dirty
+==== Checking if an Instance is Dirty
 
 [source,groovy]
 ----
@@ -32,7 +30,7 @@ book.title = 'New Title'
 book.isDirty()      // true — title has changed
 ----
 
-=== Checking a Specific Property
+==== Checking a Specific Property
 
 [source,groovy]
 ----
@@ -40,7 +38,7 @@ book.isDirty('title')   // true
 book.isDirty('genre')   // false — genre unchanged
 ----
 
-=== Getting the Original Value
+==== Getting the Original Value
 
 [source,groovy]
 ----
@@ -50,7 +48,7 @@ book.title = 'New Title'
 println book.getPersistentValue('title')    // 'Original Title'
 ----
 
-=== Dirty Properties
+==== Dirty Properties
 
 Get a list of all property names that have changed:
 
@@ -62,7 +60,7 @@ book.genre = 'Fiction'
 println book.dirtyPropertyNames    // ['title', 'genre']
 ----
 
-=== Dirty Checking and Abstract Base Classes
+==== Dirty Checking and Abstract Base Classes
 
 A domain class can extend an abstract base class defined in a source location other than `grails-app/domain`. GORM only tracks changes to properties of such a base class if the base class is annotated with `@DirtyCheck`:
 

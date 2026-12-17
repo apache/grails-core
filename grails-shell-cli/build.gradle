@@ -40,6 +40,18 @@ configurations.register('shellCliDependencies').configure {
     configurations.runtimeClasspath.extendsFrom(it)
 }
 
+// the profile jars CreateAppCommandSpec creates applications from, resolved apart from the test classpath,
+// as GrailsCli resolves the profiles of an application apart from its classpath
+configurations.register('testProfiles').configure {
+    it.canBeConsumed = false
+    it.canBeResolved = true
+    it.attributes {
+        it.attribute(Usage.USAGE_ATTRIBUTE, objects.named(Usage, Usage.JAVA_RUNTIME))
+        it.attribute(Category.CATEGORY_ATTRIBUTE, objects.named(Category, Category.LIBRARY))
+        it.attribute(LibraryElements.LIBRARY_ELEMENTS_ATTRIBUTE, objects.named(LibraryElements, LibraryElements.JAR))
+    }
+}
+
 ext {
     sbomProjectType = org.cyclonedx.model.Component.Type.APPLICATION.name()
 }
@@ -137,6 +149,10 @@ dependencies {
     testImplementation 'org.springframework.boot:spring-boot'
     testImplementation 'org.springframework:spring-web'
 
+    testProfiles project(':grails-profiles-web'), {
+        // brings the base profile it extends
+    }
+
     // any project that should be included in the end distribution should be included here
     // historically these were the included projects so we have trimmed them back down to pre7.0
     shellCliDependencies project(':grails-codecs-core')
@@ -167,6 +183,26 @@ dependencies {
 apply {
     from rootProject.layout.projectDirectory.file('gradle/docs-config.gradle')
     from rootProject.layout.projectDirectory.file('gradle/test-config.gradle')
+}
+
+/**
+ * Hands the profile jars of the testProfiles configuration to the tests as a path.
+ */
+abstract class TestProfilesArgument implements CommandLineArgumentProvider {
+
+    @Classpath
+    abstract ConfigurableFileCollection getProfiles()
+
+    @Override
+    Iterable<String> asArguments() {
+        ["-Dgrails.test.profiles=${profiles.asPath}".toString()]
+    }
+}
+
+final testProfilesArgument = objects.newInstance(TestProfilesArgument)
+testProfilesArgument.profiles.from(configurations.named('testProfiles'))
+tasks.named('test', Test).configure {
+    it.jvmArgumentProviders.add(testProfilesArgument)
 }
 
 extensions.configure(JavaApplication) {

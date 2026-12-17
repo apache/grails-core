@@ -16,12 +16,10 @@ KIND, either express or implied.  See the License for the
 specific language governing permissions and limitations
 under the License.
 ////
-[[ormdsl-caching]]
-== Caching
 
 GORM supports Hibernate's second-level cache and query cache. Caching is configured per domain class and optionally per association.
 
-=== Enabling Second-Level Cache
+===== Enabling Second-Level Cache
 
 Second-level cache is enabled globally via configuration:
 
@@ -47,7 +45,7 @@ class Book {
 ----
 <1> Enables the second-level cache for `Book` with the default `read-write` usage.
 
-=== Cache Usage
+===== Cache Usage
 
 You can control the cache usage strategy:
 
@@ -67,7 +65,7 @@ usage,description
 `transactional`,Full transaction support (requires a JTA transaction manager)
 |===
 
-=== Cache Include
+===== Cache Include
 
 The `include` option controls what data to cache:
 
@@ -79,7 +77,7 @@ static mapping = {
 ----
 <1> Only non-lazy properties are cached. Use `all` (default) to include lazy properties too.
 
-=== Caching Associations
+===== Caching Associations
 
 You can cache collection associations independently:
 
@@ -94,7 +92,7 @@ class Author {
 }
 ----
 
-=== Query Cache
+===== Query Cache
 
 To cache the results of individual queries, pass `cache: true` in the query options and enable the query cache globally:
 
