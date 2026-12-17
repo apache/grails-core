@@ -1201,9 +1201,9 @@ See the xref:backgroundJobs.adoc#quartzJobProperties[Job Properties] section for
 [[grails-7-0-17]]
 === Grails 7.0.17
 
-==== GORM for MongoDB rejects Map criterion values that contain `$` keys
+==== GORM for MongoDB rejects criterion values that carry MongoDB operator keys
 
-`findWhere`, `findAllWhere`, criteria queries, the `where` DSL and dynamic finders now throw `InvalidDataAccessResourceUsageException` when a `Map` passed as a criterion value contains a key starting with `$` at any level, on any property type including enums. MongoDB interprets such a value document as an operator expression rather than as a value. Maps without such keys are still sent as literal subdocument comparisons, so exact matches on `Map` properties, dotted paths and array elements are unchanged, and geospatial criteria are exempt. Code that deliberately passed an operator document through a criteria value should use the native `find(Bson)` API instead.
+`findWhere`, `findAllWhere`, criteria queries, the `where` DSL and dynamic finders now throw `InvalidDataAccessResourceUsageException` when a `Map` passed as a criterion value contains a key starting with `$` at any level, on any property type including enums. This closes a MongoDB operator injection through nested request parameters such as `?token.$ne=x`. Maps without such keys are still sent as literal subdocument comparisons, so exact matches on `Map` properties, dotted paths and array elements are unchanged, and geospatial criteria are exempt. Code that deliberately passed an operator document through a criteria value should use the native `find(Bson)` API instead. See the security guide section on NoSQL operator injection.
 
 [[grails-7-0-18]]
 === Grails 7.0.18

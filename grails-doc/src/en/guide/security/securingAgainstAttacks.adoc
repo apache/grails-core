@@ -60,6 +60,26 @@ def safe() {
 ----
 
 
+==== NoSQL operator injection
+
+MongoDB evaluates a query value that is a document with `$`-prefixed keys as an operator expression rather than as a literal value. For example `{token: {$ne: "x"}}` matches every document whose `token` is not `"x"`. Grails builds nested maps from dotted request parameter names, so a request such as `?token.$ne=x` makes `params.token` the map `['$ne': 'x']` rather than a string.
+
+GORM for MongoDB refuses to send such a map as a query value. When a `Map` passed as a criterion value (through `findWhere`, `findAllWhere`, a criteria query, the `where` DSL, or a dynamic finder, including criteria on enum and other custom-typed properties) contains a key beginning with `$` at any level, the query throws `InvalidDataAccessResourceUsageException` instead of executing. A map without such keys is sent as a literal subdocument comparison, which is how MongoDB matches an exact value, so ordinary queries on `Map` properties, dotted paths and array elements are unaffected. Geospatial criteria such as `near` and `geoWithin` take shape documents by design and are not subject to this check.
+
+This protection only covers the GORM query APIs. The native `find(Bson)` and `collection` APIs pass the filter you construct straight to MongoDB and are the right place to write deliberate operator queries.
+
+Even with this protection in place, do not pass untyped request parameters straight into a lookup that doubles as an authentication or authorization decision. Check the parameter's type first, or bind it to a command object with a `String` property so that a malformed request fails validation:
+
+[source,groovy]
+----
+def safe() {
+    String token = params.token instanceof String ? params.token : null   // <1>
+    def apiKey = token ? ApiKey.findWhere(token: token) : null
+    ...
+}
+----
+<1> A nested map such as the one produced by `?token.$ne=x` fails the type check, so the lookup is skipped and nothing is matched.
+
 ==== Phishing
 
 
