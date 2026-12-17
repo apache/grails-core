@@ -38,8 +38,8 @@ class MappedKeyAssociationBlockSpec extends GrailsDataTckSpec {
     private void seed() {
         MappedKeyBlockHolder h1 = new MappedKeyBlockHolder(name: 'h1', note: 'text').save(failOnError: true)
         MappedKeyBlockHolder h2 = new MappedKeyBlockHolder(name: 'h2').save(failOnError: true)
-        new MappedKeyBlockOwner(label: 'o1', holder: h1).save(failOnError: true)
-        new MappedKeyBlockOwner(label: 'o2', holder: h2).save(flush: true, failOnError: true)
+        new MappedKeyBlockOwner(label: 'o1', holder: h1, plain: h1).save(failOnError: true)
+        new MappedKeyBlockOwner(label: 'o2', holder: h2, plain: h2).save(flush: true, failOnError: true)
         manager.session.clear()
     }
 
@@ -68,7 +68,18 @@ class MappedKeyAssociationBlockSpec extends GrailsDataTckSpec {
         seed()
 
         expect:
-        MappedKeyBlockHolder.createCriteria().list { eq('name', 'h1') }*.name == ['h1']
+        MappedKeyBlockOwner.createCriteria().list { plain { eq('name', 'h2') } }*.label == ['o2']
+        MappedKeyBlockOwner.createCriteria().list { plain { ne('name', 'h2') } }*.label == ['o1']
+    }
+
+    void "an owner without a holder is not found by a block on the association"() {
+        given:
+        seed()
+        new MappedKeyBlockOwner(label: 'lonely').save(flush: true, failOnError: true)
+        manager.session.clear()
+
+        expect:
+        MappedKeyBlockOwner.createCriteria().list { holder { like('name', 'h%') } }*.label.sort() == ['o1', 'o2']
     }
 }
 
@@ -86,6 +97,12 @@ class MappedKeyBlockHolder {
 class MappedKeyBlockOwner {
     String label
     MappedKeyBlockHolder holder
+    MappedKeyBlockHolder plain
+
+    static constraints = {
+        holder nullable: true
+        plain nullable: true
+    }
 
     static mapping = {
         holder key: 'stored_holder'
