@@ -90,10 +90,12 @@ done
 # at the referenced path relative to the distribution root. A reference is licenses/, or
 # ./licenses/, followed by the characters of a path, where it does not go on from a longer
 # path or a URL, so it is also found in quotes or parentheses. A reference that ends in /
-# before white space or the end of the line, also with closing punctuation between them,
-# must be a directory; a / before another character ends the reference before it.
+# before white space or the end of the line, also with punctuation between them, such as a
+# backtick, a parenthesis or a full stop, must be a directory; a / before a letter, a digit
+# or another character of a path ends the reference before it. The text is split into words
+# first, so that a reference does not take the character before the next one on its line.
 echo "Checking for referenced license files existence..."
-REFERENCE_PATTERN="(^|[^[:alnum:]_./+@-])(\\./)?licenses/[[:alnum:]_./+@-]*[[:alnum:]_+-](/[])\"'>.,;:]*([[:space:]]|\$))?"
+REFERENCE_PATTERN="(^|[^[:alnum:]_./+@-])(\\./)?licenses/[[:alnum:]_./+@-]*[[:alnum:]_+-](/[^[:alnum:]_/+@-]*\$)?"
 MISSING_REFERENCED_LICENSES=()
 for META_FILE in LICENSE NOTICE; do
   while IFS= read -r REFERENCED_LICENSE; do
@@ -104,7 +106,7 @@ for META_FILE in LICENSE NOTICE; do
     else
       echo "✅ Found referenced license file: ${REFERENCED_LICENSE} (from ${META_FILE})"
     fi
-  done < <(grep -oE "${REFERENCE_PATTERN}" "${SRC_DIR}/${META_FILE}" | grep -oE 'licenses/[[:alnum:]_./+@-]*[[:alnum:]_+-]/?' | sort -u)
+  done < <(grep -oE '[^[:space:]]+' "${SRC_DIR}/${META_FILE}" | grep -oE "${REFERENCE_PATTERN}" | grep -oE 'licenses/[[:alnum:]_./+@-]*[[:alnum:]_+-]/?' | sort -u)
 done
 
 if ((${#MISSING_REFERENCED_LICENSES[@]})); then
