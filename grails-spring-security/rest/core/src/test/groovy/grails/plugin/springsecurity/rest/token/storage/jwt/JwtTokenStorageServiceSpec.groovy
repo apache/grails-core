@@ -128,7 +128,7 @@ class JwtTokenStorageServiceSpec extends Specification implements TokenGenerator
         1 * userDetailsService.loadUserByUsername('testUser') >> new User('testUser', 'testPassword', [])
     }
 
-    void "an encrypted JWT whose claims are not signed does not load a user: #description"() {
+    void "a token forged with the public key does not load a user: #description"() {
         given:
         final userDetailsService = Mock(UserDetailsService)
         service.jwtService = new JwtService(keyProvider: keyProvider)
@@ -144,6 +144,10 @@ class JwtTokenStorageServiceSpec extends Specification implements TokenGenerator
 
         where:
         description                      | claims
+        // Earlier versions deserialized the principal claim of the first token, built a user from the subject and roles
+        // claims of the second, and loaded the user named in the subject claim from the userDetailsService for the
+        // last two. The third then authenticated requests as that user, and /oauth/access_token exchanged the fourth
+        // for an access token of that user.
         'access token with principal'    | accessTokenClaims(otherUser)
         'access token without principal' | new JWTClaimsSet.Builder(accessTokenClaims(otherUser)).claim('principal', null).build()
         'token without expiration'       | new JWTClaimsSet.Builder(accessTokenClaims(otherUser)).expirationTime(null).build()
