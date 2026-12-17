@@ -1937,7 +1937,7 @@ Since 8.0.0, work started during a request, such as `task { }`, a subscriber of 
 
 ## Jackson 2.23 and 3.3: overlong UTF-8 in JSON
 
-- Jackson 2.23.1 and 3.3.1 fail on JSON bytes that encode a character in more bytes than UTF-8 allows, such as `C0 AF` for `/`, or a code point above `U+10FFFF`. Jackson 2.22.4 and 3.2.4, which Grails 8.0.1 manages, read them. Only JSON that the application reads with Jackson, with a mapper of its own, the `JsonMapper` that Spring Boot configures, or through a library, is affected. Grails binds JSON requests with a parser of its own.
+- Jackson 2.23.1 and 3.3.1 fail on JSON bytes that encode a character in more bytes than UTF-8 allows, such as `C0 AF` for `/`, or a code point above `U+10FFFF`. Jackson 2.22.4 and 3.2.4, which Grails 8.0.1 manages, read them in a string value; in a property name Jackson 2.22.4 read them too, and Jackson 3.2.4 already failed with a `StreamReadException`. Only JSON that the application reads with Jackson, with a mapper of its own, the `JsonMapper` that Spring Boot configures, or through a library, is affected. Grails binds JSON requests with a parser of its own.
 - Jackson 3 throws a `StreamReadException`, also when it reads such a string into a property of a bean. Jackson 2 throws a `JsonParseException`, which an `ObjectMapper` that reads such a string into a property of a bean wraps in a `JsonMappingException`, as it already did for other invalid UTF-8; `JsonProcessingException` covers both.
 
 # After the Upgrade
