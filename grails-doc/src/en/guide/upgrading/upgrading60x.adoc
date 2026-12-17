@@ -1704,18 +1704,25 @@ a document, but it turns off all the XML security of JAXB, including the protect
 
 A decimal written with an exponent, such as `1E3`, in an element or an attribute bound to a `BigDecimal`, and an integer
 outside the range of an `int`, such as `99999999999`, bound to an `int` or an `Integer`, are left unset. JAXB 4.0.9 read
-`1E3` as `1E+3` and wrapped the integer around, to `1215752191`. A value that is not a number, such as `abc`, or `1.0`
-for an `Integer`, in an attribute bound to a number is left unset too. JAXB 4.0.9 threw a `NumberFormatException` out
-of `unmarshal` for it, without calling the `ValidationEventHandler`, and left such a value in an element unset, as
-4.0.10 does.
+`1E3` as `1E+3` and wrapped the integer around, to `1215752191`. A value in an attribute for which JAXB 4.0.9 threw an
+exception out of `unmarshal`, without calling the `ValidationEventHandler`, is left unset too: a value that JAXB rejects
+for a number, such as `abc`, or `1.0` for an `Integer`, a value that is not a date for a `Calendar` or a duration for a
+`Duration`, and a value for which the setter of the property throws an exception. JAXB 4.0.9 left such a value in an
+element unset, as 4.0.10 does. JAXB reads some malformed integers, such as `1-2` as `-12` and an empty value as `0`, as
+4.0.9 did, so no handler fails on them.
 
 A property that JAXB leaves unset keeps the value it had, which is `null`, or `0` for an `int`, unless the class
-initializes it. An `int` bound to an element is the exception: it is set to `0`. JAXB reports each value it leaves unset
-to the `ValidationEventHandler` of the `Unmarshaller`, and the default handler continues without an exception. To make
-such a value fail the unmarshalling with an `UnmarshalException`, set a handler that returns `false`, as in
-`+unmarshaller.setEventHandler { event -> false }+`. An application that relied on the `NumberFormatException` for an
-attribute needs such a handler. It also fails on a value that is not a number in an element, which JAXB 4.0.9 already
-left unset.
+initializes it. An `int` bound to an element is the exception: it is set to `0`. In a list, JAXB adds `null` for such a
+value in an element, and keeps only the values before it in an `@XmlList` attribute. JAXB reports each value it leaves
+unset to the `ValidationEventHandler` of the `Unmarshaller`, and the default handler continues without an exception. To
+make such a value fail the unmarshalling with an `UnmarshalException`, set a handler that returns `false`, as in
+`+unmarshaller.setEventHandler { event -> false }+`. An application that relied on the exception for an attribute needs
+such a handler. It also fails on a value that JAXB rejects in an element, which JAXB 4.0.9 already left unset.
+
+JAXB does not report a value it leaves unset in the `@XmlValue` property of the class that `unmarshal` is given as the
+declared type, as in `unmarshaller.unmarshal(source, Amount.class)`, so no handler fails on it. JAXB 4.0.9 did not
+report `abc` there either. Unmarshalling without the declared type, which needs `@XmlRootElement` on the class, reports
+it.
 
 Grails 7.0.19 also manages `jakarta.xml.bind-api` 4.0.6, whose `DatatypeConverter` rejects an integer, a decimal, a
 date or a time of more than 10,000 characters, also in an application that unmarshals no XML: `parseInteger` and
