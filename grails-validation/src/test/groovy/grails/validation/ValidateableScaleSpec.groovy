@@ -52,6 +52,17 @@ class ValidateableScaleSpec extends Specification {
         '1E+3'       | '1E+3'
     }
 
+    void "validate() rounds a value of 1e-99999999 to zero without setScale"() {
+        given: 'a value that setScale takes minutes to round'
+        final amounts = new ScaledAmounts(scale2: new BigDecimal('1e-99999999'))
+
+        when:
+        amounts.validate()
+
+        then:
+        amounts.scale2.equals(new BigDecimal('0.00'))
+    }
+
     void "validate() rounds a BigDecimal as setScale with RoundingMode.HALF_UP does"() {
         given: 'values of up to five digits with scales from 0 to 12, rounded to the scales 0 to 4'
         final unscaled = [1, 4, 5, 9, 10, 49, 50, 51, 99, 100, 499, 500, 501, 999, 4999, 5000, 9999, 49999, 50000, 99999]
