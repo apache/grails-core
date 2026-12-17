@@ -5310,8 +5310,9 @@ This widens what users can do: a user with the role on the left now also has the
 `request.JSON`, `JSON.parse` and the `JSONObject` and `JSONArray` constructors that take a `String` no longer convert an
 unquoted value of more than 1,000 characters to a number. Such a value is kept as a `String`, as a value that isn't a
 number is. Previously it was converted to a number, usually a `BigInteger` or a `BigDecimal`. An application that reads
-numbers that long can convert the `String` with `new BigDecimal(value)` or `new BigInteger(value)`. Numbers of up to
-1,000 characters are converted as before.
+numbers that long can convert the `String` with `new BigDecimal(value)` or `new BigInteger(value)`. The conversion
+takes time that grows with the square of the length, so limit the length of a value from a request before converting
+it. Numbers of up to 1,000 characters are converted as before.
 
 ==== A text of more than 1,000 characters is not bound to a BigDecimal, BigInteger or Number property
 
