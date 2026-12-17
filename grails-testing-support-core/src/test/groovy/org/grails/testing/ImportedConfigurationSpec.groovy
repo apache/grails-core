@@ -786,3 +786,317 @@ class ExplicitOrderSpecOrderMetadataSpec extends Specification implements Grails
         applicationContext.getBean('observedOrder').toString() == 'true:42'
     }
 }
+
+@Configuration
+class UnrelatedExtraConfiguration {
+
+    @Bean
+    StringBuilder extraMarker() { new StringBuilder('extra') }
+}
+
+@Order(-1)
+@Configuration
+class OrderedFlagConfiguration {
+
+    @Bean
+    StringBuilder flag() { new StringBuilder('flag') }
+}
+
+@Configuration
+class FlagObserverConfiguration {
+
+    @Bean
+    @ConditionalOnBean(name = 'flag')
+    StringBuilder observed() { new StringBuilder('observed') }
+}
+
+@Import(UnrelatedExtraConfiguration)
+class DeferredConfigurationOrderPreservationSpec extends Specification implements GrailsUnitTest {
+
+    @Override
+    Set<Class<?>> getConfigurationClasses() {
+        new LinkedHashSet<Class<?>>([FlagObserverConfiguration, OrderedFlagConfiguration])
+    }
+
+    void "deferred test configuration classes preserve @Order sorting when the spec also has @Import"() {
+        expect:
+        applicationContext.getBean('flag').toString() == 'flag'
+        applicationContext.getBean('observed').toString() == 'observed'
+    }
+}
+
+@Configuration
+class MetaDefaultsConfiguration {
+
+    @Bean
+    StringBuilder marker() { new StringBuilder('defaults') }
+}
+
+@Configuration
+class DirectCustomConfiguration {
+
+    @Bean
+    StringBuilder marker() { new StringBuilder('custom') }
+}
+
+@Target(ElementType.TYPE)
+@Retention(RetentionPolicy.RUNTIME)
+@Import(MetaDefaultsConfiguration)
+@interface EnableMetaDefaults {
+}
+
+@EnableMetaDefaults
+@Import(DirectCustomConfiguration)
+class MetaImportBeforeDirectImportPrecedenceSpec extends Specification implements GrailsUnitTest {
+
+    void "direct @Import wins over meta-annotated @Import on the same specification"() {
+        expect:
+        applicationContext.getBean('marker').toString() == 'custom'
+    }
+}
+
+@ConfigurationProperties('marker.alpha')
+class MarkerAlphaProps {
+    String value = 'alpha'
+}
+
+@ConfigurationProperties('marker.beta')
+class MarkerBetaProps {
+    String value = 'beta'
+}
+
+@Target(ElementType.TYPE)
+@Retention(RetentionPolicy.RUNTIME)
+@EnableConfigurationProperties(MarkerAlphaProps)
+@interface EnableAlphaPropsMarker {
+}
+
+@Target(ElementType.TYPE)
+@Retention(RetentionPolicy.RUNTIME)
+@EnableConfigurationProperties(MarkerBetaProps)
+@interface EnableBetaPropsMarker {
+}
+
+@EnableAlphaPropsMarker
+trait MarkerAlphaPropsTrait {
+}
+
+@EnableBetaPropsMarker
+class MarkerOverComposedRegistrarMetadataSpec extends Specification implements GrailsUnitTest, MarkerAlphaPropsTrait {
+
+    void "marker annotations without attributes preserve distinct intermediate composed registrar metadata"() {
+        expect:
+        applicationContext.getBean(MarkerAlphaProps).value == 'alpha'
+        applicationContext.getBean(MarkerBetaProps).value == 'beta'
+    }
+}
+
+class AttributedOverlapMarker {
+}
+
+class AttributedOverlapCountingRegistrar implements ImportBeanDefinitionRegistrar {
+
+    private static int runs
+
+    @Override
+    void registerBeanDefinitions(AnnotationMetadata metadata, BeanDefinitionRegistry registry) {
+        registry.registerBeanDefinition("attributedOverlapMarker${++runs}".toString(), new RootBeanDefinition(AttributedOverlapMarker))
+    }
+}
+
+@Configuration
+class AttributedOverlapExtraConfiguration {
+
+    @Bean
+    StringBuilder attributedOverlapExtra() { new StringBuilder('extra') }
+}
+
+@Target(ElementType.TYPE)
+@Retention(RetentionPolicy.RUNTIME)
+@Import([AttributedOverlapCountingRegistrar, AttributedOverlapExtraConfiguration])
+@interface EnableAttributedOverlap {
+    String label() default 'test'
+}
+
+@Import(AttributedOverlapCountingRegistrar)
+trait DirectAttributedOverlapTrait {
+}
+
+@EnableAttributedOverlap
+class AttributedComposedRegistrarOverlapSpec extends Specification implements GrailsUnitTest, DirectAttributedOverlapTrait {
+
+    void "attributed composed annotation overlapping a trait's direct registrar import runs the registrar once"() {
+        expect:
+        applicationContext.getBeanNamesForType(AttributedOverlapMarker).length == 1
+        applicationContext.getBean('attributedOverlapExtra').toString() == 'extra'
+    }
+}
+
+class SameSpecOverlapMarker {
+}
+
+class SameSpecOverlapCountingRegistrar implements ImportBeanDefinitionRegistrar {
+
+    private static int runs
+
+    @Override
+    void registerBeanDefinitions(AnnotationMetadata metadata, BeanDefinitionRegistry registry) {
+        registry.registerBeanDefinition("sameSpecOverlapMarker${++runs}".toString(), new RootBeanDefinition(SameSpecOverlapMarker))
+    }
+}
+
+@Target(ElementType.TYPE)
+@Retention(RetentionPolicy.RUNTIME)
+@Import([SameSpecOverlapCountingRegistrar, AttributedOverlapExtraConfiguration])
+@interface EnableSameSpecAttributedOverlap {
+    String label() default 'test'
+}
+
+@Import(SameSpecOverlapCountingRegistrar)
+@EnableSameSpecAttributedOverlap
+class SameSpecDirectAndComposedRegistrarOverlapSpec extends Specification implements GrailsUnitTest {
+
+    void "direct and attributed composed registrar imports on the same spec run the registrar once"() {
+        expect:
+        applicationContext.getBeanNamesForType(SameSpecOverlapMarker).length == 1
+        applicationContext.getBean('attributedOverlapExtra').toString() == 'extra'
+    }
+}
+
+class DeepLeafMessageSource extends StaticMessageSource {
+}
+
+@Configuration
+class DeepLeafMessageSourceConfiguration {
+
+    @Bean
+    DeepLeafMessageSource messageSource() { new DeepLeafMessageSource() }
+}
+
+@Configuration
+@Import(DeepLeafMessageSourceConfiguration)
+class DeepWrapper1Configuration {
+}
+
+class DeepWrapper1Registrar implements ImportBeanDefinitionRegistrar {
+
+    @Override
+    void registerBeanDefinitions(AnnotationMetadata metadata, BeanDefinitionRegistry registry) {
+        registry.registerBeanDefinition('deepWrapper1', new RootBeanDefinition(DeepWrapper1Configuration))
+    }
+}
+
+@Configuration
+@Import(DeepWrapper1Registrar)
+class DeepWrapper2Configuration {
+}
+
+class DeepWrapper2Registrar implements ImportBeanDefinitionRegistrar {
+
+    @Override
+    void registerBeanDefinitions(AnnotationMetadata metadata, BeanDefinitionRegistry registry) {
+        registry.registerBeanDefinition('deepWrapper2', new RootBeanDefinition(DeepWrapper2Configuration))
+    }
+}
+
+@Configuration
+@Import(DeepWrapper2Registrar)
+class DeepWrapper3Configuration {
+}
+
+class DeepWrapper3Registrar implements ImportBeanDefinitionRegistrar {
+
+    @Override
+    void registerBeanDefinitions(AnnotationMetadata metadata, BeanDefinitionRegistry registry) {
+        registry.registerBeanDefinition('deepWrapper3', new RootBeanDefinition(DeepWrapper3Configuration))
+    }
+}
+
+@Import(DeepWrapper3Registrar)
+class DeepRegistrarChainStandInSpec extends Specification implements GrailsUnitTest {
+
+    void "a multi-hop registrar chain's leaf bean replaces a harness stand-in"() {
+        expect:
+        applicationContext.getBean('messageSource') instanceof DeepLeafMessageSource
+        GrailsApplicationBuilder.isDeclaredByTest(applicationContext.beanFactory, 'messageSource')
+    }
+}
+
+class NeverPresentBean {
+}
+
+@Configuration
+class RegisterBeanGuardedConfigA {
+    @Bean
+    StringBuilder guardedA() { new StringBuilder('a') }
+}
+
+@Configuration
+class RegisterBeanGuardedConfigB {
+    @Bean
+    StringBuilder guardedB() { new StringBuilder('b') }
+}
+
+@Configuration
+class RegisterBeanGuardedConfigC {
+    @Bean
+    StringBuilder guardedC() { new StringBuilder('c') }
+}
+
+@Configuration
+class RegisterBeanGuardedConfigD {
+    @Bean
+    StringBuilder guardedD() { new StringBuilder('d') }
+}
+
+@ConditionalOnBean(NeverPresentBean)
+@Import(RegisterBeanGuardedConfigA)
+trait RegisterBeanInactiveTrait1 {
+}
+
+@ConditionalOnBean(NeverPresentBean)
+@Import(RegisterBeanGuardedConfigB)
+trait RegisterBeanInactiveTrait2 {
+}
+
+@ConditionalOnBean(NeverPresentBean)
+@Import(RegisterBeanGuardedConfigC)
+trait RegisterBeanInactiveTrait3 {
+}
+
+@ConditionalOnBean(NeverPresentBean)
+@Import(RegisterBeanGuardedConfigD)
+class RegisterBeanConditionInactiveSourcesKeepAutoConfigSpec extends Specification
+        implements GrailsUnitTest, RegisterBeanInactiveTrait1, RegisterBeanInactiveTrait2, RegisterBeanInactiveTrait3 {
+
+    void "sources skipped by REGISTER_BEAN conditions do not suppress deferred framework auto-configurations"() {
+        expect:
+        !applicationContext.containsBean('guardedA')
+        !applicationContext.containsBean('guardedB')
+        !applicationContext.containsBean('guardedC')
+        !applicationContext.containsBean('guardedD')
+        applicationContext.containsBean('codecLookup')
+    }
+}
+
+@Configuration
+class RegisterBeanSharedTargetConfiguration {
+
+    @Bean
+    StringBuilder registerBeanSharedTarget() { new StringBuilder('active-spec-target') }
+}
+
+@ConditionalOnBean(NeverPresentBean)
+@Import(RegisterBeanSharedTargetConfiguration)
+trait RegisterBeanInactiveSharedImportTrait {
+}
+
+@Import(RegisterBeanSharedTargetConfiguration)
+class RegisterBeanConditionTraitDoesNotConsumeActiveImportSpec extends Specification
+        implements GrailsUnitTest, RegisterBeanInactiveSharedImportTrait {
+
+    void "a trait skipped by a REGISTER_BEAN condition does not prevent an active spec from importing the same configuration"() {
+        expect:
+        applicationContext.getBean('registerBeanSharedTarget').toString() == 'active-spec-target'
+    }
+}

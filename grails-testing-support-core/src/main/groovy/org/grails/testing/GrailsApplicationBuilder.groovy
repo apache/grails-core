@@ -21,6 +21,7 @@ package org.grails.testing
 
 import java.lang.annotation.Annotation
 import java.lang.reflect.Method
+import java.util.Comparator
 
 import groovy.transform.CompileDynamic
 import groovy.transform.CompileStatic
@@ -46,6 +47,7 @@ import org.springframework.beans.factory.support.BeanDefinitionRegistry
 import org.springframework.beans.factory.support.BeanDefinitionRegistryPostProcessor
 import org.springframework.beans.factory.support.BeanRegistryAdapter
 import org.springframework.beans.factory.support.DefaultListableBeanFactory
+import org.springframework.beans.factory.support.GenericBeanDefinition
 import org.springframework.beans.factory.support.RootBeanDefinition
 import org.springframework.boot.autoconfigure.AutoConfiguration
 import org.springframework.boot.context.annotation.ImportCandidates
@@ -76,6 +78,7 @@ import org.springframework.core.annotation.MergedAnnotation
 import org.springframework.core.annotation.MergedAnnotations
 import org.springframework.core.annotation.MergedAnnotations.SearchStrategy
 import org.springframework.core.annotation.Order
+import org.springframework.core.annotation.OrderUtils
 import org.springframework.core.env.ConfigurableEnvironment
 import org.springframework.core.env.Environment
 import org.springframework.core.env.MapPropertySource
@@ -142,7 +145,8 @@ class GrailsApplicationBuilder {
     static final String TEST_IMPORTS_BEAN_NAME = GrailsApplicationBuilder.name + '.testImports'
     private static final String TEST_IMPORTS_GATE_BEAN_NAME = GrailsApplicationBuilder.name + '.testImportsGate'
     private static final String AUTO_CONFIGURATION_GATE_BEAN_NAME = GrailsApplicationBuilder.name + '.autoConfigurationGate'
-    private static final String AUTO_CONFIGURATION_GATE_FOLLOW_UP_BEAN_NAME = GrailsApplicationBuilder.name + '.autoConfigurationGateFollowUp'
+    private static final String AUTO_CONFIGURATION_GATE_PASS_PREFIX = AutoConfigurationGate.name + '$Pass'
+    private static final String SYNTHETIC_PAD_BEAN_NAME_PREFIX = GrailsApplicationBuilder.name + '.syntheticPad#'
     private static final String BUILDER_ATTRIBUTE = GrailsApplicationBuilder.name + '.builder'
     private static final String CONFIGURATION_CLASS_ATTRIBUTE =
             Conventions.getQualifiedAttributeName(ConfigurationClassPostProcessor, 'configurationClass')
@@ -174,8 +178,17 @@ class GrailsApplicationBuilder {
     /** Synthetic bean names registered for import sources and phase gates, removed after parsing completes. */
     private Set<String> syntheticBeanNames = new LinkedHashSet<>()
 
-    /** Active import keys already applied during configuration parsing, to deduplicate only active imports. */
-    private Set<Object> appliedImportKeys = new LinkedHashSet<>()
+    /** Callback classes (ImportSelector, ImportBeanDefinitionRegistrar, BeanRegistrar) already applied. */
+    private Set<Class<?>> appliedCallbacks = new LinkedHashSet<>()
+
+    /** Distinct non-empty composed metadata chains already applied per callback class. */
+    private Map<Class<?>, Set<List<Annotation>>> appliedCallbackMetadata = [:]
+
+    /** Highest bean definition count observed before/after each configuration parsing pass. */
+    private int highWaterBeanDefinitionCount = 0
+
+    /** Sequence counter for virtual fixed-point gate passes and count-growth padding definitions. */
+    private int syntheticSequence = 0
 
     /** Test configuration classes deferred until after Stage 1 test imports (including deferred selectors) finish. */
     private List<Class<?>> deferredConfigurationClasses = []
@@ -277,7 +290,10 @@ class GrailsApplicationBuilder {
         // import handling with each declaring type's real AnnotationMetadata.
         importSources = importSourcesOf(testClass, this)
         syntheticBeanNames.clear()
-        appliedImportKeys.clear()
+        appliedCallbacks.clear()
+        appliedCallbackMetadata.clear()
+        highWaterBeanDefinitionCount = 0
+        syntheticSequence = 0
         if (importSources) {
             deferredConfigurationClasses = configurationClasses ? new ArrayList<>(configurationClasses) : []
         } else {
@@ -362,7 +378,7 @@ class GrailsApplicationBuilder {
         registerGrailsAppPostProcessorBean(beanFactory, discovery)
         BeanDefinitionRegistry registry = (BeanDefinitionRegistry) beanFactory
         AnnotationConfigUtils.registerAnnotationConfigProcessors(registry)
-        if (importSources) {
+        if (hasTestConfigurations()) {
             Map<String, ImportSource> sourcesByName = [:]
             for (ImportSource source : importSources) {
                 sourcesByName[source.declaringType.name] = source
@@ -586,11 +602,52 @@ class GrailsApplicationBuilder {
     static Set<Class<?>> importsOf(Class<?> testClass) {
         Set<Class<?>> imported = new LinkedHashSet<>()
         for (Class<?> type : importDeclaringTypesOf(testClass)) {
-            MergedAnnotations.from(type, SearchStrategy.DIRECT).stream(Import).each { MergedAnnotation<Import> annotation ->
+            for (MergedAnnotation<Import> annotation : orderedImportAnnotationsOf(type)) {
                 imported.addAll(annotation.getClassArray(MergedAnnotation.VALUE))
             }
         }
         imported
+    }
+
+    /**
+     * Collects {@code @Import} annotations on {@code declaringType} in Spring's recursive
+     * {@code collectImports} order: meta-imports (deepest first, in root declaration order) before
+     * direct {@code @Import}, while retaining {@code MergedAnnotations} attribute resolution.
+     */
+    private static List<MergedAnnotation<Import>> orderedImportAnnotationsOf(Class<?> declaringType) {
+        List<MergedAnnotation<Import>> allImports = MergedAnnotations.from(declaringType, SearchStrategy.DIRECT)
+                .stream(Import)
+                .toList()
+        if (allImports.size() <= 1) {
+            return allImports
+        }
+        Map<Class<? extends Annotation>, List<MergedAnnotation<Import>>> byRoot = new LinkedHashMap<>()
+        List<MergedAnnotation<Import>> direct = []
+        for (MergedAnnotation<Import> annotation : allImports) {
+            if (annotation.distance == 0) {
+                direct.add(annotation)
+            } else {
+                byRoot.computeIfAbsent(annotation.root.type) { [] }.add(annotation)
+            }
+        }
+        List<MergedAnnotation<Import>> ordered = []
+        for (Annotation declared : declaringType.declaredAnnotations) {
+            List<MergedAnnotation<Import>> metaImports = byRoot.remove(declared.annotationType())
+            if (metaImports != null) {
+                metaImports.sort { MergedAnnotation<Import> a, MergedAnnotation<Import> b ->
+                    Integer.compare(b.distance, a.distance)
+                }
+                ordered.addAll(metaImports)
+            }
+        }
+        for (List<MergedAnnotation<Import>> remaining : byRoot.values()) {
+            remaining.sort { MergedAnnotation<Import> a, MergedAnnotation<Import> b ->
+                Integer.compare(b.distance, a.distance)
+            }
+            ordered.addAll(remaining)
+        }
+        ordered.addAll(direct)
+        ordered
     }
 
     private static List<ImportSource> importSourcesOf(Class<?> testClass, GrailsApplicationBuilder builder) {
@@ -636,18 +693,33 @@ class GrailsApplicationBuilder {
         }
     }
 
-    private static Object importDeduplicationKey(MergedAnnotation<Import> annotation, Class<?> imported) {
-        boolean isCallback = ImportSelector.isAssignableFrom(imported) ||
-                ImportBeanDefinitionRegistrar.isAssignableFrom(imported) ||
-                BeanRegistrar.isAssignableFrom(imported)
-        if (!isCallback || annotation.distance == 0) {
-            return imported
+    private static List<Annotation> effectiveComposedMetadataOf(MergedAnnotation<Import> annotation) {
+        List<Annotation> metadata = []
+        MergedAnnotation<?> current = annotation.metaSource
+        while (current != null) {
+            if (hasNonImportAttributes(current.type)) {
+                metadata.add(current.synthesize())
+            }
+            current = current.metaSource
         }
-        MergedAnnotation<?> root = annotation.root
-        if (!hasNonImportAttributes(root.type)) {
-            return imported
+        metadata
+    }
+
+    private boolean shouldApplyCallback(Class<?> callbackClass, List<Annotation> effectiveMetadata) {
+        if (appliedCallbacks.add(callbackClass)) {
+            if (!effectiveMetadata.isEmpty()) {
+                appliedCallbackMetadata.computeIfAbsent(callbackClass) { new LinkedHashSet<>() }.add(effectiveMetadata)
+            }
+            return true
         }
-        [imported, root.synthesize()]
+        if (effectiveMetadata.isEmpty()) {
+            return false
+        }
+        Set<List<Annotation>> seenMetadata = appliedCallbackMetadata[callbackClass]
+        if (seenMetadata == null || seenMetadata.isEmpty()) {
+            return false
+        }
+        seenMetadata.add(effectiveMetadata)
     }
 
     private void registerSyntheticHolder(BeanDefinitionRegistry registry, String beanName,
@@ -660,11 +732,30 @@ class GrailsApplicationBuilder {
         registry.registerBeanDefinition(beanName, definition)
     }
 
+    /**
+     * Ensures {@code registry.getBeanDefinitionCount()} strictly exceeds the highest count observed
+     * at the end of previous passes, so {@code ConfigurationClassPostProcessor}'s loop always scans
+     * newly registered candidates even when Spring removed definitions whose {@code REGISTER_BEAN}
+     * conditions failed during the current pass.
+     */
+    private void ensureRegistryGrowthForNextPass(BeanDefinitionRegistry registry) {
+        while (registry.beanDefinitionCount <= highWaterBeanDefinitionCount) {
+            String padName = SYNTHETIC_PAD_BEAN_NAME_PREFIX + (++syntheticSequence)
+            GenericBeanDefinition pad = new GenericBeanDefinition()
+            pad.setAbstract(true)
+            pad.autowireCandidate = false
+            pad.defaultCandidate = false
+            pad.role = BeanDefinition.ROLE_INFRASTRUCTURE
+            syntheticBeanNames.add(padName)
+            registry.registerBeanDefinition(padName, pad)
+        }
+        highWaterBeanDefinitionCount = registry.beanDefinitionCount
+    }
+
     private void removeSyntheticGateDefinitions(BeanDefinitionRegistry registry) {
         Set<String> names = new LinkedHashSet<>(syntheticBeanNames)
         names.add(TestImportsGateTail.name)
         names.add(AutoConfigurationGateTail.name)
-        names.add(AutoConfigurationGateFollowUpTail.name)
         for (String name : names) {
             if (registry.containsBeanDefinition(name)) {
                 registry.removeBeanDefinition(name)
@@ -823,6 +914,7 @@ class GrailsApplicationBuilder {
                     gate.setAttribute(BUILDER_ATTRIBUTE, builder)
                     builder.registerSyntheticHolder(registry, AUTO_CONFIGURATION_GATE_BEAN_NAME, gate)
                 }
+                builder.highWaterBeanDefinitionCount = registry.beanDefinitionCount
             }
         }
 
@@ -881,14 +973,22 @@ class GrailsApplicationBuilder {
 
         String[] selectActiveImports() {
             Set<Class<?>> configClasses = builder.configurationClasses ?: Collections.<Class<?>>emptySet()
+            Set<Class<?>> seenInSource = new LinkedHashSet<>()
             List<String> selected = []
-            MergedAnnotations.from(declaringType, SearchStrategy.DIRECT).stream(Import).each { MergedAnnotation<Import> annotation ->
+            for (MergedAnnotation<Import> annotation : orderedImportAnnotationsOf(declaringType)) {
                 for (Class<?> imported : annotation.getClassArray(MergedAnnotation.VALUE)) {
                     if (configClasses.contains(imported) && !ImportAware.isAssignableFrom(imported)) {
                         continue
                     }
-                    Object key = importDeduplicationKey(annotation, imported)
-                    if (builder.appliedImportKeys.add(key)) {
+                    if (!seenInSource.add(imported)) {
+                        continue
+                    }
+                    boolean isCallback = ImportSelector.isAssignableFrom(imported) ||
+                            ImportBeanDefinitionRegistrar.isAssignableFrom(imported) ||
+                            BeanRegistrar.isAssignableFrom(imported)
+                    if (!isCallback) {
+                        selected.add(imported.name)
+                    } else if (builder.shouldApplyCallback(imported, effectiveComposedMetadataOf(annotation))) {
                         selected.add(imported.name)
                     }
                 }
@@ -1078,6 +1178,10 @@ class GrailsApplicationBuilder {
             if (source != null) {
                 return new ImportSourceMetadataReader(source)
             }
+            if (className.startsWith(AUTO_CONFIGURATION_GATE_PASS_PREFIX)) {
+                Class<?> template = className.endsWith('$Tail') ? AutoConfigurationGateTail : AutoConfigurationGate
+                return new VirtualClassMetadataReader(className, template)
+            }
             delegate.getMetadataReader(className)
         }
 
@@ -1118,6 +1222,132 @@ class GrailsApplicationBuilder {
         AnnotationMetadata getAnnotationMetadata() {
             source.metadata
         }
+    }
+
+    @CompileStatic
+    private static final class VirtualClassMetadataReader implements MetadataReader {
+
+        private final Class<?> template
+        private final AnnotationMetadata metadata
+
+        VirtualClassMetadataReader(String virtualClassName, Class<?> template) {
+            this.template = template
+            this.metadata = new VirtualClassAnnotationMetadata(virtualClassName, AnnotationMetadata.introspect(template))
+        }
+
+        @Override
+        Resource getResource() {
+            new ClassPathResource(
+                    ClassUtils.convertClassNameToResourcePath(template.name) + ClassUtils.CLASS_FILE_SUFFIX,
+                    template.classLoader
+            )
+        }
+
+        @Override
+        ClassMetadata getClassMetadata() {
+            metadata
+        }
+
+        @Override
+        AnnotationMetadata getAnnotationMetadata() {
+            metadata
+        }
+    }
+
+    @CompileStatic
+    private static final class VirtualClassAnnotationMetadata implements AnnotationMetadata {
+
+        private final String virtualClassName
+        private final AnnotationMetadata delegate
+
+        VirtualClassAnnotationMetadata(String virtualClassName, AnnotationMetadata delegate) {
+            this.virtualClassName = virtualClassName
+            this.delegate = delegate
+        }
+
+        @Override
+        String getClassName() { virtualClassName }
+
+        @Override
+        boolean isInterface() { delegate.interface }
+
+        @Override
+        boolean isAnnotation() { delegate.annotation }
+
+        @Override
+        boolean isAbstract() { delegate.abstract }
+
+        @Override
+        boolean isConcrete() { delegate.concrete }
+
+        @Override
+        boolean isFinal() { delegate.final }
+
+        @Override
+        boolean isIndependent() { delegate.independent }
+
+        @Override
+        boolean hasEnclosingClass() { delegate.hasEnclosingClass() }
+
+        @Override
+        String getEnclosingClassName() { delegate.enclosingClassName }
+
+        @Override
+        boolean hasSuperClass() { delegate.hasSuperClass() }
+
+        @Override
+        String getSuperClassName() { delegate.superClassName }
+
+        @Override
+        String[] getInterfaceNames() { delegate.interfaceNames }
+
+        @Override
+        String[] getMemberClassNames() { delegate.memberClassNames }
+
+        @Override
+        MergedAnnotations getAnnotations() { delegate.annotations }
+
+        @Override
+        Set<String> getAnnotationTypes() { delegate.annotationTypes }
+
+        @Override
+        Set<String> getMetaAnnotationTypes(String annotationName) { delegate.getMetaAnnotationTypes(annotationName) }
+
+        @Override
+        boolean hasAnnotation(String annotationName) { delegate.hasAnnotation(annotationName) }
+
+        @Override
+        boolean hasMetaAnnotation(String metaAnnotationName) { delegate.hasMetaAnnotation(metaAnnotationName) }
+
+        @Override
+        boolean isAnnotated(String annotationName) { delegate.isAnnotated(annotationName) }
+
+        @Override
+        Map<String, Object> getAnnotationAttributes(String annotationName) { delegate.getAnnotationAttributes(annotationName) }
+
+        @Override
+        Map<String, Object> getAnnotationAttributes(String annotationName, boolean classValuesAsString) {
+            delegate.getAnnotationAttributes(annotationName, classValuesAsString)
+        }
+
+        @Override
+        MultiValueMap<String, Object> getAllAnnotationAttributes(String annotationName) {
+            delegate.getAllAnnotationAttributes(annotationName)
+        }
+
+        @Override
+        MultiValueMap<String, Object> getAllAnnotationAttributes(String annotationName, boolean classValuesAsString) {
+            delegate.getAllAnnotationAttributes(annotationName, classValuesAsString)
+        }
+
+        @Override
+        boolean hasAnnotatedMethods(String annotationName) { delegate.hasAnnotatedMethods(annotationName) }
+
+        @Override
+        Set<MethodMetadata> getAnnotatedMethods(String annotationName) { delegate.getAnnotatedMethods(annotationName) }
+
+        @Override
+        Set<MethodMetadata> getDeclaredMethods() { delegate.declaredMethods }
     }
 
     /**
@@ -1174,8 +1404,10 @@ class GrailsApplicationBuilder {
             }
             boolean registeredConfigClasses = false
             if (builder.deferredConfigurationClasses) {
+                List<Class<?>> ordered = new ArrayList<>(builder.deferredConfigurationClasses)
+                ordered.sort(Comparator.comparingInt { Class<?> cls -> OrderUtils.getOrder(cls, Ordered.LOWEST_PRECEDENCE) })
                 AnnotatedBeanDefinitionReader reader = new AnnotatedBeanDefinitionReader(registry, environment)
-                for (Class<?> configurationClass : builder.deferredConfigurationClasses) {
+                for (Class<?> configurationClass : ordered) {
                     if (!isConfigurationClassRegistered(registry, configurationClass)) {
                         reader.register(configurationClass)
                         registeredConfigClasses = true
@@ -1186,6 +1418,7 @@ class GrailsApplicationBuilder {
                 def nextGate = new AnnotatedGenericBeanDefinition(AutoConfigurationGate)
                 nextGate.setAttribute(BUILDER_ATTRIBUTE, builder)
                 builder.registerSyntheticHolder(registry, AUTO_CONFIGURATION_GATE_BEAN_NAME, nextGate)
+                builder.ensureRegistryGrowthForNextPass(registry)
             } else {
                 finalizeTestDefinitionsAndRegisterAutoConfigurations(builder, registry, environment)
             }
@@ -1214,6 +1447,10 @@ class GrailsApplicationBuilder {
 
         @Override
         String[] selectImports(AnnotationMetadata importingClassMetadata) {
+            String className = importingClassMetadata.className
+            if (className.startsWith(AUTO_CONFIGURATION_GATE_PASS_PREFIX)) {
+                return [(className + '$Tail').toString()] as String[]
+            }
             [AutoConfigurationGateTail.name] as String[]
         }
     }
@@ -1246,67 +1483,15 @@ class GrailsApplicationBuilder {
                 return
             }
             if (hasUnparsedTestConfigurationCandidates(builder, registry)) {
-                def followUp = new AnnotatedGenericBeanDefinition(AutoConfigurationGateFollowUp)
-                followUp.setAttribute(BUILDER_ATTRIBUTE, builder)
-                builder.registerSyntheticHolder(registry, AUTO_CONFIGURATION_GATE_FOLLOW_UP_BEAN_NAME, followUp)
+                String passClassName = AUTO_CONFIGURATION_GATE_PASS_PREFIX + (++builder.syntheticSequence)
+                builder.syntheticBeanNames.add((passClassName + '$Tail').toString())
+                def followUp = new AnnotatedGenericBeanDefinition(
+                        new VirtualClassAnnotationMetadata(passClassName, AnnotationMetadata.introspect(AutoConfigurationGate)))
+                builder.registerSyntheticHolder(registry, passClassName, followUp)
+                builder.ensureRegistryGrowthForNextPass(registry)
             } else {
                 finalizeTestDefinitionsAndRegisterAutoConfigurations(builder, registry, environment)
             }
-        }
-    }
-
-    /**
-     * Follow-up gate used when a Stage 2 registrar introduces another configuration class whose
-     * transitive imports must be parsed before framework auto-configurations are registered.
-     */
-    @Configuration(proxyBeanMethods = false)
-    @Order(Ordered.LOWEST_PRECEDENCE)
-    @Import(AutoConfigurationGateFollowUpDeferredSelector)
-    static class AutoConfigurationGateFollowUp {
-    }
-
-    @CompileStatic
-    static class AutoConfigurationGateFollowUpDeferredSelector implements DeferredImportSelector, Ordered {
-
-        @Override
-        int getOrder() {
-            Ordered.LOWEST_PRECEDENCE
-        }
-
-        @Override
-        String[] selectImports(AnnotationMetadata importingClassMetadata) {
-            [AutoConfigurationGateFollowUpTail.name] as String[]
-        }
-    }
-
-    @Configuration(proxyBeanMethods = false)
-    @Import(AutoConfigurationGateFollowUpRegistrar)
-    static class AutoConfigurationGateFollowUpTail {
-    }
-
-    @CompileStatic
-    static class AutoConfigurationGateFollowUpRegistrar implements ImportBeanDefinitionRegistrar, BeanFactoryAware, EnvironmentAware {
-
-        private ConfigurableListableBeanFactory beanFactory
-        private Environment environment
-
-        @Override
-        void setBeanFactory(BeanFactory beanFactory) {
-            this.beanFactory = (ConfigurableListableBeanFactory) beanFactory
-        }
-
-        @Override
-        void setEnvironment(Environment environment) {
-            this.environment = environment
-        }
-
-        @Override
-        void registerBeanDefinitions(AnnotationMetadata importingClassMetadata, BeanDefinitionRegistry registry) {
-            GrailsApplicationBuilder builder = builderFrom(beanFactory, registry, AUTO_CONFIGURATION_GATE_FOLLOW_UP_BEAN_NAME)
-            if (builder == null) {
-                return
-            }
-            finalizeTestDefinitionsAndRegisterAutoConfigurations(builder, registry, environment)
         }
     }
 
@@ -1322,7 +1507,6 @@ class GrailsApplicationBuilder {
         Set<String> names = new LinkedHashSet<>(builder.syntheticBeanNames)
         names.add(TestImportsGateTail.name)
         names.add(AutoConfigurationGateTail.name)
-        names.add(AutoConfigurationGateFollowUpTail.name)
         names
     }
 
@@ -1375,11 +1559,16 @@ class GrailsApplicationBuilder {
             }
         }
         if (builder.deferredAutoConfigurations) {
+            boolean registeredAny = false
             AnnotatedBeanDefinitionReader reader = new AnnotatedBeanDefinitionReader(registry, environment)
             for (Class<?> autoConfiguration : builder.deferredAutoConfigurations) {
                 if (!isConfigurationClassRegistered(registry, autoConfiguration)) {
                     reader.register(autoConfiguration)
+                    registeredAny = true
                 }
+            }
+            if (registeredAny) {
+                builder.ensureRegistryGrowthForNextPass(registry)
             }
         }
     }
