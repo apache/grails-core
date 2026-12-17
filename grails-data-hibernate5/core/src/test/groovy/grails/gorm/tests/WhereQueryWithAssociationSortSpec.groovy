@@ -110,6 +110,27 @@ class WhereQueryWithAssociationSortSpec extends GrailsDataTckSpec<GrailsDataHibe
         expected = leftJoinSort ? 4 : 3
     }
 
+    void '#api sorted by #sort orders by the club, not by the team or the player'() {
+        given:
+        savePlayersInDistinctOrders()
+
+        expect:
+        query.call()*.name == expected
+
+        where:
+        api                                       | sort             | query                                                                                                    || expected
+        'a where query'                           | 'team.club.name' | { Player.where { name ==~ 'Order%' }.list(sort: 'team.club.name') }                                     || ['Order player 2', 'Order player 1', 'Order player 3']
+        'a where query'                           | 'team.club.id'   | { Player.where { name ==~ 'Order%' }.list(sort: 'team.club.id') }                                       || ['Order player 2', 'Order player 3', 'Order player 1']
+        'a where query with criteria on the team' | 'team.club.name' | { Player.where { team.name ==~ 'Order%' }.list(sort: 'team.club.name') }                                || ['Order player 2', 'Order player 1', 'Order player 3']
+        'a where query with criteria on the team' | 'team.club.id'   | { Player.where { team.name ==~ 'Order%' }.list(sort: 'team.club.id') }                                  || ['Order player 2', 'Order player 3', 'Order player 1']
+        'a where query through an alias'          | 't.club.id'      | { Player.where { final t = team; t.name ==~ 'Order%' }.list(sort: 't.club.id') }                         || ['Order player 2', 'Order player 3', 'Order player 1']
+        'a dynamic finder'                        | 'team.club.name' | { Player.findAllByNameLike('Order%', [sort: 'team.club.name']) }                                        || ['Order player 2', 'Order player 1', 'Order player 3']
+        'a paged criteria query'                  | 'team.club.name' | { Player.createCriteria().list(sort: 'team.club.name', max: 10) { like('name', 'Order%') } }             || ['Order player 2', 'Order player 1', 'Order player 3']
+        'a paged criteria query'                  | 'team.club.id'   | { Player.createCriteria().list(sort: 'team.club.id', max: 10) { like('name', 'Order%') } }               || ['Order player 2', 'Order player 3', 'Order player 1']
+        'order in a criteria query'               | 'team.club.name' | { Player.createCriteria().list { like('name', 'Order%'); order('team.club.name') } }                     || ['Order player 2', 'Order player 1', 'Order player 3']
+        'order in a criteria query'               | 'team.club.id'   | { Player.createCriteria().list { like('name', 'Order%'); order('team.club.id') } }                       || ['Order player 2', 'Order player 3', 'Order player 1']
+    }
+
     @Issue(['https://github.com/apache/grails-core/issues/9860', 'https://github.com/apache/grails-core/issues/15589'])
     void 'sort by an association property that is also used in the where query'() {
         when:
@@ -549,6 +570,21 @@ class WhereQueryWithAssociationSortSpec extends GrailsDataTckSpec<GrailsDataHibe
         results*.name == ['Arsenal Player', 'MU Player']
     }
 
+    @Requires({ instance.leftJoinSort })
+    void 'sort by a property of a collection keeps a team without players'() {
+        given:
+        new Team(club: Club.findByName('Arsenal'), name: 'Playerless First Team').save(failOnError: true, flush: true)
+
+        when:
+        final results = Team.where {
+            name ==~ '%First%'
+        }.list(sort: 'players.name')
+
+        then:
+        'Playerless First Team' in results*.name
+        results*.name - 'Playerless First Team' == ['Arsenal First Team', 'Chelsea First Team', 'MU First Team']
+    }
+
     void 'a paged list sorted by a property of a collection does not fetch the collection'() {
         given:
         saveSquad()
@@ -562,6 +598,30 @@ class WhereQueryWithAssociationSortSpec extends GrailsDataTckSpec<GrailsDataHibe
         results*.name == ['Squad']
         !Hibernate.isInitialized(results.first().players)
         results.first().players.size() == 3
+    }
+
+    void 'a page of a static list that fetches the collection it sorts by holds the whole collection'() {
+        given:
+        saveSquad()
+
+        when: 'a static list pages through the teams, of which the squad is the fourth'
+        final listed = Team.list(max: 1, offset: 3, sort: 'players.name', fetch: [players: 'join'])
+
+        then: 'with and without the setting'
+        listed*.name == ['Squad']
+        Hibernate.isInitialized(listed.first().players)
+        listed.first().players*.name.sort() == ['Squad Player A', 'Squad Player B', 'Squad Player C']
+
+        when: 'a where query pages through the rows of the sort, of which the squad has the fourth to the sixth'
+        manager.session.clear()
+        final paged = Team.where {
+            name ==~ '%'
+        }.list(max: 2, offset: 3, sort: 'players.name', fetch: [players: 'join'])
+
+        then: 'with the setting, the collection holds the players of the rows of the page; without it, the collection is not fetched and loads all of them when read'
+        paged*.name.unique() == ['Squad']
+        Hibernate.isInitialized(paged.first().players) == leftJoinSort
+        paged.first().players*.name.sort() == (leftJoinSort ? ['Squad Player A', 'Squad Player B'] : ['Squad Player A', 'Squad Player B', 'Squad Player C'])
     }
 
     void 'a sort by a property of a collection that is stored on the query does not fetch the collection'() {
@@ -585,6 +645,25 @@ class WhereQueryWithAssociationSortSpec extends GrailsDataTckSpec<GrailsDataHibe
         then:
         !Hibernate.isInitialized(found.players)
         found.players.size() == 3
+    }
+
+    @Requires({ instance.leftJoinSort })
+    void 'sort by a property of a collection fetches the collection when fetch requests #fetch'() {
+        given:
+        saveSquad()
+
+        when:
+        final results = Team.where {
+            name == 'Squad'
+        }.list(sort: 'players.name', fetch: [players: fetch])
+
+        then:
+        results*.name == ['Squad']
+        Hibernate.isInitialized(results.first().players)
+        results.first().players.size() == 3
+
+        where:
+        fetch << ['join', JoinType.LEFT, JoinType.INNER, JoinType.RIGHT]
     }
 
     void 'sort by a property of a collection of an association does not fetch the collection'() {
