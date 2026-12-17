@@ -188,6 +188,26 @@ class Book {
 Both warnings identify the call site and suppress the same way as the error above, with `@SuppressWarnings("GormUnsafeQueryString")` on the declaration or on the enclosing method. Concatenating a `GString` with additional text (e.g. `"...${title}..." + " order by title"`), or appending to a `GString` or to an already-flattened `String` with `+` or `+=`, is *not* one of these warnings — Groovy's `GString.plus` returns a plain `String`, so this flattens the interpolation immediately and is reported as the build-breaking error instead.
 
 
+==== NoSQL operator injection
+
+MongoDB evaluates a query value that is a document with `$`-prefixed keys as an operator expression rather than as a literal value. For example `{token: {$ne: "x"}}` matches every document whose `token` is not `"x"`. Grails builds nested maps from dotted request parameter names, so a request such as `?token.$ne=x` makes `params.token` the map `['$ne': 'x']` rather than a string.
+
+GORM for MongoDB refuses to send such a map as a query value. When a `Map` passed as a criterion value (through `findWhere`, `findAllWhere`, a criteria query, the `where` DSL, or a dynamic finder, including criteria on enum and other custom-typed properties) contains a key beginning with `$` at any level, the query throws `InvalidDataAccessResourceUsageException` instead of executing. A map without such keys is sent as a literal subdocument comparison, which is how MongoDB matches an exact value, so ordinary queries on `Map` properties, dotted paths and array elements are unaffected. Geospatial criteria such as `near` and `geoWithin` take shape documents by design and are not subject to this check.
+
+This protection only covers the GORM query APIs. The native `find(Bson)` and `collection` APIs pass the filter you construct straight to MongoDB and are the right place to write deliberate operator queries.
+
+Even with this protection in place, do not pass untyped request parameters straight into a lookup that doubles as an authentication or authorization decision. Read them with a typed accessor, or bind them to a command object with a `String` property so that a malformed request fails validation:
+
+[source,groovy]
+----
+def safe() {
+    String token = params.getString('token')   // <1>
+    def apiKey = ApiKey.findWhere(token: token)
+    ...
+}
+----
+<1> `getString` returns the string form of whatever the parameter holds. A nested map such as the one produced by `?token.$ne=x` becomes a string that cannot match a stored token, so the lookup returns nothing.
+
 ==== Phishing
 
 
