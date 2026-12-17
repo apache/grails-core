@@ -1201,9 +1201,9 @@ See the xref:backgroundJobs.adoc#quartzJobProperties[Job Properties] section for
 [[grails-7-0-17]]
 === Grails 7.0.17
 
-==== GORM for MongoDB rejects Map criterion values that contain `$` keys
+==== GORM for MongoDB rejects criterion values that carry MongoDB operator keys
 
-`findWhere`, `findAllWhere`, criteria queries, the `where` DSL and dynamic finders now throw `InvalidDataAccessResourceUsageException` when a `Map` passed as a criterion value contains a key starting with `$` at any level, on any property type including enums. MongoDB interprets such a value document as an operator expression rather than as a value. Maps without such keys are still sent as literal subdocument comparisons, so exact matches on `Map` properties, dotted paths and array elements are unchanged, and geospatial criteria are exempt. Code that deliberately passed an operator document through a criteria value should use the native `find(Bson)` API instead.
+`findWhere`, `findAllWhere`, criteria queries, the `where` DSL and dynamic finders now throw `InvalidDataAccessResourceUsageException` when a `Map` passed as a criterion value contains a key starting with `$` at any level, on any property type including enums. This closes a MongoDB operator injection through nested request parameters such as `?token.$ne=x`. Maps without such keys are still sent as literal subdocument comparisons, so exact matches on `Map` properties, dotted paths and array elements are unchanged, and geospatial criteria are exempt. Code that deliberately passed an operator document through a criteria value should use the native `find(Bson)` API instead. See the security guide section on NoSQL operator injection.
 
 [[grails-7-0-18]]
 === Grails 7.0.18
@@ -1255,15 +1255,15 @@ with dispatch lets a request reach a controller without its interceptors or rest
 
 ==== Only Tenants.withoutId runs without a tenant with DISCRIMINATOR multi-tenancy
 
-With `DISCRIMINATOR` multi-tenancy, only `Tenants.withoutId` and `@WithoutTenant` run without a tenant. A tenant id of `DEFAULT` is a tenant id like any other, whether a `TenantResolver` returns it or it is passed to `Tenants.withId`. Queries return the instances of the tenant `DEFAULT`, and a saved instance gets the tenant id `DEFAULT`.
+With `DISCRIMINATOR` multi-tenancy, only `Tenants.withoutId` and `@WithoutTenant` run without a tenant. A tenant id of `DEFAULT` is a tenant id like any other, whether a `TenantResolver` returns it or it is passed to `Tenants.withId`. Queries return the instances of the tenant `DEFAULT`, and a saved instance gets the tenant id `DEFAULT`. Before, a resolver that returned `DEFAULT` turned tenant isolation off, and request input can lead a resolver to that value, for example `SubDomainTenantResolver` for the host `DEFAULT.example.com`. See the security guide section on tenant isolation.
 
 * Code that relied on a resolver returning `DEFAULT` to work with every tenant has to run inside `Tenants.withoutId` or in a method annotated with `@WithoutTenant`. Examples are `SubDomainTenantResolver` on `localhost` during development, and `new FixedTenantResolver()`.
 * With GORM for MongoDB and GORM's in-memory datastore, queries inside `Tenants.withoutId` still return only the instances of the tenant `DEFAULT`. There, `Tenants.withoutId` only lets a saved instance keep the tenant id that is set on it.
 * With a tenant id property that isn't a `String`, such as a `Long`, a tenant id of `DEFAULT` now fails. A save throws a `TenantException`, and a query with GORM for Hibernate throws an `IllegalArgumentException`. Have the resolver return a tenant id of the property's type.
 * Inside `Tenants.withoutId`, `Tenants.currentId()` returns `DEFAULT`, and `Tenants.withCurrent` and `@CurrentTenant` keep running without a tenant. `Tenants.isWithoutId()` tells whether the current code runs without a tenant id.
-* GORM for Hibernate also restricts a collection of a multi-tenant entity to the current tenant when it is loaded lazily or fetched by join, also when it is a many-to-many collection or a query fetches it by join through another association, and `load` and `proxy` of a multi-tenant entity run a query, as `get` does. Like `get`, they return `null` when no instance is found, instead of a proxy that fails when it is used. A collection of a multi-tenant entity that is mapped with `fetch: 'join'` is loaded eagerly with a select of its own instead, and loading one lazily without a current tenant, outside `Tenants.withoutId`, throws `TenantNotFoundException`.
+* GORM for Hibernate also restricts a collection of a multi-tenant entity to the current tenant when it is loaded lazily or fetched by join, also when it is a many-to-many collection or a query fetches it by join through another association, and `load` and `proxy` of a multi-tenant entity run a query, as `get` does. Like `get`, they return `null` when no instance is found, instead of a proxy that fails when it is used. A collection of a multi-tenant entity that is mapped with `fetch: 'join'` is loaded eagerly with a select of its own instead, and loading one lazily without a current tenant, outside `Tenants.withoutId`, throws `TenantNotFoundException`. Before, such a collection could hold the instances of other tenants, and `load` and `proxy` could return one.
 * Before a query on an entity that isn't multi-tenant but has a collection of a multi-tenant entity, directly or through its associations, GORM for Hibernate now calls the `TenantResolver` and activates the filter for the current tenant, so that a collection the query fetches by join is restricted. When there is no current tenant, because the resolver throws a `TenantNotFoundException` or returns `null`, such a query runs as before. Any other exception from the resolver fails the query. A query that the resolver runs on an entity that isn't multi-tenant while GORM resolves the tenant does not call the resolver again. A query on a multi-tenant entity does, so a resolver must not run one.
-* A `TenantResolver` that returns `null` now causes a `TenantNotFoundException`, as a resolver that finds no tenant does, in every multi-tenancy mode.
+* A `TenantResolver` that returns `null` now causes a `TenantNotFoundException`, as a resolver that finds no tenant does, in every multi-tenancy mode. Before, a saved instance kept a tenant id that was set on it.
 * The `DATABASE` and `SCHEMA` modes are otherwise unchanged.
 
 ==== Lookups by id are restricted to the current tenant with DISCRIMINATOR multi-tenancy
@@ -1469,8 +1469,9 @@ This widens what users can do: a user with the role on the left now also has the
 `request.JSON`, `JSON.parse` and the `JSONObject` and `JSONArray` constructors that take a `String` no longer convert an
 unquoted value of more than 1,000 characters to a number. Such a value is kept as a `String`, as a value that isn't a
 number is. Previously it was converted to a number, usually a `BigInteger` or a `BigDecimal`. An application that reads
-numbers that long can convert the `String` with `new BigDecimal(value)` or `new BigInteger(value)`. Numbers of up to
-1,000 characters are converted as before.
+numbers that long can convert the `String` with `new BigDecimal(value)` or `new BigInteger(value)`. The conversion
+takes time that grows with the square of the length, so limit the length of a value from a request before converting
+it. Numbers of up to 1,000 characters are converted as before.
 
 ==== A text of more than 1,000 characters is not bound to a BigDecimal, BigInteger or Number property
 
