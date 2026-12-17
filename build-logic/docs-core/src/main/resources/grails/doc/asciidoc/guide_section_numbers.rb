@@ -21,12 +21,17 @@
 # as 3.1, and this puts it in front of the number of each numbered top-level heading. Asciidoctor builds the number
 # of a nested heading on its parent's, so the thirteenth heading under the first heading of section 3.1 is 3.1.1.13.
 #
+# An appendix keeps the letter Asciidoctor gives it. Asciidoctor writes that letter into the appendix's caption,
+# Appendix A, while it parses the document, before this runs, and an appendix is the only section it gives a caption,
+# so a number put in front of the letter here would show in the references to the appendix and in the headings below
+# it, but not in the appendix's own heading.
+#
 # Asciidoctor's Java API cannot set a section's number, so this is written against its Ruby API.
 class GuideSectionNumbers < Asciidoctor::Extensions::Treeprocessor
   def process document
     if (section_number = document.attr 'guide-section-number')
       document.sections.each do |section|
-        section.numeral = %(#{section_number}.#{section.numeral}) if section.numbered
+        section.numeral = %(#{section_number}.#{section.numeral}) if section.numbered && !section.caption
       end
     end
     nil
