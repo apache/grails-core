@@ -1693,7 +1693,7 @@ the login form is itself rejected.
 These calls on Hibernate 5 failed. Each now does what it asks:
 
 * Sorting a domain class with a composite id by one of the properties of the id threw a `NullPointerException`; it sorts now (issue https://github.com/apache/grails-core/issues/14451[#14451]).
-* A default `sort` of a `hasMany` that names a property the associated entity does not have failed with a `NullPointerException` at startup; the error now names the association and the sort. An application whose `hasMany` sort names such a property, and which started before because the associated class was bound another way, now fails at startup with that error.
+* A default `sort` of a `hasMany` that names a property the associated entity does not have failed with a `NullPointerException` at startup; the error now names the association and the sort.
 * A sort by a property of an association, in a string or a map, on a criteria builder constructed with a session factory, `new HibernateCriteriaBuilder(Book, sessionFactory).list(sort: 'author.name') { }`, threw `IllegalArgumentException: Unexpected: class is not a domain class`. It now sorts through an inner join of the association, uses a join that the criteria already has, joins an association of a nested block once, and counts the rows of the `totalCount` of a paged list. The setting `grails.gorm.leftJoinAssociationSort` does not apply to such a builder.
 
 To keep the earlier result of these calls there is nothing to keep: they threw or failed.
