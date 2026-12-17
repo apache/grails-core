@@ -91,8 +91,12 @@ public class PagedResultList extends grails.gorm.PagedResultList {
                 public Integer doInHibernate(Session session) throws HibernateException, SQLException {
                     CriteriaImpl impl = (CriteriaImpl) criteria;
                     Projection projection = impl.getProjection();
-                    if (projection != null && projection.isGrouped()) {
-                        return countGroups(session, impl, projection);
+                    if (projection != null && projection.isGrouped() && impl.getProjectionCriteria() == impl) {
+                        // a grouping of a subcriteria, or a root that is not a mapped entity (an interface of mapped classes), keeps the count of rows
+                        Object persister = ((SessionImplementor) session).getFactory().getMetamodel().entityPersisters().get(impl.getEntityOrClassName());
+                        if (persister instanceof OuterJoinLoadable) {
+                            return countGroups(session, impl, projection, (OuterJoinLoadable) persister);
+                        }
                     }
                     Criteria totalCriteria = totalCriteria(session, impl);
                     totalCriteria.setProjection(Projections.rowCount());
@@ -132,7 +136,7 @@ public class PagedResultList extends grails.gorm.PagedResultList {
      * The number of groups of a grouped criteria, counted by the database as the rows of the grouped query, so a group
      * whose values are all null is one group, whatever the number of columns of the grouped properties.
      */
-    private int countGroups(Session session, CriteriaImpl impl, Projection projection) {
+    private int countGroups(Session session, CriteriaImpl impl, Projection projection, OuterJoinLoadable persister) {
         CriteriaImpl grouped = (CriteriaImpl) totalCriteria(session, impl);
         grouped.setProjection(projection);
         // the query cache keys a result on the grouped query, which holds the groups of an unpaged list, not their number
@@ -140,7 +144,6 @@ public class PagedResultList extends grails.gorm.PagedResultList {
         SessionImplementor implementor = (SessionImplementor) session;
         SessionFactoryImplementor factory = implementor.getFactory();
         String rootName = grouped.getEntityOrClassName();
-        OuterJoinLoadable persister = (OuterJoinLoadable) factory.getMetamodel().entityPersister(rootName);
         CriteriaLoader loader = new GroupCountLoader(persister, factory, grouped, rootName, implementor.getLoadQueryInfluencers());
         // CriteriaImpl.list() flushes what the query reads, as the flush mode of the criteria or the session says, before it calls the
         // loader, inside a transaction; the loader is called here, so that step is done here, or a change of a managed instance is not in the count
