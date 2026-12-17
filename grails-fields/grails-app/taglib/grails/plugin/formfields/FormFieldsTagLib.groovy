@@ -28,6 +28,7 @@ import java.time.LocalDateTime
 import java.time.LocalTime
 import java.time.OffsetDateTime
 import java.time.ZonedDateTime
+import java.util.regex.Pattern
 
 import groovy.transform.CompileStatic
 import groovy.util.logging.Slf4j
@@ -831,22 +832,24 @@ class FormFieldsTagLib implements EnvironmentAware {
     }
 
     private static final int MAX_PLAIN_NUMBER_LENGTH = 1000
+    // HTML's valid floating-point number: https://html.spec.whatwg.org/multipage/common-microsyntaxes.html#valid-floating-point-number
+    private static final Pattern HTML_FLOATING_POINT_NUMBER = Pattern.compile(/-?(?:\d+(?:\.\d+)?|\.\d+)(?:[eE][-+]?\d+)?/)
 
     private CharSequence renderNumericInput(BeanPropertyAccessor propertyAccessor, Map model, Map attrs) {
         Constrained constrained = (Constrained) model.constraints
         boolean explicitType = attrs.type as boolean
-        boolean nonFiniteFallback = false
+        boolean textFallback = false
 
         if (!explicitType && constrained?.inList) {
             attrs.from = constrained.inList
             if (!model.required) attrs.noSelection = ['': '']
             return g.select(attrs)
-        } else if (!explicitType && !isFiniteNumberInputValue(attrs.value)) {
-            // Native number/range inputs parse values as IEEE 754 doubles and sanitize values outside the
-            // finite floating-point range (such as BigDecimal values larger than Double.MAX_VALUE) to empty.
-            // Fall back to an unlocalized text input so the value round-trips losslessly.
+        } else if (!explicitType && !isValidNumberInputValue(attrs.value)) {
+            // Native number/range inputs require valid finite HTML floating-point numbers and clear anything else
+            // (such as localized string overrides like "1,5" or values outside the IEEE 754 double range).
+            // Fall back to a text input so the value is preserved and round-trips losslessly.
             attrs.type = 'text'
-            nonFiniteFallback = true
+            textFallback = true
         } else if (constrained?.range) {
             attrs.type = attrs.type ?: 'range'
             attrs.min = constrained.range.from
@@ -859,7 +862,7 @@ class FormFieldsTagLib implements EnvironmentAware {
             applyStep(constrained, model, attrs)
         }
 
-        if (nonFiniteFallback || isNumberInputType(attrs.type)) {
+        if (textFallback || isNumberInputType(attrs.type)) {
             if (attrs.value != null) {
                 // The value of a number or range input must be a plain floating-point number: browsers discard a
                 // localized one, such as 1,280, and show a number field empty (or fall back to a default midpoint on
@@ -879,7 +882,10 @@ class FormFieldsTagLib implements EnvironmentAware {
     }
 
     @CompileStatic
-    private static boolean isFiniteNumberInputValue(Object value) {
+    private static boolean isValidNumberInputValue(Object value) {
+        if (value == null) {
+            return true
+        }
         if (value instanceof BigDecimal) {
             return Double.isFinite(((BigDecimal) value).doubleValue())
         }
@@ -892,18 +898,21 @@ class FormFieldsTagLib implements EnvironmentAware {
         if (value instanceof Float) {
             return Float.isFinite(((Float) value).floatValue())
         }
-        if (value instanceof CharSequence) {
-            String text = value.toString().trim()
-            if (text.isEmpty()) {
-                return true
-            }
-            try {
-                return Double.isFinite(Double.parseDouble(text))
-            } catch (NumberFormatException ignored) {
-                return true
-            }
+        if (value instanceof Number) {
+            return true
         }
-        true
+        String text = value.toString()
+        if (text.isEmpty()) {
+            return true
+        }
+        if (!HTML_FLOATING_POINT_NUMBER.matcher(text).matches()) {
+            return false
+        }
+        try {
+            return Double.isFinite(Double.parseDouble(text))
+        } catch (NumberFormatException ignored) {
+            return false
+        }
     }
 
     @CompileStatic
@@ -932,24 +941,43 @@ class FormFieldsTagLib implements EnvironmentAware {
         if (plainLen <= MAX_PLAIN_NUMBER_LENGTH) {
             return decimal.toPlainString()
         }
-        boolean scientificNotation = usesScientificNotation(decimal)
-        if (scientificNotation) {
+        if (usesScientificNotation(decimal)) {
             String scientific = decimal.toString()
             if (scientific.length() <= MAX_PLAIN_NUMBER_LENGTH) {
                 return scientific
             }
         }
-        if (plainLen == MAX_PLAIN_NUMBER_LENGTH + 1 && decimal.scale() >= decimal.precision() && decimal.signum() != 0) {
+        if (decimal.signum() == 0) {
+            return null
+        }
+        String digits = decimal.unscaledValue().abs().toString()
+        int precision = digits.length()
+        int scale = decimal.scale()
+        boolean negative = decimal.signum() < 0
+        int signLen = negative ? 1 : 0
+
+        if (plainLen == MAX_PLAIN_NUMBER_LENGTH + 1 && scale >= precision) {
             // a valid HTML floating-point number may omit the leading zero, such as .5
             return omitLeadingZero(decimal.toPlainString())
         }
-        if (!scientificNotation && decimal.signum() != 0 && decimal.precision() <= MAX_PLAIN_NUMBER_LENGTH) {
-            String scientific = formatScientific(decimal)
-            if (scientific.length() <= MAX_PLAIN_NUMBER_LENGTH) {
-                return scientific
+
+        // Unnormalized integer-mantissa exponent form (±digits + 'e' + (-scale)) and, when scale > precision,
+        // dot-prefixed exponent form (±'.' + digits + 'e' + (precision - scale)) together cover the shortest
+        // exact valid HTML floating-point representations.
+        String best = null
+        String unnormalizedExp = Long.toString(-(long) scale)
+        int unnormalizedLen = signLen + precision + 1 + unnormalizedExp.length()
+        if (unnormalizedLen <= MAX_PLAIN_NUMBER_LENGTH) {
+            best = (negative ? '-' : '') + digits + 'e' + unnormalizedExp
+        }
+        if (scale > precision) {
+            String dotPrefixExp = Long.toString((long) precision - (long) scale)
+            int dotPrefixLen = signLen + 1 + precision + 1 + dotPrefixExp.length()
+            if (dotPrefixLen <= MAX_PLAIN_NUMBER_LENGTH && (best == null || dotPrefixLen < best.length())) {
+                best = (negative ? '-.' : '.') + digits + 'e' + dotPrefixExp
             }
         }
-        null
+        best
     }
 
     @CompileStatic
@@ -961,27 +989,6 @@ class FormFieldsTagLib implements EnvironmentAware {
             return '-' + plain.substring(2)
         }
         plain
-    }
-
-    @CompileStatic
-    private static String formatScientific(BigDecimal value) {
-        String digits = value.unscaledValue().abs().toString()
-        long exponent = -(long) value.scale() + (digits.length() - 1L)
-        StringBuilder sb = new StringBuilder(digits.length() + 16)
-        if (value.signum() < 0) {
-            sb.append('-')
-        }
-        sb.append(digits.charAt(0))
-        if (digits.length() > 1) {
-            sb.append('.')
-            sb.append(digits, 1, digits.length())
-        }
-        sb.append('E')
-        if (exponent >= 0L) {
-            sb.append('+')
-        }
-        sb.append(exponent)
-        sb.toString()
     }
 
     @CompileStatic

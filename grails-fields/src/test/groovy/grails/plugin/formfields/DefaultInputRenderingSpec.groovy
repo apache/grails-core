@@ -898,9 +898,13 @@ class DefaultInputRenderingSpec extends AbstractFormFieldsTagLibSpec  implements
 		new BigDecimal('.' + ('1' * 999))      || 'number'     | '.' + ('1' * 999)
 		new BigDecimal('-.' + ('1' * 998))     || 'number'     | '-.' + ('1' * 998)
 		new BigDecimal(BigInteger.ONE, 999)    || 'number'     | '1E-999'
-		new BigDecimal(BigInteger.ONE, 998)    || 'number'     | '0.' + ('0' * 997) + '1'
-		new BigDecimal(BigInteger.ONE, -1000)  || 'text'       | '1E+1000'
-		new BigDecimal('1' + ('0' * 1000))     || 'text'       | '1E+1000'
+		new BigDecimal(BigInteger.ONE, 998)        || 'number'     | '0.' + ('0' * 997) + '1'
+		new BigDecimal(BigInteger.ONE, -1000)      || 'text'       | '1E+1000'
+		new BigDecimal('1' + ('0' * 1000))         || 'text'       | '1E+1000'
+		new BigDecimal(('1' * 997) + 'e10')         || 'text'       | ('1' * 997) + 'e10'
+		new BigDecimal('-' + ('1' * 996) + 'e10')   || 'text'       | '-' + ('1' * 996) + 'e10'
+		new BigDecimal('.' + ('1' * 995) + 'e-5')   || 'number'     | '.' + ('1' * 995) + 'e-5'
+		new BigDecimal('-.' + ('1' * 995) + 'e-5')  || 'number'     | '-.' + ('1' * 995) + 'e-5'
 	}
 
 	def "BigDecimal value outside finite floating-point range falls back to an unlocalized text input and round-trips (localizeNumbers=#localize)"() {
@@ -973,7 +977,7 @@ class DefaultInputRenderingSpec extends AbstractFormFieldsTagLibSpec  implements
 		'1E+400'      | '1E+400'
 	}
 
-	def "a finite String value '#value' keeps the number input"() {
+	def "a finite HTML floating-point String value '#value' keeps the number input"() {
 		given:
 		def model = [type: BigDecimal, property: 'amount', value: value, constraints: null, persistentProperty: basicProperty]
 
@@ -981,7 +985,43 @@ class DefaultInputRenderingSpec extends AbstractFormFieldsTagLibSpec  implements
 		tagLib.renderDefaultInput(model).toString() =~ /input type="number"/
 
 		where:
-		value << ['1280.5', '1E+300', 'abc']
+		value << ['1280.5', '1E+300', '.5', '-0.5', '']
+	}
+
+	def "a non-HTML floating-point String value '#value' falls back to a text input preserving the value"() {
+		given:
+		def model = [type: BigDecimal, property: 'amount', value: value, constraints: null, persistentProperty: basicProperty]
+
+		when:
+		def output = tagLib.renderDefaultInput(model).toString()
+
+		then:
+		output =~ /input type="text"/
+		!(output =~ /step=/)
+		inputValue(output) == value
+
+		where:
+		value << ['1,5', '1,280', '+1.5', '1.5d', 'abc']
+	}
+
+	def "localized decimal String value override falls back to text and binds back under German locale"() {
+		given:
+		request.addPreferredLocale(Locale.GERMANY)
+		def command = new NumberInputCommand()
+		BeanPropertyAccessor accessor = factory.accessorFor(command, 'amount')
+		def model = [type: BigDecimal, property: 'amount', value: '1,5', constraints: accessor.constraints, persistentProperty: basicProperty]
+
+		when:
+		def output = tagLib.renderDefaultInput(accessor, model, [:]).toString()
+		def submitted = inputValue(output)
+		def bound = new NumberInputCommand()
+		def bindingResult = DataBindingUtils.bindObjectToInstance(bound, [amount: submitted])
+
+		then:
+		output =~ /input type="text"/
+		submitted == '1,5'
+		!bindingResult?.hasErrors()
+		bound.amount == 1.5
 	}
 
 	@Issue(['https://github.com/apache/grails-core/issues/14220', 'https://github.com/apache/grails-core/issues/14212'])
