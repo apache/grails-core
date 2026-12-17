@@ -35,6 +35,17 @@ ext {
             'directory-watcher.version'     : '0.19.1',
             'gradle-spock.version'          : '2.3-groovy-3.0',
             'grails-publish-plugin.version' : '0.0.5',
+            // Security: overrides spring-boot-dependencies (5.5.2). 5.6.4 fixes CVE-2026-64607, a connection leak in
+            // the classic i/o model when a response carries an unsupported Content-Encoding. 5.6.5 targets
+            // httpcore5 5.4.4, which httpcore5.version already pins.
+            'httpclient5.version'           : '5.6.5',
+            // Security: overrides spring-boot-dependencies (5.3.6). 5.4.3 and later fix CVE-2026-54399 (httpcore5) and CVE-2026-54428 (httpcore5-h2).
+            'httpcore5.version'             : '5.4.4',
+            // Security: pac4j 6.5.x pulls 2.22.1. 2.22.4 fixes CVE-2026-110879 (databind type id validation) and
+            // the Avro, CBOR, Protobuf and Smile CVEs listed in its release notes, and retains the 2.22.3 fixes for
+            // CVE-2026-89425, CVE-2026-89407, CVE-2026-91777 and CVE-2026-91776 and the fixes for CVE-2026-19032,
+            // CVE-2026-68497 and CVE-2026-83557 on the 2.22.x line.
+            'jackson.version'               : '2.22.4',
             'jansi.version'                 : '1.18',
             'javaparser-core.version'       : '3.28.0',
             'jline.version'                 : '2.14.6',
@@ -52,6 +63,8 @@ ext {
     gradleBomPlatformDependencies = [
             'spring-boot-bom' : "org.springframework.boot:spring-boot-dependencies:${gradleBomDependencyVersions['spring-boot.version']}",
             'log4j2-bom'      : "org.apache.logging.log4j:log4j-bom:${gradleBomDependencyVersions['log4j2.version']}",
+            // Security override of spring-boot-dependencies - see jackson.version
+            'jackson-bom'     : "com.fasterxml.jackson:jackson-bom:${gradleBomDependencyVersions['jackson.version']}",
             'gradle-spock-bom': "org.spockframework:spock-bom:${gradleBomDependencyVersions['gradle-spock.version']}",
     ]
 
@@ -73,6 +86,11 @@ ext {
             'commons-text'          : "org.apache.commons:commons-text:${gradleBomDependencyVersions['commons-text.version']}",
             'directory-watcher'     : "io.methvin:directory-watcher:${gradleBomDependencyVersions['directory-watcher.version']}",
             'grails-publish-plugin' : "org.apache.grails.gradle:grails-publish:${gradleBomDependencyVersions['grails-publish-plugin.version']}",
+            // Security override of spring-boot-dependencies - see httpclient5.version
+            'httpclient5'           : "org.apache.httpcomponents.client5:httpclient5:${gradleBomDependencyVersions['httpclient5.version']}",
+            // Security override of spring-boot-dependencies - see httpcore5.version
+            'httpcore5'             : "org.apache.httpcomponents.core5:httpcore5:${gradleBomDependencyVersions['httpcore5.version']}",
+            'httpcore5-h2'          : "org.apache.httpcomponents.core5:httpcore5-h2:${gradleBomDependencyVersions['httpcore5.version']}",
             'jansi'                 : "org.fusesource.jansi:jansi:${gradleBomDependencyVersions['jansi.version']}",
             'javaparser-core'       : "com.github.javaparser:javaparser-core:${gradleBomDependencyVersions['javaparser-core.version']}",
             'jline'                 : "jline:jline:${gradleBomDependencyVersions['jline.version']}",
@@ -107,17 +125,6 @@ ext {
             // deserializing CompactHashMap, CompactHashSet and MapMakerInternalMap.
             'guava.version'                 : '33.8.0-jre',
             'h2.version'                    : '2.4.240',
-            // Security: overrides spring-boot-dependencies (5.5.2). 5.6.4 fixes CVE-2026-64607, a connection leak in
-            // the classic i/o model when a response carries an unsupported Content-Encoding. 5.6.5 targets
-            // httpcore5 5.4.4, which httpcore5.version already pins.
-            'httpclient5.version'           : '5.6.5',
-            // Security: overrides spring-boot-dependencies (5.3.6). 5.4.3 and later fix CVE-2026-54399 (httpcore5) and CVE-2026-54428 (httpcore5-h2).
-            'httpcore5.version'             : '5.4.4',
-            // Security: pac4j 6.5.x pulls 2.22.1. 2.22.4 fixes CVE-2026-110879 (databind type id validation) and
-            // the Avro, CBOR, Protobuf and Smile CVEs listed in its release notes, and retains the 2.22.3 fixes for
-            // CVE-2026-89425, CVE-2026-89407, CVE-2026-91777 and CVE-2026-91776 and the fixes for CVE-2026-19032,
-            // CVE-2026-68497 and CVE-2026-83557 on the 2.22.x line.
-            'jackson.version'               : '2.22.4',
             // Security: overrides spring-boot-dependencies (1.5.34). 1.5.38 is the newest release of the 1.5.x line
             // and matches what Spring Boot 4.1.x manages. See the CVE-2026-19880 and CVE-2026-104721 notes in
             // VulnerabilityScanPlugin for the logback advisories this version does not clear.
@@ -198,7 +205,7 @@ ext {
     bomPlatformDependencies = [
             'asset-pipeline-bom': "cloud.wondrify:asset-pipeline-bom:${bomDependencyVersions['asset-pipeline-bom.version']}",
             'spock-bom'         : "org.spockframework:spock-bom:${bomDependencyVersions['spock.version']}",
-            'jackson-bom'       : "com.fasterxml.jackson:jackson-bom:${bomDependencyVersions['jackson.version']}",
+            'jackson-bom'       : gradleBomPlatformDependencies['jackson-bom'],
             // Security override of spring-boot-dependencies - see netty.version
             'netty-bom'         : "io.netty:netty-bom:${bomDependencyVersions['netty.version']}",
             'groovy-bom'        : "org.apache.groovy:groovy-bom:${bomDependencyVersions['groovy.version']}",
@@ -249,11 +256,6 @@ ext {
             'groovy-yaml'                 : "org.apache.groovy:groovy-yaml:${bomDependencyVersions['groovy.version']}",
             // end - restate the groovy-bom here because the spring dependency management
             'guava'                       : "com.google.guava:guava:${bomDependencyVersions['guava.version']}",
-            // Security override of spring-boot-dependencies - see httpclient5.version
-            'httpclient5'                 : "org.apache.httpcomponents.client5:httpclient5:${bomDependencyVersions['httpclient5.version']}",
-            // Security override of spring-boot-dependencies - see httpcore5.version
-            'httpcore5'                   : "org.apache.httpcomponents.core5:httpcore5:${bomDependencyVersions['httpcore5.version']}",
-            'httpcore5-h2'                : "org.apache.httpcomponents.core5:httpcore5-h2:${bomDependencyVersions['httpcore5.version']}",
             // Security override of the version groovy-console pulls in - see ivy.version
             'ivy'                         : "org.apache.ivy:ivy:${bomDependencyVersions['ivy.version']}",
             'jquery'                      : "org.webjars.npm:jquery:${bomDependencyVersions['jquery.version']}",

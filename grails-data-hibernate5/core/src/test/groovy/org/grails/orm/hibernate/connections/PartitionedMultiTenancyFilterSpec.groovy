@@ -197,7 +197,7 @@ class PartitionedMultiTenancyFilterSpec extends Specification {
         FilteredBook.proxy(bobBookId) == null
     }
 
-    void 'a resolver that returns null fails a query and a save'() {
+    void 'a resolver that returns null fails a query and a save instead of ignoring the tenant'() {
         given:
         shelfWithBooks()
         FilterSpecTenantResolver.resolveNull = true
