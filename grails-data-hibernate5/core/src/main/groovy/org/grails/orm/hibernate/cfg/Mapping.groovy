@@ -20,6 +20,7 @@ package org.grails.orm.hibernate.cfg
 
 import groovy.transform.CompileDynamic
 import groovy.transform.CompileStatic
+import groovy.transform.PackageScope
 import groovy.transform.builder.Builder
 import groovy.transform.builder.SimpleStrategy
 
@@ -61,6 +62,13 @@ class Mapping extends Entity<PropertyConfig> {
      * The table
      */
     Table table = new Table()
+
+    /**
+     * The length that {@code id length:} gave the identifier column, used by the binder when no column declaration
+     * or constraint gives that column a length
+     */
+    @PackageScope
+    Integer identityLength
 
     /**
      * The table name
@@ -196,23 +204,13 @@ class Mapping extends Entity<PropertyConfig> {
     Mapping id(Map identityConfig) {
         if (identity instanceof Identity) {
             Map config = identityConfig == null ? null : new LinkedHashMap(identityConfig)
-            // the identity has no length, the column of the identifier does, as in the closure form of the mapping
+            // the identity has no length, the column of the identifier does; the binder sizes it from this value
+            // only when nothing else gives the identifier column a length
             Object length = config?.remove('length')
             Identity.configureExisting((Identity) identity, config)
-            if (length instanceof Number && ((Number) length).intValue() > 0) {
-                String property = ((Identity) identity).name ?: 'id'
-                PropertyConfig column = columns[property]
-                if (column == null) {
-                    PropertyConfig wildcard = columns['*']
-                    column = wildcard != null ? (PropertyConfig) wildcard.clone() : new PropertyConfig()
-                    columns[property] = column
-                }
-                if (column.columns.isEmpty()) {
-                    column.columns << new ColumnConfig()
-                    // a later column declaration of the identifier fills in this column, as it does the copy of a wildcard column
-                    column.firstColumnIsColumnCopy = true
-                }
-                column.columns[0].length = ((Number) length).intValue()
+            if (length instanceof Number) {
+                double size = ((Number) length).doubleValue()
+                identityLength = size >= 1 && size <= Integer.MAX_VALUE ? Integer.valueOf(((Number) length).intValue()) : null
             }
         }
         return this

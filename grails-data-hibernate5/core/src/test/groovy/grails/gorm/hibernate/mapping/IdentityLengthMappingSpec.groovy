@@ -28,82 +28,87 @@ import spock.lang.Specification
 import static grails.gorm.hibernate.mapping.MappingBuilder.define
 
 /**
- * A length given to the identifier in {@code MappingBuilder.orm} reaches the id column, as it does in the closure form of a mapping.
+ * A length given to the identifier in {@code MappingBuilder.orm} is kept for the binder and changes no column of the mapping, so it
+ * cannot narrow a column the application declared, shared or renamed. The sizes the database gets are in {@code IdentityLengthSpec}.
  */
 @Issue('https://github.com/apache/grails-core/issues/14497')
 class IdentityLengthMappingSpec extends Specification {
 
-    void 'the length given to the id sizes the id column in the builder, as in the closure form'() {
+    void 'the length given to the id changes no column of the mapping'() {
         when:
-        Mapping builder = define { id generator: 'assigned', length: 20 }.build()
-        Mapping closure = new HibernateMappingBuilder('Foo').evaluate({ id generator: 'assigned', length: 20 })
-
-        then:
-        builder.columns['id'].columns*.length == [20]
-        builder.columns['id'].columns*.length == closure.columns['id'].columns*.length
-        builder.identity.generator == 'assigned'
-    }
-
-    void 'the length goes to the column of the identifier that is named'() {
-        when:
-        Mapping mapping = define { id name: 'code', length: 20 }.build()
-
-        then:
-        mapping.columns['code'].columns*.length == [20]
-        !mapping.columns.containsKey('id')
-    }
-
-    void 'a wildcard column is the start of the id column, so its sql type stays'() {
-        when:
-        Mapping mapping = define {
-            '*'(property { column { sqlType 'char(30)' } })
-            id generator: 'assigned', length: 20
-        }.build()
-        PropertyConfig id = mapping.columns['id']
-
-        then:
-        id.columns.size() == 1
-        id.columns[0].length == 20
-        id.columns[0].sqlType == 'char(30)'
-    }
-
-    void 'a later column declaration of the id fills in the same column, and its own length wins'() {
-        when:
-        Mapping named = define {
-            id generator: 'assigned', length: 20
-            property('id') { column { name 'custom_id' } }
-        }.build()
-        Mapping sized = define {
-            id generator: 'assigned', length: 20
-            property('id') { column { name 'custom_id'; length 30 } }
-        }.build()
-
-        then:
-        named.columns['id'].columns*.name == ['custom_id']
-        named.columns['id'].columns*.length == [20]
-        sized.columns['id'].columns*.name == ['custom_id']
-        sized.columns['id'].columns*.length == [30]
-    }
-
-    void 'a length that is not a positive number gives the id no column'() {
-        when:
-        Mapping mapping = define { id generator: 'assigned', length: value }.build()
-
-        then:
-        !mapping.columns.containsKey('id')
-
-        where:
-        value << [0, -1, '20', null]
-    }
-
-    void 'an id with no length is unchanged, and a null map does not throw'() {
-        when:
-        Mapping mapping = define { id generator: 'assigned' }.build()
-        Mapping nothing = define { id((Map) null) }.build()
+        Mapping mapping = define { id generator: 'assigned', length: 20 }.build()
 
         then:
         !mapping.columns.containsKey('id')
         mapping.identity.generator == 'assigned'
+    }
+
+    void 'a column declared for the id keeps its own length in either order'() {
+        when:
+        Mapping before = define {
+            property('id') { column { name 'ident'; length 40 } }
+            id generator: 'assigned', length: 20
+        }.build()
+        Mapping after = define {
+            id generator: 'assigned', length: 20
+            property('id') { column { name 'ident'; length 40 } }
+        }.build()
+
+        then:
+        before.columns['id'].columns*.length == [40]
+        after.columns['id'].columns*.length == [40]
+    }
+
+    void 'a property config shared by two properties is not narrowed by the id length'() {
+        when:
+        Mapping mapping = define {
+            PropertyConfig common = property { column { index 'idx' } }
+            code(common)
+            other(common)
+            id name: 'code', generator: 'assigned', length: 20
+        }.build()
+
+        then:
+        mapping.columns['code'].columns*.length == mapping.columns['other'].columns*.length
+        mapping.columns['code'].columns.every { it.length == -1 }
+    }
+
+    void 'renaming the id leaves the property it was first named after unchanged'() {
+        when:
+        Mapping mapping = define {
+            id name: 'oldCode', generator: 'assigned', length: 20
+            id name: 'code'
+        }.build()
+
+        then:
+        !mapping.columns.containsKey('oldCode')
+        !mapping.columns.containsKey('code')
+        mapping.identity.name == 'code'
+    }
+
+    void 'a wildcard declared before or after the id length is the same wildcard'() {
+        when:
+        Mapping before = define {
+            '*'(property { column { sqlType 'char(30)' } })
+            id generator: 'assigned', length: 20
+        }.build()
+        Mapping after = define {
+            id generator: 'assigned', length: 20
+            '*'(property { column { sqlType 'char(30)' } })
+        }.build()
+
+        then:
+        !before.columns.containsKey('id')
+        !after.columns.containsKey('id')
+        before.columns['*'].columns*.sqlType == ['char(30)']
+        after.columns['*'].columns*.sqlType == ['char(30)']
+    }
+
+    void 'a null map does not throw'() {
+        when:
+        Mapping nothing = define { id((Map) null) }.build()
+
+        then:
         !nothing.columns.containsKey('id')
     }
 }

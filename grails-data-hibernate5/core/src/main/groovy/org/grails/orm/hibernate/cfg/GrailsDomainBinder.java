@@ -2696,6 +2696,30 @@ public class GrailsDomainBinder implements MetadataContributor {
     }
 
     @SuppressWarnings("unchecked")
+    /**
+     * Sizes the identifier column from the length that {@code id length:} gave it, only when no column declaration,
+     * constraint or list of values gives that column a length, so what the application declares for the identifier wins.
+     */
+    private void bindIdentityLength(PersistentProperty identifier, SimpleValue id, Mapping mapping) {
+        Integer length = mapping != null ? mapping.identityLength : null;
+        if (length == null || id.getColumnSpan() != 1) {
+            return;
+        }
+        PropertyConfig config = getPropertyConfig(identifier);
+        if (config != null) {
+            for (ColumnConfig columnConfig : config.getColumns()) {
+                if (columnConfig.getLength() != -1) {
+                    return;
+                }
+            }
+        }
+        org.grails.datastore.mapping.config.Property mappedForm = identifier.getMapping().getMappedForm();
+        if (mappedForm.getMaxSize() != null || mappedForm.getInList() != null) {
+            return;
+        }
+        ((Column) id.getColumnIterator().next()).setLength(length);
+    }
+
     protected void bindSimpleId(PersistentProperty identifier, RootClass entity,
                                 InFlightMetadataCollector mappings, Identity mappedId, String sessionFactoryBeanName) {
 
@@ -2746,6 +2770,7 @@ public class GrailsDomainBinder implements MetadataContributor {
 
         // bind value
         bindSimpleValue(identifier, null, id, EMPTY_PATH, mappings, sessionFactoryBeanName);
+        bindIdentityLength(identifier, id, mapping);
 
         // create property
         Property prop = new Property();

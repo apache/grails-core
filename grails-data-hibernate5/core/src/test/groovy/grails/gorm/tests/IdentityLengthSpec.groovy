@@ -30,7 +30,8 @@ class IdentityLengthSpec extends GrailsDataTckSpec<GrailsDataHibernate5TckManage
 
     void setupSpec() {
         manager.domainClasses.addAll([BuilderIdLength, ClosureIdLength, BuilderIdLengthWildcard, ClosureIdLengthWildcard,
-                                      IdLengthThenColumn, IdLengthReferenced, IdLengthReferrer])
+                                      IdLengthThenColumn, IdLengthReferenced, IdLengthReferrer, IdLengthExplicitColumn,
+                                      IdLengthLaterWildcard, IdLengthRenamed, IdLengthInvalid, IdLengthSharedMaxSize])
     }
 
     private Map columnType(String table, String column) {
@@ -59,6 +60,33 @@ class IdentityLengthSpec extends GrailsDataTckSpec<GrailsDataHibernate5TckManage
     void 'the id keeps one column, named as declared and sized as given'() {
         expect:
         columnType('ID_LENGTH_THEN_COLUMN', 'CUSTOM_ID').length == 20
+    }
+
+    void 'a column length declared for the id wins over the id length, whichever is declared first'() {
+        expect:
+        columnType('ID_LENGTH_EXPLICIT_COLUMN', 'IDENT').length == 40
+    }
+
+    void 'a wildcard declared after the id length still reaches the id'() {
+        expect:
+        columnType('ID_LENGTH_LATER_WILDCARD', 'ID').type == columnType('ID_LENGTH_LATER_WILDCARD', 'NAME').type
+        columnType('ID_LENGTH_LATER_WILDCARD', 'ID').length == 30
+    }
+
+    void 'the length follows the id when it is renamed, and the first name is left alone'() {
+        expect:
+        columnType('ID_LENGTH_RENAMED', 'CODE').length == 20
+        columnType('ID_LENGTH_RENAMED', 'OLD_CODE').length == 255
+    }
+
+    void 'a length that is not a positive int gives the id the default size'() {
+        expect:
+        columnType('ID_LENGTH_INVALID', 'ID').length == 255
+    }
+
+    void 'a maxSize constraint declared for the id sizes the column, not the id length'() {
+        expect:
+        columnType('ID_LENGTH_SHARED_MAX_SIZE', 'ID').length == 40
     }
 
     void 'a foreign key to an entity whose id has a length gets that length'() {
@@ -138,4 +166,67 @@ class IdLengthReferenced {
 @Entity
 class IdLengthReferrer {
     IdLengthReferenced referenced
+}
+
+@Entity
+class IdLengthExplicitColumn {
+    String id
+
+    static mapping = MappingBuilder.orm {
+        property('id') {
+            column {
+                name 'ident'
+                length 40
+            }
+        }
+        id generator: 'assigned', length: 20
+    }
+}
+
+@Entity
+class IdLengthLaterWildcard {
+    String id
+    String name
+
+    static mapping = MappingBuilder.orm {
+        id generator: 'assigned', length: 20
+        '*'(property {
+            column {
+                sqlType 'char(30)'
+            }
+        })
+    }
+}
+
+@Entity
+class IdLengthRenamed {
+    String code
+    String oldCode
+
+    static mapping = MappingBuilder.orm {
+        id name: 'oldCode', generator: 'assigned', length: 20
+        id name: 'code'
+    }
+}
+
+@Entity
+class IdLengthInvalid {
+    String id
+
+    static mapping = MappingBuilder.orm {
+        id generator: 'assigned', length: 4294967297L
+    }
+}
+
+@Entity
+class IdLengthSharedMaxSize {
+    String id
+
+    static mapping = MappingBuilder.orm {
+        id generator: 'assigned', length: 20
+    }
+
+    static constraints = {
+        id maxSize: 40
+    }
 }
