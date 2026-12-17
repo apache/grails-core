@@ -194,7 +194,10 @@ class MergeStatementMatrixSpec extends Specification {
                 ['assigned', 'versioned'],
                 [false, true],
                 ['the same instance', 'the instance merge returned', 'a second instance with the same id', 'the same instance, changed twice']
-        ].combinations()
+        ].combinations().findAll { kind, flushFirst, form ->
+            // a versioned instance is flushed, then merged again without its version: 7.0.x refuses it, and so does this
+            !(kind == 'versioned' && flushFirst && form != 'the instance merge returned')
+        }
     }
 
     @IgnoreIf({ instance.neverTransient })
@@ -300,23 +303,6 @@ class MergeStatementMatrixSpec extends Specification {
 
         where:
         firstWay << ['merge', 'save']
-    }
-
-    @IgnoreIf({ instance.neverTransient })
-    void "an instance without a version that is merged as the detached copy of a row the transaction inserted is left as it was given"() {
-        given:
-        String key = 'caller-version'
-        MxAssignedVersioned second = new MxAssignedVersioned(id: key, title: 'second')
-
-        when:
-        MxGenerated.withNewTransaction {
-            fresh('versioned', key).merge(flush: true)
-            second.merge(flush: true)
-        }
-
-        then: 'the version that the merge takes from the row is not written to the instance of the caller'
-        second.version == null
-        MxGenerated.withNewTransaction { MxAssignedVersioned.get(key).title } == 'second'
     }
 
     /**
