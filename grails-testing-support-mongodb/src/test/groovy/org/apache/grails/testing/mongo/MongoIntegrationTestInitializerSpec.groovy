@@ -26,6 +26,8 @@ import org.springframework.boot.Banner
 import org.springframework.boot.SpringApplication
 import org.springframework.boot.WebApplicationType
 import org.springframework.core.env.ConfigurableEnvironment
+import org.springframework.core.env.StandardEnvironment
+import org.springframework.core.env.SystemEnvironmentPropertySource
 import org.springframework.util.PlaceholderResolutionException
 import org.testcontainers.DockerClientFactory
 import spock.lang.Requires
@@ -116,6 +118,49 @@ class MongoIntegrationTestInitializerSpec extends Specification {
 
         where:
         key << ['grails.mongodb.url', 'environments.test.grails.mongodb.url']
+    }
+
+    void 'a value that an environment variable, #variables, sets for the environment of the tests wins over the one of the configuration, as Grails reads it'() {
+        given: 'an integration test run in the test environment that uses the MongoDB on localhost:27017'
+        System.setProperty('grails.env', 'test')
+        startIntegrationTestRun()
+
+        when: 'the configuration sets the URL or a placeholder in it for the test environment, as in application.properties, and an environment variable sets it too'
+        val environment = runApplication(configuration, variables)
+
+        then: 'the URL is pointed at the server, with the database of the environment variable'
+        environment.getProperty('grails.mongodb.url') == 'mongodb://localhost:27017/integration'
+
+        where:
+        configuration                                                                                                        | variables
+        ['environments.test.grails.mongodb.url': 'mongodb://db.example.com/development']                                     | ['ENVIRONMENTS_TEST_GRAILS_MONGODB_URL': 'mongodb://db2.example.com/integration']
+        ['grails.mongodb.url': 'mongodb://db.example.com/${db.name:development}', 'environments.test.db.name': 'development'] | ['ENVIRONMENTS_TEST_DB_NAME': 'integration']
+    }
+
+    void 'a URL that an environment variable sets for the environment of the tests to the MongoDB already running on localhost:27017 is left to Grails'() {
+        given: 'an integration test run in the test environment that uses the MongoDB on localhost:27017'
+        System.setProperty('grails.env', 'test')
+        startIntegrationTestRun()
+
+        when:
+        val environment = runApplication(['environments.test.grails.mongodb.url': 'mongodb://db.example.com/development'],
+                                         ['ENVIRONMENTS_TEST_GRAILS_MONGODB_URL': 'mongodb://localhost:27017/integration'])
+
+        then: 'no URL is put in front of it, so Grails reads the URL of the environment variable'
+        !environment.propertySources.contains(MongoIntegrationTestInitializer.PROPERTY_SOURCE_NAME)
+    }
+
+    void 'an environment variable for a key that the configuration does not set for the environment of the tests is not read, as Grails does not read it'() {
+        given: 'an integration test run in the test environment that uses the MongoDB on localhost:27017'
+        System.setProperty('grails.env', 'test')
+        startIntegrationTestRun()
+
+        when:
+        val environment = runApplication(['grails.mongodb.databaseName': 'app3'],
+                                         ['ENVIRONMENTS_TEST_GRAILS_MONGODB_URL': 'mongodb://db2.example.com/integration'])
+
+        then:
+        !environment.propertySources.contains(MongoIntegrationTestInitializer.PROPERTY_SOURCE_NAME)
     }
 
     void 'a URL under #key whose host the configuration sets for the environment of the tests to the MongoDB already running on localhost:27017 is left to Grails'() {
@@ -257,6 +302,13 @@ class MongoIntegrationTestInitializerSpec extends Specification {
         then: 'the container is given with the database of the test environment'
         placeholders.getProperty('grails.mongodb.url') == "${server}/integration"
 
+        when: 'an environment variable sets the URL for the test environment too, which Grails reads before the configuration'
+        val variable = runApplication(['environments.test.grails.mongodb.url': 'mongodb://db.example.com/development'],
+                                      ['ENVIRONMENTS_TEST_GRAILS_MONGODB_URL': 'mongodb://localhost:27017/integration'])
+
+        then: 'the container is given with the database of the environment variable'
+        variable.getProperty('grails.mongodb.url') == "${server}/integration"
+
         when: 'the configuration sets an empty URL next to a URL for the test environment, which Grails does not read'
         val empty = runApplication(['grails.mongodb.url': '',
                                     'environments.test.grails.mongodb.url': 'mongodb://root:secret@localhost:27017/envdb?authSource=admin',
@@ -331,15 +383,24 @@ class MongoIntegrationTestInitializerSpec extends Specification {
     }
 
     /**
-     * Runs an application with the given configuration, as Spring Boot runs the application of the integration tests
+     * Runs an application with the given configuration, as Spring Boot runs the application of the integration tests,
+     * with the given environment variables in addition to those of the process
      *
      * @return the environment the application was given
      */
-    private static ConfigurableEnvironment runApplication(Map<String, Object> configuration) {
+    private static ConfigurableEnvironment runApplication(Map<String, Object> configuration, Map<String, Object> variables = [:]) {
         val application = new SpringApplication(Application)
         application.webApplicationType = WebApplicationType.NONE
         application.bannerMode = Banner.Mode.OFF
         application.defaultProperties = configuration
+        if (variables) {
+            val processEnvironment = new HashMap<String, Object>(System.getenv())
+            processEnvironment.putAll(variables)
+            val environment = new StandardEnvironment()
+            environment.propertySources.replace(StandardEnvironment.SYSTEM_ENVIRONMENT_PROPERTY_SOURCE_NAME,
+                    new SystemEnvironmentPropertySource(StandardEnvironment.SYSTEM_ENVIRONMENT_PROPERTY_SOURCE_NAME, processEnvironment))
+            application.environment = environment
+        }
         val context = application.run()
         context.close()
         context.environment

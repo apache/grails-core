@@ -125,10 +125,12 @@ class MongoIntegrationTestInitializer implements ApplicationContextInitializer<C
 
     /**
      * The properties set for the environment the tests run in, such as {@code environments.test.grails.mongodb.url} in
-     * {@code application.properties}, under their keys without the prefix, as Grails reads them: each from the first
-     * property source that sets it, and none from the default configuration of a plugin. Grails reads these keys only
-     * when it builds its configuration, after this initializer has run, unlike an {@code environments} block of
-     * {@code application.yml} or {@code application.groovy}, which is read without the prefix when the file is loaded.
+     * {@code application.properties}, under their keys without the prefix, as Grails reads them: the keys that a
+     * property source lists, other than the default configuration of a plugin, each with the value of the first
+     * property source that has it, which can be one that does not list it, such as the environment variable
+     * {@code ENVIRONMENTS_TEST_GRAILS_MONGODB_URL}. Grails reads these keys only when it builds its configuration, after
+     * this initializer has run, unlike an {@code environments} block of {@code application.yml} or
+     * {@code application.groovy}, which is read without the prefix when the file is loaded.
      */
     private static Map<String, Object> environmentProperties(ConfigurableEnvironment environment) {
         val prefix = "environments.${Environment.current.name}." as String
@@ -137,7 +139,9 @@ class MongoIntegrationTestInitializer implements ApplicationContextInitializer<C
             if (source instanceof EnumerablePropertySource && !source.name.contains('plugin')) {
                 for (name in source.propertyNames) {
                     if (name.startsWith(prefix)) {
-                        properties.putIfAbsent(name.substring(prefix.length()), source.getProperty(name))
+                        properties.computeIfAbsent(name.substring(prefix.length())) {
+                            environment.propertySources.findResult { it.getProperty(name) }
+                        }
                     }
                 }
             }
