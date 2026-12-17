@@ -25,6 +25,7 @@ import grails.persistence.Entity
 import grails.testing.gorm.DomainUnitTest
 import grails.testing.web.controllers.ControllerUnitTest
 import grails.validation.Validateable
+import grails.web.databinding.DataBindingUtils
 import spock.lang.Issue
 import spock.lang.Specification
 
@@ -54,6 +55,36 @@ class BindCommandObjectsSpec extends Specification implements ControllerUnitTest
         model.domain.name == BindCommandObjectsSpec.NAME
         model.command.name == BindCommandObjectsSpec.NAME
         model.command.placeOfBirth
+    }
+
+    void 'quoted map key indexed conversion failure is retained during Validateable validate'() {
+        given:
+        def command = new QuotedMapKeyCommand()
+
+        when:
+        DataBindingUtils.bindObjectToInstance(command, ["amounts['a']": 'abc'], ['amounts'], [], null)
+        boolean valid = command.validate()
+
+        then:
+        !valid
+        command.amounts['a'] == 7
+        command.errors.hasFieldErrors('amounts[a]')
+    }
+
+    void 'indexed conversion failure on a Validateable child invalidates Validateable parent while keeping child error'() {
+        given:
+        def parent = new ValidateableIndexedParentCommand(child: new ValidateableIndexedChildCommand())
+
+        when:
+        DataBindingUtils.bindObjectToInstance(parent, [child: ['counts[0]': 'abc']], ['child.counts'], [], null)
+        boolean parentValid = parent.validate()
+        boolean childValid = parent.child.validate()
+
+        then:
+        !parentValid
+        parent.errors.hasFieldErrors('child.counts[0]')
+        !childValid
+        parent.child.errors.hasFieldErrors('counts[0]')
     }
 }
 
@@ -97,6 +128,30 @@ class MyAuthor {
 @Entity
 class MyCity {
     String name
+}
+
+class QuotedMapKeyCommand implements Validateable {
+    Map<String, Integer> amounts = [a: 7]
+
+    static constraints = {
+        amounts nullable: true
+    }
+}
+
+class ValidateableIndexedChildCommand implements Validateable {
+    List<Integer> counts = []
+
+    static constraints = {
+        counts nullable: true
+    }
+}
+
+class ValidateableIndexedParentCommand implements Validateable {
+    ValidateableIndexedChildCommand child
+
+    static constraints = {
+        child nullable: true
+    }
 }
 
 

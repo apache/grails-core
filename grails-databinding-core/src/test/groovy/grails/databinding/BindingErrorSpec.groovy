@@ -65,6 +65,22 @@ class BindingErrorSpec extends Specification {
         'map'   | 'mapValues[a]'   | '3000000000'
     }
 
+    void 'Test conversion error on quoted map key reports canonical indexed property name'() {
+        given:
+        def binder = new SimpleDataBinder()
+        def box = new Box()
+        def listener = new BoxBindingListener()
+
+        when:
+        binder.bind box, new SimpleMapDataBindingSource(["mapValues['a']": '3000000000', height: '4']), listener
+
+        then:
+        box.height == 4
+        listener.bindingErrors.size() == 1
+        listener.bindingErrors[0].propertyName == 'mapValues[a]'
+        listener.bindingErrors[0].rejectedValue == '3000000000'
+    }
+
     void 'Test conversion error on indexed #kind property throws when no listener is supplied'() {
         given:
         def binder = new SimpleDataBinder()

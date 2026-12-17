@@ -32,6 +32,7 @@ import grails.databinding.DataBinder
 import grails.databinding.DataBindingSource
 import grails.databinding.SimpleMapDataBindingSource
 import grails.databinding.converters.ValueConverter
+import grails.databinding.events.DataBindingListener
 import grails.databinding.events.DataBindingListenerAdapter
 import grails.util.Holders
 import grails.web.mime.MimeTypeResolver
@@ -623,6 +624,75 @@ class DataBindingUtilsSpec extends Specification {
         bindingResult.hasFieldErrors('children[0]')
     }
 
+    void 'test custom GrailsWebDataBinder six-argument bind override runs for direct and nested short bind overloads'() {
+        given:
+        def customBinder = new GrailsWebDataBinder(null) {
+            @Override
+            void bind(object, DataBindingSource source, String filter, List whiteList, List blackList, DataBindingListener listener) {
+                List effectiveBlackList = blackList != null ? new ArrayList(blackList) : []
+                if (object instanceof WhitelistedChildCommand) {
+                    effectiveBlackList << 'note'
+                }
+                super.bind(object, source, filter, whiteList, effectiveBlackList, listener)
+            }
+        }
+        def context = createContext([(DataBindingUtils.DATA_BINDER_BEAN_NAME): customBinder])
+        def application = Stub(GrailsApplication) {
+            getMainContext() >> context
+            getMappingContext() >> Stub(MappingContext)
+        }
+        Holders.setGrailsApplication(application)
+        def directChild = new WhitelistedChildCommand(note: 'original')
+        def parent = new WhitelistedChildParentCommand(child: new WhitelistedChildCommand(note: 'original'))
+
+        when:
+        customBinder.bind(directChild, new SimpleMapDataBindingSource([note: 'changed', amount: '10']))
+        DataBindingUtils.bindObjectToInstance(
+                parent,
+                [child: [note: 'changed', amount: '12.5']],
+                ['child.note', 'child.amount'],
+                [],
+                null)
+
+        then:
+        directChild.note == 'original'
+        directChild.amount == 10
+        parent.child.note == 'original'
+        parent.child.amount == 12.5
+
+        cleanup:
+        context.close()
+    }
+
+    void 'test quoted map key indexed conversion failure is stored under canonical field name'() {
+        given:
+        def command = new ErrorAwareMapCommand()
+
+        when:
+        DataBindingUtils.bindObjectToInstance(command, ["amounts['a']": 'abc'], ['amounts'], [], null)
+
+        then:
+        command.amounts['a'] == 7
+        command.errors != null
+        command.errors.getFieldError('amounts[a]')?.bindingFailure
+        command.errors.getFieldError("amounts['a']")?.bindingFailure
+        command.errors.getFieldError('amounts[a]').field == 'amounts[a]'
+    }
+
+    void 'test indexed conversion failure on an error-aware child propagates to an error-aware parent while keeping child error'() {
+        given:
+        def parent = new ErrorAwareChildParentCommand(child: new ErrorAwareIndexedChildCommand())
+
+        when:
+        DataBindingUtils.bindObjectToInstance(parent, [child: ['counts[0]': 'abc']], ['child.counts'], [], null)
+
+        then:
+        parent.errors != null
+        parent.errors.getFieldError('child.counts[0]')?.bindingFailure
+        parent.child.errors != null
+        parent.child.errors.getFieldError('counts[0]')?.bindingFailure
+    }
+
     private static StaticApplicationContext createContext(Map<String, Object> beans) {
         def context = new StaticApplicationContext()
         context.refresh()
@@ -744,4 +814,38 @@ class PlainChildListParentCommand {
 
     List<PlainChildCommand> children = []
     String note
+}
+
+class WhitelistedChildCommand {
+
+    BigDecimal amount
+    String note
+
+    static constraints = {
+        amount bindable: true
+        note bindable: true
+    }
+}
+
+class WhitelistedChildParentCommand {
+
+    WhitelistedChildCommand child
+}
+
+class ErrorAwareMapCommand {
+
+    Errors errors
+    Map<String, Integer> amounts = [a: 7]
+}
+
+class ErrorAwareIndexedChildCommand {
+
+    Errors errors
+    List<Integer> counts = []
+}
+
+class ErrorAwareChildParentCommand {
+
+    Errors errors
+    ErrorAwareIndexedChildCommand child
 }

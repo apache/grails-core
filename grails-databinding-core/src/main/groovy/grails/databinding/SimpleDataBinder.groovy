@@ -292,7 +292,7 @@ class SimpleDataBinder implements DataBinder {
                             def val = source.getPropertyValue(key)
                             def scaleError = BigDecimalScaleCheck.check(val, SCALE_CHECKED_CONTAINERS.get())
                             if (scaleError != null) {
-                                addBindingError(obj, propName, val, scaleError, listener, errors)
+                                addBindingError(obj, descriptor.toString(), val, scaleError, listener, errors)
                             } else {
                                 try {
                                     processIndexedProperty(obj, metaProperty, descriptor, val, source, listener, errors)
@@ -300,7 +300,7 @@ class SimpleDataBinder implements DataBinder {
                                     if (listener == null) {
                                         throw e
                                     }
-                                    addBindingError(obj, propName, val, e, listener, errors)
+                                    addBindingError(obj, descriptor.toString(), val, e, listener, errors)
                                 }
                             }
                         }
