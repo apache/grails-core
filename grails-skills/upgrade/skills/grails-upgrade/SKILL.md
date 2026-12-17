@@ -686,6 +686,14 @@ With `grails-testing-support-mongodb`, the integration tests run against a conta
 - Search for `spring.data.mongodb.uri`: an application that reads it itself sets it in the configuration of its `test` environment.
 - Integration tests whose `grails.mongodb.url` names another server, while a MongoDB listens on `localhost:27017`, now run against the container, or against `localhost:27017` with `mongodbUseRunningServer`.
 
+## Spring Security Core: a request without a certificate reaches the login form with X.509
+
+- **With `useX509` and the default `x509.continueFilterChainOnUnsuccessfulAuthentication` of `true`, a request that needs authentication and has no usable certificate is answered with a 302 to `/login/auth` (`/login/authAjax` for Ajax), not a 403.** The same holds for a certificate that maps to no user. A certificate that maps to a user, a certificate on a URL that needs a role the user lacks, and `continueFilterChainOnUnsuccessfulAuthentication: false` are unchanged.
+  - Search for tests and clients that expect a 403 for a request without a certificate, and for `useX509` in the configuration.
+  - To keep the 403, define `authenticationEntryPoint(Http403ForbiddenEntryPoint)` in `grails-app/conf/spring/resources.groovy`. Do not set `x509.continueFilterChainOnUnsuccessfulAuthentication` to `false` for it: a certificate that fails authentication then ends in a server error on every URL, public ones included.
+  - `authenticationEntryPointBeanClass` applies to the entry point that X.509 keeps when the entry point can be built for the login form. The plugin builds it once at startup, as the default definition does: `auth.loginFormUrl` as the constructor argument, then `ajaxLoginFormUrl`, `forceHttps`, `useForward`, `portMapper`, `portResolver` and `redirectStrategy`, then its initialization. A class with no login-URL constructor or without those properties, such as `Http403ForbiddenEntryPoint`, or one whose constructor, setter or initialization throws for the configured values (a blank or relative `auth.loginFormUrl` for the default class), gives the bare 403 built with no arguments, as before, and the application still starts. A warning in the log names the class and the cause.
+  - With `interceptUrlMap` or `Requestmap`, add a rule that permits `/login/**`.
+
 # After the Upgrade
 
 ## Verification Checklist

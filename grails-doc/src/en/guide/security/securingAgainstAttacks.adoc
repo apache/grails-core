@@ -220,6 +220,14 @@ This is where bad data is supplied such that when it is later used to create a l
 HTML/URL injection is easily handled with the <<codecs,codecs>> supplied by Grails, and the tag libraries supplied by Grails all use <<codecs,encodeAsURL>> where appropriate. If you create your own tags that generate URLs you will need to be mindful of doing this too.
 
 
+==== Layout and view names
+
+
+A layout name, given with `<meta name="layout">`, the `layout` argument of `render` or `<g:applyLayout>`, and a view or template name given to `render` or `<g:render>` name a GSP file. Don't take them from a request: such a name can name any GSP the application can find, in `grails-app/views` or at the root of the application, so a name chosen by whoever sends the request renders a page the application did not mean to show, with the page's model. Map a value from a request to one of a fixed set of names instead.
+
+Before Grails 7.0.18, 7.1.8 and 8.0.1 such a name could also reach above the directory it is looked up in with `..` segments, written as they are or, in a view or template name, percent-encoded as `%2e%2e`, and so could a SiteMesh 3 layout name (`grails-sitemesh3`) before Grails 7.2.5 and 8.0.1. Where GSPs are loaded from the file system, in development, when `grails.gsp.view.dir` is set, or in a WAR with GSP reloading enabled, such a name rendered a `.gsp` file from elsewhere on disk, and so ran its code. A view or template name that started with `/WEB-INF` or `/grails-app/views/` followed by a resource location such as `file:` or `classpath:` rendered a `.gsp` file from that location wherever GSPs are loaded from, a packaged application included. A JSON or markup view name given to `render` could likewise reach above `grails-app/views` in development and render a `.gson` or `.gml` file from elsewhere on disk. Grails 7.0.18, 7.1.8, 7.2.5 and 8.0.1 resolve no layout name that reaches above `grails-app/views`, no view or template name that reaches outside the directory it is looked up in or that contains `%`, and no JSON or markup view name that reaches above its views directory.
+
+
 ==== Denial of service
 
 
