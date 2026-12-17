@@ -895,6 +895,8 @@ class DefaultInputRenderingSpec extends AbstractFormFieldsTagLibSpec  implements
 		value                                  || expectedType | expectedText
 		BigDecimal.ONE.setScale(999)           || 'number'     | '1'
 		new BigDecimal('1.5').setScale(999)    || 'number'     | '1.5'
+		new BigDecimal('.' + ('1' * 999))      || 'number'     | '.' + ('1' * 999)
+		new BigDecimal('-.' + ('1' * 998))     || 'number'     | '-.' + ('1' * 998)
 		new BigDecimal(BigInteger.ONE, 999)    || 'number'     | '1E-999'
 		new BigDecimal(BigInteger.ONE, 998)    || 'number'     | '0.' + ('0' * 997) + '1'
 		new BigDecimal(BigInteger.ONE, -1000)  || 'text'       | '1E+1000'
@@ -945,6 +947,41 @@ class DefaultInputRenderingSpec extends AbstractFormFieldsTagLibSpec  implements
 		submitted == '9' * 310
 		!bindingResult?.hasErrors()
 		bound.bigCount == value
+	}
+
+	def "a String value '#description' outside finite floating-point range falls back to an unlocalized text input and round-trips"() {
+		given: 'the value a value or default attribute gives a BigDecimal property, which reaches the widget as a String'
+		request.addPreferredLocale(Locale.GERMANY)
+		def model = [type: BigDecimal, property: 'amount', value: value, constraints: null, persistentProperty: basicProperty]
+
+		when:
+		def output = tagLib.renderDefaultInput(model).toString()
+		def submitted = inputValue(output)
+		def bound = new NumberInputCommand()
+		def bindingResult = DataBindingUtils.bindObjectToInstance(bound, [amount: submitted])
+
+		then:
+		output =~ /input type="text"/
+		!(output =~ /step=/)
+		submitted == value
+		!bindingResult?.hasErrors()
+		bound.amount == new BigDecimal(value)
+
+		where:
+		description   | value
+		'9 x 310'     | '9' * 310
+		'1E+400'      | '1E+400'
+	}
+
+	def "a finite String value '#value' keeps the number input"() {
+		given:
+		def model = [type: BigDecimal, property: 'amount', value: value, constraints: null, persistentProperty: basicProperty]
+
+		expect:
+		tagLib.renderDefaultInput(model).toString() =~ /input type="number"/
+
+		where:
+		value << ['1280.5', '1E+300', 'abc']
 	}
 
 	@Issue(['https://github.com/apache/grails-core/issues/14220', 'https://github.com/apache/grails-core/issues/14212'])

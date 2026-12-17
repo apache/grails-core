@@ -892,6 +892,17 @@ class FormFieldsTagLib implements EnvironmentAware {
         if (value instanceof Float) {
             return Float.isFinite(((Float) value).floatValue())
         }
+        if (value instanceof CharSequence) {
+            String text = value.toString().trim()
+            if (text.isEmpty()) {
+                return true
+            }
+            try {
+                return Double.isFinite(Double.parseDouble(text))
+            } catch (NumberFormatException ignored) {
+                return true
+            }
+        }
         true
     }
 
@@ -904,19 +915,73 @@ class FormFieldsTagLib implements EnvironmentAware {
             }
             // Fall back to a shorter lossless representation when plain expansion would exceed
             // SimpleDataBinder's text length limit.
-            if (usesScientificNotation(decimal)) {
-                String scientific = decimal.toString()
-                if (scientific.length() <= MAX_PLAIN_NUMBER_LENGTH) {
-                    return scientific
-                }
+            String fitted = fitBigDecimalWithinLimit(decimal)
+            if (fitted != null) {
+                return fitted
             }
             BigDecimal stripped = decimal.stripTrailingZeros()
-            if (plainStringLength(stripped) <= MAX_PLAIN_NUMBER_LENGTH) {
-                return stripped.toPlainString()
-            }
-            return stripped.toString()
+            String strippedFitted = fitBigDecimalWithinLimit(stripped)
+            return strippedFitted != null ? strippedFitted : stripped.toString()
         }
         value
+    }
+
+    @CompileStatic
+    private static String fitBigDecimalWithinLimit(BigDecimal decimal) {
+        int plainLen = plainStringLength(decimal)
+        if (plainLen <= MAX_PLAIN_NUMBER_LENGTH) {
+            return decimal.toPlainString()
+        }
+        boolean scientificNotation = usesScientificNotation(decimal)
+        if (scientificNotation) {
+            String scientific = decimal.toString()
+            if (scientific.length() <= MAX_PLAIN_NUMBER_LENGTH) {
+                return scientific
+            }
+        }
+        if (plainLen == MAX_PLAIN_NUMBER_LENGTH + 1 && decimal.scale() >= decimal.precision() && decimal.signum() != 0) {
+            // a valid HTML floating-point number may omit the leading zero, such as .5
+            return omitLeadingZero(decimal.toPlainString())
+        }
+        if (!scientificNotation && decimal.signum() != 0 && decimal.precision() <= MAX_PLAIN_NUMBER_LENGTH) {
+            String scientific = formatScientific(decimal)
+            if (scientific.length() <= MAX_PLAIN_NUMBER_LENGTH) {
+                return scientific
+            }
+        }
+        null
+    }
+
+    @CompileStatic
+    private static String omitLeadingZero(String plain) {
+        if (plain.startsWith('0.')) {
+            return plain.substring(1)
+        }
+        if (plain.startsWith('-0.')) {
+            return '-' + plain.substring(2)
+        }
+        plain
+    }
+
+    @CompileStatic
+    private static String formatScientific(BigDecimal value) {
+        String digits = value.unscaledValue().abs().toString()
+        long exponent = -(long) value.scale() + (digits.length() - 1L)
+        StringBuilder sb = new StringBuilder(digits.length() + 16)
+        if (value.signum() < 0) {
+            sb.append('-')
+        }
+        sb.append(digits.charAt(0))
+        if (digits.length() > 1) {
+            sb.append('.')
+            sb.append(digits, 1, digits.length())
+        }
+        sb.append('E')
+        if (exponent >= 0L) {
+            sb.append('+')
+        }
+        sb.append(exponent)
+        sb.toString()
     }
 
     @CompileStatic
