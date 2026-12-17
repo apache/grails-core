@@ -317,7 +317,7 @@ class QuartzGrailsPluginSpec extends Specification {
         QuartzGrailsPlugin plugin = new QuartzGrailsPlugin()
         plugin.grailsApplication = grailsApplication
         plugin.pluginManager = Stub(GrailsPluginManager) {
-            hasGrailsPlugin(_ as String) >> { String name -> hibernate && name.startsWith('hibernate') }
+            hasGrailsPlugin(_ as String) >> { String name -> hibernate && name == 'hibernate' }
         }
         if (scheduler != null) {
             GenericApplicationContext applicationContext = new GenericApplicationContext()
