@@ -23,6 +23,8 @@ import java.lang.annotation.Retention
 import java.lang.annotation.RetentionPolicy
 import java.lang.annotation.Target
 
+import org.springframework.beans.factory.config.BeanPostProcessor
+import org.springframework.beans.factory.config.ConfigurableListableBeanFactory
 import org.springframework.beans.factory.support.BeanDefinitionRegistry
 import org.springframework.beans.factory.support.RootBeanDefinition
 import org.springframework.boot.autoconfigure.condition.ConditionalOnBean
@@ -42,6 +44,7 @@ import org.springframework.core.annotation.Order
 import org.springframework.core.type.AnnotationMetadata
 import org.springframework.scheduling.annotation.EnableAsync
 import org.springframework.scheduling.config.TaskManagementConfigUtils
+import org.springframework.stereotype.Component
 
 import grails.compiler.beans.GrailsBeans
 import grails.testing.services.ServiceUnitTest
@@ -1098,5 +1101,168 @@ class RegisterBeanConditionTraitDoesNotConsumeActiveImportSpec extends Specifica
     void "a trait skipped by a REGISTER_BEAN condition does not prevent an active spec from importing the same configuration"() {
         expect:
         applicationContext.getBean('registerBeanSharedTarget').toString() == 'active-spec-target'
+    }
+}
+
+@Component
+class ComponentBeanPostProcessorFixture implements BeanPostProcessor {
+}
+
+class ComponentBeanPostProcessorRegistrar implements ImportBeanDefinitionRegistrar {
+
+    @Override
+    void registerBeanDefinitions(AnnotationMetadata metadata, BeanDefinitionRegistry registry) {
+        registry.registerBeanDefinition('componentPostProcessorFixture', new RootBeanDefinition(ComponentBeanPostProcessorFixture))
+    }
+}
+
+@Import(ComponentBeanPostProcessorRegistrar)
+class RegistrarComponentBeanPostProcessorTerminationSpec extends Specification implements GrailsUnitTest {
+
+    void "a registrar-created @Component BeanPostProcessor does not loop configuration parsing"() {
+        expect:
+        applicationContext.getBean('componentPostProcessorFixture') instanceof ComponentBeanPostProcessorFixture
+        GrailsApplicationBuilder.isDeclaredByTest(applicationContext.beanFactory, 'componentPostProcessorFixture')
+    }
+}
+
+class LeafTypeLookupRegistrar implements ImportBeanDefinitionRegistrar {
+
+    @Override
+    void registerBeanDefinitions(AnnotationMetadata metadata, BeanDefinitionRegistry registry) {
+        String[] stringBeans = ((ConfigurableListableBeanFactory) registry).getBeanNamesForType(String)
+        RootBeanDefinition defn = new RootBeanDefinition(StringBuilder)
+        defn.constructorArgumentValues.addGenericArgumentValue("lookup-ok-${stringBeans.length}".toString())
+        registry.registerBeanDefinition('leafTypeLookupResult', defn)
+    }
+}
+
+@Configuration
+@Import(LeafTypeLookupRegistrar)
+class DeepTypeLookupLeafConfiguration {
+}
+
+class DeepTypeLookupWrapper1Registrar implements ImportBeanDefinitionRegistrar {
+
+    @Override
+    void registerBeanDefinitions(AnnotationMetadata metadata, BeanDefinitionRegistry registry) {
+        registry.registerBeanDefinition('deepTypeLookupWrapper1', new RootBeanDefinition(DeepTypeLookupLeafConfiguration))
+    }
+}
+
+@Configuration
+@Import(DeepTypeLookupWrapper1Registrar)
+class DeepTypeLookupWrapper2Configuration {
+}
+
+class DeepTypeLookupWrapper2Registrar implements ImportBeanDefinitionRegistrar {
+
+    @Override
+    void registerBeanDefinitions(AnnotationMetadata metadata, BeanDefinitionRegistry registry) {
+        registry.registerBeanDefinition('deepTypeLookupWrapper2', new RootBeanDefinition(DeepTypeLookupWrapper2Configuration))
+    }
+}
+
+@Configuration
+@Import(DeepTypeLookupWrapper2Registrar)
+class DeepTypeLookupWrapper3Configuration {
+}
+
+class DeepTypeLookupWrapper3Registrar implements ImportBeanDefinitionRegistrar {
+
+    @Override
+    void registerBeanDefinitions(AnnotationMetadata metadata, BeanDefinitionRegistry registry) {
+        registry.registerBeanDefinition('deepTypeLookupWrapper3', new RootBeanDefinition(DeepTypeLookupWrapper3Configuration))
+    }
+}
+
+@Import(DeepTypeLookupWrapper3Registrar)
+class DeepRegistrarChainTypeLookupSpec extends Specification implements GrailsUnitTest {
+
+    void "a leaf registrar in a multi-level chain can call getBeanNamesForType without hitting virtual gate tails"() {
+        expect:
+        applicationContext.getBean('leafTypeLookupResult').toString().startsWith('lookup-ok-')
+    }
+}
+
+class ProbeRegistrar implements ImportBeanDefinitionRegistrar {
+
+    @Override
+    void registerBeanDefinitions(AnnotationMetadata metadata, BeanDefinitionRegistry registry) {
+        Map<String, Object> attrs = metadata.getAnnotationAttributes(EnableProbe.name)
+        String label = attrs ? (String) attrs.label : 'direct'
+        RootBeanDefinition defn = new RootBeanDefinition(StringBuilder)
+        defn.constructorArgumentValues.addGenericArgumentValue(label)
+        registry.registerBeanDefinition('probeResult', defn)
+    }
+}
+
+@Target(ElementType.TYPE)
+@Retention(RetentionPolicy.RUNTIME)
+@Import(ProbeRegistrar)
+@interface EnableProbe {
+    String label() default 'default'
+}
+
+@ConditionalOnBean(NeverPresentBean)
+@Import(ProbeRegistrar)
+trait InactiveDirectProbeTrait {
+}
+
+@EnableProbe(label = 'current')
+class InactiveTraitDoesNotConsumeComposedRegistrarSpec extends Specification
+        implements GrailsUnitTest, InactiveDirectProbeTrait {
+
+    void "an inactive trait's direct registrar import does not consume an active spec's composed registrar import"() {
+        expect:
+        applicationContext.getBean('probeResult').toString() == 'current'
+    }
+}
+
+@Configuration
+class SiblingDefaultsConfiguration {
+
+    @Bean
+    StringBuilder siblingMarker() { new StringBuilder('defaults') }
+}
+
+@Configuration
+class SiblingOverridesConfiguration {
+
+    @Bean
+    StringBuilder siblingMarker() { new StringBuilder('overrides') }
+}
+
+@Target(ElementType.TYPE)
+@Retention(RetentionPolicy.RUNTIME)
+@Import(SiblingDefaultsConfiguration)
+@interface UseSiblingDefaults {
+}
+
+@Target(ElementType.TYPE)
+@Retention(RetentionPolicy.RUNTIME)
+@Import(SiblingOverridesConfiguration)
+@interface UseSiblingOverrides {
+}
+
+@Target(ElementType.TYPE)
+@Retention(RetentionPolicy.RUNTIME)
+@UseSiblingOverrides
+@interface SiblingOverridesWrapper {
+}
+
+@Target(ElementType.TYPE)
+@Retention(RetentionPolicy.RUNTIME)
+@UseSiblingDefaults
+@SiblingOverridesWrapper
+@interface CombinedSiblingImports {
+}
+
+@CombinedSiblingImports
+class SiblingComposedImportOrderSpec extends Specification implements GrailsUnitTest {
+
+    void "later deeper sibling meta-annotation wins over earlier shallower sibling meta-annotation"() {
+        expect:
+        applicationContext.getBean('siblingMarker').toString() == 'overrides'
     }
 }
