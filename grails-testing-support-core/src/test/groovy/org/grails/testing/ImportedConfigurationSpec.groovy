@@ -25,6 +25,9 @@ import java.lang.annotation.Target
 
 import org.springframework.beans.factory.support.BeanDefinitionRegistry
 import org.springframework.beans.factory.support.RootBeanDefinition
+import org.springframework.boot.autoconfigure.condition.ConditionalOnBean
+import org.springframework.boot.context.properties.ConfigurationProperties
+import org.springframework.boot.context.properties.EnableConfigurationProperties
 import org.springframework.context.annotation.Bean
 import org.springframework.context.annotation.Configuration
 import org.springframework.context.annotation.DeferredImportSelector
@@ -32,7 +35,9 @@ import org.springframework.context.annotation.Import
 import org.springframework.context.annotation.ImportAware
 import org.springframework.context.annotation.ImportBeanDefinitionRegistrar
 import org.springframework.context.annotation.ImportSelector
+import org.springframework.context.annotation.Profile
 import org.springframework.context.support.StaticMessageSource
+import org.springframework.core.annotation.AliasFor
 import org.springframework.core.annotation.Order
 import org.springframework.core.type.AnnotationMetadata
 import org.springframework.scheduling.annotation.EnableAsync
@@ -40,6 +45,7 @@ import org.springframework.scheduling.config.TaskManagementConfigUtils
 
 import grails.compiler.beans.GrailsBeans
 import grails.testing.services.ServiceUnitTest
+import org.grails.plugins.codecs.CodecsConfiguration
 import spock.lang.Specification
 
 class ImportedMessageSource extends StaticMessageSource {
@@ -470,5 +476,313 @@ class OrderedNestedConfigurationPrecedenceSpec extends Specification implements 
     void "an @Order-annotated nested @Configuration still wins over an imported configuration"() {
         expect:
         applicationContext.getBean('orderedShared').toString() == 'ordered-nested'
+    }
+}
+
+@ConfigurationProperties('alpha')
+class AlphaProps {
+    String name = 'alpha'
+}
+
+@ConfigurationProperties('beta')
+class BetaProps {
+    String name = 'beta'
+}
+
+@EnableConfigurationProperties(AlphaProps)
+trait AlphaPropsTrait {
+}
+
+@EnableConfigurationProperties(BetaProps)
+class DistinctComposedMetadataRegistrarSpec extends Specification implements GrailsUnitTest, AlphaPropsTrait {
+
+    void "two declarations using the same metadata-dependent registrar with different attributes both run"() {
+        expect:
+        applicationContext.getBean(AlphaProps).name == 'alpha'
+        applicationContext.getBean(BetaProps).name == 'beta'
+    }
+}
+
+@Configuration
+class ListedImportAwareConfiguration implements ImportAware {
+
+    private String importingClassName
+
+    @Override
+    void setImportMetadata(AnnotationMetadata importMetadata) {
+        this.importingClassName = importMetadata.className
+    }
+
+    @Bean
+    StringBuilder listedImportAwareOrigin() {
+        new StringBuilder(importingClassName ?: 'missing')
+    }
+}
+
+@Import(ListedImportAwareConfiguration)
+class ImportAwareInConfigurationClassesSpec extends Specification implements GrailsUnitTest {
+
+    Set<Class<?>> getConfigurationClasses() {
+        [ListedImportAwareConfiguration] as Set<Class<?>>
+    }
+
+    void "an imported ImportAware configuration also returned from getConfigurationClasses still receives import metadata"() {
+        expect:
+        applicationContext.getBean('listedImportAwareOrigin').toString() == ImportAwareInConfigurationClassesSpec.name
+        applicationContext.getBeansOfType(ListedImportAwareConfiguration).size() == 1
+    }
+}
+
+class TransitiveRegistrarMessageSource extends StaticMessageSource {
+}
+
+@Configuration
+class TransitiveRegistrarInnerConfiguration {
+
+    @Bean
+    TransitiveRegistrarMessageSource messageSource() {
+        new TransitiveRegistrarMessageSource()
+    }
+}
+
+@Configuration
+@Import(TransitiveRegistrarInnerConfiguration)
+class TransitiveRegistrarWrapperConfiguration {
+}
+
+class WrapperRegisteringRegistrar implements ImportBeanDefinitionRegistrar {
+
+    @Override
+    void registerBeanDefinitions(AnnotationMetadata importingClassMetadata, BeanDefinitionRegistry registry) {
+        registry.registerBeanDefinition('transitiveWrapper', new RootBeanDefinition(TransitiveRegistrarWrapperConfiguration))
+    }
+}
+
+@Import(WrapperRegisteringRegistrar)
+class RegistrarTransitiveImportStandInSpec extends Specification implements GrailsUnitTest {
+
+    void "a bean from a configuration transitively imported by a registrar-registered wrapper replaces a stand-in"() {
+        expect:
+        applicationContext.getBean('messageSource') instanceof TransitiveRegistrarMessageSource
+        GrailsApplicationBuilder.isDeclaredByTest(applicationContext.beanFactory, 'messageSource')
+    }
+}
+
+@Configuration
+class DeferredPrecedenceImportedConfiguration {
+
+    @Bean
+    StringBuilder deferredShared() {
+        new StringBuilder('deferred-imported')
+    }
+}
+
+class DeferredPrecedenceSelector implements DeferredImportSelector {
+
+    @Override
+    String[] selectImports(AnnotationMetadata importingClassMetadata) {
+        [DeferredPrecedenceImportedConfiguration.name] as String[]
+    }
+}
+
+@Import(DeferredPrecedenceSelector)
+class DeferredImportVsOrderedNestedConfigurationSpec extends Specification implements GrailsUnitTest {
+
+    @Order(1)
+    @Configuration
+    static class OrderedNestedConfiguration {
+
+        @Bean
+        StringBuilder deferredShared() {
+            new StringBuilder('ordered-nested')
+        }
+    }
+
+    void "an @Order-annotated nested @Configuration wins over a DeferredImportSelector's configuration"() {
+        expect:
+        applicationContext.getBean('deferredShared').toString() == 'ordered-nested'
+    }
+}
+
+@Profile('never-active-profile')
+@Configuration
+class InactiveProfileConfigurationA {
+    @Bean
+    StringBuilder inactiveA() { new StringBuilder('a') }
+}
+
+@Profile('never-active-profile')
+@Configuration
+class InactiveProfileConfigurationB {
+    @Bean
+    StringBuilder inactiveB() { new StringBuilder('b') }
+}
+
+@Import(InactiveProfileConfigurationA)
+trait InactiveProfileImportTrait {
+}
+
+@Import(InactiveProfileConfigurationB)
+class InactiveImportsKeepFrameworkAutoConfigSpec extends Specification implements GrailsUnitTest, InactiveProfileImportTrait {
+
+    void "inactive imported configurations do not suppress deferred framework auto-configurations"() {
+        expect:
+        !applicationContext.containsBean('inactiveA')
+        !applicationContext.containsBean('inactiveB')
+        applicationContext.containsBean('codecLookup')
+    }
+}
+
+interface SpecCollaborator {
+}
+
+@Configuration
+class ConditionalOnSpecCollaboratorConfiguration {
+
+    @Bean
+    @ConditionalOnBean(SpecCollaborator)
+    StringBuilder usesCollaborator(SpecCollaborator collaborator) {
+        new StringBuilder(collaborator.toString())
+    }
+}
+
+@Import(ConditionalOnSpecCollaboratorConfiguration)
+class SyntheticHolderIsolationSpec extends Specification implements GrailsUnitTest, SpecCollaborator {
+
+    void "synthetic import holders do not match @ConditionalOnBean for interfaces implemented by the spec"() {
+        expect:
+        !applicationContext.containsBean('usesCollaborator')
+    }
+}
+
+@Import(CodecsConfiguration)
+class DuplicateFrameworkAutoConfigurationImportSpec extends Specification implements GrailsUnitTest {
+
+    void "explicitly importing a framework auto-configuration does not create a duplicate configuration bean"() {
+        expect:
+        applicationContext.getBeansOfType(CodecsConfiguration).size() == 1
+        applicationContext.getBean(CodecsConfiguration) != null
+    }
+}
+
+class OverlapRegistrarMarker {
+}
+
+class OverlapCountingRegistrar implements ImportBeanDefinitionRegistrar {
+
+    private static int runs
+
+    @Override
+    void registerBeanDefinitions(AnnotationMetadata metadata, BeanDefinitionRegistry registry) {
+        registry.registerBeanDefinition("overlapMarker${++runs}".toString(), new RootBeanDefinition(OverlapRegistrarMarker))
+    }
+}
+
+@Configuration
+class OverlapExtraConfiguration {
+
+    @Bean
+    StringBuilder overlapExtra() {
+        new StringBuilder('extra')
+    }
+}
+
+@Target(ElementType.TYPE)
+@Retention(RetentionPolicy.RUNTIME)
+@Import([OverlapCountingRegistrar, OverlapExtraConfiguration])
+@interface EnableOverlapImports {
+}
+
+@Import(OverlapCountingRegistrar)
+trait DirectOverlapRegistrarTrait {
+}
+
+@EnableOverlapImports
+class PartiallyOverlappingComposedImportSpec extends Specification implements GrailsUnitTest, DirectOverlapRegistrarTrait {
+
+    void "partially overlapping composed @Import skips the duplicate registrar while still importing the new configuration"() {
+        expect:
+        applicationContext.getBeanNamesForType(OverlapRegistrarMarker).length == 1
+        applicationContext.getBean('overlapExtra').toString() == 'extra'
+    }
+}
+
+@Target(ElementType.TYPE)
+@Retention(RetentionPolicy.RUNTIME)
+@Import([])
+@interface UseTestConfigs {
+    @AliasFor(annotation = Import, attribute = 'value')
+    Class<?>[] value() default []
+}
+
+@Configuration
+class AliasForImportedConfiguration {
+
+    @Bean
+    StringBuilder aliasForGreeting() {
+        new StringBuilder('aliased')
+    }
+}
+
+@UseTestConfigs([AliasForImportedConfiguration])
+class AliasForComposedImportSpec extends Specification implements GrailsUnitTest {
+
+    void "a composed annotation using @AliasFor(annotation = Import) registers its target configuration"() {
+        expect:
+        applicationContext.getBean('aliasForGreeting').toString() == 'aliased'
+    }
+}
+
+@Configuration
+class ProfileGuardedTargetConfiguration {
+
+    @Bean
+    StringBuilder profileGuardedGreeting() {
+        new StringBuilder('active-spec')
+    }
+}
+
+@Profile('inactive-trait-profile')
+@Import(ProfileGuardedTargetConfiguration)
+trait InactiveProfileDeduplicationTrait {
+}
+
+@Import(ProfileGuardedTargetConfiguration)
+class InactiveTraitDoesNotConsumeActiveImportSpec extends Specification implements GrailsUnitTest, InactiveProfileDeduplicationTrait {
+
+    void "an inactive @Profile trait does not consume an import declared on the active spec"() {
+        expect:
+        applicationContext.getBean('profileGuardedGreeting').toString() == 'active-spec'
+    }
+}
+
+class OrderInspectingRegistrar implements ImportBeanDefinitionRegistrar {
+
+    @Override
+    void registerBeanDefinitions(AnnotationMetadata importingClassMetadata, BeanDefinitionRegistry registry) {
+        Map<String, Object> attrs = importingClassMetadata.getAnnotationAttributes(Order.name)
+        String report = "${importingClassMetadata.hasAnnotation(Order.name)}:${attrs?.get('value')}".toString()
+        RootBeanDefinition defn = new RootBeanDefinition(StringBuilder)
+        defn.constructorArgumentValues.addGenericArgumentValue(report)
+        registry.registerBeanDefinition('observedOrder', defn)
+    }
+}
+
+@Import(OrderInspectingRegistrar)
+class UnorderedSpecOrderMetadataSpec extends Specification implements GrailsUnitTest {
+
+    void "an unordered spec exposes no fabricated @Order attribute to import callbacks"() {
+        expect:
+        applicationContext.getBean('observedOrder').toString() == 'false:null'
+    }
+}
+
+@Order(42)
+@Import(OrderInspectingRegistrar)
+class ExplicitOrderSpecOrderMetadataSpec extends Specification implements GrailsUnitTest {
+
+    void "a spec with an explicit @Order exposes its real order value to import callbacks"() {
+        expect:
+        applicationContext.getBean('observedOrder').toString() == 'true:42'
     }
 }
