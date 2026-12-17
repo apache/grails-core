@@ -16,8 +16,6 @@ KIND, either express or implied.  See the License for the
 specific language governing permissions and limitations
 under the License.
 ////
-[[domainClasses-gormAssociation]]
-== GORM Associations
 
 GORM supports all standard relationship types between domain classes. Each association type maps to a specific Hibernate/database pattern.
 
@@ -40,7 +38,7 @@ GORM supports all standard relationship types between domain classes. Each assoc
 
 Refer to the following subsections for details on each association type:
 
-* xref:gormAssociation-manyToOneAndOneToOne[Many-to-One and One-to-One]
-* xref:gormAssociation-oneToMany[One-to-Many]
-* xref:gormAssociation-manyToMany[Many-to-Many]
-* xref:gormAssociation-basicCollectionTypes[Basic Collection Types]
+* xref:manyToOneAndOneToOne[Many-to-One and One-to-One]
+* xref:oneToMany[One-to-Many]
+* xref:manyToMany[Many-to-Many]
+* xref:basicCollectionTypes[Basic Collection Types]
