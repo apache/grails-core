@@ -19,7 +19,6 @@
 package org.grails.datastore.mapping.config
 
 import org.grails.datastore.mapping.config.groovy.DefaultMappingConfigurationBuilder
-import org.grails.datastore.mapping.validation.CascadeValidateType
 import spock.lang.Issue
 import spock.lang.Specification
 import spock.lang.Unroll
@@ -117,34 +116,6 @@ class PropertyCascadeValidateSpec extends Specification {
     }
 
     @Unroll
-    void "a mapping map that names a mode as #kind is kept when it is read through configureExisting"() {
-        expect:
-        Property.configureExisting(new Property(), [cascadeValidate: value]).cascadeValidate.toLowerCase() == 'owned'
-
-        where:
-        kind                     | value
-        'a GString'              | "${'owned'}"
-        'an enum constant'       | CascadeValidateType.OWNED
-    }
-
-    @Unroll
-    void "a mapping block that names a mode as #kind is kept by the mapping builder"() {
-        given:
-        DefaultMappingConfigurationBuilder builder = new DefaultMappingConfigurationBuilder(new Entity(), Property)
-
-        when:
-        builder.parts(cascadeValidate: value)
-
-        then:
-        builder.properties.get('parts').cascadeValidate.toLowerCase() == 'owned'
-
-        where:
-        kind                     | value
-        'a GString'              | "${'owned'}"
-        'an enum constant'       | CascadeValidateType.OWNED
-    }
-
-    @Unroll
     void "a mapping map that names '#value' as #kind is still refused when it is read through configureExisting"() {
         when:
         Property.configureExisting(new Property(), [cascadeValidate: value])
@@ -176,17 +147,23 @@ class PropertyCascadeValidateSpec extends Specification {
         where:
         kind                  | value                            || expected
         'a plain String'      | 'none'                           || 'none'
-        'a GString'           | "${'none'}"                      || 'none'
-        'an enum constant'    | CascadeValidateType.NONE         || 'none'
         'a plain String'      | 'sometimes'                      || 'refused'
         'a GString'           | "${'sometimes'}"                 || 'refused'
         'a Boolean'           | true                             || 'refused'
         'an explicit null'    | null                             || null
     }
 
-    void "a mapping map that names a mode in capitals as a GString is kept"() {
-        expect:
-        Property.configureExisting(new Property(), [cascadeValidate: "${'OWNED'}"]).cascadeValidate.toLowerCase() == 'owned'
+        void "a mapping map that holds a refused value under a String key and a GString key is refused"() {
+        given:
+        Map config = [cascadeValidate: 'none']
+        config.put("${'cascade'}Validate", true)
+
+        when:
+        Property.configureExisting(new Property(), config)
+
+        then:
+        IllegalArgumentException e = thrown()
+        e.message.contains('cascadeValidate')
     }
 
     void "a refused value leaves the earlier mode in place"() {

@@ -27,7 +27,9 @@ import jakarta.persistence.FetchType
 
 import org.hibernate.FetchMode
 
+import org.grails.datastore.mapping.validation.CascadeValidateType
 import org.springframework.beans.MutablePropertyValues
+import org.springframework.beans.PropertyValue
 import org.springframework.validation.DataBinder
 
 import org.grails.datastore.mapping.config.Property
@@ -313,11 +315,11 @@ class PropertyConfig extends Property {
     static PropertyConfig configureExisting(PropertyConfig property, Map config) {
         DataBinder dataBinder = new DataBinder(property)
         MutablePropertyValues values = new MutablePropertyValues(config)
-        if (values.contains('cascadeValidate')) {
-            // a binder keeps the exception of a setter in its result, so the mode is set here, where a name that is no mode is refused
-            Object mode = values.getPropertyValue('cascadeValidate').value
-            values.removePropertyValue('cascadeValidate')
-            property.setCascadeValidate(mode == null ? null : String.valueOf(mode))
+        // a binder keeps the exception of a setter in its result, so a name that is no mode is refused here, before it binds
+        for (PropertyValue propertyValue : values.propertyValueList) {
+            if (propertyValue.name == 'cascadeValidate' && propertyValue.value != null) {
+                CascadeValidateType.fromMappedName(String.valueOf(propertyValue.value))
+            }
         }
         dataBinder.bind(values)
 

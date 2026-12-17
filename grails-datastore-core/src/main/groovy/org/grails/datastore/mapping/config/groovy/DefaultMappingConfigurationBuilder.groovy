@@ -20,7 +20,9 @@ package org.grails.datastore.mapping.config.groovy
 
 import groovy.transform.CompileStatic
 
+import org.grails.datastore.mapping.validation.CascadeValidateType
 import org.springframework.beans.MutablePropertyValues
+import org.springframework.beans.PropertyValue
 import org.springframework.validation.DataBinder
 
 import org.grails.datastore.mapping.config.Entity
@@ -83,11 +85,11 @@ class DefaultMappingConfigurationBuilder implements MappingConfigurationBuilder 
 
                 def binder = new DataBinder(instance)
                 MutablePropertyValues values = new MutablePropertyValues(args[0])
-                if (values.contains('cascadeValidate')) {
-                    // a binder keeps the exception of a setter in its result, so the mode is set here, where a name that is no mode is refused
-                    Object mode = values.getPropertyValue('cascadeValidate').value
-                    values.removePropertyValue('cascadeValidate')
-                    instance.setCascadeValidate(mode == null ? null : String.valueOf(mode))
+                // a binder keeps the exception of a setter in its result, so a name that is no mode is refused here, before it binds
+                for (PropertyValue propertyValue : values.propertyValueList) {
+                    if (propertyValue.name == 'cascadeValidate' && propertyValue.value != null) {
+                        CascadeValidateType.fromMappedName(String.valueOf(propertyValue.value))
+                    }
                 }
                 binder.bind(values)
                 properties[name] = instance

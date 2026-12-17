@@ -74,10 +74,8 @@ class CascadeValidateRefusedSpec extends Specification {
     }
 
     @Unroll
-    void "the Hibernate readers keep a mode that is named as #kind"() {
+    void "the Hibernate mapping block keeps a mode that is named as #kind"() {
         expect:
-        PropertyConfig.configureNew([cascadeValidate: value]).cascadeValidate.toLowerCase() == 'owned'
-        MappingBuilder.define { parts cascadeValidate: value }.build().getPropertyConfig('parts').cascadeValidate.toLowerCase() == 'owned'
         new HibernateMappingBuilder('Foo').evaluate { parts cascadeValidate: value }.getPropertyConfig('parts').cascadeValidate.toLowerCase() == 'owned'
 
         where:
@@ -94,13 +92,11 @@ class CascadeValidateRefusedSpec extends Specification {
         resultOf { new HibernateMappingBuilder('Foo').evaluate { parts cascadeValidate: value }.getPropertyConfig('parts') } == expected
 
         where:
-        kind               | value                    || expected
-        'a plain String'   | 'none'                   || 'none'
-        'a GString'        | "${'none'}"              || 'none'
-        'an enum constant' | CascadeValidateType.NONE || 'none'
-        'a plain String'   | 'sometimes'              || 'refused'
-        'a GString'        | "${'sometimes'}"         || 'refused'
-        'a Boolean'        | true                     || 'refused'
+        kind               | value            || expected
+        'a plain String'   | 'none'           || 'none'
+        'a plain String'   | 'sometimes'      || 'refused'
+        'a GString'        | "${'sometimes'}" || 'refused'
+        'a Boolean'        | true             || 'refused'
     }
 
     private static String resultOf(Closure<PropertyConfig> read) {

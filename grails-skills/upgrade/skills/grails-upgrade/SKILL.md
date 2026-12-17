@@ -1040,9 +1040,9 @@ Grails 7.0.18 manages Log4j 2.25.6, which changes the Java serialized form of `L
 
 - Search domain classes, `grails.gorm.default.mapping` and shared mapping blocks for `cascadeValidate`.
 - A String or a Boolean that names no mode was stored, and `validate()` failed with `No enum constant ...CascadeValidateType.TRUE` the first time it reached the association, so such an application now fails at startup instead, also when its validation never reached that association. An invalid GString was ignored and the application ran with the default mode; it now fails at startup.
-- A mode written as a GString, such as `"${'none'}"`, or as a `CascadeValidateType` constant, was ignored and the association used the default mode. It now uses the mode the mapping names, so an association mapped with `none` this way no longer validates its children when the owner is validated.
-- Write one of the four modes as a plain String, or remove the option to get the default. No setting keeps the earlier result: the mode the mapping names is the mode the application asked for.
-- The value is read only when validation cascades into the association, so a value on a property that is not an association, on a to-one that is null or an uninitialized proxy when validated, or on an entity validated with `deepValidate: false` or never validated, was never read and now fails at startup.
+- A GString or a `CascadeValidateType` constant that names a mode is read as before: this change does not alter which mode it selects.
+- Write one of the four modes as a plain String, or remove the option to get the default. No setting keeps the earlier result: a mapping that names no mode is a mistake.
+- The value is read only when validation cascades into the association, so a value on a property that is not an association (the mapping map of `id` is read as before, and is not checked), on a to-one that is null or an uninitialized proxy when validated, or on an entity validated with `deepValidate: false` or never validated, was never read and now fails at startup.
 
 ## Spring Security Core: a request without a certificate reaches the login form with X.509
 
