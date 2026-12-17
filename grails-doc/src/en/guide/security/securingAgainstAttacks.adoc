@@ -60,6 +60,26 @@ def safe() {
 ----
 
 
+==== NoSQL operator injection
+
+MongoDB evaluates a query value that is a document with `$`-prefixed keys as an operator expression rather than as a literal value. For example `{token: {$ne: "x"}}` matches every document whose `token` is not `"x"`. Grails builds nested maps from dotted request parameter names, so a request such as `?token.$ne=x` makes `params.token` the map `['$ne': 'x']` rather than a string.
+
+GORM for MongoDB refuses to send such a map as a query value. When a `Map` passed as a criterion value (through `findWhere`, `findAllWhere`, a criteria query, the `where` DSL, or a dynamic finder, including criteria on enum and other custom-typed properties) contains a key beginning with `$` at any level, the query throws `InvalidDataAccessResourceUsageException` instead of executing. A map without such keys is sent as a literal subdocument comparison, which is how MongoDB matches an exact value, so ordinary queries on `Map` properties, dotted paths and array elements are unaffected. Geospatial criteria such as `near` and `geoWithin` take shape documents by design and are not subject to this check.
+
+This protection only covers the GORM query APIs. The native `find(Bson)` and `collection` APIs pass the filter you construct straight to MongoDB and are the right place to write deliberate operator queries.
+
+Even with this protection in place, do not pass untyped request parameters straight into a lookup that doubles as an authentication or authorization decision. Check the parameter's type first, or bind it to a command object with a `String` property so that a malformed request fails validation:
+
+[source,groovy]
+----
+def safe() {
+    String token = params.token instanceof String ? params.token : null   // <1>
+    def apiKey = token ? ApiKey.findWhere(token: token) : null
+    ...
+}
+----
+<1> A nested map such as the one produced by `?token.$ne=x` fails the type check, so the lookup is skipped and nothing is matched.
+
 ==== Phishing
 
 
@@ -112,6 +132,22 @@ def safeMax = Math.min(params.max?.toInteger() ?: limit, limit) // limit to 100 
 return Book.list(max:safeMax)
 ----
 
+Request bodies are another source. Grails' JSON parsing, which `request.JSON` and `JSON.parse` use, converts an unquoted value to a number only when it has at most 1,000 characters, because converting a longer one takes time that grows with the square of its length: a body with a number of 400,000 digits would hold a request thread for about two seconds. Earlier versions of Grails converted values of any length (CVE-2026-138230). The limit applies to that parsing, not to a conversion of the value afterwards, so an application that converts a value from a request to a `BigDecimal` or a `BigInteger` itself should limit its length first. Also limit the size of request bodies in the server or a proxy in front of it, since not every parser an application uses bounds its input.
+
+A number in a request body can also hold a request thread. Data binding binds a `BigDecimal`, and looks up a domain class instance by one, only when its scale is at most 1,000 either way, because converting one with a larger scale to an `Integer`, a `Long` or a `BigInteger`, or rounding it to the scale of a `scale` constraint, takes time that grows faster than the scale: the JSON body `{"quantity": 1e-99999999}` would hold a request thread for minutes. Earlier versions of Grails bound such numbers (CVE-2026-138232). Arithmetic on a `BigDecimal` that an application reads from a request in another way, or from another source, has the same cost, so bound the scale of such values as well.
+
+Request parameters can also hold a request thread. Data binding converts a text to a `BigDecimal`, a `BigInteger` or a `Number`, alone or as an element of an array or a list, only when it has at most 1,000 characters, because converting a longer one takes time that grows with the square of its length: a form field of 400,000 digits bound to a `BigDecimal` property would hold a request thread for about two and a half seconds, and Tomcat accepts forms of up to 2 MB by default. Earlier versions of Grails converted texts of any length (CVE-2026-138316).
+
+
+[[encryptedTokens]]
+==== Tokens that are encrypted but not signed
+
+Encryption keeps the content of a token secret, but it does not show who made the token. With public-key encryption, anyone who has the public key can make a token that decrypts correctly, and a public key is not kept secret like a private key. A token that grants access must therefore carry a signature that only the application can make, and the application must verify the signature before it uses anything from the token.
+
+With `grails.plugin.springsecurity.rest.token.storage.jwt.useEncryptedJwt` enabled, the Spring Security REST plugin signs the claims with the RSA private key before it encrypts them with the public key, and rejects an encrypted JWT that does not hold a JWT signed with that private key.
+
+Earlier versions of the plugin, including those released before it became part of Grails, only encrypted the claims, and accepted any JWT that decrypted with the private key. Anyone who had the public key could therefore make an access token for any username with any roles, or a refresh token that the plugin exchanged for an access token of an existing user. The plugin also deserialized the Java object in the `principal` claim of such a token, so a token could make the application deserialize an object of the sender's choosing, which can run code when a suitable class is on the classpath. Applications that use signed JWTs, the default, were not affected.
+
 
 ==== Guessable IDs
 
@@ -123,3 +159,25 @@ Therefore you must assert that the requesting user is allowed to view the object
 Not doing this is "security through obscurity" which is inevitably breached, just like having a default password of "letmein" and so on.
 
 You must assume that every unprotected URL is publicly accessible one way or another.
+
+
+==== Tenant isolation
+
+With `DISCRIMINATOR` multi-tenancy, the tenants of an application share its tables, and GORM keeps them apart. A query returns only the instances of the current tenant, a collection of a multi-tenant entity holds only those instances, and a saved instance gets the current tenant's id. Only code inside `Tenants.withoutId`, or in a method annotated with `@WithoutTenant`, runs without a tenant and works with the data of every tenant.
+
+Earlier versions had several ways past this isolation, which are now closed:
+
+* GORM treated a tenant id equal to `DEFAULT`, the name of the default connection source, as running without a tenant, also when a `TenantResolver` returned it. GORM for Hibernate then returned the instances of every tenant, and a saved instance could keep a tenant id that was set on it, for example by data binding, so it was written into another tenant or moved there. Request input can lead a resolver to that value. `SubDomainTenantResolver` returns it for a host name without a dot and for the host `DEFAULT.example.com`, and a resolver that returns a name users choose, such as an organization identifier, returns it for an organization named `DEFAULT`.
+* When the resolver returned `null`, as one that reads the tenant from the logged-in user does for an anonymous request, a saved instance kept a tenant id that was set on it.
+* GORM for Hibernate did not restrict every way Hibernate loads instances. A collection of a multi-tenant entity could hold the instances of every tenant when it was loaded lazily or fetched by join, and `load` and `proxy` returned an instance of another tenant.
+
+Tenant isolation keeps the data of tenants apart, but it doesn't decide which tenant a request acts for. The `TenantResolver` does. `SubDomainTenantResolver`, `HttpHeaderTenantResolver` and `CookieTenantResolver` take the tenant from the request, so with them a client can choose any tenant. Where users belong to a tenant, resolve the tenant from the authenticated user, or check that the user belongs to the resolved tenant, for example in an interceptor.
+
+
+==== Redirects that carry a token
+
+A redirect to a URL taken from the request is most dangerous when the redirect carries a credential. The OAuth login of the Spring Security REST plugin ends with a redirect to the frontend application, with the user's new access token appended to the URL. Whoever receives that URL can call the application's REST API as the user.
+
+The plugin therefore uses the `callback` parameter of `/oauth/authenticate/<provider>` only for the origins listed in `grails.plugin.springsecurity.rest.oauth.allowedCallbackOrigins`, and otherwise redirects to the configured `frontendCallbackUrl`. List only the origins of your own frontend applications. Every page of a listed origin can receive the token, and a page there that redirects on to a URL taken from the request passes it on.
+
+Earlier versions of the plugin, released from the separate Grails Spring Security repository as `grails-spring-security-rest` 7.0.0-M4 to 7.0.2 and 8.0.0-M1, redirected to any URL in the `callback` parameter. A link to `/oauth/authenticate/<provider>` with the URL of another site sent the token of a user who followed it and completed the provider login to that site. The provider login often completes without a prompt when the user is already signed in there. In the versions that are part of Grails, the parameter failed with an error before the URL was stored, until the origin check was added.

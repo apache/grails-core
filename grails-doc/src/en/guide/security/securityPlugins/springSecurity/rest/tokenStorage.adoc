@@ -145,6 +145,10 @@ key, whatever issued it. With encrypted JWT's enabled, the plugin accepts no sig
 accepts no encrypted JWT's. An encrypted JWT whose key is encrypted with `RSA1_5` is accepted only when
 `grails.plugin.springsecurity.rest.token.generation.jwt.jweAlgorithm` is `RSA1_5`.
 
+The signature is what shows that the plugin issued a token. The public key is not a secret, and anyone who has it can
+encrypt claims with it. Earlier versions of the plugin did not sign encrypted JWT's, see
+<<encryptedTokens,Tokens that are encrypted but not signed>>.
+
 By default, RSA public/private keys are generated every time the application runs. This means that  generated tokens
 won't be decrypted across executions of the application. So better create your own key pair using OpenSSL:
 
