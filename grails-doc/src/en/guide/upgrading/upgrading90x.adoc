@@ -1741,7 +1741,7 @@ The upload limits are those of `spring.servlet.multipart`, by default 1MB per fi
 
 Move every property left under `grails.controllers.upload` to `spring.servlet.multipart`, such as `grails.controllers.upload.maxFileSize` to `spring.servlet.multipart.maxFileSize` and `grails.controllers.upload.maxRequestSize` to `spring.servlet.multipart.maxRequestSize`, and remove the old ones. Grails 9 no longer reports one that is left behind, so check `application.yml`, `application.groovy` and the configuration supplied from outside the application, such as environment variables and system properties.
 
-==== 3. MongoDB Integration Tests Start a Container and Use the Database of the Application's Configuration
+==== MongoDB Integration Tests Start a Container and Use the Database of the Application's Configuration
 
 With `grails-testing-support-mongodb`, the integration tests run against a MongoDB container that the library starts, even when a MongoDB listens on `localhost:27017`. Grails 8 used that server instead of starting a container, and the tests wrote to it. The new `mongodbUseRunningServer` system property, `false` by default, has the library use the MongoDB on `localhost:27017` without starting a container, for example where Docker is not available. With the property, the specifications annotated with `@Integration`, and those that extend one, fail when nothing listens on `localhost:27017` as the test run starts, where Grails 8 started a container. When the container cannot be started, a specification that extends one annotated with `@Integration` now fails too, where Grails 8 failed only the annotated ones.
 
