@@ -208,11 +208,15 @@ class Mapping extends Entity<PropertyConfig> {
             // only when nothing else gives the identifier column a length
             Object length = config?.remove('length')
             Identity.configureExisting((Identity) identity, config)
-            if (length instanceof Number) {
-                // a whole number from 1 to Integer.MAX_VALUE: a fraction, NaN or a value that does not fit an int is no length
-                double size = ((Number) length).doubleValue()
-                int whole = ((Number) length).intValue()
-                identityLength = size == whole && whole >= 1 ? Integer.valueOf(whole) : null
+            if (config != null && identityConfig.containsKey('length')) {
+                // a whole number from 1 to Integer.MAX_VALUE: a fraction, NaN, a value that does not fit an int or a value that is
+                // no number is no length, and a later declaration replaces an earlier one
+                identityLength = null
+                if (length instanceof Number) {
+                    double size = ((Number) length).doubleValue()
+                    int whole = ((Number) length).intValue()
+                    identityLength = size == whole && whole >= 1 ? Integer.valueOf(whole) : null
+                }
             }
         }
         return this

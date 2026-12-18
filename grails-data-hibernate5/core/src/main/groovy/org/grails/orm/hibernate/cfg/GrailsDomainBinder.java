@@ -2695,7 +2695,6 @@ public class GrailsDomainBinder implements MetadataContributor {
         }
     }
 
-    @SuppressWarnings("unchecked")
     /**
      * Sizes the identifier column from the length that {@code id length:} gave it, only when no column declaration,
      * constraint or list of values (a length or an SQL type) gives that column a size, so what the application declares for the identifier wins.
@@ -2715,13 +2714,14 @@ public class GrailsDomainBinder implements MetadataContributor {
             }
         }
         org.grails.datastore.mapping.config.Property mappedForm = identifier.getMapping().getMappedForm();
-        if (mappedForm.getMaxSize() != null
-                || (String.class.equals(identifier.getType()) && mappedForm.getInList() != null && !mappedForm.getInList().isEmpty())) {
+        if (mappedForm.getMaxSize() != null ||
+                (String.class.equals(identifier.getType()) && mappedForm.getInList() != null && !mappedForm.getInList().isEmpty())) {
             return;
         }
         ((Column) id.getColumnIterator().next()).setLength(length);
     }
 
+    @SuppressWarnings("unchecked")
     protected void bindSimpleId(PersistentProperty identifier, RootClass entity,
                                 InFlightMetadataCollector mappings, Identity mappedId, String sessionFactoryBeanName) {
 
