@@ -267,10 +267,11 @@ tasks.named('distTar').configure {
 
 // The shadow jar's LICENSE must hold the licenses of the bundled components, the distribution's LICENSE and NOTICE
 // must be those of the shadow jar, and every license file they refer to must be a file in the distribution. A
-// reference is licenses/, or ./licenses/, followed by the characters of a path, where it does not go on from a longer
-// path or a URL, so it is also found in quotes or parentheses. A reference that ends in / before white space or the
-// end of the text, also with punctuation between them, such as a backtick, a parenthesis or a full stop, must be a
-// directory; a / before a letter, a digit or another character of a path ends the reference before it
+// reference is licenses/, or ./licenses/, where it does not go on from a longer path or a URL, so it is also found in
+// quotes or parentheses, and it runs to the next white space or the end of the text, less the closing punctuation
+// there: any of . , ; : ! ? ) ] } " ' ` * and >. Every other character, such as an @ or a letter that is not ASCII, is
+// part of the path, so a reference to a file that the distribution lacks fails, rather than being taken for a shorter
+// path that it has. A reference that ends in / must be a directory, and any other must be a file
 TaskProvider<Task> verifyBundledLicensesTask = tasks.register('verifyBundledLicenses') { Task task ->
     final shadowJar = shadowJarTask.flatMap { it.archiveFile }
     final distribution = distZipTask.flatMap { (it as Zip).archiveFile }
@@ -296,7 +297,9 @@ TaskProvider<Task> verifyBundledLicensesTask = tasks.register('verifyBundledLice
                 if (text != jarText) {
                     failures << "The $name of the distribution is not the $name of the shadow jar."
                 }
-                final references = (text ?: '').findAll(/(?<![\w.\/+@-])(?:\.\/)?(licenses\/[\w.\/+@-]*[\w+-](?:\/(?=[^\w\s\/+@-]*(?:\s|\z)))?)/) { String match, String path -> path }
+                final references = (text ?: '').findAll(/(?<![\w.\/+@-])(?:\.\/)?(licenses\/\S*)/) { String match, String path ->
+                    path.replaceFirst(/[.,;:!?)\]}"'`*>]+\z/, '')
+                }
                 references.each { reference ->
                     final target = zip.getEntry("$root$reference")
                     if (target == null || target.directory != reference.endsWith('/')) {
