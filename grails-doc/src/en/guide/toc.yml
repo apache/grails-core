@@ -62,6 +62,7 @@ conf:
       customizing: Customizing the Application Class
       applicationLifeCycle: The Application LifeCycle
   environments: Environments
+  micronaut: Micronaut Integration
   dataSource:
     title: The DataSource
     dataSourcesAndEnvironments: DataSources and Environments
@@ -295,6 +296,7 @@ testing:
   unitTesting:
     title: Unit Testing
     installation: Installation
+    unitTestingCommonFunctionality: Common Functionality
     upgradingMixin: Upgrading From The Mixin Framework
     unitTestingControllers: Unit Testing Controllers
     unitTestingDomainClasses: Unit Testing Domain Classes
