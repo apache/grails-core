@@ -62,6 +62,8 @@ class WhereAggregateOfBlockNamesSpec extends Specification {
         'a parameter that the block names like the generated one' | { WhereAggregateOfBlockNamesSpec s -> WaobReading.where { qty > avg(qty).of { $subquery -> $subquery.lt('qty', 10) } } }
         'a field named like the generated parameter'        | { WhereAggregateOfBlockNamesSpec s -> WaobReading.where { qty > avg(qty).of { qty < s.$subquery } } }
         'a block that declares no parameter'                | { WhereAggregateOfBlockNamesSpec s -> WaobReading.where { qty > avg(qty).of { qty < 10 } } }
+        'a block that reads the implicit parameter it'      | { WhereAggregateOfBlockNamesSpec s -> WaobReading.where { qty > avg(qty).of { it.lt('qty', 10) } } }
+        'a block with an empty parameter list'              | { WhereAggregateOfBlockNamesSpec s -> WaobReading.where { qty > avg(qty).of { -> qty < 10 } } }
     }
 
     void "a data service @Where with of runs when the body has a loop variable named like the generated parameter"() {

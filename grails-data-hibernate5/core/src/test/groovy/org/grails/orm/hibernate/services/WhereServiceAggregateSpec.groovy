@@ -199,6 +199,7 @@ class WhereServiceAggregateSpec extends Specification {
         'a parameter that the block ignores'  | { WsaReadingFinder finder -> finder.aboveAverageOfBelowTenWithUnusedBlockParameter() }
         'a parameter named like the generated one' | { WsaReadingFinder finder -> finder.aboveAverageOfBelowTenWithGeneratedName() }
         'a field named like the generated one' | { WsaReadingFinder finder -> finder.aboveAverageOfBelowField() }
+        'the implicit parameter it'           | { WsaReadingFinder finder -> finder.aboveAverageOfBelowTenWithIt() }
     }
 
     void "an aggregate in a data service @Where runs when the body has a loop variable named like the generated parameter"() {
@@ -358,6 +359,10 @@ class WsaReadingFinder {
 
     List<WsaReading> aboveAverageOfBelowField() {
         WsaReading.where { qty > avg(qty).of { qty < $subquery } }.list()
+    }
+
+    List<WsaReading> aboveAverageOfBelowTenWithIt() {
+        WsaReading.where { qty > avg(qty).of { it.lt('qty', 10) } }.list()
     }
 }
 

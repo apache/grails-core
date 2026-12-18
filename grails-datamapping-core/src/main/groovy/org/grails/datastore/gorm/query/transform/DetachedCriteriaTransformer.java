@@ -1310,7 +1310,7 @@ public class DetachedCriteriaTransformer extends ClassCodeVisitorSupport {
                             // the closure takes the criteria it builds as its parameter and adds the projection to it, as the
                             // closure of a comparison with an aggregate does: an explicit this in a statically compiled
                             // closure, such as the @Where of a data service, is the service and not the criteria
-                            ClosureExpression projectionsClosure = projectionsOnParameter(aggregateFunctionName, aggregatePropertyName, variableScope, parameterNamesIn(ce.getCode()), ce.getParameters());
+                            ClosureExpression projectionsClosure = projectionsOnParameter(aggregateFunctionName, aggregatePropertyName, variableScope, parameterNamesIn(ce.getCode()), ce);
                             BlockStatement bs = new BlockStatement();
                             if (ce.getCode() != null) {
                                 // the criteria calls that the transformation generated name the criteria this closure builds: the
@@ -1326,7 +1326,9 @@ public class DetachedCriteriaTransformer extends ClassCodeVisitorSupport {
                             ClosureExpression combined = new ClosureExpression(projectionsClosure.getParameters(), bs);
                             // the scope of the closure of the application stays, with the variables it reads from the code around it
                             VariableScope combinedScope = ce.getVariableScope() != null ? ce.getVariableScope() : projectionsClosure.getVariableScope();
-                            combinedScope.putDeclaredVariable(projectionsClosure.getParameters()[0]);
+                            if (projectionsClosure.getParameters().length > 0) {
+                                combinedScope.putDeclaredVariable(projectionsClosure.getParameters()[0]);
+                            }
                             combined.setVariableScope(combinedScope);
                             MethodCallExpression buildCall = new MethodCallExpression(new ConstructorCallExpression(getParameterizedDetachedCriteriaClassNode(null), new ArgumentListExpression(new ClassExpression(this.currentClassNode))), "build", new ArgumentListExpression(combined));
                             // a call on a new criteria, not on this: a statically compiled closure sends a call that has no receiver of its own to the service
@@ -1528,14 +1530,18 @@ public class DetachedCriteriaTransformer extends ClassCodeVisitorSupport {
 
     /**
      * @param alsoReserved names of parameters of closures that the new closure encloses, which it must not repeat
-     * @param userParameters the parameters of the closure of the application, which the new closure keeps when it declares
-     *                       one: the closure is called with the criteria, so its first parameter is the receiver of the
-     *                       projection, and the statements of the application keep reading it
+     * @param userClosure the closure of the application, whose parameters the new closure keeps: the closure is called with
+     *                    the criteria, so its first parameter, or the implicit parameter {@code it} of a closure without an
+     *                    arrow, is the receiver of the projection, and the statements of the application keep reading it
      */
-    private ClosureExpression projectionsOnParameter(String functionName, String aggregatePropertyName, VariableScope variableScope, Set<String> alsoReserved, Parameter[] userParameters) {
+    private ClosureExpression projectionsOnParameter(String functionName, String aggregatePropertyName, VariableScope variableScope, Set<String> alsoReserved, ClosureExpression userClosure) {
+        Parameter[] userParameters = userClosure != null ? userClosure.getParameters() : null;
         boolean userDeclares = userParameters != null && userParameters.length > 0;
+        VariableScope userScope = userClosure != null ? userClosure.getVariableScope() : null;
+        Variable declaredIt = userParameters != null && userParameters.length == 0 && userScope != null ? userScope.getDeclaredVariable("it") : null;
+        Parameter implicitParameter = declaredIt instanceof Parameter ? (Parameter) declaredIt : null;
         // getProjectionList is declared by AbstractDetachedCriteria, so any criteria that builds the subquery fits the parameter
-        Parameter criteria = userDeclares ? userParameters[0] :
+        Parameter criteria = userDeclares ? userParameters[0] : implicitParameter != null ? implicitParameter :
                 new Parameter(ClassHelper.makeWithoutCaching("org.grails.datastore.gorm.query.criteria.AbstractDetachedCriteria"), subqueryParameterName(variableScope, alsoReserved));
         VariableScope scope = new VariableScope(variableScope);
         scope.putDeclaredVariable(criteria);
@@ -1547,7 +1553,7 @@ public class DetachedCriteriaTransformer extends ClassCodeVisitorSupport {
         aggregate.setImplicitThis(false);
         BlockStatement body = new BlockStatement();
         body.addStatement(new ExpressionStatement(aggregate));
-        ClosureExpression closure = new ClosureExpression(userDeclares ? userParameters : new Parameter[]{criteria}, body);
+        ClosureExpression closure = new ClosureExpression(userDeclares || implicitParameter != null ? userParameters : new Parameter[]{criteria}, body);
         closure.setVariableScope(scope);
         return closure;
     }
