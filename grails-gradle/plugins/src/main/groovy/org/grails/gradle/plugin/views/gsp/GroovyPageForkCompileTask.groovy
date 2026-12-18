@@ -104,7 +104,7 @@ import org.grails.gradle.plugin.views.ViewCompileOptions
 @CacheableTask
 abstract class GroovyPageForkCompileTask extends AbstractCompile {
 
-    private static final Pattern TYPE_CHECKING_EXTENSIONS = Pattern.compile(/\bextensions\b/)
+    private static final Pattern COMPILE_TIME_PAGE_MARKERS = Pattern.compile(/\b(?:extensions|ASTTest)\b/)
 
     @Input
     @Optional
@@ -153,9 +153,10 @@ abstract class GroovyPageForkCompileTask extends AbstractCompile {
      * along with the paths of their classes so moving a class across an external library changes its
      * entry's digest. And all of them by content, classes included, wherever code of theirs can run
      * while the pages are compiled: where one of them or {@link #getProjectClasses()} has an AST
-     * transformation, a page injector, a macro, a type checking extension, a Groovy script, or the
-     * forked compiler named by {@link #getCompilerName()}, where the project has AST transformations
-     * of its own, as {@link #getAstTransformationClasses()}, that can call them, or where an
+     * transformation, a page injector, a macro, an annotation collector, a type checking extension,
+     * a Groovy script, or the forked compiler named by {@link #getCompilerName()}, where the project
+     * has AST transformations of its own, as {@link #getAstTransformationClasses()}, that can call
+     * them, where a page names type-checking extensions or {@code @ASTTest}, or where an
      * {@code application.groovy} can, as for {@link #getConfigurationClasses()}. All of them rather
      * than the one that has the code, since it can call the others.</p>
      *
@@ -170,7 +171,7 @@ abstract class GroovyPageForkCompileTask extends AbstractCompile {
         ProjectLibraryFiles.digests(libraries, projectClasses.files, compilerName,
                 hasGroovyConfiguration() ||
                         !astTransformationClasses.asFileTree.isEmpty() ||
-                        hasTypeCheckingExtensionPages())
+                        hasCompileTimeCodePages())
     }
 
     /**
@@ -314,8 +315,8 @@ abstract class GroovyPageForkCompileTask extends AbstractCompile {
         grailsConfigurationPaths.files.any { File file -> file.isFile() && file.canonicalFile.name.endsWith('.groovy') }
     }
 
-    /** Whether any page being compiled names Groovy type-checking extensions, which can load arbitrary resource paths. */
-    private boolean hasTypeCheckingExtensionPages() {
+    /** Whether any page being compiled names Groovy type-checking extensions or {@code @ASTTest}, which can run project code during compilation. */
+    private boolean hasCompileTimeCodePages() {
         Set<File> pages = new LinkedHashSet<>(getSource().matching { PatternFilterable files ->
             files.include('**/*.' + fileExtension)
         }.files)
@@ -339,7 +340,7 @@ abstract class GroovyPageForkCompileTask extends AbstractCompile {
             }
             try {
                 String text = Files.readString(page.toPath(), charset)
-                text.contains('extensions') && TYPE_CHECKING_EXTENSIONS.matcher(text).find()
+                (text.contains('extensions') || text.contains('ASTTest')) && COMPILE_TIME_PAGE_MARKERS.matcher(text).find()
             }
             catch (IOException ignored) {
                 true

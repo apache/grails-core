@@ -191,6 +191,53 @@ class GroovyPageForkCompileTaskSpec extends Specification {
             withNull[0] != withZero[0]
     }
 
+    void 'pages referencing ASTTest trigger content digests while substring identifiers do not'() {
+        given:
+            Project project = ProjectBuilder.builder().withProjectDir(tempDir).build()
+            project.pluginManager.apply('groovy')
+            GroovyPageForkCompileTask task = project.tasks.register('compilePages', GroovyPageForkCompileTask).get()
+            File viewsDir = new File(tempDir, 'grails-app/views')
+            File page = new File(viewsDir, 'index.gsp')
+            page.parentFile.mkdirs()
+            page.text = '<% def myASTTestHelper = "ok" %>${myASTTestHelper}'
+            task.source = viewsDir
+
+            File libJar = new File(tempDir, 'lib.jar')
+            writeZip(libJar, ['example/Helper.class': classWithMethodBody('v1')])
+            task.projectLibraries.from(libJar)
+            task.classpath = project.files(libJar)
+            List<String> substringBefore = task.projectLibraryFiles
+
+        when: 'only class bytes change while the page has ASTTest only inside a larger identifier'
+            writeZip(libJar, ['example/Helper.class': classWithMethodBody('v2')])
+            List<String> substringAfter = task.projectLibraryFiles
+
+        then: 'ABI-only comparison is preserved'
+            substringAfter[0] == substringBefore[0]
+
+        when: 'the page imports ASTTest with an alias and class bytes change again'
+            page.text = '<%@ page import="groovy.transform.ASTTest as Check" %>'
+            List<String> astTestBefore = task.projectLibraryFiles
+            writeZip(libJar, ['example/Helper.class': classWithMethodBody('v3')])
+            List<String> astTestAfter = task.projectLibraryFiles
+
+        then: 'the library digest changes'
+            astTestAfter[0] != astTestBefore[0]
+    }
+
+    private static byte[] classWithMethodBody(String constant) {
+        ClassWriter writer = new ClassWriter(0)
+        writer.visit(Opcodes.V21, Opcodes.ACC_PUBLIC, 'example/Helper', null, 'java/lang/Object', null)
+        def mv = writer.visitMethod(Opcodes.ACC_PUBLIC | Opcodes.ACC_STATIC, 'value', '()Ljava/lang/String;', null, null)
+        mv.visitCode()
+        mv.visitLdcInsn(constant)
+        mv.visitInsn(Opcodes.ARETURN)
+        mv.visitMaxs(1, 0)
+        mv.visitEnd()
+        writer.visitEnd()
+        writer.toByteArray()
+    }
+
     private static byte[] classWithPrivateIntField(Integer constantValue) {
         ClassWriter writer = new ClassWriter(0)
         writer.visit(Opcodes.V21, Opcodes.ACC_PUBLIC, 'demo/Holder', null, 'java/lang/Object', null)

@@ -795,6 +795,39 @@ class GroovyPageCompileAvoidanceFunctionalSpec extends GradleSpecification {
         'an HTML <br> tag before = in a %{ }% block'  | '%{ def bean = new Object() { @groovy.transform.TypeChecked(extensions<br>=\'checks/rules.txt\') String label() { \'abc\' } } }%'
     }
 
+    def "a page using #form has project libraries compared by content"() {
+        given: 'a plain Java project library and a page executing a helper via @ASTTest during compilation'
+        projectWithLibraries()
+        write('shelves/src/main/java/demo/Labels.java', '''
+            package demo;
+            public class Labels {
+                public static String value() { return "blue"; }
+            }
+        ''')
+        write('grails-app/views/book/index.gsp', pageContent)
+        compile('compileGroovyPages')
+
+        when: 'only the helper method body in the project library changes'
+        write('shelves/src/main/java/demo/Labels.java', '''
+            package demo;
+            public class Labels {
+                public static String value() { return "gold"; }
+            }
+        ''')
+        BuildResult result = compile('compileGroovyPages')
+
+        then: 'the pages compile again'
+        result.task(':shelves:compileJava').outcome == TaskOutcome.SUCCESS
+        result.task(':compileGroovyPages').outcome == TaskOutcome.SUCCESS
+
+        where:
+        form                               | pageContent
+        'qualified @ASTTest'               | '<% @groovy.transform.ASTTest(phase=org.codehaus.groovy.control.CompilePhase.SEMANTIC_ANALYSIS, value={ node.rightExpression = new org.codehaus.groovy.ast.expr.ConstantExpression(demo.Labels.value()) }) def label = "" %>${label}'
+        'an aliased page import of ASTTest' | '<%@ page import="groovy.transform.ASTTest as Check" %><% @Check(phase=org.codehaus.groovy.control.CompilePhase.SEMANTIC_ANALYSIS, value={ node.rightExpression = new org.codehaus.groovy.ast.expr.ConstantExpression(demo.Labels.value()) }) def label = "" %>${label}'
+        'an aliased scriptlet import of ASTTest' | '<% import groovy.transform.ASTTest as Check; @Check(phase=org.codehaus.groovy.control.CompilePhase.SEMANTIC_ANALYSIS, value={ node.rightExpression = new org.codehaus.groovy.ast.expr.ConstantExpression(demo.Labels.value()) }) def label = "" %>${label}'
+        'a star import with @ASTTest'      | '<%@ page import="groovy.transform.*" %><% @ASTTest(phase=org.codehaus.groovy.control.CompilePhase.SEMANTIC_ANALYSIS, value={ node.rightExpression = new org.codehaus.groovy.ast.expr.ConstantExpression(demo.Labels.value()) }) def label = "" %>${label}'
+    }
+
     def "changing collected annotations on an @AnnotationCollector in a library compiles the pages again"() {
         given: 'a project library declaring an @AnnotationCollector and a sibling library'
         projectWithLibraries()
