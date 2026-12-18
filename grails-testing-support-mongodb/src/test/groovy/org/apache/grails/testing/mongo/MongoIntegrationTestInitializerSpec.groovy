@@ -70,6 +70,9 @@ class MongoIntegrationTestInitializerSpec extends Specification {
         'mongodb://db.example.com:27018/?tls=true'                                                       || 'mongodb://localhost:27017/'
         'mongodb://root:secret@localhost:27018/app3?authSource=admin'                                    || 'mongodb://localhost:27017/app3'
         'mongodb://root:secret@127.0.0.2/app3?authSource=admin'                                          || 'mongodb://localhost:27017/app3'
+        'mongodb://root:secret@127.2/app3?authSource=admin'                                              || 'mongodb://localhost:27017/app3'
+        'mongodb://root:secret@0177.0.0.1/app3?authSource=admin'                                         || 'mongodb://localhost:27017/app3'
+        'mongodb://root:secret@127.1:27018/app3?authSource=admin'                                        || 'mongodb://localhost:27017/app3'
         'mongodb://root:secret@[::ffff:127.0.0.2]/app3?authSource=admin'                                 || 'mongodb://localhost:27017/app3'
         'mongodb://root:secret@[0:0:0:0:0:0:0:2]/app3?authSource=admin'                                  || 'mongodb://localhost:27017/app3'
     }
@@ -208,6 +211,11 @@ class MongoIntegrationTestInitializerSpec extends Specification {
                 'mongodb://root:secret@[0000:0000:0000:0000:0000:0000:0000:0001]:27017/app3?authSource=admin',
                 'mongodb://root:secret@[::FFFF:127.0.0.1]/app3?authSource=admin',
                 'mongodb://root:secret@localhost:027017/app3?authSource=admin',
+                'mongodb://user:password@127.1:27017/app3?authSource=admin',
+                'mongodb://root:secret@127.0.1/app3?authSource=admin',
+                'mongodb://root:secret@2130706433/app3?authSource=admin',
+                'mongodb://root:secret@127.000.000.001/app3?authSource=admin',
+                'mongodb://root:secret@localhost./app3?authSource=admin',
                 'mongodb://localhost:27017,localhost:27018/app3?replicaSet=rs0',
         ]
     }

@@ -46,8 +46,9 @@ import grails.util.Environment
  *
  * <p>When the integration tests use the MongoDB listening on {@code localhost:27017}, as the
  * {@code mongodbUseRunningServer} system property asks, a configured URL that names that server among its hosts, such
- * as one with the credentials the server needs, is left as it is; {@code localhost}, {@code 127.0.0.1} and the IPv6
- * loopback address in any of its spellings, such as {@code [::1]} or {@code [0:0:0:0:0:0:0:1]}, name the same server.
+ * as one with the credentials the server needs, is left as it is; {@code localhost}, also as {@code localhost.},
+ * {@code 127.0.0.1} in any of the forms Java reads, such as {@code 127.1}, and the IPv6 loopback address in any of its
+ * spellings, such as {@code [::1]} or {@code [0:0:0:0:0:0:0:1]}, name the same server.
  * An application configured without {@code grails.mongodb.url} is then given the server through the
  * {@code grails.mongodb.host} and {@code grails.mongodb.port} system properties that the extension sets, and keeps its
  * database and credentials.</p>
@@ -75,8 +76,13 @@ class MongoIntegrationTestInitializer implements ApplicationContextInitializer<C
     // the port as a number
     private static final Pattern HOST = ~'^(\\[[^\\]]*\\]|[^:]*)(?::0*(\\d+))?$'
 
-    // the names of the loopback address, with the IPv6 one as Java writes it
-    private static final Set<String> LOOPBACK = ['localhost', '127.0.0.1', '[0:0:0:0:0:0:0:1]'] as Set<String>
+    // a host that can be an IPv4 address that Java reads, such as 127.1 or 2130706433 for 127.0.0.1: one to four parts
+    // of decimal digits, in at most 15 characters, as Java reads no longer host as an address
+    private static final Pattern IPV4 = ~'^(?=.{1,15}$)\\d+(?:\\.\\d+){0,3}$'
+
+    // the names of the loopback address, localhost also as the fully qualified name with its trailing dot, and the IPv6
+    // one as Java writes it
+    private static final Set<String> LOOPBACK = ['localhost', 'localhost.', '127.0.0.1', '[0:0:0:0:0:0:0:1]'] as Set<String>
 
     private static final String DEFAULT_PORT = '27017'
 
@@ -214,11 +220,13 @@ class MongoIntegrationTestInitializer implements ApplicationContextInitializer<C
     /**
      * A host in brackets, an IPv6 address, as Java writes it, such as {@code [0:0:0:0:0:0:0:1]} for {@code [::1]} and
      * for {@code [0000::0001]}, or, for an IPv4-mapped address such as {@code [::ffff:127.0.0.1]}, the IPv4 address
-     * that Java, and so the driver, connects to. Java reads an address in brackets without a lookup, and one it cannot
-     * read is left as it is, as is any other host.
+     * that Java, and so the driver, connects to. An IPv4 address in another form that Java reads, such as
+     * {@code 127.1}, {@code 127.0.1} or {@code 2130706433}, is written as Java writes it too, here {@code 127.0.0.1}.
+     * Java reads both without a lookup, an address in brackets that it cannot read is left as it is, and so is any
+     * other host.
      */
     private static String ipAddress(String host) {
-        if (!host.startsWith('[')) {
+        if (!host.startsWith('[') && !isIpv4Address(host)) {
             return host
         }
         try {
@@ -228,6 +236,19 @@ class MongoIntegrationTestInitializer implements ApplicationContextInitializer<C
         catch (UnknownHostException ignored) {
             return host
         }
+    }
+
+    /**
+     * Whether Java reads a host as an IPv4 address, which it then does without a lookup: one to four parts of decimal
+     * digits, each part but the last a byte, and the last the bytes the others leave, so that {@code 127.1} is
+     * {@code 127.0.0.1}. Java looks up a host of digits that it does not read as an address, as any other host name.
+     */
+    private static boolean isIpv4Address(String host) {
+        if (!IPV4.matcher(host).matches()) {
+            return false
+        }
+        val parts = host.split('\\.')*.toLong()
+        return parts.init().every { it <= 0xff } && parts.last() < 1L << 8 * (5 - parts.size())
     }
 
     /**
