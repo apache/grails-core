@@ -14,6 +14,7 @@
  *  See the License for the specific language governing permissions and
  *  limitations under the License.
  */
+import java.util.jar.JarFile
 import java.util.zip.ZipFile
 
 import com.github.jengelman.gradle.plugins.shadow.tasks.ShadowJar
@@ -158,8 +159,15 @@ shadowJarTask.configure { ShadowJar it ->
         it.additionalLicenses = project.files(bundledLicensesTask)
     }
 
+    // the SBOM of the shadow jar is that of grails-cli, which lists the components it bundles, not that of a bundled jar
+    it.exclude('META-INF/sbom.json')
+    it.from(tasks.named('cyclonedxBom', CycloneDxTask).flatMap { it.jsonOutput }) { CopySpec spec ->
+        spec.into('META-INF')
+        spec.rename { 'sbom.json' }
+    }
+
     it.exclude(
-            'META-INF/DEPENDENCIES', // until we publish our own SBOM, this won't be correct so exclude
+            'META-INF/DEPENDENCIES', // lists the dependencies of a bundled jar, not those of this jar, which its SBOM lists
             'META-INF/grails-plugin.xml', // we do not start or compile a grails application so these files are not needed (grails-core, url mappings, etc plugins)
             'META-INF/grails-plugin.xml.asc', // avoid signing artifacts
             'about.html' // restatement of the Eclipse Distribution License - Version 1.0 for jakarta
@@ -271,9 +279,11 @@ TaskProvider<Task> verifyBundledLicensesTask = tasks.register('verifyBundledLice
     final shadowJar = shadowJarTask.flatMap { it.archiveFile }
     final distribution = distZipTask.flatMap { (it as Zip).archiveFile }
     final bundledLicenses = bundledLicensesTask.flatMap { it.outputFile }
+    final sbom = tasks.named('cyclonedxBom', CycloneDxTask).flatMap { it.jsonOutput }
     task.inputs.file(shadowJar)
     task.inputs.file(distribution)
     task.inputs.file(bundledLicenses)
+    task.inputs.file(sbom)
     task.doLast {
         final failures = []
         // the files of the licenses directory that a LICENSE or NOTICE refers to, which the archive lacks; each archive
@@ -288,7 +298,12 @@ TaskProvider<Task> verifyBundledLicensesTask = tasks.register('verifyBundledLice
                 reference.endsWith('/') ? !names.any { it.startsWith(path) } : !(path in names)
             }
         }
-        final jarFiles = new ZipFile(shadowJar.get().asFile).withCloseable { ZipFile jar ->
+        final jarFiles = new JarFile(shadowJar.get().asFile).withCloseable { JarFile jar ->
+            final sbomEntry = jar.getEntry('META-INF/sbom.json')
+            if (jar.manifest?.mainAttributes?.getValue('Sbom-Location') != 'META-INF/sbom.json' || sbomEntry == null ||
+                    !Arrays.equals(jar.getInputStream(sbomEntry).bytes, sbom.get().asFile.bytes)) {
+                failures << 'The SBOM of the shadow jar is not the SBOM of grails-cli.'
+            }
             final files = ['LICENSE', 'NOTICE'].collectEntries { name ->
                 [name, jar.getInputStream(jar.getEntry("META-INF/$name")).getText('UTF-8')]
             }
