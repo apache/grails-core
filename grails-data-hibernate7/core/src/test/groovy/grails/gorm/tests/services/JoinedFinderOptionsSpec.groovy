@@ -60,6 +60,49 @@ class JoinedFinderOptionsSpec extends HibernateGormDatastoreSpec {
         books*.title == ['Emma']
         Hibernate.isInitialized(books[0].author)
     }
+
+    void 'explicit annotation join type excludes missing authors with options #options'() {
+        given:
+        def author = new OptionsFinderAuthor(name: 'Jane Austen').save(failOnError: true)
+        def publisher = new OptionsFinderPublisher(name: 'Publisher').save(failOnError: true)
+        new OptionsFinderBook(title: 'Emma', author: author, publisher: publisher).save(failOnError: true)
+        new OptionsFinderBook(title: 'Anonymous', publisher: publisher).save(flush: true, failOnError: true)
+        sessionFactory.currentSession.clear()
+        def service = datastore.getService(OptionsFinderBookService)
+
+        expect:
+        service.findAllByTitleLike('%', options)*.title == ['Emma']
+        service.findAllByTitleLike('%')*.title == ['Emma']
+        options == originalOptions
+
+        where:
+        options                                                                                 | originalOptions
+        null                                                                                    | null
+        Collections.emptyMap()                                                                  | [:]
+        Collections.unmodifiableMap([fetch: Collections.unmodifiableMap([author: JoinType.INNER, publisher: JoinType.INNER])]) | [fetch: [author: JoinType.INNER, publisher: JoinType.INNER]]
+        [fetch: [author: JoinType.LEFT]]                                                         | [fetch: [author: JoinType.LEFT]]
+    }
+
+    void 'non-map fetch #fetch is ignored while applying the annotation join'() {
+        given:
+        def author = new OptionsFinderAuthor(name: 'Jane Austen').save(failOnError: true)
+        def publisher = new OptionsFinderPublisher(name: 'Publisher').save(failOnError: true)
+        new OptionsFinderBook(title: 'Emma', author: author, publisher: publisher).save(flush: true, failOnError: true)
+        sessionFactory.currentSession.clear()
+        def service = datastore.getService(OptionsFinderBookService)
+        Map options = Collections.unmodifiableMap([max: 1, fetch: fetch])
+
+        when:
+        def books = service.findAllByTitle('Emma', options)
+
+        then:
+        books*.title == ['Emma']
+        Hibernate.isInitialized(books[0].author)
+        options == [max: 1, fetch: fetch]
+
+        where:
+        fetch << ['join', ['author'], true, 1, null, false, [:]]
+    }
 }
 
 @Entity
@@ -67,6 +110,10 @@ class OptionsFinderBook {
     String title
     OptionsFinderAuthor author
     OptionsFinderPublisher publisher
+
+    static constraints = {
+        author nullable: true
+    }
 }
 
 @Entity
@@ -84,4 +131,10 @@ interface OptionsFinderBookService {
 
     @Join('author')
     List<OptionsFinderBook> findAllByTitle(String title, Map options)
+
+    @Join(value = 'author', type = JoinType.INNER)
+    List<OptionsFinderBook> findAllByTitleLike(String title, Map options)
+
+    @Join(value = 'author', type = JoinType.INNER)
+    List<OptionsFinderBook> findAllByTitleLike(String title)
 }

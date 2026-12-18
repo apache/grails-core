@@ -18,6 +18,8 @@
  */
 package org.grails.datastore.gorm.mongo
 
+import org.codehaus.groovy.control.MultipleCompilationErrorsException
+
 import grails.mongodb.geo.Box
 import grails.mongodb.geo.Circle
 import grails.mongodb.geo.Distance
@@ -253,6 +255,65 @@ interface GeoDistanceFinderService {
         'findAllByShapeNearSphere'  | Distance.valueOf(1d)
     }
 
+
+    void 'compound registered finder rejects unsupported trailing arguments in #signature'() {
+        given:
+        def loader = new GroovyClassLoader(getClass().classLoader)
+
+        when:
+        loader.parseClass("""
+import grails.gorm.services.Service
+import grails.mongodb.geo.Shape
+import org.grails.datastore.gorm.mongo.Loc
+@Service(Loc)
+interface CompoundGeoDistanceFinderService {
+    $signature
+}
+""")
+
+        then:
+        def exception = thrown(MultipleCompilationErrorsException)
+        exception.message.contains('Only one optional query-options Map is allowed after the predicate arguments')
+
+        cleanup:
+        loader?.close()
+
+        where:
+        signature << [
+            'List<Loc> findAllByNameInListAndShapeNear(List<String> names, Shape shape, Number distance)',
+            'List<Loc> findAllByNameInListAndShapeNear(List<String> names, Shape shape, Number distance, Map options)',
+            'Loc findByNameAndShapeNear(String name, Shape shape, Number distance)',
+            'Long countByNameAndShapeNear(String name, Shape shape, Number distance)',
+            'Loc[] findAllByNameAndShapeNearSphere(String name, Shape shape, grails.mongodb.geo.Distance distance)',
+            'List<Loc> findAllByShapeNearAndName(Shape shape, String name, Number distance)',
+            'List<Loc> findAllByNameAndShapeNear(String name, Shape shape, Map options, Map extra)'
+        ]
+    }
+
+    void 'compound registered finder accepts required arguments and optional query options'() {
+        given:
+        createGeoDataModel()
+        def loader = new GroovyClassLoader(getClass().classLoader)
+
+        when:
+        Class serviceType = loader.parseClass('''
+import grails.gorm.services.Service
+import grails.mongodb.geo.Shape
+import org.grails.datastore.gorm.mongo.Loc
+@Service(Loc)
+interface CompoundGeoFinderService {
+    List<Loc> findAllByNameInListAndShapeNear(List<String> names, Shape shape)
+    List<Loc> findAllByNameInListAndShapeNear(List<String> names, Shape shape, Map options)
+}
+''')
+
+        then:
+        serviceType.getMethod('findAllByNameInListAndShapeNear', List, Shape)
+        serviceType.getMethod('findAllByNameInListAndShapeNear', List, Shape, Map)
+
+        cleanup:
+        loader?.close()
+    }
 
     void "Test nearSphere queries with GeoJSON types"() {
         given: "A geo data model"
