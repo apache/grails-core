@@ -294,4 +294,36 @@ class LocaleAwareNumberConverterSpec extends Specification {
         targetType << [Integer, int, Long, long, Short, Byte, BigInteger, BigDecimal, Double, double, Float]
         length = 2_000_000
     }
+
+    void "blank text '#value' converts to null for boxed #targetType.simpleName (parsePlainNumbersFirst=#parsePlain)"() {
+        given:
+        Locale.default = EN
+        def converter = converterFor(targetType)
+        converter.parsePlainNumbersFirst = parsePlain
+
+        expect:
+        converter.convert(value) == null
+
+        where:
+        [targetType, value, parsePlain] << [
+                [Short, Integer, Long, Float, Double, BigInteger, BigDecimal],
+                ['', '   '],
+                [true, false]
+        ].combinations()
+    }
+
+    void "blank text '#value' is rejected for primitive #targetType.simpleName"() {
+        given:
+        Locale.default = EN
+
+        when:
+        converterFor(targetType).convert(value)
+
+        then:
+        thrown(NumberFormatException)
+
+        where:
+        targetType << [short, int, long, float, double]
+        value = ''
+    }
 }

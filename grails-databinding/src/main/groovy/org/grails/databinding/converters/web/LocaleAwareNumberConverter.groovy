@@ -90,6 +90,9 @@ class LocaleAwareNumberConverter implements ValueConverter {
         def valueToParse = replaceAsciiMinusWithLocaleMinus(formatter, trimmedValue)
         def parsePosition = new ParsePosition(0)
         def number = formatter.parse(valueToParse, parsePosition)
+        if (valueToParse.isEmpty() && getTargetType() != null && !getTargetType().isPrimitive()) {
+            return null
+        }
         if (number == null || parsePosition.index != valueToParse.size()) {
             throw new NumberFormatException("Unable to parse number [${value}]")
         }
