@@ -19,10 +19,16 @@
 package org.grails.testing
 
 import java.lang.annotation.ElementType
+import java.lang.annotation.Repeatable
 import java.lang.annotation.Retention
 import java.lang.annotation.RetentionPolicy
 import java.lang.annotation.Target
 
+import org.springframework.beans.factory.BeanFactory
+import org.springframework.beans.factory.BeanFactoryAware
+import org.springframework.beans.factory.BeanRegistrar
+import org.springframework.beans.factory.BeanRegistry
+import org.springframework.beans.factory.annotation.AnnotatedGenericBeanDefinition
 import org.springframework.beans.factory.config.BeanPostProcessor
 import org.springframework.beans.factory.config.ConfigurableListableBeanFactory
 import org.springframework.beans.factory.support.BeanDefinitionRegistry
@@ -30,6 +36,7 @@ import org.springframework.beans.factory.support.RootBeanDefinition
 import org.springframework.boot.autoconfigure.condition.ConditionalOnBean
 import org.springframework.boot.context.properties.ConfigurationProperties
 import org.springframework.boot.context.properties.EnableConfigurationProperties
+import org.springframework.context.EnvironmentAware
 import org.springframework.context.annotation.Bean
 import org.springframework.context.annotation.Configuration
 import org.springframework.context.annotation.DeferredImportSelector
@@ -41,6 +48,7 @@ import org.springframework.context.annotation.Profile
 import org.springframework.context.support.StaticMessageSource
 import org.springframework.core.annotation.AliasFor
 import org.springframework.core.annotation.Order
+import org.springframework.core.env.Environment
 import org.springframework.core.type.AnnotationMetadata
 import org.springframework.scheduling.annotation.EnableAsync
 import org.springframework.scheduling.config.TaskManagementConfigUtils
@@ -1264,5 +1272,327 @@ class SiblingComposedImportOrderSpec extends Specification implements GrailsUnit
     void "later deeper sibling meta-annotation wins over earlier shallower sibling meta-annotation"() {
         expect:
         applicationContext.getBean('siblingMarker').toString() == 'overrides'
+    }
+}
+
+class EnvironmentCtorRegistrar implements ImportBeanDefinitionRegistrar {
+
+    private final Environment environment
+
+    EnvironmentCtorRegistrar(Environment environment) {
+        this.environment = environment
+    }
+
+    @Override
+    void registerBeanDefinitions(AnnotationMetadata metadata, BeanDefinitionRegistry registry) {
+        RootBeanDefinition defn = new RootBeanDefinition(StringBuilder)
+        defn.constructorArgumentValues.addGenericArgumentValue(environment != null ? 'env-injected' : 'missing')
+        registry.registerBeanDefinition('ctorRegistrarBean', defn)
+    }
+}
+
+@Import(EnvironmentCtorRegistrar)
+class RegistrarConstructorInjectionSpec extends Specification implements GrailsUnitTest {
+
+    void "an imported registrar with a Spring-supported Environment constructor is instantiated cleanly"() {
+        expect:
+        applicationContext.getBean('ctorRegistrarBean').toString() == 'env-injected'
+    }
+}
+
+class ImportAwareBeanRegistrar implements BeanRegistrar, ImportAware {
+
+    private AnnotationMetadata importMetadata
+
+    @Override
+    void setImportMetadata(AnnotationMetadata importMetadata) {
+        this.importMetadata = importMetadata
+    }
+
+    @Override
+    void register(BeanRegistry registry, Environment env) {
+        String className = importMetadata.className
+        registry.registerBean('awareBeanRegistrarResult', StringBuilder) { spec ->
+            spec.supplier { new StringBuilder(className) }
+        }
+    }
+}
+
+@Import(ImportAwareBeanRegistrar)
+class ImportAwareBeanRegistrarSpec extends Specification implements GrailsUnitTest {
+
+    void "an imported BeanRegistrar implementing ImportAware receives setImportMetadata before register"() {
+        expect:
+        applicationContext.getBean('awareBeanRegistrarResult').toString() == ImportAwareBeanRegistrarSpec.name
+    }
+}
+
+class ProfileDeduplicatedMarker {
+}
+
+class ProfileDeduplicatedMarkerRegistrar implements ImportBeanDefinitionRegistrar {
+
+    private static int count
+
+    @Override
+    void registerBeanDefinitions(AnnotationMetadata metadata, BeanDefinitionRegistry registry) {
+        registry.registerBeanDefinition("profileDedupMarker${++count}".toString(), new RootBeanDefinition(ProfileDeduplicatedMarker))
+    }
+}
+
+class ProfileDeduplicatedSelector implements ImportSelector {
+
+    @Override
+    String[] selectImports(AnnotationMetadata importingClassMetadata) {
+        [ProfileDeduplicatedMarkerRegistrar.name] as String[]
+    }
+}
+
+@Profile('!never-active-profile')
+@Import(ProfileDeduplicatedSelector)
+trait ActiveProfileSelectorTrait {
+}
+
+@Import(ProfileDeduplicatedSelector)
+class ActiveProfileSharedSelectorSpec extends Specification implements GrailsUnitTest, ActiveProfileSelectorTrait {
+
+    void "an active @Profile trait and spec sharing an ImportSelector run the selector once"() {
+        expect:
+        applicationContext.getBeanNamesForType(ProfileDeduplicatedMarker).length == 1
+    }
+}
+
+class DirectFirstOrderRegistrar implements ImportBeanDefinitionRegistrar {
+
+    @Override
+    void registerBeanDefinitions(AnnotationMetadata metadata, BeanDefinitionRegistry registry) {
+        RootBeanDefinition defn = new RootBeanDefinition(StringBuilder)
+        defn.constructorArgumentValues.addGenericArgumentValue('first')
+        registry.registerBeanDefinition('directVsSelectorMarker', defn)
+    }
+}
+
+class SelectorSecondOrderRegistrar implements ImportBeanDefinitionRegistrar {
+
+    @Override
+    void registerBeanDefinitions(AnnotationMetadata metadata, BeanDefinitionRegistry registry) {
+        RootBeanDefinition defn = new RootBeanDefinition(StringBuffer)
+        defn.constructorArgumentValues.addGenericArgumentValue('second')
+        registry.registerBeanDefinition('directVsSelectorMarker', defn)
+    }
+}
+
+class SecondOrderRegistrarSelector implements ImportSelector {
+
+    @Override
+    String[] selectImports(AnnotationMetadata importingClassMetadata) {
+        [SelectorSecondOrderRegistrar.name] as String[]
+    }
+}
+
+@Import([DirectFirstOrderRegistrar, SecondOrderRegistrarSelector])
+class DirectRegistrarBeforeSelectorRegistrarSpec extends Specification implements GrailsUnitTest {
+
+    void "a direct registrar runs before a later selector-produced registrar so the later registrar wins"() {
+        expect:
+        applicationContext.getBean('directVsSelectorMarker') instanceof StringBuffer
+        applicationContext.getBean('directVsSelectorMarker').toString() == 'second'
+    }
+}
+
+class PhaseBeanRegistrar implements BeanRegistrar {
+
+    @Override
+    void register(BeanRegistry registry, Environment env) {
+        registry.registerBean('phaseMarker', StringBuffer) { spec ->
+            spec.supplier { new StringBuffer('bean-registrar') }
+        }
+    }
+}
+
+class PhaseImportBeanDefinitionRegistrar implements ImportBeanDefinitionRegistrar {
+
+    @Override
+    void registerBeanDefinitions(AnnotationMetadata metadata, BeanDefinitionRegistry registry) {
+        RootBeanDefinition defn = new RootBeanDefinition(StringBuilder)
+        defn.constructorArgumentValues.addGenericArgumentValue('import-registrar')
+        registry.registerBeanDefinition('phaseMarker', defn)
+    }
+}
+
+@Import([PhaseBeanRegistrar, PhaseImportBeanDefinitionRegistrar])
+class MixedRegistrarRegistrationPhasesSpec extends Specification implements GrailsUnitTest {
+
+    void "ImportBeanDefinitionRegistrar runs in an earlier phase than BeanRegistrar so BeanRegistrar wins"() {
+        expect:
+        applicationContext.getBean('phaseMarker') instanceof StringBuffer
+        applicationContext.getBean('phaseMarker').toString() == 'bean-registrar'
+    }
+}
+
+class SpecialAnnotatedBppMessageSource extends StaticMessageSource {
+}
+
+class SpecialMessageSourceRegistrar implements ImportBeanDefinitionRegistrar {
+
+    @Override
+    void registerBeanDefinitions(AnnotationMetadata metadata, BeanDefinitionRegistry registry) {
+        registry.registerBeanDefinition('messageSource', new RootBeanDefinition(SpecialAnnotatedBppMessageSource))
+    }
+}
+
+@Component
+@Import(SpecialMessageSourceRegistrar)
+class AnnotatedBppWithImport implements BeanPostProcessor {
+}
+
+class AnnotatedBppWrapperRegistrar implements ImportBeanDefinitionRegistrar {
+
+    @Override
+    void registerBeanDefinitions(AnnotationMetadata metadata, BeanDefinitionRegistry registry) {
+        registry.registerBeanDefinition('annotatedBppWithImport', new AnnotatedGenericBeanDefinition(AnnotatedBppWithImport))
+    }
+}
+
+@Import(AnnotatedBppWrapperRegistrar)
+class AnnotatedBeanPostProcessorImportStandInSpec extends Specification implements GrailsUnitTest {
+
+    void "an AnnotatedGenericBeanDefinition BeanPostProcessor with @Import is parsed before test definitions finalize"() {
+        expect:
+        applicationContext.getBean('messageSource') instanceof SpecialAnnotatedBppMessageSource
+        GrailsApplicationBuilder.isDeclaredByTest(applicationContext.beanFactory, 'messageSource')
+    }
+}
+
+@Configuration
+class RepeatableDefaultsConfiguration {
+
+    @Bean
+    StringBuilder repeatableMarker() { new StringBuilder('defaults') }
+}
+
+@Configuration
+class RepeatableExtraConfiguration {
+
+    @Bean
+    StringBuilder repeatableExtra() { new StringBuilder('extra') }
+}
+
+@Configuration
+class RepeatableCustomConfiguration {
+
+    @Bean
+    StringBuilder repeatableMarker() { new StringBuilder('custom') }
+}
+
+@Target(ElementType.TYPE)
+@Retention(RetentionPolicy.RUNTIME)
+@interface RepeatableUses {
+    RepeatableUse[] value()
+}
+
+@Repeatable(RepeatableUses)
+@Target(ElementType.TYPE)
+@Retention(RetentionPolicy.RUNTIME)
+@Import([])
+@interface RepeatableUse {
+    @AliasFor(annotation = Import, attribute = 'value')
+    Class<?>[] value() default []
+}
+
+@RepeatableUse(RepeatableDefaultsConfiguration)
+@RepeatableUse(RepeatableExtraConfiguration)
+@Import(RepeatableCustomConfiguration)
+class RepeatableComposedImportPrecedenceSpec extends Specification implements GrailsUnitTest {
+
+    void "a specification's direct @Import wins over repeatable composed @Import annotations"() {
+        expect:
+        applicationContext.getBean('repeatableMarker').toString() == 'custom'
+        applicationContext.getBean('repeatableExtra').toString() == 'extra'
+    }
+}
+
+class AwareOrderCheckingRegistrar implements ImportBeanDefinitionRegistrar, BeanFactoryAware, EnvironmentAware {
+
+    private BeanFactory beanFactory
+    private String observedOrder
+
+    @Override
+    void setBeanFactory(BeanFactory beanFactory) {
+        this.beanFactory = beanFactory
+    }
+
+    @Override
+    void setEnvironment(Environment environment) {
+        if (this.beanFactory == null) {
+            throw new NullPointerException('BeanFactoryAware must run before EnvironmentAware')
+        }
+        this.observedOrder = 'beanFactory-before-environment'
+    }
+
+    @Override
+    void registerBeanDefinitions(AnnotationMetadata metadata, BeanDefinitionRegistry registry) {
+        RootBeanDefinition defn = new RootBeanDefinition(StringBuilder)
+        defn.constructorArgumentValues.addGenericArgumentValue(observedOrder)
+        registry.registerBeanDefinition('awareOrderResult', defn)
+    }
+}
+
+@Import(AwareOrderCheckingRegistrar)
+class RegistrarAwareCallbackOrderSpec extends Specification implements GrailsUnitTest {
+
+    void "BeanFactoryAware runs before EnvironmentAware on imported registrars"() {
+        expect:
+        applicationContext.getBean('awareOrderResult').toString() == 'beanFactory-before-environment'
+    }
+}
+
+class DualSelectorTargetRegistrar implements ImportBeanDefinitionRegistrar {
+
+    @Override
+    void registerBeanDefinitions(AnnotationMetadata metadata, BeanDefinitionRegistry registry) {
+        RootBeanDefinition defn = new RootBeanDefinition(StringBuilder)
+        defn.constructorArgumentValues.addGenericArgumentValue('from-selector')
+        registry.registerBeanDefinition('dualSelectorResult', defn)
+    }
+}
+
+class DualSelectorAndImportRegistrar implements ImportSelector, ImportBeanDefinitionRegistrar {
+
+    @Override
+    String[] selectImports(AnnotationMetadata importingClassMetadata) {
+        [DualSelectorTargetRegistrar.name] as String[]
+    }
+
+    @Override
+    void registerBeanDefinitions(AnnotationMetadata metadata, BeanDefinitionRegistry registry) {
+        // should not be invoked because ImportSelector takes precedence over ImportBeanDefinitionRegistrar
+    }
+}
+
+class DualBeanRegistrarAndImportRegistrar implements BeanRegistrar, ImportBeanDefinitionRegistrar {
+
+    @Override
+    void register(BeanRegistry registry, Environment env) {
+        registry.registerBean('dualRegistrarResult', StringBuilder) { spec ->
+            spec.supplier { new StringBuilder('from-bean-registrar') }
+        }
+    }
+
+    @Override
+    void registerBeanDefinitions(AnnotationMetadata metadata, BeanDefinitionRegistry registry) {
+        RootBeanDefinition defn = new RootBeanDefinition(StringBuilder)
+        defn.constructorArgumentValues.addGenericArgumentValue('from-import-registrar')
+        registry.registerBeanDefinition('dualRegistrarResult', defn)
+    }
+}
+
+@Import([DualSelectorAndImportRegistrar, DualBeanRegistrarAndImportRegistrar])
+class MultiInterfaceCallbackPrecedenceSpec extends Specification implements GrailsUnitTest {
+
+    void "callback dispatch follows Spring precedence: ImportSelector > BeanRegistrar > ImportBeanDefinitionRegistrar"() {
+        expect:
+        applicationContext.getBean('dualSelectorResult').toString() == 'from-selector'
+        applicationContext.getBean('dualRegistrarResult').toString() == 'from-bean-registrar'
     }
 }
