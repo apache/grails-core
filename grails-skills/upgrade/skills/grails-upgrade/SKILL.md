@@ -1043,7 +1043,7 @@ A comparison with an aggregate of the entity, such as `qty > avg(qty)`, in the `
 - With GORM's in-memory datastore used by unit tests, on an entity with instances, a method with `==` matched nothing before, one with `!=` matched every instance, so that a delete method removed them all, and one with `<`, `<=`, `>` or `>=` threw an `IllegalArgumentException`. Each now returns what the `where` query returns. A method with `==` that matched nothing now throws.
 - With the same datastore, `avg` and `sum` throw when a value of the property is `null`, `count` counts `null` as a value, and with `DISCRIMINATOR` multi-tenancy `avg` throws for a tenant without instances while others have some. Check delete methods in unit tests that use these aggregates: one can remove an instance that a database would keep.
 - A subquery is no longer run on this datastore when no instance of the entity exists, so a `where` query with `avg` on such an entity matches nothing where it threw a `NullPointerException`.
-- GORM for MongoDB does not run these comparisons and nothing changes there: `!=` matches every document, so that a delete method removes them all, and the other comparisons match nothing.
+- With GORM for MongoDB, a method that finds, lists, counts or deletes threw an `InvalidDataAccessResourceUsageException` before and now returns what the same `where` query returns: a delete method with `!= max(qty)` removes every document but the one with the maximum.
 
 # After the Upgrade
 
