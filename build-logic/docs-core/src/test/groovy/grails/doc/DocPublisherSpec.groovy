@@ -18,6 +18,8 @@
  */
 package grails.doc
 
+import org.apache.commons.logging.Log
+
 import spock.lang.Shared
 import spock.lang.Specification
 import spock.lang.TempDir
@@ -33,6 +35,9 @@ class DocPublisherSpec extends Specification {
 
     @Shared
     File referenceDir
+
+    @TempDir
+    File loggingWorkspace
 
     void setupSpec() {
         File sourceDir = new File(workspace, 'src')
@@ -171,5 +176,87 @@ class DocPublisherSpec extends Specification {
         single.contains('href="#second"')
         single.contains('href="#customAnchor"')
         !single.contains('href="second.html#')
+    }
+
+    void 'logs the pages it renders as progress, and warns only about the guide files no section uses'() {
+        given: 'a guide whose sections include files through an attribute, as the guide does, and through another included file'
+        final sourceDir = new File(loggingWorkspace, 'src')
+        write(sourceDir, 'guide/toc.yml', '''\
+            first: First
+            second: Second
+            third: Third
+            '''.stripIndent())
+        write(sourceDir, 'guide/first.adoc', 'include::{partsDir}/first.adoc[]')
+        write(sourceDir, 'guide/parts/first.adoc', 'include::nested.adoc[]')
+        write(sourceDir, 'guide/parts/nested.adoc', 'Nested content')
+        write(sourceDir, 'guide/second.adoc', 'include::{partsDir}/shared.adoc[leveloffset=+1]')
+
+        and: 'an included file that includes a URI, which read as a path would name a file that no section includes'
+        write(sourceDir, 'guide/parts/shared.adoc', '''\
+            Shared content
+
+            include::https://../../unused.adoc[]
+            '''.stripIndent())
+
+        and: 'a section that includes a file by a relative path, which Asciidoctor resolves against the working directory'
+        write(sourceDir, 'guide/third.adoc', 'include::third/part.adoc[]')
+        write(sourceDir, 'guide/third/part.adoc', 'Content a section includes by a relative path')
+
+        and: 'a file that no section includes, and a file that only that file includes'
+        write(sourceDir, 'guide/unused.adoc', 'include::unused/part.adoc[]')
+        write(sourceDir, 'guide/unused/part.adoc', 'Content only an unused file includes')
+
+        and: 'a reference section'
+        write(sourceDir, 'ref/Tags.adoc', 'The tags')
+        write(sourceDir, 'ref/Tags/example.adoc', 'An example tag')
+
+        and: 'a log that records the messages'
+        final warnings = []
+        final infos = []
+        final log = [warn: { Object message -> warnings << message.toString() }, info: { Object message -> infos << message.toString() }] as Log
+
+        when:
+        final publisher = new DocPublisher(sourceDir, new File(loggingWorkspace, 'output'), log)
+        publisher.asciidoc = true
+        publisher.workDir = new File(loggingWorkspace, 'work').tap { mkdirs() }
+        publisher.version = '1.2.3'
+        publisher.engineProperties = new Properties().tap {
+            setProperty('title', 'Logging Guide')
+            // As the publishGuide task sets it, so that Asciidoctor reads the files a page includes
+            setProperty('safe', 'UNSAFE')
+            // A file, as the publishGuide task passes the paths it is given
+            put('partsDir', new File(sourceDir, 'guide/parts'))
+        }
+        publisher.publish()
+
+        then: 'each page it renders is logged as progress'
+        infos.containsAll(['first.adoc', 'second.adoc', 'Tags.adoc', 'example.adoc'].collect { "Rendering document file $it".toString() })
+
+        and: 'the pages show what their sections include through an attribute, also through another included file'
+        final pagesDir = new File(loggingWorkspace, 'output/guide')
+        new File(pagesDir, 'first.html').text.contains('Nested content')
+        new File(pagesDir, 'second.html').text.contains('Shared content')
+
+        and: 'a page does not show the file its section includes by a relative path'
+        !new File(pagesDir, 'third.html').text.contains('Content a section includes by a relative path')
+
+        and: 'the single page shows the same'
+        final single = new File(pagesDir, 'single.html').text
+        single.contains('Nested content')
+        single.contains('Shared content')
+        !single.contains('Content a section includes by a relative path')
+
+        and: 'only the files that no page of the guide includes are reported as missing from the table of contents'
+        warnings as Set == [
+            "No TOC entry found for 'third/part.adoc'",
+            "No TOC entry found for 'unused.adoc'",
+            "No TOC entry found for 'unused/part.adoc'"
+        ] as Set
+    }
+
+    private static void write(File dir, String path, String text) {
+        final file = new File(dir, path)
+        file.parentFile.mkdirs()
+        file.text = text + '\n'
     }
 }

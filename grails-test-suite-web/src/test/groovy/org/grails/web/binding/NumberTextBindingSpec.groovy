@@ -47,6 +47,53 @@ class NumberTextBindingSpec extends Specification implements ControllerUnitTest<
         'total'  | '1' * 1001
     }
 
+    void "a form field of 400,000 digits is a type mismatch without being converted"() {
+        given: 'fields of 400 KB, which took about 2.5 seconds to convert to a BigDecimal or a Number, and 5 to a BigInteger'
+        request.method = 'POST'
+        params.amount = '5' * 400_000
+        params.count = '5' * 400_000
+        params.total = '5' * 400_000
+
+        when:
+        final numbers = controller.bindParams().numbers as TextNumberCommand
+
+        then:
+        numbers.amount == null
+        numbers.count == null
+        numbers.total == null
+        'typeMismatch' in numbers.errors.getFieldError('amount').codes
+        'typeMismatch' in numbers.errors.getFieldError('count').codes
+        'typeMismatch' in numbers.errors.getFieldError('total').codes
+    }
+
+    void "a repeated form field or an array field of 400,000 digits is a type mismatch without being converted"() {
+        given: 'fields of 400 KB, which took as long to convert as the first of repeated fields or to an array'
+        request.method = 'POST'
+        params.amount = ['5' * 400_000, '2'] as String[]
+        params.count = ['5' * 400_000, '2'] as String[]
+        params.total = ['5' * 400_000, '2'] as String[]
+        params.amountArray = '5' * 400_000
+        params.countArray = ['5' * 400_000] as String[]
+        params.totalArray = '5' * 400_000
+
+        when:
+        final numbers = controller.bindParams().numbers as TextNumberCommand
+
+        then:
+        numbers.amount == null
+        numbers.count == null
+        numbers.total == null
+        numbers.amountArray == null
+        numbers.countArray == null
+        numbers.totalArray == null
+        'typeMismatch' in numbers.errors.getFieldError('amount').codes
+        'typeMismatch' in numbers.errors.getFieldError('count').codes
+        'typeMismatch' in numbers.errors.getFieldError('total').codes
+        'typeMismatch' in numbers.errors.getFieldError('amountArray').codes
+        'typeMismatch' in numbers.errors.getFieldError('countArray').codes
+        'typeMismatch' in numbers.errors.getFieldError('totalArray').codes
+    }
+
     void "a form field of up to 1000 characters is bound to a BigDecimal, a BigInteger or a Number property as before"() {
         given:
         request.method = 'POST'
