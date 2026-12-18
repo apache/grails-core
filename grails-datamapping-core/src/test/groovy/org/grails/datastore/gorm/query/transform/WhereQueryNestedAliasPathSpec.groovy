@@ -604,6 +604,10 @@ class AliasPathTableBook {
         'a one-level path of a variable that is no alias' | "exists(AliasPathTableBook.where { title == holder.title }.property('title'))"  || []
         'a one-level alias property inside exists'  | "exists(AliasPathTableBook.where { t.title == holder.title }.property('title'))"      || []
         'the identifier of another alias property'  | "def c = club; exists(AliasPathTableBook.where { title == c.club.id }.property('title'))" || []
+        'the identifier inside an inList nested in exists' | "exists(AliasPathTableBook.where { inList('title', AliasPathTableBook.where { title == t.club.id }.property('title')) }.property('title'))" || []
+        'the identifier inside a notIn nested in exists' | "exists(AliasPathTableBook.where { notIn('title', AliasPathTableBook.where { title == t.club.id }.property('title')) }.property('title'))" || []
+        'the identifier inside exists after an inList' | "inList('title', AliasPathTableBook.where { title == 'x' }.property('title')); exists(AliasPathTableBook.where { title == t.club.id }.property('title'))" || ['eqProperty:title,t.club.id']
+        'an alias spelled like a generated root'    | "def AliasPathTableBook_alias = AliasPathTableBook; exists(AliasPathTableBook.where { title == AliasPathTableBook_alias.club.id }.property('title'))" || []
     }
 
     void "a comparison of the identifier of an association of an alias that the query cannot write is refused: #row"() {
@@ -640,6 +644,8 @@ class AliasRefusedBook {
         'a literal'                        | 't.club.id == 1'
         'a literal on the left'            | '1 == t.club.id'
         'a path of a variable that is no alias' | 't.club.id == holder.title'
+        'a closure local variable on the left' | "def title = 'x'; title == t.club.id"
+        'a closure local variable on the right' | "def title = 'x'; t.club.id == title"
     }
 
     void "a parameter named like an alias of another method is not that alias"() {

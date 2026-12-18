@@ -166,6 +166,8 @@ public class DetachedCriteriaTransformer extends ClassCodeVisitorSupport {
     protected Map<String, ClassNode> staticDetachedCriteriaVariables = new HashMap<>();
     protected Set<Expression> aliasExpressions = new HashSet<>();
     /** The variable each alias of a class was declared as, so that a path from it is told from a variable that has the same name. */
+    private static final Set<String> NON_EXISTS_SUBQUERY_METHODS = new HashSet<>(Arrays.asList("inList", "in", "notIn", "notExists"));
+
     private final Map<String, Variable> aliasVariables = new HashMap<>();
     /** How many {@code exists(...)} calls the visit is inside of: a path of an alias of the enclosing query is written there only. */
     private int existsDepth;
@@ -430,16 +432,19 @@ public class DetachedCriteriaTransformer extends ClassCodeVisitorSupport {
 
     @Override
     public void visitMethodCallExpression(MethodCallExpression call) {
-        boolean exists = call.isImplicitThis() && "exists".equals(call.getMethodAsString());
-        if (exists) {
+        String subqueryMethod = call.isImplicitThis() ? call.getMethodAsString() : null;
+        int enclosingExistsDepth = existsDepth;
+        if ("exists".equals(subqueryMethod)) {
             existsDepth++;
+        }
+        else if (subqueryMethod != null && NON_EXISTS_SUBQUERY_METHODS.contains(subqueryMethod)) {
+            // a path of an alias is written only in the subquery of exists itself: another subquery nested in it reads it as 7.0.x did
+            existsDepth = 0;
         }
         try {
             visitMethodCallExpressionOf(call);
         } finally {
-            if (exists) {
-                existsDepth--;
-            }
+            existsDepth = enclosingExistsDepth;
         }
     }
 
@@ -969,6 +974,11 @@ public class DetachedCriteriaTransformer extends ClassCodeVisitorSupport {
             addBinaryExpressionToNewBody(propertyNames, newCode, swapped, addAll, variableScope);
             return;
         }
+        if (leftExpression instanceof VariableExpression && swappedOperator != null && isAliasPath(rightExpression) &&
+                propertyNames.contains(((VariableExpression) leftExpression).getName()) && !isPropertyOfQueriedClass(leftExpression, propertyNames, variableScope)) {
+            // a local variable, def id = 2L, named like a property is not that property: the comparison is refused by the caller
+            return;
+        }
         if (leftExpression instanceof VariableExpression) {
             VariableExpression leftVariable = (VariableExpression) leftExpression;
             String propertyName = leftVariable.getText();
@@ -1470,7 +1480,9 @@ public class DetachedCriteriaTransformer extends ClassCodeVisitorSupport {
         VariableExpression root = (VariableExpression) current;
         // alias.property is read as it always was; a path through an association is only for the alias this very variable declares, inside
         // exists(...), and only for the identifier of the association, which the enclosing query reads without a join
-        return !nested || existsDepth > 0 && refersToAlias(root) && "id".equals(((PropertyExpression) expression).getPropertyAsString()) ? root.getName() : null;
+        // an alias spelled like the root that a subquery generates for itself, Team_alias, would be read by Hibernate as that root
+        return !nested || existsDepth > 0 && refersToAlias(root) && "id".equals(((PropertyExpression) expression).getPropertyAsString()) &&
+                !root.getName().endsWith("_alias") ? root.getName() : null;
     }
 
     private boolean refersToAlias(VariableExpression reference) {

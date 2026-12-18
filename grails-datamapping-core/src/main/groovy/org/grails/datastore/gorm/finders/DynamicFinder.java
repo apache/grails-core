@@ -62,6 +62,7 @@ import org.grails.datastore.mapping.query.Query;
 import org.grails.datastore.mapping.query.api.BuildableCriteria;
 import org.grails.datastore.mapping.query.api.QueryAliasAwareSession;
 import org.grails.datastore.mapping.query.api.QueryArgumentsAware;
+import org.grails.datastore.mapping.query.api.QueryableCriteria;
 import org.grails.datastore.mapping.reflect.ClassUtils;
 import org.grails.datastore.mapping.reflect.NameUtils;
 
@@ -595,10 +596,58 @@ public abstract class DynamicFinder extends AbstractFinder implements QueryBuild
     static Query createQuery(Session session, Class<?> clazz, DynamicFinderInvocation invocation) {
         DetachedCriteria detachedCriteria = invocation.getDetachedCriteria();
         String alias = detachedCriteria != null ? detachedCriteria.getAlias() : null;
-        if (alias != null && session instanceof QueryAliasAwareSession) {
+        if (alias != null && session instanceof QueryAliasAwareSession && refersToAlias(detachedCriteria.getCriteria(), alias + '.')) {
             return ((QueryAliasAwareSession) session).createQuery(clazz, alias);
         }
         return session.createQuery(clazz);
+    }
+
+    /**
+     * Whether a criterion of the criteria, or of one of its subqueries, names a property through the alias of the
+     * queried class. Only then does the query take the alias as its root: a root alias replaces the implicit
+     * <code>this</code> that a restriction of the criteria may name, so a query that nothing correlates to keeps it.
+     */
+    private static boolean refersToAlias(List<? extends Query.Criterion> criteria, String prefix) {
+        for (Query.Criterion criterion : criteria) {
+            if (criterion instanceof Query.PropertyNameCriterion) {
+                Query.PropertyNameCriterion named = (Query.PropertyNameCriterion) criterion;
+                if (named.getProperty() != null && named.getProperty().startsWith(prefix)) {
+                    return true;
+                }
+                if (criterion instanceof Query.PropertyComparisonCriterion) {
+                    String other = ((Query.PropertyComparisonCriterion) criterion).getOtherProperty();
+                    if (other != null && other.startsWith(prefix)) {
+                        return true;
+                    }
+                }
+            }
+            List<? extends Query.Criterion> nested = Collections.emptyList();
+            if (criterion instanceof Query.Junction) {
+                nested = ((Query.Junction) criterion).getCriteria();
+            }
+            else if (criterion instanceof QueryableCriteria) {
+                nested = ((QueryableCriteria<?>) criterion).getCriteria();
+            }
+            else if (criterion instanceof Query.Exists) {
+                nested = ((Query.Exists) criterion).getSubquery().getCriteria();
+            }
+            else if (criterion instanceof Query.NotExists) {
+                nested = ((Query.NotExists) criterion).getSubquery().getCriteria();
+            }
+            else if (criterion instanceof Query.NotIn) {
+                nested = ((Query.NotIn) criterion).getSubquery().getCriteria();
+            }
+            else if (criterion instanceof Query.In && ((Query.In) criterion).getSubquery() != null) {
+                nested = ((Query.In) criterion).getSubquery().getCriteria();
+            }
+            else if (criterion instanceof Query.PropertyCriterion && ((Query.PropertyCriterion) criterion).getValue() instanceof QueryableCriteria) {
+                nested = ((QueryableCriteria<?>) ((Query.PropertyCriterion) criterion).getValue()).getCriteria();
+            }
+            if (refersToAlias(nested, prefix)) {
+                return true;
+            }
+        }
+        return false;
     }
 
     public static void applyDetachedCriteria(Query query, AbstractDetachedCriteria detachedCriteria) {
