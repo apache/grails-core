@@ -111,6 +111,39 @@ class DynamicFinderSpec extends Specification {
         'NotIsNull'  | MethodExpression.IsNull
     }
 
+    void 'negated #operator converts its wrapped arguments and keeps the resolved identity name'() {
+        given:
+        PersistentProperty identity = Stub(PersistentProperty) {
+            getName() >> 'code'
+            getType() >> String
+        }
+        PersistentEntity entity = Stub(PersistentEntity) {
+            getIdentity() >> identity
+            getMappingContext() >> Stub(MappingContext) {
+                getConversionService() >> new DefaultConversionService()
+            }
+        }
+        def expression = DynamicFinder.buildMatchSpec('findBy', "findById${operator}", arguments.size())
+                .methodCallExpressions[0]
+        expression.setArguments(arguments as Object[])
+
+        when:
+        expression.convertArguments(entity)
+
+        then:
+        expression.propertyName == 'code'
+        expression.arguments == expected as Object[]
+        def criterion = expression.createCriterion()
+        criterion instanceof Query.Negation
+        criterion.criteria[0].property == 'code'
+
+        where:
+        operator      | arguments   | expected
+        'Not'         | [42]        | ['42']
+        'NotBetween'  | [41, 43]    | ['41', '43']
+        'NotInRange'  | ['A'..'C']  | ['A'..'C']
+    }
+
     void "buildMatchSpec returns null when a lone expression's arguments exceed the given parameter count"() {
         expect:
         DynamicFinder.buildMatchSpec("findBy", "findByTitle", 0) == null

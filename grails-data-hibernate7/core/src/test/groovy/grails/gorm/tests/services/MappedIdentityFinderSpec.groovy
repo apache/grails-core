@@ -28,20 +28,61 @@ class MappedIdentityFinderSpec extends HibernateGormDatastoreSpec {
         manager.registerDomainClasses(MappedIdentityFinderRecord)
     }
 
-    void 'compound #method uses the mapped String identifier and preserves its predicate'() {
+    void 'compound #method uses the mapped String identifier and preserves its predicate through #caller'() {
         given:
         new MappedIdentityFinderRecord(code: 'NAMED-1', payload: 'content').save(failOnError: true)
         new MappedIdentityFinderRecord(code: 'NAMED-2').save(flush: true, failOnError: true)
         sessionFactory.currentSession.clear()
-        def service = datastore.getService(MappedIdentityFinderService)
+        def finder = caller == 'service' ? datastore.getService(MappedIdentityFinderService) : MappedIdentityFinderRecord
 
         expect:
-        service."$method"('NAMED-1')?.code == 'NAMED-1'
-        service."$method"('NAMED-2') == null
-        service."$method"('MISSING') == null
+        finder."$method"('NAMED-1')?.code == 'NAMED-1'
+        finder."$method"('NAMED-2') == null
+        finder."$method"('MISSING') == null
 
         where:
-        method << ['findByIdAndPayloadIsNotNull', 'getByIdAndPayloadIsNotNull', 'findOneByIdAndPayloadIsNotNull']
+        method                           | caller
+        'findByIdAndPayloadIsNotNull'     | 'service'
+        'getByIdAndPayloadIsNotNull'      | 'service'
+        'findOneByIdAndPayloadIsNotNull'  | 'service'
+        'findByIdAndPayloadIsNotNull'     | 'domain'
+    }
+
+    void 'negated identity predicates preserve the mapped identifier for #prefix through #caller'() {
+        given:
+        new MappedIdentityFinderRecord(code: 'NAMED-1', payload: 'content').save(flush: true, failOnError: true)
+        sessionFactory.currentSession.clear()
+        def finder = caller == 'service' ? datastore.getService(MappedIdentityFinderService) : MappedIdentityFinderRecord
+
+        expect:
+        finder."${prefix}IdNotOrPayloadIsNotNull"('NAMED-1')?.code == 'NAMED-1'
+        finder."${prefix}IdNotAndPayloadIsNotNull"('NAMED-1') == null
+        finder."${prefix}IdNotAndPayloadIsNotNull"('MISSING')?.code == 'NAMED-1'
+
+        where:
+        prefix      | caller
+        'findBy'    | 'service'
+        'getBy'     | 'service'
+        'findOneBy' | 'service'
+        'findBy'    | 'domain'
+    }
+
+    void 'compound identity ranges preserve bounds and negation through #caller'() {
+        given:
+        new MappedIdentityFinderRecord(code: 'B', payload: 'content').save(failOnError: true)
+        new MappedIdentityFinderRecord(code: 'C').save(failOnError: true)
+        new MappedIdentityFinderRecord(code: 'D', payload: 'content').save(flush: true, failOnError: true)
+        sessionFactory.currentSession.clear()
+        def finder = caller == 'service' ? datastore.getService(MappedIdentityFinderService) : MappedIdentityFinderRecord
+
+        expect:
+        finder.findAllByPayloadIsNotNullAndIdInRange('A'..'C')*.code == ['B']
+        finder.findAllByPayloadIsNotNullAndIdNotInRange('A'..'C')*.code == ['D']
+        finder.findAllByPayloadIsNotNullAndIdInRange('X'..'Z').empty
+        finder.findAllByPayloadIsNotNullAndIdNotInRange('A'..'Z').empty
+
+        where:
+        caller << ['service', 'domain']
     }
 
     void 'collection identity finders use the mapped identifier for argument conversion'() {
@@ -75,6 +116,14 @@ class MappedIdentityFinderRecord {
 
 @Service(MappedIdentityFinderRecord)
 interface MappedIdentityFinderService {
+    MappedIdentityFinderRecord findByIdNotOrPayloadIsNotNull(Serializable id)
+    MappedIdentityFinderRecord getByIdNotOrPayloadIsNotNull(Serializable id)
+    MappedIdentityFinderRecord findOneByIdNotOrPayloadIsNotNull(Serializable id)
+    MappedIdentityFinderRecord findByIdNotAndPayloadIsNotNull(Serializable id)
+    MappedIdentityFinderRecord getByIdNotAndPayloadIsNotNull(Serializable id)
+    MappedIdentityFinderRecord findOneByIdNotAndPayloadIsNotNull(Serializable id)
+    List<MappedIdentityFinderRecord> findAllByPayloadIsNotNullAndIdInRange(Range<String> ids)
+    List<MappedIdentityFinderRecord> findAllByPayloadIsNotNullAndIdNotInRange(Range<String> ids)
     MappedIdentityFinderRecord findByIdAndPayloadIsNotNull(Serializable id)
     MappedIdentityFinderRecord getByIdAndPayloadIsNotNull(Serializable id)
     MappedIdentityFinderRecord findOneByIdAndPayloadIsNotNull(Serializable id)

@@ -107,7 +107,7 @@ Single-expression registered datastore-specific finder operators retain their ow
 
 Finder parameter validation treats equivalent primitive and wrapper types as compatible. For an `Integer age` property, `findAllByAgeBetween(Integer lower, int upper)` is valid, as is using `Integer` arguments for an `int` property. This does not permit unrelated numeric types: a `long` or `Long` bound is not compatible with an `Integer` property.
 
-Identity finder expressions use the mapped identifier type, including when the identifier has a custom property name. For example, with a `String code` identifier mapped using `id name: 'code', generator: 'assigned'`, a Data Service method `Record findByIdAndPayloadIsNotNull(Serializable id)` accepts a string identifier and still requires a non-null `payload`.
+Identity finder expressions use the mapped identifier's property name and type, including when the identifier has a custom property name. For example, with a `String code` identifier mapped using `id name: 'code', generator: 'assigned'`, a Data Service method `Record findByIdAndPayloadIsNotNull(Serializable id)` accepts a string identifier and still requires a non-null `payload`. The same resolution applies to direct domain-class dynamic finder calls, negated identity predicates and compound identity ranges: `findAllByPayloadIsNotNullAndIdInRange('A'..'C')` queries the mapped `code` bounds, while `findAllByPayloadIsNotNullAndIdNotInRange('A'..'C')` excludes that range and still requires a non-null payload.
 
 The caller's options and fetch maps may be immutable. Pagination and sorting options are preserved regardless of the options parameter's name.
 

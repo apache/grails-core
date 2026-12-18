@@ -357,6 +357,7 @@ public abstract class MethodExpression {
         @Override
         public void convertArguments(PersistentEntity persistentEntity) {
             // setArguments already made sure arguments[0] is a Range...
+            resolveProperty(persistentEntity, this);
         }
 
         @Override

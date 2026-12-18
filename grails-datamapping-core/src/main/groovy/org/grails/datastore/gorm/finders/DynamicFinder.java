@@ -733,6 +733,12 @@ public class DynamicFinder implements FinderGrammar {
                 }
 
                 @Override
+                public void convertArguments(PersistentEntity persistentEntity) {
+                    finalMe.convertArguments(persistentEntity);
+                    propertyName = finalMe.getPropertyName();
+                }
+
+                @Override
                 public int getArgumentsRequired() {
                     return finalMe.getArgumentsRequired();
                 }
