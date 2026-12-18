@@ -368,7 +368,7 @@ the date you moved the distribution artifacts and report the release.
 
 Publish the released version to [Grails Forge](https://start.grails.org) using [Forge - AWS Elastic Beanstalk Deploy](https://github.com/apache/grails-core/actions/workflows/forge-deploy-aws.yml).
 
-There is one workflow and two choices: **Use workflow from** (the ref to build) and **slot**. The workflow builds the ref you select, so the deployed Forge version is the version on that ref. For a release, select the release tag, for example `v7.0.17`. For a snapshot slot, select the maintenance branch.
+There is one workflow and two choices: **Use workflow from** (the ref to build) and **slot**. A third, optional input, **ref**, is described below. The workflow builds the ref you select, so the deployed Forge version is the version on that ref. For a release, select the release tag, for example `v7.0.17`. For a snapshot slot, select the maintenance branch.
 
 GitHub registers `workflow_dispatch` inputs from the **default branch**. The new `next-snapshot` and `older` choices appear in that UI only after this change is merged up from `7.0.x` through `7.1.x` / `7.2.x` onto the default line. Until then, dispatch from a maintenance branch that already contains the updated workflow file, or package and upload locally as below.
 
@@ -383,6 +383,8 @@ GitHub registers `workflow_dispatch` inputs from the **default branch**. The new
 | `older` | `older.grails.org` | release tag of an older release line, for example `v7.0.17` |
 
 Do not deploy a release slot from its maintenance branch. After the release, that branch has moved on to the next `-SNAPSHOT` version.
+
+A release tag keeps the workflow file it was cut with. When that file can no longer start, for example because it pins an action that has since been removed from the ASF allowlist (the run ends with a startup failure before any job starts), select the default branch under **Use workflow from** and enter the release tag, for example `v7.0.18`, in the optional **ref** input. The workflow file of the default branch then runs, and it checks out and builds the ref you entered, so the deployed Forge version is still the version on that tag.
 
 Forge reports the last supported day of its release line as `endOfSupport` (an ISO `yyyy-MM-dd` date) from `/versions`, and Forge UI uses it to flag deprecated or unsupported Grails versions. The date comes from `grailsEndOfSupport` in the root `gradle.properties` and is checked in per release branch, so keep each branch's own value when merging up. Both release and snapshot builds report it when the property is set. A value that is not a valid date fails the Forge build.
 

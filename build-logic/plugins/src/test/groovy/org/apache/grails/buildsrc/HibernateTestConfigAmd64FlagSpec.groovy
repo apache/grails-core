@@ -59,6 +59,7 @@ class HibernateTestConfigAmd64FlagSpec extends Specification {
             ext {
                 isCiBuild = false
                 doNotCacheTests = true
+                postgresContainerVersion = '${System.getProperty('fixture.postgresContainerVersion')}'
                 // the forks and heap that the root build gives the shared scripts, read by the scripts of some branches
                 configuredTestParallel = 1
                 testForkHeapMb = 768
