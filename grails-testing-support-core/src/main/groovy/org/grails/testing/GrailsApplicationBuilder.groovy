@@ -22,65 +22,68 @@ package org.grails.testing
 import java.lang.annotation.Annotation
 import java.lang.annotation.Repeatable
 import java.lang.reflect.AnnotatedElement
-import java.lang.reflect.Constructor
 import java.lang.reflect.InvocationHandler
+import java.lang.reflect.InvocationTargetException
 import java.lang.reflect.Method
 import java.lang.reflect.Proxy
+import java.util.function.Supplier
+import java.util.stream.Stream
 
 import groovy.transform.CompileDynamic
 import groovy.transform.CompileStatic
 
 import jakarta.servlet.ServletContext
 
+import org.springframework.aop.framework.AopInfrastructureBean
 import org.springframework.asm.AnnotationVisitor
 import org.springframework.asm.ClassReader
 import org.springframework.asm.ClassVisitor
 import org.springframework.asm.SpringAsmInfo
-import org.springframework.beans.BeanInstantiationException
 import org.springframework.beans.BeanUtils
 import org.springframework.beans.BeansException
 import org.springframework.beans.MutablePropertyValues
-import org.springframework.beans.factory.BeanClassLoaderAware
-import org.springframework.beans.factory.BeanFactory
-import org.springframework.beans.factory.BeanFactoryAware
 import org.springframework.beans.factory.BeanRegistrar
-import org.springframework.beans.factory.BeanRegistry
 import org.springframework.beans.factory.annotation.AnnotatedBeanDefinition
 import org.springframework.beans.factory.annotation.AnnotatedGenericBeanDefinition
 import org.springframework.beans.factory.config.BeanDefinition
+import org.springframework.beans.factory.config.BeanFactoryPostProcessor
+import org.springframework.beans.factory.config.BeanPostProcessor
 import org.springframework.beans.factory.config.ConfigurableBeanFactory
 import org.springframework.beans.factory.config.ConfigurableListableBeanFactory
 import org.springframework.beans.factory.config.ConstructorArgumentValues
 import org.springframework.beans.factory.parsing.ProblemReporter
 import org.springframework.beans.factory.parsing.SourceExtractor
+import org.springframework.beans.factory.support.AbstractBeanDefinition
 import org.springframework.beans.factory.support.BeanDefinitionRegistry
 import org.springframework.beans.factory.support.BeanDefinitionRegistryPostProcessor
 import org.springframework.beans.factory.support.BeanNameGenerator
 import org.springframework.beans.factory.support.BeanRegistryAdapter
 import org.springframework.beans.factory.support.DefaultListableBeanFactory
-import org.springframework.beans.factory.support.GenericBeanDefinition
 import org.springframework.beans.factory.support.RootBeanDefinition
 import org.springframework.boot.autoconfigure.AutoConfiguration
 import org.springframework.boot.context.annotation.ImportCandidates
 import org.springframework.boot.test.context.ConfigDataApplicationContextInitializer
 import org.springframework.context.ConfigurableApplicationContext
-import org.springframework.context.EnvironmentAware
-import org.springframework.context.ResourceLoaderAware
 import org.springframework.context.annotation.AnnotatedBeanDefinitionReader
 import org.springframework.context.annotation.AnnotationConfigRegistry
 import org.springframework.context.annotation.AnnotationConfigUtils
+import org.springframework.context.annotation.Bean
+import org.springframework.context.annotation.ComponentScan
+import org.springframework.context.annotation.ConditionContext
 import org.springframework.context.annotation.Conditional
 import org.springframework.context.annotation.Configuration
 import org.springframework.context.annotation.ConfigurationClassPostProcessor
 import org.springframework.context.annotation.ConfigurationCondition
 import org.springframework.context.annotation.DeferredImportSelector
 import org.springframework.context.annotation.Import
-import org.springframework.context.annotation.ImportAware
 import org.springframework.context.annotation.ImportBeanDefinitionRegistrar
+import org.springframework.context.annotation.ImportResource
 import org.springframework.context.annotation.ImportSelector
+import org.springframework.context.event.EventListenerFactory
 import org.springframework.context.support.ConversionServiceFactoryBean
 import org.springframework.context.support.PropertySourcesPlaceholderConfigurer
 import org.springframework.context.support.StaticMessageSource
+import org.springframework.core.Conventions
 import org.springframework.core.Ordered
 import org.springframework.core.SimpleAliasRegistry
 import org.springframework.core.annotation.AliasFor
@@ -88,22 +91,31 @@ import org.springframework.core.annotation.MergedAnnotation
 import org.springframework.core.annotation.MergedAnnotations
 import org.springframework.core.annotation.MergedAnnotations.SearchStrategy
 import org.springframework.core.annotation.Order
+import org.springframework.core.annotation.OrderUtils
+import org.springframework.core.env.CompositePropertySource
 import org.springframework.core.env.ConfigurableEnvironment
 import org.springframework.core.env.Environment
 import org.springframework.core.env.MapPropertySource
+import org.springframework.core.env.MutablePropertySources
+import org.springframework.core.env.PropertySource
 import org.springframework.core.env.StandardEnvironment
 import org.springframework.core.io.ClassPathResource
 import org.springframework.core.io.Resource
 import org.springframework.core.io.ResourceLoader
+import org.springframework.core.io.support.ResourcePropertySource
 import org.springframework.core.metrics.ApplicationStartup
+import org.springframework.core.metrics.StartupStep
+import org.springframework.core.type.AnnotatedTypeMetadata
 import org.springframework.core.type.AnnotationMetadata
 import org.springframework.core.type.ClassMetadata
 import org.springframework.core.type.MethodMetadata
+import org.springframework.core.type.StandardAnnotationMetadata
 import org.springframework.core.type.classreading.CachingMetadataReaderFactory
 import org.springframework.core.type.classreading.MetadataReader
 import org.springframework.core.type.classreading.MetadataReaderFactory
 import org.springframework.stereotype.Component
 import org.springframework.util.ClassUtils
+import org.springframework.util.LinkedMultiValueMap
 import org.springframework.util.MultiValueMap
 import org.springframework.util.ReflectionUtils
 import org.springframework.web.context.ConfigurableWebApplicationContext
@@ -155,10 +167,9 @@ class GrailsApplicationBuilder {
     private static final String AUTO_CONFIGURATION_NAME_ATTRIBUTE = 'autoConfigurationName'
     /** The bean-name prefix of the synthetic holders that import what the test's {@code @Import} annotations name. */
     static final String TEST_IMPORTS_BEAN_NAME = GrailsApplicationBuilder.name + '.testImports'
-    private static final String PHASE_GROWTH_PAD_HOLDER_BEAN_NAME = GrailsApplicationBuilder.name + '.phaseGrowthPadHolder'
-    private static final String PHASE_PAD_STATE_ATTRIBUTE = GrailsApplicationBuilder.name + '.phasePadState'
-    private static final String SYNTHETIC_PAD_BEAN_NAME_PREFIX = GrailsApplicationBuilder.name + '.syntheticPad#'
     private static final String IMPORT_REGISTRY_BEAN_NAME = ConfigurationClassPostProcessor.name + '.importRegistry'
+    private static final String CONFIGURATION_CLASS_ATTRIBUTE =
+            Conventions.getQualifiedAttributeName(ConfigurationClassPostProcessor, 'configurationClass')
 
     Closure doWithSpring
     BeanRegistrar beanRegistrar
@@ -184,7 +195,7 @@ class GrailsApplicationBuilder {
     /** Originating import sources collected from the test class hierarchy. */
     private List<ImportSource> importSources = []
 
-    /** Import sources active during the current Phase 1 pass (initial or fallback). */
+    /** Import sources active during the current Phase 1 batch. */
     private List<ImportSource> activeImportSources = []
 
     /** Callback classes (ImportSelector, ImportBeanDefinitionRegistrar, BeanRegistrar) already applied. */
@@ -193,23 +204,11 @@ class GrailsApplicationBuilder {
     /** Distinct non-empty composed metadata chains already applied per callback class. */
     private Map<Class<?>, Set<List<Annotation>>> appliedCallbackMetadata = [:]
 
-    /** Callback classes tentatively imported by a source whose conditions can still skip it at REGISTER_BEAN. */
-    private Set<Class<?>> tentativeRegisterBeanCallbacks = new LinkedHashSet<>()
-
-    /** Fallback import sources queued when an earlier conditional source may be skipped at REGISTER_BEAN. */
-    private List<ImportSource> pendingFallbackSources = []
-
-    /** Sequence counter for synthetic fallback holders and count-growth padding definitions. */
-    private int syntheticSequence = 0
-
     /** Test configuration classes deferred until Phase 2 (after Phase 1 test imports finish). */
     private List<Class<?>> deferredConfigurationClasses = []
 
     /** Non-callback test configuration class names stubbed during Phase 1 so their bodies run once in Phase 2. */
     private Set<String> deferredStubClassNames = new LinkedHashSet<>()
-
-    /** Active {@link DefaultListableBeanFactory} for the context currently being built. */
-    private DefaultListableBeanFactory currentBeanFactory
 
     /** Framework and included-plugin auto-configurations deferred until Phase 3 (after test configuration). */
     private List<Class<?>> deferredAutoConfigurations = []
@@ -308,12 +307,8 @@ class GrailsApplicationBuilder {
         // import handling with each declaring type's real AnnotationMetadata.
         importSources = importSourcesOf(testClass, this)
         activeImportSources = []
-        currentBeanFactory = beanFactory
         appliedCallbacks.clear()
         appliedCallbackMetadata.clear()
-        tentativeRegisterBeanCallbacks.clear()
-        pendingFallbackSources.clear()
-        syntheticSequence = 0
         deferredConfigurationClasses = configurationClasses ? new ArrayList<>(configurationClasses) : []
         deferredStubClassNames.clear()
         for (Class<?> configurationClass : deferredConfigurationClasses) {
@@ -858,18 +853,6 @@ class GrailsApplicationBuilder {
         }
     }
 
-    private void suppressConditionsForConfirmedFallbacks() {
-        for (ImportSource source : activeImportSources) {
-            source.metadata.suppressConditionForRegisterBeanIfConfirmed()
-        }
-    }
-
-    private void clearConditionSuppressionForActiveSources() {
-        for (ImportSource source : activeImportSources) {
-            source.metadata.clearConditionSuppression()
-        }
-    }
-
     private static void configureSyntheticHolder(AnnotatedGenericBeanDefinition definition) {
         definition.setAbstract(true)
         definition.autowireCandidate = false
@@ -1032,18 +1015,23 @@ class GrailsApplicationBuilder {
      * Drives Spring's {@link ConfigurationClassPostProcessor} in three explicit phases when a test
      * declares {@code @Import}s or configuration classes:
      * <ol>
-     *   <li>Phase 1: the test hierarchy's {@code @Import} sources (plus any fallback passes when a
-     *       {@code REGISTER_BEAN}-conditional source is skipped), with non-callback test configuration
-     *       classes stubbed so their bodies wait for Phase 2 while Spring's own {@code ImportRegistry}
-     *       records their exact surviving importer.</li>
-     *   <li>Phase 2: the test's own {@code configurationClasses}, parsed with full real metadata so
-     *       their {@code @Bean} methods override imported definitions regardless of {@code @Order}.</li>
+     *   <li>Phase 1: the test hierarchy's {@code @Import} sources, partitioned into sequential batches
+     *       only after a {@code REGISTER_BEAN}-conditional source that shares a callback with a later
+     *       source so no source is split and trait-before-spec ordering, exclusion filters, and
+     *       {@code DeferredImportSelector.Group} sets remain intact. Non-callback test configuration
+     *       classes are served through a {@code REGISTER_BEAN}-skipped placeholder so Spring's own
+     *       {@code ImportRegistry} records their surviving importer without making them visible as beans
+     *       before Phase 2.</li>
+     *   <li>Phase 2: the test's own {@code configurationClasses} (stably sorted by {@code @Order}),
+     *       parsed with full real metadata so their {@code @Bean} methods override imported definitions
+     *       regardless of {@code @Order}.</li>
      *   <li>Phase 3: marks all test-contributed definitions as {@link #DECLARED_BY_TEST}, then parses
      *       the framework and included-plugin auto-configurations.</li>
      * </ol>
-     * Finally installs a composite {@code ImportRegistry} combining all phases (last phase wins) so
-     * Spring's own {@code ImportAwareBeanPostProcessor} delivers {@code ImportAware} metadata once and
-     * after {@code ApplicationContextAwareProcessor}.
+     * Preserves already-parsed configuration identity and Spring's {@code @PropertySource} ordering
+     * across all phases, drains multi-hop registrars even when removed definitions offset added ones,
+     * and installs a composite {@code ImportRegistry} (last phase wins) for Spring's own
+     * {@code ImportAwareBeanPostProcessor}.
      */
     @CompileStatic
     static class TestConfigurationClassPostProcessor extends ConfigurationClassPostProcessor {
@@ -1114,60 +1102,56 @@ class GrailsApplicationBuilder {
                 super.processConfigBeanDefinitions(registry)
                 return
             }
-            Environment effectiveEnvironment = phaseEnvironment ?: new StandardEnvironment()
+            Environment rawEnvironment = phaseEnvironment ?: new StandardEnvironment()
+            Environment orderedEnvironment = createOrderedPropertySourceEnvironment(rawEnvironment)
             DefaultListableBeanFactory beanFactory = registry instanceof DefaultListableBeanFactory ?
                     (DefaultListableBeanFactory) registry : null
             List<Object> harvestedImportRegistries = []
 
             try {
-                // Phase 1: Test @Import sources (and any fallback passes for skipped conditional sources)
+                // Phase 1: Test @Import sources in sequential batches (splitting only after a
+                // REGISTER_BEAN-conditional source that shares a callback with a later source)
                 if (!builder.importSources.isEmpty()) {
                     testMetadataReaderFactory.deferTestConfigurations = true
-                    runImportSourcesPass(registry, builder.importSources, TEST_IMPORTS_BEAN_NAME + '#',
-                            harvestedImportRegistries)
-                    while (!builder.pendingFallbackSources.isEmpty()) {
-                        List<ImportSource> fallbacks = new ArrayList<>(builder.pendingFallbackSources)
-                        builder.pendingFallbackSources.clear()
-                        builder.tentativeRegisterBeanCallbacks.clear()
-                        for (ImportSource fallback : fallbacks) {
-                            testMetadataReaderFactory.putSource(fallback)
-                        }
-                        String prefix = "${TEST_IMPORTS_BEAN_NAME}#fallback#${++builder.syntheticSequence}#"
-                        runImportSourcesPass(registry, fallbacks, prefix, harvestedImportRegistries)
+                    List<List<ImportSource>> batches = partitionImportSourceBatches(builder.importSources)
+                    batches.eachWithIndex { List<ImportSource> batch, int batchIndex ->
+                        String prefix = batches.size() == 1 ?
+                                TEST_IMPORTS_BEAN_NAME + '#' :
+                                "${TEST_IMPORTS_BEAN_NAME}#batch${batchIndex}#"
+                        runImportSourcesBatch(registry, batch, prefix, orderedEnvironment, harvestedImportRegistries)
                     }
                     testMetadataReaderFactory.deferTestConfigurations = false
                     testMetadataReaderFactory.clearSources()
-                    removeDeferredTestConfigurationDefinitions(registry)
                 }
 
                 // Phase 2: Test's own configurationClasses (nested @Configuration, BeansConfiguration, etc.)
                 if (!builder.deferredConfigurationClasses.isEmpty()) {
-                    AnnotatedBeanDefinitionReader reader = new AnnotatedBeanDefinitionReader(registry, effectiveEnvironment)
-                    boolean registeredAny = false
-                    for (Class<?> configurationClass : builder.deferredConfigurationClasses) {
+                    List<Class<?>> ordered = new ArrayList<>(builder.deferredConfigurationClasses)
+                    ordered.sort(Comparator.comparingInt { Class<?> cls ->
+                        OrderUtils.getOrder(cls, Ordered.LOWEST_PRECEDENCE)
+                    })
+                    AnnotatedBeanDefinitionReader reader = new AnnotatedBeanDefinitionReader(registry, orderedEnvironment)
+                    for (Class<?> configurationClass : ordered) {
                         if (!isConfigurationClassRegistered(registry, configurationClass)) {
-                            reader.register(configurationClass)
-                            registeredAny = true
+                            registerConfigurationClass(registry, configurationClass, reader)
                         }
                     }
-                    if (registeredAny) {
-                        runConfigurationPhase(registry, harvestedImportRegistries)
-                    }
+                    runConfigurationPhase(registry, orderedEnvironment, harvestedImportRegistries)
                 }
 
                 // Phase 3: Finalize DECLARED_BY_TEST, then parse framework and included-plugin auto-configurations
                 finalizeTestDefinitions(registry)
                 if (!builder.deferredAutoConfigurations.isEmpty()) {
-                    AnnotatedBeanDefinitionReader reader = new AnnotatedBeanDefinitionReader(registry, effectiveEnvironment)
+                    AnnotatedBeanDefinitionReader reader = new AnnotatedBeanDefinitionReader(registry, orderedEnvironment)
                     boolean registeredAny = false
                     for (Class<?> autoConfiguration : builder.deferredAutoConfigurations) {
                         if (!isConfigurationClassRegistered(registry, autoConfiguration)) {
-                            reader.register(autoConfiguration)
+                            registerConfigurationClass(registry, autoConfiguration, reader)
                             registeredAny = true
                         }
                     }
                     if (registeredAny) {
-                        runConfigurationPhase(registry, harvestedImportRegistries)
+                        runConfigurationPhase(registry, orderedEnvironment, harvestedImportRegistries)
                     }
                 }
 
@@ -1184,14 +1168,85 @@ class GrailsApplicationBuilder {
             } finally {
                 testMetadataReaderFactory.deferTestConfigurations = false
                 testMetadataReaderFactory.clearSources()
+                testMetadataReaderFactory.clearKnownClasses()
                 testMetadataReaderFactory.clearCache()
             }
         }
 
-        private void runImportSourcesPass(BeanDefinitionRegistry registry,
-                                          List<ImportSource> sources,
-                                          String beanNamePrefix,
-                                          List<Object> harvestedImportRegistries) {
+        private void registerConfigurationClass(BeanDefinitionRegistry registry,
+                                                Class<?> configurationClass,
+                                                AnnotatedBeanDefinitionReader reader) {
+            Map<String, BeanDefinition> before = snapshotDefinitions(registry)
+            reader.register(configurationClass)
+            for (String name : registry.beanDefinitionNames) {
+                BeanDefinition definition = registry.getBeanDefinition(name)
+                if (before[name].is(definition)) {
+                    continue
+                }
+                if (definition.factoryMethodName == null &&
+                        definition.beanClassName == configurationClass.name &&
+                        definition instanceof AnnotatedGenericBeanDefinition &&
+                        ((AnnotatedGenericBeanDefinition) definition).metadata instanceof StandardAnnotationMetadata) {
+                    AnnotationMetadata metadata = testMetadataReaderFactory.readRealMetadata(
+                            configurationClass, ((AnnotatedGenericBeanDefinition) definition).metadata)
+                    AnnotatedGenericBeanDefinition replacement = new AnnotatedGenericBeanDefinition(metadata)
+                    replacement.overrideFrom(definition)
+                    registry.removeBeanDefinition(name)
+                    registry.registerBeanDefinition(name, replacement)
+                }
+            }
+        }
+
+        private static List<List<ImportSource>> partitionImportSourceBatches(List<ImportSource> sources) {
+            List<List<ImportSource>> batches = []
+            List<ImportSource> currentBatch = []
+            for (int i = 0; i < sources.size(); i++) {
+                currentBatch.add(sources[i])
+                if (i < sources.size() - 1 && sharesCallbackWithLaterSource(sources, i)) {
+                    batches.add(currentBatch)
+                    currentBatch = []
+                }
+            }
+            if (!currentBatch.isEmpty()) {
+                batches.add(currentBatch)
+            }
+            batches
+        }
+
+        private static boolean sharesCallbackWithLaterSource(List<ImportSource> sources, int index) {
+            ImportSource current = sources[index]
+            if (!current.metadata.deferDeduplication) {
+                return false
+            }
+            List<PendingImportEntry> currentCallbacks = collectImportEntries(current.declaringType).findAll {
+                PendingImportEntry entry -> isImportCallbackClass(entry.imported)
+            }
+            if (currentCallbacks.isEmpty()) {
+                return false
+            }
+            for (int j = index + 1; j < sources.size(); j++) {
+                for (PendingImportEntry later : collectImportEntries(sources[j].declaringType)) {
+                    if (!isImportCallbackClass(later.imported)) {
+                        continue
+                    }
+                    if (currentCallbacks.any { PendingImportEntry earlier ->
+                        earlier.imported == later.imported &&
+                                (earlier.effectiveMetadata.isEmpty() ||
+                                        later.effectiveMetadata.isEmpty() ||
+                                        earlier.effectiveMetadata == later.effectiveMetadata)
+                    }) {
+                        return true
+                    }
+                }
+            }
+            false
+        }
+
+        private void runImportSourcesBatch(BeanDefinitionRegistry registry,
+                                           List<ImportSource> sources,
+                                           String beanNamePrefix,
+                                           Environment orderedEnvironment,
+                                           List<Object> harvestedImportRegistries) {
             builder.activeImportSources = sources
             List<String> holderNames = []
             try {
@@ -1202,9 +1257,8 @@ class GrailsApplicationBuilder {
                     holderNames.add(beanName)
                     registry.registerBeanDefinition(beanName, holder)
                 }
-                runConfigurationPhase(registry, harvestedImportRegistries)
+                runConfigurationPhase(registry, orderedEnvironment, harvestedImportRegistries)
             } finally {
-                builder.clearConditionSuppressionForActiveSources()
                 for (String holderName : holderNames) {
                     if (registry.containsBeanDefinition(holderName)) {
                         registry.removeBeanDefinition(holderName)
@@ -1215,53 +1269,263 @@ class GrailsApplicationBuilder {
         }
 
         private void runConfigurationPhase(BeanDefinitionRegistry registry,
+                                           Environment orderedEnvironment,
                                            List<Object> harvestedImportRegistries) {
             DefaultListableBeanFactory beanFactory = registry instanceof DefaultListableBeanFactory ?
                     (DefaultListableBeanFactory) registry : null
-            Map<String, BeanDefinition> beforePhase = snapshotDefinitions(registry)
-            AnnotatedGenericBeanDefinition padHolder = new AnnotatedGenericBeanDefinition(PhaseGrowthPadHolder)
-            configureSyntheticHolder(padHolder)
-            PhasePadState padState = new PhasePadState(beforePhase, builder)
-            padHolder.setAttribute(PHASE_PAD_STATE_ATTRIBUTE, padState)
-            registry.registerBeanDefinition(PHASE_GROWTH_PAD_HOLDER_BEAN_NAME, padHolder)
-            padState.initialCount = registry.beanDefinitionCount
-            try {
-                if (beanFactory != null && beanFactory.containsSingleton(IMPORT_REGISTRY_BEAN_NAME)) {
-                    beanFactory.destroySingleton(IMPORT_REGISTRY_BEAN_NAME)
-                }
-                ConfigurationClassPostProcessor phaseProcessor = createPhaseProcessor()
-                phaseProcessor.processConfigBeanDefinitions(registry)
-                if (beanFactory != null && beanFactory.containsSingleton(IMPORT_REGISTRY_BEAN_NAME)) {
-                    harvestedImportRegistries.add(beanFactory.getSingleton(IMPORT_REGISTRY_BEAN_NAME))
-                    beanFactory.destroySingleton(IMPORT_REGISTRY_BEAN_NAME)
-                }
-            } finally {
-                if (registry.containsBeanDefinition(PHASE_GROWTH_PAD_HOLDER_BEAN_NAME)) {
-                    registry.removeBeanDefinition(PHASE_GROWTH_PAD_HOLDER_BEAN_NAME)
-                }
-                removeBeanDefinitionsByClassName(registry, PhaseGrowthPadTail.name)
-                for (String padName : padState.padBeanNames) {
-                    if (registry.containsBeanDefinition(padName)) {
-                        registry.removeBeanDefinition(padName)
+            Set<BeanDefinition> processedDefinitions = Collections.newSetFromMap(new IdentityHashMap<>())
+            while (true) {
+                boolean hasUnseenUnmarked = false
+                Map<AbstractBeanDefinition, Class<?>> restoredBeanClasses = new IdentityHashMap<>()
+                Set<BeanDefinition> preparedInPass = Collections.newSetFromMap(new IdentityHashMap<>())
+                for (String name : registry.beanDefinitionNames) {
+                    BeanDefinition definition = registry.getBeanDefinition(name)
+                    if (definition.factoryMethodName != null ||
+                            !definition.beanClassName ||
+                            definition.getAttribute(CONFIGURATION_CLASS_ATTRIBUTE) != null) {
+                        continue
                     }
+                    if (!processedDefinitions.add(definition)) {
+                        continue
+                    }
+                    preparedInPass.add(definition)
+                    if (prepareDefinitionForMetadataReader(registry, name, definition, processedDefinitions, restoredBeanClasses)) {
+                        hasUnseenUnmarked = true
+                    }
+                }
+                if (!hasUnseenUnmarked) {
+                    restoreBeanClasses(restoredBeanClasses)
+                    break
+                }
+                if (beanFactory != null && beanFactory.containsSingleton(IMPORT_REGISTRY_BEAN_NAME)) {
+                    beanFactory.destroySingleton(IMPORT_REGISTRY_BEAN_NAME)
+                }
+                ConfigurationClassPostProcessor phaseProcessor = createPhaseProcessor(orderedEnvironment) {
+                    prepareNewlyRegisteredDefinitions(registry, preparedInPass, restoredBeanClasses)
+                }
+                try {
+                    phaseProcessor.processConfigBeanDefinitions(registry)
+                } finally {
+                    restoreBeanClasses(restoredBeanClasses)
+                    testMetadataReaderFactory.clearKnownClasses()
+                }
+                Object phaseImportRegistry = null
+                if (beanFactory != null && beanFactory.containsSingleton(IMPORT_REGISTRY_BEAN_NAME)) {
+                    phaseImportRegistry = beanFactory.getSingleton(IMPORT_REGISTRY_BEAN_NAME)
+                    harvestedImportRegistries.add(phaseImportRegistry)
+                    beanFactory.destroySingleton(IMPORT_REGISTRY_BEAN_NAME)
+                }
+                markAndRecordParsedConfigurations(registry, phaseImportRegistry)
+                if (phaseImportRegistry == null) {
+                    break
                 }
             }
         }
 
-        private ConfigurationClassPostProcessor createPhaseProcessor() {
-            ConfigurationClassPostProcessor delegate = new ConfigurationClassPostProcessor()
-            if (phaseEnvironment != null) {
-                delegate.environment = phaseEnvironment
+        private void prepareNewlyRegisteredDefinitions(BeanDefinitionRegistry registry,
+                                                       Set<BeanDefinition> preparedInPass,
+                                                       Map<AbstractBeanDefinition, Class<?>> restoredBeanClasses) {
+            for (String name : registry.beanDefinitionNames) {
+                BeanDefinition definition = registry.getBeanDefinition(name)
+                if (definition.factoryMethodName != null ||
+                        !definition.beanClassName ||
+                        definition.getAttribute(CONFIGURATION_CLASS_ATTRIBUTE) != null) {
+                    continue
+                }
+                if (!preparedInPass.add(definition)) {
+                    continue
+                }
+                prepareDefinitionForMetadataReader(registry, name, definition, preparedInPass, restoredBeanClasses)
             }
+        }
+
+        private boolean prepareDefinitionForMetadataReader(BeanDefinitionRegistry registry,
+                                                           String name,
+                                                           BeanDefinition definition,
+                                                           Set<BeanDefinition> processedDefinitions,
+                                                           Map<AbstractBeanDefinition, Class<?>> restoredBeanClasses) {
+            if (definition instanceof AnnotatedGenericBeanDefinition) {
+                AnnotatedGenericBeanDefinition annotated = (AnnotatedGenericBeanDefinition) definition
+                if (annotated.metadata instanceof StandardAnnotationMetadata) {
+                    if (testMetadataReaderFactory.isAlreadyParsed(definition.beanClassName)) {
+                        markAlreadyParsedConfiguration(definition, annotated.metadata)
+                        return false
+                    }
+                    if (!testMetadataReaderFactory.isDeferredStub(definition.beanClassName)) {
+                        Class<?> introspected = ((StandardAnnotationMetadata) annotated.metadata).introspectedClass
+                        AnnotationMetadata metadata = testMetadataReaderFactory.readRealMetadata(
+                                introspected, annotated.metadata)
+                        AnnotatedGenericBeanDefinition replacement = new AnnotatedGenericBeanDefinition(metadata)
+                        replacement.overrideFrom(annotated)
+                        registry.removeBeanDefinition(name)
+                        registry.registerBeanDefinition(name, replacement)
+                        processedDefinitions.add(replacement)
+                    }
+                }
+                return true
+            }
+            if (definition instanceof AbstractBeanDefinition &&
+                    !(definition instanceof AnnotatedBeanDefinition) &&
+                    ((AbstractBeanDefinition) definition).hasBeanClass()) {
+                AbstractBeanDefinition abstractDef = (AbstractBeanDefinition) definition
+                Class<?> originalClass = abstractDef.beanClass
+                if (BeanFactoryPostProcessor.isAssignableFrom(originalClass) ||
+                        BeanPostProcessor.isAssignableFrom(originalClass) ||
+                        AopInfrastructureBean.isAssignableFrom(originalClass) ||
+                        EventListenerFactory.isAssignableFrom(originalClass)) {
+                    return false
+                }
+                if (testMetadataReaderFactory.isAlreadyParsed(originalClass.name)) {
+                    markAlreadyParsedConfiguration(abstractDef, AnnotationMetadata.introspect(originalClass))
+                    return false
+                }
+                testMetadataReaderFactory.registerKnownClass(originalClass)
+                restoredBeanClasses[abstractDef] = originalClass
+                abstractDef.setBeanClassName(originalClass.name)
+            }
+            true
+        }
+
+        private static void restoreBeanClasses(Map<AbstractBeanDefinition, Class<?>> restoredBeanClasses) {
+            restoredBeanClasses.each { AbstractBeanDefinition definition, Class<?> originalClass ->
+                if (!definition.hasBeanClass() && definition.beanClassName == originalClass.name) {
+                    definition.setBeanClass(originalClass)
+                }
+            }
+        }
+
+        private void markAndRecordParsedConfigurations(BeanDefinitionRegistry registry, Object phaseImportRegistry) {
+            ClassLoader classLoader = phaseBeanClassLoader ?: builder.testClass?.classLoader ?: this.class.classLoader
+            Set<String> parsedInRegistry = new LinkedHashSet<>()
+            for (String name : registry.beanDefinitionNames) {
+                BeanDefinition definition = registry.getBeanDefinition(name)
+                if (definition.factoryMethodName == null &&
+                        definition.getAttribute(CONFIGURATION_CLASS_ATTRIBUTE) != null &&
+                        definition.beanClassName) {
+                    parsedInRegistry.add(definition.beanClassName)
+                }
+            }
+            Method getImportingClassFor = resolveImportingClassForMethod(phaseImportRegistry)
+            boolean changed = true
+            while (changed) {
+                changed = false
+                for (String name : registry.beanDefinitionNames) {
+                    BeanDefinition definition = registry.getBeanDefinition(name)
+                    if (definition.factoryMethodName != null ||
+                            definition.getAttribute(CONFIGURATION_CLASS_ATTRIBUTE) != null ||
+                            !definition.beanClassName ||
+                            !(definition instanceof AnnotatedBeanDefinition) ||
+                            testMetadataReaderFactory.isDeferredStub(definition.beanClassName)) {
+                        continue
+                    }
+                    AnnotatedBeanDefinition annotated = (AnnotatedBeanDefinition) definition
+                    boolean importedInPass = phaseImportRegistry != null && getImportingClassFor != null &&
+                            getImportingClassFor.invoke(phaseImportRegistry, definition.beanClassName) != null
+                    boolean memberOfParsed = annotated.metadata.hasEnclosingClass() &&
+                            parsedInRegistry.contains(annotated.metadata.enclosingClassName)
+                    if (importedInPass || memberOfParsed) {
+                        markAlreadyParsedConfiguration(definition)
+                        if (definition.getAttribute(CONFIGURATION_CLASS_ATTRIBUTE) != null &&
+                                parsedInRegistry.add(definition.beanClassName)) {
+                            changed = true
+                        }
+                    }
+                }
+            }
+            for (String className : parsedInRegistry) {
+                if (testMetadataReaderFactory.isImportSource(className) ||
+                        testMetadataReaderFactory.isDeferredStub(className)) {
+                    continue
+                }
+                if (ClassUtils.isPresent(className, classLoader)) {
+                    Class<?> resolved = ClassUtils.forName(className, classLoader)
+                    if (isImportCallbackClass(resolved)) {
+                        continue
+                    }
+                }
+                testMetadataReaderFactory.recordAlreadyParsed(className)
+            }
+        }
+
+        private static Method resolveImportingClassForMethod(Object importRegistry) {
+            if (importRegistry == null) {
+                return null
+            }
+            Class<?> importRegistryType = importRegistry.class.interfaces.find { Class<?> itf ->
+                itf.simpleName == 'ImportRegistry'
+            }
+            if (importRegistryType == null) {
+                return null
+            }
+            Method method = importRegistryType.getMethod('getImportingClassFor', String)
+            ReflectionUtils.makeAccessible(method)
+            method
+        }
+
+        private static void markAlreadyParsedConfiguration(BeanDefinition definition, AnnotationMetadata metadata = null) {
+            if (definition.getAttribute(CONFIGURATION_CLASS_ATTRIBUTE) != null) {
+                return
+            }
+            AnnotationMetadata resolvedMetadata = metadata ?: (definition instanceof AnnotatedBeanDefinition ?
+                    ((AnnotatedBeanDefinition) definition).metadata : null)
+            if (resolvedMetadata == null) {
+                return
+            }
+            Map<String, Object> configAttrs = resolvedMetadata.getAnnotationAttributes(Configuration.name)
+            if (configAttrs != null && !Boolean.FALSE.equals(configAttrs['proxyBeanMethods'])) {
+                boolean hasEnhancableBeanMethods = !resolvedMetadata.final && (
+                        resolvedMetadata.getAnnotatedMethods(Bean.name).any { MethodMetadata m -> !m.static } ||
+                        (resolvedMetadata.hasSuperClass() && resolvedMetadata.superClassName != Object.name)
+                )
+                definition.setAttribute(CONFIGURATION_CLASS_ATTRIBUTE, hasEnhancableBeanMethods ? 'full' : 'lite')
+            } else if (configAttrs != null ||
+                    resolvedMetadata.isAnnotated(Component.name) ||
+                    resolvedMetadata.isAnnotated(ComponentScan.name) ||
+                    resolvedMetadata.isAnnotated(Import.name) ||
+                    resolvedMetadata.isAnnotated(ImportResource.name) ||
+                    resolvedMetadata.hasAnnotatedMethods(Bean.name)) {
+                definition.setAttribute(CONFIGURATION_CLASS_ATTRIBUTE, 'lite')
+            }
+        }
+
+        private static Environment createOrderedPropertySourceEnvironment(Environment environment) {
+            if (!(environment instanceof ConfigurableEnvironment)) {
+                return environment
+            }
+            ConfigurableEnvironment configurable = (ConfigurableEnvironment) environment
+            OrderedMutablePropertySources orderedSources = new OrderedMutablePropertySources(configurable.propertySources)
+            Class<?>[] interfaces = ClassUtils.getAllInterfaces(configurable)
+            InvocationHandler handler = { Object proxy, Method method, Object[] args ->
+                if (method.name == 'getPropertySources' && (args == null || args.length == 0)) {
+                    return orderedSources
+                }
+                try {
+                    return method.invoke(configurable, args)
+                } catch (InvocationTargetException ex) {
+                    throw ex.targetException
+                }
+            } as InvocationHandler
+            (Environment) Proxy.newProxyInstance(configurable.class.classLoader, interfaces, handler)
+        }
+
+        private ConfigurationClassPostProcessor createPhaseProcessor(Environment orderedEnvironment,
+                                                                     Runnable afterParseRound) {
+            ConfigurationClassPostProcessor delegate = new ConfigurationClassPostProcessor()
+            delegate.environment = orderedEnvironment
             if (phaseResourceLoader != null) {
                 delegate.resourceLoader = phaseResourceLoader
             }
             if (phaseBeanClassLoader != null) {
                 delegate.beanClassLoader = phaseBeanClassLoader
             }
-            if (phaseApplicationStartup != null) {
-                delegate.applicationStartup = phaseApplicationStartup
-            }
+            ApplicationStartup baseStartup = phaseApplicationStartup ?: ApplicationStartup.DEFAULT
+            delegate.applicationStartup = { String stepName ->
+                StartupStep step = baseStartup.start(stepName)
+                if (stepName != 'spring.context.config-classes.parse') {
+                    return step
+                }
+                new PostRoundStartupStep(step, afterParseRound)
+            } as ApplicationStartup
             if (phaseBeanNameGenerator != null) {
                 delegate.beanNameGenerator = phaseBeanNameGenerator
             }
@@ -1273,50 +1537,6 @@ class GrailsApplicationBuilder {
             }
             delegate.metadataReaderFactory = testMetadataReaderFactory
             delegate
-        }
-
-        private void removeDeferredTestConfigurationDefinitions(BeanDefinitionRegistry registry) {
-            if (builder.deferredConfigurationClasses.isEmpty()) {
-                return
-            }
-            Set<String> deferredNames = builder.deferredConfigurationClasses*.name as Set<String>
-            Set<String> removedConfigBeans = new LinkedHashSet<>()
-            for (String name : registry.beanDefinitionNames) {
-                BeanDefinition definition = registry.getBeanDefinition(name)
-                if (builder.preTestConfigurationDefinitions[name].is(definition)) {
-                    continue
-                }
-                if (definition.factoryMethodName == null && deferredNames.contains(definition.beanClassName)) {
-                    removedConfigBeans.add(name)
-                }
-            }
-            if (removedConfigBeans.isEmpty()) {
-                return
-            }
-            List<String> beanMethodDefinitionsToRemove = []
-            for (String name : registry.beanDefinitionNames) {
-                if (removedConfigBeans.contains(name)) {
-                    continue
-                }
-                BeanDefinition definition = registry.getBeanDefinition(name)
-                if (builder.preTestConfigurationDefinitions[name].is(definition)) {
-                    continue
-                }
-                if (definition.factoryMethodName != null && (
-                        removedConfigBeans.contains(definition.factoryBeanName) ||
-                        deferredNames.contains(definition.beanClassName) ||
-                        (definition instanceof AnnotatedBeanDefinition &&
-                                ((AnnotatedBeanDefinition) definition).factoryMethodMetadata != null &&
-                                deferredNames.contains(((AnnotatedBeanDefinition) definition).factoryMethodMetadata.declaringClassName)))) {
-                    beanMethodDefinitionsToRemove.add(name)
-                }
-            }
-            for (String name : beanMethodDefinitionsToRemove) {
-                registry.removeBeanDefinition(name)
-            }
-            for (String name : removedConfigBeans) {
-                registry.removeBeanDefinition(name)
-            }
         }
 
         private void finalizeTestDefinitions(BeanDefinitionRegistry registry) {
@@ -1346,141 +1566,185 @@ class GrailsApplicationBuilder {
             ReflectionUtils.makeAccessible(getImportingClassFor)
             ReflectionUtils.makeAccessible(removeImportingClass)
             InvocationHandler handler = { Object proxy, Method method, Object[] args ->
-                if (method.name == 'getImportingClassFor' && args != null && args.length == 1) {
-                    for (int i = registries.size() - 1; i >= 0; i--) {
-                        Object found = getImportingClassFor.invoke(registries[i], args[0])
-                        if (found != null) {
-                            return found
+                try {
+                    if (method.name == 'getImportingClassFor' && args != null && args.length == 1) {
+                        for (int i = registries.size() - 1; i >= 0; i--) {
+                            Object found = getImportingClassFor.invoke(registries[i], args[0])
+                            if (found != null) {
+                                return found
+                            }
                         }
+                        return null
+                    }
+                    if (method.name == 'removeImportingClass' && args != null && args.length == 1) {
+                        for (Object reg : registries) {
+                            removeImportingClass.invoke(reg, args[0])
+                        }
+                        return null
+                    }
+                    if (method.name == 'equals' && args != null && args.length == 1) {
+                        return proxy.is(args[0])
+                    }
+                    if (method.name == 'hashCode' && (args == null || args.length == 0)) {
+                        return System.identityHashCode(proxy)
+                    }
+                    if (method.name == 'toString' && (args == null || args.length == 0)) {
+                        return 'CompositeImportRegistry'
                     }
                     return null
+                } catch (InvocationTargetException ex) {
+                    throw ex.targetException
                 }
-                if (method.name == 'removeImportingClass' && args != null && args.length == 1) {
-                    for (Object reg : registries) {
-                        removeImportingClass.invoke(reg, args[0])
-                    }
-                    return null
-                }
-                if (method.name == 'equals' && args != null && args.length == 1) {
-                    return proxy.is(args[0])
-                }
-                if (method.name == 'hashCode' && (args == null || args.length == 0)) {
-                    return System.identityHashCode(proxy)
-                }
-                if (method.name == 'toString' && (args == null || args.length == 0)) {
-                    return 'CompositeImportRegistry'
-                }
-                null
             } as InvocationHandler
             Proxy.newProxyInstance(importRegistryType.classLoader, [importRegistryType] as Class<?>[], handler)
         }
     }
 
     @CompileStatic
-    private static final class PhasePadState {
+    private static final class PostRoundStartupStep implements StartupStep {
 
-        final Map<String, BeanDefinition> beforePhase
-        final GrailsApplicationBuilder builder
-        int initialCount
-        final List<String> padBeanNames = []
+        private final StartupStep delegate
+        private final Runnable afterRound
 
-        PhasePadState(Map<String, BeanDefinition> beforePhase, GrailsApplicationBuilder builder) {
-            this.beforePhase = beforePhase
-            this.builder = builder
+        PostRoundStartupStep(StartupStep delegate, Runnable afterRound) {
+            this.delegate = delegate
+            this.afterRound = afterRound
+        }
+
+        @Override String getName() { delegate.name }
+        @Override long getId() { delegate.id }
+        @Override Long getParentId() { delegate.parentId }
+
+        @Override
+        StartupStep tag(String key, String value) {
+            delegate.tag(key, value)
+            this
+        }
+
+        @Override
+        StartupStep tag(String key, Supplier<String> value) {
+            delegate.tag(key, value)
+            this
+        }
+
+        @Override StartupStep.Tags getTags() { delegate.tags }
+
+        @Override
+        void end() {
+            delegate.end()
+            afterRound.run()
         }
     }
 
     /**
-     * Runs dead last in each {@link ConfigurationClassPostProcessor} pass via a lowest-precedence
-     * {@link DeferredImportSelector} so that if skipped {@code REGISTER_BEAN} sources shrank the bean
-     * definition count in the same pass new definitions were added, the count is padded above the
-     * pass's starting count and Spring's own {@code do-while} loop scans every new candidate.
+     * Preserves Spring's {@code PropertySourceProcessor} relative ordering across multiple
+     * {@code ConfigurationClassPostProcessor} phases so later {@code @PropertySource} declarations
+     * (such as on nested test configurations) are inserted ahead of earlier imported
+     * {@code @PropertySource} declarations while keeping pre-existing environment and
+     * {@code doWithConfig} sources at higher precedence.
      */
-    @Configuration(proxyBeanMethods = false)
-    @Order(Ordered.LOWEST_PRECEDENCE)
-    @Import(PhaseGrowthPadDeferredSelector)
-    static class PhaseGrowthPadHolder {
-    }
-
     @CompileStatic
-    static class PhaseGrowthPadDeferredSelector implements DeferredImportSelector, Ordered, BeanFactoryAware {
+    private static final class OrderedMutablePropertySources extends MutablePropertySources {
 
-        private BeanFactory beanFactory
+        private final MutablePropertySources delegate
+        private final Deque<String> addedPropertySourceNames = new ArrayDeque<>()
 
-        @Override
-        void setBeanFactory(BeanFactory beanFactory) {
-            this.beanFactory = beanFactory
+        OrderedMutablePropertySources(MutablePropertySources delegate) {
+            this.delegate = delegate
         }
 
-        @Override
-        int getOrder() {
-            Ordered.LOWEST_PRECEDENCE
-        }
-
-        @Override
-        String[] selectImports(AnnotationMetadata importingClassMetadata) {
-            if (beanFactory instanceof ConfigurableListableBeanFactory &&
-                    ((ConfigurableListableBeanFactory) beanFactory).containsBeanDefinition(PHASE_GROWTH_PAD_HOLDER_BEAN_NAME)) {
-                PhasePadState padState = (PhasePadState) ((ConfigurableListableBeanFactory) beanFactory)
-                        .getBeanDefinition(PHASE_GROWTH_PAD_HOLDER_BEAN_NAME)
-                        .getAttribute(PHASE_PAD_STATE_ATTRIBUTE)
-                padState?.builder?.suppressConditionsForConfirmedFallbacks()
-            }
-            [PhaseGrowthPadTail.name] as String[]
-        }
-    }
-
-    @Configuration(proxyBeanMethods = false)
-    @Import(PhaseGrowthPadRegistrar)
-    static class PhaseGrowthPadTail {
-    }
-
-    @CompileStatic
-    static class PhaseGrowthPadRegistrar implements ImportBeanDefinitionRegistrar {
-
-        @Override
-        void registerBeanDefinitions(AnnotationMetadata importingClassMetadata, BeanDefinitionRegistry registry) {
-            removeBeanDefinitionsByClassName(registry, PhaseGrowthPadTail.name)
-            if (!registry.containsBeanDefinition(PHASE_GROWTH_PAD_HOLDER_BEAN_NAME)) {
-                return
-            }
-            PhasePadState padState = (PhasePadState) registry.getBeanDefinition(PHASE_GROWTH_PAD_HOLDER_BEAN_NAME)
-                    .getAttribute(PHASE_PAD_STATE_ATTRIBUTE)
-            if (padState == null) {
-                return
-            }
-            boolean anyChanged = registry.beanDefinitionNames.any { String name ->
-                name != PHASE_GROWTH_PAD_HOLDER_BEAN_NAME &&
-                        !padState.beforePhase[name].is(registry.getBeanDefinition(name))
-            }
-            if (anyChanged) {
-                while (registry.beanDefinitionCount <= padState.initialCount) {
-                    String padName = SYNTHETIC_PAD_BEAN_NAME_PREFIX + (++padState.builder.syntheticSequence)
-                    GenericBeanDefinition pad = new GenericBeanDefinition()
-                    pad.setAbstract(true)
-                    pad.autowireCandidate = false
-                    pad.defaultCandidate = false
-                    pad.role = BeanDefinition.ROLE_INFRASTRUCTURE
-                    padState.padBeanNames.add(padName)
-                    registry.registerBeanDefinition(padName, pad)
+        private String lastPresentAddedName() {
+            Iterator<String> descending = addedPropertySourceNames.descendingIterator()
+            while (descending.hasNext()) {
+                String candidate = descending.next()
+                if (delegate.contains(candidate)) {
+                    return candidate
                 }
             }
+            null
         }
-    }
 
-    private static void removeBeanDefinitionsByClassName(BeanDefinitionRegistry registry, String className) {
-        List<String> matches = []
-        for (String name : registry.beanDefinitionNames) {
-            BeanDefinition existing = registry.getBeanDefinition(name)
-            if (existing.factoryMethodName == null && existing.beanClassName == className) {
-                matches.add(name)
+        private void recordAdded(String name) {
+            addedPropertySourceNames.remove(name)
+            addedPropertySourceNames.addLast(name)
+        }
+
+        private boolean mergeIfAlreadyAdded(PropertySource<?> propertySource) {
+            String name = propertySource.name
+            if (!addedPropertySourceNames.contains(name)) {
+                return false
+            }
+            PropertySource<?> existing = delegate.get(name)
+            if (existing == null) {
+                return false
+            }
+            PropertySource<?> newSource = propertySource instanceof ResourcePropertySource ?
+                    ((ResourcePropertySource) propertySource).withResourceName() : propertySource
+            if (existing instanceof CompositePropertySource) {
+                ((CompositePropertySource) existing).addFirstPropertySource(newSource)
+            } else {
+                PropertySource<?> existingSource = existing instanceof ResourcePropertySource ?
+                        ((ResourcePropertySource) existing).withResourceName() : existing
+                CompositePropertySource composite = new CompositePropertySource(name)
+                composite.addPropertySource(newSource)
+                composite.addPropertySource(existingSource)
+                delegate.replace(name, composite)
+            }
+            true
+        }
+
+        @Override Iterator<PropertySource<?>> iterator() { delegate.iterator() }
+        @Override Spliterator<PropertySource<?>> spliterator() { delegate.spliterator() }
+        @Override Stream<PropertySource<?>> stream() { delegate.stream() }
+        @Override boolean contains(String name) { delegate.contains(name) }
+        @Override PropertySource<?> get(String name) { delegate.get(name) }
+        @Override void addFirst(PropertySource<?> propertySource) { delegate.addFirst(propertySource) }
+
+        @Override
+        void addLast(PropertySource<?> propertySource) {
+            if (mergeIfAlreadyAdded(propertySource)) {
+                return
+            }
+            String anchor = lastPresentAddedName()
+            if (anchor != null) {
+                delegate.addBefore(anchor, propertySource)
+            } else {
+                delegate.addLast(propertySource)
+            }
+            recordAdded(propertySource.name)
+        }
+
+        @Override
+        void addBefore(String relativePropertySourceName, PropertySource<?> propertySource) {
+            if (mergeIfAlreadyAdded(propertySource)) {
+                return
+            }
+            delegate.addBefore(relativePropertySourceName, propertySource)
+            if (relativePropertySourceName == lastPresentAddedName()) {
+                recordAdded(propertySource.name)
             }
         }
-        for (String name : matches) {
-            if (registry.containsBeanDefinition(name)) {
-                registry.removeBeanDefinition(name)
-            }
+
+        @Override
+        void addAfter(String relativePropertySourceName, PropertySource<?> propertySource) {
+            delegate.addAfter(relativePropertySourceName, propertySource)
         }
+
+        @Override int precedenceOf(PropertySource<?> propertySource) { delegate.precedenceOf(propertySource) }
+
+        @Override
+        PropertySource<?> remove(String name) {
+            addedPropertySourceNames.remove(name)
+            delegate.remove(name)
+        }
+
+        @Override
+        void replace(String name, PropertySource<?> propertySource) {
+            delegate.replace(name, propertySource)
+        }
+
+        @Override int size() { delegate.size() }
+        @Override String toString() { delegate.toString() }
     }
 
     /**
@@ -1493,11 +1757,10 @@ class GrailsApplicationBuilder {
         final Class<?> declaringType
         final ImportSourceAnnotationMetadata metadata
 
-        ImportSource(Class<?> declaringType, GrailsApplicationBuilder builder,
-                     List<PendingImportEntry> fallbackEntries = null) {
+        ImportSource(Class<?> declaringType, GrailsApplicationBuilder builder) {
             this.declaringType = declaringType
             this.metadata = new ImportSourceAnnotationMetadata(
-                    declaringType, AnnotationMetadata.introspect(declaringType), builder, fallbackEntries)
+                    declaringType, AnnotationMetadata.introspect(declaringType), builder)
         }
     }
 
@@ -1511,6 +1774,17 @@ class GrailsApplicationBuilder {
             this.imported = imported
             this.effectiveMetadata = effectiveMetadata
         }
+    }
+
+    private static List<PendingImportEntry> collectImportEntries(Class<?> declaringType) {
+        List<PendingImportEntry> entries = []
+        for (MergedAnnotation<Import> annotation : orderedImportAnnotationsOf(declaringType)) {
+            List<Annotation> effectiveMetadata = effectiveComposedMetadataOf(annotation)
+            for (Class<?> imported : annotation.getClassArray(MergedAnnotation.VALUE)) {
+                entries.add(new PendingImportEntry(imported, effectiveMetadata))
+            }
+        }
+        entries
     }
 
     /**
@@ -1528,7 +1802,6 @@ class GrailsApplicationBuilder {
         private static final Map<String, Object> COLLECTING_IMPORT_ATTRIBUTES =
                 Collections.<String, Object>singletonMap('value', [
                         ImportSourceMetadataRestoreDeferredSelector.name,
-                        ImportSourcePreRegisterRegistrar.name,
                         ImportSourceSelector.name,
                         ImportSourceMetadataGuardSelector.name,
                         ImportSourcePostRegisterRegistrar.name
@@ -1538,27 +1811,16 @@ class GrailsApplicationBuilder {
         private final AnnotationMetadata delegate
         private final GrailsApplicationBuilder builder
         final boolean deferDeduplication
-        final List<PendingImportEntry> fallbackEntries
         final List<CallbackClaim> tentativeClaims = []
-        final List<PendingImportEntry> pendingFallbacks = []
-        final Deque<PendingRegistrar> deferredImportBeanDefinitionRegistrars = new ArrayDeque<>()
-        final Deque<PendingRegistrar> deferredBeanRegistrars = new ArrayDeque<>()
         private boolean collecting = true
         private boolean exposeFullMetadata = false
-        private boolean suppressConditionEvaluation
 
         ImportSourceAnnotationMetadata(Class<?> declaringType, AnnotationMetadata delegate,
-                                       GrailsApplicationBuilder builder,
-                                       List<PendingImportEntry> fallbackEntries) {
+                                       GrailsApplicationBuilder builder) {
             this.declaringType = declaringType
             this.delegate = delegate
             this.builder = builder
-            // A fallback source has already survived PARSE_CONFIGURATION and REGISTER_BEAN condition
-            // evaluation in an earlier pass, so it neither defers deduplication nor re-evaluates its
-            // conditions against beans it already registered in the earlier pass.
-            this.deferDeduplication = fallbackEntries == null && canBeSkippedAtRegisterBean(declaringType)
-            this.fallbackEntries = fallbackEntries
-            this.suppressConditionEvaluation = fallbackEntries != null
+            this.deferDeduplication = canBeSkippedAtRegisterBean(declaringType)
         }
 
         GrailsApplicationBuilder getBuilder() {
@@ -1572,7 +1834,6 @@ class GrailsApplicationBuilder {
         void beginImportCallbacks() {
             this.collecting = false
             this.exposeFullMetadata = true
-            this.suppressConditionEvaluation = false
         }
 
         void guardAfterImportCallbacks() {
@@ -1582,17 +1843,6 @@ class GrailsApplicationBuilder {
         void restoreFullMetadata() {
             this.collecting = false
             this.exposeFullMetadata = true
-            this.suppressConditionEvaluation = false
-        }
-
-        void suppressConditionForRegisterBeanIfConfirmed() {
-            if (fallbackEntries != null) {
-                this.suppressConditionEvaluation = true
-            }
-        }
-
-        void clearConditionSuppression() {
-            this.suppressConditionEvaluation = false
         }
 
         @Override
@@ -1687,9 +1937,6 @@ class GrailsApplicationBuilder {
 
         @Override
         boolean isAnnotated(String annotationName) {
-            if (suppressConditionEvaluation && annotationName == Conditional.name) {
-                return false
-            }
             delegate.isAnnotated(annotationName)
         }
 
@@ -1764,22 +2011,6 @@ class GrailsApplicationBuilder {
     }
 
     /**
-     * Runs first among an import source's {@code ImportBeanDefinitionRegistrar}s right after Spring's
-     * {@code REGISTER_BEAN} condition check, restoring full {@code @Conditional} visibility on confirmed
-     * fallback sources before any user registrar or {@code ImportAware} callback executes.
-     */
-    @CompileStatic
-    static class ImportSourcePreRegisterRegistrar implements ImportBeanDefinitionRegistrar {
-
-        @Override
-        void registerBeanDefinitions(AnnotationMetadata importingClassMetadata, BeanDefinitionRegistry registry) {
-            if (importingClassMetadata instanceof ImportSourceAnnotationMetadata) {
-                ((ImportSourceAnnotationMetadata) importingClassMetadata).clearConditionSuppression()
-            }
-        }
-    }
-
-    /**
      * Runs immediately after {@link ImportSourceSelector}'s recursive {@code processImports} returns
      * (in the outer loop, immune to any user selector's {@code exclusionFilter}) to re-enable structural
      * isolation before {@code ConfigurationClassParser.doProcessConfigurationClass} checks methods,
@@ -1822,76 +2053,23 @@ class GrailsApplicationBuilder {
 
         private static String[] selectActiveImports(ImportSourceAnnotationMetadata sourceMetadata) {
             sourceMetadata.tentativeClaims.clear()
-            sourceMetadata.pendingFallbacks.clear()
-            sourceMetadata.deferredImportBeanDefinitionRegistrars.clear()
-            sourceMetadata.deferredBeanRegistrars.clear()
             GrailsApplicationBuilder builder = sourceMetadata.builder
             boolean deferDeduplication = sourceMetadata.deferDeduplication
-            List<PendingImportEntry> entries = sourceMetadata.fallbackEntries != null ?
-                    sourceMetadata.fallbackEntries :
-                    collectImportEntries(sourceMetadata.declaringType)
+            List<PendingImportEntry> entries = collectImportEntries(sourceMetadata.declaringType)
             Set<Class<?>> seenInSource = new LinkedHashSet<>()
             List<String> selected = []
-            for (int i = 0; i < entries.size(); i++) {
-                PendingImportEntry entry = entries[i]
+            for (PendingImportEntry entry : entries) {
                 Class<?> imported = entry.imported
                 if (!seenInSource.add(imported)) {
                     continue
                 }
-                // Follow Spring's ConfigurationClassParser.processImports dispatch precedence:
-                // ImportSelector -> BeanRegistrar -> ImportBeanDefinitionRegistrar -> Configuration
-                if (ImportSelector.isAssignableFrom(imported)) {
+                if (isImportCallbackClass(imported)) {
                     List<Annotation> effectiveMetadata = entry.effectiveMetadata
                     if (!builder.wouldApplyCallback(imported, effectiveMetadata)) {
                         continue
                     }
-                    if (builder.tentativeRegisterBeanCallbacks.contains(imported)) {
-                        if (DeferredImportSelector.isAssignableFrom(imported)) {
-                            sourceMetadata.pendingFallbacks.add(entry)
-                        } else {
-                            for (int j = i; j < entries.size(); j++) {
-                                PendingImportEntry remaining = entries[j]
-                                if (j == i || !seenInSource.contains(remaining.imported)) {
-                                    sourceMetadata.pendingFallbacks.add(remaining)
-                                }
-                            }
-                            break
-                        }
-                    } else if (deferDeduplication) {
+                    if (deferDeduplication) {
                         sourceMetadata.tentativeClaims.add(new CallbackClaim(imported, effectiveMetadata))
-                        builder.tentativeRegisterBeanCallbacks.add(imported)
-                        selected.add(imported.name)
-                    } else if (builder.shouldApplyCallback(imported, effectiveMetadata)) {
-                        selected.add(imported.name)
-                    }
-                } else if (BeanRegistrar.isAssignableFrom(imported)) {
-                    List<Annotation> effectiveMetadata = entry.effectiveMetadata
-                    if (!builder.wouldApplyCallback(imported, effectiveMetadata)) {
-                        continue
-                    }
-                    if (builder.tentativeRegisterBeanCallbacks.contains(imported)) {
-                        sourceMetadata.deferredBeanRegistrars.addLast(
-                                new PendingRegistrar(imported, new DeferredCallbackGate(imported, effectiveMetadata)))
-                        selected.add(ImportSourceBeanRegistrarDelegate.name)
-                    } else if (deferDeduplication) {
-                        sourceMetadata.tentativeClaims.add(new CallbackClaim(imported, effectiveMetadata))
-                        builder.tentativeRegisterBeanCallbacks.add(imported)
-                        selected.add(imported.name)
-                    } else if (builder.shouldApplyCallback(imported, effectiveMetadata)) {
-                        selected.add(imported.name)
-                    }
-                } else if (ImportBeanDefinitionRegistrar.isAssignableFrom(imported)) {
-                    List<Annotation> effectiveMetadata = entry.effectiveMetadata
-                    if (!builder.wouldApplyCallback(imported, effectiveMetadata)) {
-                        continue
-                    }
-                    if (builder.tentativeRegisterBeanCallbacks.contains(imported)) {
-                        sourceMetadata.deferredImportBeanDefinitionRegistrars.addLast(
-                                new PendingRegistrar(imported, new DeferredCallbackGate(imported, effectiveMetadata)))
-                        selected.add(ImportSourceImportBeanDefinitionRegistrarDelegate.name)
-                    } else if (deferDeduplication) {
-                        sourceMetadata.tentativeClaims.add(new CallbackClaim(imported, effectiveMetadata))
-                        builder.tentativeRegisterBeanCallbacks.add(imported)
                         selected.add(imported.name)
                     } else if (builder.shouldApplyCallback(imported, effectiveMetadata)) {
                         selected.add(imported.name)
@@ -1901,17 +2079,6 @@ class GrailsApplicationBuilder {
                 }
             }
             selected as String[]
-        }
-
-        private static List<PendingImportEntry> collectImportEntries(Class<?> declaringType) {
-            List<PendingImportEntry> entries = []
-            for (MergedAnnotation<Import> annotation : orderedImportAnnotationsOf(declaringType)) {
-                List<Annotation> effectiveMetadata = effectiveComposedMetadataOf(annotation)
-                for (Class<?> imported : annotation.getClassArray(MergedAnnotation.VALUE)) {
-                    entries.add(new PendingImportEntry(imported, effectiveMetadata))
-                }
-            }
-            entries
         }
     }
 
@@ -1927,42 +2094,9 @@ class GrailsApplicationBuilder {
         }
     }
 
-    @CompileStatic
-    private static final class DeferredCallbackGate {
-
-        final Class<?> callbackClass
-        final List<Annotation> effectiveMetadata
-        private Boolean allowed
-
-        DeferredCallbackGate(Class<?> callbackClass, List<Annotation> effectiveMetadata) {
-            this.callbackClass = callbackClass
-            this.effectiveMetadata = effectiveMetadata
-        }
-
-        boolean shouldRun(GrailsApplicationBuilder builder) {
-            if (allowed == null) {
-                allowed = builder.shouldApplyCallback(callbackClass, effectiveMetadata)
-            }
-            allowed
-        }
-    }
-
-    @CompileStatic
-    private static final class PendingRegistrar {
-
-        final Class<?> registrarClass
-        final DeferredCallbackGate gate
-
-        PendingRegistrar(Class<?> registrarClass, DeferredCallbackGate gate) {
-            this.registrarClass = registrarClass
-            this.gate = gate
-        }
-    }
-
     /**
      * Runs at {@code REGISTER_BEAN} time only if its originating import source survived condition
-     * evaluation: commits that source's tentative callback claims and enqueues any fallback imports
-     * whose earlier tentative source was skipped.
+     * evaluation, committing that source's tentative callback claims.
      */
     @CompileStatic
     static class ImportSourcePostRegisterRegistrar implements ImportBeanDefinitionRegistrar {
@@ -1977,180 +2111,14 @@ class GrailsApplicationBuilder {
             for (CallbackClaim claim : sourceMetadata.tentativeClaims) {
                 builder.shouldApplyCallback(claim.callbackClass, claim.effectiveMetadata)
             }
-            if (!sourceMetadata.pendingFallbacks.isEmpty()) {
-                List<PendingImportEntry> remaining = []
-                for (PendingImportEntry entry : sourceMetadata.pendingFallbacks) {
-                    if (!isImportCallbackClass(entry.imported) ||
-                            builder.wouldApplyCallback(entry.imported, entry.effectiveMetadata)) {
-                        remaining.add(entry)
-                    }
-                }
-                if (!remaining.isEmpty()) {
-                    builder.pendingFallbackSources.add(
-                            new ImportSource(sourceMetadata.declaringType, builder, remaining))
-                }
-            }
         }
-    }
-
-    /**
-     * Deduplicates and runs an {@code ImportBeanDefinitionRegistrar} at {@code REGISTER_BEAN} time
-     * only when an earlier conditional source tentatively claimed the same callback. Runs in
-     * Spring's {@code ImportBeanDefinitionRegistrar} phase and mirrors Spring's
-     * {@code ParserStrategyUtils} instantiation and {@code Aware} callback order.
-     */
-    @CompileStatic
-    static class ImportSourceImportBeanDefinitionRegistrarDelegate implements ImportBeanDefinitionRegistrar,
-            BeanClassLoaderAware, BeanFactoryAware, EnvironmentAware, ResourceLoaderAware {
-
-        private ClassLoader beanClassLoader
-        private BeanFactory beanFactory
-        private Environment environment
-        private ResourceLoader resourceLoader
-
-        @Override
-        void setBeanClassLoader(ClassLoader classLoader) {
-            this.beanClassLoader = classLoader
-        }
-
-        @Override
-        void setBeanFactory(BeanFactory beanFactory) {
-            this.beanFactory = beanFactory
-        }
-
-        @Override
-        void setEnvironment(Environment environment) {
-            this.environment = environment
-        }
-
-        @Override
-        void setResourceLoader(ResourceLoader resourceLoader) {
-            this.resourceLoader = resourceLoader
-        }
-
-        @Override
-        void registerBeanDefinitions(AnnotationMetadata importingClassMetadata, BeanDefinitionRegistry registry,
-                                     BeanNameGenerator importBeanNameGenerator) {
-            if (!(importingClassMetadata instanceof ImportSourceAnnotationMetadata)) {
-                return
-            }
-            ImportSourceAnnotationMetadata sourceMetadata = (ImportSourceAnnotationMetadata) importingClassMetadata
-            PendingRegistrar pending = sourceMetadata.deferredImportBeanDefinitionRegistrars.pollFirst()
-            if (pending == null || !pending.gate.shouldRun(sourceMetadata.builder)) {
-                return
-            }
-            ImportBeanDefinitionRegistrar instance = (ImportBeanDefinitionRegistrar) instantiateParserStrategy(
-                    pending.registrarClass, environment, resourceLoader, registry, beanFactory, beanClassLoader)
-            instance.registerBeanDefinitions(importingClassMetadata, registry, importBeanNameGenerator)
-        }
-    }
-
-    /**
-     * Deduplicates and runs a {@code BeanRegistrar} at {@code REGISTER_BEAN} time only when an
-     * earlier conditional source tentatively claimed the same callback. Runs in Spring's
-     * {@code BeanRegistrar} phase (after {@code ImportBeanDefinitionRegistrar}s) and mirrors
-     * Spring's {@code BeanUtils.instantiateClass} plus {@code ImportAware} handling.
-     */
-    @CompileStatic
-    static class ImportSourceBeanRegistrarDelegate implements BeanRegistrar, ImportAware {
-
-        private AnnotationMetadata importMetadata
-
-        @Override
-        void setImportMetadata(AnnotationMetadata importMetadata) {
-            this.importMetadata = importMetadata
-        }
-
-        @Override
-        void register(BeanRegistry beanRegistry, Environment env) {
-            if (!(importMetadata instanceof ImportSourceAnnotationMetadata)) {
-                return
-            }
-            ImportSourceAnnotationMetadata sourceMetadata = (ImportSourceAnnotationMetadata) importMetadata
-            PendingRegistrar pending = sourceMetadata.deferredBeanRegistrars.pollFirst()
-            if (pending == null || !pending.gate.shouldRun(sourceMetadata.builder)) {
-                return
-            }
-            BeanRegistrar instance = (BeanRegistrar) BeanUtils.instantiateClass(pending.registrarClass)
-            if (instance instanceof ImportAware) {
-                ((ImportAware) instance).setImportMetadata(importMetadata)
-            }
-            DefaultListableBeanFactory factory = sourceMetadata.builder.currentBeanFactory
-            if (factory != null) {
-                new BeanRegistryAdapter(
-                        factory,
-                        factory,
-                        env,
-                        (Class<? extends BeanRegistrar>) pending.registrarClass
-                ).register(instance)
-            } else {
-                instance.register(beanRegistry, env)
-            }
-        }
-    }
-
-    /**
-     * Mirrors Spring's package-private {@code ParserStrategyUtils.instantiateClass}: supports a
-     * sole constructor accepting {@code Environment}, {@code ResourceLoader}, {@code BeanFactory},
-     * or {@code ClassLoader}, then invokes {@code Aware} callbacks in Spring's exact order
-     * ({@code BeanClassLoaderAware}, {@code BeanFactoryAware}, {@code EnvironmentAware},
-     * {@code ResourceLoaderAware}).
-     */
-    private static Object instantiateParserStrategy(Class<?> clazz, Environment environment,
-                                                    ResourceLoader resourceLoader,
-                                                    BeanDefinitionRegistry registry,
-                                                    BeanFactory beanFactory,
-                                                    ClassLoader classLoader) {
-        ClassLoader effectiveClassLoader = classLoader ?: resourceLoader?.classLoader
-        BeanFactory effectiveBeanFactory = beanFactory ?: (registry instanceof BeanFactory ? (BeanFactory) registry : null)
-        Object instance
-        Constructor<?>[] constructors = clazz.declaredConstructors
-        if (constructors.length == 1 && constructors[0].parameterCount > 0) {
-            Constructor<?> constructor = constructors[0]
-            try {
-                Class<?>[] paramTypes = constructor.parameterTypes
-                Object[] args = new Object[paramTypes.length]
-                for (int i = 0; i < paramTypes.length; i++) {
-                    Class<?> paramType = paramTypes[i]
-                    if (paramType == Environment) {
-                        args[i] = environment
-                    } else if (paramType == ResourceLoader) {
-                        args[i] = resourceLoader
-                    } else if (paramType == BeanFactory) {
-                        args[i] = effectiveBeanFactory
-                    } else if (paramType == ClassLoader) {
-                        args[i] = effectiveClassLoader
-                    } else {
-                        throw new IllegalStateException("Illegal method parameter type: ${paramType.name}")
-                    }
-                }
-                instance = BeanUtils.instantiateClass(constructor, args)
-            } catch (Exception ex) {
-                throw new BeanInstantiationException(clazz, 'Failed to instantiate parser strategy', ex)
-            }
-        } else {
-            instance = BeanUtils.instantiateClass(clazz)
-        }
-        if (instance instanceof BeanClassLoaderAware && effectiveClassLoader != null) {
-            ((BeanClassLoaderAware) instance).setBeanClassLoader(effectiveClassLoader)
-        }
-        if (instance instanceof BeanFactoryAware && effectiveBeanFactory != null) {
-            ((BeanFactoryAware) instance).setBeanFactory(effectiveBeanFactory)
-        }
-        if (instance instanceof EnvironmentAware) {
-            ((EnvironmentAware) instance).setEnvironment(environment)
-        }
-        if (instance instanceof ResourceLoaderAware) {
-            ((ResourceLoaderAware) instance).setResourceLoader(resourceLoader)
-        }
-        instance
     }
 
     /**
      * Serves {@link ImportSourceAnnotationMetadata} for active Phase 1 test import sources and
-     * no-op {@link DeferredTestConfigurationMetadata} stubs for non-callback test configuration
-     * classes during Phase 1 so Spring records their real importer in {@code ImportRegistry} while
-     * deferring their bodies until Phase 2.
+     * {@link PlaceholderConfigurationMetadata} for deferred non-callback test configuration classes
+     * during Phase 1 or already-parsed configuration classes in later passes so Spring updates
+     * {@code ImportRegistry} without registering placeholder beans or re-running registrars.
      */
     @CompileStatic
     private static final class ImportSourceMetadataReaderFactory implements MetadataReaderFactory {
@@ -2158,6 +2126,8 @@ class GrailsApplicationBuilder {
         private final MetadataReaderFactory delegate
         private final Map<String, ImportSource> sourcesByName
         private final Set<String> deferredStubClassNames
+        private final Set<String> alreadyParsedClassNames = new LinkedHashSet<>()
+        private final Map<String, Class<?>> knownClassesByName = [:]
         private final ClassLoader classLoader
         boolean deferTestConfigurations = false
 
@@ -2171,8 +2141,28 @@ class GrailsApplicationBuilder {
             this.classLoader = classLoader
         }
 
-        void putSource(ImportSource source) {
-            sourcesByName[source.declaringType.name] = source
+        boolean isImportSource(String className) {
+            sourcesByName.containsKey(className)
+        }
+
+        boolean isDeferredStub(String className) {
+            deferTestConfigurations && deferredStubClassNames.contains(className)
+        }
+
+        boolean isAlreadyParsed(String className) {
+            alreadyParsedClassNames.contains(className)
+        }
+
+        void recordAlreadyParsed(String className) {
+            alreadyParsedClassNames.add(className)
+        }
+
+        void registerKnownClass(Class<?> type) {
+            knownClassesByName[type.name] = type
+        }
+
+        void clearKnownClasses() {
+            knownClassesByName.clear()
         }
 
         void clearSources() {
@@ -2185,16 +2175,37 @@ class GrailsApplicationBuilder {
             }
         }
 
+        AnnotationMetadata readRealMetadata(Class<?> configurationClass, AnnotationMetadata fallback) {
+            try {
+                return delegate.getMetadataReader(configurationClass.name).annotationMetadata
+            } catch (IOException ignored) {
+                return new NonStandardAnnotationMetadata(fallback)
+            }
+        }
+
         @Override
         MetadataReader getMetadataReader(String className) throws IOException {
             ImportSource source = sourcesByName[className]
             if (source != null) {
                 return new ImportSourceMetadataReader(source)
             }
-            if (deferTestConfigurations && deferredStubClassNames.contains(className)) {
-                return new DeferredTestConfigurationMetadataReader(className, classLoader)
+            if ((deferTestConfigurations && deferredStubClassNames.contains(className)) ||
+                    alreadyParsedClassNames.contains(className)) {
+                return new PlaceholderConfigurationMetadataReader(className, classLoader)
             }
-            delegate.getMetadataReader(className)
+            try {
+                return delegate.getMetadataReader(className)
+            } catch (IOException ex) {
+                Class<?> known = knownClassesByName[className]
+                if (known != null) {
+                    return new NonStandardAnnotationMetadataReader(known)
+                }
+                if (ClassUtils.isPresent(className, classLoader)) {
+                    Class<?> resolved = ClassUtils.forName(className, classLoader)
+                    return new NonStandardAnnotationMetadataReader(resolved)
+                }
+                throw ex
+            }
         }
 
         @Override
@@ -2236,17 +2247,36 @@ class GrailsApplicationBuilder {
         }
     }
 
+    /**
+     * Condition evaluated in {@code REGISTER_BEAN} phase that always returns {@code false}, so a
+     * placeholder configuration records its importer in Spring's {@code ImportRegistry} during
+     * {@code PARSE_CONFIGURATION} without ever registering a bean definition into the registry.
+     */
     @CompileStatic
-    private static final class DeferredTestConfigurationMetadataReader implements MetadataReader {
+    static class NeverRegisterPlaceholderCondition implements ConfigurationCondition {
+
+        @Override
+        ConfigurationCondition.ConfigurationPhase getConfigurationPhase() {
+            ConfigurationCondition.ConfigurationPhase.REGISTER_BEAN
+        }
+
+        @Override
+        boolean matches(ConditionContext context, AnnotatedTypeMetadata metadata) {
+            false
+        }
+    }
+
+    @CompileStatic
+    private static final class PlaceholderConfigurationMetadataReader implements MetadataReader {
 
         private final String className
         private final ClassLoader classLoader
-        private final DeferredTestConfigurationMetadata metadata
+        private final PlaceholderConfigurationMetadata metadata
 
-        DeferredTestConfigurationMetadataReader(String className, ClassLoader classLoader) {
+        PlaceholderConfigurationMetadataReader(String className, ClassLoader classLoader) {
             this.className = className
             this.classLoader = classLoader
-            this.metadata = new DeferredTestConfigurationMetadata(className)
+            this.metadata = new PlaceholderConfigurationMetadata(className)
         }
 
         @Override
@@ -2269,20 +2299,37 @@ class GrailsApplicationBuilder {
     }
 
     /**
-     * Empty placeholder metadata served during Phase 1 for a non-callback test configuration class
-     * that is also reached through {@code @Import}: lets Spring record its real surviving importer
-     * in {@code ImportRegistry} without executing its {@code @Bean} methods, {@code @Import}s,
-     * {@code @Conditional}s, or nested classes until Phase 2.
+     * Placeholder metadata served for a deferred test configuration class during Phase 1 or an
+     * already-parsed configuration class in a later phase: lets Spring record its real importer in
+     * {@code ImportRegistry} during {@code PARSE_CONFIGURATION} without executing {@code @Bean}s or
+     * {@code @Import}s, and skips bean registration during {@code REGISTER_BEAN} via
+     * {@link NeverRegisterPlaceholderCondition} so no placeholder bean ever becomes visible to
+     * {@code @ConditionalOnMissingBean} or overwrites an existing definition.
      */
     @CompileStatic
-    private static final class DeferredTestConfigurationMetadata implements AnnotationMetadata {
+    private static final class PlaceholderConfigurationMetadata implements AnnotationMetadata {
 
         private static final String[] EMPTY_STRING_ARRAY = new String[0]
+        private static final Set<String> CONDITIONAL_TYPES = Collections.singleton(Conditional.name)
         private static final MergedAnnotations EMPTY_ANNOTATIONS =
                 MergedAnnotations.of(Collections.<MergedAnnotation<?>>emptyList())
+        private static final Map<String, Object> CONDITIONAL_CLASS_ATTRIBUTES =
+                Collections.<String, Object>singletonMap('value', [NeverRegisterPlaceholderCondition] as Class<?>[])
+        private static final Map<String, Object> CONDITIONAL_STRING_ATTRIBUTES =
+                Collections.<String, Object>singletonMap('value', [NeverRegisterPlaceholderCondition.name] as String[])
+        private static final MultiValueMap<String, Object> CONDITIONAL_ALL_STRING_ATTRIBUTES = {
+            MultiValueMap<String, Object> map = new LinkedMultiValueMap<>()
+            map.add('value', [NeverRegisterPlaceholderCondition.name] as String[])
+            map
+        }()
+        private static final MultiValueMap<String, Object> CONDITIONAL_ALL_CLASS_ATTRIBUTES = {
+            MultiValueMap<String, Object> map = new LinkedMultiValueMap<>()
+            map.add('value', [NeverRegisterPlaceholderCondition] as Class<?>[])
+            map
+        }()
         private final String className
 
-        DeferredTestConfigurationMetadata(String className) {
+        PlaceholderConfigurationMetadata(String className) {
             this.className = className
         }
 
@@ -2300,18 +2347,113 @@ class GrailsApplicationBuilder {
         @Override String[] getInterfaceNames() { EMPTY_STRING_ARRAY }
         @Override String[] getMemberClassNames() { EMPTY_STRING_ARRAY }
         @Override MergedAnnotations getAnnotations() { EMPTY_ANNOTATIONS }
-        @Override Set<String> getAnnotationTypes() { Collections.<String>emptySet() }
+        @Override Set<String> getAnnotationTypes() { CONDITIONAL_TYPES }
         @Override Set<String> getMetaAnnotationTypes(String annotationName) { Collections.<String>emptySet() }
-        @Override boolean hasAnnotation(String annotationName) { false }
+        @Override boolean hasAnnotation(String annotationName) { annotationName == Conditional.name }
         @Override boolean hasMetaAnnotation(String metaAnnotationName) { false }
-        @Override boolean isAnnotated(String annotationName) { false }
-        @Override Map<String, Object> getAnnotationAttributes(String annotationName) { null }
-        @Override Map<String, Object> getAnnotationAttributes(String annotationName, boolean classValuesAsString) { null }
-        @Override MultiValueMap<String, Object> getAllAnnotationAttributes(String annotationName) { null }
-        @Override MultiValueMap<String, Object> getAllAnnotationAttributes(String annotationName, boolean classValuesAsString) { null }
+        @Override boolean isAnnotated(String annotationName) { annotationName == Conditional.name }
+
+        @Override
+        Map<String, Object> getAnnotationAttributes(String annotationName) {
+            getAnnotationAttributes(annotationName, false)
+        }
+
+        @Override
+        Map<String, Object> getAnnotationAttributes(String annotationName, boolean classValuesAsString) {
+            if (annotationName == Conditional.name) {
+                return classValuesAsString ? CONDITIONAL_STRING_ATTRIBUTES : CONDITIONAL_CLASS_ATTRIBUTES
+            }
+            null
+        }
+
+        @Override
+        MultiValueMap<String, Object> getAllAnnotationAttributes(String annotationName) {
+            getAllAnnotationAttributes(annotationName, false)
+        }
+
+        @Override
+        MultiValueMap<String, Object> getAllAnnotationAttributes(String annotationName, boolean classValuesAsString) {
+            if (annotationName == Conditional.name) {
+                return classValuesAsString ? CONDITIONAL_ALL_STRING_ATTRIBUTES : CONDITIONAL_ALL_CLASS_ATTRIBUTES
+            }
+            null
+        }
+
         @Override boolean hasAnnotatedMethods(String annotationName) { false }
         @Override Set<MethodMetadata> getAnnotatedMethods(String annotationName) { Collections.<MethodMetadata>emptySet() }
         @Override Set<MethodMetadata> getDeclaredMethods() { Collections.<MethodMetadata>emptySet() }
+    }
+
+    /**
+     * Wraps reflection-based {@link AnnotationMetadata} without implementing
+     * {@link StandardAnnotationMetadata}, so in-memory compiled classes still resolve their
+     * transitive {@code @Import} targets through {@link ImportSourceMetadataReaderFactory}.
+     */
+    @CompileStatic
+    private static final class NonStandardAnnotationMetadataReader implements MetadataReader {
+
+        private final Class<?> type
+        private final AnnotationMetadata metadata
+
+        NonStandardAnnotationMetadataReader(Class<?> type) {
+            this.type = type
+            this.metadata = new NonStandardAnnotationMetadata(AnnotationMetadata.introspect(type))
+        }
+
+        @Override
+        Resource getResource() {
+            new ClassPathResource(
+                    ClassUtils.convertClassNameToResourcePath(type.name) + ClassUtils.CLASS_FILE_SUFFIX,
+                    type.classLoader
+            )
+        }
+
+        @Override
+        ClassMetadata getClassMetadata() {
+            metadata
+        }
+
+        @Override
+        AnnotationMetadata getAnnotationMetadata() {
+            metadata
+        }
+    }
+
+    @CompileStatic
+    private static final class NonStandardAnnotationMetadata implements AnnotationMetadata {
+
+        private final AnnotationMetadata delegate
+
+        NonStandardAnnotationMetadata(AnnotationMetadata delegate) {
+            this.delegate = delegate
+        }
+
+        @Override String getClassName() { delegate.className }
+        @Override boolean isInterface() { delegate.interface }
+        @Override boolean isAnnotation() { delegate.annotation }
+        @Override boolean isAbstract() { delegate.abstract }
+        @Override boolean isConcrete() { delegate.concrete }
+        @Override boolean isFinal() { delegate.final }
+        @Override boolean isIndependent() { delegate.independent }
+        @Override boolean hasEnclosingClass() { delegate.hasEnclosingClass() }
+        @Override String getEnclosingClassName() { delegate.enclosingClassName }
+        @Override boolean hasSuperClass() { delegate.hasSuperClass() }
+        @Override String getSuperClassName() { delegate.superClassName }
+        @Override String[] getInterfaceNames() { delegate.interfaceNames }
+        @Override String[] getMemberClassNames() { delegate.memberClassNames }
+        @Override MergedAnnotations getAnnotations() { delegate.annotations }
+        @Override Set<String> getAnnotationTypes() { delegate.annotationTypes }
+        @Override Set<String> getMetaAnnotationTypes(String annotationName) { delegate.getMetaAnnotationTypes(annotationName) }
+        @Override boolean hasAnnotation(String annotationName) { delegate.hasAnnotation(annotationName) }
+        @Override boolean hasMetaAnnotation(String metaAnnotationName) { delegate.hasMetaAnnotation(metaAnnotationName) }
+        @Override boolean isAnnotated(String annotationName) { delegate.isAnnotated(annotationName) }
+        @Override Map<String, Object> getAnnotationAttributes(String annotationName) { delegate.getAnnotationAttributes(annotationName) }
+        @Override Map<String, Object> getAnnotationAttributes(String annotationName, boolean classValuesAsString) { delegate.getAnnotationAttributes(annotationName, classValuesAsString) }
+        @Override MultiValueMap<String, Object> getAllAnnotationAttributes(String annotationName) { delegate.getAllAnnotationAttributes(annotationName) }
+        @Override MultiValueMap<String, Object> getAllAnnotationAttributes(String annotationName, boolean classValuesAsString) { delegate.getAllAnnotationAttributes(annotationName, classValuesAsString) }
+        @Override boolean hasAnnotatedMethods(String annotationName) { delegate.hasAnnotatedMethods(annotationName) }
+        @Override Set<MethodMetadata> getAnnotatedMethods(String annotationName) { delegate.getAnnotatedMethods(annotationName) }
+        @Override Set<MethodMetadata> getDeclaredMethods() { delegate.declaredMethods }
     }
 
     private static boolean isConfigurationClassRegistered(BeanDefinitionRegistry registry, Class<?> configurationClass) {
