@@ -31,6 +31,48 @@ import org.grails.datastore.mapping.simple.SimpleMapDatastore
  */
 class FindAllByImplementerCoverageSpec extends Specification {
 
+    void 'multiple annotation join types are rejected for #signature'() {
+        given:
+        def loader = new GroovyClassLoader()
+
+        when:
+        loader.parseClass("""
+import grails.gorm.annotation.Entity
+import grails.gorm.services.Join
+import grails.gorm.services.Service
+import jakarta.persistence.criteria.JoinType
+@Entity
+class JoinTypeRecord {
+    String code
+    JoinTypeAuthor author
+}
+@Entity
+class JoinTypeAuthor {
+    String name
+}
+@Service(JoinTypeRecord)
+interface JoinTypeService {
+    @Join(value = 'author', type = [JoinType.INNER, JoinType.LEFT])
+    $signature
+}
+""")
+
+        then:
+        def exception = thrown(MultipleCompilationErrorsException)
+        exception.message.contains('Only one join type is allowed')
+
+        cleanup:
+        loader.close()
+
+        where:
+        signature << [
+            'List<JoinTypeRecord> findAllByCode(String code)',
+            'JoinTypeRecord findById(Long id)',
+            'JoinTypeRecord findByCode(String code)',
+            'Long countByCode(String code)'
+        ]
+    }
+
     @Issue('https://github.com/apache/grails-core/issues/17280')
     void 'operator-specific finder arguments execute through the public Data Service API'() {
         given:
@@ -65,6 +107,11 @@ class FindAllByImplementerCoverageSpec extends Specification {
         service.findAllByAgeNotInRangeAndCode(25..35, 'C', [max: 1])*.code == ['C']
         service.findByAgeNotInRangeAndCode(25..35, 'C').code == 'C'
         service.countByCreatorIsNullAndAgeNotInRange(25..35) == 1
+        service.findById(FinderRecord.findByCode('A').id).code == 'A'
+        service.findByIdAndCreatorNotIsNull(FinderRecord.findByCode('A').id) == null
+        service.findByIdAndCreatorNotIsNull(FinderRecord.findByCode('B').id).code == 'B'
+        service.getByIdAndCreatorNotIsNull(FinderRecord.findByCode('A').id) == null
+        service.findOneByIdAndCreatorNotIsNull(FinderRecord.findByCode('A').id) == null
 
         cleanup:
         datastore?.close()
@@ -603,6 +650,11 @@ interface FinderRecordView {
 
 @Service(FinderRecord)
 interface FinderRecordService {
+
+    FinderRecord findById(Long id)
+    FinderRecord findByIdAndCreatorNotIsNull(Long id)
+    FinderRecord getByIdAndCreatorNotIsNull(Long id)
+    FinderRecord findOneByIdAndCreatorNotIsNull(Long id)
 
     List<FinderRecord> findAllByCodeInList(Collection<String> codes)
     List<FinderRecord> findAllByCodeNotInList(Set<String> codes)
