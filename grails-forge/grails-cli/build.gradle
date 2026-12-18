@@ -15,6 +15,7 @@
  *  limitations under the License.
  */
 import java.util.jar.JarFile
+import java.util.regex.Pattern
 import java.util.zip.ZipFile
 
 import com.github.jengelman.gradle.plugins.shadow.tasks.ShadowJar
@@ -312,11 +313,13 @@ TaskProvider<Task> verifyBundledLicensesTask = tasks.register('verifyBundledLice
                     failures << "The $name of the shadow jar refers to $reference, which the shadow jar lacks."
                 }
             }
-            // the text of each license file that the jar keeps is part of its LICENSE as well, but only once
+            // the text of each license file that the jar keeps is part of its LICENSE as well, but only once: the whole
+            // text, between spaces or the ends of the LICENSE, as the transform compares them, and not a file without text
             final normalize = { String text -> text.replaceAll(/\s+/, ' ').trim().toUpperCase() }
             final license = normalize(files.LICENSE as String)
             jar.entries().toList().findAll { !it.directory && it.name ==~ /(?i)(META-INF\/)?licenses\/.+/ }.each { entry ->
-                if (license.count(normalize(jar.getInputStream(entry).getText('UTF-8'))) > 1) {
+                final text = normalize(jar.getInputStream(entry).getText('UTF-8'))
+                if (text && license.findAll(Pattern.compile('(?<![^ ])' + Pattern.quote(text) + '(?![^ ])')).size() > 1) {
                     failures << "The LICENSE of the shadow jar holds the text of $entry.name more than once."
                 }
             }

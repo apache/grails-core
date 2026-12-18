@@ -303,9 +303,19 @@ class GrailsShadowLicenseTransform implements Transformer {
         licenses = [:]
     }
 
+    /**
+     * Whether another license holds the whole text, between spaces or its ends, as normalize() leaves them, so that a
+     * text that a longer one only starts with, as licenses/MIT is of licenses/MIT-0, is not taken for part of it.
+     */
     private boolean isPartOfAnotherLicense(String normalizedLicense) {
+        if (!normalizedLicense) {
+            return false
+        }
+        List<Pattern> wholeTexts = getVariations(normalizedLicense).collect { String variation ->
+            Pattern.compile('(?<![^ ])' + Pattern.quote(variation) + '(?![^ ])')
+        }
         licenses.keySet().any { String other ->
-            other != normalizedLicense && getVariations(normalizedLicense).any { String variation -> other.contains(variation) }
+            other != normalizedLicense && wholeTexts.any { Pattern wholeText -> wholeText.matcher(other).find() }
         }
     }
 
