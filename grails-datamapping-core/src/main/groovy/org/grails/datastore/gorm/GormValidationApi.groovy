@@ -43,6 +43,7 @@ import org.grails.datastore.mapping.model.PersistentEntity
 import org.grails.datastore.mapping.model.config.GormProperties
 import org.grails.datastore.mapping.reflect.ClassUtils
 import org.grails.datastore.mapping.transactions.TransactionCapableDatastore
+import org.grails.datastore.mapping.validation.PropagatedBindingFieldError
 import org.grails.datastore.mapping.validation.ValidationErrors
 
 /**
@@ -185,7 +186,12 @@ class GormValidationApi<D> extends AbstractGormApi<D> {
             Errors errors = getErrors(instance)
 
             for (error in errors.allErrors) {
-                if (error instanceof FieldError) {
+                if (error instanceof PropagatedBindingFieldError) {
+                    PropagatedBindingFieldError propagated = (PropagatedBindingFieldError) error
+                    if (!propagated.importedDuringValidation && propagated.isStillActiveOn(instance)) {
+                        localErrors.addError(propagated)
+                    }
+                } else if (error instanceof FieldError) {
                     if (((FieldError) error).bindingFailure) {
                         localErrors.addError(error)
                     }

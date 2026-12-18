@@ -45,6 +45,7 @@ import org.grails.datastore.mapping.model.types.ToMany
 import org.grails.datastore.mapping.model.types.ToOne
 import org.grails.datastore.mapping.proxy.ProxyHandler
 import org.grails.datastore.mapping.reflect.EntityReflector
+import org.grails.datastore.mapping.validation.PropagatedBindingFieldError
 
 /**
  * A Validator that validates a {@link org.grails.datastore.mapping.model.PersistentEntity} against known constraints
@@ -148,8 +149,13 @@ class PersistentEntityValidator implements CascadingValidator, ConstrainedEntity
                     if (existingErrors != null && existingErrors.hasErrors()) {
                         for (FieldError error in existingErrors.fieldErrors) {
                             String path = "${propertyName}." + error.field
-                            if (isBindingFailureOrImported(error) && errors instanceof BindingResult) {
-                                importChildBindingFailure((BindingResult) errors, path, error, associatedObject)
+                            if (error instanceof PropagatedBindingFieldError) {
+                                if (errors instanceof BindingResult &&
+                                        ((PropagatedBindingFieldError) error).isStillActiveOn(associatedObject)) {
+                                    importChildBindingFailure((BindingResult) errors, path, error, associatedObject, propertyName)
+                                }
+                            } else if (error.bindingFailure && errors instanceof BindingResult) {
+                                importChildBindingFailure((BindingResult) errors, path, error, associatedObject, propertyName)
                             } else {
                                 errors.rejectValue(path, error.code, error.arguments, error.defaultMessage)
                             }
@@ -175,12 +181,8 @@ class PersistentEntityValidator implements CascadingValidator, ConstrainedEntity
         candidate instanceof Errors ? (Errors) candidate : null
     }
 
-    private static boolean isBindingFailureOrImported(FieldError error) {
-        error.bindingFailure || error instanceof ImportedBindingFieldError
-    }
-
     private static void importChildBindingFailure(BindingResult bindingResult, String relativePath,
-            FieldError childError, Object associatedObject) {
+            FieldError childError, Object associatedObject, String rootProperty) {
         String fullPath = bindingResult.nestedPath ? bindingResult.nestedPath + relativePath : relativePath
         if (hasFieldErrorForField(bindingResult, fullPath)) {
             return
@@ -193,16 +195,21 @@ class PersistentEntityValidator implements CascadingValidator, ConstrainedEntity
         Class<?> effectiveFieldType = resolvedFieldType != null ? resolvedFieldType : fallbackFieldType
         String[] parentCodes = resolveMessageCodesWithoutTraversal(bindingResult, errorCode, relativePath, effectiveFieldType)
         String[] codes = mergeFieldErrorCodes(parentCodes, childError.codes, errorCode, effectiveFieldType, fullPath)
-        // ImportedBindingFieldError keeps bindingFailure = false so subsequent validations refresh imported
-        // errors if the associated object is corrected or replaced, while still marking them for multi-level
-        // forwarding without reading or auto-growing rejected paths.
-        bindingResult.addError(new ImportedBindingFieldError(
+        // PropagatedBindingFieldError with importedDuringValidation = true and bindingFailure = false ensures
+        // subsequent validations refresh imported errors if the associated object is corrected or replaced, while
+        // still forwarding cleanly across non-cascading associations without reading or auto-growing rejected paths.
+        bindingResult.addError(new PropagatedBindingFieldError(
                 bindingResult.objectName,
                 fullPath,
                 childError.rejectedValue,
+                false,
                 codes,
                 childError.arguments,
-                childError.defaultMessage))
+                childError.defaultMessage,
+                associatedObject,
+                childError.field,
+                rootProperty,
+                true))
     }
 
     private static String[] resolveMessageCodesWithoutTraversal(BindingResult bindingResult, String errorCode,
@@ -408,14 +415,6 @@ class PersistentEntityValidator implements CascadingValidator, ConstrainedEntity
         false
     }
 
-    private static final class ImportedBindingFieldError extends FieldError {
-
-        ImportedBindingFieldError(String objectName, String field, Object rejectedValue,
-                String[] codes, Object[] arguments, String defaultMessage) {
-            super(objectName, field, rejectedValue, false, codes, arguments, defaultMessage)
-        }
-    }
-
     /**
      * Cascades validation to a one-to-many type relationship. Normally a collection such as a List or Set
      * each element in the association will also be validated.
@@ -516,8 +515,15 @@ class PersistentEntityValidator implements CascadingValidator, ConstrainedEntity
                 Errors existingChildErrors = retrieveErrors(associatedObject)
                 if (existingChildErrors != null && existingChildErrors.hasErrors()) {
                     for (FieldError childError : existingChildErrors.fieldErrors) {
-                        if (isBindingFailureOrImported(childError)) {
-                            importChildBindingFailure((BindingResult) errors, childError.field, childError, associatedObject)
+                        if (childError instanceof PropagatedBindingFieldError) {
+                            PropagatedBindingFieldError propagated = (PropagatedBindingFieldError) childError
+                            if (!propagated.importedDuringValidation &&
+                                    propagated.isStillActiveOn(associatedObject) &&
+                                    !(propagated.rootProperty && associatedEntity.getPropertyByName(propagated.rootProperty) instanceof Association)) {
+                                importChildBindingFailure((BindingResult) errors, childError.field, childError, associatedObject, propertyName)
+                            }
+                        } else if (childError.bindingFailure) {
+                            importChildBindingFailure((BindingResult) errors, childError.field, childError, associatedObject, propertyName)
                         }
                     }
                 }
