@@ -78,6 +78,8 @@ class DynamicFinderCoverageSpec extends Specification {
     void "a Not-negated clause inverts the underlying expression's criterion"() {
         expect:
         DynamicFinderThing.findAllByNameNot('Alice')*.name.sort() == ['Bob', 'Charlie']
+        DynamicFinderThing.findAllByAgeNot('25')*.name.sort() == ['Alice', 'Charlie']
+        DynamicFinderThing.findAllByAgeNotBetween('26', '34')*.name.sort() == ['Bob', 'Charlie']
         DynamicFinderThing.findAllByAgeNotInRange(26..34)*.name.sort() == ['Bob', 'Charlie']
         DynamicFinderThing.findAllByTitleIsNotNullAndAgeNotInRange(26..34, [sort: 'age', max: 1])*.name == ['Bob']
     }

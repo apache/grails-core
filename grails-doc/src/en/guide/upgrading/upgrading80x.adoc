@@ -5025,7 +5025,7 @@ interface ItemService {
 }
 ----
 
-This is a source-compilation compatibility change for Data Service declarations; it does not change the argument conversion performed by direct domain-class dynamic finder calls.
+The parameter validation changes above affect source compilation of Data Service declarations. Shared runtime finder handling also changes for both Data Services and direct domain-class dynamic finder calls: identity expressions resolve the mapped identifier's property name and type rather than an injected `Long id` property. With a custom `String code` identifier mapped using `id name: 'code', generator: 'assigned'`, `Record.findByIdAndPayloadIsNotNull('NAMED-1')` now queries `code` and returns the matching record with a non-null payload instead of failing numeric conversion. This also applies to negated identity predicates such as `findByIdNotOrPayloadIsNotNull`, collection predicates such as `findAllByIdInList`, and compound range predicates such as `findAllByPayloadIsNotNullAndIdInRange` and `findAllByPayloadIsNotNullAndIdNotInRange`. Range arguments remain ranges, and negation and the other predicates are preserved. No compatibility setting restores conversion through the injected `id` property; pass values appropriate for the mapped identifier.
 
 [[java25-memory-upgrade]]
 

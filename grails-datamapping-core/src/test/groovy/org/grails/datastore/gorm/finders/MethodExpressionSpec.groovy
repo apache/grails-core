@@ -416,7 +416,7 @@ class MethodExpressionSpec extends Specification {
         thrown(IllegalArgumentException)
     }
 
-    void "InRange convertArguments is a no-op, trusting setArguments already validated the Range"() {
+    void "InRange convertArguments preserves the validated Range"() {
         given:
         MethodExpression expression = new MethodExpression.InRange('age')
         def range = 1..10
@@ -536,6 +536,7 @@ class MethodExpressionSpec extends Specification {
         MethodExpression.Equal     | 'NAMED-1'
         MethodExpression.InList    | ['NAMED-1']
         MethodExpression.NotInList | ['NAMED-1']
+        MethodExpression.InRange   | 'A'..'C'
     }
 
     void "convertArguments is a no-op when the property cannot be resolved at all"() {
