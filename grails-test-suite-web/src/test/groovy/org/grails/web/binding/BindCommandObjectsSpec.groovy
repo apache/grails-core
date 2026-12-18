@@ -415,6 +415,160 @@ class BindCommandObjectsSpec extends Specification implements ControllerUnitTest
         then: 'the parent-specific override takes precedence'
         messageSource.getMessage(fieldError, Locale.ENGLISH) == 'Parent integer required'
     }
+
+    void 'cascading validation does not resurrect stale imported errors from an un-revalidated intermediate parent'() {
+        given:
+        mockDomains(IndexedChildDomain, NonCascadingParentDomain, CascadingGrandDomain)
+        def child = new IndexedChildDomain(integerAmount: 7)
+        DataBindingUtils.bindObjectToInstance(child, [integerAmount: 'abc'], ['integerAmount'], [], null)
+        def parent = new NonCascadingParentDomain(child: child)
+        def grand = new CascadingGrandDomain(parent: parent)
+
+        expect: 'initial validation fails on both parent and grand'
+        !parent.validate()
+        parent.errors.hasFieldErrors('child.integerAmount')
+        !grand.validate()
+        grand.errors.hasFieldErrors('parent.child.integerAmount')
+
+        when: 'child is fixed and grand is validated without revalidating parent'
+        DataBindingUtils.bindObjectToInstance(child, [integerAmount: '42'], ['integerAmount'], [], null)
+        boolean grandValidAfterFix = grand.validate()
+
+        then: 'grand validation succeeds without stale imported parent error'
+        grandValidAfterFix
+        !grand.hasErrors()
+
+        when: 'child fails again, parent caches imported error, and parent.child is replaced before grand validates'
+        DataBindingUtils.bindObjectToInstance(child, [integerAmount: 'bad'], ['integerAmount'], [], null)
+        assert !parent.validate()
+        parent.child = new IndexedChildDomain(integerAmount: 99)
+        boolean grandValidAfterReplace = grand.validate()
+
+        then: 'grand validation succeeds with the replacement child'
+        grandValidAfterReplace
+        !grand.hasErrors()
+    }
+
+    void 'newly inserted SortedSet element records conversion failure against its final sorted position only'() {
+        given:
+        mockDomains(RankedOrderLineDomain, SortedSetOrderDomain)
+        def existingValid = new RankedOrderLineDomain(rank: 2, quantity: 5)
+        def order = new SortedSetOrderDomain(lines: new TreeSet([existingValid]))
+
+        when: 'a lower-ranked invalid element is inserted ahead of the existing element'
+        DataBindingUtils.bindObjectToInstance(
+                order,
+                ['lines[0]': [rank: 1, quantity: '3000000000']],
+                ['lines.rank', 'lines.quantity'],
+                [],
+                null)
+        boolean valid = order.validate()
+
+        then: 'only index 0 (the newly inserted rank-1 element) reports the failure'
+        !valid
+        order.lines.size() == 2
+        order.lines[0].rank == 1
+        order.lines[1].is(existingValid)
+        order.errors.fieldErrors.size() == 1
+        order.errors.hasFieldErrors('lines[0].quantity')
+        !order.errors.hasFieldErrors('lines[1].quantity')
+        order.errors.getFieldError('lines[0].quantity').rejectedValue == '3000000000'
+
+        when: 'the invalid element is corrected and the order is revalidated'
+        DataBindingUtils.bindObjectToInstance(order.lines[0], [quantity: '4'], ['quantity'], [], null)
+        boolean validAfterFix = order.validate()
+
+        then: 'validation passes with no residual errors'
+        validAfterFix
+        !order.hasErrors()
+    }
+
+    void 'multiple newly inserted SortedSet elements qualify errors against their final sorted positions'() {
+        given:
+        mockDomains(RankedOrderLineDomain, SortedSetOrderDomain)
+        def existingMiddle = new RankedOrderLineDomain(rank: 2, quantity: 5)
+        def order = new SortedSetOrderDomain(lines: new TreeSet([existingMiddle]))
+
+        when: 'an invalid rank-3 element and a valid rank-1 element are bound together'
+        DataBindingUtils.bindObjectToInstance(
+                order,
+                ['lines[0]': [rank: 3, quantity: 'bad'], 'lines[1]': [rank: 1, quantity: '7']],
+                ['lines.rank', 'lines.quantity'],
+                [],
+                null)
+        boolean valid = order.validate()
+
+        then: 'only index 2 (rank 3) has a field error'
+        !valid
+        order.lines.collect { it.rank } == [1, 2, 3]
+        order.errors.fieldErrors.size() == 1
+        order.errors.hasFieldErrors('lines[2].quantity')
+        !order.errors.hasFieldErrors('lines[0].quantity')
+        !order.errors.hasFieldErrors('lines[1].quantity')
+    }
+
+    void 'non-indexed overflow on a Validateable child fails parent validation and clears once corrected'() {
+        given:
+        Locale previousLocale = Locale.default
+        Locale.default = Locale.US
+        def parent = new ValidateableDoubleParentCommand(child: new ValidateableDoubleChildCommand(amount: 7d))
+
+        when: 'a Double overflow string is bound to the nested Validateable child'
+        DataBindingUtils.bindObjectToInstance(parent, [child: [amount: '1E400']], ['child.amount'], [], null)
+        boolean validAfterOverflow = parent.validate()
+
+        then: 'parent and child both record the binding failure even though child.amount stayed 7d'
+        !validAfterOverflow
+        parent.child.amount == 7d
+        parent.errors.hasFieldErrors('child.amount')
+        parent.child.errors.hasFieldErrors('amount')
+
+        when: 'the child is rebound with a valid value and parent is revalidated'
+        DataBindingUtils.bindObjectToInstance(parent.child, [amount: '50'], ['amount'], [], null)
+        boolean validAfterFix = parent.validate()
+
+        then: 'parent validation succeeds and clears the propagated binding error'
+        validAfterFix
+        !parent.hasErrors()
+        !parent.child.hasErrors()
+
+        when: 'the child fails again and is replaced by a valid child'
+        DataBindingUtils.bindObjectToInstance(parent, [child: [amount: '1E400']], ['child.amount'], [], null)
+        assert !parent.validate()
+        parent.child = new ValidateableDoubleChildCommand(amount: 25d)
+        boolean validAfterReplace = parent.validate()
+
+        then: 'parent validation succeeds after child replacement'
+        validAfterReplace
+        !parent.hasErrors()
+
+        cleanup:
+        Locale.default = previousLocale
+    }
+
+    void 'correcting an indexed domain child clears the propagated binding failure on its web-bound parent'() {
+        given:
+        mockDomains(OrderLineDomain, OrderDomain)
+        def order = new OrderDomain(lines: [new OrderLineDomain(quantity: 1)])
+
+        when: 'binding fails on an indexed domain child through the parent'
+        DataBindingUtils.bindObjectToInstance(order, ['lines[0]': [quantity: 'abc']], ['lines.quantity'], [], null)
+        boolean validBefore = order.validate()
+
+        then: 'parent validation fails on lines[0].quantity'
+        !validBefore
+        order.errors.hasFieldErrors('lines[0].quantity')
+        order.lines[0].errors.hasFieldErrors('quantity')
+
+        when: 'the child is rebound with a valid value and parent is revalidated'
+        DataBindingUtils.bindObjectToInstance(order.lines[0], [quantity: '5'], ['quantity'], [], null)
+        boolean validAfter = order.validate()
+
+        then: 'parent validation succeeds with no lingering binding error'
+        validAfter
+        !order.hasErrors()
+        !order.lines[0].hasErrors()
+    }
 }
 
 @Artefact('Controller')
@@ -546,6 +700,64 @@ class GrandNonCascadingDomain {
 
     static constraints = {
         parent nullable: true
+    }
+}
+
+@Entity
+class CascadingGrandDomain {
+    NonCascadingParentDomain parent
+
+    static constraints = {
+        parent nullable: true
+    }
+}
+
+@Entity
+class RankedOrderLineDomain implements Comparable<RankedOrderLineDomain> {
+    Integer rank
+    Integer quantity
+
+    static belongsTo = [order: SortedSetOrderDomain]
+
+    static constraints = {
+        rank nullable: false
+        quantity min: 1
+        order nullable: true
+    }
+
+    @Override
+    int compareTo(RankedOrderLineDomain other) {
+        int cmp = (this.rank ?: 0) <=> (other?.rank ?: 0)
+        cmp != 0 ? cmp : System.identityHashCode(this) <=> System.identityHashCode(other)
+    }
+}
+
+@Entity
+class SortedSetOrderDomain {
+    SortedSet<RankedOrderLineDomain> lines = new TreeSet<>()
+
+    static hasMany = [lines: RankedOrderLineDomain]
+
+    static constraints = {
+        lines nullable: true
+    }
+}
+
+class ValidateableDoubleChildCommand implements Validateable {
+    Double amount
+
+    static constraints = {
+        amount nullable: false
+    }
+}
+
+class ValidateableDoubleParentCommand implements Validateable {
+    ValidateableDoubleChildCommand child
+
+    static constraints = {
+        child nullable: true, validator: { ValidateableDoubleChildCommand c ->
+            c == null || c.amount == null || c.amount <= 100d
+        }
     }
 }
 

@@ -33,6 +33,7 @@ import grails.databinding.DataBinder
 import grails.databinding.DataBindingSource
 import grails.databinding.SimpleMapDataBindingSource
 import grails.databinding.converters.ValueConverter
+import grails.databinding.errors.BindingError
 import grails.databinding.events.DataBindingListener
 import grails.databinding.events.DataBindingListenerAdapter
 import grails.util.Holders
@@ -774,6 +775,56 @@ class DataBindingUtilsSpec extends Specification {
 
         cleanup:
         context.close()
+    }
+
+    void 'test direct GrailsWebDataBinder bind on plain bean rethrows indexed conversion failure without accessible error destination'() {
+        given:
+        def binder = new GrailsWebDataBinder(null)
+        def plain = new PlainIndexedCommand()
+
+        when:
+        binder.bind(plain, new SimpleMapDataBindingSource(['amounts[0]': 'abc', note: 'saved']), ['amounts', 'note'])
+
+        then:
+        Exception e = thrown(Exception)
+        e instanceof NumberFormatException || e.cause instanceof NumberFormatException
+    }
+
+    void 'test direct GrailsWebDataBinder bind on error-aware parent with nested plain bean captures and propagates indexed conversion failure'() {
+        given:
+        def binder = new GrailsWebDataBinder(null)
+        def parent = new ErrorAwareParentCommand()
+
+        when:
+        binder.bind(parent, new SimpleMapDataBindingSource([child: ['amounts[0]': 'abc', note: 'saved']]), ['child.amounts', 'child.note'])
+
+        then:
+        noExceptionThrown()
+        parent.child.note == 'saved'
+        parent.errors != null
+        parent.errors.hasFieldErrors('child.amounts[0]')
+    }
+
+    void 'test direct GrailsWebDataBinder bind on plain bean with external listener captures indexed conversion failure'() {
+        given:
+        def binder = new GrailsWebDataBinder(null)
+        def plain = new PlainIndexedCommand()
+        def reportedErrors = []
+        def listener = new DataBindingListenerAdapter() {
+            @Override
+            void bindingError(BindingError error, Object errors) {
+                reportedErrors << error
+            }
+        }
+
+        when:
+        binder.bind(plain, new SimpleMapDataBindingSource(['amounts[0]': 'abc', note: 'saved']), listener)
+
+        then:
+        noExceptionThrown()
+        reportedErrors.size() == 1
+        reportedErrors[0].propertyName == 'amounts[0]'
+        reportedErrors[0].rejectedValue == 'abc'
     }
 
     private static StaticApplicationContext createContext(Map<String, Object> beans) {

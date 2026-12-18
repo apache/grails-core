@@ -297,7 +297,7 @@ class SimpleDataBinder implements DataBinder {
                                 try {
                                     processIndexedProperty(obj, metaProperty, descriptor, val, source, listener, errors)
                                 } catch (Exception e) {
-                                    if (listener == null) {
+                                    if (!shouldCaptureIndexedBindingError(obj, listener, errors)) {
                                         throw e
                                     }
                                     addBindingError(obj, descriptor.toString(), val, e, listener, errors)
@@ -842,6 +842,10 @@ class SimpleDataBinder implements DataBinder {
             def error = new SimpleBindingError(obj, propName, propertyValue, e.cause ?: e)
             listener.bindingError(error, errors)
         }
+    }
+
+    protected boolean shouldCaptureIndexedBindingError(Object obj, DataBindingListener listener, Object errors) {
+        listener != null
     }
 
     private void addElementsToCollection(obj, String collectionPropertyName, Collection collection, boolean removeExistingElements = false) {
