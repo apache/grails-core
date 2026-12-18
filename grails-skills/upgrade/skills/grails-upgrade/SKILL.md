@@ -1940,6 +1940,15 @@ Since 8.0.0, work started during a request, such as `task { }`, a subscriber of 
 - Jackson 2.23.1 and 3.3.1 fail on JSON bytes that encode a character in more bytes than UTF-8 allows, such as `C0 AF` for `/`, or a code point above `U+10FFFF`. Jackson 2.22.4 and 3.2.4, which Grails 8.0.1 manages, read them in a string value; in a property name Jackson 2.22.4 read them too, and Jackson 3.2.4 already failed with a `StreamReadException`. Only JSON that the application reads with Jackson, with a mapper of its own, the `JsonMapper` that Spring Boot configures, or through a library, is affected. Grails binds JSON requests with a parser of its own.
 - Jackson 3 throws a `StreamReadException`, also when it reads such a string into a property of a bean. Jackson 2 throws a `JsonParseException`, which an `ObjectMapper` that reads such a string into a property of a bean wraps in a `JsonMappingException`, as it already did for other invalid UTF-8; `JsonProcessingException` covers both.
 
+## Jackson 3.3: `NON_DEFAULT` on a class writes `null`
+
+- With `@JsonInclude(JsonInclude.Include.NON_DEFAULT)` on a class, Jackson 3.3.1 writes a property that is `null` where an instance made with the default constructor has a value, as Jackson 2 does; Jackson 3.2.4, which Grails 8.0.1 manages, left it out. A class with `String name = "x"` gives `{"name":null}` for an instance whose `name` is `null`, where 3.2.4 gave `{}`. `NON_DEFAULT` on a property, or as the default inclusion of a `JsonMapper`, writes the same as before. Only JSON that the application writes with Jackson 3 is affected; the Grails JSON converters and JSON views do not use Jackson.
+
+## MongoDB driver 5.16: `ConnectionString.toString()` hides credentials
+
+- Since MongoDB driver 5.15.0, `ConnectionString.toString()` replaces the user name, the password and every option value with `<hidden>` and writes option names in lower case; driver 5.12.0, which Grails 8.0.1 manages, returned the string as given. GORM passes the `ConnectionString` itself to the driver, so its connections are not affected.
+- Code that turns a `ConnectionString` into a string to connect with or to pass to another client should call `getConnectionString()`, which returns the string as given.
+
 # After the Upgrade
 
 ## Verification Checklist
