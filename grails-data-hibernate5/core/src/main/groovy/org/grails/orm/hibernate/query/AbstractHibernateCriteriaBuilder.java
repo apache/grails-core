@@ -1851,8 +1851,8 @@ public abstract class AbstractHibernateCriteriaBuilder extends GroovyObjectSuppo
      * the elements of such a collection from the columns of a left join of the collection at the given path that
      * it does not fetch. Whether the left join of an order fetches its collection is what this method decides, so
      * such a collection is left out, and the left joins of the orders of the scroll that join collections of the
-     * same class either all fetch their collections or none does. A collection that an alias of the criteria
-     * joins with a left join without a restriction is fetched too, whatever fetch mode the query requests for it.
+     * same class either all fetch their collections or none does. A collection that the criteria join with a left
+     * join without a restriction is fetched too, whatever fetch mode the query requests for it.
      */
     private boolean fetchesCollectionOfSameClass(String associationPath) {
         PersistentEntity elements = getCollectionElements(associationPath);
@@ -1868,9 +1868,10 @@ public abstract class AbstractHibernateCriteriaBuilder extends GroovyObjectSuppo
     }
 
     /**
-     * Returns the paths from the queried class of the associations that the aliases of the criteria join with a
-     * left join that has neither a restriction nor a with-clause, whichever method made the alias, also one of the
-     * <code>createAlias</code> methods of the Hibernate criteria. Hibernate fetches a collection through such a join.
+     * Returns the paths from the queried class of the associations that the criteria join with a left join that
+     * has neither a restriction nor a with-clause, whichever method made the join, also one of the
+     * <code>createAlias</code> or <code>createCriteria</code> methods of the Hibernate criteria, with or without an
+     * alias. Hibernate fetches a collection through such a join.
      */
     private List<String> findUnrestrictedLeftJoins() {
         List<String> paths = new ArrayList<>();
@@ -1878,12 +1879,40 @@ public abstract class AbstractHibernateCriteriaBuilder extends GroovyObjectSuppo
                 ((CriteriaImpl) criteria).iterateSubcriteria() : Collections.emptyIterator();
         while (joins.hasNext()) {
             CriteriaImpl.Subcriteria join = joins.next();
-            String path = join.getAlias() != null ? GrailsHibernateUtil.getJoinPath(criteria, join.getAlias()) : null;
+            String path = getJoinPath(join);
             if (path != null && join.getJoinType() == org.hibernate.sql.JoinType.LEFT_OUTER_JOIN && join.getWithClause() == null && !join.hasRestriction()) {
                 paths.add(path);
             }
         }
         return paths;
+    }
+
+    /**
+     * Returns the path from the queried class of the association that a join of the criteria joins, as Hibernate
+     * reads it: a join without an alias, which the <code>createCriteria</code> methods of the Hibernate criteria
+     * make, joins its path from the join whose alias the path starts with, or else from the criteria that made it.
+     */
+    private String getJoinPath(CriteriaImpl.Subcriteria join) {
+        if (join.getAlias() != null) {
+            return GrailsHibernateUtil.getJoinPath(criteria, join.getAlias());
+        }
+        String path = join.getPath();
+        int dot = path.indexOf('.');
+        if (dot > 0) {
+            String qualifier = path.substring(0, dot);
+            if (qualifier.equals(criteria.getAlias())) {
+                return path.substring(dot + 1);
+            }
+            String qualified = GrailsHibernateUtil.getJoinPath(criteria, qualifier);
+            if (qualified != null) {
+                return qualified + path.substring(dot);
+            }
+        }
+        if (!(join.getParent() instanceof CriteriaImpl.Subcriteria)) {
+            return path;
+        }
+        String parentPath = getJoinPath((CriteriaImpl.Subcriteria) join.getParent());
+        return parentPath != null ? parentPath + '.' + path : null;
     }
 
     /**

@@ -192,6 +192,46 @@ class AssociationSortReplacedJoinSpec extends Specification {
         true         | "createAlias('reserves', LEFT_JOIN) and join('players')"             | { createAlias('reserves', 'r', CriteriaSpecification.LEFT_JOIN); join('players'); order('players.name') }                  || [C_ROSTER, A_ROSTER, B_ROSTER]
         false        | "createAlias('reserves', LEFT_OUTER_JOIN, null) and join('players')" | { createAlias('reserves', 'r', org.hibernate.sql.JoinType.LEFT_OUTER_JOIN, null); join('players'); order('players.name') } || [A_ROSTER, B_ROSTER]
         true         | "createAlias('reserves', LEFT_OUTER_JOIN, null) and join('players')" | { createAlias('reserves', 'r', org.hibernate.sql.JoinType.LEFT_OUTER_JOIN, null); join('players'); order('players.name') } || [C_ROSTER, A_ROSTER, B_ROSTER]
+        false        | "createCriteria('reserves', LEFT_OUTER_JOIN) and join('players')"    | { createCriteria('reserves', org.hibernate.sql.JoinType.LEFT_OUTER_JOIN); join('players'); order('players.name') }         || [A_ROSTER, B_ROSTER]
+        true         | "createCriteria('reserves', LEFT_OUTER_JOIN) and join('players')"    | { createCriteria('reserves', org.hibernate.sql.JoinType.LEFT_OUTER_JOIN); join('players'); order('players.name') }         || [C_ROSTER, A_ROSTER, B_ROSTER]
+    }
+
+    void 'with the setting #leftJoinSort, a scroll with #join sorted through the players fills the reserves of the bench with the reserves'() {
+        given: 'two lineups with a player and a bench with a reserve each, and a lineup with a bench with a reserve only'
+        startDatastore(leftJoinSort)
+        ReplacedJoinSortLineup.withTransaction {
+            new ReplacedJoinSortLineup(name: 'A', bench: bench('a-reserve')).addToPlayers(name: 'a-player').save(failOnError: true)
+            new ReplacedJoinSortLineup(name: 'B', bench: bench('b-reserve')).addToPlayers(name: 'b-player').save(failOnError: true)
+            new ReplacedJoinSortLineup(name: 'C', bench: bench('c-reserve')).save(failOnError: true, flush: true)
+        }
+
+        when: 'the lineups are scrolled, sorted by the names of their players'
+        final rows = ReplacedJoinSortLineup.withNewSession {
+            final List<Map> scrolled = []
+            final cursor = ReplacedJoinSortLineup.createCriteria().scroll(criteria)
+            try {
+                while (cursor.next()) {
+                    final lineup = (ReplacedJoinSortLineup) cursor.get(0)
+                    scrolled << [lineup: lineup.name, players: lineup.players*.name.sort(), reserves: lineup.bench.reserves*.name.sort()]
+                }
+            }
+            finally {
+                cursor.close()
+            }
+            scrolled
+        }
+
+        then: 'the reserves of the bench of each lineup hold its reserves, not its players'
+        rows == expected
+
+        where:
+        leftJoinSort | join                                                                      | criteria                                                                                                                                                                                    || expected
+        false        | "createCriteria('bench') and createCriteria('reserves') of its join"      | { createCriteria('bench', org.hibernate.sql.JoinType.LEFT_OUTER_JOIN).createCriteria('reserves', org.hibernate.sql.JoinType.LEFT_OUTER_JOIN); join('players'); order('players.name') }      || [A_LINEUP, B_LINEUP]
+        true         | "createCriteria('bench') and createCriteria('reserves') of its join"      | { createCriteria('bench', org.hibernate.sql.JoinType.LEFT_OUTER_JOIN).createCriteria('reserves', org.hibernate.sql.JoinType.LEFT_OUTER_JOIN); join('players'); order('players.name') }      || [C_LINEUP, A_LINEUP, B_LINEUP]
+        false        | "createCriteria('this.bench') and createCriteria('reserves') of its join" | { createCriteria('this.bench', org.hibernate.sql.JoinType.LEFT_OUTER_JOIN).createCriteria('reserves', org.hibernate.sql.JoinType.LEFT_OUTER_JOIN); join('players'); order('players.name') } || [A_LINEUP, B_LINEUP]
+        true         | "createCriteria('this.bench') and createCriteria('reserves') of its join" | { createCriteria('this.bench', org.hibernate.sql.JoinType.LEFT_OUTER_JOIN).createCriteria('reserves', org.hibernate.sql.JoinType.LEFT_OUTER_JOIN); join('players'); order('players.name') } || [C_LINEUP, A_LINEUP, B_LINEUP]
+        false        | "createAlias('bench', 'b', LEFT_JOIN) and createCriteria('b.reserves')"   | { createAlias('bench', 'b', CriteriaSpecification.LEFT_JOIN); createCriteria('b.reserves', org.hibernate.sql.JoinType.LEFT_OUTER_JOIN); join('players'); order('players.name') }            || [A_LINEUP, B_LINEUP]
+        true         | "createAlias('bench', 'b', LEFT_JOIN) and createCriteria('b.reserves')"   | { createAlias('bench', 'b', CriteriaSpecification.LEFT_JOIN); createCriteria('b.reserves', org.hibernate.sql.JoinType.LEFT_OUTER_JOIN); join('players'); order('players.name') }            || [C_LINEUP, A_LINEUP, B_LINEUP]
     }
 
     void 'with the setting #leftJoinSort, a scroll with #join sorted through the #sorted fills each collection with all of its own elements'() {
@@ -227,6 +267,9 @@ class AssociationSortReplacedJoinSpec extends Specification {
     private static final Map A_ROSTER = [roster: 'A', players: ['a-player'], reserves: ['a-reserve']]
     private static final Map B_ROSTER = [roster: 'B', players: ['b-player'], reserves: ['b-reserve']]
     private static final Map C_ROSTER = [roster: 'C', players: [], reserves: ['c-reserve']]
+    private static final Map A_LINEUP = [lineup: 'A', players: ['a-player'], reserves: ['a-reserve']]
+    private static final Map B_LINEUP = [lineup: 'B', players: ['b-player'], reserves: ['b-reserve']]
+    private static final Map C_LINEUP = [lineup: 'C', players: [], reserves: ['c-reserve']]
     private static final Map A_TO_READ = [squad: 'A', initialized: false, members: ['a1', 'a2']]
     private static final Map A_READ = [squad: 'A', initialized: true, members: ['a1', 'a2']]
     private static final Map B_TO_READ = [squad: 'B', initialized: false, members: ['b1']]
@@ -235,7 +278,7 @@ class AssociationSortReplacedJoinSpec extends Specification {
     private void startDatastore(boolean leftJoinSort) {
         datastore = new HibernateDatastore([(Settings.SETTING_DB_CREATE): 'create-drop', 'grails.gorm.leftJoinAssociationSort': leftJoinSort],
                 ReplacedJoinSortClub, ReplacedJoinSortTeam, ReplacedJoinSortSquad, ReplacedJoinSortMember, ReplacedJoinSortBadge, ReplacedJoinSortContract,
-                ReplacedJoinSortRoster, ReplacedJoinSortPlayer)
+                ReplacedJoinSortRoster, ReplacedJoinSortPlayer, ReplacedJoinSortLineup, ReplacedJoinSortBench, ReplacedJoinSortLineupPlayer)
     }
 
     private static void saveSquads() {
@@ -287,6 +330,10 @@ class AssociationSortReplacedJoinSpec extends Specification {
             default:
                 throw new IllegalArgumentException("Unknown query: ${query}")
         }
+    }
+
+    private static ReplacedJoinSortBench bench(String reserve) {
+        new ReplacedJoinSortBench(name: "bench-${reserve}").addToReserves(name: reserve).save(failOnError: true)
     }
 
     private static ReplacedJoinSortMember member(String name, boolean contract) {
@@ -367,4 +414,38 @@ class ReplacedJoinSortBadge {
 class ReplacedJoinSortContract {
 
     String name
+}
+
+@Entity
+class ReplacedJoinSortLineup {
+
+    String name
+    // declared before the bench, so that Hibernate joins the players before the reserves of the bench
+    Set<ReplacedJoinSortLineupPlayer> players
+    ReplacedJoinSortBench bench
+
+    static hasMany = [players: ReplacedJoinSortLineupPlayer]
+    static mappedBy = [players: 'lineup']
+}
+
+@Entity
+class ReplacedJoinSortBench {
+
+    String name
+
+    static hasMany = [reserves: ReplacedJoinSortLineupPlayer]
+    static mappedBy = [reserves: 'bench']
+}
+
+@Entity
+class ReplacedJoinSortLineupPlayer {
+
+    String name
+    ReplacedJoinSortLineup lineup
+    ReplacedJoinSortBench bench
+
+    static constraints = {
+        lineup(nullable: true)
+        bench(nullable: true)
+    }
 }
