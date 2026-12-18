@@ -98,7 +98,8 @@ public class DefaultGroovyPageLocator implements GroovyPageLocator, ResourceLoad
 
     public GroovyPageScriptSource findPage(final String uri) {
         if (reachesAboveRoot(uri)) {
-            return null;
+            // A binary plugin's project directory checks the URI as its file system reads it.
+            return findPageInPluginProjectDirectories(uri);
         }
         GroovyPageScriptSource scriptSource = findResourceScriptSource(uri);
         if (scriptSource == null) {
@@ -129,14 +130,15 @@ public class DefaultGroovyPageLocator implements GroovyPageLocator, ResourceLoad
         String contextPath = resolveContextPath(pluginName, uri, binding);
         String fullURI = GrailsResourceUtils.appendPiecesForUri(contextPath, uri);
 
-        if (pluginManager != null && !uriReachesAboveRoot) {
+        if (pluginManager != null) {
             GrailsPlugin grailsPlugin = pluginManager.getGrailsPlugin(pluginName);
             if (grailsPlugin instanceof BinaryGrailsPlugin) {
                 BinaryGrailsPlugin binaryGrailsPlugin = (BinaryGrailsPlugin) grailsPlugin;
                 if (binaryGrailsPlugin.getProjectDirectory() != null) {
+                    // The project directory checks the URI as its file system reads it.
                     scriptSource = resolveViewInPluginProjectDirectory(binaryGrailsPlugin, uri);
                 }
-                else {
+                else if (!uriReachesAboveRoot) {
                     scriptSource = resolveViewInBinaryPlugin(binaryGrailsPlugin, uri);
                 }
             }
@@ -208,8 +210,8 @@ public class DefaultGroovyPageLocator implements GroovyPageLocator, ResourceLoad
             }
         }
 
-        if (scriptSource == null && !uriReachesAboveRoot) {
-            scriptSource = findBinaryScriptSource(uri);
+        if (scriptSource == null) {
+            scriptSource = uriReachesAboveRoot ? findPageInPluginProjectDirectories(uri) : findBinaryScriptSource(uri);
         }
 
         return scriptSource;
@@ -276,12 +278,36 @@ public class DefaultGroovyPageLocator implements GroovyPageLocator, ResourceLoad
     }
 
     /**
+     * Looks a URI up as a file in the views directory of each binary plugin that has a project directory, for a URI
+     * that {@link #reachesAboveRoot(String)} refuses everywhere else: the project directory checks it as its file
+     * system reads it.
+     */
+    private GroovyPageScriptSource findPageInPluginProjectDirectories(String uri) {
+        if (pluginManager == null) {
+            return null;
+        }
+        List<GrailsPlugin> allPlugins = Arrays.asList(pluginManager.getAllPlugins());
+        Collections.reverse(allPlugins);
+        for (GrailsPlugin plugin : allPlugins) {
+            if (plugin instanceof BinaryGrailsPlugin && ((BinaryGrailsPlugin) plugin).getProjectDirectory() != null) {
+                GroovyPageScriptSource scriptSource = resolveViewInPluginProjectDirectory((BinaryGrailsPlugin) plugin, uri);
+                if (scriptSource != null) {
+                    return scriptSource;
+                }
+            }
+        }
+        return null;
+    }
+
+    /**
      * Looks a URI up as a file in the views directory of a binary plugin's project directory. The file system reads
-     * the URI as given, with {@code /} as its only separator on Unix, so the URI is checked here as it reads it,
-     * whatever {@link #reachesAboveRoot(String)} checks for a subclass whose own search paths read the URI otherwise.
+     * the URI as given, with {@code /} as its only separator on Unix and with {@code /} and {@code \} on Windows, so
+     * the URI is checked here as it reads it, whatever {@link #reachesAboveRoot(String)} checks for a subclass whose
+     * own search paths read the URI otherwise.
      */
     private GroovyPageScriptSource resolveViewInPluginProjectDirectory(BinaryGrailsPlugin binaryPlugin, String uri) {
-        if (hasParentSegment(uri)) {
+        String[] segments = File.separatorChar == '\\' ? SEPARATORS.split(uri) : uri.split("/");
+        if (climbsAboveStart(segments)) {
             return null;
         }
         File projectDirectory = binaryPlugin.getProjectDirectory();
@@ -357,10 +383,20 @@ public class DefaultGroovyPageLocator implements GroovyPageLocator, ResourceLoad
     }
 
     /**
-     * Whether a page URI reaches above the directory it is looked up in. A URI may use {@code ..} to name a page elsewhere in the application, such as
-     * {@code /book/../shared/main}, but a URI such as {@code /../main} names no page. Nor does a URI that contains
-     * {@code %}, or one that a resource loader would read as a location of its own, such as {@code file:/x} or
-     * {@code classpath:x}, rather than as a path in the application.
+     * Whether a page URI reaches above the directory it is looked up in. A URI may use {@code ..} to name a page
+     * elsewhere in the application, such as {@code /book/../shared/main}, but a URI such as {@code /../main} names no
+     * page. Nor does a URI that contains {@code %}, or one that a resource loader would read as a location of its own,
+     * such as {@code file:/x} or {@code classpath:x}, rather than as a path in the application.
+     *
+     * <p>Where GSPs are loaded from the file system (in development, when {@code grails.gsp.view.dir} is set, or in
+     * a WAR with GSP reloading enabled), the resource loader resolves {@code ..} on the file system, so such a URI
+     * could make any {@code .gsp} file the process can read render, and run. So could {@code %2e%2e}: the loader
+     * decodes percent escapes when it opens a {@code file:} resource, so it reads {@code %2e%2e} as {@code ..} and
+     * {@code %2f} as {@code /}. A URI that is a location, such as one that starts with {@code /WEB-INFfile:} or
+     * {@code /grails-app/views/classpath:}, named a file anywhere on disk or on the class path wherever GSPs are
+     * loaded from, since the application context, which is always among the loaders, reads it as a location once the
+     * view location prefix is removed. A view, template or layout name taken from a request gave that choice to
+     * whoever sent the request.</p>
      *
      * <p>The URI is checked as given and, where {@link #removesViewLocationPrefixes()}, with its view location
      * prefixes removed, as {@link #resolveSearchPaths(String)} removes them before looking the URI up: every search
@@ -415,12 +451,18 @@ public class DefaultGroovyPageLocator implements GroovyPageLocator, ResourceLoad
     }
 
     /**
-     * Whether a {@code ..} segment of the URI climbs above its start, with its segments separated by {@code /}, as a
-     * file is looked up on Unix, or by {@code /} and {@code \}, as a resource loader and Windows separate them. A
-     * {@code \} is part of a file name on Unix, so a directory named {@code a\b} is one directory there, not two. An
-     * empty or {@code .} segment is not a directory, so a {@code ..} after one climbs out of the directory before it.
+     * Whether a {@code ..} segment of the URI climbs above its start. On Windows the file system, and so every
+     * resource that resolves a {@code ..} in a URI, separates its segments at {@code /} and {@code \}, so the URI is
+     * read that way there, and {@code /book\chapter/../../shared/main} stays where it starts. On Unix a {@code \} may be
+     * part of a file name: a resource that cleans its path, as Spring's URL, class path and servlet context resources
+     * do, reads {@code a\b} as two directories, but one that opens the path as given, such as a
+     * {@link FileSystemResource}, reads it as one, so the URI must stay where it starts read either way. An empty or
+     * {@code .} segment is not a directory, so a {@code ..} after one climbs out of the directory before it.
      */
     private static boolean hasParentSegment(String uri) {
+        if (File.separatorChar == '\\') {
+            return climbsAboveStart(SEPARATORS.split(uri));
+        }
         return climbsAboveStart(uri.split("/")) || climbsAboveStart(SEPARATORS.split(uri));
     }
 

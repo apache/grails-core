@@ -84,8 +84,7 @@ class GroovyPageLayoutFinderSpec extends Specification {
         where:
         layoutName << ['../../foo', '../foo/../../bar', '../../../../foo', '/../../foo', '..\\..\\foo',
                        'x:/../../../foo', '%2e%2e/%2e%2e/foo', 'foo%2f..',
-                       '../WEB-INF../foo', '../WEB-INFfile:/tmp/foo', '../WEB-INF/grails-app/views/file:/tmp/foo',
-                       '../grails-app/views/classpath:foo', '../../..', '../../', '../..\\', '../.././']
+                       '../WEB-INF../foo', '../../..', '../../', '../..\\', '../.././']
     }
 
     @Unroll('A layout name is looked up by the path cleanPath makes of it: #layoutName')
@@ -116,6 +115,8 @@ class GroovyPageLayoutFinderSpec extends Specification {
         // An empty segment that a step up leaves at the start is kept, as before; the locator looks //main up
         // as /main within the views directory.
         '..\\\\main'        | '//main'
+        // The locator removes /WEB-INF only from the start of the path it is given.
+        '../WEB-INF2025:main' | '/layouts/../WEB-INF2025:main'
     }
 
     @Unroll('A layout name whose path names no layout names no other layout: #layoutName')

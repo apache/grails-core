@@ -30,9 +30,11 @@ import java.nio.charset.StandardCharsets
  * tokens as its name, version and Grails version, and every plugin would log that it may not be compatible with the
  * Grails version of the application.</p>
  *
- * <p>The values of the tokens are inputs of the task, so that it runs again when the version changes, and the files
- * without tokens are copied unchanged. The files are read with the charset of the copy, and the tokens are also
- * replaced in the files that a convention of the build has filtered before, without running its filter once more.</p>
+ * <p>The values of the tokens are read when the task runs, so that a task realized before the build script sets the
+ * version still gets it, in the main resources too. They are inputs of the task, so that it runs again when the
+ * version changes, and the files without tokens are copied unchanged. The files are read with the charset of the copy,
+ * and the tokens are also replaced in the files that a convention of the build has filtered before, without running
+ * its filter once more.</p>
  *
  * @see GrailsGradlePlugin#configureIntegrationTestResources
  */
@@ -66,6 +68,27 @@ class IntegrationTestGradlePluginSpec extends GradleSpecification {
         then: 'the main resources and the resources of the integration tests have the new version'
         new File(projectDir, 'build/resources/main/application.yml').text.contains("version: '1.2.4'")
         new File(projectDir, 'build/resources/integrationTest/application.yml').text.contains("version: '1.2.4'")
+    }
+
+    def "the resources get the version that build.gradle sets, with #realized realized before it"() {
+        given: 'a build that realizes the tasks before it sets the version'
+        final projectDir = setupTestResourceProject('integration-test-resources').projectDir
+        final buildFile = new File(projectDir, 'build.gradle')
+        buildFile.text = buildFile.text.replace("version = '1.2.3'", "${realization}\nversion = '1.2.3'")
+
+        when:
+        executeTask('processResources', ['processIntegrationTestResources'])
+
+        then: 'the main resources and the resources of the integration tests have the version'
+        new File(projectDir, 'build/resources/main/application.yml').text.contains("version: '1.2.3'")
+        new File(projectDir, 'build/resources/integrationTest/application.yml').text.contains("version: '1.2.3'")
+
+        where:
+        realized                          | realization
+        'no task'                         | ''
+        'every ProcessResources task'     | 'tasks.withType(ProcessResources) { }'
+        'processResources'                | "tasks.named('processResources').get()"
+        'processIntegrationTestResources' | "tasks.named('processIntegrationTestResources').get()"
     }
 
     def "integration tests get a file without tokens unchanged"() {
