@@ -25,6 +25,7 @@ import java.util.Arrays;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.IdentityHashMap;
 import java.util.Iterator;
 import java.util.List;
 import java.util.Map;
@@ -166,11 +167,11 @@ public class DetachedCriteriaTransformer extends ClassCodeVisitorSupport {
     protected Map<String, ClassNode> staticDetachedCriteriaVariables = new HashMap<>();
     protected Set<Expression> aliasExpressions = new HashSet<>();
     /** The variable each alias of a class was declared as, so that a path from it is told from a variable that has the same name. */
-    private static final Set<String> NON_EXISTS_SUBQUERY_METHODS = new HashSet<>(Arrays.asList("inList", "in", "notIn", "notExists"));
-
     private final Map<String, Variable> aliasVariables = new HashMap<>();
     /** How many {@code exists(...)} calls the visit is inside of: a path of an alias of the enclosing query is written there only. */
     private int existsDepth;
+
+    private final Set<MethodCallExpression> existsSubqueries = Collections.newSetFromMap(new IdentityHashMap<>());
     protected ClassNode currentClassNode;
 
     public DetachedCriteriaTransformer(SourceUnit sourceUnit) {
@@ -432,19 +433,31 @@ public class DetachedCriteriaTransformer extends ClassCodeVisitorSupport {
 
     @Override
     public void visitMethodCallExpression(MethodCallExpression call) {
-        String subqueryMethod = call.isImplicitThis() ? call.getMethodAsString() : null;
         int enclosingExistsDepth = existsDepth;
-        if ("exists".equals(subqueryMethod)) {
+        if (call.isImplicitThis() && "exists".equals(call.getMethodAsString())) {
             existsDepth++;
+            markExistsSubquery(call.getArguments());
         }
-        else if (subqueryMethod != null && NON_EXISTS_SUBQUERY_METHODS.contains(subqueryMethod)) {
-            // a path of an alias is written only in the subquery of exists itself: another subquery nested in it reads it as 7.0.x did
+        else if (existsDepth > 0 && !call.isImplicitThis() && !existsSubqueries.contains(call) &&
+                isCandidateMethodCallForTransform(call.getObjectExpression(), call.getMethod(), call.getArguments())) {
+            // a path of an alias is written only in the subquery that exists itself takes: any other query nested in it, as the
+            // argument of inList, notIn, notExists, gtAll or an operator, reads it as 7.0.x did
             existsDepth = 0;
         }
         try {
             visitMethodCallExpressionOf(call);
         } finally {
             existsDepth = enclosingExistsDepth;
+        }
+    }
+
+    private void markExistsSubquery(Expression arguments) {
+        if (arguments instanceof ArgumentListExpression && !((ArgumentListExpression) arguments).getExpressions().isEmpty()) {
+            Expression current = ((ArgumentListExpression) arguments).getExpression(0);
+            while (current instanceof MethodCallExpression) {
+                existsSubqueries.add((MethodCallExpression) current);
+                current = ((MethodCallExpression) current).getObjectExpression();
+            }
         }
     }
 
@@ -1480,9 +1493,14 @@ public class DetachedCriteriaTransformer extends ClassCodeVisitorSupport {
         VariableExpression root = (VariableExpression) current;
         // alias.property is read as it always was; a path through an association is only for the alias this very variable declares, inside
         // exists(...), and only for the identifier of the association, which the enclosing query reads without a join
-        // an alias spelled like the root that a subquery generates for itself, Team_alias, would be read by Hibernate as that root
+        // an alias spelled like the root that the subquery generates for itself, Team_alias in a Team subquery, would be read by
+        // Hibernate as that root
         return !nested || existsDepth > 0 && refersToAlias(root) && "id".equals(((PropertyExpression) expression).getPropertyAsString()) &&
-                !root.getName().endsWith("_alias") ? root.getName() : null;
+                !isGeneratedRootAlias(root.getName()) ? root.getName() : null;
+    }
+
+    private boolean isGeneratedRootAlias(String name) {
+        return currentClassNode != null && name.equals(currentClassNode.getNameWithoutPackage() + "_alias");
     }
 
     private boolean refersToAlias(VariableExpression reference) {

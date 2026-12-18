@@ -606,6 +606,9 @@ class AliasPathTableBook {
         'the identifier of another alias property'  | "def c = club; exists(AliasPathTableBook.where { title == c.club.id }.property('title'))" || []
         'the identifier inside an inList nested in exists' | "exists(AliasPathTableBook.where { inList('title', AliasPathTableBook.where { title == t.club.id }.property('title')) }.property('title'))" || []
         'the identifier inside a notIn nested in exists' | "exists(AliasPathTableBook.where { notIn('title', AliasPathTableBook.where { title == t.club.id }.property('title')) }.property('title'))" || []
+        'the identifier inside a gtAll nested in exists' | "exists(AliasPathTableBook.where { gtAll('title', AliasPathTableBook.where { title == t.club.id }.property('title')) }.property('title'))" || []
+        'the identifier inside a notExists nested in exists' | "exists(AliasPathTableBook.where { notExists(AliasPathTableBook.where { title == t.club.id }.property('title')) }.property('title'))" || []
+        'an alias that ends in _alias but is not the generated root' | "def club_alias = AliasPathTableBook; exists(AliasPathTableBook.where { title == club_alias.club.id }.property('title'))" || ['eqProperty:title,club_alias.club.id']
         'the identifier inside exists after an inList' | "inList('title', AliasPathTableBook.where { title == 'x' }.property('title')); exists(AliasPathTableBook.where { title == t.club.id }.property('title'))" || ['eqProperty:title,t.club.id']
         'an alias spelled like a generated root'    | "def AliasPathTableBook_alias = AliasPathTableBook; exists(AliasPathTableBook.where { title == AliasPathTableBook_alias.club.id }.property('title'))" || []
     }
