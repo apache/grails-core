@@ -933,6 +933,7 @@ public class GrailsHibernateUtil extends HibernateRuntimeUtils {
     public static void applyJoinType(PersistentEntity entity, Criteria root, String associationPath, jakarta.persistence.criteria.JoinType joinType) {
         root.setFetchMode(associationPath, FetchMode.JOIN);
         if (entity == null) {
+            applyLeftJoinByHibernateMetadata(root, associationPath, joinType);
             return;
         }
 
@@ -981,8 +982,12 @@ public class GrailsHibernateUtil extends HibernateRuntimeUtils {
         }
 
         // the associations before a collection that the subquery joins are joined and fetched
-        JoinType lastJoinType = toHibernateJoinType(joinType);
-        int joinedCount = unjoinedCollection < 0 ? tokens.length : unjoinedCollection;
+        joinRequestedPath(root, tokens, paths, joined, unjoinedCollection < 0 ? tokens.length : unjoinedCollection, toHibernateJoinType(joinType));
+    }
+
+    private static void joinRequestedPath(Criteria root, String[] tokens, String[] paths, CriteriaImpl.Subcriteria[] joined, int joinedCount,
+                                          JoinType lastJoinType) {
+        int last = tokens.length - 1;
         String parentAlias = null;
         for (int i = 0; i < joinedCount; i++) {
             if (joined[i] != null) {
@@ -998,6 +1003,42 @@ public class GrailsHibernateUtil extends HibernateRuntimeUtils {
             root.createAlias(parentAlias != null ? parentAlias + '.' + tokens[i] : paths[i], alias, i == last ? lastJoinType : JoinType.LEFT_OUTER_JOIN);
             parentAlias = alias;
         }
+    }
+
+    /**
+     * Applies a requested left join of a criteria that has no datastore, such as one of a criteria builder constructed
+     * with a session factory, by the Hibernate metadata of its session factory. A sort of the criteria then uses the
+     * join, as with a mapping, and keeps the rows where the association is null. Only a path of associations to one
+     * instance is joined: any other path, and a join type other than left, is left to the sort, which joins it with an
+     * inner join.
+     */
+    private static void applyLeftJoinByHibernateMetadata(Criteria root, String associationPath, jakarta.persistence.criteria.JoinType joinType) {
+        CriteriaImpl rootCriteria = getRootCriteria(root);
+        SessionFactoryImplementor factory = sessionFactoryOf(root);
+        if (joinType != jakarta.persistence.criteria.JoinType.LEFT || rootCriteria == null || factory == null) {
+            return;
+        }
+        String[] tokens = associationPath.split("\\.");
+        String[] paths = new String[tokens.length];
+        CriteriaImpl.Subcriteria[] joined = new CriteriaImpl.Subcriteria[tokens.length];
+        try {
+            EntityPersister persister = factory.getMetamodel().entityPersister(rootCriteria.getEntityOrClassName());
+            for (int i = 0; i < tokens.length; i++) {
+                Type type = persister.getPropertyType(tokens[i]);
+                if (!(type instanceof EntityType)) {
+                    return;
+                }
+                persister = factory.getMetamodel().entityPersister(((EntityType) type).getAssociatedEntityName());
+                paths[i] = i == 0 ? tokens[i] : paths[i - 1] + '.' + tokens[i];
+                joined[i] = findCriteria(root, paths[i]);
+            }
+        }
+        catch (MappingException | QueryException ignored) {
+            // not an association that Hibernate knows: nothing is joined, and Hibernate reports it when it is used
+            return;
+        }
+        fetchAssociationsBefore(root, associationPath);
+        joinRequestedPath(root, tokens, paths, joined, tokens.length, JoinType.LEFT_OUTER_JOIN);
     }
 
     /**
