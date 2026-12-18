@@ -121,20 +121,17 @@ class GrailsWebDataBinder extends SimpleDataBinder {
     }
 
     private void dispatchShortBind(obj, DataBindingSource source, List whiteList, DataBindingListener listener) {
-        if (pendingNestedBinding.get() == null) {
-            bind(obj, source, null, whiteList, null, listener)
+        if (pendingNestedBinding.get() == null || pendingNestedShortBindTarget.get() != null) {
+            withIsolatedNestedContext {
+                bind(obj, source, null, whiteList, null, listener)
+            }
             return
         }
-        Object previousTarget = pendingNestedShortBindTarget.get()
         pendingNestedShortBindTarget.set(obj)
         try {
             bind(obj, source, null, whiteList, null, listener)
         } finally {
-            if (previousTarget != null) {
-                pendingNestedShortBindTarget.set(previousTarget)
-            } else {
-                pendingNestedShortBindTarget.remove()
-            }
+            pendingNestedShortBindTarget.remove()
         }
     }
 
@@ -295,14 +292,11 @@ class GrailsWebDataBinder extends SimpleDataBinder {
         populateErrors(object, bindingResult)
         if (nestedContext != null && nestedContext.parentBindingResult != null &&
                 bindingResult != null && bindingResult.hasErrors()) {
-            if (!hasErrorsProperty(object)) {
-                propagateErrorsToParent(nestedContext.parentBindingResult, nestedContext.pathSegment, bindingResult, false)
-            } else {
-                Object parentTarget = nestedContext.parentBindingResult.target
-                if (parentTarget == null || !isDomainClass(parentTarget.getClass()) || !isDomainClass(object.getClass())) {
-                    propagateErrorsToParent(nestedContext.parentBindingResult, nestedContext.pathSegment, bindingResult, true)
-                }
-            }
+            propagateErrorsToParent(
+                    nestedContext.parentBindingResult,
+                    nestedContext.pathSegment,
+                    bindingResult,
+                    hasErrorsProperty(object))
         }
         ResultCapture capture = topLevelResultCapture.get()
         if (capture != null && capture.target.is(object)) {
@@ -380,8 +374,8 @@ class GrailsWebDataBinder extends SimpleDataBinder {
     }
 
     private static boolean hasBindingFailureForField(BindingResult bindingResult, String fieldName) {
-        for (FieldError existing : bindingResult.getFieldErrors(fieldName)) {
-            if (existing.bindingFailure) {
+        for (FieldError existing : bindingResult.fieldErrors) {
+            if (existing.bindingFailure && existing.field == fieldName) {
                 return true
             }
         }

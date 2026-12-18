@@ -86,6 +86,84 @@ class BindCommandObjectsSpec extends Specification implements ControllerUnitTest
         !childValid
         parent.child.errors.hasFieldErrors('counts[0]')
     }
+
+    void 'map key containing literal quotes retains indexed binding error during Validateable validate'() {
+        given:
+        def command = new LiteralQuotedMapKeyCommand()
+
+        when:
+        DataBindingUtils.bindObjectToInstance(command, ["amounts[\"'a'\"]": 'abc'], ['amounts'], [], null)
+        boolean valid = command.validate()
+
+        then:
+        !valid
+        command.amounts["'a'"] == 7
+        command.errors.fieldError?.field == "amounts['a']"
+        command.errors.fieldError?.bindingFailure
+    }
+
+    void 'blank element in repeated boxed integer parameters binds null without truncating collection'() {
+        given:
+        def command = new ValidateableIndexedChildCommand()
+
+        when:
+        DataBindingUtils.bindObjectToInstance(command, [counts: input], ['counts'], [], null)
+
+        then:
+        !command.hasErrors()
+        command.counts == [1, null, 3]
+
+        where:
+        input << [['1', '', '3'] as String[], ['1', '   ', '3']]
+    }
+
+    void 'cascading domain validation fails when child has an indexed conversion error'() {
+        given:
+        mockDomains(IndexedChildDomain, CascadingParentDomain)
+        def parent = new CascadingParentDomain(child: new IndexedChildDomain())
+
+        when:
+        DataBindingUtils.bindObjectToInstance(parent, [child: ['counts[0]': 'abc']], ['child.counts'], [], null)
+        boolean valid = parent.validate()
+
+        then:
+        !valid
+        parent.child.counts.isEmpty()
+        parent.errors.getFieldErrors('child.counts[0]').size() == 1
+        parent.child.errors.hasFieldErrors('counts[0]')
+    }
+
+    void 'non-cascading domain validation copies indexed child binding error without throwing or duplicating'() {
+        given:
+        mockDomains(IndexedChildDomain, NonCascadingParentDomain)
+        def parent = new NonCascadingParentDomain(child: new IndexedChildDomain())
+
+        when:
+        DataBindingUtils.bindObjectToInstance(parent, [child: ['counts[0]': 'abc']], ['child.counts'], [], null)
+        boolean valid = parent.validate()
+
+        then:
+        !valid
+        parent.child.counts.isEmpty()
+        parent.errors.getFieldErrors('child.counts[0]').size() == 1
+        parent.child.errors.hasFieldErrors('counts[0]')
+    }
+
+    void 'non-cascading domain validation copies indexed binding error from separately bound child without auto-growing'() {
+        given:
+        mockDomains(IndexedChildDomain, NonCascadingParentDomain)
+        def child = new IndexedChildDomain()
+        DataBindingUtils.bindObjectToInstance(child, ['counts[0]': 'abc'], ['counts'], [], null)
+        def parent = new NonCascadingParentDomain(child: child)
+
+        when:
+        boolean valid = parent.validate()
+
+        then:
+        !valid
+        child.counts.isEmpty()
+        parent.errors.getFieldErrors('child.counts[0]').size() == 1
+    }
 }
 
 @Artefact('Controller')
@@ -135,6 +213,45 @@ class QuotedMapKeyCommand implements Validateable {
 
     static constraints = {
         amounts nullable: true
+    }
+}
+
+class LiteralQuotedMapKeyCommand implements Validateable {
+    Map<String, Integer> amounts = ["'a'": 7]
+
+    static constraints = {
+        amounts nullable: true
+    }
+}
+
+@Entity
+class IndexedChildDomain {
+    List<Integer> counts = []
+
+    static constraints = {
+        counts nullable: true
+    }
+}
+
+@Entity
+class CascadingParentDomain {
+    IndexedChildDomain child
+
+    static constraints = {
+        child nullable: true
+    }
+}
+
+@Entity
+class NonCascadingParentDomain {
+    IndexedChildDomain child
+
+    static mapping = {
+        child cascadeValidate: 'none'
+    }
+
+    static constraints = {
+        child nullable: true
     }
 }
 

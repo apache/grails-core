@@ -664,6 +664,49 @@ class DataBindingUtilsSpec extends Specification {
         context.close()
     }
 
+    void 'test independent short bind inside a six-argument subclass override does not contaminate parent'() {
+        given:
+        def auxBefore = new WhitelistedChildCommand()
+        def auxAfter = new WhitelistedChildCommand()
+        def customBinder = new GrailsWebDataBinder(null) {
+            @Override
+            void bind(object, DataBindingSource source, String filter, List whiteList, List blackList, DataBindingListener listener) {
+                if (object instanceof WhitelistedChildCommand && !object.is(auxBefore) && !object.is(auxAfter)) {
+                    bind(auxBefore, new SimpleMapDataBindingSource([amount: 'bad-before']))
+                    super.bind(object, source, filter, whiteList, blackList, listener)
+                    bind(auxAfter, new SimpleMapDataBindingSource([amount: 'bad-after']))
+                    return
+                }
+                super.bind(object, source, filter, whiteList, blackList, listener)
+            }
+        }
+        def context = createContext([(DataBindingUtils.DATA_BINDER_BEAN_NAME): customBinder])
+        def application = Stub(GrailsApplication) {
+            getMainContext() >> context
+            getMappingContext() >> Stub(MappingContext)
+        }
+        Holders.setGrailsApplication(application)
+        def parent = new ErrorAwareWhitelistedChildParentCommand(child: new WhitelistedChildCommand())
+
+        when:
+        def result = DataBindingUtils.bindObjectToInstance(
+                parent,
+                [child: [amount: '42']],
+                ['child.amount'],
+                [],
+                null)
+
+        then:
+        parent.child.amount == 42
+        result == null
+        parent.errors == null || !parent.errors.hasErrors()
+        auxBefore.amount == null
+        auxAfter.amount == null
+
+        cleanup:
+        context.close()
+    }
+
     void 'test quoted map key indexed conversion failure is stored under canonical field name'() {
         given:
         def command = new ErrorAwareMapCommand()
@@ -829,6 +872,12 @@ class WhitelistedChildCommand {
 
 class WhitelistedChildParentCommand {
 
+    WhitelistedChildCommand child
+}
+
+class ErrorAwareWhitelistedChildParentCommand {
+
+    Errors errors
     WhitelistedChildCommand child
 }
 

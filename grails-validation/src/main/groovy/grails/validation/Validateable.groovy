@@ -219,7 +219,8 @@ trait Validateable {
             Errors originalErrors = getErrors()
             for (originalError in originalErrors.allErrors) {
                 if (originalError instanceof FieldError) {
-                    if (originalErrors.getFieldError(((FieldError) originalError).field)?.bindingFailure) {
+                    FieldError originalFieldError = (FieldError) originalError
+                    if (originalFieldError.bindingFailure || originalErrors.getFieldError(originalFieldError.field)?.bindingFailure) {
                         localErrors.addError(originalError)
                     }
                 } else {

@@ -23,6 +23,7 @@ import groovy.transform.CompileDynamic
 import groovy.transform.CompileStatic
 
 import org.springframework.context.MessageSource
+import org.springframework.validation.BindingResult
 import org.springframework.validation.Errors
 import org.springframework.validation.FieldError
 
@@ -138,9 +139,24 @@ class PersistentEntityValidator implements CascadingValidator, ConstrainedEntity
                 else {
                     Errors existingErrors = retrieveErrors(associatedObject)
                     if (existingErrors != null && existingErrors.hasErrors()) {
-                        for (error in existingErrors.fieldErrors) {
+                        for (FieldError error in existingErrors.fieldErrors) {
                             String path = "${propertyName}." + error.field
-                            errors.rejectValue(path, error.code, error.arguments, error.defaultMessage)
+                            if (error.bindingFailure && errors instanceof BindingResult) {
+                                BindingResult bindingResult = (BindingResult) errors
+                                String fullPath = bindingResult.nestedPath ? bindingResult.nestedPath + path : path
+                                if (!hasBindingFailureForField(bindingResult, fullPath)) {
+                                    bindingResult.addError(new FieldError(
+                                            bindingResult.objectName,
+                                            fullPath,
+                                            error.rejectedValue,
+                                            true,
+                                            error.codes,
+                                            error.arguments,
+                                            error.defaultMessage))
+                                }
+                            } else {
+                                errors.rejectValue(path, error.code, error.arguments, error.defaultMessage)
+                            }
                         }
                     }
                 }
@@ -157,6 +173,15 @@ class PersistentEntityValidator implements CascadingValidator, ConstrainedEntity
     @CompileDynamic
     protected Errors retrieveErrors(associatedObject) {
         (Errors) associatedObject.errors
+    }
+
+    private static boolean hasBindingFailureForField(BindingResult bindingResult, String fullPath) {
+        for (FieldError existing : bindingResult.fieldErrors) {
+            if (existing.bindingFailure && existing.field == fullPath) {
+                return true
+            }
+        }
+        false
     }
 
     /**
