@@ -579,6 +579,192 @@ class ScaffoldingViewResolverSpec extends Specification {
         (first as GroovyPageView).url == namespaced
     }
 
+    void "with Spring view caching enabled removeFromCache outside a request evicts a cached miss from a controller request"() {
+        given:
+        resolver.cache = true
+        resolver.allowGrailsViewCaching = false
+        resolver.resolveJspView = false
+        mockPageLocator.resolveViewFormat(_ as String) >> { String name -> name }
+
+        GroovyPageScriptSource currentSummaryPage = null
+        mockPageLocator.findViewByPath('/event/summary') >> { currentSummaryPage }
+        mockPageLocator.findView(_, '/event/summary') >> { currentSummaryPage }
+
+        GrailsControllerClass plainController = Stub(GrailsControllerClass) {
+            getClazz() >> TestNonScaffoldController
+            getLogicalPropertyName() >> 'event'
+            getNamespace() >> null
+            getPropertyValue('scaffold') >> null
+        }
+        GrailsWebRequest plainRequest = Stub(GrailsWebRequest, constructorArgs: [
+                new MockHttpServletRequest(), new MockHttpServletResponse(), new MockServletContext()]) {
+            getControllerClass() >> plainController
+            getControllerNamespace() >> null
+            getControllerName() >> 'event'
+            getAttributes() >> Stub(GrailsApplicationAttributes) {
+                getController(_) >> null
+            }
+        }
+
+        when: 'resolving a missing view during a controller request caches the miss'
+        RequestContextHolder.setRequestAttributes(plainRequest)
+        View missing = resolver.resolveViewName('/event/summary', Locale.ENGLISH)
+
+        then:
+        missing == null
+
+        when: 'the GSP is added and removeFromCache is called outside any request'
+        currentSummaryPage = Stub(GroovyPageScriptSource) {
+            getURI() >> '/event/summary.gsp'
+        }
+        RequestContextHolder.resetRequestAttributes()
+        resolver.removeFromCache('/event/summary', Locale.ENGLISH)
+        RequestContextHolder.setRequestAttributes(plainRequest)
+        View resolved = resolver.resolveViewName('/event/summary', Locale.ENGLISH)
+
+        then: 'the subsequent controller request sees the newly added GSP'
+        resolved instanceof GroovyPageView
+        (resolved as GroovyPageView).url == '/event/summary.gsp'
+    }
+
+    void "with Spring view caching enabled removeFromCache outside a request evicts all contexts for that view without evicting unrelated views"() {
+        given:
+        resolver.cache = true
+        resolver.allowGrailsViewCaching = false
+        resolver.resolveJspView = false
+        resolver.resourceLoader = templates('admin/summary': 'admin summary ${className}')
+        String scaffoldedSummary = pageFor('admin/summary', 'admin summary ${className}')
+        mockPageLocator.resolveViewFormat(_ as String) >> { String name -> name }
+        mockPageLocator.findPage(scaffoldedSummary) >> Stub(GroovyPageScriptSource)
+
+        int summaryLookups = 0
+        int indexLookups = 0
+        def summaryPage = Stub(GroovyPageScriptSource) {
+            getURI() >> '/event/summary.gsp'
+        }
+        def indexPage = Stub(GroovyPageScriptSource) {
+            getURI() >> '/event/index.gsp'
+        }
+        mockPageLocator.findViewByPath('/event/summary') >> {
+            summaryLookups++
+            return summaryPage
+        }
+        mockPageLocator.findViewByPath('/event/index') >> {
+            indexLookups++
+            return indexPage
+        }
+
+        GrailsControllerClass adminController = Stub(GrailsControllerClass) {
+            getClazz() >> TestScaffoldController
+            getLogicalPropertyName() >> 'event'
+            getNamespace() >> TEST_NAMESPACE
+            getPropertyValue('scaffold') >> TestDomain
+        }
+        GrailsControllerClass plainController = Stub(GrailsControllerClass) {
+            getClazz() >> TestNonScaffoldController
+            getLogicalPropertyName() >> 'event'
+            getNamespace() >> null
+            getPropertyValue('scaffold') >> null
+        }
+        GrailsWebRequest adminRequest = Stub(GrailsWebRequest, constructorArgs: [
+                new MockHttpServletRequest(), new MockHttpServletResponse(), new MockServletContext()]) {
+            getControllerClass() >> adminController
+            getControllerNamespace() >> TEST_NAMESPACE
+            getControllerName() >> 'event'
+            getAttributes() >> Stub(GrailsApplicationAttributes) {
+                getController(_) >> null
+            }
+        }
+        GrailsWebRequest plainRequest = Stub(GrailsWebRequest, constructorArgs: [
+                new MockHttpServletRequest(), new MockHttpServletResponse(), new MockServletContext()]) {
+            getControllerClass() >> plainController
+            getControllerNamespace() >> null
+            getControllerName() >> 'event'
+            getAttributes() >> Stub(GrailsApplicationAttributes) {
+                getController(_) >> null
+            }
+        }
+
+        when: 'warming Spring cache for /event/summary in two contexts and /event/index in one'
+        RequestContextHolder.setRequestAttributes(adminRequest)
+        View adminSummary1 = resolver.resolveViewName('/event/summary', Locale.ENGLISH)
+        View adminIndex1 = resolver.resolveViewName('/event/index', Locale.ENGLISH)
+        RequestContextHolder.setRequestAttributes(plainRequest)
+        View plainSummary1 = resolver.resolveViewName('/event/summary', Locale.ENGLISH)
+
+        and: 'evicting only /event/summary outside any request'
+        RequestContextHolder.resetRequestAttributes()
+        resolver.removeFromCache('/event/summary', Locale.ENGLISH)
+
+        and: 'resolving all three again'
+        RequestContextHolder.setRequestAttributes(adminRequest)
+        View adminSummary2 = resolver.resolveViewName('/event/summary', Locale.ENGLISH)
+        View adminIndex2 = resolver.resolveViewName('/event/index', Locale.ENGLISH)
+        RequestContextHolder.setRequestAttributes(plainRequest)
+        View plainSummary2 = resolver.resolveViewName('/event/summary', Locale.ENGLISH)
+
+        then: 'both /event/summary contexts were re-resolved while /event/index remained cached'
+        summaryLookups == 4
+        indexLookups == 1
+        adminIndex2.is(adminIndex1)
+        (adminSummary1 as GroovyPageView).url == scaffoldedSummary
+        (adminSummary2 as GroovyPageView).url == scaffoldedSummary
+        (plainSummary1 as GroovyPageView).url == '/event/summary.gsp'
+        (plainSummary2 as GroovyPageView).url == '/event/summary.gsp'
+    }
+
+    void "with Spring view caching enabled a subclass overriding getCacheKey still evicts via removeFromCache outside a request"() {
+        given:
+        resolver = new ScaffoldingViewResolver() {
+            @Override
+            protected Object getCacheKey(String viewName, Locale locale) {
+                return "custom:${viewName}:${super.getCacheKey(viewName, locale)}"
+            }
+        }
+        resolver.groovyPageLocator = mockPageLocator
+        resolver.templateEngine = mockTemplateEngine
+        resolver.applicationContext = context
+        resolver.cache = true
+        resolver.allowGrailsViewCaching = false
+        resolver.resolveJspView = false
+        mockPageLocator.resolveViewFormat(_ as String) >> { String name -> name }
+
+        GroovyPageScriptSource currentSummaryPage = null
+        mockPageLocator.findViewByPath('/event/summary') >> { currentSummaryPage }
+
+        GrailsControllerClass plainController = Stub(GrailsControllerClass) {
+            getClazz() >> TestNonScaffoldController
+            getLogicalPropertyName() >> 'event'
+            getNamespace() >> null
+            getPropertyValue('scaffold') >> null
+        }
+        GrailsWebRequest plainRequest = Stub(GrailsWebRequest, constructorArgs: [
+                new MockHttpServletRequest(), new MockHttpServletResponse(), new MockServletContext()]) {
+            getControllerClass() >> plainController
+            getControllerNamespace() >> null
+            getControllerName() >> 'event'
+            getAttributes() >> Stub(GrailsApplicationAttributes) {
+                getController(_) >> null
+            }
+        }
+
+        when:
+        RequestContextHolder.setRequestAttributes(plainRequest)
+        View missing = resolver.resolveViewName('/event/summary', Locale.ENGLISH)
+        currentSummaryPage = Stub(GroovyPageScriptSource) {
+            getURI() >> '/event/summary.gsp'
+        }
+        RequestContextHolder.resetRequestAttributes()
+        resolver.removeFromCache('/event/summary', Locale.ENGLISH)
+        RequestContextHolder.setRequestAttributes(plainRequest)
+        View resolved = resolver.resolveViewName('/event/summary', Locale.ENGLISH)
+
+        then:
+        missing == null
+        resolved instanceof GroovyPageView
+        (resolved as GroovyPageView).url == '/event/summary.gsp'
+    }
+
     void "with JSTL fallback enabled a namespaced controller still uses its namespace template when no GSP or JSP exists"() {
         given:
         resolver.resolveJspView = true

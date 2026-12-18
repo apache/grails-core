@@ -102,6 +102,7 @@ class ScaffoldingViewResolver extends GroovyPageViewResolver implements Resource
     private static final Logger LOG = LoggerFactory.getLogger(ScaffoldingViewResolver)
 
     private static final Object NULL_SCAFFOLD_VALUE = new Object()
+    private static final Object NULL_CACHE_BASE_KEY = new Object()
 
     ResourceLoader resourceLoader
     protected Map<String, View> generatedViewCache = new ConcurrentHashMap<>()
@@ -109,6 +110,12 @@ class ScaffoldingViewResolver extends GroovyPageViewResolver implements Resource
     protected boolean enableReload = false
     /** The pages already reported as having no compiled page, so each is reported once. */
     protected final Set<String> reportedPages = ConcurrentHashMap.newKeySet()
+    private final Object springCacheKeysLock = new Object()
+    private final Map<Object, TrackedSpringCacheEntry> trackedSpringCacheKeys = new LinkedHashMap<>()
+    private final Set<Object> trackedSpringCacheKeySet = ConcurrentHashMap.newKeySet()
+    private final Map<Object, Set<Object>> springCacheKeysByBaseKey = new HashMap<>()
+    private final ThreadLocal<Object[]> springCacheKeyCapture = new ThreadLocal<>()
+    private final ThreadLocal<Object> springCacheKeyOverride = new ThreadLocal<>()
     /**
      * Whether a controller with a namespace that has no view in its namespace gets the scaffolded
      * template of its namespace, when there is one, rather than the view of the same name outside
@@ -149,6 +156,10 @@ class ScaffoldingViewResolver extends GroovyPageViewResolver implements Resource
      */
     @Override
     protected Object getCacheKey(String viewName, Locale locale) {
+        Object overridden = springCacheKeyOverride.get()
+        if (overridden != null) {
+            return overridden
+        }
         Object baseKey = super.getCacheKey(viewName, locale)
         String formattedViewName = viewName != null && groovyPageLocator != null ?
                 groovyPageLocator.resolveViewFormat(viewName) : viewName
@@ -160,7 +171,7 @@ class ScaffoldingViewResolver extends GroovyPageViewResolver implements Resource
                 attributes.getPluginContextPath(request) : null
         Class<?> requestControllerClass = (attributes != null && request != null) ?
                 attributes.getController(request)?.getClass() : null
-        return new ResolvedViewCacheKey(
+        ResolvedViewCacheKey cacheKey = new ResolvedViewCacheKey(
                 baseKey,
                 formattedViewName,
                 webRequest != null,
@@ -174,6 +185,121 @@ class ScaffoldingViewResolver extends GroovyPageViewResolver implements Resource
                 isResolvingLayout(webRequest),
                 enableNamespaceViewDefaults
         )
+        Object[] capture = springCacheKeyCapture.get()
+        if (capture != null) {
+            capture[0] = cacheKey
+        }
+        return cacheKey
+    }
+
+    @Override
+    View resolveViewName(String viewName, Locale locale) throws Exception {
+        if (!isCache()) {
+            return super.resolveViewName(viewName, locale)
+        }
+        Object[] previousCapture = springCacheKeyCapture.get()
+        Object[] capture = new Object[1]
+        springCacheKeyCapture.set(capture)
+        try {
+            View view = super.resolveViewName(viewName, locale)
+            if ((view != null || isCacheUnresolved()) && capture[0] instanceof ResolvedViewCacheKey) {
+                ResolvedViewCacheKey cacheKey = (ResolvedViewCacheKey) capture[0]
+                recordSpringCacheKey(viewName, locale, cacheKey.baseKey, cacheKey)
+            }
+            return view
+        } finally {
+            if (previousCapture != null) {
+                springCacheKeyCapture.set(previousCapture)
+            } else {
+                springCacheKeyCapture.remove()
+            }
+        }
+    }
+
+    @Override
+    void removeFromCache(String viewName, Locale locale) {
+        if (!isCache()) {
+            super.removeFromCache(viewName, locale)
+            return
+        }
+        Object baseKey = super.getCacheKey(viewName, locale)
+        Set<Object> trackedKeys = takeTrackedSpringCacheKeys(baseKey)
+        for (Object key : trackedKeys) {
+            removeSpringCacheKey(viewName, locale, key)
+        }
+        super.removeFromCache(viewName, locale)
+    }
+
+    private void recordSpringCacheKey(String viewName, Locale locale, Object baseKey, Object cacheKey) {
+        if (trackedSpringCacheKeySet.contains(cacheKey)) {
+            return
+        }
+        int limit = getCacheLimit()
+        if (limit <= 0) {
+            return
+        }
+        Object bucketKey = baseKey != null ? baseKey : NULL_CACHE_BASE_KEY
+        List<Map.Entry<Object, TrackedSpringCacheEntry>> evicted = null
+        synchronized (springCacheKeysLock) {
+            if (!trackedSpringCacheKeys.containsKey(cacheKey)) {
+                trackedSpringCacheKeys.put(cacheKey, new TrackedSpringCacheEntry(bucketKey, viewName, locale))
+                trackedSpringCacheKeySet.add(cacheKey)
+                springCacheKeysByBaseKey.computeIfAbsent(bucketKey, { new HashSet<>() }).add(cacheKey)
+                while (trackedSpringCacheKeys.size() > limit) {
+                    Iterator<Map.Entry<Object, TrackedSpringCacheEntry>> it = trackedSpringCacheKeys.entrySet().iterator()
+                    Map.Entry<Object, TrackedSpringCacheEntry> eldest = it.next()
+                    it.remove()
+                    Object eldestKey = eldest.key
+                    Object eldestBucket = eldest.value.bucketKey
+                    trackedSpringCacheKeySet.remove(eldestKey)
+                    Set<Object> bucket = springCacheKeysByBaseKey.get(eldestBucket)
+                    if (bucket != null) {
+                        bucket.remove(eldestKey)
+                        if (bucket.isEmpty()) {
+                            springCacheKeysByBaseKey.remove(eldestBucket)
+                        }
+                    }
+                    if (evicted == null) {
+                        evicted = new ArrayList<>()
+                    }
+                    evicted.add(new AbstractMap.SimpleImmutableEntry<>(eldestKey, eldest.value))
+                }
+            }
+        }
+        if (evicted != null) {
+            for (Map.Entry<Object, TrackedSpringCacheEntry> entry : evicted) {
+                removeSpringCacheKey(entry.value.viewName, entry.value.locale, entry.key)
+            }
+        }
+    }
+
+    private Set<Object> takeTrackedSpringCacheKeys(Object baseKey) {
+        Object bucketKey = baseKey != null ? baseKey : NULL_CACHE_BASE_KEY
+        synchronized (springCacheKeysLock) {
+            Set<Object> keys = springCacheKeysByBaseKey.remove(bucketKey)
+            if (keys == null || keys.isEmpty()) {
+                return Collections.emptySet()
+            }
+            for (Object key : keys) {
+                trackedSpringCacheKeys.remove(key)
+                trackedSpringCacheKeySet.remove(key)
+            }
+            return keys
+        }
+    }
+
+    private void removeSpringCacheKey(String viewName, Locale locale, Object cacheKey) {
+        Object previousOverride = springCacheKeyOverride.get()
+        springCacheKeyOverride.set(cacheKey)
+        try {
+            super.removeFromCache(viewName, locale)
+        } finally {
+            if (previousOverride != null) {
+                springCacheKeyOverride.set(previousOverride)
+            } else {
+                springCacheKeyOverride.remove()
+            }
+        }
     }
 
     private Resource resolveResource(Class controllerClass, shortViewName) {
@@ -543,8 +669,26 @@ class ScaffoldingViewResolver extends GroovyPageViewResolver implements Resource
     @Override
     void clearCache() {
         super.clearCache()
+        synchronized (springCacheKeysLock) {
+            trackedSpringCacheKeys.clear()
+            trackedSpringCacheKeySet.clear()
+            springCacheKeysByBaseKey.clear()
+        }
         generatedViewCache.clear()
         scaffoldValueCache.clear()
+    }
+
+    private static final class TrackedSpringCacheEntry {
+
+        private final Object bucketKey
+        private final String viewName
+        private final Locale locale
+
+        TrackedSpringCacheEntry(Object bucketKey, String viewName, Locale locale) {
+            this.bucketKey = bucketKey
+            this.viewName = viewName
+            this.locale = locale
+        }
     }
 
     private static final class ResolvedViewCacheKey {
@@ -613,6 +757,16 @@ class ScaffoldingViewResolver extends GroovyPageViewResolver implements Resource
         @Override
         int hashCode() {
             return hash
+        }
+
+        @Override
+        String toString() {
+            return "ResolvedViewCacheKey[baseKey=${baseKey}, formattedViewName=${formattedViewName}, " +
+                    "hasWebRequest=${hasWebRequest}, pluginContextPath=${pluginContextPath}, " +
+                    "webRequestNamespace=${webRequestNamespace}, webRequestControllerName=${webRequestControllerName}, " +
+                    "controllerNamespace=${controllerNamespace}, controllerLogicalName=${controllerLogicalName}, " +
+                    "controllerClazz=${controllerClazz?.name}, requestControllerClazz=${requestControllerClazz?.name}, " +
+                    "resolvingLayout=${resolvingLayout}, enableNamespaceViewDefaults=${enableNamespaceViewDefaults}]"
         }
     }
 }
