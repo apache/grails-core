@@ -29,7 +29,8 @@ import spock.lang.Specification
  * The integration tests run against the MongoDB server that grails-testing-support-mongodb provides, a container or,
  * with the mongodbUseRunningServer system property, the MongoDB on localhost:27017, with the database of the
  * configured grails.mongodb.url. The test environment takes that URL from externalMongoConfig.yml, a file that
- * grails.config.locations names, which Grails loads after the rest of the configuration.
+ * grails.config.locations names, which Grails loads after the rest of the configuration, and which names the database
+ * externaldb, not the mydb of application.yml.
  */
 @Integration(applicationClass = Application)
 class MongoDatabaseSpec extends Specification {
@@ -42,7 +43,7 @@ class MongoDatabaseSpec extends Specification {
         new Book(title: title).save(flush: true)
 
         then: 'a client of the server that grails-testing-support-mongodb provides finds it in the database of grails.mongodb.url in externalMongoConfig.yml'
-        countBooks(StartMongoGrailsIntegrationExtension.connectionString, 'mydb', title) == 1
+        countBooks(StartMongoGrailsIntegrationExtension.connectionString, 'externaldb', title) == 1
 
         cleanup:
         Book.findByTitle(title)?.delete(flush: true)

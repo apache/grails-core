@@ -16,9 +16,10 @@
 # The test environment loads this file through grails.config.locations, as an application can load a developer's own
 # configuration, and its URL, with a host that the file sets too, replaces the one in application.yml. Grails loads
 # such a file after Spring Boot has loaded the application's configuration, and grails-testing-support-mongodb still
-# points the URL at the server of the test run, with its database, which MongoDatabaseSpec checks.
+# points the URL at the server of the test run, with its database, which MongoDatabaseSpec checks. The database is not
+# the one of application.yml, so that the check fails when this file is not loaded.
 mongodb:
     host: localhost
 grails:
     mongodb:
-        url: mongodb://${mongodb.host}:27017/mydb
+        url: mongodb://${mongodb.host}:27017/externaldb
