@@ -1042,6 +1042,11 @@ Grails 7.0.18 manages Log4j 2.25.6, which changes the Java serialized form of `L
   - `authenticationEntryPointBeanClass` applies to the entry point that X.509 keeps when the entry point can be built for the login form. The plugin builds it once at startup, as the default definition does: `auth.loginFormUrl` as the constructor argument, then `ajaxLoginFormUrl`, `forceHttps`, `useForward`, `portMapper`, `portResolver` and `redirectStrategy`, then its initialization. A class with no login-URL constructor or without those properties, such as `Http403ForbiddenEntryPoint`, or one whose constructor, setter or initialization throws for the configured values (a blank or relative `auth.loginFormUrl` for the default class), gives the bare 403 built with no arguments, as before, and the application still starts. A warning in the log names the class and the cause.
   - With `interceptUrlMap` or `Requestmap`, add a rule that permits `/login/**`.
 
+## Selenium and JUnit versions with the Spring dependency management plugin
+
+- Up to 7.0.18, an application with the Spring dependency management plugin, which the Grails Gradle plugin applies unless `springDependencyManagement` is `false` in the `grails` block, got Spring Boot 3.5.16's Selenium 4.31.0 and JUnit 5.12.2 (Platform 1.12.2) for the Selenium and JUnit modules that the Grails BOM does not list itself, such as `selenium-api`, `selenium-remote-driver`, `selenium-support` and `junit-platform-reporting`, instead of the Grails BOM's 4.38.0 and 5.13.4 (Platform 1.13.4). From 7.0.19 they get the Grails BOM's versions, as a build without the plugin already did; a Maven build that imports the Grails BOM gets them too.
+- If browser or JUnit Platform tests behave differently after the upgrade, compare `./gradlew dependencies --configuration testRuntimeClasspath` before and after.
+
 # After the Upgrade
 
 ## Verification Checklist

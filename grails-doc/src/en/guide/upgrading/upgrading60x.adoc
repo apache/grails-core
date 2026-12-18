@@ -1687,3 +1687,9 @@ configuration always built it, so an application that started before still start
 names the bean and the cause.
 * An application that restricts URLs with `interceptUrlMap` or `Requestmap` needs a rule that permits `/login/**`, or the redirect to
 the login form is itself rejected.
+
+==== Selenium and JUnit modules get the versions of the Grails BOM with the Spring dependency management plugin
+
+The Grails BOM manages Selenium 4.38.0 and JUnit 5.13.4, with JUnit Platform 1.13.4, where Spring Boot 3.5.16 manages Selenium 4.31.0 and JUnit 5.12.2, with JUnit Platform 1.12.2. It imported `selenium-bom` and `junit-bom` after `spring-boot-dependencies`, and the Spring dependency management plugin, which the Grails Gradle plugin applies unless `springDependencyManagement` is set to `false` in the `grails` block, keeps the version of the first import that manages an artifact, as Maven does. So an application got Spring Boot's version for each Selenium and JUnit module that the Grails BOM does not list itself: Selenium 4.31.0 for `selenium-api`, `selenium-remote-driver`, `selenium-support` and the other modules of `selenium-bom`, and 5.12.2 or 1.12.2 for `junit-jupiter-migrationsupport`, `junit-platform-console`, `junit-platform-jfr`, `junit-platform-reporting`, `junit-platform-testkit` and `junit-vintage-engine`, next to `junit-jupiter` 5.13.4 and `junit-platform-launcher` 1.13.4.
+
+Grails 7.0.19 imports the platforms of the Grails BOM before `spring-boot-dependencies`, so these modules get the versions that the Grails BOM manages, as they already did in a build without the plugin. A Maven build that imports the Grails BOM gets them too.
