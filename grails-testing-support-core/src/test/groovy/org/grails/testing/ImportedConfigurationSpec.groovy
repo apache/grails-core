@@ -24,7 +24,9 @@ import java.lang.annotation.Retention
 import java.lang.annotation.RetentionPolicy
 import java.lang.annotation.Target
 import java.util.concurrent.atomic.AtomicInteger
+import java.util.function.Function
 import java.util.function.Predicate
+import java.util.function.Supplier
 
 import org.springframework.beans.factory.BeanFactory
 import org.springframework.beans.factory.BeanFactoryAware
@@ -59,7 +61,9 @@ import org.springframework.context.annotation.PropertySource
 import org.springframework.context.support.StaticMessageSource
 import org.springframework.core.annotation.AliasFor
 import org.springframework.core.annotation.Order
+import org.springframework.core.env.ConfigurableEnvironment
 import org.springframework.core.env.Environment
+import org.springframework.core.env.MapPropertySource
 import org.springframework.core.io.DefaultResourceLoader
 import org.springframework.core.io.ResourceLoader
 import org.springframework.core.type.AnnotatedTypeMetadata
@@ -3587,5 +3591,507 @@ class OrderedConfigurationClassesWithImportEvaluatedInOrderSpec extends Specific
     void "explicit @Order on getConfigurationClasses() is honored when @Import is also present"() {
         expect:
         applicationContext.getBean('observedNeedBean') == 'observed-need'
+    }
+}
+
+// --- Regression coverage for unified DeferredImportSelector ordering and grouping across conditional batches ---
+
+@Configuration
+class DelayedBatchNamedConfig {
+
+    @Bean
+    StringBuilder delayedBatchNamed() { new StringBuilder('from-delayed') }
+}
+
+class DelayedBatchNamedSelector implements DeferredImportSelector {
+
+    @Override
+    String[] selectImports(AnnotationMetadata importingClassMetadata) {
+        [DelayedBatchNamedConfig.name] as String[]
+    }
+}
+
+class NoopSharedBatchRegistrar implements ImportBeanDefinitionRegistrar {
+
+    @Override
+    void registerBeanDefinitions(AnnotationMetadata metadata, BeanDefinitionRegistry registry) {
+    }
+}
+
+@Configuration
+class LaterOrdinaryBatchConfig {
+
+    @Bean
+    StringBuffer delayedBatchNamed() { new StringBuffer('from-later-ordinary') }
+}
+
+@ConditionalOnMissingBean(name = 'absentForBatchDeferred')
+@Import([DelayedBatchNamedSelector, NoopSharedBatchRegistrar])
+trait ActiveConditionalTraitWithDeferredAndSharedRegistrar {
+}
+
+@Import([NoopSharedBatchRegistrar, LaterOrdinaryBatchConfig])
+class ActiveConditionalTraitDeferredImportRunsAfterLaterSpecImportSpec extends Specification
+        implements GrailsUnitTest, ActiveConditionalTraitWithDeferredAndSharedRegistrar {
+
+    @Configuration
+    static class Consumer {
+
+        @Bean
+        String checkDelayedWins(StringBuilder delayedBatchNamed) {
+            delayedBatchNamed.toString()
+        }
+    }
+
+    void "an active conditional trait's DeferredImportSelector runs after a later spec's ordinary imports"() {
+        expect:
+        applicationContext.getBean('checkDelayedWins') == 'from-delayed'
+    }
+}
+
+@Configuration
+class CrossBatchOrder1Config {
+
+    @Bean
+    StringBuilder crossBatchGroupedWinner() { new StringBuilder('spec-order-1') }
+}
+
+@Configuration
+class CrossBatchOrder2Config {
+
+    @Bean
+    StringBuilder crossBatchGroupedWinner() { new StringBuilder('trait-order-2') }
+
+    @Bean
+    StringBuilder crossBatchTraitOnly() { new StringBuilder('should-be-filtered') }
+}
+
+class SharedCrossBatchGroup implements DeferredImportSelector.Group {
+
+    private final List<DeferredImportSelector.Group.Entry> entries = []
+
+    @Override
+    void process(AnnotationMetadata metadata, DeferredImportSelector selector) {
+        if (entries.isEmpty()) {
+            for (String name : selector.selectImports(metadata)) {
+                entries.add(new DeferredImportSelector.Group.Entry(metadata, name))
+            }
+        }
+    }
+
+    @Override
+    Iterable<DeferredImportSelector.Group.Entry> selectImports() {
+        entries
+    }
+}
+
+@Order(2)
+class TraitOrder2GroupedDeferred implements DeferredImportSelector {
+
+    @Override
+    String[] selectImports(AnnotationMetadata importingClassMetadata) {
+        [CrossBatchOrder2Config.name] as String[]
+    }
+
+    @Override
+    Class<? extends DeferredImportSelector.Group> getImportGroup() {
+        SharedCrossBatchGroup
+    }
+}
+
+@Order(1)
+class SpecOrder1GroupedDeferred implements DeferredImportSelector {
+
+    @Override
+    String[] selectImports(AnnotationMetadata importingClassMetadata) {
+        [CrossBatchOrder1Config.name] as String[]
+    }
+
+    @Override
+    Class<? extends DeferredImportSelector.Group> getImportGroup() {
+        SharedCrossBatchGroup
+    }
+}
+
+class NoopSharedGroupBatchRegistrar implements ImportBeanDefinitionRegistrar {
+
+    @Override
+    void registerBeanDefinitions(AnnotationMetadata metadata, BeanDefinitionRegistry registry) {
+    }
+}
+
+@ConditionalOnMissingBean(name = 'absentForCrossBatchGroup')
+@Import([TraitOrder2GroupedDeferred, NoopSharedGroupBatchRegistrar])
+trait ActiveConditionalTraitWithGroupedDeferred {
+}
+
+@Import([NoopSharedGroupBatchRegistrar, SpecOrder1GroupedDeferred])
+class ActiveConditionalTraitDeferredImportSharesGroupWithSpecSpec extends Specification
+        implements GrailsUnitTest, ActiveConditionalTraitWithGroupedDeferred {
+
+    void "an active conditional trait's DeferredImportSelector shares a custom Group and @Order cycle with the spec"() {
+        expect:
+        applicationContext.getBean('crossBatchGroupedWinner').toString() == 'spec-order-1'
+        !applicationContext.containsBean('crossBatchTraitOnly')
+    }
+}
+
+// --- Regression coverage for inherited @Bean methods on nested @Configuration extending an already-imported superclass ---
+
+class InheritedSuperclassMark {
+
+    final String label
+
+    InheritedSuperclassMark(String label) {
+        this.label = label
+    }
+}
+
+@Configuration
+class SharedBaseWithConditionalBean {
+
+    @Bean
+    @ConditionalOnBean(name = 'onlyInPhase2')
+    InheritedSuperclassMark inheritedMark() {
+        new InheritedSuperclassMark(helperValue())
+    }
+
+    String helperValue() {
+        'from-base'
+    }
+}
+
+@Import(SharedBaseWithConditionalBean)
+class NestedConfigurationSubclassInheritsBeansFromAlreadyImportedSuperclassSpec extends Specification
+        implements GrailsUnitTest {
+
+    @Configuration('onlyInPhase2')
+    static class Own extends SharedBaseWithConditionalBean {
+
+        @Override
+        String helperValue() {
+            'from-subclass'
+        }
+
+        @Bean
+        String checkInheritedMark(InheritedSuperclassMark inheritedMark) {
+            inheritedMark.label
+        }
+    }
+
+    void "a nested @Configuration extending an already-imported superclass inherits its @Bean methods and overrides"() {
+        expect:
+        applicationContext.getBean('checkInheritedMark') == 'from-subclass'
+    }
+}
+
+// --- Regression coverage for keeping live resolved beanClass on hidden lambda and separate-classloader RootBeanDefinitions ---
+
+class HiddenLambdaAndSeparateLoaderRegistrar implements ImportBeanDefinitionRegistrar {
+
+    @Override
+    void registerBeanDefinitions(AnnotationMetadata metadata, BeanDefinitionRegistry registry) {
+        Function<Object, Object> identityFn = Function.identity()
+        RootBeanDefinition lambdaDef = new RootBeanDefinition(identityFn.getClass())
+        lambdaDef.instanceSupplier = ({ -> identityFn } as Supplier<Object>)
+        registry.registerBeanDefinition('hiddenLambdaBean', lambdaDef)
+
+        GroovyClassLoader isolatedLoader = new GroovyClassLoader(HiddenLambdaAndSeparateLoaderRegistrar.classLoader)
+        Class<?> isolatedClass = isolatedLoader.parseClass('class IsolatedLoaderTarget { String tag = "isolated-ok" }')
+        Object isolatedInstance = isolatedClass.getDeclaredConstructor().newInstance()
+        RootBeanDefinition isolatedDef = new RootBeanDefinition(isolatedClass)
+        isolatedDef.instanceSupplier = ({ -> isolatedInstance } as Supplier<Object>)
+        registry.registerBeanDefinition('isolatedLoaderBean', isolatedDef)
+    }
+}
+
+class Phase2TypeLookupAndBeanClassInspectRegistrar implements ImportBeanDefinitionRegistrar {
+
+    @Override
+    void registerBeanDefinitions(AnnotationMetadata metadata, BeanDefinitionRegistry registry) {
+        String[] stringNames = ((ConfigurableListableBeanFactory) registry).getBeanNamesForType(String)
+        Class<?> liveLambdaClass = ((RootBeanDefinition) registry.getBeanDefinition('hiddenLambdaBean')).beanClass
+        Class<?> liveIsolatedClass = ((RootBeanDefinition) registry.getBeanDefinition('isolatedLoaderBean')).beanClass
+        RootBeanDefinition resultDef = new RootBeanDefinition(StringBuilder)
+        resultDef.constructorArgumentValues.addGenericArgumentValue(
+                "${stringNames != null}:${liveLambdaClass != null}:${liveIsolatedClass.simpleName}".toString()
+        )
+        registry.registerBeanDefinition('liveClassInspectionResult', resultDef)
+    }
+}
+
+@Import(HiddenLambdaAndSeparateLoaderRegistrar)
+class RegistrarLiveBeanClassPreservedForHiddenLambdaAndSeparateClassLoaderSpec extends Specification
+        implements GrailsUnitTest {
+
+    @Configuration
+    @Import(Phase2TypeLookupAndBeanClassInspectRegistrar)
+    static class NestedInspector {
+    }
+
+    void "live RootBeanDefinition beanClass references stay intact for hidden lambdas and separate classloaders during parsing"() {
+        expect:
+        applicationContext.getBean('liveClassInspectionResult').toString() == 'true:true:IsolatedLoaderTarget'
+    }
+}
+
+// --- Regression coverage for preserving registrar insertion order across mixed AnnotatedGenericBeanDefinition and RootBeanDefinition ---
+
+@Configuration
+class LeftMixedRegistrarConfig {
+
+    @Bean
+    StringBuffer mixedOrderNamed() { new StringBuffer('left') }
+}
+
+@Configuration
+class RightMixedRegistrarConfig {
+
+    @Bean
+    StringBuilder mixedOrderNamed() { new StringBuilder('right') }
+}
+
+class MixedAnnotatedAndRootConfigRegistrar implements ImportBeanDefinitionRegistrar {
+
+    @Override
+    void registerBeanDefinitions(AnnotationMetadata metadata, BeanDefinitionRegistry registry) {
+        registry.registerBeanDefinition('leftMixedConfig', new AnnotatedGenericBeanDefinition(LeftMixedRegistrarConfig))
+        registry.registerBeanDefinition('rightMixedConfig', new RootBeanDefinition(RightMixedRegistrarConfig))
+    }
+}
+
+@Import(MixedAnnotatedAndRootConfigRegistrar)
+class RegistrarMixedAnnotatedAndRootConfigOrderPreservedSpec extends Specification implements GrailsUnitTest {
+
+    @Configuration
+    static class Consumer {
+
+        @Bean
+        String checkRightWins(StringBuilder mixedOrderNamed) {
+            mixedOrderNamed.toString()
+        }
+    }
+
+    void "a registrar registering an AnnotatedGenericBeanDefinition followed by a RootBeanDefinition preserves insertion order"() {
+        expect:
+        applicationContext.getBean('checkRightWins') == 'right'
+    }
+}
+
+// --- Regression coverage for preserving parentName on registrar-created AnnotatedGenericBeanDefinition ---
+
+class ParentInheritedService {
+
+    final String value
+
+    ParentInheritedService(String value) {
+        this.value = value
+    }
+}
+
+class ParentChildAnnotatedRegistrar implements ImportBeanDefinitionRegistrar {
+
+    @Override
+    void registerBeanDefinitions(AnnotationMetadata metadata, BeanDefinitionRegistry registry) {
+        RootBeanDefinition base = new RootBeanDefinition(ParentInheritedService)
+        base.setAbstract(true)
+        base.constructorArgumentValues.addGenericArgumentValue('inherited')
+        registry.registerBeanDefinition('baseParentService', base)
+
+        AnnotatedGenericBeanDefinition child = new AnnotatedGenericBeanDefinition(ParentInheritedService)
+        child.parentName = 'baseParentService'
+        registry.registerBeanDefinition('childAnnotatedService', child)
+    }
+}
+
+@Import(ParentChildAnnotatedRegistrar)
+class RegistrarAnnotatedChildDefinitionKeepsParentNameSpec extends Specification implements GrailsUnitTest {
+
+    void "a registrar-created AnnotatedGenericBeanDefinition preserves its parentName and inherited constructor arguments"() {
+        expect:
+        applicationContext.getBean('childAnnotatedService', ParentInheritedService).value == 'inherited'
+    }
+}
+
+// --- Regression coverage for deferring registrar-registered AnnotatedGenericBeanDefinition for nested @Configuration ---
+
+@Configuration
+class OtherManualOverrideConfig {
+
+    @Bean
+    StringBuilder annotatedManualNamed() { new StringBuilder('from-other') }
+}
+
+class AnnotatedManualNestedConfigRegistrar implements ImportBeanDefinitionRegistrar {
+
+    @Override
+    void registerBeanDefinitions(AnnotationMetadata metadata, BeanDefinitionRegistry registry) {
+        registry.registerBeanDefinition('manualAnnotatedOwn',
+                new AnnotatedGenericBeanDefinition(RegistrarAnnotatedNestedConfigDeferredUntilPhase2Spec.Own))
+        registry.registerBeanDefinition('otherManualConfig', new RootBeanDefinition(OtherManualOverrideConfig))
+    }
+}
+
+@Import(AnnotatedManualNestedConfigRegistrar)
+class RegistrarAnnotatedNestedConfigDeferredUntilPhase2Spec extends Specification implements GrailsUnitTest {
+
+    @Configuration
+    static class Own {
+
+        @Bean
+        StringBuffer annotatedManualNamed() { new StringBuffer('from-own') }
+
+        @Bean
+        String checkAnnotatedOwnWins(StringBuffer annotatedManualNamed) {
+            annotatedManualNamed.toString()
+        }
+    }
+
+    void "an AnnotatedGenericBeanDefinition registered for a nested @Configuration is deferred until Phase 2 so it overrides earlier imports"() {
+        expect:
+        applicationContext.containsBeanDefinition('manualAnnotatedOwn')
+        applicationContext.getBean('checkAnnotatedOwnWins') == 'from-own'
+    }
+}
+
+// --- Regression coverage for draining registrar-created lite static member config when a skipped holder offsets count ---
+
+class MemberDrainMark {
+
+    final String origin
+
+    MemberDrainMark(String origin) {
+        this.origin = origin
+    }
+}
+
+@Configuration
+class DummyMemberDrainConfig {
+}
+
+@ConditionalOnBean(name = 'neverForMemberDrain')
+@Import(DummyMemberDrainConfig)
+trait SkippedMemberDrainTrait {
+}
+
+class RegisterSpecLiteMemberRegistrar implements ImportBeanDefinitionRegistrar {
+
+    @Override
+    void registerBeanDefinitions(AnnotationMetadata metadata, BeanDefinitionRegistry registry) {
+        registry.registerBeanDefinition('nestedLite',
+                new AnnotatedGenericBeanDefinition(RegistrarMemberLiteConfigDrainsWhenSkippedHolderOffsetsCountSpec.Lite))
+    }
+}
+
+@Import(RegisterSpecLiteMemberRegistrar)
+class RegistrarMemberLiteConfigDrainsWhenSkippedHolderOffsetsCountSpec extends Specification
+        implements GrailsUnitTest, SkippedMemberDrainTrait {
+
+    static class Lite {
+
+        @Bean
+        MemberDrainMark memberDrainMark() { new MemberDrainMark('from-lite-member') }
+    }
+
+    @Configuration
+    static class Consumer {
+
+        @Bean
+        String checkLiteMember(MemberDrainMark memberDrainMark) {
+            memberDrainMark.origin
+        }
+    }
+
+    void "a registrar-created lite member configuration drains and registers its @Bean methods even when a skipped holder offsets bean count"() {
+        expect:
+        applicationContext.getBean('checkLiteMember') == 'from-lite-member'
+    }
+}
+
+// --- Regression coverage for programmatic addLast property-source precedence ---
+
+class ProgrammaticPropertySourceRegistrar implements ImportBeanDefinitionRegistrar, EnvironmentAware {
+
+    private Environment environment
+
+    @Override
+    void setEnvironment(Environment environment) {
+        this.environment = environment
+    }
+
+    @Override
+    void registerBeanDefinitions(AnnotationMetadata metadata, BeanDefinitionRegistry registry) {
+        ConfigurableEnvironment configurable = (ConfigurableEnvironment) environment
+        configurable.propertySources.addLast(new MapPropertySource('userDefaults', ['prog.ps.enabled': 'true']))
+        configurable.propertySources.addLast(new MapPropertySource('libraryDefaults', [
+                'prog.ps.enabled': 'false',
+                'test.ps.enabled': 'false'
+        ]))
+    }
+}
+
+@Import([DefaultsPropertySourceConfig, ProgrammaticPropertySourceRegistrar])
+class ProgrammaticAddLastPropertySourcePrecedencePreservedSpec extends Specification implements GrailsUnitTest {
+
+    @Configuration
+    @PropertySource('classpath:org/grails/testing/ps-override.properties')
+    static class Own {
+    }
+
+    void "programmatic addLast property sources preserve normal first-added precedence and do not override @PropertySource"() {
+        expect:
+        applicationContext.environment.getProperty('prog.ps.enabled') == 'true'
+        applicationContext.environment.getProperty('test.ps.enabled') == 'true'
+    }
+}
+
+// --- Regression coverage for preserving supplied getConfigurationClasses() registration order without @Import ---
+
+class HasNonImportNeedCondition implements Condition {
+
+    @Override
+    boolean matches(ConditionContext context, AnnotatedTypeMetadata metadata) {
+        context.registry.containsBeanDefinition('nonImportNeed')
+    }
+}
+
+@Order(10)
+@Configuration('nonImportNeed')
+class NonImportNeedConfiguration {
+}
+
+@Order(1)
+@Configuration
+@Conditional(HasNonImportNeedCondition)
+class NonImportObserverConfiguration {
+
+    @Bean
+    String nonImportObservedBean() { 'observed-without-import' }
+}
+
+@Configuration
+class NonImportConsumerConfiguration {
+
+    @Bean
+    String checkNonImportObserved(String nonImportObservedBean) {
+        nonImportObservedBean
+    }
+}
+
+class NonImportConfigurationClassesPreserveSuppliedRegistrationOrderSpec extends Specification
+        implements GrailsUnitTest {
+
+    @Override
+    Set<Class<?>> getConfigurationClasses() {
+        new LinkedHashSet<Class<?>>([
+                NonImportNeedConfiguration,
+                NonImportObserverConfiguration,
+                NonImportConsumerConfiguration
+        ])
+    }
+
+    void "a spec without @Import preserves the supplied getConfigurationClasses() registration order"() {
+        expect:
+        applicationContext.getBean('checkNonImportObserved') == 'observed-without-import'
     }
 }
