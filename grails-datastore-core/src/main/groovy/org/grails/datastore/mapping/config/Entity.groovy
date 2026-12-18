@@ -65,6 +65,39 @@ class Entity<P extends Property> {
      */
     boolean version = true
 
+    private UniqueNulls uniqueNulls
+
+    /**
+     * @return How a {@code unique} constraint of the entity reads a {@code null} in its key when the constraint
+     * names no reading with its {@code nulls} option, or {@code null} for {@link UniqueNulls#WILDCARD}
+     */
+    UniqueNulls getUniqueNulls() {
+        return uniqueNulls
+    }
+
+    /**
+     * Sets the reading of a {@code null} in a unique key for the constraints of the entity that name none.
+     * {@code grails.gorm.default.mapping} supplies it for every entity: {@code uniqueNulls 'skip'}.
+     *
+     * @param reading a {@link UniqueNulls} or its name, ignoring case
+     * @throws IllegalArgumentException if the value names no reading
+     */
+    void setUniqueNulls(Object reading) {
+        this.uniqueNulls = UniqueNulls.of(reading)
+    }
+
+    /**
+     * The mapping DSL form of {@link #setUniqueNulls(Object)}: {@code static mapping = { uniqueNulls 'value' }}.
+     *
+     * @param reading a {@link UniqueNulls} or its name, ignoring case
+     * @return this entity
+     * @throws IllegalArgumentException if the value names no reading
+     */
+    Entity<P> uniqueNulls(Object reading) {
+        setUniqueNulls(reading)
+        return this
+    }
+
     /**
      * @return The property configurations
      */

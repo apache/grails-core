@@ -91,7 +91,6 @@ class UniqueNullsHibernate7Spec extends HibernateGormDatastoreSpec {
 
         then: 'the datastore says what the database does, and the validation agrees with the index'
         manager.session.datastore.databaseUniqueNulls == reading
-        manager.session.datastore.uniqueNulls == UniqueNulls.WILDCARD
         validationRejects == indexRejects
         indexRejects == (reading == UniqueNulls.VALUE)
 
@@ -105,7 +104,7 @@ class UniqueNullsHibernate7Spec extends HibernateGormDatastoreSpec {
     }
 
     @Unroll
-    void 'the setting #setting overrides the database on H2, and a constraint option overrides the setting'() {
+    void 'grails.gorm.default.mapping with uniqueNulls #setting decides a constraint without an option on H2, and a constraint option overrides it'() {
         given:
         manager.destroy()
         Map config = [
@@ -116,7 +115,11 @@ class UniqueNullsHibernate7Spec extends HibernateGormDatastoreSpec {
                 'dataSource.dbCreate'       : 'create-drop'
         ]
         if (setting != null) {
-            config['grails.gorm.unique.nulls'] = setting
+            String defaultReading = setting
+            config['grails.gorm.default.mapping'] = {
+                id generator: 'identity'
+                uniqueNulls defaultReading
+            }
         }
         manager.grailsConfig = config
         manager.setup(this.class)
@@ -127,7 +130,6 @@ class UniqueNullsHibernate7Spec extends HibernateGormDatastoreSpec {
 
         expect: 'the database stays what H2 is, and the setting decides the constraint without an option, wildcard when there is none'
         manager.session.datastore.databaseUniqueNulls == UniqueNulls.SKIP
-        manager.session.datastore.uniqueNulls == reading
         UnqLanguageDefault.withNewSession { UnqLanguageDefault.withNewTransaction { !new UnqLanguageDefault(language: 'en', country: null).validate() } } == duplicate
 
         and: 'a constraint that asks for value keeps it whatever the setting says'
@@ -243,7 +245,6 @@ class UniqueNullsHibernate7Spec extends HibernateGormDatastoreSpec {
 
         then: 'the datastore reflects the mode and validation agrees with the index'
         manager.session.datastore.databaseUniqueNulls == reading
-        manager.session.datastore.uniqueNulls == UniqueNulls.WILDCARD
         manager.session.datastore.isEntirelyNullKeyExempt() == allNullExempt
         validationRejects == indexRejects
         indexRejects == (reading == UniqueNulls.VALUE)

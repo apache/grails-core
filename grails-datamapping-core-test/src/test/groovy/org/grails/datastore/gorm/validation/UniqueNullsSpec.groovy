@@ -31,7 +31,9 @@ import org.grails.datastore.gorm.validation.constraints.MappingContextAwareConst
 import org.grails.datastore.gorm.validation.constraints.builtin.UniqueConstraint
 import org.grails.datastore.gorm.validation.constraints.registry.ConstraintRegistry
 import org.grails.datastore.gorm.validation.constraints.registry.DefaultValidatorRegistry
+import org.grails.datastore.mapping.config.Settings
 import org.grails.datastore.mapping.config.UniqueNulls
+import org.grails.datastore.mapping.core.DatastoreUtils
 import org.grails.datastore.mapping.simple.SimpleMapDatastore
 
 /**
@@ -129,51 +131,87 @@ class UniqueNullsSpec extends Specification {
         duplicate.errors.getFieldError('language').code == 'unique'
     }
 
-    void 'a datastore without a unique index of its own reads nulls as values for database, and wildcard without a setting'() {
+    void 'a datastore without a unique index of its own reads nulls as values for database'() {
         expect:
         datastore.databaseUniqueNulls == UniqueNulls.VALUE
-        datastore.uniqueNulls == UniqueNulls.WILDCARD
     }
 
     @Unroll
-    void 'the setting #setting is read as #expected'() {
-        given:
-        def configured = new SimpleMapDatastore(
-                org.grails.datastore.mapping.core.DatastoreUtils.createPropertyResolver(
-                        (org.grails.datastore.mapping.config.Settings.SETTING_UNIQUE_NULLS): setting),
-                ['dataSource'], NullsKeyFollowing)
+    void 'grails.gorm.default.mapping with uniqueNulls #defaultReading reads a constraint without a reading as #conflicts'() {
+        given: 'a datastore whose default mapping selects the reading for every entity'
+        SimpleMapDatastore configured = datastoreWithDefaultMapping(defaultReading, NullsKeyDefault, NullsKeyWildcard, NullsKeyMapped)
+        NullsKeyDefault.withNewSession {
+            [['en', 'US'], ['en', null], [null, 'US'], [null, null]].each { String l, String c ->
+                new NullsKeyDefault(language: l, country: c).save(validate: false, flush: true)
+            }
+        }
 
         expect:
-        configured.uniqueNulls == expected
+        NullsKeyDefault.withNewSession {
+            PROBES.collect { String l, String c -> !new NullsKeyDefault(language: l, country: c).validate() }
+        } == conflicts
 
         cleanup:
-        configured.close()
+        configured?.close()
 
         where:
-        setting    || expected
-        'wildcard' || UniqueNulls.WILDCARD
-        'skip'     || UniqueNulls.SKIP
-        'SKIP'     || UniqueNulls.SKIP
-        'value'    || UniqueNulls.VALUE
-        'database' || UniqueNulls.VALUE
+        defaultReading || conflicts
+        'wildcard'     || [true, true, false, false, false, false]
+        'skip'         || [true, false, false, false, false, false]
+        'SKIP'         || [true, false, false, false, false, false]
+        'value'        || [true, true, false, true, true, false]
+        'database'     || [true, true, false, true, false, false]
     }
 
-    void 'a setting that names no reading is rejected'() {
-        given:
-        def configured = new SimpleMapDatastore(
-                org.grails.datastore.mapping.core.DatastoreUtils.createPropertyResolver(
-                        (org.grails.datastore.mapping.config.Settings.SETTING_UNIQUE_NULLS): 'sometimes'),
-                ['dataSource'], NullsKeyFollowing)
+    void 'the reading of a constraint and of the mapping of an entity win over grails.gorm.default.mapping'() {
+        given: 'a default of skip, a constraint that names wildcard and an entity whose own mapping names value'
+        SimpleMapDatastore configured = datastoreWithDefaultMapping('skip', NullsKeyDefault, NullsKeyWildcard, NullsKeyMapped)
+        NullsKeyWildcard.withNewSession {
+            new NullsKeyWildcard(language: 'en', country: 'US').save(validate: false, flush: true)
+            new NullsKeyMapped(language: 'en', country: null).save(validate: false, flush: true)
+        }
 
-        when:
-        configured.uniqueNulls
+        expect: 'the constraint keeps wildcard: a null country matches every row'
+        NullsKeyWildcard.withNewSession { !new NullsKeyWildcard(language: 'en', country: null).validate() }
 
-        then:
-        IllegalArgumentException e = thrown()
-        e.message.contains("'sometimes'")
+        and: 'the entity keeps value: a null country matches the stored null, which skip would accept'
+        NullsKeyMapped.withNewSession { !new NullsKeyMapped(language: 'en', country: null).validate() }
 
         cleanup:
-        configured.close()
+        configured?.close()
+    }
+
+    void 'a default mapping that names no reading is rejected when the mapping is built'() {
+        when:
+        datastoreWithDefaultMapping('sometimes', NullsKeyDefault)
+
+        then:
+        Exception e = thrown()
+        rootCause(e).message.contains("'sometimes'")
+    }
+
+    private static Throwable rootCause(Throwable e) {
+        Throwable cause = e
+        while (cause.cause != null && cause.cause != cause) {
+            cause = cause.cause
+        }
+        cause
+    }
+
+    private static SimpleMapDatastore datastoreWithDefaultMapping(String reading, Class... classes) {
+        Closure defaultMapping = { uniqueNulls reading }
+        SimpleMapDatastore configured = new SimpleMapDatastore(
+                DatastoreUtils.createPropertyResolver((Settings.SETTING_DEFAULT_MAPPING): defaultMapping),
+                ['dataSource'], classes)
+        ConstraintRegistry constraintRegistry = new DefaultValidatorRegistry(
+                configured.mappingContext,
+                configured.connectionSources.defaultConnectionSource.settings
+        )
+        constraintRegistry.addConstraintFactory(
+                new MappingContextAwareConstraintFactory(UniqueConstraint, new StaticMessageSource(), configured.mappingContext)
+        )
+        configured.mappingContext.setValidatorRegistry(constraintRegistry)
+        configured
     }
 
     @Unroll
@@ -262,6 +300,22 @@ class NullsKeyDefault {
     static constraints = {
         language(nullable: true, unique: 'country')
         country(nullable: true)
+    }
+}
+
+@Entity
+class NullsKeyMapped {
+
+    String language
+    String country
+
+    static constraints = {
+        language(nullable: true, unique: 'country')
+        country(nullable: true)
+    }
+
+    static mapping = {
+        uniqueNulls 'value'
     }
 }
 

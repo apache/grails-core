@@ -26,6 +26,7 @@ import org.springframework.validation.Errors
 
 import grails.gorm.DetachedCriteria
 import org.grails.datastore.gorm.GormRegistry
+import org.grails.datastore.mapping.config.Entity
 import org.grails.datastore.mapping.config.UniqueNulls
 import org.grails.datastore.mapping.core.Datastore
 import org.grails.datastore.gorm.validation.constraints.AbstractConstraint
@@ -43,8 +44,8 @@ import org.grails.datastore.mapping.reflect.EntityReflector
  *
  * <p>The parameter is {@code true}, the name of one property or a list of property names that group the constraint,
  * or a map {@code [group: ..., nulls: ...]}. A {@code null} in the constrained property or in its group is read as the
- * {@code nulls} option says, else as the {@code grails.gorm.unique.nulls} setting says, else as the unique index of the
- * database does; see {@link UniqueNulls}.</p>
+ * {@code nulls} option says, else as the mapping of the entity says ({@code uniqueNulls}, which
+ * {@code grails.gorm.default.mapping} supplies for every entity), else as {@link UniqueNulls#WILDCARD}.</p>
  *
  * @author Graeme Rocher
  * @since 6.0
@@ -61,7 +62,7 @@ class UniqueConstraint extends AbstractConstraint {
 
     protected List group = []
 
-    /** The reading the constraint asks for, or {@code null} to follow the datastore. */
+    /** The reading the constraint asks for, or {@code null} to follow the mapping of the entity. */
     protected UniqueNulls nulls
 
     UniqueConstraint(Class<?> constraintOwningClass, String constraintPropertyName, Object constraintParameter, MessageSource messageSource) {
@@ -111,25 +112,32 @@ class UniqueConstraint extends AbstractConstraint {
     }
 
     /**
-     * Returns the reading of nulls for the entities of the datastore: the constraint's own option, else the datastore's
-     * setting, with {@link UniqueNulls#DATABASE} resolved to what the database's unique index does.
+     * Resolves the selected reading: none is {@link UniqueNulls#WILDCARD}, and {@link UniqueNulls#DATABASE} is what
+     * the unique index of the datastore's database does.
      */
-    protected UniqueNulls resolveNulls(Datastore datastore) {
-        if (datastore == null) {
-            if (nulls == null) {
-                return UniqueNulls.WILDCARD
-            }
-            return nulls == UniqueNulls.DATABASE ? UniqueNulls.VALUE : nulls
+    protected static UniqueNulls resolveNulls(UniqueNulls selected, Datastore datastore) {
+        if (selected == null) {
+            return UniqueNulls.WILDCARD
         }
-        if (nulls == null) {
-            return datastore.getUniqueNulls()
+        if (selected == UniqueNulls.DATABASE) {
+            return datastore != null ? datastore.getDatabaseUniqueNulls() : UniqueNulls.VALUE
         }
-        return nulls == UniqueNulls.DATABASE ? datastore.getDatabaseUniqueNulls() : nulls
+        return selected
+    }
+
+    /**
+     * The reading the mapping of the entity class selects, with {@code uniqueNulls} in its own mapping or in
+     * {@code grails.gorm.default.mapping}, or {@code null} when it selects none or the class is not an entity.
+     */
+    private static UniqueNulls mappedNulls(Datastore datastore, Class<?> entityClass) {
+        PersistentEntity entity = datastore?.mappingContext?.getPersistentEntity(entityClass.name)
+        Object mappedForm = entity?.mapping?.mappedForm
+        return mappedForm instanceof Entity ? ((Entity) mappedForm).uniqueNulls : null
     }
 
     /**
      * The datastore of the entity class, or {@code null} when none is registered for it, as for a validator used
-     * before GORM is started or for a class that is not an entity; the reading then falls back to the one an unconfigured datastore has.
+     * before GORM is started or for a class that is not an entity.
      */
     private static Datastore datastoreOf(Class<?> entityClass) {
         try {
@@ -141,14 +149,15 @@ class UniqueConstraint extends AbstractConstraint {
     }
 
     /**
-     * Returns the reading of nulls for the entity class. A constraint that names its reading, other than
-     * {@code database}, does not look the datastore up.
+     * Returns the reading of nulls for the entity class: the constraint's own option, else the mapping of the entity.
+     * A constraint that names its reading, other than {@code database}, does not look the datastore up.
      */
     private UniqueNulls readingOf(Class<?> entityClass) {
         if (nulls != null && nulls != UniqueNulls.DATABASE) {
             return nulls
         }
-        return resolveNulls(datastoreOf(entityClass))
+        Datastore datastore = datastoreOf(entityClass)
+        return resolveNulls(nulls ?: mappedNulls(datastore, entityClass), datastore)
     }
 
     @Override
@@ -156,16 +165,20 @@ class UniqueConstraint extends AbstractConstraint {
         // a null constrained value is not a value to be unique, unless nulls are values; this is decided before the
         // entity is looked at, as the constraint did when a null value never reached it
         Datastore datastore = null
+        UniqueNulls selected = nulls
         UniqueNulls nullsReading = null
         if (propertyValue == null) {
-            if (nulls == UniqueNulls.WILDCARD || nulls == UniqueNulls.SKIP) {
+            if (selected == UniqueNulls.WILDCARD || selected == UniqueNulls.SKIP) {
                 return
             }
-            if (nulls == UniqueNulls.VALUE) {
-                nullsReading = nulls
+            if (selected == UniqueNulls.VALUE) {
+                nullsReading = selected
             } else {
                 datastore = datastoreOf(constraintOwningClass)
-                nullsReading = resolveNulls(datastore)
+                if (selected == null) {
+                    selected = mappedNulls(datastore, constraintOwningClass)
+                }
+                nullsReading = resolveNulls(selected, datastore)
                 if (nullsReading != UniqueNulls.VALUE) {
                     return
                 }
@@ -211,8 +224,7 @@ class UniqueConstraint extends AbstractConstraint {
                 }
             }
         }
-        boolean explicitValue = this.nulls == UniqueNulls.VALUE ||
-                (this.nulls == null && datastore != null && datastore.getConfiguredUniqueNulls() == UniqueNulls.VALUE)
+        boolean explicitValue = selected == UniqueNulls.VALUE
         if (isEntirelyNull && !explicitValue && (datastore == null || datastore.isEntirelyNullKeyExempt())) {
             return
         }

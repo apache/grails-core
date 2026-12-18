@@ -19,13 +19,14 @@
 
 package org.grails.orm.hibernate.dialect;
 
+import java.util.Locale;
+
 import org.hibernate.dialect.DB2Dialect;
 import org.hibernate.dialect.DB2iDialect;
 import org.hibernate.dialect.DB2zDialect;
 import org.hibernate.dialect.Dialect;
 import org.hibernate.dialect.OracleDialect;
 
-import org.grails.datastore.mapping.config.DatabasePlatform;
 import org.grails.datastore.mapping.config.UniqueNulls;
 
 /**
@@ -88,19 +89,23 @@ public enum UniqueNullsPerDialect {
     }
 
     /**
-     * The reading that fits the dialect, optional JDBC URL, and optional runtime H2 mode, resolving
-     * compatibility modes (such as H2 in {@code MODE=Oracle} or {@code MODE=MSSQLServer}) when applicable.
+     * The reading that fits the dialect, optional JDBC URL, and optional runtime H2 mode. H2 in {@code MODE=Oracle}
+     * reads as Oracle, and in {@code MODE=MSSQLServer} or {@code MODE=Derby} compares every key, an entirely
+     * {@code null} one included; every other mode of H2 keeps {@code null}s distinct. The runtime mode, when given,
+     * wins over the {@code MODE} setting of the URL.
      */
     public static UniqueNullsPerDialect forDialect(Dialect dialect, String jdbcUrl, String h2Mode) {
         if (dialect != null && isH2(dialect)) {
-            String modeSpec = (h2Mode != null && !h2Mode.trim().isEmpty()) ? h2Mode : jdbcUrl;
-            if (modeSpec != null) {
-                DatabasePlatform platform = DatabasePlatform.resolveForH2(modeSpec);
-                if (platform == DatabasePlatform.ORACLE) {
-                    return ORACLE;
-                }
-                if (platform == DatabasePlatform.SQL_SERVER || platform == DatabasePlatform.DERBY || platform == DatabasePlatform.SYBASE) {
-                    return COMPARE_ALL;
+            String mode = h2ModeName((h2Mode != null && !h2Mode.trim().isEmpty()) ? h2Mode : jdbcUrl);
+            if (mode != null) {
+                switch (mode) {
+                    case "ORACLE":
+                        return ORACLE;
+                    case "MSSQLSERVER":
+                    case "DERBY":
+                        return COMPARE_ALL;
+                    default:
+                        break;
                 }
             }
         }
@@ -113,6 +118,50 @@ public enum UniqueNullsPerDialect {
             }
         }
         return fallback;
+    }
+
+    /**
+     * The name of the H2 compatibility mode, in upper case, from a JDBC URL or from the name of a mode, or
+     * {@code null} when a URL has no {@code MODE} setting.
+     */
+    private static String h2ModeName(String jdbcUrlOrMode) {
+        if (jdbcUrlOrMode == null) {
+            return null;
+        }
+        String mode = jdbcUrlOrMode.regionMatches(true, 0, "jdbc:", 0, 5) ? modeSetting(jdbcUrlOrMode) : jdbcUrlOrMode;
+        return mode == null ? null : mode.trim().toUpperCase(Locale.ROOT);
+    }
+
+    /**
+     * The value of the {@code MODE} setting of an H2 URL, or {@code null} when it has none. H2 ends the name of the
+     * database at the first semicolon, whatever precedes it, and splits the rest into settings on semicolons, where a
+     * backslash escapes the character after it: in {@code INIT=SELECT 1\;MODE=Oracle} the semicolon belongs to the
+     * value of {@code INIT}, so that {@code MODE} is not a setting of the URL, while in
+     * {@code INIT=SELECT 1\\;MODE=Oracle} the backslash is the escaped character and the semicolon ends the
+     * setting. The name of a setting is not trimmed, as H2 does not trim it.
+     */
+    private static String modeSetting(String url) {
+        int start = url.indexOf(';');
+        if (start < 0) {
+            return null;
+        }
+        StringBuilder setting = new StringBuilder();
+        for (int i = start + 1; i <= url.length(); i++) {
+            char c = i < url.length() ? url.charAt(i) : ';';
+            if (c == '\\' && i + 1 < url.length()) {
+                setting.append(url.charAt(i + 1));
+                i++;
+            } else if (c == ';') {
+                int equals = setting.indexOf("=");
+                if (equals > 0 && "MODE".equalsIgnoreCase(setting.substring(0, equals))) {
+                    return setting.substring(equals + 1);
+                }
+                setting.setLength(0);
+            } else {
+                setting.append(c);
+            }
+        }
+        return null;
     }
 
     private static boolean isH2(Dialect dialect) {

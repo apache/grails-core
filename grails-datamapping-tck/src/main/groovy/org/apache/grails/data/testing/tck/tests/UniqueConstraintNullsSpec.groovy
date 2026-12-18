@@ -26,6 +26,8 @@ import spock.lang.Unroll
 import org.apache.grails.data.testing.tck.base.GrailsDataTckSpec
 import org.apache.grails.data.testing.tck.domains.UniqueNullKeyDatabase
 import org.apache.grails.data.testing.tck.domains.UniqueNullKeyDefault
+import org.apache.grails.data.testing.tck.domains.UniqueNullKeyMapped
+import org.apache.grails.data.testing.tck.domains.UniqueNullKeyMappedSkip
 import org.apache.grails.data.testing.tck.domains.UniqueNullKeySkip
 import org.apache.grails.data.testing.tck.domains.UniqueNullKeyValue
 import org.apache.grails.data.testing.tck.domains.UniqueNullKeyWildcard
@@ -33,8 +35,9 @@ import org.grails.datastore.mapping.config.UniqueNulls
 
 /**
  * How the {@code unique} constraint reads a {@code null} in a composite key, per reading: the same rows and the same
- * probes against a language whose constraint asks for each reading, and one that asks for none, which reads wildcard. A reading that follows the database is checked
- * against the reading the datastore says its database has.
+ * probes against a language whose constraint asks for each reading, one that asks for none, which reads wildcard, and
+ * one whose mapping selects the reading with {@code uniqueNulls}, which a reading of the constraint overrides. A reading
+ * that follows the database is checked against the reading the datastore says its database has.
  *
  * The simple in-memory datastore of the TCK does not register the {@code unique} constraint, so this specification
  * does not run there; {@code UniqueConstraintSpec} of {@code grails-datamapping-core-test} covers it.
@@ -44,7 +47,8 @@ import org.grails.datastore.mapping.config.UniqueNulls
 class UniqueConstraintNullsSpec extends GrailsDataTckSpec {
 
     void setupSpec() {
-        manager.registerDomainClasses(UniqueNullKeyWildcard, UniqueNullKeySkip, UniqueNullKeyValue, UniqueNullKeyDatabase, UniqueNullKeyDefault)
+        manager.registerDomainClasses(UniqueNullKeyWildcard, UniqueNullKeySkip, UniqueNullKeyValue, UniqueNullKeyDatabase, UniqueNullKeyDefault,
+                UniqueNullKeyMapped, UniqueNullKeyMappedSkip)
     }
 
     @Unroll
@@ -83,6 +87,18 @@ class UniqueConstraintNullsSpec extends GrailsDataTckSpec {
         'value'    | UniqueNullKeyValue    | null     | 'US'    || true
         'value'    | UniqueNullKeyValue    | null     | null    || true
         'value'    | UniqueNullKeyValue    | 'fr'     | null    || false
+        'mapped'   | UniqueNullKeyMapped   | 'en'     | 'US'    || true
+        'mapped'   | UniqueNullKeyMapped   | 'en'     | null    || true
+        'mapped'   | UniqueNullKeyMapped   | 'en'     | 'FR'    || false
+        'mapped'   | UniqueNullKeyMapped   | null     | 'US'    || true
+        'mapped'   | UniqueNullKeyMapped   | null     | null    || true
+        'mapped'   | UniqueNullKeyMapped   | 'fr'     | null    || false
+        'overridden' | UniqueNullKeyMappedSkip | 'en' | 'US'    || true
+        'overridden' | UniqueNullKeyMappedSkip | 'en' | null    || false
+        'overridden' | UniqueNullKeyMappedSkip | 'en' | 'FR'    || false
+        'overridden' | UniqueNullKeyMappedSkip | null | 'US'    || false
+        'overridden' | UniqueNullKeyMappedSkip | null | null    || false
+        'overridden' | UniqueNullKeyMappedSkip | 'fr' | null    || false
     }
 
     @Unroll
@@ -96,7 +112,6 @@ class UniqueConstraintNullsSpec extends GrailsDataTckSpec {
 
         expect: 'the datastore answers SKIP or VALUE, and the constraint reads the same'
         databaseReading in [UniqueNulls.SKIP, UniqueNulls.VALUE]
-        manager.session.datastore.uniqueNulls == UniqueNulls.WILDCARD
         !new UniqueNullKeyDatabase(language: language, country: country).validate() ==
                 (databaseReading == UniqueNulls.VALUE
                         ? ((language == null && country == null && entirelyNullExempt) ? skipConflicts : valueConflicts)

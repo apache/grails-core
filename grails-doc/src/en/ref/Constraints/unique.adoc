@@ -66,7 +66,7 @@ In this example `username` must be unique in `group` and `department`. There mig
 
 ==== Null values in a composite key
 
-A property of the key can be `null`: a `country` that is optional in `language unique: 'country'`, a `parent` that is `null` for the top level nodes of a tree, or the constrained property itself when it is `nullable`. Whether such a row can be a duplicate of another is a question databases answer in two ways for their unique index, so the constraint has four readings of a `null`, selected per constraint or for the whole application. The default, `wildcard`, is the reading of every earlier release, so a constraint that selects nothing behaves as it always did. The readings are available since Grails 8.1.
+A property of the key can be `null`: a `country` that is optional in `language unique: 'country'`, a `parent` that is `null` for the top level nodes of a tree, or the constrained property itself when it is `nullable`. Whether such a row can be a duplicate of another is a question databases answer in two ways for their unique index, so the constraint has four readings of a `null`. A constraint selects its own reading, and `grails.gorm.default.mapping` supplies the one for the constraints that select none. The default, `wildcard`, is the reading of every earlier release, so a constraint that selects nothing behaves as it always did. The readings are available since Grails 8.1.
 
 [cols="1,4"]
 |===
@@ -141,7 +141,7 @@ The unique index Hibernate creates for the group treats `null` values as follows
 
 A dialect the table does not list reads `skip`.
 
-Under `database`, an entirely null key `(null, null)` or an optional single property with value `null` is accepted everywhere except SQL Server, Sybase and Db2 on Hibernate 5, where the plain unique constraint compares it. Datastores without a unique index of their own (MongoDB, Neo4j, and the in-memory datastore of unit tests) read `value` for a partly null key and accept an entirely null one. An explicit `value`, on the constraint or in `grails.gorm.unique.nulls`, rejects an entirely null key on every datastore. Neo4j keeps an association as a relationship, so under `value` a `null` association in the group is not compared as a value there: a row whose association is `null` can be reported as a duplicate of one that has an association.
+Under `database`, an entirely null key `(null, null)` or an optional single property with value `null` is accepted everywhere except SQL Server, Sybase and Db2 on Hibernate 5, where the plain unique constraint compares it. Datastores without a unique index of their own (MongoDB, Neo4j, and the in-memory datastore of unit tests) read `value` for a partly null key and accept an entirely null one. An explicit `value`, on the constraint or as `uniqueNulls` in the mapping, rejects an entirely null key on every datastore. Neo4j keeps an association as a relationship, so under `value` a `null` association in the group is not compared as a value there: a row whose association is `null` can be reported as a duplicate of one that has an association.
 
 To select a reading for one constraint, give the constraint a map with the `group` and the reading as `nulls`:
 
@@ -151,7 +151,16 @@ url unique: [group: 'httpMethod', nulls: 'value']
 language unique: [group: ['country', 'script'], nulls: 'skip']
 ----
 
-`group` takes a property name or a list of them, as the shorter forms do. A map without a `group`, such as `unique: [nulls: 'value']`, makes the property unique on its own, as `unique: true` does, and creates the same unique index. To select the reading of every constraint without one, set `grails.gorm.unique.nulls` to `wildcard`, `skip`, `value` or `database`; see GORM configuration in the user guide.
+`group` takes a property name or a list of them, as the shorter forms do. A map without a `group`, such as `unique: [nulls: 'value']`, makes the property unique on its own, as `unique: true` does, and creates the same unique index. To change the reading of the constraints that name none, set `uniqueNulls` in `grails.gorm.default.mapping`, the default mapping of every domain class:
+
+[source,groovy]
+----
+grails.gorm.default.mapping = {
+    uniqueNulls 'skip'
+}
+----
+
+The default mapping is applied before the `mapping` block of each domain class, so a class can also set `uniqueNulls` in its own `mapping` block. The order is the `nulls` option of the constraint, then `uniqueNulls` of the mapping, then `wildcard`. A value of `uniqueNulls` that names no reading fails when the mapping is built, at startup.
 
 This constraint influences  link:{hibernate5GuideFromRef}index.html#constraints[schema generation].
 

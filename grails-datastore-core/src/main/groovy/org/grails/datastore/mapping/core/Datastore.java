@@ -88,17 +88,6 @@ public interface Datastore extends ServiceRegistry {
     boolean isSchemaless();
 
     /**
-     * How the {@code unique} constraint treats a {@code null} in a composite key for the entities of this datastore:
-     * the {@code grails.gorm.unique.nulls} setting, whose default is {@link UniqueNulls#WILDCARD}, and whose value
-     * {@code database} reads {@link #getDatabaseUniqueNulls()}. Never {@link UniqueNulls#DATABASE}.
-     *
-     * @return the reading
-     */
-    default UniqueNulls getUniqueNulls() {
-        return UniqueNulls.WILDCARD;
-    }
-
-    /**
      * How the unique index of the database this datastore keeps treats a {@code null} in a composite key: {@link UniqueNulls#SKIP}
      * where nulls are distinct, {@link UniqueNulls#VALUE} where they are compared. A datastore that keeps no such index,
      * or does not know the database, answers {@link UniqueNulls#VALUE}.
@@ -107,15 +96,6 @@ public interface Datastore extends ServiceRegistry {
      */
     default UniqueNulls getDatabaseUniqueNulls() {
         return UniqueNulls.VALUE;
-    }
-
-    /**
-     * The configured {@link UniqueNulls} reading from settings, before resolving {@link UniqueNulls#DATABASE}.
-     *
-     * @return the configured mode, or {@code null} if unconfigured
-     */
-    default UniqueNulls getConfiguredUniqueNulls() {
-        return null;
     }
 
     /**

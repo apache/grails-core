@@ -188,6 +188,14 @@ class HibernateMappingBuilder implements MappingConfigurationBuilder<Mapping, Pr
         mapping.autoTimestamp = b
     }
 
+    /**
+     * Sets how a unique constraint of the entity reads a null in its key when the constraint names no reading
+     * <code> { uniqueNulls 'skip' }
+     */
+    void uniqueNulls(Object reading) {
+        mapping.setUniqueNulls(reading)
+    }
+
     void version(boolean isVersioned) {
         mapping.version(isVersioned)
     }

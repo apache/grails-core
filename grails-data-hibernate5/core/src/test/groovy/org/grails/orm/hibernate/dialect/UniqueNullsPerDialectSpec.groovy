@@ -72,6 +72,17 @@ class UniqueNullsPerDialectSpec extends Specification {
         'jdbc:h2:mem:db;MODE=Oracle'        || UniqueNulls.VALUE | true
         'jdbc:h2:mem:db;MODE=MSSQLServer'   || UniqueNulls.VALUE | false
         'jdbc:h2:mem:db;MODE=Derby'         || UniqueNulls.VALUE | false
+        'jdbc:h2:mem:db;mode=oracle'        || UniqueNulls.VALUE | true
+        'JDBC:H2:MEM:DB;MODE=ORACLE'        || UniqueNulls.VALUE | true
+        'jdbc:h2:mem:db;MODE=Ora\\cle'      || UniqueNulls.VALUE | true
+        'jdbc:h2:mem:db;MODE\\=Oracle'      || UniqueNulls.VALUE | true
+        'jdbc:h2:mem:db\\;MODE=Oracle'      || UniqueNulls.VALUE | true
+        'jdbc:h2:mem:db;MODE =Oracle'       || UniqueNulls.SKIP  | false
+        'jdbc:h2:mem:db;MODE=Unknown'       || UniqueNulls.SKIP  | false
+        'jdbc:h2:mem:db;INIT=a\\'           || UniqueNulls.SKIP  | false
+        'jdbc:h2:mem:db;INIT=SET MODE Oracle;MODE=MySQL'  || UniqueNulls.SKIP  | false
+        'jdbc:h2:mem:db;INIT=SELECT 1\\;MODE=Oracle' || UniqueNulls.SKIP  | false
+        'jdbc:h2:mem:db;INIT=SELECT 1\\\\;MODE=Oracle' || UniqueNulls.VALUE | true
     }
 
     @Unroll
@@ -88,5 +99,14 @@ class UniqueNullsPerDialectSpec extends Specification {
         'Oracle'      || UniqueNulls.VALUE | true
         'MSSQLServer' || UniqueNulls.VALUE | false
         'Derby'       || UniqueNulls.VALUE | false
+        'oracle'      || UniqueNulls.VALUE | true
+        'unknown'     || UniqueNulls.SKIP  | false
+    }
+
+    void 'the runtime mode of H2 wins over the MODE of its URL'() {
+        expect:
+        UniqueNullsPerDialect.forDialect(new H2Dialect(), 'jdbc:h2:mem:db;MODE=Oracle', 'REGULAR').uniqueNulls() == UniqueNulls.SKIP
+        UniqueNullsPerDialect.forDialect(new H2Dialect(), 'jdbc:h2:mem:db', 'Oracle').uniqueNulls() == UniqueNulls.VALUE
+        UniqueNullsPerDialect.forDialect(new H2Dialect(), 'jdbc:h2:mem:db;MODE=Oracle', ' ').uniqueNulls() == UniqueNulls.VALUE
     }
 }

@@ -19,6 +19,7 @@
 package grails.gorm.hibernate.mapping
 
 import jakarta.persistence.AccessType
+import org.grails.datastore.mapping.config.UniqueNulls
 import org.grails.orm.hibernate.cfg.CacheConfig
 import org.grails.orm.hibernate.cfg.HibernateCompositeIdentity
 import org.grails.orm.hibernate.cfg.Mapping
@@ -92,6 +93,22 @@ class HibernateMappingBuilderSpec extends Specification {
 
         then:
         !m.autoTimestamp
+    }
+
+    def "uniqueNulls selects the reading of a null in a unique key, and none is selected without it"() {
+        expect:
+        evaluate { uniqueNulls 'value' }.uniqueNulls == UniqueNulls.VALUE
+        evaluate { uniqueNulls UniqueNulls.SKIP }.uniqueNulls == UniqueNulls.SKIP
+        evaluate { table 'myTable' }.uniqueNulls == null
+    }
+
+    def "uniqueNulls that names no reading fails when the mapping is built"() {
+        when:
+        evaluate { uniqueNulls 'sometimes' }
+
+        then:
+        IllegalArgumentException e = thrown()
+        e.message.contains("'sometimes'")
     }
 
 

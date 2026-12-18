@@ -252,6 +252,15 @@ class HibernateMappingBuilder implements MappingConfigurationBuilder<Mapping, Pr
     }
 
     /**
+     * Sets how a unique constraint of the entity reads a null in its key when the constraint names no reading
+     * <code> { uniqueNulls 'skip' }
+     */
+    @CompileStatic
+    void uniqueNulls(Object reading) {
+        mapping.setUniqueNulls(reading)
+    }
+
+    /**
      * <p>Configures whether to use versioning for optimistic locking
      * <code> { version false }
      *

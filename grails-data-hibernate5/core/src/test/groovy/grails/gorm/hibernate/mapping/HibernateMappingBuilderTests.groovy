@@ -18,6 +18,7 @@
  */
 package grails.gorm.hibernate.mapping
 
+import org.grails.datastore.mapping.config.UniqueNulls
 import org.grails.orm.hibernate.cfg.CompositeIdentity
 import org.grails.orm.hibernate.cfg.HibernateMappingBuilder
 import org.grails.orm.hibernate.cfg.PropertyConfig
@@ -439,6 +440,18 @@ class HibernateMappingBuilderTests {
         }
 
         assertFalse mapping.autoTimestamp
+    }
+
+    @Test
+    void testUniqueNulls() {
+        assertEquals UniqueNulls.VALUE, new HibernateMappingBuilder("Foo").evaluate { uniqueNulls 'value' }.uniqueNulls
+        assertEquals UniqueNulls.SKIP, new HibernateMappingBuilder("Foo").evaluate { uniqueNulls UniqueNulls.SKIP }.uniqueNulls
+        assertNull new HibernateMappingBuilder("Foo").evaluate { table 'myTable' }.uniqueNulls
+
+        IllegalArgumentException e = assertThrows(IllegalArgumentException) {
+            new HibernateMappingBuilder("Foo").evaluate { uniqueNulls 'sometimes' }
+        }
+        assertTrue e.message.contains("'sometimes'")
     }
 
     @Test
