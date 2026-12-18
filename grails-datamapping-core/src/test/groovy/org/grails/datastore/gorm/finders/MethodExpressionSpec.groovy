@@ -508,6 +508,36 @@ class MethodExpressionSpec extends Specification {
         expression.getArguments()[0] == [42L, 43L]
     }
 
+    void 'identity argument conversion prefers mapped metadata over the injected id property for #expressionType.simpleName'() {
+        given:
+        PersistentProperty mappedIdentity = Stub(PersistentProperty) {
+            getName() >> 'code'
+            getType() >> String
+        }
+        PersistentEntity entity = Stub(PersistentEntity) {
+            getIdentity() >> mappedIdentity
+            getPropertyByName('id') >> idProperty
+            getMappingContext() >> mappingContext
+        }
+        MethodExpression expression = expressionType.getConstructor(String).newInstance('id')
+        expression.setArguments([argument] as Object[])
+
+        when:
+        expression.convertArguments(entity)
+
+        then:
+        expression.arguments[0] == argument
+        expression.propertyName == 'code'
+        def criterion = expression.createCriterion()
+        (criterion instanceof Query.Negation ? criterion.criteria[0] : criterion).property == 'code'
+
+        where:
+        expressionType             | argument
+        MethodExpression.Equal     | 'NAMED-1'
+        MethodExpression.InList    | ['NAMED-1']
+        MethodExpression.NotInList | ['NAMED-1']
+    }
+
     void "convertArguments is a no-op when the property cannot be resolved at all"() {
         given:
         MethodExpression expression = new MethodExpression.Equal('missing')

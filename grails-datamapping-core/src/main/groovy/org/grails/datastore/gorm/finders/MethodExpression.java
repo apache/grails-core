@@ -32,6 +32,7 @@ import org.springframework.util.Assert;
 
 import org.grails.datastore.mapping.model.PersistentEntity;
 import org.grails.datastore.mapping.model.PersistentProperty;
+import org.grails.datastore.mapping.model.config.GormProperties;
 import org.grails.datastore.mapping.query.Query;
 import org.grails.datastore.mapping.query.Query.Criterion;
 import org.grails.datastore.mapping.query.Restrictions;
@@ -84,7 +85,7 @@ public abstract class MethodExpression {
     public void convertArguments(PersistentEntity persistentEntity) {
         ConversionService conversionService = persistentEntity
                 .getMappingContext().getConversionService();
-        PersistentProperty<?> prop = resolveProperty(persistentEntity, propertyName);
+        PersistentProperty<?> prop = resolveProperty(persistentEntity, this);
         if (prop != null && arguments != null && argumentsRequired > 0) {
             Class<?> type = prop.getType();
             for (int i = 0; i < argumentsRequired; i++) {
@@ -264,7 +265,7 @@ public abstract class MethodExpression {
         public void convertArguments(PersistentEntity persistentEntity) {
             ConversionService conversionService = persistentEntity
                     .getMappingContext().getConversionService();
-            PersistentProperty<?> prop = resolveProperty(persistentEntity, propertyName);
+            PersistentProperty<?> prop = resolveProperty(persistentEntity, this);
             convertArgumentsForProp(prop, arguments, conversionService);
         }
     }
@@ -300,7 +301,7 @@ public abstract class MethodExpression {
         public void convertArguments(PersistentEntity persistentEntity) {
             ConversionService conversionService = persistentEntity
                     .getMappingContext().getConversionService();
-            PersistentProperty<?> prop = resolveProperty(persistentEntity, propertyName);
+            PersistentProperty<?> prop = resolveProperty(persistentEntity, this);
             convertArgumentsForProp(prop, arguments, conversionService);
         }
 
@@ -499,17 +500,18 @@ public abstract class MethodExpression {
     }
 
     /**
-     * Resolves the given property name against the entity, falling back to the identity property
-     * when there is no regular property by that name (e.g. {@code findByIdInList}). Shared by the
-     * base {@link #convertArguments} and {@link #convertArgumentsForProp} so the fallback exists in
-     * exactly one place.
+     * Resolves identity expressions through the mapped identity before looking up regular
+     * properties. A custom-named identity can leave an injected {@code Long id} property in
+     * the entity metadata, which must not determine the finder argument type.
      */
-    private static PersistentProperty<?> resolveProperty(PersistentEntity persistentEntity, String propertyName) {
-        PersistentProperty<?> prop = persistentEntity.getPropertyByName(propertyName);
-        if (prop == null && propertyName.equals(persistentEntity.getIdentity().getName())) {
-            return persistentEntity.getIdentity();
+    private static PersistentProperty<?> resolveProperty(PersistentEntity persistentEntity, MethodExpression expression) {
+        String propertyName = expression.propertyName;
+        PersistentProperty<?> identity = persistentEntity.getIdentity();
+        if (identity != null && (GormProperties.IDENTITY.equals(propertyName) || propertyName.equals(identity.getName()))) {
+            expression.propertyName = identity.getName();
+            return identity;
         }
-        return prop;
+        return persistentEntity.getPropertyByName(propertyName);
     }
 
     private static void convertArgumentsForProp(PersistentProperty<?> prop, Object[] arguments, ConversionService conversionService) {
