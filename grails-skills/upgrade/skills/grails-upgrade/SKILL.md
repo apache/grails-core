@@ -1036,10 +1036,10 @@ Grails 7.0.18 manages Log4j 2.25.6, which changes the Java serialized form of `L
 
 ## GORM for Hibernate 5: a tenant schema that cannot map an association fails with a message that names it
 
-With `SCHEMA` multi-tenancy, a tenant schema whose `SessionFactory` Hibernate cannot build because an association of a `MultiTenant` entity refers to an entity that the schema does not map fails, as of 7.0.19, with a `ConfigurationException`: `Multi-tenancy mode SCHEMA could not map the tenant schema [t1]: An association from the table ... refers to an unmapped class: ...`, followed by the ways out. Before, the same call failed with Hibernate's `MappingException`. It happens at startup for a schema that the `AllTenantsResolver` returns and from `addTenantForSchema` for a schema added later.
+With `SCHEMA` multi-tenancy, a tenant schema whose `SessionFactory` Hibernate cannot build because an association of a `MultiTenant` entity refers to an entity that the schema does not map fails, as of 7.0.19, with a message that names the schema: `Multi-tenancy mode SCHEMA could not map the tenant schema [t1]: An association from the table ... refers to an unmapped class: ...`, followed by the ways out. Before, the message named the table and the class only. It happens at startup for a schema that the `AllTenantsResolver` returns and from `addTenantForSchema` for a schema added later.
 
-- No application that started stops starting and none that failed starts: only the type and the text of the exception change. No setting is involved.
-- Search for code that catches `MappingException` around the start of the datastore or `addTenantForSchema`: it no longer catches this failure, because a `ConfigurationException` is not a `MappingException`, a `HibernateException` or a `PersistenceException`: catch `ConfigurationException` too (its `cause` is the `MappingException`). A `MappingException` that does not report an unmapped class is thrown as before.
+- No code has to change: the exception is still Hibernate's `MappingException`, with the original as its cause. No application that started stops starting and none that failed starts. No setting is involved.
+- A `hasOne` keeps the message of Hibernate, `persistent class not known`.
 - Make the target entity `MultiTenant`, map it on every tenant schema with `datasource 'ALL'` or by naming each schema, or use the `DISCRIMINATOR` mode.
 
 ## Spring Security Core: a request without a certificate reaches the login form with X.509

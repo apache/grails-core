@@ -21,7 +21,6 @@ package grails.gorm.tests
 import grails.gorm.MultiTenant
 import grails.gorm.annotation.Entity
 import org.grails.datastore.mapping.core.DatastoreUtils
-import org.grails.datastore.mapping.core.exceptions.ConfigurationException
 import org.grails.datastore.mapping.multitenancy.AllTenantsResolver
 import org.grails.orm.hibernate.cfg.Settings
 import org.grails.orm.hibernate.HibernateDatastore
@@ -51,7 +50,7 @@ class SchemaTenantAssociationSpec extends Specification {
         start(StaOwner, StaShared)
 
         then:
-        ConfigurationException e = thrown()
+        MappingException e = thrown()
         e.message.contains('could not map the tenant schema')
         e.message.contains('StaShared')
         e.message.contains('DISCRIMINATOR')
@@ -63,7 +62,7 @@ class SchemaTenantAssociationSpec extends Specification {
         start(StaRef, StaShared)
 
         then:
-        ConfigurationException e = thrown()
+        MappingException e = thrown()
         e.message.contains('could not map the tenant schema')
         e.message.contains('StaShared')
     }
@@ -91,7 +90,7 @@ class SchemaTenantAssociationSpec extends Specification {
         datastore.addTenantForSchema('staAddedLater')
 
         then:
-        ConfigurationException e = thrown()
+        MappingException e = thrown()
         e.message.contains('could not map the tenant schema [staAddedLater]')
         e.message.contains('StaShared')
 

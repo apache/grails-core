@@ -22,12 +22,12 @@ package grails.gorm.tests
 import grails.gorm.MultiTenant
 import grails.gorm.annotation.Entity
 import org.grails.datastore.mapping.core.DatastoreUtils
-import org.grails.datastore.mapping.core.exceptions.ConfigurationException
 import org.grails.datastore.mapping.multitenancy.AllTenantsResolver
 import org.grails.datastore.mapping.multitenancy.TenantDataSourceConfig
 import org.grails.orm.hibernate.HibernateDatastore
 import org.grails.orm.hibernate.cfg.Settings
 import org.hibernate.HibernateException
+import org.hibernate.MappingException
 import org.hibernate.engine.spi.SharedSessionContractImplementor
 import org.hibernate.usertype.UserType
 import spock.lang.Issue
@@ -68,7 +68,7 @@ class SchemaTenantAssociationLayoutSpec extends Specification {
         start(*classes)
 
         then:
-        ConfigurationException e = thrown()
+        MappingException e = thrown()
         e.message.contains(classes[1].simpleName)
 
         where:
@@ -132,7 +132,7 @@ class SchemaTenantAssociationLayoutSpec extends Specification {
         startWithTenants(*classes)
 
         then:
-        ConfigurationException e = thrown()
+        MappingException e = thrown()
         e.message.contains(classes[1].simpleName)
 
         where:

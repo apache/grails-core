@@ -25,6 +25,7 @@ import org.grails.datastore.mapping.core.DatastoreUtils
 import org.grails.orm.hibernate.HibernateDatastore
 import org.grails.orm.hibernate.cfg.Settings
 import org.grails.orm.hibernate.cfg.HibernateMappingContextConfiguration
+import org.hibernate.MappingException
 import org.springframework.core.io.ClassPathResource
 import org.springframework.core.io.InputStreamResource
 import org.springframework.core.io.Resource
@@ -149,7 +150,7 @@ class SchemaTenantAssociationCompatSpec extends Specification {
     void "an owner in a hierarchy that #hierarchy, pointing at #target, #outcome #tenants"() {
         given:
         HibernateDatastore datastore = null
-        ConfigurationException failure = null
+        MappingException failure = null
 
         when:
         try {
@@ -157,7 +158,7 @@ class SchemaTenantAssociationCompatSpec extends Specification {
             if (resolver == StaNoTenantsResolver.name) {
                 datastore.addTenantForSchema('tenant1')
             }
-        } catch (ConfigurationException e) {
+        } catch (MappingException e) {
             failure = e
         }
 
@@ -236,7 +237,7 @@ class SchemaTenantAssociationCompatSpec extends Specification {
         datastore.addTenantForSchema('tenant1')
 
         then:
-        ConfigurationException e = thrown()
+        MappingException e = thrown()
         e.message.contains('could not map the tenant schema [tenant1]')
         e.message.contains(target.simpleName)
 
@@ -252,7 +253,7 @@ class SchemaTenantAssociationCompatSpec extends Specification {
         new ClassPathResource("schematenant/${name}".toString()).inputStream.withCloseable { it.bytes }
     }
 
-    /** Where the mapping of the target comes from, what that source maps, and whether the start is refused by the check of the associations. */
+    /** Where the mapping of the target comes from, what that source maps, and whether the start is refused by Hibernate. */
     private static final Map<String, List> MAPPING_SOURCES = [
         'a readable file that maps the target'                          : [{ -> ['hibernate.mappingLocations': [new ClassPathResource('schematenant/CompatXmlTarget.hbm.xml')] as Resource[]] }, true],
         'a readable file that maps another class'                       : [{ -> ['hibernate.mappingLocations': [new ClassPathResource('schematenant/CompatPrefixedXmlTarget.hbm.xml')] as Resource[]] }, false],
@@ -267,10 +268,10 @@ class SchemaTenantAssociationCompatSpec extends Specification {
     void "with #source, an owner pointing at the target starts: #starts, #tenants"() {
         when:
         HibernateDatastore datastore = null
-        ConfigurationException refused = null
+        MappingException refused = null
         try {
             datastore = start(resolver, MAPPING_SOURCES[source][0].call() as Map, CompatXmlOwner, CompatXmlTarget)
-        } catch (ConfigurationException e) {
+        } catch (MappingException e) {
             refused = e
         }
 
@@ -283,14 +284,14 @@ class SchemaTenantAssociationCompatSpec extends Specification {
 
         where:
         // a stream is read once, so it maps nothing on a connection that is built after the default one: the connection of each tenant schema
-        // opens it again and fails to load it, with or without this check, so a stream is tried only where no tenant schema is known at startup
+        // opens it again and fails to load it, so a stream is tried only where no tenant schema is known at startup
         [source, resolver] << [MAPPING_SOURCES.keySet().toList(), [KnownTenantsResolver.name, StaNoTenantsResolver.name]].combinations()
                 .findAll { String sourceName, String resolverName -> !(sourceName.contains('which can be read once') && resolverName == KnownTenantsResolver.name) }
         starts = resolver == StaNoTenantsResolver.name || MAPPING_SOURCES[source][1]
         tenants = resolver == KnownTenantsResolver.name ? 'with the tenant schemas known' : 'with no tenant at startup'
     }
 
-    void "a mapping resource that does not exist fails at the load of the mapping, not in the check of the associations"() {
+    void "a mapping resource that does not exist fails at the load of the mapping, with a ConfigurationException, not as an unmapped class"() {
         when:
         start(KnownTenantsResolver.name, ['hibernate.mappingLocations': [new ClassPathResource('schematenant/DoesNotExist.hbm.xml')] as Resource[]],
                 CompatXmlOwner, CompatXmlTarget)
@@ -300,12 +301,23 @@ class SchemaTenantAssociationCompatSpec extends Specification {
         e.message.contains('Cannot configure Hibernate config for location')
     }
 
+    void "a hasOne to a target that no tenant schema maps keeps the message of Hibernate, as on 7.0.x"() {
+        when:
+        start(KnownTenantsResolver.name, [:], CompatHasOneOwner, CompatHasOneTarget)
+
+        then: 'only a failure that reports an unmapped class gets the message that names the schema'
+        MappingException e = thrown()
+        e.message.contains('persistent class not known')
+        e.message.contains('CompatHasOneTarget')
+        !e.message.contains('could not map the tenant schema')
+    }
+
     void "the same owner and target are still refused without the XML mapping resource"() {
         when:
         start(KnownTenantsResolver.name, [:], CompatXmlOwner, CompatXmlTarget)
 
         then:
-        ConfigurationException e = thrown()
+        MappingException e = thrown()
         e.message.contains('could not map the tenant schema')
         e.message.contains('CompatXmlTarget')
     }
@@ -334,7 +346,7 @@ class SchemaTenantAssociationCompatSpec extends Specification {
         datastore.addTenantForSchema('tenant1')
 
         then:
-        ConfigurationException e = thrown()
+        MappingException e = thrown()
         e.message.contains('could not map the tenant schema [tenant1]')
         e.message.contains('CompatOutsideTarget')
 
@@ -445,6 +457,19 @@ class CompatTenantChild extends CompatSharedRoot implements MultiTenant<CompatTe
 @Entity
 class CompatOutsideTarget {
     String name
+}
+
+@Entity
+class CompatHasOneOwner implements MultiTenant<CompatHasOneOwner> {
+    String name
+
+    static hasOne = [target: CompatHasOneTarget]
+}
+
+@Entity
+class CompatHasOneTarget {
+    String name
+    CompatHasOneOwner owner
 }
 
 @Entity
