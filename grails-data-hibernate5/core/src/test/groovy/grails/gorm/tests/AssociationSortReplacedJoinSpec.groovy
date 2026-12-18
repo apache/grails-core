@@ -106,6 +106,32 @@ class AssociationSortReplacedJoinSpec extends Specification {
         true         | 'a criteria query'    | { ReplacedJoinSortSquad.createCriteria().list { join('members'); join('members.contract', JoinType.RIGHT); select('members.contract'); order('members.contract.name') } }
     }
 
+    void 'with the setting #leftJoinSort, #query sorted by the members and through a right join that a fetch mode replaced after a fetched collection, #sequence, leaves the collection to be read'() {
+        given: 'a squad with a member with a contract and one without, a squad with a member with a contract, a squad without members, and a contract without a member'
+        startDatastore(leftJoinSort)
+        saveSquads()
+        ReplacedJoinSortContract.withTransaction {
+            new ReplacedJoinSortContract(name: 'contract-spare').save(failOnError: true, flush: true)
+        }
+
+        when: 'the query fetches the members and sorts by their names and by the names of their contracts'
+        final rows = ReplacedJoinSortSquad.withNewSession { describeSquads(list.call()) }
+
+        then: 'the right join keeps the contract without a member as a null row, and the members of each squad are left to be read and hold all of its members'
+        rows == expected
+
+        where:
+        leftJoinSort | query                 | sequence              | list                                                                                                                                                                                                    || expected
+        false        | 'a criteria query'    | 'the members first'   | { ReplacedJoinSortSquad.createCriteria().list { join('members'); join('members.contract', JoinType.RIGHT); select('members.contract'); order('members.name'); order('members.contract.name') } }        || [null, A_TO_READ, B_TO_READ]
+        true         | 'a criteria query'    | 'the members first'   | { ReplacedJoinSortSquad.createCriteria().list { join('members'); join('members.contract', JoinType.RIGHT); select('members.contract'); order('members.name'); order('members.contract.name') } }        || [null, A_TO_READ, B_TO_READ]
+        false        | 'a criteria query'    | 'the contracts first' | { ReplacedJoinSortSquad.createCriteria().list { join('members'); join('members.contract', JoinType.RIGHT); select('members.contract'); order('members.contract.name'); order('members.name') } }        || [A_TO_READ, B_TO_READ, null]
+        true         | 'a criteria query'    | 'the contracts first' | { ReplacedJoinSortSquad.createCriteria().list { join('members'); join('members.contract', JoinType.RIGHT); select('members.contract'); order('members.contract.name'); order('members.name') } }        || [A_TO_READ, B_TO_READ, null]
+        false        | 'a detached criteria' | 'the members first'   | { new DetachedCriteria(ReplacedJoinSortSquad).join('members').join('members.contract', JoinType.RIGHT).select('members.contract').list(sort: ['members.name': 'asc', 'members.contract.name': 'asc']) } || [null, A_TO_READ, B_TO_READ]
+        true         | 'a detached criteria' | 'the members first'   | { new DetachedCriteria(ReplacedJoinSortSquad).join('members').join('members.contract', JoinType.RIGHT).select('members.contract').list(sort: ['members.name': 'asc', 'members.contract.name': 'asc']) } || [null, A_TO_READ, B_TO_READ]
+        false        | 'a detached criteria' | 'the contracts first' | { new DetachedCriteria(ReplacedJoinSortSquad).join('members').join('members.contract', JoinType.RIGHT).select('members.contract').list(sort: ['members.contract.name': 'asc', 'members.name': 'asc']) } || [A_TO_READ, B_TO_READ, null]
+        true         | 'a detached criteria' | 'the contracts first' | { new DetachedCriteria(ReplacedJoinSortSquad).join('members').join('members.contract', JoinType.RIGHT).select('members.contract').list(sort: ['members.contract.name': 'asc', 'members.name': 'asc']) } || [A_TO_READ, B_TO_READ, null]
+    }
+
     void 'with the setting #leftJoinSort, a scroll with #join sorted through the members leaves the members to be read'() {
         given: 'a team with a member with a contract and one without, a team with a member with a contract, and a team without members'
         startDatastore(leftJoinSort)
@@ -155,15 +181,17 @@ class AssociationSortReplacedJoinSpec extends Specification {
         rows == expected
 
         where:
-        leftJoinSort | join                                                     | criteria                                                                                                    || expected
-        false        | "join('reserves')"                                       | { join('reserves'); order('players.name') }                                                                 || [A_ROSTER, B_ROSTER]
-        true         | "join('reserves')"                                       | { join('reserves'); order('players.name') }                                                                 || [C_ROSTER, A_ROSTER, B_ROSTER]
-        false        | "fetchMode('reserves', JOIN)"                            | { fetchMode('reserves', FetchMode.JOIN); order('players.name') }                                            || [A_ROSTER, B_ROSTER]
-        true         | "fetchMode('reserves', JOIN)"                            | { fetchMode('reserves', FetchMode.JOIN); order('players.name') }                                            || [C_ROSTER, A_ROSTER, B_ROSTER]
-        false        | "join('players') and join('reserves')"                   | { join('players'); join('reserves'); order('players.name') }                                                || [A_ROSTER, B_ROSTER]
-        true         | "join('players') and join('reserves')"                   | { join('players'); join('reserves'); order('players.name') }                                                || [C_ROSTER, A_ROSTER, B_ROSTER]
-        false        | "createAlias('reserves', LEFT_JOIN) and join('players')" | { createAlias('reserves', 'r', CriteriaSpecification.LEFT_JOIN); join('players'); order('players.name') } || [A_ROSTER, B_ROSTER]
-        true         | "createAlias('reserves', LEFT_JOIN) and join('players')" | { createAlias('reserves', 'r', CriteriaSpecification.LEFT_JOIN); join('players'); order('players.name') } || [C_ROSTER, A_ROSTER, B_ROSTER]
+        leftJoinSort | join                                                                 | criteria                                                                                                                   || expected
+        false        | "join('reserves')"                                                   | { join('reserves'); order('players.name') }                                                                                || [A_ROSTER, B_ROSTER]
+        true         | "join('reserves')"                                                   | { join('reserves'); order('players.name') }                                                                                || [C_ROSTER, A_ROSTER, B_ROSTER]
+        false        | "fetchMode('reserves', JOIN)"                                        | { fetchMode('reserves', FetchMode.JOIN); order('players.name') }                                                           || [A_ROSTER, B_ROSTER]
+        true         | "fetchMode('reserves', JOIN)"                                        | { fetchMode('reserves', FetchMode.JOIN); order('players.name') }                                                           || [C_ROSTER, A_ROSTER, B_ROSTER]
+        false        | "join('players') and join('reserves')"                               | { join('players'); join('reserves'); order('players.name') }                                                               || [A_ROSTER, B_ROSTER]
+        true         | "join('players') and join('reserves')"                               | { join('players'); join('reserves'); order('players.name') }                                                               || [C_ROSTER, A_ROSTER, B_ROSTER]
+        false        | "createAlias('reserves', LEFT_JOIN) and join('players')"             | { createAlias('reserves', 'r', CriteriaSpecification.LEFT_JOIN); join('players'); order('players.name') }                  || [A_ROSTER, B_ROSTER]
+        true         | "createAlias('reserves', LEFT_JOIN) and join('players')"             | { createAlias('reserves', 'r', CriteriaSpecification.LEFT_JOIN); join('players'); order('players.name') }                  || [C_ROSTER, A_ROSTER, B_ROSTER]
+        false        | "createAlias('reserves', LEFT_OUTER_JOIN, null) and join('players')" | { createAlias('reserves', 'r', org.hibernate.sql.JoinType.LEFT_OUTER_JOIN, null); join('players'); order('players.name') } || [A_ROSTER, B_ROSTER]
+        true         | "createAlias('reserves', LEFT_OUTER_JOIN, null) and join('players')" | { createAlias('reserves', 'r', org.hibernate.sql.JoinType.LEFT_OUTER_JOIN, null); join('players'); order('players.name') } || [C_ROSTER, A_ROSTER, B_ROSTER]
     }
 
     void 'with the setting #leftJoinSort, a scroll with #join sorted through the #sorted fills each collection with all of its own elements'() {

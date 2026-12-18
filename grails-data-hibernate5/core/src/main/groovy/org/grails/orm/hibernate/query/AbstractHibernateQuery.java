@@ -135,6 +135,12 @@ public abstract class AbstractHibernateQuery extends Query {
      */
     private final List<Order> pendingOrders = new ArrayList<>();
     /**
+     * The association paths whose join a sort registered, as no part of the query joined them before. A sort whose
+     * path reaches a right join that a fetch mode replaced joins such an association as without the
+     * <code>grails.gorm.leftJoinAssociationSort</code> setting, also when an earlier sort registered its join.
+     */
+    private final Set<String> sortJoinPaths = new HashSet<>();
+    /**
      * The association paths that the query requests an inner or a right join for and that it is
      * restricted to with a subquery, because they end in a collection or pass through one. See
      * {@link #applyDeferredJoins()}.
@@ -885,7 +891,9 @@ public abstract class AbstractHibernateQuery extends Query {
         int firstAssociation = 0;
 
         CriteriaAndAlias head = createdAssociationPaths.get(tokens[0]);
-        if (head != null) {
+        // the join that an earlier sort registered for the first association of the path is joined from the root
+        // entity, as the sort that registered it did, so that this sort decides that join as well
+        if (head != null && !(head == joinsByPath.get(tokens[0]) && sortJoinPaths.contains(tokens[0]))) {
             currentAlias = head.alias;
             associationPath.append(head.associationPath);
             currentEntity = getAssociatedEntity(head.associationPath);
@@ -918,7 +926,10 @@ public abstract class AbstractHibernateQuery extends Query {
                 // the first association of a path is joined even for its identifier, as it always has been
                 return currentAlias + '.' + token + '.' + tokens[i + 1];
             }
-            boolean joined = joinsByPath.containsKey(path);
+            boolean joined = joinsByPath.containsKey(path) && !sortJoinPaths.contains(path);
+            if (!joinsByPath.containsKey(path)) {
+                sortJoinPaths.add(path);
+            }
             CriteriaAndAlias join = getOrRegisterJoinAt(path, token);
             if (!joined && (!leftJoin || reachesReplacedRightJoin(path, association, tokens, i + 1)) && !hasRequestedLeftJoinBelow(path)) {
                 // without the leftJoinAssociationSort setting, an association is joined for a sort as it is
