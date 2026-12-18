@@ -26,6 +26,7 @@ import grails.testing.gorm.DomainUnitTest
 import grails.testing.web.controllers.ControllerUnitTest
 import grails.validation.Validateable
 import grails.web.databinding.DataBindingUtils
+import grails.web.databinding.GrailsWebDataBinder
 import spock.lang.Issue
 import spock.lang.Specification
 
@@ -269,6 +270,151 @@ class BindCommandObjectsSpec extends Specification implements ControllerUnitTest
         !fullValid
         child.errors.hasFieldErrors('counts[0]')
     }
+
+    void 'multi-level non-cascading associations forward indexed and scalar binding failures without throwing or losing rejected values'() {
+        given:
+        mockDomains(IndexedChildDomain, NonCascadingParentDomain, GrandNonCascadingDomain)
+        def child = new IndexedChildDomain(integerAmount: 7)
+        DataBindingUtils.bindObjectToInstance(
+                child,
+                ['counts[0]': 'abc', integerAmount: 'bad'],
+                ['counts', 'integerAmount'],
+                [],
+                null)
+        def parent = new NonCascadingParentDomain(child: child)
+        def grand = new GrandNonCascadingDomain(parent: parent)
+
+        when:
+        boolean parentValid = parent.validate()
+        boolean grandValid = grand.validate()
+
+        then:
+        !parentValid
+        !grandValid
+        child.counts.isEmpty()
+        grand.errors.getFieldError('parent.child.counts[0]')?.rejectedValue == 'abc'
+        grand.errors.getFieldError('parent.child.integerAmount')?.rejectedValue == 'bad'
+        grand.errors.getFieldError('parent.child.counts[0]')?.code == 'typeMismatch'
+
+        when: 'the child is fixed and both parent and grand are re-validated'
+        DataBindingUtils.bindObjectToInstance(
+                child,
+                ['counts[0]': '10', integerAmount: '42'],
+                ['counts', 'integerAmount'],
+                [],
+                null)
+        boolean parentValidAfter = parent.validate()
+        boolean grandValidAfter = grand.validate()
+
+        then:
+        parentValidAfter
+        grandValidAfter
+        !parent.hasErrors()
+        !grand.hasErrors()
+    }
+
+    void 'cascading validation succeeds on embedded objects with an ordinary non-Errors errors property'() {
+        given:
+        mockDomains(ReportDomain)
+        def report = new ReportDomain(summary: new ReportSummary(errors: 2, name: 'summary'))
+
+        when:
+        boolean valid = report.validate()
+
+        then:
+        valid
+        !report.hasErrors()
+        report.summary.errors == 2
+    }
+
+    void 'resolving imported error codes does not auto-grow through a cached nested BeanWrapper'() {
+        given:
+        mockDomains(IndexedChildDomain, CachedAccessorNonCascadingParentDomain)
+        def child = new IndexedChildDomain(integerAmount: 7)
+        DataBindingUtils.bindObjectToInstance(child, ['dates[0]': 'abc'], ['dates'], [], null)
+        def parent = new CachedAccessorNonCascadingParentDomain(child: child)
+
+        when:
+        boolean valid = parent.validate()
+
+        then:
+        !valid
+        child.dates.isEmpty()
+        parent.errors.hasFieldErrors('child.dates[0]')
+    }
+
+    void 'indexed Set update records conversion failure only against the resolved element position'() {
+        given:
+        mockDomains(SetOrderLineDomain, SetOrderDomain)
+        def line1 = new SetOrderLineDomain(quantity: 1)
+        line1.id = 1L
+        def line2 = new SetOrderLineDomain(quantity: 2)
+        line2.id = 2L
+        def order = new SetOrderDomain(lines: new LinkedHashSet([line1, line2]))
+
+        when:
+        DataBindingUtils.bindObjectToInstance(
+                order,
+                ['lines[0]': [id: 2L, quantity: '3000000000']],
+                ['lines.quantity'],
+                [],
+                null)
+        boolean valid = order.validate()
+
+        then:
+        !valid
+        order.errors.fieldErrors.size() == 1
+        !order.errors.hasFieldErrors('lines[0].quantity')
+        order.errors.hasFieldErrors('lines[1].quantity')
+        order.errors.getFieldError('lines[1].quantity').rejectedValue == '3000000000'
+    }
+
+    void 'optional blank field on an indexed domain child does not invalidate parent when convertEmptyStringsToNull is false'() {
+        given:
+        mockDomains(OrderLineDomain, OrderDomain)
+        GrailsWebDataBinder binder = (GrailsWebDataBinder) applicationContext.getBean(DataBindingUtils.DATA_BINDER_BEAN_NAME)
+        boolean previousConvertEmpty = binder.convertEmptyStringsToNull
+        binder.convertEmptyStringsToNull = false
+        def order = new OrderDomain(lines: [new OrderLineDomain(quantity: 1)])
+
+        when:
+        DataBindingUtils.bindObjectToInstance(order, ['lines[0]': [currency: '']], ['lines.currency'], [], null)
+        boolean valid = order.validate()
+
+        then:
+        valid
+        !order.hasErrors()
+        !order.lines[0].hasErrors()
+
+        cleanup:
+        binder.convertEmptyStringsToNull = previousConvertEmpty
+    }
+
+    void 'imported child binding error resolves child-specific message ahead of generic fallback and preserves error code'() {
+        given:
+        mockDomains(IndexedChildDomain, NonCascadingParentDomain)
+        messageSource.addMessage("${IndexedChildDomain.name}.integerAmount.typeMismatch", Locale.ENGLISH, 'Enter an integer')
+        messageSource.addMessage('typeMismatch', Locale.ENGLISH, 'Invalid value')
+        def child = new IndexedChildDomain(integerAmount: 7)
+        DataBindingUtils.bindObjectToInstance(child, [integerAmount: 'abc'], ['integerAmount'], [], null)
+        def parent = new NonCascadingParentDomain(child: child)
+
+        when:
+        boolean valid = parent.validate()
+        def fieldError = parent.errors.getFieldError('child.integerAmount')
+
+        then:
+        !valid
+        fieldError != null
+        fieldError.code == 'typeMismatch'
+        messageSource.getMessage(fieldError, Locale.ENGLISH) == 'Enter an integer'
+
+        when: 'a parent-specific override is also defined'
+        messageSource.addMessage("typeMismatch.${NonCascadingParentDomain.name}.child.integerAmount", Locale.ENGLISH, 'Parent integer required')
+
+        then: 'the parent-specific override takes precedence'
+        messageSource.getMessage(fieldError, Locale.ENGLISH) == 'Parent integer required'
+    }
 }
 
 @Artefact('Controller')
@@ -332,10 +478,12 @@ class LiteralQuotedMapKeyCommand implements Validateable {
 @Entity
 class IndexedChildDomain {
     List<Integer> counts = []
+    List<Date> dates = []
     Integer integerAmount
 
     static constraints = {
         counts nullable: true
+        dates nullable: true
         integerAmount nullable: true
     }
 }
@@ -343,11 +491,13 @@ class IndexedChildDomain {
 @Entity
 class OrderLineDomain {
     Integer quantity
+    Currency currency
 
     static belongsTo = [order: OrderDomain]
 
     static constraints = {
         quantity min: 1
+        currency nullable: true
         order nullable: true
     }
 }
@@ -360,6 +510,74 @@ class OrderDomain {
 
     static constraints = {
         lines nullable: true
+    }
+}
+
+@Entity
+class SetOrderLineDomain {
+    Integer quantity
+
+    static belongsTo = [order: SetOrderDomain]
+
+    static constraints = {
+        quantity min: 1
+        order nullable: true
+    }
+}
+
+@Entity
+class SetOrderDomain {
+    Set<SetOrderLineDomain> lines = new LinkedHashSet<>()
+
+    static hasMany = [lines: SetOrderLineDomain]
+
+    static constraints = {
+        lines nullable: true
+    }
+}
+
+@Entity
+class GrandNonCascadingDomain {
+    NonCascadingParentDomain parent
+
+    static mapping = {
+        parent cascadeValidate: 'none'
+    }
+
+    static constraints = {
+        parent nullable: true
+    }
+}
+
+@Entity
+class CachedAccessorNonCascadingParentDomain {
+    IndexedChildDomain child
+
+    static mapping = {
+        child cascadeValidate: 'none'
+    }
+
+    static constraints = {
+        child nullable: true, validator: { val, obj, errors ->
+            errors.getFieldValue('child.integerAmount')
+            true
+        }
+    }
+}
+
+class ReportSummary {
+    Integer errors = 2
+    String name = 'summary'
+}
+
+@Entity
+class ReportDomain {
+    ReportSummary summary
+
+    static embedded = ['summary']
+
+    static constraints = {
+        summary nullable: true
     }
 }
 

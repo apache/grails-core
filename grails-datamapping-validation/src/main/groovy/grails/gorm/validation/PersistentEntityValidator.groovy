@@ -19,12 +19,17 @@
 
 package grails.gorm.validation
 
+import java.beans.PropertyDescriptor
+import java.lang.reflect.Field
+
 import groovy.transform.CompileDynamic
 import groovy.transform.CompileStatic
 
-import org.springframework.beans.ConfigurablePropertyAccessor
+import org.springframework.beans.BeanUtils
+import org.springframework.beans.PropertyAccessorUtils
 import org.springframework.context.MessageSource
-import org.springframework.validation.AbstractPropertyBindingResult
+import org.springframework.core.ResolvableType
+import org.springframework.validation.AbstractBindingResult
 import org.springframework.validation.BindingResult
 import org.springframework.validation.Errors
 import org.springframework.validation.FieldError
@@ -143,8 +148,8 @@ class PersistentEntityValidator implements CascadingValidator, ConstrainedEntity
                     if (existingErrors != null && existingErrors.hasErrors()) {
                         for (FieldError error in existingErrors.fieldErrors) {
                             String path = "${propertyName}." + error.field
-                            if (error.bindingFailure && errors instanceof BindingResult) {
-                                importChildBindingFailure((BindingResult) errors, path, error)
+                            if (isBindingFailureOrImported(error) && errors instanceof BindingResult) {
+                                importChildBindingFailure((BindingResult) errors, path, error, associatedObject)
                             } else {
                                 errors.rejectValue(path, error.code, error.arguments, error.defaultMessage)
                             }
@@ -166,51 +171,232 @@ class PersistentEntityValidator implements CascadingValidator, ConstrainedEntity
         if (associatedObject == null || associatedObject.metaClass.hasProperty(associatedObject, 'errors') == null) {
             return null
         }
-        (Errors) associatedObject.errors
+        Object candidate = associatedObject.errors
+        candidate instanceof Errors ? (Errors) candidate : null
     }
 
-    private static void importChildBindingFailure(BindingResult bindingResult, String relativePath, FieldError childError) {
+    private static boolean isBindingFailureOrImported(FieldError error) {
+        error.bindingFailure || error instanceof ImportedBindingFieldError
+    }
+
+    private static void importChildBindingFailure(BindingResult bindingResult, String relativePath,
+            FieldError childError, Object associatedObject) {
         String fullPath = bindingResult.nestedPath ? bindingResult.nestedPath + relativePath : relativePath
         if (hasFieldErrorForField(bindingResult, fullPath)) {
             return
         }
-        List<String> codes = []
         String errorCode = childError.code ?: 'typeMismatch'
-        String[] parentCodes = resolveMessageCodesWithoutAutoGrow(bindingResult, errorCode, relativePath)
-        if (parentCodes != null) {
-            codes.addAll(Arrays.asList(parentCodes))
-        }
-        if (childError.codes != null) {
-            for (String code : childError.codes) {
-                if (!codes.contains(code)) {
-                    codes.add(code)
-                }
-            }
-        }
-        // Keep bindingFailure = false on errors imported during association validation so they are refreshed
-        // on subsequent validations if the associated object is corrected or replaced.
-        bindingResult.addError(new FieldError(
+        Class<?> fallbackFieldType = resolveDeclaredFieldType(associatedObject?.getClass(), childError.field)
+        String canonicalFullPath = PropertyAccessorUtils.canonicalPropertyName(fullPath)
+        Class<?> resolvedFieldType = bindingResult instanceof AbstractBindingResult ?
+                resolveDeclaredFieldType(((AbstractBindingResult) bindingResult).target?.getClass(), canonicalFullPath) : null
+        Class<?> effectiveFieldType = resolvedFieldType != null ? resolvedFieldType : fallbackFieldType
+        String[] parentCodes = resolveMessageCodesWithoutTraversal(bindingResult, errorCode, relativePath, effectiveFieldType)
+        String[] codes = mergeFieldErrorCodes(parentCodes, childError.codes, errorCode, effectiveFieldType, fullPath)
+        // ImportedBindingFieldError keeps bindingFailure = false so subsequent validations refresh imported
+        // errors if the associated object is corrected or replaced, while still marking them for multi-level
+        // forwarding without reading or auto-growing rejected paths.
+        bindingResult.addError(new ImportedBindingFieldError(
                 bindingResult.objectName,
                 fullPath,
                 childError.rejectedValue,
-                false,
-                codes as String[],
+                codes,
                 childError.arguments,
                 childError.defaultMessage))
     }
 
-    private static String[] resolveMessageCodesWithoutAutoGrow(BindingResult bindingResult, String errorCode, String fieldName) {
-        if (bindingResult instanceof AbstractPropertyBindingResult) {
-            ConfigurablePropertyAccessor accessor = ((AbstractPropertyBindingResult) bindingResult).propertyAccessor
-            boolean previousAutoGrow = accessor.autoGrowNestedPaths
-            accessor.autoGrowNestedPaths = false
-            try {
-                return bindingResult.resolveMessageCodes(errorCode, fieldName)
-            } finally {
-                accessor.autoGrowNestedPaths = previousAutoGrow
-            }
+    private static String[] resolveMessageCodesWithoutTraversal(BindingResult bindingResult, String errorCode,
+            String fieldName, Class<?> fieldType) {
+        if (bindingResult instanceof AbstractBindingResult) {
+            AbstractBindingResult abstractResult = (AbstractBindingResult) bindingResult
+            String fullField = abstractResult.nestedPath ? abstractResult.nestedPath + fieldName : fieldName
+            String canonicalField = PropertyAccessorUtils.canonicalPropertyName(fullField)
+            return abstractResult.messageCodesResolver.resolveMessageCodes(
+                    errorCode, abstractResult.objectName, canonicalField, fieldType)
         }
         bindingResult.resolveMessageCodes(errorCode, fieldName)
+    }
+
+    private static Class<?> resolveDeclaredFieldType(Class<?> rootType, String propertyPath) {
+        if (rootType == null || !propertyPath) {
+            return null
+        }
+        ResolvableType currentType = ResolvableType.forClass(rootType)
+        int len = propertyPath.length()
+        int pos = 0
+        while (pos < len) {
+            int bracketDepth = 0
+            int segEnd = pos
+            while (segEnd < len) {
+                char c = propertyPath.charAt(segEnd)
+                if (c == '[' as char) {
+                    bracketDepth++
+                } else if (c == ']' as char && bracketDepth > 0) {
+                    bracketDepth--
+                } else if (c == '.' as char && bracketDepth == 0) {
+                    break
+                }
+                segEnd++
+            }
+            String segment = propertyPath.substring(pos, segEnd)
+            pos = segEnd + 1
+            if (segment.isEmpty()) {
+                continue
+            }
+            int firstBracket = segment.indexOf('[')
+            String propName = firstBracket >= 0 ? segment.substring(0, firstBracket) : segment
+            if (!propName.isEmpty()) {
+                currentType = resolvePropertyResolvableType(currentType, propName)
+                if (currentType == null || currentType == ResolvableType.NONE) {
+                    return null
+                }
+            }
+            if (firstBracket >= 0) {
+                int idx = firstBracket
+                while (idx >= 0 && idx < segment.length()) {
+                    int closeBracket = segment.indexOf(']', idx + 1)
+                    if (closeBracket < 0) {
+                        return null
+                    }
+                    currentType = resolveIndexedElementType(currentType)
+                    if (currentType == null || currentType == ResolvableType.NONE) {
+                        return null
+                    }
+                    idx = segment.indexOf('[', closeBracket + 1)
+                }
+            }
+        }
+        currentType.resolve()
+    }
+
+    private static ResolvableType resolvePropertyResolvableType(ResolvableType ownerType, String propName) {
+        Class<?> ownerClass = ownerType.resolve()
+        if (ownerClass == null) {
+            return null
+        }
+        PropertyDescriptor pd = BeanUtils.getPropertyDescriptor(ownerClass, propName)
+        if (pd?.readMethod != null) {
+            return ResolvableType.forType(pd.readMethod.genericReturnType, ownerType)
+        }
+        Class<?> current = ownerClass
+        while (current != null && current != Object) {
+            try {
+                Field field = current.getDeclaredField(propName)
+                return ResolvableType.forField(field, ownerType)
+            } catch (NoSuchFieldException ignored) {
+                current = current.superclass
+            }
+        }
+        null
+    }
+
+    private static ResolvableType resolveIndexedElementType(ResolvableType containerType) {
+        if (containerType.isArray()) {
+            return containerType.componentType
+        }
+        Class<?> raw = containerType.resolve()
+        if (raw == null) {
+            return null
+        }
+        if (Collection.isAssignableFrom(raw)) {
+            return containerType.asCollection().getGeneric(0)
+        }
+        if (Map.isAssignableFrom(raw)) {
+            return containerType.asMap().getGeneric(1)
+        }
+        null
+    }
+
+    private static String[] mergeFieldErrorCodes(String[] parentCodes, String[] childCodes,
+            String errorCode, Class<?> fieldType, String fullPath) {
+        String baseCode = errorCode ?: 'typeMismatch'
+        String typeCode = fieldType != null ? "${baseCode}.${fieldType.name}" : null
+        String leafField = extractLeafField(fullPath)
+        String bareLeafCode = leafField ? "${baseCode}.${leafField}" : null
+        String unindexedLeaf = stripIndexes(leafField)
+        String bareUnindexedLeafCode = (unindexedLeaf && unindexedLeaf != leafField) ? "${baseCode}.${unindexedLeaf}" : null
+
+        List<String> primary = []
+        List<String> leafFallbacks = []
+        List<String> typeFallbacks = []
+
+        Closure<Void> collect = { String[] sourceCodes ->
+            if (sourceCodes == null) {
+                return
+            }
+            for (String code : sourceCodes) {
+                if (!code || code == baseCode) {
+                    continue
+                }
+                if (code == typeCode) {
+                    if (!typeFallbacks.contains(code)) {
+                        typeFallbacks.add(code)
+                    }
+                } else if (code == bareLeafCode || code == bareUnindexedLeafCode) {
+                    if (!leafFallbacks.contains(code)) {
+                        leafFallbacks.add(code)
+                    }
+                } else if (!primary.contains(code)) {
+                    primary.add(code)
+                }
+            }
+        }
+
+        collect.call(parentCodes)
+        collect.call(childCodes)
+
+        List<String> merged = new ArrayList<>(primary.size() + leafFallbacks.size() + typeFallbacks.size() + 1)
+        merged.addAll(primary)
+        for (String code : leafFallbacks) {
+            if (!merged.contains(code)) {
+                merged.add(code)
+            }
+        }
+        for (String code : typeFallbacks) {
+            if (!merged.contains(code)) {
+                merged.add(code)
+            }
+        }
+        merged.add(baseCode)
+        merged as String[]
+    }
+
+    private static String extractLeafField(String fullPath) {
+        if (!fullPath) {
+            return null
+        }
+        int bracketDepth = 0
+        int lastDot = -1
+        for (int i = 0; i < fullPath.length(); i++) {
+            char c = fullPath.charAt(i)
+            if (c == '[' as char) {
+                bracketDepth++
+            } else if (c == ']' as char && bracketDepth > 0) {
+                bracketDepth--
+            } else if (c == '.' as char && bracketDepth == 0) {
+                lastDot = i
+            }
+        }
+        lastDot >= 0 ? fullPath.substring(lastDot + 1) : fullPath
+    }
+
+    private static String stripIndexes(String field) {
+        if (!field || !field.contains('[')) {
+            return field
+        }
+        StringBuilder sb = new StringBuilder(field.length())
+        int depth = 0
+        for (int i = 0; i < field.length(); i++) {
+            char c = field.charAt(i)
+            if (c == '[' as char) {
+                depth++
+            } else if (c == ']' as char && depth > 0) {
+                depth--
+            } else if (depth == 0) {
+                sb.append(c)
+            }
+        }
+        sb.toString()
     }
 
     private static boolean hasFieldErrorForField(BindingResult bindingResult, String fullPath) {
@@ -220,6 +406,14 @@ class PersistentEntityValidator implements CascadingValidator, ConstrainedEntity
             }
         }
         false
+    }
+
+    private static final class ImportedBindingFieldError extends FieldError {
+
+        ImportedBindingFieldError(String objectName, String field, Object rejectedValue,
+                String[] codes, Object[] arguments, String defaultMessage) {
+            super(objectName, field, rejectedValue, false, codes, arguments, defaultMessage)
+        }
     }
 
     /**
@@ -322,8 +516,8 @@ class PersistentEntityValidator implements CascadingValidator, ConstrainedEntity
                 Errors existingChildErrors = retrieveErrors(associatedObject)
                 if (existingChildErrors != null && existingChildErrors.hasErrors()) {
                     for (FieldError childError : existingChildErrors.fieldErrors) {
-                        if (childError.bindingFailure) {
-                            importChildBindingFailure((BindingResult) errors, childError.field, childError)
+                        if (isBindingFailureOrImported(childError)) {
+                            importChildBindingFailure((BindingResult) errors, childError.field, childError, associatedObject)
                         }
                     }
                 }
