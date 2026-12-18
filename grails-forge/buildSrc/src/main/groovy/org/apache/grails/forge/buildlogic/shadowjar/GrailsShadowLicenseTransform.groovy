@@ -40,16 +40,22 @@ import java.util.regex.Pattern
 @CompileStatic
 class GrailsShadowLicenseTransform implements Transformer {
 
-    private static final List<Pattern> LICENSE_PATTERNS = [
-            ~'(?i)META-INF/[^/]*LICENSE[^/]*',
+    private static final List<Pattern> LICENSE_DIRECTORY_PATTERNS = [
             ~'(?i)META-INF/LICENSES/.*',
-            ~'(?i)[^/]*LICENSE[^/]*',
             ~'(?i)LICENSES/.*'
     ]
+
+    private static final List<Pattern> LICENSE_PATTERNS = [
+            ~'(?i)META-INF/[^/]*LICENSE[^/]*',
+            ~'(?i)[^/]*LICENSE[^/]*'
+    ] + LICENSE_DIRECTORY_PATTERNS
 
     private static final String LICENSE_PATH = 'META-INF/LICENSE'
 
     private LinkedHashMap<String, LicenseHolder> licenses = [:]
+
+    // the files of a licenses directory, which a LICENSE refers to, so they are kept at their path as well
+    private TreeMap<String, byte[]> licenseFiles = [:] as TreeMap<String, byte[]>
 
     @Input
     String licenseAppendixEnding = 'LIMITATIONS UNDER THE LICENSE.'
@@ -100,7 +106,12 @@ class GrailsShadowLicenseTransform implements Transformer {
             licenses[grailsLicense] = new LicenseHolder(license: licenseText, indexMappings: grailsIndexMappings)
         }
 
-        context.is.withReader {
+        byte[] content = context.is.bytes
+        if (LICENSE_DIRECTORY_PATTERNS.any { Pattern pattern -> pattern.matcher(context.path).matches() }) {
+            licenseFiles.putIfAbsent(context.path, content)
+        }
+
+        new ByteArrayInputStream(content).withReader {
             BufferedReader reader = new BufferedReader(it)
 
             def license = stripJavaBlockComment(reader.text)
@@ -241,13 +252,23 @@ class GrailsShadowLicenseTransform implements Transformer {
 
     /**
      * Writes the combined license file to the output stream. The file will be written to
-     * META-INF/LICENSE and will contain all licenses found in the project
+     * META-INF/LICENSE and will contain all licenses found in the project. The files of a licenses directory, such as
+     * META-INF/licenses, are also written unchanged at their path, the first one found for each path.
      *
      * @param os the jar file output stream
      * @param preserveFileTimestamps whether to preserve file timestamps in the output jar
      */
     @Override
     void modifyOutputStream(ZipOutputStream os, boolean preserveFileTimestamps) {
+        licenseFiles.each { String path, byte[] content ->
+            ZipEntry fileEntry = new ZipEntry(path)
+            fileEntry.time = TransformerContext.getEntryTimestamp(preserveFileTimestamps, fileEntry.time)
+            os.putNextEntry(fileEntry)
+            os.write(content)
+            os.closeEntry()
+        }
+        licenseFiles = [:] as TreeMap<String, byte[]>
+
         ZipEntry zipEntry = new ZipEntry(LICENSE_PATH)
         zipEntry.time = TransformerContext.getEntryTimestamp(preserveFileTimestamps, zipEntry.time)
         os.putNextEntry(zipEntry)

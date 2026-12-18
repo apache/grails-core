@@ -232,16 +232,10 @@ project.extensions.getByType(DistributionContainer).configureEach {
         }
 
         // the LICENSE and NOTICE of the shadow jar cover everything the distribution bundles, unlike those of the
-        // source distribution
+        // source distribution, and the license texts it keeps in META-INF/licenses are those its LICENSE refers to as
+        // licenses/...
         from(zipTree(shadowJarTask.flatMap { it.archiveFile })) {
-            it.include('META-INF/LICENSE', 'META-INF/NOTICE')
-            it.eachFile { FileCopyDetails details -> details.path = details.path.replace('META-INF/', '') }
-            it.includeEmptyDirs = false
-        }
-        // the license texts that bundled jars keep in META-INF/licenses, to which their LICENSE, and so the LICENSE of
-        // the distribution, refers as licenses/...
-        from(configurations.bundledComponents.elements.map { jars -> jars.collect { zipTree(it.asFile) } }) {
-            it.include('META-INF/licenses/**')
+            it.include('META-INF/LICENSE', 'META-INF/NOTICE', 'META-INF/licenses/**')
             it.eachFile { FileCopyDetails details -> details.path = details.path.replace('META-INF/', '') }
             it.includeEmptyDirs = false
         }
@@ -282,10 +276,28 @@ TaskProvider<Task> verifyBundledLicensesTask = tasks.register('verifyBundledLice
     task.inputs.file(bundledLicenses)
     task.doLast {
         final failures = []
+        // the files of the licenses directory that a LICENSE or NOTICE refers to, which the archive lacks; each archive
+        // is checked on its own, as a license auditing tool reads it
+        final missingReferences = { ZipFile archive, String directory, String text ->
+            final names = archive.entries().toList()*.name
+            final references = text.findAll(/(?<![\w.\/+@-])(?:\.\/)?(licenses\/\S*)/) { String match, String path ->
+                path.replaceFirst(/[.,;:!?)\]}"'`*>]+\z/, '')
+            }
+            references.unique().findAll { String reference ->
+                final path = "$directory$reference" as String
+                reference.endsWith('/') ? !names.any { it.startsWith(path) } : !(path in names)
+            }
+        }
         final jarFiles = new ZipFile(shadowJar.get().asFile).withCloseable { ZipFile jar ->
-            ['LICENSE', 'NOTICE'].collectEntries { name ->
+            final files = ['LICENSE', 'NOTICE'].collectEntries { name ->
                 [name, jar.getInputStream(jar.getEntry("META-INF/$name")).getText('UTF-8')]
             }
+            files.each { name, text ->
+                missingReferences(jar, 'META-INF/', text).each { reference ->
+                    failures << "The $name of the shadow jar refers to $reference, which the shadow jar lacks."
+                }
+            }
+            files
         }
         if (!jarFiles.LICENSE.contains(bundledLicenses.get().asFile.getText('UTF-8'))) {
             failures << 'The LICENSE of the shadow jar lacks the licenses of the bundled components.'
@@ -298,14 +310,8 @@ TaskProvider<Task> verifyBundledLicensesTask = tasks.register('verifyBundledLice
                 if (text != jarText) {
                     failures << "The $name of the distribution is not the $name of the shadow jar."
                 }
-                final references = (text ?: '').findAll(/(?<![\w.\/+@-])(?:\.\/)?(licenses\/\S*)/) { String match, String path ->
-                    path.replaceFirst(/[.,;:!?)\]}"'`*>]+\z/, '')
-                }
-                references.each { reference ->
-                    final target = zip.getEntry("$root$reference")
-                    if (target == null || target.directory != reference.endsWith('/')) {
-                        failures << "The $name of the distribution refers to $reference, which the distribution lacks."
-                    }
+                missingReferences(zip, root, text ?: '').each { reference ->
+                    failures << "The $name of the distribution refers to $reference, which the distribution lacks."
                 }
             }
         }
