@@ -34,6 +34,7 @@ import org.codehaus.groovy.ast.ASTNode;
 import org.codehaus.groovy.ast.ClassCodeVisitorSupport;
 import org.codehaus.groovy.ast.ClassHelper;
 import org.codehaus.groovy.ast.ClassNode;
+import org.codehaus.groovy.ast.DynamicVariable;
 import org.codehaus.groovy.ast.FieldNode;
 import org.codehaus.groovy.ast.GenericsType;
 import org.codehaus.groovy.ast.MethodNode;
@@ -164,6 +165,10 @@ public class DetachedCriteriaTransformer extends ClassCodeVisitorSupport {
     protected Map<String, Object> aliases = new HashMap<>();
     protected Map<String, ClassNode> staticDetachedCriteriaVariables = new HashMap<>();
     protected Set<Expression> aliasExpressions = new HashSet<>();
+    /** The variable each alias of a class was declared as, so that a path from it is told from a variable that has the same name. */
+    private final Map<String, Variable> aliasVariables = new HashMap<>();
+    /** How many {@code exists(...)} calls the visit is inside of: a path of an alias of the enclosing query is written there only. */
+    private int existsDepth;
     protected ClassNode currentClassNode;
 
     public DetachedCriteriaTransformer(SourceUnit sourceUnit) {
@@ -180,8 +185,6 @@ public class DetachedCriteriaTransformer extends ClassCodeVisitorSupport {
         } finally {
             currentClassNode = null;
             detachedCriteriaVariables.clear();
-            aliases.clear();
-            aliasExpressions.clear();
         }
     }
 
@@ -191,24 +194,11 @@ public class DetachedCriteriaTransformer extends ClassCodeVisitorSupport {
             super.visitMethod(node);
         } finally {
             detachedCriteriaVariables.clear();
-            // an alias belongs to the method that declares it: a later method may use the same name for a local variable
-            aliases.clear();
-            aliasExpressions.clear();
         }
     }
 
     @Override
     public void visitField(FieldNode node) {
-        try {
-            visitFieldNode(node);
-        } finally {
-            // an alias belongs to the field that declares it, as to the method: fields are visited before methods
-            aliases.clear();
-            aliasExpressions.clear();
-        }
-    }
-
-    private void visitFieldNode(FieldNode node) {
         ClassNode classNode = node.getOwner();
         if (node.isStatic() && AstUtils.isDomainClass(classNode)) {
             Expression initialExpression = node.getInitialExpression();
@@ -272,10 +262,6 @@ public class DetachedCriteriaTransformer extends ClassCodeVisitorSupport {
 
     @Override
     public void visitDeclarationExpression(DeclarationExpression expression) {
-        inAliasScope(() -> visitDeclarationExpressionInScope(expression));
-    }
-
-    private void visitDeclarationExpressionInScope(DeclarationExpression expression) {
         Expression initializationExpression = expression.getRightExpression();
         if (initializationExpression instanceof MethodCallExpression) {
             MethodCallExpression call = (MethodCallExpression) initializationExpression;
@@ -442,30 +428,22 @@ public class DetachedCriteriaTransformer extends ClassCodeVisitorSupport {
         return newClosureExpression;
     }
 
-    /**
-     * Runs the visit with the aliases the where queries inside it declare kept to it: an alias belongs to the query that
-     * declares it, and to the subqueries inside it, not to the next query or the next subquery, which may use the name
-     * for a local variable.
-     */
-    private void inAliasScope(Runnable visit) {
-        Map<String, Object> previousAliases = new HashMap<>(aliases);
-        Set<Expression> previousAliasExpressions = new HashSet<>(aliasExpressions);
+    @Override
+    public void visitMethodCallExpression(MethodCallExpression call) {
+        boolean exists = call.isImplicitThis() && "exists".equals(call.getMethodAsString());
+        if (exists) {
+            existsDepth++;
+        }
         try {
-            visit.run();
+            visitMethodCallExpressionOf(call);
         } finally {
-            aliases.clear();
-            aliases.putAll(previousAliases);
-            aliasExpressions.clear();
-            aliasExpressions.addAll(previousAliasExpressions);
+            if (exists) {
+                existsDepth--;
+            }
         }
     }
 
-    @Override
-    public void visitMethodCallExpression(MethodCallExpression call) {
-        inAliasScope(() -> visitMethodCallExpressionInScope(call));
-    }
-
-    private void visitMethodCallExpressionInScope(MethodCallExpression call) {
+    private void visitMethodCallExpressionOf(MethodCallExpression call) {
         Expression objectExpression = call.getObjectExpression();
         Expression method = call.getMethod();
         Expression arguments = call.getArguments();
@@ -639,10 +617,6 @@ public class DetachedCriteriaTransformer extends ClassCodeVisitorSupport {
 
     @Override
     public void visitStaticMethodCallExpression(StaticMethodCallExpression call) {
-        inAliasScope(() -> visitStaticMethodCallExpressionInScope(call));
-    }
-
-    private void visitStaticMethodCallExpressionInScope(StaticMethodCallExpression call) {
         String method = call.getMethod();
         Expression arguments = call.getArguments();
         if (isCandidateWhereMethod(method, arguments)) {
@@ -702,6 +676,7 @@ public class DetachedCriteriaTransformer extends ClassCodeVisitorSupport {
                         ArgumentListExpression arguments = new ArgumentListExpression();
                         String aliasName = leftExpression.getText();
                         aliases.put(aliasName, currentClassNode);
+                        aliasVariables.put(aliasName, (VariableExpression) leftExpression);
                         arguments.addExpression(new ConstantExpression(aliasName));
                         MethodCallExpression setAliasMethodCall = new MethodCallExpression(new VariableExpression("this"), "setAlias", arguments);
                         newCode.addStatement(new ExpressionStatement(setAliasMethodCall));
@@ -862,8 +837,7 @@ public class DetachedCriteriaTransformer extends ClassCodeVisitorSupport {
                     }
                     if (type != null) {
                         currentClassNode = type;
-                        List<String> propertyNamesOfAssociation = associationPropertyNames;
-                        inAliasScope(() -> addBlockStatementToNewQuery((BlockStatement) associationCode, currentBody, propertyNamesOfAssociation.isEmpty(), propertyNamesOfAssociation, variableScope));
+                        addBlockStatementToNewQuery((BlockStatement) associationCode, currentBody, associationPropertyNames.isEmpty(), associationPropertyNames, variableScope);
                     }
 
                 } finally {
@@ -962,17 +936,19 @@ public class DetachedCriteriaTransformer extends ClassCodeVisitorSupport {
 
     /** Whether the expression is the name of a property of the class the query is on, such as {@code id}. */
     private static boolean isPropertyOfQueriedClass(Expression expression, List<String> propertyNames, VariableScope variableScope) {
-        return expression instanceof VariableExpression && propertyNames.contains(((VariableExpression) expression).getName()) &&
-                !variableScope.isReferencedLocalVariable(((VariableExpression) expression).getName());
-    }
-
-    /** Whether the expression is a property of an alias, or a path from one, such as {@code t.club} or {@code t.club.id}. */
-    private boolean isAliasPath(Expression expression) {
-        if (!(expression instanceof PropertyExpression)) {
+        if (!(expression instanceof VariableExpression) || !propertyNames.contains(((VariableExpression) expression).getName()) ||
+                variableScope.isReferencedLocalVariable(((VariableExpression) expression).getName())) {
             return false;
         }
-        String root = aliasRootName(expression);
-        return root != null && aliases.containsKey(root);
+        // a variable the closure declares, or one of its parameters, is not the property that has the same name
+        Variable accessed = ((VariableExpression) expression).getAccessedVariable();
+        return accessed == null || accessed instanceof DynamicVariable;
+    }
+
+    /** Whether the expression is a path from an alias through an association, such as {@code t.club.id}. */
+    private boolean isAliasPath(Expression expression) {
+        return expression instanceof PropertyExpression && ((PropertyExpression) expression).getObjectExpression() instanceof PropertyExpression &&
+                aliasRootName(expression) != null;
     }
 
     private void addBinaryExpressionToNewBody(List<String> propertyNames, BlockStatement newCode, BinaryExpression be, boolean addAll, VariableScope variableScope) {
@@ -1493,10 +1469,31 @@ public class DetachedCriteriaTransformer extends ClassCodeVisitorSupport {
      */
     private String aliasRootName(Expression expression) {
         Expression current = expression;
+        boolean nested = false;
         while (current instanceof PropertyExpression) {
             current = ((PropertyExpression) current).getObjectExpression();
+            nested |= current instanceof PropertyExpression;
         }
-        return current instanceof VariableExpression ? ((VariableExpression) current).getName() : null;
+        if (!(current instanceof VariableExpression)) {
+            return null;
+        }
+        VariableExpression root = (VariableExpression) current;
+        // alias.property is read as it always was; a path through an association is only for the alias this very variable declares, inside exists(...)
+        return !nested || existsDepth > 0 && refersToAlias(root) ? root.getName() : null;
+    }
+
+    private boolean refersToAlias(VariableExpression reference) {
+        Variable declared = aliasVariables.get(reference.getName());
+        return declared != null && resolvedVariable(reference) == resolvedVariable(declared);
+    }
+
+    private static Variable resolvedVariable(Variable variable) {
+        Variable current = variable;
+        while (current instanceof VariableExpression && ((VariableExpression) current).getAccessedVariable() != null &&
+                ((VariableExpression) current).getAccessedVariable() != current) {
+            current = ((VariableExpression) current).getAccessedVariable();
+        }
+        return current;
     }
 
     private void addProjectionToCurrentBody(BlockStatement currentBody, String functionName, String aggregatePropertyName, VariableScope variableScope) {

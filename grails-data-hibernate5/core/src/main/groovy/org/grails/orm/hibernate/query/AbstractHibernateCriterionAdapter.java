@@ -156,7 +156,7 @@ public abstract class AbstractHibernateCriterionAdapter {
         criterionAdaptors.put(Query.NotIn.class, new CriterionAdaptor<Query.NotIn>() {
             @Override
             public Criterion toHibernateCriterion(AbstractHibernateQuery hibernateQuery, Query.NotIn criterion, String alias) {
-                DetachedCriteria detachedCriteria = toHibernateDetachedCriteria(hibernateQuery, criterion.getSubquery(), subqueryAlias(criterion.getSubquery()));
+                DetachedCriteria detachedCriteria = toHibernateDetachedCriteria(hibernateQuery, criterion.getSubquery());
                 return Property.forName(getPropertyName(criterion, alias)).notIn(detachedCriteria);
             }
         });
@@ -165,7 +165,11 @@ public abstract class AbstractHibernateCriterionAdapter {
             @Override
             public Criterion toHibernateCriterion(AbstractHibernateQuery hibernateQuery, Query.Exists criterion, String alias) {
                 final QueryableCriteria subquery = criterion.getSubquery();
-                DetachedCriteria detachedCriteria = toHibernateDetachedCriteria(hibernateQuery, subquery, subqueryAlias(subquery));
+                String subqueryAlias = subquery.getAlias();
+                if (subquery.getAlias() == null) {
+                    subqueryAlias = criterion.getSubquery().getPersistentEntity().getJavaClass().getSimpleName() + ALIAS;
+                }
+                DetachedCriteria detachedCriteria = toHibernateDetachedCriteria(hibernateQuery, subquery, subqueryAlias);
                 return Subqueries.exists(detachedCriteria);
             }
         });
@@ -260,21 +264,13 @@ public abstract class AbstractHibernateCriterionAdapter {
                 Query.In inListQuery = (Query.In) criterion;
                 QueryableCriteria subquery = inListQuery.getSubquery();
                 if (subquery != null) {
-                    return Property.forName(getPropertyName(criterion, alias)).in(toHibernateDetachedCriteria(hibernateQuery, subquery, subqueryAlias(subquery)));
+                    return Property.forName(getPropertyName(criterion, alias)).in(toHibernateDetachedCriteria(hibernateQuery, subquery));
                 }
                 else {
                     return Restrictions.in(getPropertyName(criterion, alias), inListQuery.getValues());
                 }
             }
         });
-    }
-
-    /**
-     * The alias of a subquery: the one it declares, or one made from its class, so that a comparison with the alias of the enclosing
-     * query does not read the table of the subquery.
-     */
-    private static String subqueryAlias(QueryableCriteria subquery) {
-        return subquery.getAlias() != null ? subquery.getAlias() : subquery.getPersistentEntity().getJavaClass().getSimpleName() + ALIAS;
     }
 
     protected void addLikeCriterionAdapters() {

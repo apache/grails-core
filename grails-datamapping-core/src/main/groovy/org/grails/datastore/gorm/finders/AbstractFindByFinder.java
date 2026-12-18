@@ -59,7 +59,7 @@ public abstract class AbstractFindByFinder extends DynamicFinder {
 
     public Query buildQuery(DynamicFinderInvocation invocation, Session session) {
         final Class<?> clazz = invocation.getJavaClass();
-        Query q = session.createQuery(clazz);
+        Query q = createQuery(session, clazz, invocation);
         return buildQuery(invocation, clazz, q);
     }
 

@@ -87,7 +87,9 @@ class AliasNestedVarBook {
     static findNestedAliasVarMatch() {
         AliasNestedVarBook.where {
             def t = AliasNestedVarBook
-            otherProperty == t.nested.whatever
+            exists(AliasNestedVarBook.where {
+                otherProperty == t.nested.whatever
+            }.property('otherProperty'))
         }
     }
 }
@@ -116,7 +118,9 @@ class AliasNestedAssocBook {
     static findNestedAliasAssocMatch() {
         AliasNestedAssocBook.where {
             def t = AliasNestedAssocBook
-            someAssociation.assocProp == t.nested.whatever
+            exists(AliasNestedAssocBook.where {
+                someAssociation.assocProp == t.nested.whatever
+            }.property('someStringProperty'))
         }
     }
 }
@@ -149,16 +153,20 @@ class AliasOwnRootBook {
     static findOwnRootFirst() {
         AliasOwnRootBook.where {
             def t = AliasOwnRootBook
-            def c = AliasOwnRootBook
-            c.id == t.nested.whatever
+            exists(AliasOwnRootBook.where {
+                def c = AliasOwnRootBook
+                c.id == t.nested.whatever
+            }.property('otherProperty'))
         }
     }
 
     static findOwnRootSecond() {
         AliasOwnRootBook.where {
             def t = AliasOwnRootBook
-            def c = AliasOwnRootBook
-            t.nested.whatever == c.id
+            exists(AliasOwnRootBook.where {
+                def c = AliasOwnRootBook
+                t.nested.whatever == c.id
+            }.property('otherProperty'))
         }
     }
 }
@@ -186,7 +194,9 @@ class AliasLeakBook {
     static declaresTheAlias() {
         AliasLeakBook.where {
             def t = AliasLeakBook
-            otherProperty == t.nested.whatever
+            exists(AliasLeakBook.where {
+                otherProperty == t.nested.whatever
+            }.property('otherProperty'))
         }
     }
 
@@ -222,7 +232,9 @@ class AliasSameMethodBook {
     static twoQueries() {
         AliasSameMethodBook.where {
             def t = AliasSameMethodBook
-            otherProperty == t.nested.whatever
+            exists(AliasSameMethodBook.where {
+                otherProperty == t.nested.whatever
+            }.property('otherProperty'))
         }.list()
         Map t = [nested: [whatever: 'x']]
         AliasSameMethodBook.where {
@@ -359,7 +371,9 @@ class AliasFieldLeakBook {
 
     static q = AliasFieldLeakBook.where {
         def t = AliasFieldLeakBook
-        otherProperty == t.nested.whatever
+        exists(AliasFieldLeakBook.where {
+            otherProperty == t.nested.whatever
+        }.property('otherProperty'))
     }
 
     static usesTAsAMap() {
@@ -395,7 +409,9 @@ class AliasCapturedLocalBook {
         def title = 'x'
         AliasCapturedLocalBook.where {
             def t = AliasCapturedLocalBook
-            t.nested.whatever == title
+            exists(AliasCapturedLocalBook.where {
+                t.nested.whatever == title
+            }.property('title'))
         }
     }
 }
@@ -412,7 +428,9 @@ class AliasPropertyBook {
     static findProperty() {
         AliasPropertyBook.where {
             def t = AliasPropertyBook
-            t.nested.whatever == title
+            exists(AliasPropertyBook.where {
+                t.nested.whatever == title
+            }.property('title'))
         }
     }
 }
@@ -433,44 +451,78 @@ class AliasPropertyBook {
         methodCallsNamed(classNode, 'eqProperty', 'findProperty').any { constantArg(it, 0) == 'title' && constantArg(it, 1) == 't.nested.whatever' }
     }
 
-    void "an association of an alias compared with an alias of a class stops compilation: #operator"() {
+    void "a closure local variable named like a property of the queried class is not that property"() {
         given:
-        String source = """
+        String source = '''
 import grails.gorm.annotation.Entity
 import org.grails.datastore.gorm.query.transform.ApplyDetachedCriteriaTransform
 
 @ApplyDetachedCriteriaTransform
 @Entity
-class AliasOfClassTeam {
+class AliasLocalIdTeam {
     String name
-    AliasOfClassClub club
+    AliasLocalIdClub club
 
-    static findByClub() {
-        AliasOfClassTeam.where {
-            def t = AliasOfClassTeam
-            exists(AliasOfClassClub.where {
-                def c = AliasOfClassClub
-                t.club ${operator} c
+    static findLocal() {
+        AliasLocalIdTeam.where {
+            def t = AliasLocalIdTeam
+            exists(AliasLocalIdClub.where {
+                def id = 2L
+                t.club.id == id
             }.property('name'))
         }
     }
 }
 
 @Entity
-class AliasOfClassClub {
+class AliasLocalIdClub {
     String name
 }
-"""
+'''
 
         when:
-        compileToClassNode(source, 'AliasOfClassTeam')
+        compileToClassNode(source, 'AliasLocalIdTeam')
 
-        then: 'it is refused instead of being dropped from the query'
+        then: 'the comparison with a local variable is refused, not replaced by a comparison with the identifier'
         MultipleCompilationErrorsException e = thrown()
         e.message.contains('Cannot write the comparison')
+    }
 
-        where:
-        operator << ['==', '!=']
+    void "an alias in one branch of a condition is not an alias in the other branch"() {
+        given:
+        String source = '''
+import grails.gorm.annotation.Entity
+import org.grails.datastore.gorm.query.transform.ApplyDetachedCriteriaTransform
+
+@ApplyDetachedCriteriaTransform
+@Entity
+class AliasBranchBook {
+    String otherProperty
+
+    static findBranch(boolean flag) {
+        AliasBranchBook.where {
+            if (flag) {
+                def t = AliasBranchBook
+                exists(AliasBranchBook.where {
+                    otherProperty == t.nested.whatever
+                }.property('otherProperty'))
+            } else {
+                Map t = [nested: [whatever: 'x']]
+                exists(AliasBranchBook.where {
+                    otherProperty == t.nested.whatever
+                }.property('otherProperty'))
+            }
+        }
+    }
+}
+'''
+
+        when:
+        ClassNode classNode = compileToClassNode(source, 'AliasBranchBook')
+
+        then: 'only the branch that declares the alias compares properties; the other compares with the value of its map'
+        methodCallsNamed(classNode, 'eqProperty', 'findBranch').size() == 1
+        methodCallsNamed(classNode, 'eq', 'findBranch').any { constantArg(it, 0) == 'otherProperty' }
     }
 
     void "comparing a property against a property chain not rooted at a variable produces an eq call"() {

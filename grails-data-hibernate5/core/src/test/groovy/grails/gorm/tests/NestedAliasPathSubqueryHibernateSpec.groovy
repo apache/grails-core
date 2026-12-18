@@ -406,36 +406,103 @@ class NestedAliasPathSubqueryHibernateSpec extends GrailsDataTckSpec<GrailsDataH
         teams*.name == ['Arsenal First Team']
     }
 
-    void "a subquery of inList compares with a path of the enclosing alias"() {
-        when: 'the teams whose club is the club of a team with a larger id'
-        def teams = Team.where {
+    void "a this-qualified restriction in an inList or notIn subquery keeps its meaning"() {
+        when:
+        def inTeams = Team.where {
             def t = Team
-            inList('club.id', Team.where { id > t.id }.property('club.id'))
+            inList('id', Team.where { eq('this.name', 'Arsenal First Team') }.property('id'))
+        }.list()
+        def notInTeams = Team.where {
+            def t = Team
+            notIn('id', Team.where { eq('this.name', 'Arsenal First Team') }.property('id'))
         }.list()
 
         then:
-        teams*.name == ['United First Team']
+        inTeams*.name == ['Arsenal First Team']
+        notInTeams*.name.sort() == ['United First Team', 'United Reserves']
     }
 
-    void "a subquery of notIn compares with a path of the enclosing alias"() {
+    void "an alias of an inList subquery that has the name of the root of another query does not collide"() {
+        when:
+        def teams = Team.where {
+            inList('id', Team.where { createAlias('club', 'Team_alias'); eq('Team_alias.name', 'Arsenal') }.property('id'))
+        }.list()
+
+        then:
+        teams*.name == ['Arsenal First Team']
+    }
+
+    void "an alias declared in an association block is the alias of the subquery inside the block"() {
+        when:
+        def teams = Team.where {
+            club {
+                def c = Club
+                exists(Club.where { id == c.id && name == 'Arsenal' }.property('id'))
+            }
+        }.list()
+
+        then:
+        teams*.name == ['Arsenal First Team']
+    }
+
+    void "a map named like an alias of an earlier subquery is a value"() {
+        given:
+        Map c = [club: [name: 'Arsenal']]
+
+        when:
+        def clubs = Club.where {
+            exists(Club.where { def x = Club; x.id == id && name == 'Arsenal' }.property('id'))
+            name == c.club.name
+        }.list()
+
+        then:
+        clubs*.name == ['Arsenal']
+    }
+
+    void "an alias in one branch of a condition is not an alias in the other branch"() {
+        given:
+        boolean useAlias = false
+
+        when:
+        def teams = Team.where {
+            if (useAlias) {
+                def t = Team
+                exists(Team.where { name == t.club.name }.property('id'))
+            } else {
+                Map t = [club: [name: 'Arsenal First Team']]
+                name == t.club.name
+            }
+        }.list()
+
+        then:
+        teams*.name == ['Arsenal First Team']
+    }
+
+    void "a dynamic finder on a where query with a subquery that compares with the alias of the enclosing query keeps the alias"() {
         when:
         def teams = Team.where {
             def t = Team
-            notIn('club.id', Team.where { id > t.id }.property('club.id'))
-        }.list()
+            exists(Club.where { def c = Club; c.id == t.club.id && name == 'Arsenal' }.property('id'))
+        }.findAllByName('Arsenal First Team')
+        def count = Team.where {
+            def t = Team
+            exists(Club.where { def c = Club; c.id == t.club.id && name == 'Arsenal' }.property('id'))
+        }.countByName('United Reserves')
 
         then:
-        teams*.name.sort() == ['Arsenal First Team', 'United Reserves']
+        teams*.name == ['Arsenal First Team']
+        count == 0
     }
 
-    void "a subquery of inList compares with the club of the enclosing alias and its own id"() {
+    void "a nested alias path outside exists fails as it does without this change"() {
         when:
-        def teams = Team.where {
+        Team.where {
             def t = Team
-            inList('club.id', Team.where { id > t.id && club.id == t.club.id }.property('club.id'))
+            notExists(Team.where { club.id == t.club.id && name == 'Arsenal First Team' }.property('id'))
         }.list()
 
         then:
-        teams*.name == ['United First Team']
+        MissingPropertyException e = thrown()
+        e.message.contains('club')
     }
 }
