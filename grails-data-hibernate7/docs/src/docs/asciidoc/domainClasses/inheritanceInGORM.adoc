@@ -16,14 +16,12 @@ KIND, either express or implied.  See the License for the
 specific language governing permissions and limitations
 under the License.
 ////
-[[domainClasses-inheritanceInGORM]]
-== Inheritance in GORM
 
 GORM supports standard Groovy/Java class inheritance. Domain classes in a hierarchy all benefit from GORM persistence.
 
-See xref:ormdsl-inheritanceStrategies[Inheritance Strategies] for the available mapping strategies (table-per-hierarchy, table-per-subclass, table-per-concrete-class) and how to configure them.
+See xref:inheritanceStrategies[Inheritance Strategies] for the available mapping strategies (table-per-hierarchy, table-per-subclass, table-per-concrete-class) and how to configure them.
 
-=== Basic Inheritance
+==== Basic Inheritance
 
 [source,groovy]
 ----
@@ -45,7 +43,7 @@ class Page extends Content {
 
 By default all three classes are stored in a single `content` table (table-per-hierarchy). GORM uses a `class` discriminator column that stores the fully qualified class name of each row to distinguish rows.
 
-=== Querying the Hierarchy
+==== Querying the Hierarchy
 
 GORM queries are polymorphic by default — querying the parent class returns instances of all subclasses:
 
@@ -56,7 +54,7 @@ List<Content> all = Content.list()      // returns BlogPost and Page instances
 List<BlogPost> posts = BlogPost.list()  // returns only BlogPost instances
 ----
 
-=== Abstract Base Classes
+==== Abstract Base Classes
 
 You can use abstract domain classes as the root of a hierarchy. Abstract classes have no corresponding rows and cannot be instantiated directly:
 
