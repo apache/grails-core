@@ -88,7 +88,7 @@ class AliasNestedVarBook {
         AliasNestedVarBook.where {
             def t = AliasNestedVarBook
             exists(AliasNestedVarBook.where {
-                otherProperty == t.nested.whatever
+                otherProperty == t.nested.id
             }.property('otherProperty'))
         }
     }
@@ -100,7 +100,7 @@ class AliasNestedVarBook {
         List<MethodCallExpression> eqPropertyCalls = methodCallsNamed(classNode, 'eqProperty', 'findNestedAliasVarMatch')
 
         then: 'the nested alias chain on the right-hand side resolves to root alias t and produces eqProperty'
-        eqPropertyCalls.any { constantArg(it, 0) == 'otherProperty' && constantArg(it, 1) == 't.nested.whatever' }
+        eqPropertyCalls.any { constantArg(it, 0) == 'otherProperty' && constantArg(it, 1) == 't.nested.id' }
     }
 
     void "comparing an association property against a nested alias path produces an eqProperty call"() {
@@ -119,7 +119,7 @@ class AliasNestedAssocBook {
         AliasNestedAssocBook.where {
             def t = AliasNestedAssocBook
             exists(AliasNestedAssocBook.where {
-                someAssociation.assocProp == t.nested.whatever
+                someAssociation.assocProp == t.nested.id
             }.property('someStringProperty'))
         }
     }
@@ -136,7 +136,7 @@ class AliasAssocPropAuthor {
         List<MethodCallExpression> eqPropertyCalls = methodCallsNamed(classNode, 'eqProperty', 'findNestedAliasAssocMatch')
 
         then: 'the association property comparison against the nested alias chain produces eqProperty'
-        eqPropertyCalls.any { constantArg(it, 0) == 'assocProp' && constantArg(it, 1) == 't.nested.whatever' }
+        eqPropertyCalls.any { constantArg(it, 0) == 'assocProp' && constantArg(it, 1) == 't.nested.id' }
     }
 
     void "comparing an alias of the query's own root against a nested alias path produces an eqProperty call, in either order"() {
@@ -155,7 +155,7 @@ class AliasOwnRootBook {
             def t = AliasOwnRootBook
             exists(AliasOwnRootBook.where {
                 def c = AliasOwnRootBook
-                c.id == t.nested.whatever
+                c.id == t.nested.id
             }.property('otherProperty'))
         }
     }
@@ -165,7 +165,7 @@ class AliasOwnRootBook {
             def t = AliasOwnRootBook
             exists(AliasOwnRootBook.where {
                 def c = AliasOwnRootBook
-                t.nested.whatever == c.id
+                t.nested.id == c.id
             }.property('otherProperty'))
         }
     }
@@ -176,8 +176,8 @@ class AliasOwnRootBook {
         ClassNode classNode = compileToClassNode(source, 'AliasOwnRootBook')
 
         then: 'both write the comparison of c.id with the nested path of t'
-        methodCallsNamed(classNode, 'eqProperty', 'findOwnRootFirst').any { constantArg(it, 0) == 'c.id' && constantArg(it, 1) == 't.nested.whatever' }
-        methodCallsNamed(classNode, 'eqProperty', 'findOwnRootSecond').any { constantArg(it, 0) == 'c.id' && constantArg(it, 1) == 't.nested.whatever' }
+        methodCallsNamed(classNode, 'eqProperty', 'findOwnRootFirst').any { constantArg(it, 0) == 'c.id' && constantArg(it, 1) == 't.nested.id' }
+        methodCallsNamed(classNode, 'eqProperty', 'findOwnRootSecond').any { constantArg(it, 0) == 'c.id' && constantArg(it, 1) == 't.nested.id' }
     }
 
     void "an alias declared in one method is not an alias in the next method of the class"() {
@@ -195,7 +195,7 @@ class AliasLeakBook {
         AliasLeakBook.where {
             def t = AliasLeakBook
             exists(AliasLeakBook.where {
-                otherProperty == t.nested.whatever
+                otherProperty == t.nested.id
             }.property('otherProperty'))
         }
     }
@@ -203,7 +203,7 @@ class AliasLeakBook {
     static usesTAsAMap() {
         Map t = [nested: [whatever: 'x']]
         AliasLeakBook.where {
-            otherProperty == t.nested.whatever
+            otherProperty == t.nested.id
         }
     }
 }
@@ -213,7 +213,7 @@ class AliasLeakBook {
         ClassNode classNode = compileToClassNode(source, 'AliasLeakBook')
 
         then: 'the first method compares properties, the second compares with the value of its local variable'
-        methodCallsNamed(classNode, 'eqProperty', 'declaresTheAlias').any { constantArg(it, 1) == 't.nested.whatever' }
+        methodCallsNamed(classNode, 'eqProperty', 'declaresTheAlias').any { constantArg(it, 1) == 't.nested.id' }
         methodCallsNamed(classNode, 'eqProperty', 'usesTAsAMap').isEmpty()
         methodCallsNamed(classNode, 'eq', 'usesTAsAMap').any { constantArg(it, 0) == 'otherProperty' }
     }
@@ -233,12 +233,12 @@ class AliasSameMethodBook {
         AliasSameMethodBook.where {
             def t = AliasSameMethodBook
             exists(AliasSameMethodBook.where {
-                otherProperty == t.nested.whatever
+                otherProperty == t.nested.id
             }.property('otherProperty'))
         }.list()
         Map t = [nested: [whatever: 'x']]
         AliasSameMethodBook.where {
-            otherProperty == t.nested.whatever
+            otherProperty == t.nested.id
         }.list()
     }
 }
@@ -268,11 +268,11 @@ class AliasSiblingBook {
         AliasSiblingBook.where {
             exists(AliasSiblingBook.where {
                 def c = AliasSiblingBook
-                otherProperty == c.nested.whatever
+                otherProperty == c.nested.id
             }.property('otherProperty'))
             exists(AliasSiblingBook.where {
                 Map c = [nested: [whatever: 'x']]
-                otherProperty == c.nested.whatever
+                otherProperty == c.nested.id
             }.property('otherProperty'))
         }
     }
@@ -337,14 +337,18 @@ class AliasPropertyIdBook {
     static aliasFirst() {
         AliasPropertyIdBook.where {
             def t = AliasPropertyIdBook
-            t.club == id
+            exists(AliasPropertyIdBook.where {
+                t.club == id
+            }.property('otherProperty'))
         }
     }
 
     static idFirst() {
         AliasPropertyIdBook.where {
             def t = AliasPropertyIdBook
-            id == t.club
+            exists(AliasPropertyIdBook.where {
+                id == t.club
+            }.property('otherProperty'))
         }
     }
 }
@@ -372,14 +376,14 @@ class AliasFieldLeakBook {
     static q = AliasFieldLeakBook.where {
         def t = AliasFieldLeakBook
         exists(AliasFieldLeakBook.where {
-            otherProperty == t.nested.whatever
+            otherProperty == t.nested.id
         }.property('otherProperty'))
     }
 
     static usesTAsAMap() {
         Map t = [nested: [whatever: 'x']]
         AliasFieldLeakBook.where {
-            otherProperty == t.nested.whatever
+            otherProperty == t.nested.id
         }
     }
 }
@@ -389,7 +393,7 @@ class AliasFieldLeakBook {
         ClassNode classNode = compileToClassNode(source, 'AliasFieldLeakBook')
 
         then: 'the field still compares the properties, the method compares with the value of its local variable'
-        methodCallsIn(classNode.getField('q').initialExpression).any { it.methodAsString == 'eqProperty' && constantArg(it, 1) == 't.nested.whatever' }
+        methodCallsIn(classNode.getField('q').initialExpression).any { it.methodAsString == 'eqProperty' && constantArg(it, 1) == 't.nested.id' }
         methodCallsNamed(classNode, 'eqProperty', 'usesTAsAMap').isEmpty()
         methodCallsNamed(classNode, 'eq', 'usesTAsAMap').any { constantArg(it, 0) == 'otherProperty' }
     }
@@ -410,7 +414,7 @@ class AliasCapturedLocalBook {
         AliasCapturedLocalBook.where {
             def t = AliasCapturedLocalBook
             exists(AliasCapturedLocalBook.where {
-                t.nested.whatever == title
+                t.nested.id == title
             }.property('title'))
         }
     }
@@ -429,7 +433,7 @@ class AliasPropertyBook {
         AliasPropertyBook.where {
             def t = AliasPropertyBook
             exists(AliasPropertyBook.where {
-                t.nested.whatever == title
+                t.nested.id == title
             }.property('title'))
         }
     }
@@ -442,13 +446,13 @@ class AliasPropertyBook {
         then: 'the comparison with a local variable is refused at compile time instead of being dropped from the query'
         MultipleCompilationErrorsException e = thrown()
         e.message.contains('Cannot write the comparison')
-        e.message.contains('t.nested.whatever == title')
+        e.message.contains('t.nested.id == title')
 
         when:
         ClassNode classNode = compileToClassNode(property, 'AliasPropertyBook')
 
         then: 'the property of the queried class is compared with the alias path'
-        methodCallsNamed(classNode, 'eqProperty', 'findProperty').any { constantArg(it, 0) == 'title' && constantArg(it, 1) == 't.nested.whatever' }
+        methodCallsNamed(classNode, 'eqProperty', 'findProperty').any { constantArg(it, 0) == 'title' && constantArg(it, 1) == 't.nested.id' }
     }
 
     void "a closure local variable named like a property of the queried class is not that property"() {
@@ -504,12 +508,12 @@ class AliasBranchBook {
             if (flag) {
                 def t = AliasBranchBook
                 exists(AliasBranchBook.where {
-                    otherProperty == t.nested.whatever
+                    otherProperty == t.nested.id
                 }.property('otherProperty'))
             } else {
                 Map t = [nested: [whatever: 'x']]
                 exists(AliasBranchBook.where {
-                    otherProperty == t.nested.whatever
+                    otherProperty == t.nested.id
                 }.property('otherProperty'))
             }
         }
@@ -541,7 +545,7 @@ class AliasNonVarRootBook {
     static findNonVarRootMatch() {
         AliasNonVarRootBook.where {
             def t = AliasNonVarRootBook
-            otherProperty == holder().nested.whatever
+            otherProperty == holder().nested.id
         }
     }
 }

@@ -970,7 +970,7 @@ public class DetachedCriteriaTransformer extends ClassCodeVisitorSupport {
         Expression leftExpression = be.getLeftExpression();
         Expression rightExpression = be.getRightExpression();
         String swappedOperator = SWAPPED_COMPARISON_OPERATORS.get(operator);
-        if (swappedOperator != null && (isNestedAliasPath(leftExpression) && (isAliasProperty(rightExpression) || isPropertyOfQueriedClass(rightExpression, propertyNames, variableScope)) ||
+        if (swappedOperator != null && existsDepth > 0 && (isNestedAliasPath(leftExpression) && (isAliasProperty(rightExpression) || isPropertyOfQueriedClass(rightExpression, propertyNames, variableScope)) ||
                 isAliasProperty(leftExpression) && isPropertyOfQueriedClass(rightExpression, propertyNames, variableScope))) {
             // t.club.id == c.id or t.club.id == id: a nested path of an alias is handled on the right of the comparison, so
             // the sides change places, and the operator with them
@@ -1478,8 +1478,9 @@ public class DetachedCriteriaTransformer extends ClassCodeVisitorSupport {
             return null;
         }
         VariableExpression root = (VariableExpression) current;
-        // alias.property is read as it always was; a path through an association is only for the alias this very variable declares, inside exists(...)
-        return !nested || existsDepth > 0 && refersToAlias(root) ? root.getName() : null;
+        // alias.property is read as it always was; a path through an association is only for the alias this very variable declares, inside
+        // exists(...), and only for the identifier of the association, which the enclosing query reads without a join
+        return !nested || existsDepth > 0 && refersToAlias(root) && "id".equals(((PropertyExpression) expression).getPropertyAsString()) ? root.getName() : null;
     }
 
     private boolean refersToAlias(VariableExpression reference) {

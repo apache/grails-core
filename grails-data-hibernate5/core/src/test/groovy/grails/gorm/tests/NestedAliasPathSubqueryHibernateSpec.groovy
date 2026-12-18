@@ -382,7 +382,7 @@ class NestedAliasPathSubqueryHibernateSpec extends GrailsDataTckSpec<GrailsDataH
         clubs*.name == ['Arsenal']
     }
 
-    void "a property of a collection of the enclosing alias is not joined, and the query fails as before"() {
+    void "a property of a collection of the enclosing alias is not written, and the query fails as before"() {
         when: 'a join of a collection would repeat the rows of the enclosing query'
         Team.where {
             def t = Team
@@ -390,8 +390,8 @@ class NestedAliasPathSubqueryHibernateSpec extends GrailsDataTckSpec<GrailsDataH
         }.list()
 
         then:
-        Exception e = thrown()
-        (e.message + e.cause?.message).contains('could not resolve property')
+        MissingPropertyException e = thrown()
+        e.message.contains('players')
     }
 
     void "an alias declared in an association block does not reach a later comparison with a map of the same name"() {
@@ -467,7 +467,7 @@ class NestedAliasPathSubqueryHibernateSpec extends GrailsDataTckSpec<GrailsDataH
         def teams = Team.where {
             if (useAlias) {
                 def t = Team
-                exists(Team.where { name == t.club.name }.property('id'))
+                exists(Team.where { club.id == t.club.id }.property('id'))
             } else {
                 Map t = [club: [name: 'Arsenal First Team']]
                 name == t.club.name
@@ -504,5 +504,27 @@ class NestedAliasPathSubqueryHibernateSpec extends GrailsDataTckSpec<GrailsDataH
         then:
         MissingPropertyException e = thrown()
         e.message.contains('club')
+    }
+
+    void "a nested alias path that does not end in the id of the association is not written, and the query gives the rows it gave before"() {
+        when:
+        def teams = Team.where {
+            def t = Team
+            exists(Club.where { def c = Club; c.name == t.club.name }.property('name'))
+        }.list()
+
+        then:
+        teams*.name.sort() == ['Arsenal First Team', 'United First Team', 'United Reserves']
+    }
+
+    void "a comparison that swaps the sides of an alias path is written inside exists only"() {
+        when:
+        Team.where {
+            def t = Team
+            notExists(Club.where { t.id == id }.property('name'))
+        }.list()
+
+        then:
+        thrown(MissingPropertyException)
     }
 }
