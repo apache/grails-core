@@ -1,6 +1,6 @@
 ---
 name: grails-upgrade
-description: "Upgrades a Grails application to Grails 8.0 (releases 8.0.0 to 8.0.2). Base version: Grails 7; use it for an application on Grails 7 or on an earlier Grails 8.0 release. An application on Grails 6 or earlier first upgrades to the last Grails 7 release. Covers the changes of each release, Java 21, Groovy 5 name resolution and static compilation, Spring Boot 4.1, Spring Framework 7, dependency management, Micronaut, Jackson 3, Hibernate 7, TagLibs, testing, content negotiation, asset pipeline wildcard paths, and validation behavior changes"
+description: "Upgrades a Grails application to Grails 8.0 (releases 8.0.0 to 8.0.3). Base version: Grails 7; use it for an application on Grails 7 or on an earlier Grails 8.0 release. An application on Grails 6 or earlier first upgrades to the last Grails 7 release. Covers the changes of each release, Java 21, Groovy 5 name resolution and static compilation, Spring Boot 4.1, Spring Framework 7, dependency management, Micronaut, Jackson 3, Hibernate 7, TagLibs, testing, content negotiation, asset pipeline wildcard paths, and validation behavior changes"
 license: Apache-2.0
 ---
 
@@ -33,7 +33,7 @@ Activate this skill when:
 
 Read the Grails version the application is on, the `grailsVersion` in its `gradle.properties`, and the version it is going to.
 
-The base version of this skill is Grails 7. After [Primary Sources](#primary-sources), the skill has one part per release, in ascending order: [Grails 8.0.0](#grails-800), [Grails 8.0.1](#grails-801) and [Grails 8.0.2](#grails-802). It ends with [After the Upgrade](#after-the-upgrade).
+The base version of this skill is Grails 7. After [Primary Sources](#primary-sources), the skill has one part per release, in ascending order: [Grails 8.0.0](#grails-800), [Grails 8.0.1](#grails-801), [Grails 8.0.2](#grails-802) and [Grails 8.0.3](#grails-803). It ends with [After the Upgrade](#after-the-upgrade).
 
 - Apply the part of every release after the application's current version, up to and including the target version.
 - An application on Grails 7 starts at [Grails 8.0.0](#grails-800).
@@ -1934,6 +1934,20 @@ Since 8.0.0, work started during a request, such as `task { }`, a subscriber of 
   - To keep the 403, define `authenticationEntryPoint(Http403ForbiddenEntryPoint)` in `grails-app/conf/spring/resources.groovy`. Do not set `x509.continueFilterChainOnUnsuccessfulAuthentication` to `false` for it: a certificate that fails authentication then ends in a server error on every URL, public ones included.
   - `authenticationEntryPointBeanClass` applies to the entry point that X.509 keeps when the entry point can be built for the login form. The plugin builds it once at startup, as the default definition does: `auth.loginFormUrl` as the constructor argument, then `ajaxLoginFormUrl`, `forceHttps`, `useForward`, `portMapper`, `portResolver` and `redirectStrategy`, then its initialization. A class with no login-URL constructor or without those properties, such as `Http403ForbiddenEntryPoint`, or one whose constructor, setter or initialization throws for the configured values (a blank or relative `auth.loginFormUrl` for the default class), gives the bare 403 built with no arguments, as before, and the application still starts. A warning in the log names the class and the cause.
   - With `interceptUrlMap` or `Requestmap`, add a rule that permits `/login/**`.
+
+# Grails 8.0.3
+
+Apply this part when the application is on Grails 7 or on Grails 8.0.0, 8.0.1 or 8.0.2.
+
+## Log4j 2.25.6: a new serialized form of log events and messages
+
+Grails 8.0.3 manages Log4j 2.25.6 through Spring Boot 4.1.4 (up from 2.25.5 in Grails 8.0.1 and 8.0.2), which changes the Java serialized form of `Log4jLogEvent`, `ParameterizedMessage` and some other log event and message classes. A log event or message serialized by Log4j 2.25.5 or earlier cannot be deserialized by 2.25.6, and the other way around (`InvalidClassException`). Logging with the default setup of a Grails application, through Logback, `log4j-api` and `log4j-to-slf4j`, serializes nothing and is not affected.
+
+- Check whether `log4j-core` is on the application's runtime classpath, for example through `spring-boot-starter-log4j2`. Without it, nothing changes.
+- With `log4j-core`, search the Log4j configuration files, such as `log4j2.xml` or `log4j2-spring.xml`, for `SerializedLayout`, and the code for an `ObjectOutputStream` or `ObjectInputStream` that writes or reads a `LogEvent` or a `Message`, for example to a file, a database, a cache or a message queue, or over a socket to another JVM.
+- Upgrade every application that serializes such events or messages together with every application that deserializes them.
+- Before the upgrade, let the applications that deserialize them process the events and messages still queued, or delete those. Read stored ones that are still needed with Log4j 2.25.5 or earlier, for example to write them out with a text or JSON layout.
+- No Grails setting keeps the previous form.
 
 # After the Upgrade
 
