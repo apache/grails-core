@@ -27,6 +27,7 @@ import org.codehaus.groovy.ast.MethodNode
 import org.codehaus.groovy.ast.Parameter
 import org.codehaus.groovy.ast.expr.ArgumentListExpression
 import org.codehaus.groovy.ast.expr.Expression
+import org.codehaus.groovy.ast.expr.ListExpression
 import org.codehaus.groovy.ast.stmt.BlockStatement
 import org.codehaus.groovy.ast.stmt.Statement
 
@@ -37,6 +38,7 @@ import org.grails.datastore.gorm.finders.MatchSpec
 import org.grails.datastore.gorm.finders.MethodExpression
 import org.grails.datastore.gorm.services.transform.ServiceTransformation
 import org.grails.datastore.mapping.core.Ordered
+import org.grails.datastore.mapping.model.config.GormProperties
 
 import static org.codehaus.groovy.ast.tools.GeneralUtils.args
 import static org.codehaus.groovy.ast.tools.GeneralUtils.callX
@@ -139,7 +141,7 @@ class FindAllByImplementer extends AbstractArrayOrIterableResultImplementer impl
                     error(abstractMethodNode.declaringClass.module.context, abstractMethodNode, "Cannot implement dynamic finder [$methodName] for domain class [$domainClassNode.name]. Not enough arguments for property [$propertyName].")
                     return
                 }
-                if (!hasProperty(domainClassNode, propertyName)) {
+                if (propertyName != GormProperties.IDENTITY && !hasProperty(domainClassNode, propertyName)) {
                     error(abstractMethodNode.declaringClass.module.context, abstractMethodNode, "Cannot implement finder for non-existent property [$propertyName] of class [$domainClassNode.name]")
                 }
                 else {
@@ -201,6 +203,15 @@ class FindAllByImplementer extends AbstractArrayOrIterableResultImplementer impl
         AnnotationNode joinAnn = findAnnotation(abstractMethodNode, Join)
         if (joinAnn != null) {
             Expression joinType = joinAnn.getMember('type') ?: constX('join')
+            if (joinType instanceof ListExpression) {
+                List<Expression> joinTypes = ((ListExpression) joinType).expressions
+                if (joinTypes.size() > 1) {
+                    error(abstractMethodNode.declaringClass.module.context, abstractMethodNode,
+                            'Only one join type is allowed for a dynamic finder @Join annotation.')
+                    return argList
+                }
+                joinType = joinTypes ? joinTypes[0] : constX('join')
+            }
             def joinMap = mapX((joinAnn.getMember('value').text): joinType)
             MatchSpec matchSpec = null
             for (String prefix in getHandledPrefixes()) {

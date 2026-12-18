@@ -83,6 +83,103 @@ class JoinedFinderOptionsSpec extends HibernateGormDatastoreSpec {
         [fetch: [author: JoinType.LEFT]]                                                         | [fetch: [author: JoinType.LEFT]]
     }
 
+    void 'array-form annotation join types fetch authors and apply their filtering'() {
+        given:
+        def author = new OptionsFinderAuthor(name: 'Jane Austen').save(failOnError: true)
+        def publisher = new OptionsFinderPublisher(name: 'Publisher').save(failOnError: true)
+        new OptionsFinderBook(title: 'Emma', author: author, publisher: publisher).save(failOnError: true)
+        new OptionsFinderBook(title: 'Anonymous', publisher: publisher).save(flush: true, failOnError: true)
+        sessionFactory.currentSession.clear()
+        def service = datastore.getService(ArrayOptionsFinderBookService)
+
+        when:
+        def books = service.findAllByTitleLike('%')
+
+        then:
+        books*.title == ['Emma']
+        Hibernate.isInitialized(books[0].author)
+
+        when:
+        sessionFactory.currentSession.clear()
+        books = service.findAllByTitleLike('%', Collections.unmodifiableMap([fetch: [author: JoinType.LEFT]]))
+
+        then:
+        books*.title == ['Emma']
+        Hibernate.isInitialized(books[0].author)
+
+        when:
+        sessionFactory.currentSession.clear()
+        books = service.listByTitleLike('%')
+
+        then:
+        books*.title.sort() == ['Anonymous', 'Emma']
+        Hibernate.isInitialized(books.find { it.title == 'Emma' }.author)
+    }
+
+    void 'joined single-result #method keeps its predicates and fetches the author'() {
+        given:
+        def author = new OptionsFinderAuthor(name: 'Jane Austen').save(failOnError: true)
+        def publisher = new OptionsFinderPublisher(name: 'Publisher').save(failOnError: true)
+        def book = new OptionsFinderBook(title: 'Emma', author: author, publisher: publisher).save(flush: true, failOnError: true)
+        Long bookId = book.id
+        sessionFactory.currentSession.clear()
+        def service = datastore.getService(OptionsFinderBookService)
+
+        when:
+        def found = service."$method"(bookId)
+
+        then:
+        found?.id == bookId
+        Hibernate.isInitialized(found.author)
+
+        when:
+        found.title = null
+        found.save(flush: true, failOnError: true)
+        sessionFactory.currentSession.clear()
+
+        then:
+        service."$method"(bookId) == null
+
+        where:
+        method << ['findByIdAndTitleNotIsNull', 'getByIdAndTitleNotIsNull', 'findOneByIdAndTitleNotIsNull']
+    }
+
+    void 'joined identity and non-identity finders do not use the identity-only shortcut'() {
+        given:
+        def author = new OptionsFinderAuthor(name: 'Jane Austen').save(failOnError: true)
+        def publisher = new OptionsFinderPublisher(name: 'Publisher').save(failOnError: true)
+        def book = new OptionsFinderBook(title: 'Emma', author: author, publisher: publisher).save(flush: true, failOnError: true)
+        Long bookId = book.id
+        sessionFactory.currentSession.clear()
+        def service = datastore.getService(OptionsFinderBookService)
+
+        when:
+        def found = service.findById(bookId)
+
+        then:
+        found?.id == bookId
+        Hibernate.isInitialized(found.author)
+
+        when:
+        sessionFactory.currentSession.clear()
+        found = service.findByTitle('Emma')
+
+        then:
+        found?.id == bookId
+        Hibernate.isInitialized(found.author)
+    }
+
+    void 'count finders do not apply annotation join filtering'() {
+        given:
+        def author = new OptionsFinderAuthor(name: 'Jane Austen').save(failOnError: true)
+        def publisher = new OptionsFinderPublisher(name: 'Publisher').save(failOnError: true)
+        new OptionsFinderBook(title: 'Emma', author: author, publisher: publisher).save(failOnError: true)
+        new OptionsFinderBook(title: 'Anonymous', publisher: publisher).save(flush: true, failOnError: true)
+
+        expect:
+        datastore.getService(OptionsFinderBookService).countByTitleLike('%') == 2
+    }
+
     void 'non-map fetch #fetch is ignored while applying the annotation join'() {
         given:
         def author = new OptionsFinderAuthor(name: 'Jane Austen').save(failOnError: true)
@@ -113,6 +210,7 @@ class OptionsFinderBook {
 
     static constraints = {
         author nullable: true
+        title nullable: true
     }
 }
 
@@ -130,6 +228,24 @@ class OptionsFinderPublisher {
 interface OptionsFinderBookService {
 
     @Join('author')
+    OptionsFinderBook findByIdAndTitleNotIsNull(Long id)
+
+    @Join('author')
+    OptionsFinderBook getByIdAndTitleNotIsNull(Long id)
+
+    @Join('author')
+    OptionsFinderBook findOneByIdAndTitleNotIsNull(Long id)
+
+    @Join('author')
+    OptionsFinderBook findById(Long id)
+
+    @Join('author')
+    OptionsFinderBook findByTitle(String id)
+
+    @Join(value = 'author', type = JoinType.INNER)
+    Long countByTitleLike(String title)
+
+    @Join('author')
     List<OptionsFinderBook> findAllByTitle(String title, Map options)
 
     @Join(value = 'author', type = JoinType.INNER)
@@ -137,4 +253,17 @@ interface OptionsFinderBookService {
 
     @Join(value = 'author', type = JoinType.INNER)
     List<OptionsFinderBook> findAllByTitleLike(String title)
+}
+
+@Service(OptionsFinderBook)
+interface ArrayOptionsFinderBookService {
+
+    @Join(value = 'author', type = [JoinType.INNER])
+    List<OptionsFinderBook> findAllByTitleLike(String title)
+
+    @Join(value = 'author', type = [JoinType.INNER])
+    List<OptionsFinderBook> findAllByTitleLike(String title, Map options)
+
+    @Join(value = 'author', type = [])
+    List<OptionsFinderBook> listByTitleLike(String title)
 }

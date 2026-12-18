@@ -26,12 +26,16 @@ import org.codehaus.groovy.ast.expr.ArgumentListExpression
 import org.codehaus.groovy.ast.expr.Expression
 import org.codehaus.groovy.ast.stmt.BlockStatement
 
+import grails.gorm.services.Join
 import org.grails.datastore.gorm.GormEntity
+import org.grails.datastore.gorm.finders.MatchSpec
+import org.grails.datastore.gorm.finders.MethodExpression
 import org.grails.datastore.mapping.model.config.GormProperties
 import org.grails.datastore.mapping.reflect.AstUtils
 
 import static org.codehaus.groovy.ast.tools.GeneralUtils.callX
 import static org.codehaus.groovy.ast.tools.GeneralUtils.returnS
+import static org.grails.datastore.mapping.reflect.AstUtils.findAnnotation
 
 /**
  * Handles implementation for a finder that returns a single result
@@ -48,7 +52,18 @@ class FindOneByImplementer extends FindAllByImplementer implements SingleResultS
     void doImplement(ClassNode domainClassNode, ClassNode targetClassNode, MethodNode abstractMethodNode, MethodNode newMethodNode, boolean isArray) {
         BlockStatement body = (BlockStatement) newMethodNode.getCode()
         Parameter[] parameters = newMethodNode.parameters
-        if (parameters.length == 1 && parameters[0].name == GormProperties.IDENTITY) {
+        MatchSpec matchSpec = null
+        for (String prefix in getHandledPrefixes()) {
+            if (abstractMethodNode.name.startsWith(prefix)) {
+                matchSpec = buildMatchSpec(prefix, abstractMethodNode.name, parameters.length)
+                break
+            }
+        }
+        if (parameters.length == 1 && parameters[0].name == GormProperties.IDENTITY &&
+                findAnnotation(abstractMethodNode, Join) == null &&
+                matchSpec != null && matchSpec.methodCallExpressions.size() == 1 &&
+                matchSpec.methodCallExpressions[0].class == MethodExpression.Equal &&
+                matchSpec.methodCallExpressions[0].propertyName == GormProperties.IDENTITY) {
             // add a method that invokes get(id)
             ArgumentListExpression argList = buildArgs(parameters, abstractMethodNode, body)
             Expression queryMethodCall = callX(findStaticApiForConnectionId(domainClassNode, newMethodNode), 'get', argList)
