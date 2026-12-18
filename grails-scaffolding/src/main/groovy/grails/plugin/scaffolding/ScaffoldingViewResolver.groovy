@@ -22,6 +22,7 @@ package grails.plugin.scaffolding
 import java.util.concurrent.ConcurrentHashMap
 
 import groovy.transform.CompileStatic
+import jakarta.servlet.http.HttpServletRequest
 import org.slf4j.Logger
 import org.slf4j.LoggerFactory
 
@@ -47,6 +48,7 @@ import org.grails.gsp.io.GroovyPageScriptSource
 import org.grails.web.servlet.mvc.GrailsWebRequest
 import org.grails.web.servlet.view.GroovyPageView
 import org.grails.web.servlet.view.GroovyPageViewResolver
+import org.grails.web.util.GrailsApplicationAttributes
 import org.grails.web.util.WebUtils
 
 /**
@@ -137,6 +139,41 @@ class ScaffoldingViewResolver extends GroovyPageViewResolver implements Resource
             viewCacheKey = currentControllerKeyPrefix + ':' + viewCacheKey
         }
         viewCacheKey
+    }
+
+    /**
+     * Includes the current request's controller, namespace, plugin, format, and layout-resolution
+     * context in Spring's inherited {@link org.springframework.web.servlet.view.AbstractCachingViewResolver}
+     * cache key so enabling {@link #setCache(boolean)} cannot serve a namespaced scaffolded view to
+     * another controller, a non-namespaced request, or a layout decorator lookup (or vice versa).
+     */
+    @Override
+    protected Object getCacheKey(String viewName, Locale locale) {
+        Object baseKey = super.getCacheKey(viewName, locale)
+        String formattedViewName = viewName != null && groovyPageLocator != null ?
+                groovyPageLocator.resolveViewFormat(viewName) : viewName
+        GrailsWebRequest webRequest = GrailsWebRequest.lookup()
+        GrailsControllerClass controllerClass = webRequest?.controllerClass
+        GrailsApplicationAttributes attributes = webRequest?.attributes
+        HttpServletRequest request = webRequest?.request
+        String pluginContextPath = (attributes != null && request != null) ?
+                attributes.getPluginContextPath(request) : null
+        Class<?> requestControllerClass = (attributes != null && request != null) ?
+                attributes.getController(request)?.getClass() : null
+        return new ResolvedViewCacheKey(
+                baseKey,
+                formattedViewName,
+                webRequest != null,
+                pluginContextPath,
+                webRequest?.controllerNamespace,
+                webRequest?.controllerName,
+                controllerClass?.namespace,
+                controllerClass?.logicalPropertyName,
+                controllerClass?.clazz,
+                requestControllerClass,
+                isResolvingLayout(webRequest),
+                enableNamespaceViewDefaults
+        )
     }
 
     private Resource resolveResource(Class controllerClass, shortViewName) {
@@ -508,5 +545,74 @@ class ScaffoldingViewResolver extends GroovyPageViewResolver implements Resource
         super.clearCache()
         generatedViewCache.clear()
         scaffoldValueCache.clear()
+    }
+
+    private static final class ResolvedViewCacheKey {
+
+        private final Object baseKey
+        private final String formattedViewName
+        private final boolean hasWebRequest
+        private final String pluginContextPath
+        private final String webRequestNamespace
+        private final String webRequestControllerName
+        private final String controllerNamespace
+        private final String controllerLogicalName
+        private final Class<?> controllerClazz
+        private final Class<?> requestControllerClazz
+        private final boolean resolvingLayout
+        private final boolean enableNamespaceViewDefaults
+        private final int hash
+
+        ResolvedViewCacheKey(Object baseKey, String formattedViewName, boolean hasWebRequest,
+                String pluginContextPath, String webRequestNamespace, String webRequestControllerName,
+                String controllerNamespace, String controllerLogicalName, Class<?> controllerClazz,
+                Class<?> requestControllerClazz, boolean resolvingLayout, boolean enableNamespaceViewDefaults) {
+            this.baseKey = baseKey
+            this.formattedViewName = formattedViewName
+            this.hasWebRequest = hasWebRequest
+            this.pluginContextPath = pluginContextPath
+            this.webRequestNamespace = webRequestNamespace
+            this.webRequestControllerName = webRequestControllerName
+            this.controllerNamespace = controllerNamespace
+            this.controllerLogicalName = controllerLogicalName
+            this.controllerClazz = controllerClazz
+            this.requestControllerClazz = requestControllerClazz
+            this.resolvingLayout = resolvingLayout
+            this.enableNamespaceViewDefaults = enableNamespaceViewDefaults
+            this.hash = Objects.hash(
+                    baseKey, formattedViewName, hasWebRequest, pluginContextPath,
+                    webRequestNamespace, webRequestControllerName, controllerNamespace,
+                    controllerLogicalName, controllerClazz, requestControllerClazz,
+                    resolvingLayout, enableNamespaceViewDefaults
+            )
+        }
+
+        @Override
+        boolean equals(Object obj) {
+            if (this.is(obj)) {
+                return true
+            }
+            if (!(obj instanceof ResolvedViewCacheKey)) {
+                return false
+            }
+            ResolvedViewCacheKey other = (ResolvedViewCacheKey) obj
+            return hasWebRequest == other.hasWebRequest &&
+                    resolvingLayout == other.resolvingLayout &&
+                    enableNamespaceViewDefaults == other.enableNamespaceViewDefaults &&
+                    Objects.equals(baseKey, other.baseKey) &&
+                    Objects.equals(formattedViewName, other.formattedViewName) &&
+                    Objects.equals(pluginContextPath, other.pluginContextPath) &&
+                    Objects.equals(webRequestNamespace, other.webRequestNamespace) &&
+                    Objects.equals(webRequestControllerName, other.webRequestControllerName) &&
+                    Objects.equals(controllerNamespace, other.controllerNamespace) &&
+                    Objects.equals(controllerLogicalName, other.controllerLogicalName) &&
+                    Objects.equals(controllerClazz, other.controllerClazz) &&
+                    Objects.equals(requestControllerClazz, other.requestControllerClazz)
+        }
+
+        @Override
+        int hashCode() {
+            return hash
+        }
     }
 }
