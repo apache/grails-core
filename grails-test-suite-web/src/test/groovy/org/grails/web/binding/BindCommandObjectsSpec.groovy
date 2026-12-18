@@ -164,6 +164,111 @@ class BindCommandObjectsSpec extends Specification implements ControllerUnitTest
         child.counts.isEmpty()
         parent.errors.getFieldErrors('child.counts[0]').size() == 1
     }
+
+    void 'non-cascading domain parent becomes valid again after separately bound child is corrected or replaced'() {
+        given:
+        mockDomains(IndexedChildDomain, NonCascadingParentDomain)
+        def child = new IndexedChildDomain(integerAmount: 7)
+        DataBindingUtils.bindObjectToInstance(child, [integerAmount: 'abc'], ['integerAmount'], [], null)
+        def parent = new NonCascadingParentDomain(child: child)
+
+        when: 'first validation imports the child binding failure with parent-qualified and child fallback codes'
+        boolean firstValid = parent.validate()
+        def importedError = parent.errors.getFieldError('child.integerAmount')
+
+        then:
+        !firstValid
+        importedError != null
+        importedError.rejectedValue == 'abc'
+        importedError.codes.contains("typeMismatch.${NonCascadingParentDomain.name}.child.integerAmount".toString())
+        importedError.codes.contains("${IndexedChildDomain.name}.integerAmount.typeMismatch".toString())
+
+        when: 'the child is rebound with a valid value and the parent is re-validated'
+        DataBindingUtils.bindObjectToInstance(child, [integerAmount: '42'], ['integerAmount'], [], null)
+        boolean secondValid = parent.validate()
+
+        then:
+        secondValid
+        !parent.hasErrors()
+        child.integerAmount == 42
+
+        when: 'the child fails again and is then replaced by a valid child'
+        DataBindingUtils.bindObjectToInstance(child, [integerAmount: 'bad'], ['integerAmount'], [], null)
+        boolean thirdValid = parent.validate()
+        parent.child = new IndexedChildDomain(integerAmount: 99)
+        boolean fourthValid = parent.validate()
+
+        then:
+        !thirdValid
+        fourthValid
+        !parent.hasErrors()
+    }
+
+    void 'overflowing scalar on an indexed cascading domain child fails parent validation'() {
+        given:
+        mockDomains(OrderLineDomain, OrderDomain)
+        def order = new OrderDomain(lines: [new OrderLineDomain(quantity: 1)])
+
+        when:
+        DataBindingUtils.bindObjectToInstance(order, ['lines[0]': [quantity: '3000000000']], ['lines.quantity'], [], null)
+        boolean valid = order.validate()
+
+        then:
+        !valid
+        order.lines[0].quantity == 1
+        order.errors.getFieldErrors('lines[0].quantity').size() == 1
+        order.lines[0].errors.hasFieldErrors('quantity')
+    }
+
+    void 'separately bound cascading domain child scalar binding failure fails parent validation and clears when fixed'() {
+        given:
+        mockDomains(OrderLineDomain, OrderDomain)
+        def line = new OrderLineDomain(quantity: 1)
+        DataBindingUtils.bindObjectToInstance(line, [quantity: '3000000000'], ['quantity'], [], null)
+        def order = new OrderDomain(lines: [line])
+
+        when:
+        boolean firstValid = order.validate()
+
+        then:
+        !firstValid
+        order.errors.getFieldErrors('lines[0].quantity').size() == 1
+
+        when:
+        DataBindingUtils.bindObjectToInstance(line, [quantity: '5'], ['quantity'], [], null)
+        boolean secondValid = order.validate()
+
+        then:
+        secondValid
+        !order.hasErrors()
+    }
+
+    void 'validating a selected collection property preserves its indexed binding failure and excludes unrelated fields'() {
+        given:
+        mockDomains(IndexedChildDomain)
+        def child = new IndexedChildDomain()
+        DataBindingUtils.bindObjectToInstance(
+                child,
+                ['counts[0]': 'abc', integerAmount: 'xyz'],
+                ['counts', 'integerAmount'],
+                [],
+                null)
+
+        when:
+        boolean partialValid = child.validate(['counts'])
+
+        then:
+        !partialValid
+        child.errors.hasFieldErrors('counts[0]')
+        !child.errors.hasFieldErrors('integerAmount')
+
+        when:
+        boolean fullValid = child.validate()
+
+        then:
+        !fullValid
+        child.errors.hasFieldErrors('counts[0]')
+    }
 }
 
 @Artefact('Controller')
@@ -227,9 +332,34 @@ class LiteralQuotedMapKeyCommand implements Validateable {
 @Entity
 class IndexedChildDomain {
     List<Integer> counts = []
+    Integer integerAmount
 
     static constraints = {
         counts nullable: true
+        integerAmount nullable: true
+    }
+}
+
+@Entity
+class OrderLineDomain {
+    Integer quantity
+
+    static belongsTo = [order: OrderDomain]
+
+    static constraints = {
+        quantity min: 1
+        order nullable: true
+    }
+}
+
+@Entity
+class OrderDomain {
+    List<OrderLineDomain> lines = []
+
+    static hasMany = [lines: OrderLineDomain]
+
+    static constraints = {
+        lines nullable: true
     }
 }
 

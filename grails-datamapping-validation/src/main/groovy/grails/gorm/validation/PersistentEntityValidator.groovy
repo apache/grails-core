@@ -22,7 +22,9 @@ package grails.gorm.validation
 import groovy.transform.CompileDynamic
 import groovy.transform.CompileStatic
 
+import org.springframework.beans.ConfigurablePropertyAccessor
 import org.springframework.context.MessageSource
+import org.springframework.validation.AbstractPropertyBindingResult
 import org.springframework.validation.BindingResult
 import org.springframework.validation.Errors
 import org.springframework.validation.FieldError
@@ -142,18 +144,7 @@ class PersistentEntityValidator implements CascadingValidator, ConstrainedEntity
                         for (FieldError error in existingErrors.fieldErrors) {
                             String path = "${propertyName}." + error.field
                             if (error.bindingFailure && errors instanceof BindingResult) {
-                                BindingResult bindingResult = (BindingResult) errors
-                                String fullPath = bindingResult.nestedPath ? bindingResult.nestedPath + path : path
-                                if (!hasBindingFailureForField(bindingResult, fullPath)) {
-                                    bindingResult.addError(new FieldError(
-                                            bindingResult.objectName,
-                                            fullPath,
-                                            error.rejectedValue,
-                                            true,
-                                            error.codes,
-                                            error.arguments,
-                                            error.defaultMessage))
-                                }
+                                importChildBindingFailure((BindingResult) errors, path, error)
                             } else {
                                 errors.rejectValue(path, error.code, error.arguments, error.defaultMessage)
                             }
@@ -172,12 +163,59 @@ class PersistentEntityValidator implements CascadingValidator, ConstrainedEntity
 
     @CompileDynamic
     protected Errors retrieveErrors(associatedObject) {
+        if (associatedObject == null || associatedObject.metaClass.hasProperty(associatedObject, 'errors') == null) {
+            return null
+        }
         (Errors) associatedObject.errors
     }
 
-    private static boolean hasBindingFailureForField(BindingResult bindingResult, String fullPath) {
+    private static void importChildBindingFailure(BindingResult bindingResult, String relativePath, FieldError childError) {
+        String fullPath = bindingResult.nestedPath ? bindingResult.nestedPath + relativePath : relativePath
+        if (hasFieldErrorForField(bindingResult, fullPath)) {
+            return
+        }
+        List<String> codes = []
+        String errorCode = childError.code ?: 'typeMismatch'
+        String[] parentCodes = resolveMessageCodesWithoutAutoGrow(bindingResult, errorCode, relativePath)
+        if (parentCodes != null) {
+            codes.addAll(Arrays.asList(parentCodes))
+        }
+        if (childError.codes != null) {
+            for (String code : childError.codes) {
+                if (!codes.contains(code)) {
+                    codes.add(code)
+                }
+            }
+        }
+        // Keep bindingFailure = false on errors imported during association validation so they are refreshed
+        // on subsequent validations if the associated object is corrected or replaced.
+        bindingResult.addError(new FieldError(
+                bindingResult.objectName,
+                fullPath,
+                childError.rejectedValue,
+                false,
+                codes as String[],
+                childError.arguments,
+                childError.defaultMessage))
+    }
+
+    private static String[] resolveMessageCodesWithoutAutoGrow(BindingResult bindingResult, String errorCode, String fieldName) {
+        if (bindingResult instanceof AbstractPropertyBindingResult) {
+            ConfigurablePropertyAccessor accessor = ((AbstractPropertyBindingResult) bindingResult).propertyAccessor
+            boolean previousAutoGrow = accessor.autoGrowNestedPaths
+            accessor.autoGrowNestedPaths = false
+            try {
+                return bindingResult.resolveMessageCodes(errorCode, fieldName)
+            } finally {
+                accessor.autoGrowNestedPaths = previousAutoGrow
+            }
+        }
+        bindingResult.resolveMessageCodes(errorCode, fieldName)
+    }
+
+    private static boolean hasFieldErrorForField(BindingResult bindingResult, String fullPath) {
         for (FieldError existing : bindingResult.fieldErrors) {
-            if (existing.bindingFailure && existing.field == fullPath) {
+            if (existing.field == fullPath) {
                 return true
             }
         }
@@ -279,6 +317,17 @@ class PersistentEntityValidator implements CascadingValidator, ConstrainedEntity
         String nestedPath = errors.getNestedPath()
         try {
             errors.setNestedPath(buildNestedPath(nestedPath, propertyName, indexOrKey))
+
+            if (errors instanceof BindingResult) {
+                Errors existingChildErrors = retrieveErrors(associatedObject)
+                if (existingChildErrors != null && existingChildErrors.hasErrors()) {
+                    for (FieldError childError : existingChildErrors.fieldErrors) {
+                        if (childError.bindingFailure) {
+                            importChildBindingFailure((BindingResult) errors, childError.field, childError)
+                        }
+                    }
+                }
+            }
 
             for (PersistentProperty associatedPersistentProperty : associatedPersistentProperties) {
                 if (association.isEmbedded() && EMBEDDED_EXCLUDES.contains(associatedPersistentProperty.getName())) {

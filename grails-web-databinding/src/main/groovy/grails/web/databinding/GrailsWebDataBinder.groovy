@@ -340,10 +340,10 @@ class GrailsWebDataBinder extends SimpleDataBinder {
         for (ObjectError error : childBindingResult.allErrors) {
             if (error instanceof FieldError) {
                 FieldError fieldError = (FieldError) error
-                if (indexedBindingFailuresOnly && (!fieldError.bindingFailure || !fieldError.field?.contains('['))) {
+                String fieldName = nestedPathSegment ? "${nestedPathSegment}.${fieldError.field}" : fieldError.field
+                if (indexedBindingFailuresOnly && (!fieldError.bindingFailure || !fieldName.contains('['))) {
                     continue
                 }
-                String fieldName = nestedPathSegment ? "${nestedPathSegment}.${fieldError.field}" : fieldError.field
                 if (hasBindingFailureForField(parentBindingResult, fieldName)) {
                     continue
                 }
