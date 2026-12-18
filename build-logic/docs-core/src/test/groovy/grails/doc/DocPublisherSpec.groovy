@@ -55,6 +55,7 @@ class DocPublisherSpec extends Specification {
               shortReference: Short Reference
               fullReference: Full Reference
               titledReference: Titled Reference
+              attributeNumber: Attribute Number
             '''.stripIndent()
         new File(guideSourceDir, 'first.adoc').text = '''\
             [[localAnchor]]
@@ -171,12 +172,24 @@ class DocPublisherSpec extends Specification {
 
             See <<titledTarget>>.
             '''.stripIndent()
+        new File(guideSourceDir, 'fourth/attributeNumber.adoc').text = '''\
+            :sectnums:
+            :guide-section-number: 7.4
+
+            == Attribute Heading
+            '''.stripIndent()
 
         File referenceSourceDir = new File(sourceDir, 'ref/Tags')
         referenceSourceDir.mkdirs()
         new File(sourceDir, 'ref/Tags.adoc').text = 'See <<third>>.\n'
         new File(referenceSourceDir, 'numbered.adoc').text = '''\
             :sectnums:
+
+            === Reference Heading
+            '''.stripIndent()
+        new File(referenceSourceDir, 'numberedWithAttribute.adoc').text = '''\
+            :sectnums:
+            :guide-section-number: 7.4
 
             === Reference Heading
             '''.stripIndent()
@@ -301,12 +314,23 @@ class DocPublisherSpec extends Specification {
         page << ['pages/numberedChild.html', 'second.html', 'single.html']
     }
 
-    void 'numbers the headings of a reference page that sets sectnums without a section number'() {
+    void 'numbers the headings of a section that sets guide-section-number itself within the number the publisher gives it'() {
         when:
-        String numbered = new File(referenceDir, 'Tags/numbered.html').text
+        String html = new File(guideDir, 'pages/attributeNumber.html').text
 
-        then: 'a reference page is not a guide section, so the number of the last section rendered is not used'
-        numbered.contains('<h3 id="_reference_heading">1. Reference Heading</h3>')
+        then: 'the page cannot change the number of its section'
+        html.contains('<h2 id="_attribute_heading">4.8.1. Attribute Heading</h2>')
+    }
+
+    void 'numbers the headings of the reference page #page that sets sectnums without a section number'() {
+        when:
+        String html = new File(referenceDir, page).text
+
+        then: 'a reference page is not a guide section, so neither the number of the last section rendered nor a number the page sets itself is used'
+        html.contains('<h3 id="_reference_heading">1. Reference Heading</h3>')
+
+        where: 'the page does not set guide-section-number, and sets it'
+        page << ['Tags/numbered.html', 'Tags/numberedWithAttribute.html']
     }
 
     void 'keeps the letter Asciidoctor gives the appendix of #section on #page'() {

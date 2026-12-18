@@ -41,10 +41,12 @@ import static org.asciidoctor.Asciidoctor.Factory.create
 class AsciiDocEngine extends DocEngine {
 
     /**
-     * The document attribute that holds the number of the guide section being rendered. A section that numbers
+     * The conversion option that holds the number of the guide section being rendered. A section that numbers
      * its headings with {@code :sectnums:} has them numbered within its own number: 3.1.1, 3.1.2 and so on.
+     * It is an option rather than a document attribute because a page can set any attribute it does not get
+     * from the publisher, and a page that is not a guide section, such as a reference page, gets none.
      */
-    static final String SECTION_NUMBER_ATTRIBUTE = 'guide-section-number'
+    static final String SECTION_NUMBER_OPTION = 'guide_section_number'
 
     Asciidoctor asciidoctor = createAsciidoctor()
     Map attributes = [
@@ -60,14 +62,15 @@ class AsciiDocEngine extends DocEngine {
     String render(String content, RenderContext context) {
         Attributes attrs = Attributes.builder().build()
         attrs.setAttributes(attributes)
-        Object sectionNumber = context?.get(SECTION_NUMBER)
-        if (sectionNumber) {
-            attrs.setAttribute(SECTION_NUMBER_ATTRIBUTE, sectionNumber.toString())
-        }
 
         def optionsBuilder = Options.builder()
             .standalone(false)
             .attributes(attrs)
+
+        Object sectionNumber = context?.get(SECTION_NUMBER)
+        if (sectionNumber) {
+            optionsBuilder.option(SECTION_NUMBER_OPTION, sectionNumber.toString())
+        }
 
         if (attributes.containsKey('safe')) {
             optionsBuilder.safe(SafeMode.valueOf(attributes.get('safe').toString()))
