@@ -289,18 +289,19 @@ class GrailsWebDataBinder extends SimpleDataBinder {
             }
         }
 
-        populateErrors(object, bindingResult)
+        def populated = populateErrors(object, bindingResult)
+        BindingResult effectiveBindingResult = populated instanceof BindingResult ? (BindingResult) populated : bindingResult
         if (nestedContext != null && nestedContext.parentBindingResult != null &&
-                bindingResult != null && bindingResult.hasErrors()) {
+                effectiveBindingResult != null && effectiveBindingResult.hasErrors()) {
             propagateErrorsToParent(
                     nestedContext.parentBindingResult,
                     nestedContext.pathSegment,
-                    bindingResult,
+                    effectiveBindingResult,
                     hasErrorsProperty(object))
         }
         ResultCapture capture = topLevelResultCapture.get()
         if (capture != null && capture.target.is(object)) {
-            capture.result = bindingResult
+            capture.result = effectiveBindingResult
         }
     }
 
@@ -331,7 +332,11 @@ class GrailsWebDataBinder extends SimpleDataBinder {
     }
 
     private static boolean hasErrorsProperty(Object obj) {
-        obj != null && GroovySystem.getMetaClassRegistry().getMetaClass(obj.getClass()).hasProperty(obj, 'errors') != null
+        if (obj == null) {
+            return false
+        }
+        MetaProperty prop = GroovySystem.getMetaClassRegistry().getMetaClass(obj.getClass()).hasProperty(obj, 'errors')
+        prop != null && (prop.type == Object || Errors.isAssignableFrom(prop.type))
     }
 
     private static void propagateErrorsToParent(BindingResult parentBindingResult, String nestedPathSegment,
@@ -347,24 +352,22 @@ class GrailsWebDataBinder extends SimpleDataBinder {
                 if (hasBindingFailureForField(parentBindingResult, fieldName)) {
                     continue
                 }
-                List<String> codes = []
-                String[] parentCodes = GrailsWebDataBindingListener.resolveMessageCodesWithoutAutoGrow(parentBindingResult, 'typeMismatch', fieldName)
-                if (parentCodes != null) {
-                    codes.addAll(Arrays.asList(parentCodes))
-                }
-                if (fieldError.codes != null) {
-                    for (String code : fieldError.codes) {
-                        if (!codes.contains(code)) {
-                            codes.add(code)
-                        }
-                    }
-                }
+                String errorCode = fieldError.code ?: 'typeMismatch'
+                Class<?> parentFieldType = GrailsWebDataBindingListener.resolveDeclaredFieldType(
+                        parentBindingResult.target?.getClass(), fieldName)
+                Class<?> childFieldType = parentFieldType != null ? parentFieldType :
+                        GrailsWebDataBindingListener.resolveDeclaredFieldType(
+                                childBindingResult.target?.getClass(), fieldError.field)
+                String[] parentCodes = GrailsWebDataBindingListener.resolveMessageCodesWithoutAutoGrow(
+                        parentBindingResult, errorCode, fieldName, childFieldType)
+                String[] codes = GrailsWebDataBindingListener.mergeFieldErrorCodes(
+                        parentCodes, fieldError.codes, errorCode, childFieldType, fieldName)
                 parentBindingResult.addError(new FieldError(
                         parentObjectName,
                         fieldName,
                         fieldError.rejectedValue,
                         fieldError.bindingFailure,
-                        codes as String[],
+                        codes,
                         fieldError.arguments,
                         fieldError.defaultMessage))
             } else if (!indexedBindingFailuresOnly) {
@@ -602,11 +605,12 @@ class GrailsWebDataBinder extends SimpleDataBinder {
             bindingResult = newResult
         }
         def mc = GroovySystem.getMetaClassRegistry().getMetaClass(obj.getClass())
-        if (mc.hasProperty(obj, 'errors') != null && bindingResult != null) {
+        if (hasErrorsProperty(obj) && bindingResult != null) {
             def errors = new ValidationErrors(obj)
             errors.addAllErrors(bindingResult)
             mc.setProperty(obj, 'errors', errors)
         }
+        bindingResult
     }
 
     @Override
@@ -1067,10 +1071,14 @@ class GrailsWebDataBinder extends SimpleDataBinder {
                             }
                         }
                         if (instance != null) {
-                            if (val instanceof Map) {
-                                bind(instance, new SimpleMapDataBindingSource(val), listener)
-                            } else if (val instanceof DataBindingSource) {
-                                bind(instance, val, listener)
+                            int actualIndex = collection instanceof Collection ? indexOfInstance((Collection) collection, instance) : -1
+                            String effectivePath = actualIndex >= 0 ? "${propName}[${actualIndex}]" : indexedPropertyReferenceDescriptor.toString()
+                            withNestedBindingContext(errors, effectivePath) {
+                                if (val instanceof Map) {
+                                    bind(instance, new SimpleMapDataBindingSource(val), listener)
+                                } else if (val instanceof DataBindingSource) {
+                                    bind(instance, val, listener)
+                                }
                             }
                         }
                     } else if (Collection.isAssignableFrom(metaProperty.type)) {
@@ -1121,8 +1129,27 @@ class GrailsWebDataBinder extends SimpleDataBinder {
             }
         }
         if (needsBinding) {
-            super.processIndexedProperty(obj, metaProperty, indexedPropertyReferenceDescriptor, val, source, listener, errors)
+            if (Set.isAssignableFrom(metaProperty.type) && (val instanceof Map || val instanceof DataBindingSource)) {
+                Object existingCollection = obj[indexedPropertyReferenceDescriptor.propertyName]
+                int targetIndex = existingCollection instanceof Collection ? ((Collection) existingCollection).size() : 0
+                withNestedBindingContext(errors, "${indexedPropertyReferenceDescriptor.propertyName}[${targetIndex}]") {
+                    super.processIndexedProperty(obj, metaProperty, indexedPropertyReferenceDescriptor, val, source, listener, errors)
+                }
+            } else {
+                super.processIndexedProperty(obj, metaProperty, indexedPropertyReferenceDescriptor, val, source, listener, errors)
+            }
         }
+    }
+
+    private static int indexOfInstance(Collection collection, Object target) {
+        int idx = 0
+        for (Object item : collection) {
+            if (item.is(target)) {
+                return idx
+            }
+            idx++
+        }
+        -1
     }
 
     @CompileStatic(TypeCheckingMode.SKIP)

@@ -22,6 +22,7 @@ import spock.lang.Specification
 
 import org.springframework.context.ApplicationContext
 import org.springframework.context.support.StaticApplicationContext
+import org.springframework.validation.BindingResult
 import org.springframework.validation.Errors
 
 import grails.config.Settings
@@ -736,6 +737,45 @@ class DataBindingUtilsSpec extends Specification {
         parent.child.errors.getFieldError('counts[0]')?.bindingFailure
     }
 
+    void 'test resolving binding error codes does not auto-grow through a cached nested BeanWrapper'() {
+        given:
+        def binder = new GrailsWebDataBinder(null)
+        binder.listeners << new DataBindingListenerAdapter() {
+            @Override
+            boolean supports(Class<?> clazz) {
+                clazz == CachedAccessorParentCommand
+            }
+
+            @Override
+            Boolean beforeBinding(Object target, Object errors) {
+                if (errors instanceof BindingResult) {
+                    // Prime a cached nested BeanWrapper on child with default autoGrowNestedPaths = true
+                    ((BindingResult) errors).getFieldValue('child.note')
+                }
+                true
+            }
+        }
+        def context = createContext([(DataBindingUtils.DATA_BINDER_BEAN_NAME): binder])
+        def application = Stub(GrailsApplication) {
+            getMainContext() >> context
+            getMappingContext() >> Stub(MappingContext)
+        }
+        Holders.setGrailsApplication(application)
+        def parent = new CachedAccessorParentCommand(child: new DateListChildCommand(note: 'init'))
+
+        when:
+        DataBindingUtils.bindObjectToInstance(parent, [child: ['dates[0]': 'abc']], ['child.dates'], [], null)
+
+        then:
+        parent.child.dates.isEmpty()
+        parent.errors != null
+        parent.errors.hasFieldErrors('child.dates[0]')
+        parent.errors.getFieldError('child.dates[0]').code == 'typeMismatch'
+
+        cleanup:
+        context.close()
+    }
+
     private static StaticApplicationContext createContext(Map<String, Object> beans) {
         def context = new StaticApplicationContext()
         context.refresh()
@@ -897,4 +937,16 @@ class ErrorAwareChildParentCommand {
 
     Errors errors
     ErrorAwareIndexedChildCommand child
+}
+
+class DateListChildCommand {
+
+    List<Date> dates = []
+    String note
+}
+
+class CachedAccessorParentCommand {
+
+    Errors errors
+    DateListChildCommand child
 }

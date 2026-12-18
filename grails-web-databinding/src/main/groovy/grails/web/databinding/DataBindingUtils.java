@@ -29,6 +29,7 @@ import java.util.concurrent.ConcurrentHashMap;
 
 import groovy.lang.GroovySystem;
 import groovy.lang.MetaClass;
+import groovy.lang.MetaProperty;
 
 import jakarta.servlet.ServletRequest;
 
@@ -38,6 +39,7 @@ import org.slf4j.LoggerFactory;
 import org.springframework.context.ApplicationContext;
 import org.springframework.validation.BeanPropertyBindingResult;
 import org.springframework.validation.BindingResult;
+import org.springframework.validation.Errors;
 import org.springframework.validation.FieldError;
 import org.springframework.validation.ObjectError;
 
@@ -449,7 +451,9 @@ public class DataBindingUtils {
         }
         BindingResult bindingResult = null;
         final MetaClass targetMetaClass = GroovySystem.getMetaClassRegistry().getMetaClass(object.getClass());
-        final boolean hasErrorsProperty = targetMetaClass.hasProperty(object, "errors") != null;
+        final MetaProperty errorsProperty = targetMetaClass.hasProperty(object, "errors");
+        final boolean hasErrorsProperty = errorsProperty != null &&
+                (errorsProperty.getType() == Object.class || Errors.class.isAssignableFrom(errorsProperty.getType()));
 
         try {
             final DataBindingSource bindingSource = createDataBindingSource(grailsApplication, object.getClass(), source);
