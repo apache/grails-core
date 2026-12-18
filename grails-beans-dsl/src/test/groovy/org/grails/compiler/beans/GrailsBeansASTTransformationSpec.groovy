@@ -7245,20 +7245,20 @@ class GrailsBeansASTTransformationSpec extends Specification {
         Class<?> anonymousClass = instance.anonymousGreeter().getClass()
 
         then:
-        beans.getDeclaredMethod('greeter').getAnnotation(AutowireByName).targetTypes() == [defaultGreeter] as Class<?>[]
-        beans.getDeclaredMethod('bodyGreeter').getAnnotation(AutowireByName).targetTypes() == [defaultGreeter] as Class<?>[]
-        beans.getDeclaredMethod('localGreeter').getAnnotation(AutowireByName).targetTypes() == [defaultGreeter] as Class<?>[]
-        beans.getDeclaredMethod('reassignedGreeter').getAnnotation(AutowireByName).targetTypes() as Set == [defaultGreeter, alternateGreeter] as Set
-        beans.getDeclaredMethod('branchGreeter').getAnnotation(AutowireByName).targetTypes() as Set == [defaultGreeter, alternateGreeter] as Set
-        beans.getDeclaredMethod('earlyReturnGreeter').getAnnotation(AutowireByName).targetTypes() as Set == [defaultGreeter, alternateGreeter] as Set
-        beans.getDeclaredMethod('implicitIfGreeter').getAnnotation(AutowireByName).targetTypes() as Set == [defaultGreeter, alternateGreeter] as Set
-        beans.getDeclaredMethod('ternaryReassignGreeter').getAnnotation(AutowireByName).targetTypes() as Set == [defaultGreeter, alternateGreeter] as Set
-        beans.getDeclaredMethod('loopReassignGreeter').getAnnotation(AutowireByName).targetTypes() as Set == [defaultGreeter, alternateGreeter] as Set
-        beans.getDeclaredMethod('breakGreeter').getAnnotation(AutowireByName).targetTypes() as Set == [defaultGreeter, alternateGreeter] as Set
-        beans.getDeclaredMethod('switchFallthroughGreeter').getAnnotation(AutowireByName).targetTypes() as Set == [defaultGreeter, alternateGreeter] as Set
-        beans.getDeclaredMethod('tryCatchGreeter').getAnnotation(AutowireByName).targetTypes() as Set == [defaultGreeter, alternateGreeter] as Set
-        beans.getDeclaredMethod('anonymousGreeter').getAnnotation(AutowireByName).targetTypes() == [anonymousClass] as Class<?>[]
-        beans.getDeclaredMethod('concrete').getAnnotation(AutowireByName).targetTypes() == [] as Class<?>[]
+        beans.getDeclaredMethod('greeter').getAnnotation(AutowireByName).targetTypeNames() == [defaultGreeter.name] as String[]
+        beans.getDeclaredMethod('bodyGreeter').getAnnotation(AutowireByName).targetTypeNames() == [defaultGreeter.name] as String[]
+        beans.getDeclaredMethod('localGreeter').getAnnotation(AutowireByName).targetTypeNames() == [defaultGreeter.name] as String[]
+        beans.getDeclaredMethod('reassignedGreeter').getAnnotation(AutowireByName).targetTypeNames() as Set == [defaultGreeter.name, alternateGreeter.name] as Set
+        beans.getDeclaredMethod('branchGreeter').getAnnotation(AutowireByName).targetTypeNames() as Set == [defaultGreeter.name, alternateGreeter.name] as Set
+        beans.getDeclaredMethod('earlyReturnGreeter').getAnnotation(AutowireByName).targetTypeNames() as Set == [defaultGreeter.name, alternateGreeter.name] as Set
+        beans.getDeclaredMethod('implicitIfGreeter').getAnnotation(AutowireByName).targetTypeNames() as Set == [defaultGreeter.name, alternateGreeter.name] as Set
+        beans.getDeclaredMethod('ternaryReassignGreeter').getAnnotation(AutowireByName).targetTypeNames() as Set == [defaultGreeter.name, alternateGreeter.name] as Set
+        beans.getDeclaredMethod('loopReassignGreeter').getAnnotation(AutowireByName).targetTypeNames() as Set == [defaultGreeter.name, alternateGreeter.name] as Set
+        beans.getDeclaredMethod('breakGreeter').getAnnotation(AutowireByName).targetTypeNames() as Set == [defaultGreeter.name, alternateGreeter.name] as Set
+        beans.getDeclaredMethod('switchFallthroughGreeter').getAnnotation(AutowireByName).targetTypeNames() as Set == [defaultGreeter.name, alternateGreeter.name] as Set
+        beans.getDeclaredMethod('tryCatchGreeter').getAnnotation(AutowireByName).targetTypeNames() as Set == [defaultGreeter.name, alternateGreeter.name] as Set
+        beans.getDeclaredMethod('anonymousGreeter').getAnnotation(AutowireByName).targetTypeNames() == [anonymousClass.name] as String[]
+        beans.getDeclaredMethod('concrete').getAnnotation(AutowireByName).targetTypeNames() == [] as String[]
     }
 
     def "annotate(Bean, ...) merges into the synthesized @Bean, reaching its own attributes"() {

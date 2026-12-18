@@ -47,4 +47,13 @@ public @interface AutowireByName {
      * @return concrete target types, or an empty array when the method's return type suffices
      */
     Class<?>[] targetTypes() default {};
+
+    /**
+     * Binary names of concrete target types constructed by the bean method, resolved individually
+     * during ahead-of-time processing so an optional subtype absent from the runtime classpath does
+     * not trigger {@link TypeNotPresentException} when reading {@link AutowireByName}.
+     *
+     * @return binary class names of concrete target types, or an empty array when none are recorded
+     */
+    String[] targetTypeNames() default {};
 }

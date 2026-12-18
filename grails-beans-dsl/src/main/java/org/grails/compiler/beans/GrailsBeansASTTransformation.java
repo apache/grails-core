@@ -2299,7 +2299,7 @@ public class GrailsBeansASTTransformation implements ASTTransformation, Compilat
 
     private void attachAutowireByNameTargetTypes(AnnotationNode annotation, ClassNode beanType,
             List<ClassNode> concreteTypes) {
-        ListExpression targets = new ListExpression();
+        ListExpression targetNames = new ListExpression();
         Set<ClassNode> seen = new LinkedHashSet<>();
         for (ClassNode concreteType : concreteTypes) {
             if (concreteType == null || concreteType.redirect().equals(beanType.redirect()) ||
@@ -2307,11 +2307,11 @@ public class GrailsBeansASTTransformation implements ASTTransformation, Compilat
                 continue;
             }
             if (seen.add(concreteType.redirect())) {
-                targets.addExpression(new ClassExpression(concreteType.getPlainNodeReference()));
+                targetNames.addExpression(new ConstantExpression(concreteType.getName()));
             }
         }
-        if (!targets.getExpressions().isEmpty()) {
-            annotation.setMember("targetTypes", targets);
+        if (!targetNames.getExpressions().isEmpty()) {
+            annotation.setMember("targetTypeNames", targetNames);
         }
     }
 

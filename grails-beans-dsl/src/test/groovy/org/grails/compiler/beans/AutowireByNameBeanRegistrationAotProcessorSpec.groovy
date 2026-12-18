@@ -176,6 +176,46 @@ class AutowireByNameBeanRegistrationAotProcessorSpec extends Specification {
         context.close()
     }
 
+    def "an absent optional targetTypeName does not break by-name wiring or AOT hints for available implementations"() {
+        given:
+        def context = new AnnotationConfigApplicationContext()
+        context.register(OptionalTargetNameConfiguration)
+        context.refresh()
+
+        and:
+        def aotContext = new AnnotationConfigApplicationContext()
+        aotContext.register(OptionalTargetNameConfiguration)
+        InMemoryGeneratedFiles files = new InMemoryGeneratedFiles()
+        DefaultGenerationContext generation = new DefaultGenerationContext(
+                new NameGenerator(ClassName.get('com.example', 'OptionalAot')), files)
+        new ApplicationContextAotGenerator().processAheadOfTime(aotContext, generation)
+        generation.writeGeneratedContent()
+
+        expect:
+        context.getBean(Greeter).greet() == 'wired'
+        RuntimeHintsPredicates.reflection().onMethodInvocation(DefaultGreeter, 'setCollaborator').test(generation.runtimeHints)
+
+        cleanup:
+        context.close()
+        aotContext.close()
+    }
+
+    @Configuration(proxyBeanMethods = false)
+    @Import(AutowireByNameRegistrar)
+    static class OptionalTargetNameConfiguration {
+
+        @Bean
+        Collaborator collaborator() {
+            new Collaborator()
+        }
+
+        @Bean
+        @AutowireByName(targetTypeNames = ['optional.AbsentOptionalGreeter', 'org.grails.compiler.beans.AutowireByNameBeanRegistrationAotProcessorSpec$DefaultGreeter'])
+        Greeter greeter() {
+            new DefaultGreeter()
+        }
+    }
+
     @Configuration(proxyBeanMethods = false)
     @Import(AutowireByNameRegistrar)
     static class ByNameAotConfiguration {

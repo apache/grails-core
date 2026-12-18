@@ -105,17 +105,30 @@ public class AutowireByNameBeanRegistrationAotProcessor implements BeanRegistrat
     public static Set<Class<?>> targetTypesOf(ConfigurableListableBeanFactory beanFactory, String beanName,
             AbstractBeanDefinition definition) {
         Set<Class<?>> types = new LinkedHashSet<>();
+        ClassLoader classLoader = beanFactory.getBeanClassLoader();
         if (definition instanceof RootBeanDefinition rootDefinition) {
             Method factoryMethod = rootDefinition.getResolvedFactoryMethod();
             if (factoryMethod != null) {
                 AutowireByName annotation = AnnotatedElementUtils.findMergedAnnotation(factoryMethod, AutowireByName.class);
                 if (annotation != null) {
-                    for (Class<?> targetType : annotation.targetTypes()) {
-                        if (targetType != null) {
-                            types.add(targetType);
+                    try {
+                        for (Class<?> targetType : annotation.targetTypes()) {
+                            if (targetType != null) {
+                                types.add(targetType);
+                            }
                         }
                     }
-                    return types;
+                    catch (TypeNotPresentException | LinkageError ignored) {
+                        // fall through to metadata lookup for individually resolvable names
+                    }
+                    ClassLoader methodClassLoader = factoryMethod.getDeclaringClass().getClassLoader();
+                    resolveTargetTypeNames(
+                            annotation.targetTypeNames(),
+                            methodClassLoader != null ? methodClassLoader : classLoader,
+                            types);
+                    if (!types.isEmpty()) {
+                        return types;
+                    }
                 }
             }
         }
@@ -129,17 +142,28 @@ public class AutowireByNameBeanRegistrationAotProcessor implements BeanRegistrat
         }
         Object rawTargets = attributes.get("targetTypes");
         if (rawTargets instanceof String[] classNames) {
-            ClassLoader classLoader = beanFactory.getBeanClassLoader();
-            for (String className : classNames) {
-                try {
-                    types.add(ClassUtils.forName(className, classLoader));
-                }
-                catch (ClassNotFoundException | LinkageError ignored) {
-                    // unreachable type cannot be wired at runtime either
-                }
-            }
+            resolveTargetTypeNames(classNames, classLoader, types);
+        }
+        Object rawTargetNames = attributes.get("targetTypeNames");
+        if (rawTargetNames instanceof String[] classNames) {
+            resolveTargetTypeNames(classNames, classLoader, types);
         }
         return types;
+    }
+
+    private static void resolveTargetTypeNames(String[] classNames, @Nullable ClassLoader classLoader,
+            Set<Class<?>> types) {
+        for (String className : classNames) {
+            if (className == null || className.isEmpty()) {
+                continue;
+            }
+            try {
+                types.add(ClassUtils.forName(className, classLoader));
+            }
+            catch (ClassNotFoundException | LinkageError ignored) {
+                // unreachable optional type cannot be wired at runtime either
+            }
+        }
     }
 
     private static boolean isMarkedAutowireByName(ConfigurableListableBeanFactory beanFactory, String beanName,
