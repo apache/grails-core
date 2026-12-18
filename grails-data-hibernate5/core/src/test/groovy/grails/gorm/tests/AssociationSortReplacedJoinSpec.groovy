@@ -22,6 +22,7 @@ import jakarta.persistence.criteria.JoinType
 
 import org.hibernate.FetchMode
 import org.hibernate.Hibernate
+import org.hibernate.criterion.CriteriaSpecification
 import spock.lang.AutoCleanup
 import spock.lang.Specification
 
@@ -35,7 +36,9 @@ import org.grails.orm.hibernate.cfg.Settings
  * of the right join, unless the association is a collection, with and without the
  * {@code grails.gorm.leftJoinAssociationSort} setting, and leaves a collection that the query fetches before it on the
  * path of the sort to be read, with the setting also when a left join is requested for the collection or for a path
- * through it.
+ * through it. With the setting, a criteria query joins as without the right join when it already joins such a collection
+ * with a left join that fetches it, and for the joins of its {@code sort} argument, so that the collection holds all of
+ * its elements, and another collection of the same class that the query sorts by holds its own elements.
  */
 class AssociationSortReplacedJoinSpec extends Specification {
 
@@ -157,12 +160,72 @@ class AssociationSortReplacedJoinSpec extends Specification {
         'a criteria query'                     | "for 'members'"       | { ReplacedJoinSortSquad.createCriteria().list { join('members', JoinType.LEFT); join('members.contract', JoinType.RIGHT); select('members.contract'); order('members.contract.name') } }                                       || [A_TO_READ, B_TO_READ, null]
     }
 
+    void 'with the setting, a criteria query that #query keeps all the members of each squad'() {
+        given: 'a squad with a member with a contract and one without, a squad with a member with a contract, a squad without members, and a contract without a member'
+        startDatastore(true)
+        saveSquads()
+        ReplacedJoinSortContract.withTransaction {
+            new ReplacedJoinSortContract(name: 'contract-spare').save(failOnError: true, flush: true)
+        }
+
+        when: 'the query requests a right join of the contracts of the members, replaces it and sorts through it'
+        final squads = ReplacedJoinSortSquad.withNewSession { list.call().collect { squad -> squad == null ? null : [squad.name, squad.members*.name.sort()] } }
+
+        then: 'the query joins as without the right join, so it lists no null row, and the members of each squad that it lists hold all of its members'
+        squads.findAll().collectEntries() == expected
+        !squads.contains(null)
+
+        where:
+        query                                                                                                   | list                                                                                                                                                                                                                                    || expected
+        'fetches the members through a left alias before an order through the right join'                       | { ReplacedJoinSortSquad.createCriteria().list { createAlias('members', 'm', CriteriaSpecification.LEFT_JOIN); join('members'); join('members.contract', JoinType.RIGHT); select('members.contract'); order('members.contract.name') } } || ALL_SQUADS
+        'fetches the members through a left alias before an order from the alias through the right join'        | { ReplacedJoinSortSquad.createCriteria().list { createAlias('members', 'm', CriteriaSpecification.LEFT_JOIN); join('members'); join('members.contract', JoinType.RIGHT); select('members.contract'); order('m.contract.name') } }       || ALL_SQUADS
+        'requests a left join for the members and orders through the right join in a block of the members'      | { ReplacedJoinSortSquad.createCriteria().list { join('members', JoinType.LEFT); join('members.contract', JoinType.RIGHT); select('members.contract'); members { order('contract.name') } } }                                            || ALL_SQUADS
+        'requests a left join for the members and has criteria on them before an order through the right join'  | { ReplacedJoinSortSquad.createCriteria().list { join('members', JoinType.LEFT); join('members.contract', JoinType.RIGHT); select('members.contract'); members { isNotNull('name') }; order('members.contract.name') } }                 || [A: ['a1', 'a2'], B: ['b1']]
+        'is sorted by the members, with a left join requested for them, before an order through the right join' | { ReplacedJoinSortSquad.createCriteria().list(sort: 'members.name') { join('members', JoinType.LEFT); join('members.contract', JoinType.RIGHT); select('members.contract'); order('members.contract.name') } }                          || ALL_SQUADS
+        'is sorted by the members and through the right join, with a left join requested for the members'       | { ReplacedJoinSortSquad.createCriteria().list(sort: ['members.name': 'asc', 'members.contract.name': 'asc']) { join('members', JoinType.LEFT); join('members.contract', JoinType.RIGHT); select('members.contract') } }                 || ALL_SQUADS
+        'is sorted through the right join and by the members, with a left join requested for the members'       | { ReplacedJoinSortSquad.createCriteria().list(sort: ['members.contract.name': 'asc', 'members.name': 'asc']) { join('members', JoinType.LEFT); join('members.contract', JoinType.RIGHT); select('members.contract') } }                 || ALL_SQUADS
+        'is sorted by the members and through the right join, with a left join requested for the badges'        | { ReplacedJoinSortSquad.createCriteria().list(sort: ['members.name': 'asc', 'members.contract.name': 'asc']) { join('members.badge', JoinType.LEFT); join('members.contract', JoinType.RIGHT); select('members.contract') } }           || ALL_SQUADS
+    }
+
+    void 'with the setting, #query sorted through a right join of the contracts of the players that a fetch mode replaced and by the reserves, of the same class, keeps the reserves'() {
+        given: 'a roster with a player with a contract and a reserve, and a contract without a player'
+        startDatastore(true)
+        ReplacedJoinSortRoster.withTransaction {
+            final roster = new ReplacedJoinSortRoster(name: 'A')
+            roster.addToPlayers(new ReplacedJoinSortPlayer(name: 'p', contract: new ReplacedJoinSortContract(name: 'contract-p').save(failOnError: true)))
+            roster.addToReserves(new ReplacedJoinSortPlayer(name: 'r'))
+            roster.save(failOnError: true)
+            new ReplacedJoinSortContract(name: 'contract-spare').save(failOnError: true, flush: true)
+        }
+
+        when: 'the query requests a left join of the players and a right join of their contracts, replaces the right join and sorts through it and by the reserves'
+        final rows = ReplacedJoinSortRoster.withNewSession {
+            list.call().collect { roster ->
+                roster == null ? null : [roster: roster.name, playersInitialized: Hibernate.isInitialized(roster.players), players: roster.players*.name.sort(), reserves: roster.reserves*.name.sort()]
+            }
+        }
+
+        then: 'the rows are those of the right join, the players are left to be read, and the reserves hold the reserve, not the player'
+        rows == expected
+
+        where:
+        query                                           | list                                                                                                                                                                                                                                      || expected
+        'a detached criteria'                           | { new DetachedCriteria(ReplacedJoinSortRoster).join('players', JoinType.LEFT).join('players.contract', JoinType.RIGHT).select('players.contract').list(sort: ['players.contract.name': 'asc', 'reserves.name': 'asc']) }                  || [ROSTER_A, null]
+        'a detached criteria, by the reserves first,'   | { new DetachedCriteria(ReplacedJoinSortRoster).join('players', JoinType.LEFT).join('players.contract', JoinType.RIGHT).select('players.contract').list(sort: ['reserves.name': 'asc', 'players.contract.name': 'asc']) }                  || [null, ROSTER_A]
+        'a detached criteria, fetching the reserves,'   | { new DetachedCriteria(ReplacedJoinSortRoster).join('players', JoinType.LEFT).join('players.contract', JoinType.RIGHT).select('players.contract').join('reserves').list(sort: ['players.contract.name': 'asc', 'reserves.name': 'asc']) } || [ROSTER_A, null]
+        'a where query'                                 | { ReplacedJoinSortRoster.where { name != 'X' }.join('players', JoinType.LEFT).join('players.contract', JoinType.RIGHT).select('players.contract').list(sort: ['players.contract.name': 'asc', 'reserves.name': 'asc']) }                  || [ROSTER_A]
+        'a criteria query'                              | { ReplacedJoinSortRoster.createCriteria().list { join('players', JoinType.LEFT); join('players.contract', JoinType.RIGHT); select('players.contract'); order('players.contract.name'); order('reserves.name') } }                         || [ROSTER_A, null]
+    }
+
+    private static final Map ALL_SQUADS = [A: ['a1', 'a2'], B: ['b1'], C: []]
+    private static final Map ROSTER_A = [roster: 'A', playersInitialized: false, players: ['p'], reserves: ['r']]
     private static final Map A_TO_READ = [squad: 'A', initialized: false, members: ['a1', 'a2']]
     private static final Map B_TO_READ = [squad: 'B', initialized: false, members: ['b1']]
 
     private void startDatastore(boolean leftJoinSort) {
         datastore = new HibernateDatastore([(Settings.SETTING_DB_CREATE): 'create-drop', 'grails.gorm.leftJoinAssociationSort': leftJoinSort],
-                ReplacedJoinSortClub, ReplacedJoinSortTeam, ReplacedJoinSortSquad, ReplacedJoinSortMember, ReplacedJoinSortBadge, ReplacedJoinSortContract)
+                ReplacedJoinSortClub, ReplacedJoinSortTeam, ReplacedJoinSortSquad, ReplacedJoinSortMember, ReplacedJoinSortBadge, ReplacedJoinSortContract,
+                ReplacedJoinSortRoster, ReplacedJoinSortPlayer)
     }
 
     private static void saveSquads() {
@@ -242,6 +305,30 @@ class ReplacedJoinSortMember {
 
     static constraints = {
         contract(nullable: true)
+    }
+}
+
+@Entity
+class ReplacedJoinSortRoster {
+
+    String name
+
+    static hasMany = [players: ReplacedJoinSortPlayer, reserves: ReplacedJoinSortPlayer]
+    static mappedBy = [players: 'roster', reserves: 'reserveRoster']
+}
+
+@Entity
+class ReplacedJoinSortPlayer {
+
+    String name
+    ReplacedJoinSortContract contract
+    ReplacedJoinSortRoster roster
+    ReplacedJoinSortRoster reserveRoster
+
+    static constraints = {
+        contract(nullable: true)
+        roster(nullable: true)
+        reserveRoster(nullable: true)
     }
 }
 

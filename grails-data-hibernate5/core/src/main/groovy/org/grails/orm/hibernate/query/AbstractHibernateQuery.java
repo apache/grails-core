@@ -141,6 +141,12 @@ public abstract class AbstractHibernateQuery extends Query {
      */
     private final Set<String> sortJoinPaths = new HashSet<>();
     /**
+     * The association paths on the path of a sort up to a right join that a fetch mode replaced, whose join the sort
+     * registered, with the <code>grails.gorm.leftJoinAssociationSort</code> setting. Their joins are inner joins, also
+     * when a left join is requested for them, see {@link #getRequestedJoinType(CriteriaAndAlias)}.
+     */
+    private final Set<String> rightJoinSortPaths = new HashSet<>();
+    /**
      * The association paths that the query requests an inner or a right join for and that it is
      * restricted to with a subquery, because they end in a collection or pass through one. See
      * {@link #applyDeferredJoins()}.
@@ -635,7 +641,9 @@ public abstract class AbstractHibernateQuery extends Query {
      * <code>grails.gorm.leftJoinAssociationSort</code> setting, and an inner join without it. A join
      * that criteria use keeps a join type that the query requested before a fetch mode replaced it,
      * as it did when the join was made at once. A right join of a collection is made as an inner join:
-     * it would return a row without an instance for each element that no instance has.
+     * it would return a row without an instance for each element that no instance has. With the setting, a join
+     * that a sort makes of an association before a right join that a fetch mode replaced is an inner join, also
+     * when a left join is requested for the association.
      * <p>
      * A left join of a collection is kept from fetching the collection when criteria use it, since
      * its rows lack the elements that the criteria leave out, and when only a sort or a projection
@@ -687,6 +695,10 @@ public abstract class AbstractHibernateQuery extends Query {
     private JoinType getRequestedJoinType(CriteriaAndAlias join) {
         // a path that the query is restricted to with a subquery is joined, and fetched, with a left join
         JoinType joinType = subqueryJoinedPaths.contains(join.associationPath) ? JoinType.LEFT : joinTypes.get(join.associationPath);
+        if (joinType == JoinType.LEFT && rightJoinSortPaths.contains(join.associationPath)) {
+            // a sort joins the associations before a right join that a fetch mode replaced with an inner join
+            return JoinType.INNER;
+        }
         return joinType == null && join.usedByCriteria ? supersededJoinTypes.get(join.associationPath) : joinType;
     }
 
@@ -937,9 +949,14 @@ public abstract class AbstractHibernateQuery extends Query {
                 // the join of the sort, so that the sort keeps its null rows, as criteria on the association do,
                 // except for a collection, whose right join returns the instances of an inner join. The
                 // associations before such a right join are joined with an inner join, also when a left join is
-                // requested further along the path, since a left join of a collection there would fetch the
-                // collection from the rows that the right join keeps, and an inner join there keeps the same rows.
+                // requested for them or further along the path, since a left join of a collection there would
+                // either fetch the collection from the rows that the right join keeps or, kept from fetching it,
+                // select its columns for another collection that the query fetches, and an inner join there keeps
+                // the same rows and selects no columns of a collection.
                 join.usedByCriteria = true;
+                if (leftJoin) {
+                    rightJoinSortPaths.add(path);
+                }
             }
             currentAlias = join.alias;
             currentEntity = association.getAssociatedEntity();
