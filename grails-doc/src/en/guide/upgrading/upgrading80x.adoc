@@ -5580,3 +5580,20 @@ As of Grails 8.0.2, when the async plugin is active, `GrailsWebRequest.lookup()`
 ** work started during a request whose asynchronous processing ends with `complete()` rather than with a dispatch: on Jetty, processing started by a controller's `startAsync()` or by the servlet API's `request.startAsync()`, and on Tomcat, processing started by `request.startAsync()` that completes before the dispatch that started it returns;
 ** on Jetty, work started during a request that sends an error, or that an exception ends, that no error page answers.
 * No setting keeps the earlier result: the web request that `lookup()` returned could no longer reach its request.
+
+=== Grails 8.0.3
+
+==== Log4j 2.25.6 serializes log events and messages in a new form
+
+Grails 8.0.3 manages Log4j 2.25.6 through Spring Boot 4.1.4 (up from 2.25.5 in Grails 8.0.1 and 8.0.2), which changes the `serialVersionUID` of `ParameterizedMessage`, `ObjectArrayMessage` and `SortedArrayStringMap`, the map that holds the data of a `MapMessage` such as `StringMapMessage` and the context data of a `Log4jLogEvent`. An object serialized by Log4j 2.25.5 or earlier that contains any of these classes cannot be deserialized by 2.25.6, and one serialized by 2.25.6 cannot be deserialized by 2.25.5 or earlier (failing with an `InvalidClassException`). This includes every `Log4jLogEvent`, whatever its message. A `SimpleMessage` or an `ObjectMessage` serialized on its own is read by both versions.
+
+Logging with the default setup of a Grails application is not affected on its own: it logs with Logback, and has only `log4j-api` and `log4j-to-slf4j` from Log4j, which pass log calls to SLF4J and serialize nothing. However, an application is affected if its resolved Log4j version crosses between 2.25.5 (or earlier) and 2.25.6 and it uses Java serialization for affected classes in either of two ways:
+
+* with `log4j-core` on its classpath (for example through `spring-boot-starter-log4j2`), by serializing log events with the deprecated `SerializedLayout` (such as a `SocketAppender` sending events to another JVM) or writing `LogEvent` instances with an `ObjectOutputStream`, or
+* regardless of the logging backend (including with only `log4j-api` on the classpath), by directly serializing affected `log4j-api` types such as `ParameterizedMessage`, `ObjectArrayMessage`, `MapMessage` (including `StringMapMessage`) or `SortedArrayStringMap` with an `ObjectOutputStream` to a file, a database, a cache, a message queue or a socket.
+
+An affected application has to:
+
+* upgrade the applications that serialize affected events or messages together with those that deserialize them, since neither version reads the form of the other,
+* let the applications that deserialize them process the affected events and messages that are still queued, or delete those, before it upgrades, and
+* read stored serialized graphs containing affected classes that it still needs with Log4j 2.25.5 or earlier before it upgrades, for example to write them out with a text or JSON layout.
