@@ -22,6 +22,7 @@ import groovy.transform.CompileDynamic
 import groovy.transform.CompileStatic
 import org.apache.tools.zip.ZipEntry
 import org.apache.tools.zip.ZipOutputStream
+import org.gradle.api.GradleException
 import org.gradle.api.file.FileCollection
 import org.gradle.api.file.FileTreeElement
 import org.gradle.api.tasks.Input
@@ -107,8 +108,12 @@ class GrailsShadowLicenseTransform implements Transformer {
         }
 
         byte[] content = context.is.bytes
-        if (LICENSE_DIRECTORY_PATTERNS.any { Pattern pattern -> pattern.matcher(context.path).matches() }) {
-            licenseFiles.putIfAbsent(context.path, content)
+        boolean licenseFile = LICENSE_DIRECTORY_PATTERNS.any { Pattern pattern -> pattern.matcher(context.path).matches() }
+        if (licenseFile) {
+            byte[] kept = licenseFiles.putIfAbsent(context.path, content)
+            if (kept != null && !Arrays.equals(kept, content)) {
+                throw new GradleException("Two bundled jars carry different license files at $context.path, and the jar can keep only one of them.")
+            }
         }
 
         new ByteArrayInputStream(content).withReader {
@@ -126,7 +131,7 @@ class GrailsShadowLicenseTransform implements Transformer {
             def (String resectedNormalized, List<Integer> resectedIndexMappings) = normalize(resected)
             def previouslySeen = getVariations(resectedNormalized).any { licenses.containsKey(it) }
             if (!previouslySeen) {
-                licenses[resectedNormalized] = new LicenseHolder(license: resected, indexMappings: resectedIndexMappings)
+                licenses[resectedNormalized] = new LicenseHolder(license: resected, indexMappings: resectedIndexMappings, licenseFile: licenseFile)
             }
         }
     }
@@ -278,6 +283,9 @@ class GrailsShadowLicenseTransform implements Transformer {
                 if (license.v1.value == null) {
                     return // skip the license that will be copied by shadow from our existing jars
                 }
+                if (license.v1.value.licenseFile && isPartOfAnotherLicense(license.v1.key)) {
+                    return // the text of a file of a licenses directory that another license already holds, as the LICENSE of a bundled shadow jar does
+                }
 
                 writer.println(license.v1.value.license)
                 if (separators && license.v2 < licenses.size() - 1) {
@@ -295,9 +303,16 @@ class GrailsShadowLicenseTransform implements Transformer {
         licenses = [:]
     }
 
+    private boolean isPartOfAnotherLicense(String normalizedLicense) {
+        licenses.keySet().any { String other ->
+            other != normalizedLicense && getVariations(normalizedLicense).any { String variation -> other.contains(variation) }
+        }
+    }
+
     private static class LicenseHolder {
 
         String license
         List<Integer> indexMappings
+        boolean licenseFile
     }
 }
