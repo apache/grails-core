@@ -32,7 +32,7 @@ import spock.lang.Specification
  * A sort that goes through a criteria builder constructed with a class and a session factory returns what the
  * criteria builder of the class returns for the same sort and the same block. Each row runs one query through both
  * builders: the builder of the class is the oracle, and the row's expected column is checked against it by hand.
- * A row with a value in the gap column is a case that a builder of its own does not do yet, pinned to what it does.
+ * A row with a value in the gap column is a case that a builder of its own does not do yet, pinned to what it does. A join type of the `fetch` argument is not applied on a builder of its own: the sort joins the association with an inner join. A sort through a criteria alias, `t.club.name`, throws.
  */
 class StandaloneSortParityHibernateSpec extends Specification {
 
@@ -85,19 +85,20 @@ class StandaloneSortParityHibernateSpec extends Specification {
         'association property'         | SpTeam   | { b -> b.list(sort: 'club.name') { } }                                                                         || '[B, A]'          | null
         'association property, desc'   | SpTeam   | { b -> b.list(sort: 'club.name', order: 'desc') { } }                                                          || '[A, B]'          | null
         'no case folding'              | SpTeam   | { b -> b.list(sort: 'club.name', ignoreCase: false) { } }                                                      || '[B, A]'          | null
-        'explicit left join'           | SpTeam   | { b -> b.list(sort: 'club.name', fetch: [club: JoinType.LEFT]) { } }                                           || '[C, B, A]'       | null
-        'explicit left join, desc'     | SpTeam   | { b -> b.list(sort: 'club.name', order: 'desc', fetch: [club: JoinType.LEFT]) { } }                            || '[A, B, C]'       | null
+        'explicit left join'           | SpTeam   | { b -> b.list(sort: 'club.name', fetch: [club: JoinType.LEFT]) { } }                                           || '[C, B, A]'       | '[B, A]'
+        'explicit left join, desc'     | SpTeam   | { b -> b.list(sort: 'club.name', order: 'desc', fetch: [club: JoinType.LEFT]) { } }                            || '[A, B, C]'       | '[A, B]'
+        'block without a condition, explicit left join' | SpTeam | { b -> b.list(sort: 'club.name', fetch: [club: JoinType.LEFT]) { club { } } }                                    || '[C, B, A]'       | '[B, A]'
         'explicit inner join'          | SpTeam   | { b -> b.list(sort: 'club.name', fetch: [club: JoinType.INNER]) { } }                                          || '[B, A]'          | null
         'join fetch mode'              | SpTeam   | { b -> b.list(sort: 'club.name', fetch: [club: 'join']) { } }                                                  || '[B, A]'          | null
         'block joins the association'  | SpTeam   | { b -> b.list(sort: 'club.name') { club { isNotNull('name') } } }                                              || '[B, A]'          | null
         'block, explicit left join'    | SpTeam   | { b -> b.list(sort: 'club.name', fetch: [club: JoinType.LEFT]) { club { isNotNull('name') } } }                || '[B, A]'          | null
         'paged first'                  | SpTeam   | { b -> b.list(sort: 'club.name', max: 1) { } }                                                                 || '[B]'             | null
         'paged second'                 | SpTeam   | { b -> b.list(sort: 'club.name', max: 1, offset: 1) { } }                                                      || '[A]'             | null
-        'paged with left join'         | SpTeam   | { b -> b.list(sort: 'club.name', max: 2, fetch: [club: JoinType.LEFT]) { } }                                   || '[C, B]'          | null
+        'paged with left join'         | SpTeam   | { b -> b.list(sort: 'club.name', max: 2, fetch: [club: JoinType.LEFT]) { } }                                   || '[C, B]'          | '[B, A]'
         'paged total'                  | SpTeam   | { b -> def r = b.list(sort: 'club.name', max: 10) { }; "${r*.name} ${r.totalCount}".toString() }               || '[B, A] 2'        | null
-        'paged total with left join'   | SpTeam   | { b -> def r = b.list(sort: 'club.name', max: 2, fetch: [club: JoinType.LEFT]) { }; "${r*.name} ${r.totalCount}".toString() } || '[C, B] 3' | null
+        'paged total with left join'   | SpTeam   | { b -> def r = b.list(sort: 'club.name', max: 2, fetch: [club: JoinType.LEFT]) { }; "${r*.name} ${r.totalCount}".toString() } || '[C, B] 3' | '[B, A] 2'
         'two associations'             | SpPlayer | { b -> b.list(sort: 'team.club.name') { } }                                                                    || '[p2, p1]'        | null
-        'two associations, left join'  | SpPlayer | { b -> b.list(sort: 'team.club.name', fetch: ['team.club': JoinType.LEFT]) { } }                             || '[p3, p2, p1]'    | null
+        'two associations, left join'  | SpPlayer | { b -> b.list(sort: 'team.club.name', fetch: ['team.club': JoinType.LEFT]) { } }                             || '[p3, p2, p1]'    | '[p2, p1]'
         'two associations, paged'      | SpPlayer | { b -> b.list(sort: 'team.club.name', max: 1) { } }                                                            || '[p2]'            | null
         'collection'                   | SpTeam   | { b -> b.list(sort: 'players.name') { } }                                                                      || '[A, B, C]'       | null
         'collection, paged'            | SpTeam   | { b -> b.list(sort: 'players.name', max: 2) { } }                                                              || '[A, B]'          | null
