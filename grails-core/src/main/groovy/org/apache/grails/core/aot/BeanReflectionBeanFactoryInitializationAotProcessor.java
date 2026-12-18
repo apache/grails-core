@@ -238,20 +238,25 @@ public class BeanReflectionBeanFactoryInitializationAotProcessor implements Bean
 
     @Nullable
     private static TypeReference typeReferenceOf(Class<?> type) {
-        Class<?> component = type;
-        while (component.isArray()) {
-            component = component.getComponentType();
+        try {
+            Class<?> component = type;
+            while (component.isArray()) {
+                component = component.getComponentType();
+            }
+            if (component.isHidden()) {
+                return null;
+            }
+            if (type.getCanonicalName() != null) {
+                return TypeReference.of(type);
+            }
+            if (type.isArray()) {
+                return null;
+            }
+            return TypeReference.of(type.getName());
         }
-        if (component.isHidden()) {
+        catch (LinkageError ex) {
             return null;
         }
-        if (type.getCanonicalName() != null) {
-            return TypeReference.of(type);
-        }
-        if (type.isArray()) {
-            return null;
-        }
-        return TypeReference.of(type.getName());
     }
 
     private static void registerMethod(ReflectionHints reflection, Method method) {

@@ -18,6 +18,12 @@
  */
 package org.grails.compiler.beans
 
+import java.nio.file.Files
+import java.nio.file.Path
+
+import org.codehaus.groovy.control.CompilationUnit
+import org.codehaus.groovy.control.CompilerConfiguration
+
 import org.springframework.aot.generate.DefaultGenerationContext
 import org.springframework.aot.generate.InMemoryGeneratedFiles
 import org.springframework.aot.generate.NameGenerator
@@ -198,6 +204,90 @@ class AutowireByNameBeanRegistrationAotProcessorSpec extends Specification {
         cleanup:
         context.close()
         aotContext.close()
+    }
+
+    def "an optional nested subtype whose enclosing class has an unavailable dependency does not break standalone AOT hints"() {
+        given:
+        Path classesDir = Files.createTempDirectory('aot-dsl-enclosing-linkage')
+        CompilerConfiguration compilerConfig = new CompilerConfiguration()
+        compilerConfig.targetDirectory = classesDir.toFile()
+        CompilationUnit unit = new CompilationUnit(compilerConfig, null, new GroovyClassLoader(getClass().classLoader))
+        unit.addSource('EnclosingDslLinkage.groovy', '''
+            package example.dslenclosing
+
+            import grails.compiler.beans.GrailsBeans
+            import org.springframework.boot.autoconfigure.AutoConfiguration
+
+            class Unavailable {
+            }
+
+            class Collaborator {
+            }
+
+            interface ServiceApi {
+                String greet()
+            }
+
+            class Outer extends Unavailable {
+                static class OptionalService implements ServiceApi {
+                    @Override
+                    String greet() { 'optional' }
+                }
+            }
+
+            class RealService implements ServiceApi {
+                Collaborator collaborator
+                void setCollaborator(Collaborator collaborator) { this.collaborator = collaborator }
+
+                @Override
+                String greet() { collaborator != null ? 'real-wired' : 'real-unwired' }
+            }
+
+            @GrailsBeans
+            @AutoConfiguration
+            class EnclosingDslLinkageBeans {
+                def beans = {
+                    bean(Collaborator)
+                    bean('service', ServiceApi).autowireByName() {
+                        if (Boolean.getBoolean('useOptionalDslEnclosingService')) {
+                            return new Outer.OptionalService()
+                        }
+                        new RealService()
+                    }
+                }
+            }
+        ''')
+        unit.compile()
+        Files.delete(classesDir.resolve('example/dslenclosing/Unavailable.class'))
+        URLClassLoader runtimeLoader = new URLClassLoader([classesDir.toUri().toURL()] as URL[], getClass().classLoader)
+        Class<?> configClass = runtimeLoader.loadClass('example.dslenclosing.EnclosingDslLinkageBeans')
+        Class<?> realServiceClass = runtimeLoader.loadClass('example.dslenclosing.RealService')
+        AnnotationConfigApplicationContext runtimeContext = new AnnotationConfigApplicationContext()
+        runtimeContext.classLoader = runtimeLoader
+        runtimeContext.register(configClass)
+        runtimeContext.refresh()
+
+        and:
+        AnnotationConfigApplicationContext aotContext = new AnnotationConfigApplicationContext()
+        aotContext.classLoader = runtimeLoader
+        aotContext.register(configClass)
+        InMemoryGeneratedFiles files = new InMemoryGeneratedFiles()
+        DefaultGenerationContext generation = new DefaultGenerationContext(
+                new NameGenerator(ClassName.get('example.dslenclosing', 'Aot')), files)
+
+        when:
+        new ApplicationContextAotGenerator().processAheadOfTime(aotContext, generation)
+        generation.writeGeneratedContent()
+
+        then:
+        runtimeContext.getBean('service').greet() == 'real-wired'
+        RuntimeHintsPredicates.reflection().onMethodInvocation(realServiceClass, 'setCollaborator').test(generation.runtimeHints)
+
+        cleanup:
+        runtimeContext?.close()
+        aotContext?.close()
+        runtimeLoader?.close()
+        classesDir?.toFile()?.deleteDir()
     }
 
     @Configuration(proxyBeanMethods = false)

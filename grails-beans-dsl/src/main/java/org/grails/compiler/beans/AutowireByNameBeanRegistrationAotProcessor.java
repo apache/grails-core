@@ -209,12 +209,33 @@ public class AutowireByNameBeanRegistrationAotProcessor implements BeanRegistrat
         public void applyTo(GenerationContext generationContext, BeanRegistrationCode beanRegistrationCode) {
             ReflectionHints reflection = generationContext.getRuntimeHints().reflection();
             for (Class<?> type : this.hintTypes) {
-                if (type.isHidden() || (type.isArray() && type.getCanonicalName() == null)) {
-                    continue;
+                TypeReference reference = typeReferenceOf(type);
+                if (reference != null) {
+                    reflection.registerType(reference, MemberCategory.INVOKE_PUBLIC_METHODS);
                 }
-                TypeReference reference = type.getCanonicalName() != null ?
-                        TypeReference.of(type) : TypeReference.of(type.getName());
-                reflection.registerType(reference, MemberCategory.INVOKE_PUBLIC_METHODS);
+            }
+        }
+
+        @Nullable
+        private static TypeReference typeReferenceOf(Class<?> type) {
+            try {
+                Class<?> component = type;
+                while (component.isArray()) {
+                    component = component.getComponentType();
+                }
+                if (component.isHidden()) {
+                    return null;
+                }
+                if (type.getCanonicalName() != null) {
+                    return TypeReference.of(type);
+                }
+                if (type.isArray()) {
+                    return null;
+                }
+                return TypeReference.of(type.getName());
+            }
+            catch (LinkageError ex) {
+                return null;
             }
         }
     }

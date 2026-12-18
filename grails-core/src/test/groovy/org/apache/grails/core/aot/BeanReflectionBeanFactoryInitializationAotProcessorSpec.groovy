@@ -340,6 +340,74 @@ class BeanReflectionBeanFactoryInitializationAotProcessorSpec extends Specificat
             classesDir?.toFile()?.deleteDir()
     }
 
+    void 'an optional nested subtype whose enclosing class has an unavailable dependency does not break AOT reflection hints'() {
+        given:
+            Path classesDir = Files.createTempDirectory('aot-enclosing-linkage')
+            CompilerConfiguration compilerConfig = new CompilerConfiguration()
+            compilerConfig.targetDirectory = classesDir.toFile()
+            CompilationUnit unit = new CompilationUnit(compilerConfig, null, new GroovyClassLoader(getClass().classLoader))
+            unit.addSource('EnclosingLinkage.groovy', '''
+                package example.enclosing
+
+                import grails.compiler.beans.GrailsBeans
+                import org.springframework.boot.autoconfigure.AutoConfiguration
+
+                class Unavailable {
+                }
+
+                interface ServiceApi {
+                }
+
+                class Outer extends Unavailable {
+                    static class OptionalService implements ServiceApi {
+                    }
+                }
+
+                class RealService implements ServiceApi {
+                    String collaborator
+                    void setCollaborator(String collaborator) { this.collaborator = collaborator }
+                }
+
+                @GrailsBeans
+                @AutoConfiguration
+                class EnclosingLinkageBeans {
+                    def beans = {
+                        bean('service', ServiceApi).autowireByName() {
+                            if (Boolean.getBoolean('useOptionalEnclosingService')) {
+                                return new Outer.OptionalService()
+                            }
+                            new RealService()
+                        }
+                    }
+                }
+            ''')
+            unit.compile()
+            Files.delete(classesDir.resolve('example/enclosing/Unavailable.class'))
+            URLClassLoader runtimeLoader = new URLClassLoader([classesDir.toUri().toURL()] as URL[], getClass().classLoader)
+            Class<?> configClass = runtimeLoader.loadClass('example.enclosing.EnclosingLinkageBeans')
+            Class<?> realServiceClass = runtimeLoader.loadClass('example.enclosing.RealService')
+            AnnotationConfigApplicationContext aotContext = new AnnotationConfigApplicationContext()
+            aotContext.classLoader = runtimeLoader
+            aotContext.register(configClass)
+            aotContext.refresh()
+
+        when:
+            def contribution = new BeanReflectionBeanFactoryInitializationAotProcessor()
+                    .processAheadOfTime(aotContext.beanFactory)
+            def generation = new DefaultGenerationContext(
+                    new NameGenerator(ClassName.get('example.enclosing', 'Test')), new InMemoryGeneratedFiles())
+            contribution.applyTo(generation, Mock(BeanFactoryInitializationCode))
+            RuntimeHints hints = generation.runtimeHints
+
+        then:
+            RuntimeHintsPredicates.reflection().onMethodInvocation(realServiceClass, 'setCollaborator').test(hints)
+
+        cleanup:
+            aotContext?.close()
+            runtimeLoader?.close()
+            classesDir?.toFile()?.deleteDir()
+    }
+
     static class FixtureRegistrar implements BeanRegistrar {
 
         @Override
