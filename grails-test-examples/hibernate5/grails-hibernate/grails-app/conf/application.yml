@@ -23,6 +23,8 @@ grails:
   profile: web
   codegen:
     defaultPackage: functional.tests
+  gorm:
+    joinedHierarchyBelowAbstractRoot: true
   mime:
     views:
       gsp:
