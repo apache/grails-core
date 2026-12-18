@@ -107,6 +107,8 @@ Single-expression registered datastore-specific finder operators retain their ow
 
 Finder parameter validation treats equivalent primitive and wrapper types as compatible. For an `Integer age` property, `findAllByAgeBetween(Integer lower, int upper)` is valid, as is using `Integer` arguments for an `int` property. This does not permit unrelated numeric types: a `long` or `Long` bound is not compatible with an `Integer` property.
 
+Identity finder expressions use the mapped identifier type, including when the identifier has a custom property name. For example, with a `String code` identifier mapped using `id name: 'code', generator: 'assigned'`, a Data Service method `Record findByIdAndPayloadIsNotNull(Serializable id)` accepts a string identifier and still requires a non-null `payload`.
+
 The caller's options and fetch maps may be immutable. Pagination and sorting options are preserved regardless of the options parameter's name.
 
 A Data Service finder consisting of a single `InRange` expression cannot declare a trailing query-options `Map`, use `@Join`, or accept extra arguments; such declarations fail compilation because the runtime range expression accepts exactly one argument. `@Join` adds a fetch-options map even when no map parameter is declared. To use query options, declare `findAllByAgeBetween(Integer lower, Integer upper, Map args)` and pass the two bounds instead. For a join, annotate a `Between` finder with `@Join`. Compound finders such as `findAllByAgeInRangeAndCode(Range ages, String code, Map args)` support the trailing options map and can also use `@Join`.
