@@ -641,10 +641,11 @@ public class DetachedCriteriaTransformer extends ClassCodeVisitorSupport {
         Set<String> previousReserved = this.reservedParameterNames;
         try {
             this.currentClassNode = classNode;
-            // a local that the body declares belongs to the block scope of the body, which the check of the generated
-            // name does not walk, so the names of the locals are reserved with the parameters of the method
+            // a variable that the body declares or reads, such as a local, a loop variable or a field, belongs to the block
+            // scope of the body or to the class, which the check of the generated name does not walk, so those names are
+            // reserved with the parameters of the method
             Set<String> reserved = new HashSet<>(previousReserved);
-            reserved.addAll(localNamesDeclaredIn(closureExpression.getCode()));
+            reserved.addAll(variableNamesIn(closureExpression.getCode()));
             this.reservedParameterNames = reserved;
             List<String> propertyNames = AstPropertyResolveUtils.getPropertyNames(classNode);
             Statement code = closureExpression.getCode();
@@ -669,9 +670,10 @@ public class DetachedCriteriaTransformer extends ClassCodeVisitorSupport {
     }
 
     /**
-     * The names of the variables that a statement declares, at any depth, which the name of a generated variable must not repeat.
+     * The names of the variables that a statement declares or reads, at any depth, which the name of a generated variable must
+     * not repeat.
      */
-    private static Set<String> localNamesDeclaredIn(Statement code) {
+    private static Set<String> variableNamesIn(Statement code) {
         Set<String> names = new HashSet<>();
         if (code != null) {
             code.visit(new CodeVisitorSupport() {
@@ -687,6 +689,18 @@ public class DetachedCriteriaTransformer extends ClassCodeVisitorSupport {
                         names.add(expression.getVariableExpression().getName());
                     }
                     super.visitDeclarationExpression(expression);
+                }
+
+                @Override
+                public void visitVariableExpression(VariableExpression expression) {
+                    names.add(expression.getName());
+                    super.visitVariableExpression(expression);
+                }
+
+                @Override
+                public void visitForLoop(ForStatement forLoop) {
+                    names.add(forLoop.getVariable().getName());
+                    super.visitForLoop(forLoop);
                 }
             });
         }
@@ -1296,7 +1310,7 @@ public class DetachedCriteriaTransformer extends ClassCodeVisitorSupport {
                             // the closure takes the criteria it builds as its parameter and adds the projection to it, as the
                             // closure of a comparison with an aggregate does: an explicit this in a statically compiled
                             // closure, such as the @Where of a data service, is the service and not the criteria
-                            ClosureExpression projectionsClosure = projectionsOnParameter(aggregateFunctionName, aggregatePropertyName, variableScope, parameterNamesIn(ce.getCode()));
+                            ClosureExpression projectionsClosure = projectionsOnParameter(aggregateFunctionName, aggregatePropertyName, variableScope, parameterNamesIn(ce.getCode()), ce.getParameters());
                             BlockStatement bs = new BlockStatement();
                             if (ce.getCode() != null) {
                                 // the criteria calls that the transformation generated name the criteria this closure builds: the
@@ -1509,15 +1523,20 @@ public class DetachedCriteriaTransformer extends ClassCodeVisitorSupport {
     }
 
     private ClosureExpression projectionsOnParameter(String functionName, String aggregatePropertyName, VariableScope variableScope) {
-        return projectionsOnParameter(functionName, aggregatePropertyName, variableScope, Collections.emptySet());
+        return projectionsOnParameter(functionName, aggregatePropertyName, variableScope, Collections.emptySet(), null);
     }
 
     /**
      * @param alsoReserved names of parameters of closures that the new closure encloses, which it must not repeat
+     * @param userParameters the parameters of the closure of the application, which the new closure keeps when it declares
+     *                       one: the closure is called with the criteria, so its first parameter is the receiver of the
+     *                       projection, and the statements of the application keep reading it
      */
-    private ClosureExpression projectionsOnParameter(String functionName, String aggregatePropertyName, VariableScope variableScope, Set<String> alsoReserved) {
+    private ClosureExpression projectionsOnParameter(String functionName, String aggregatePropertyName, VariableScope variableScope, Set<String> alsoReserved, Parameter[] userParameters) {
+        boolean userDeclares = userParameters != null && userParameters.length > 0;
         // getProjectionList is declared by AbstractDetachedCriteria, so any criteria that builds the subquery fits the parameter
-        Parameter criteria = new Parameter(ClassHelper.makeWithoutCaching("org.grails.datastore.gorm.query.criteria.AbstractDetachedCriteria"), subqueryParameterName(variableScope, alsoReserved));
+        Parameter criteria = userDeclares ? userParameters[0]
+                : new Parameter(ClassHelper.makeWithoutCaching("org.grails.datastore.gorm.query.criteria.AbstractDetachedCriteria"), subqueryParameterName(variableScope, alsoReserved));
         VariableScope scope = new VariableScope(variableScope);
         scope.putDeclaredVariable(criteria);
         MethodCallExpression projectionList = new MethodCallExpression(new VariableExpression(criteria), "getProjectionList",
@@ -1528,7 +1547,7 @@ public class DetachedCriteriaTransformer extends ClassCodeVisitorSupport {
         aggregate.setImplicitThis(false);
         BlockStatement body = new BlockStatement();
         body.addStatement(new ExpressionStatement(aggregate));
-        ClosureExpression closure = new ClosureExpression(new Parameter[]{criteria}, body);
+        ClosureExpression closure = new ClosureExpression(userDeclares ? userParameters : new Parameter[]{criteria}, body);
         closure.setVariableScope(scope);
         return closure;
     }

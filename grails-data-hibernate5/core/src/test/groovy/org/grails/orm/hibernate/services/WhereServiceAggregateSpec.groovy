@@ -189,6 +189,23 @@ class WhereServiceAggregateSpec extends Specification {
         'threshold'  | { WsaReadingService s -> s.aboveAverageAndThreshold() }
     }
 
+    void "an aggregate over an of block that declares a parameter keeps the parameter: #name"() {
+        expect: 'the quantities are 1, 2, 3, 4 and 10, so the average of those below 10 is 2.5'
+        found(query(new WsaReadingFinder())) == [3, 4, 10]
+
+        where:
+        name                                  | query
+        'a parameter that the block reads'    | { WsaReadingFinder finder -> finder.aboveAverageOfBelowTenWithBlockParameter() }
+        'a parameter that the block ignores'  | { WsaReadingFinder finder -> finder.aboveAverageOfBelowTenWithUnusedBlockParameter() }
+        'a parameter named like the generated one' | { WsaReadingFinder finder -> finder.aboveAverageOfBelowTenWithGeneratedName() }
+        'a field named like the generated one' | { WsaReadingFinder finder -> finder.aboveAverageOfBelowField() }
+    }
+
+    void "an aggregate in a data service @Where runs when the body has a loop variable named like the generated parameter"() {
+        expect:
+        found(service.aboveAverageWithLoopVariable()) == [10]
+    }
+
     void "an aggregate in a statically compiled where query is run as a subquery"() {
         expect:
         found(listOf(staticallyCompiledQuery())) == [10]
@@ -324,6 +341,24 @@ class WsaReadingFinder {
     List<WsaReading> aboveAverageOfBelowDelegate(Integer delegate) {
         WsaReading.where { qty > avg(qty).of { qty < delegate } }.list()
     }
+
+    Integer $subquery = 10
+
+    List<WsaReading> aboveAverageOfBelowTenWithBlockParameter() {
+        WsaReading.where { qty > avg(qty).of { sub -> sub.lt('qty', 10) } }.list()
+    }
+
+    List<WsaReading> aboveAverageOfBelowTenWithUnusedBlockParameter() {
+        WsaReading.where { qty > avg(qty).of { sub -> qty < 10 } }.list()
+    }
+
+    List<WsaReading> aboveAverageOfBelowTenWithGeneratedName() {
+        WsaReading.where { qty > avg(qty).of { $subquery -> $subquery.lt('qty', 10) } }.list()
+    }
+
+    List<WsaReading> aboveAverageOfBelowField() {
+        WsaReading.where { qty > avg(qty).of { qty < $subquery } }.list()
+    }
 }
 
 @Service(WsaReading)
@@ -382,4 +417,10 @@ interface WsaReadingService {
         qty > avg(qty) && qty > threshold
     })
     List<WsaReading> aboveAverageAndThreshold()
+
+    @Where({
+        for (def $subquery in [9]) { }
+        qty > avg(qty)
+    })
+    List<WsaReading> aboveAverageWithLoopVariable()
 }
