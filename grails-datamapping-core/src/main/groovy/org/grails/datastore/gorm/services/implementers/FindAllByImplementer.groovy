@@ -43,7 +43,9 @@ import static org.codehaus.groovy.ast.tools.GeneralUtils.callX
 import static org.codehaus.groovy.ast.tools.GeneralUtils.castX
 import static org.codehaus.groovy.ast.tools.GeneralUtils.constX
 import static org.codehaus.groovy.ast.tools.GeneralUtils.elvisX
+import static org.codehaus.groovy.ast.tools.GeneralUtils.isInstanceOfX
 import static org.codehaus.groovy.ast.tools.GeneralUtils.returnS
+import static org.codehaus.groovy.ast.tools.GeneralUtils.ternaryX
 import static org.codehaus.groovy.ast.tools.GeneralUtils.varX
 import static org.grails.datastore.mapping.reflect.AstUtils.error
 import static org.grails.datastore.mapping.reflect.AstUtils.findAnnotation
@@ -156,8 +158,8 @@ class FindAllByImplementer extends AbstractArrayOrIterableResultImplementer impl
             boolean builtInExpressions = matchSpec.methodCallExpressions.every {
                 it.expressionType.enclosingClass == MethodExpression
             }
-            // Registered operators may consume optional arguments beyond their required count.
-            if (builtInExpressions && (remainingParameters > 1 ||
+            // Only single registered expressions receive optional predicate arguments at runtime.
+            if ((builtInExpressions || matchSpec.methodCallExpressions.size() > 1) && (remainingParameters > 1 ||
                     (remainingParameters == 1 && !isSubclassOfOrImplementsInterface(parameters[parameterIndex].type, Map.name)))) {
                 error(abstractMethodNode.declaringClass.module.context, abstractMethodNode, "Cannot implement dynamic finder [$methodName] for domain class [$domainClassNode.name]. Only one optional query-options Map is allowed after the predicate arguments.")
                 return
@@ -198,7 +200,8 @@ class FindAllByImplementer extends AbstractArrayOrIterableResultImplementer impl
         ArgumentListExpression argList = args(parameters)
         AnnotationNode joinAnn = findAnnotation(abstractMethodNode, Join)
         if (joinAnn != null) {
-            def joinMap = mapX((joinAnn.getMember('value').text): constX('join'))
+            Expression joinType = joinAnn.getMember('type') ?: constX('join')
+            def joinMap = mapX((joinAnn.getMember('value').text): joinType)
             MatchSpec matchSpec = null
             for (String prefix in getHandledPrefixes()) {
                 matchSpec = buildMatchSpec(prefix, abstractMethodNode.name, parameters.length)
@@ -209,8 +212,9 @@ class FindAllByImplementer extends AbstractArrayOrIterableResultImplementer impl
             if (matchSpec != null && parameters.length > matchSpec.requiredArguments &&
                     isSubclassOfOrImplementsInterface(parameters[-1].type, Map.name)) {
                 Expression options = elvisX(varX(parameters[-1]), mapX([:]))
-                Expression fetch = castX(ClassHelper.MAP_TYPE,
-                        elvisX(callX(options, 'get', args(constX('fetch'))), mapX([:])))
+                Expression fetchValue = callX(options, 'get', args(constX('fetch')))
+                Expression fetch = ternaryX(isInstanceOfX(fetchValue, ClassHelper.MAP_TYPE),
+                        castX(ClassHelper.MAP_TYPE, fetchValue), mapX([:]))
                 argList.expressions.set(parameters.length - 1,
                         callX(options, 'plus', args(mapX(fetch: callX(fetch, 'plus', args(joinMap))))))
             }
