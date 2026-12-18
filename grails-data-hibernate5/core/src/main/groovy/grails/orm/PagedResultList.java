@@ -141,7 +141,8 @@ public class PagedResultList extends grails.gorm.PagedResultList {
         grouped.setProjection(projection);
         // the query cache keys a result on the grouped query, which holds the groups of an unpaged list, not their number
         grouped.setCacheable(false);
-        SessionImplementor implementor = (SessionImplementor) session;
+        // a session that a decorator wraps (SessionDelegatorBaseImpl) is not an EventSource: the loader and the flush use the session it wraps
+        SessionImplementor implementor = (SessionImplementor) session.unwrap(Session.class);
         SessionFactoryImplementor factory = implementor.getFactory();
         String rootName = grouped.getEntityOrClassName();
         CriteriaLoader loader = new GroupCountLoader(persister, factory, grouped, rootName, implementor.getLoadQueryInfluencers());
@@ -156,12 +157,16 @@ public class PagedResultList extends grails.gorm.PagedResultList {
             // SessionImpl.autoFlushIfRequired flushes only inside a transaction: outside one, a query writes nothing
             if (implementor.isTransactionInProgress()) {
                 factory.getServiceRegistry().getService(EventListenerRegistry.class).getEventListenerGroup(EventType.AUTO_FLUSH)
-                        .fireEventOnEachListener(new AutoFlushEvent(loader.getQuerySpaces(), (EventSource) session), AutoFlushEventListener::onAutoFlush);
+                        .fireEventOnEachListener(new AutoFlushEvent(loader.getQuerySpaces(), (EventSource) implementor), AutoFlushEventListener::onAutoFlush);
             }
             counted = loader.list(implementor);
         }
         finally {
             implementor.setHibernateFlushMode(previousFlushMode);
+            // SessionImpl.list ends each operation as this does: outside a transaction the connection goes back as the connection handling mode says
+            if (!implementor.isTransactionInProgress()) {
+                implementor.getJdbcCoordinator().afterTransaction();
+            }
         }
         return ((Number) counted.get(0)).intValue();
     }
