@@ -1939,6 +1939,17 @@ Since 8.0.0, work started during a request, such as `task { }`, a subscriber of 
 
 Apply this part when the application is on Grails 7 or on Grails 8.0.0, 8.0.1 or 8.0.2.
 
+## Log4j 2.25.6: a new serialized form of log events and messages
+
+Grails 8.0.3 manages Log4j 2.25.6 through Spring Boot 4.1.4 (up from 2.25.5 in Grails 8.0.1 and 8.0.2), which changes the `serialVersionUID` of `ParameterizedMessage`, `ObjectArrayMessage` and `SortedArrayStringMap`, the map that holds the data of a `MapMessage` such as `StringMapMessage` and the context data of a `Log4jLogEvent`. An object serialized by Log4j 2.25.5 or earlier that contains any of these classes cannot be deserialized by 2.25.6, and the other way around (`InvalidClassException`); this includes every `Log4jLogEvent`, whatever its message. A `SimpleMessage` or an `ObjectMessage` serialized on its own is read by both versions. Normal logging with the default setup of a Grails application, through Logback, `log4j-api` and `log4j-to-slf4j`, serializes nothing and is not affected on its own.
+
+- Regardless of the logging backend (including when only `log4j-api` is on the classpath), search application code for an `ObjectOutputStream` or `ObjectInputStream` that directly writes or reads affected `log4j-api` types (such as `ParameterizedMessage`, `ObjectArrayMessage`, `MapMessage`, `StringMapMessage` or `SortedArrayStringMap`), for example to a file, a database, a cache or a message queue, or over a socket to another JVM.
+- Check whether `log4j-core` is on the application's runtime classpath, for example through `spring-boot-starter-log4j2`. Only when `log4j-core` is present, also search Log4j configuration files, such as `log4j2.xml` or `log4j2-spring.xml`, for `SerializedLayout` (for example with `SocketAppender`), and search code for Java serialization of `LogEvent` instances.
+- Compare the resolved Log4j dependencies before and after the upgrade and check the format of stored and queued objects. Skip the remaining migration steps if all producers, consumers and existing payloads already use compatible serialized forms (for example, if the resolved Log4j artifacts do not cross between 2.25.5 or earlier and 2.25.6, or only standalone compatible messages such as `SimpleMessage` or `ObjectMessage` are serialized).
+- Otherwise, upgrade the applications that serialize affected objects together with those that deserialize them.
+- Before the upgrade, let the applications that deserialize them process the affected events and messages still queued, or delete those. Read stored serialized graphs containing affected classes that are still needed with Log4j 2.25.5 or earlier, for example to write them out with a text or JSON layout.
+- No Grails setting keeps the previous form.
+
 ## Jackson 2.23 and 3.3: overlong UTF-8 in JSON
 
 - Jackson 2.23.1 and 3.3.1 fail on JSON bytes that encode a character in more bytes than UTF-8 allows, such as `C0 AF` for `/`, or a code point above `U+10FFFF`. Jackson 2.22.4 and 3.2.4, which Grails 8.0.1 and 8.0.2 manage, read them in a string value; in a property name Jackson 2.22.4 read them too, and Jackson 3.2.4 already failed with a `StreamReadException`. Only JSON that the application reads with Jackson, with a mapper of its own, the `JsonMapper` that Spring Boot configures, or through a library, is affected. Grails binds JSON requests with a parser of its own.
