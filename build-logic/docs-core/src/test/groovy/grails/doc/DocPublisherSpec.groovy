@@ -310,7 +310,7 @@ class DocPublisherSpec extends Specification {
         and: 'a heading deeper than Asciidoctor numbers stays unnumbered'
         html.contains('<h5 id="_required_actions">Required Actions</h5>')
 
-        where:
+        where: 'a section is rendered once, and its chapter page and the single-page guide hold the same HTML, so the other sections are checked on their own page'
         page << ['pages/numberedChild.html', 'second.html', 'single.html']
     }
 
@@ -333,9 +333,9 @@ class DocPublisherSpec extends Specification {
         page << ['Tags/numbered.html', 'Tags/numberedWithAttribute.html']
     }
 
-    void 'keeps the letter Asciidoctor gives the appendix of #section on #page'() {
+    void 'keeps the letter Asciidoctor gives the appendix of #section'() {
         when:
-        String html = new File(guideDir, page).text
+        String html = new File(guideDir, "pages/${section}.html").text
 
         then: 'the appendix, the reference to it and the heading below it read as they do without a section number'
         html.contains(appendix)
@@ -343,7 +343,7 @@ class DocPublisherSpec extends Specification {
         html.contains(child)
 
         where: 'the sections number their headings with references showing numbers, do not number them, and number them with references showing titles'
-        [section, appendix, reference, child, page] << onEveryPage([
+        [section, appendix, reference, child] << [
             ['numberedAppendix',
              '<h2 id="numberedDetails">Appendix A: Numbered Details</h2>',
              '<p>See <a href="#numberedDetails">Appendix A</a>.</p>',
@@ -356,12 +356,12 @@ class DocPublisherSpec extends Specification {
              '<h2 id="titledDetails">Appendix A: Titled Details</h2>',
              '<p>See <a href="#titledDetails">Titled Details</a>.</p>',
              '<h3 id="_titled_details_child">A.1. Titled Details Child</h3>'],
-        ])
+        ]
     }
 
-    void 'keeps in a heading of #section the number its reference had before the section number was added on #page'() {
+    void 'keeps in a heading of #section the number its reference had before the section number was added'() {
         when:
-        String html = new File(guideDir, page).text
+        String html = new File(guideDir, "pages/${section}.html").text
 
         then: 'the referenced heading and a reference to it in a paragraph are numbered within section 4'
         html.contains(target)
@@ -371,7 +371,7 @@ class DocPublisherSpec extends Specification {
         html.contains(heading)
 
         where: 'the sections show the number, the number and the title, and the title in references'
-        [section, target, heading, reference, page] << onEveryPage([
+        [section, target, heading, reference] << [
             ['shortReference',
              '<h2 id="shortTarget">4.5.1. Short Target</h2>',
              '<h2 id="_based_on_section_1">4.5.2. Based on <a href="#shortTarget">Section 1</a></h2>',
@@ -384,7 +384,7 @@ class DocPublisherSpec extends Specification {
              '<h2 id="titledTarget">4.7.1. Titled Target</h2>',
              '<h2 id="_based_on_titled_target">4.7.2. Based on <a href="#titledTarget">Titled Target</a></h2>',
              '<p>See <a href="#titledTarget">Titled Target</a>.</p>'],
-        ])
+        ]
     }
 
     void 'numbers the first numbered heading of a section that has sub-sections like its first sub-section on #page'() {
@@ -397,15 +397,5 @@ class DocPublisherSpec extends Specification {
 
         where:
         page << ['fourth.html', 'single.html']
-    }
-
-    /**
-     * Each row once for the page of the section named in its first column, for the chapter page and for the
-     * single-page guide, with the page as its last column.
-     */
-    private static List<List<String>> onEveryPage(List<List<String>> rows) {
-        rows.collectMany { List<String> row ->
-            ["pages/${row[0]}.html".toString(), 'fourth.html', 'single.html'].collect { String page -> row + page }
-        }
     }
 }
