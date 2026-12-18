@@ -65,6 +65,8 @@ class NestedAliasPathScopeHibernateSpec extends GrailsDataTckSpec<GrailsDataHibe
         'a one-level alias of a sibling subquery and a later local map' | 'throws HibernateException' || 'throws HibernateException' | { -> Team.where { exists(Club.where { def c = Club; name == 'Arsenal' }.property('id')); exists(Club.where { Map c = [name: 'Arsenal']; name == c.name }.property('id')) }.list() }
         'a finder on a query with an alias and a this-qualified restriction' | ['Arsenal First Team'] || ['Arsenal First Team'] | { -> Team.where { def t = Team; eq('this.name', 'Arsenal First Team') }.findAllByNameLike('%') }
         'a finder on a query with an alias named like a generated association alias' | ['Arsenal First Team'] || ['Arsenal First Team'] | { -> Team.where { def club_alias0 = Team; club.name == 'Arsenal' }.findAllByNameLike('%') }
+        'a finder on a comparison with an aggregate subquery of the alias' | 'throws HibernateException' || 'throws HibernateException' | { -> Team.where { def t = Team; id > max('id').of { club == t.club } }.findAllByNameLike('%') }
+        'a finder on a gtAll subquery of the alias'    | 'throws ClassCastException' || 'throws ClassCastException' | { -> Team.where { def t = Team; gtAll('id', Team.where { club == t.club }.property('id')) }.findAllByNameLike('%') }
         'a finder on a query that compares through its alias' | ['Arsenal First Team'] || ['Arsenal First Team'] | { -> Team.where { def t = Team; exists(Club.where { def c = Club; c.id == t.club.id && name == 'Arsenal' }.property('id')) }.findAllByName('Arsenal First Team') }
     }
 

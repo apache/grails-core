@@ -591,7 +591,7 @@ public abstract class DynamicFinder extends AbstractFinder implements QueryBuild
      */
     /**
      * Creates the query of a finder called on a where query: with the root alias the where query declares, when the session can
-     * give a query one, so that a comparison with that alias in a subquery of the where query finds it.
+     * give a query one, so that a comparison with that alias in an exists, notExists, in or notIn subquery of the where query finds it.
      */
     static Query createQuery(Session session, Class<?> clazz, DynamicFinderInvocation invocation) {
         DetachedCriteria detachedCriteria = invocation.getDetachedCriteria();
@@ -603,8 +603,12 @@ public abstract class DynamicFinder extends AbstractFinder implements QueryBuild
     }
 
     /**
-     * Whether a criterion of the criteria, or of one of its subqueries, names a property through the alias of the
-     * queried class. Only then does the query take the alias as its root: a root alias replaces the implicit
+     * Whether a criterion of the criteria, or of one of its exists, notExists, in or notIn subqueries, names a property
+     * through the alias of the queried class. The subquery of an aggregate or of a comparison with a subquery is not
+     * searched: it builds no SQL root of its own, so with the alias as the root of the query its correlation becomes a
+     * comparison of the row with itself, and a finder on such a query is left as 7.0.x had it.
+     * <p>
+     * Only a query that compares through the alias takes it as its root: a root alias replaces the implicit
      * <code>this</code> that a restriction of the criteria may name, so a query that nothing correlates to keeps it.
      */
     private static boolean refersToAlias(List<? extends Query.Criterion> criteria, String prefix) {
@@ -639,9 +643,6 @@ public abstract class DynamicFinder extends AbstractFinder implements QueryBuild
             }
             else if (criterion instanceof Query.In && ((Query.In) criterion).getSubquery() != null) {
                 nested = ((Query.In) criterion).getSubquery().getCriteria();
-            }
-            else if (criterion instanceof Query.PropertyCriterion && ((Query.PropertyCriterion) criterion).getValue() instanceof QueryableCriteria) {
-                nested = ((QueryableCriteria<?>) ((Query.PropertyCriterion) criterion).getValue()).getCriteria();
             }
             if (refersToAlias(nested, prefix)) {
                 return true;
