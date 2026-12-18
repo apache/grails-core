@@ -23,6 +23,8 @@ import java.lang.annotation.Repeatable
 import java.lang.annotation.Retention
 import java.lang.annotation.RetentionPolicy
 import java.lang.annotation.Target
+import java.util.concurrent.atomic.AtomicInteger
+import java.util.function.Predicate
 
 import org.springframework.beans.factory.BeanFactory
 import org.springframework.beans.factory.BeanFactoryAware
@@ -1952,5 +1954,978 @@ class NestedImportAwareConfigPrecedenceSpec extends Specification implements Gra
         applicationContext.getBean('ownAwareNamed') instanceof StringBuilder
         applicationContext.getBean('processOwnAware') == "from-nested-aware:${NestedImportAwareConfigPrecedenceSpec.name}"
         applicationContext.getBeanNamesForType(OwnAwareConfig).length == 1
+    }
+}
+
+// --- Regression coverage for shared selector execution count, custom DeferredImportSelector.Group,
+//     and fallback ordering when a conditional trait is skipped ---
+
+class CountingSelectorBean {
+}
+
+class CountingSelectorRegistrar implements ImportBeanDefinitionRegistrar {
+
+    private static final AtomicInteger REG_COUNT = new AtomicInteger()
+
+    @Override
+    void registerBeanDefinitions(AnnotationMetadata metadata, BeanDefinitionRegistry registry) {
+        registry.registerBeanDefinition("countingSelBean${REG_COUNT.incrementAndGet()}".toString(),
+                new RootBeanDefinition(CountingSelectorBean))
+    }
+}
+
+class CountingActiveProfileSelector implements ImportSelector {
+
+    static final AtomicInteger CALLS = new AtomicInteger()
+
+    @Override
+    String[] selectImports(AnnotationMetadata importingClassMetadata) {
+        CALLS.incrementAndGet()
+        [CountingSelectorRegistrar.name] as String[]
+    }
+}
+
+@Profile('!never-active-counting')
+@Import(CountingActiveProfileSelector)
+trait CountingActiveProfileSelectorTrait {
+}
+
+@Import(CountingActiveProfileSelector)
+class SharedSelectorRunsOnceWithActiveProfileSpec extends Specification
+        implements GrailsUnitTest, CountingActiveProfileSelectorTrait {
+
+    void "a shared ImportSelector on an active @Profile trait and spec executes selectImports once"() {
+        expect:
+        applicationContext.getBeanNamesForType(CountingSelectorBean).length == 1
+        CountingActiveProfileSelector.CALLS.get() == 1
+    }
+}
+
+class CountingMissingBeanSelectorBean {
+}
+
+class CountingMissingBeanSelectorRegistrar implements ImportBeanDefinitionRegistrar {
+
+    private static final AtomicInteger REG_COUNT = new AtomicInteger()
+
+    @Override
+    void registerBeanDefinitions(AnnotationMetadata metadata, BeanDefinitionRegistry registry) {
+        registry.registerBeanDefinition("countingMissingSelBean${REG_COUNT.incrementAndGet()}".toString(),
+                new RootBeanDefinition(CountingMissingBeanSelectorBean))
+    }
+}
+
+class CountingMissingBeanSelector implements ImportSelector {
+
+    static final AtomicInteger CALLS = new AtomicInteger()
+
+    @Override
+    String[] selectImports(AnnotationMetadata importingClassMetadata) {
+        CALLS.incrementAndGet()
+        [CountingMissingBeanSelectorRegistrar.name] as String[]
+    }
+}
+
+@ConditionalOnMissingBean(name = 'unrelatedMissingBeanCountingSel')
+@Import(CountingMissingBeanSelector)
+trait CountingMissingBeanSelectorTrait {
+}
+
+@Import(CountingMissingBeanSelector)
+class SharedSelectorRunsOnceWithConditionalOnMissingBeanSpec extends Specification
+        implements GrailsUnitTest, CountingMissingBeanSelectorTrait {
+
+    void "a shared ImportSelector on an active @ConditionalOnMissingBean trait and spec executes selectImports once"() {
+        expect:
+        applicationContext.getBeanNamesForType(CountingMissingBeanSelectorBean).length == 1
+        CountingMissingBeanSelector.CALLS.get() == 1
+    }
+}
+
+class GroupedDeferredMarker {
+}
+
+class GroupedDeferredRegistrar implements ImportBeanDefinitionRegistrar {
+
+    private static final AtomicInteger REG_COUNT = new AtomicInteger()
+
+    @Override
+    void registerBeanDefinitions(AnnotationMetadata metadata, BeanDefinitionRegistry registry) {
+        registry.registerBeanDefinition("groupedDeferredMarker${REG_COUNT.incrementAndGet()}".toString(),
+                new RootBeanDefinition(GroupedDeferredMarker))
+    }
+}
+
+class SharedGroupedDeferredSelector implements DeferredImportSelector {
+
+    static final AtomicInteger GROUP_PROCESS_CALLS = new AtomicInteger()
+
+    @Override
+    String[] selectImports(AnnotationMetadata importingClassMetadata) {
+        [GroupedDeferredRegistrar.name] as String[]
+    }
+
+    @Override
+    Class<? extends DeferredImportSelector.Group> getImportGroup() {
+        SharedGroup
+    }
+
+    static class SharedGroup implements DeferredImportSelector.Group {
+
+        private final List<DeferredImportSelector.Group.Entry> entries = []
+
+        @Override
+        void process(AnnotationMetadata metadata, DeferredImportSelector selector) {
+            GROUP_PROCESS_CALLS.incrementAndGet()
+            for (String name : selector.selectImports(metadata)) {
+                entries.add(new DeferredImportSelector.Group.Entry(metadata, name))
+            }
+        }
+
+        @Override
+        Iterable<DeferredImportSelector.Group.Entry> selectImports() {
+            entries
+        }
+    }
+}
+
+@ConditionalOnMissingBean(name = 'unrelatedMissingBeanGroupedDeferred')
+@Import(SharedGroupedDeferredSelector)
+trait ActiveConditionalGroupedDeferredTrait {
+}
+
+@Import(SharedGroupedDeferredSelector)
+class SharedGroupedDeferredSelectorRunsOnceSpec extends Specification
+        implements GrailsUnitTest, ActiveConditionalGroupedDeferredTrait {
+
+    void "a shared DeferredImportSelector with a custom Group runs once when an active conditional trait and spec both import it"() {
+        expect:
+        applicationContext.getBeanNamesForType(GroupedDeferredMarker).length == 1
+        SharedGroupedDeferredSelector.GROUP_PROCESS_CALLS.get() == 1
+    }
+}
+
+@Configuration
+class FallbackDefaultNamedConfig {
+
+    @Bean
+    StringBuilder fallbackOrderedNamed() { new StringBuilder('from-shared-selector') }
+}
+
+@Configuration
+class FallbackCustomNamedConfig {
+
+    @Bean
+    StringBuffer fallbackOrderedNamed() { new StringBuffer('from-later-sibling') }
+}
+
+class FallbackOrderedSharedSelector implements ImportSelector {
+
+    @Override
+    String[] selectImports(AnnotationMetadata importingClassMetadata) {
+        [FallbackDefaultNamedConfig.name] as String[]
+    }
+}
+
+@ConditionalOnBean(name = 'missingForFallbackOrderedSelector')
+@Import(FallbackOrderedSharedSelector)
+trait SkippedFallbackOrderedSelectorTrait {
+}
+
+@Import([FallbackOrderedSharedSelector, FallbackCustomNamedConfig])
+class SkippedTraitFallbackPreservesSiblingDeclarationOrderSpec extends Specification
+        implements GrailsUnitTest, SkippedFallbackOrderedSelectorTrait {
+
+    void "when a skipped conditional trait defers a shared selector to the spec, later sibling imports still override it"() {
+        expect:
+        applicationContext.getBean('fallbackOrderedNamed') instanceof StringBuffer
+        applicationContext.getBean('fallbackOrderedNamed').toString() == 'from-later-sibling'
+    }
+}
+
+// --- Regression coverage for DeferredImportSelector reaching nested @Configuration and Own with @Import ---
+
+@Configuration
+class DeferredConflictingFromImportConfig {
+
+    @Bean
+    StringBuffer deferredOwnNamed() { new StringBuffer('from-import') }
+}
+
+class DeferredSelectNestedOwnSelector implements DeferredImportSelector {
+
+    @Override
+    String[] selectImports(AnnotationMetadata importingClassMetadata) {
+        [NestedConfigReachedViaDeferredSelectorSpec.OwnConfig.name] as String[]
+    }
+}
+
+class OwnConfigCountingImportRegistrar implements ImportBeanDefinitionRegistrar {
+
+    static final AtomicInteger CALLS = new AtomicInteger()
+
+    @Override
+    void registerBeanDefinitions(AnnotationMetadata metadata, BeanDefinitionRegistry registry) {
+        CALLS.incrementAndGet()
+        registry.registerBeanDefinition("ownImportedMarker${CALLS.get()}".toString(), new RootBeanDefinition(String))
+    }
+}
+
+@Import([DeferredSelectNestedOwnSelector, DeferredConflictingFromImportConfig])
+class NestedConfigReachedViaDeferredSelectorSpec extends Specification implements GrailsUnitTest {
+
+    @Configuration
+    @Import(OwnConfigCountingImportRegistrar)
+    static class OwnConfig {
+
+        @Bean
+        StringBuilder deferredOwnNamed() { new StringBuilder('from-nested-deferred') }
+
+        @Bean
+        String processDeferredOwn(StringBuilder deferredOwnNamed) {
+            deferredOwnNamed.toString()
+        }
+    }
+
+    void "a nested @Configuration returned by a DeferredImportSelector retains nested override precedence and runs its own @Import once"() {
+        expect:
+        applicationContext.getBean('deferredOwnNamed') instanceof StringBuilder
+        applicationContext.getBean('processDeferredOwn') == 'from-nested-deferred'
+        applicationContext.getBeanNamesForType(OwnConfig).length == 1
+        OwnConfigCountingImportRegistrar.CALLS.get() == 1
+    }
+}
+
+// --- Regression coverage for Wrapper @Configuration @Import(Spec.Own) ---
+
+class WrapperOwnMarker {
+}
+
+@Configuration
+@Import(WrapperImportingNestedConfigSpec.Own)
+class WrapperImportingOwnConfig {
+}
+
+@Import(WrapperImportingOwnConfig)
+class WrapperImportingNestedConfigSpec extends Specification implements GrailsUnitTest {
+
+    @Configuration
+    static class Own {
+
+        @Bean
+        WrapperOwnMarker wrapperOwnMarker() { new WrapperOwnMarker() }
+    }
+
+    @Configuration
+    static class Consumer {
+
+        @Bean
+        String wrapperOwnResult(WrapperOwnMarker wrapperOwnMarker) {
+            wrapperOwnMarker != null ? 'ok' : 'missing'
+        }
+    }
+
+    void "a wrapper @Configuration importing a nested test @Configuration preserves the nested configuration's @Bean methods"() {
+        expect:
+        applicationContext.getBean('wrapperOwnResult') == 'ok'
+        applicationContext.getBeanNamesForType(Own).length == 1
+    }
+}
+
+// --- Regression coverage for skipped conditional trait + active spec sharing DeferredImportSelector returning Spec.Own ---
+
+class SkippedDeferredOwnMarker {
+}
+
+class SharedDeferredReturningOwnSelector implements DeferredImportSelector {
+
+    @Override
+    String[] selectImports(AnnotationMetadata importingClassMetadata) {
+        [SkippedDeferredSelectorNestedBeansSpec.Own.name] as String[]
+    }
+}
+
+@Target(ElementType.TYPE)
+@Retention(RetentionPolicy.RUNTIME)
+@interface TestImportKey {
+    String value()
+}
+
+@Target(ElementType.TYPE)
+@Retention(RetentionPolicy.RUNTIME)
+@interface TestEnableFlag {
+    String value()
+}
+
+@ConditionalOnBean(name = 'missingForSkippedDeferredOwn')
+@TestImportKey('skipped-trait')
+@Import(SharedDeferredReturningOwnSelector)
+trait SkippedDeferredOwnTrait {
+}
+
+@TestImportKey('active-spec')
+@Import(SharedDeferredReturningOwnSelector)
+class SkippedDeferredSelectorNestedBeansSpec extends Specification
+        implements GrailsUnitTest, SkippedDeferredOwnTrait {
+
+    @Configuration
+    static class Own implements ImportAware {
+
+        String capturedKey
+
+        @Override
+        void setImportMetadata(AnnotationMetadata importMetadata) {
+            this.capturedKey = importMetadata.getAnnotationAttributes(TestImportKey.name)?.get('value') as String
+        }
+
+        @Bean
+        SkippedDeferredOwnMarker skippedDeferredOwnMarker() { new SkippedDeferredOwnMarker() }
+    }
+
+    @Configuration
+    static class Consumer {
+
+        @Bean
+        String skippedDeferredResult(SkippedDeferredOwnMarker skippedDeferredOwnMarker, Own own) {
+            "${skippedDeferredOwnMarker != null}:${own.capturedKey}"
+        }
+    }
+
+    void "a skipped conditional trait sharing a DeferredImportSelector that returns a nested config still registers nested beans with spec metadata"() {
+        expect:
+        applicationContext.getBean('skippedDeferredResult') == 'true:active-spec'
+        applicationContext.getBeanNamesForType(Own).length == 1
+    }
+}
+
+// --- Regression coverage for conditional selector exclusionFilter scoping ---
+
+class EarlierSiblingMarker {
+}
+
+@Configuration
+class NeededSiblingConfig {
+
+    @Bean
+    EarlierSiblingMarker earlierSiblingMarker() { new EarlierSiblingMarker() }
+}
+
+class ExcludingEarlierSiblingSelector implements ImportSelector {
+
+    @Override
+    String[] selectImports(AnnotationMetadata importingClassMetadata) {
+        new String[0]
+    }
+
+    @Override
+    Predicate<String> getExclusionFilter() {
+        { String className -> className == NeededSiblingConfig.name } as Predicate<String>
+    }
+}
+
+@Profile('!never-sibling-exclusion')
+@Import([NeededSiblingConfig, ExcludingEarlierSiblingSelector])
+class ActiveProfileSelectorExclusionFilterScopingSpec extends Specification implements GrailsUnitTest {
+
+    @Configuration
+    static class Consumer {
+
+        @Bean
+        String checkSibling(EarlierSiblingMarker marker) {
+            marker != null ? 'present' : 'missing'
+        }
+    }
+
+    void "an active @Profile selector's exclusionFilter does not remove an earlier explicit sibling import"() {
+        expect:
+        applicationContext.getBean('checkSibling') == 'present'
+    }
+}
+
+@ConditionalOnMissingBean(name = 'unrelatedMissingForSiblingExclusion')
+@Import([NeededSiblingConfig, ExcludingEarlierSiblingSelector])
+class ConditionalOnMissingBeanSelectorExclusionFilterScopingSpec extends Specification implements GrailsUnitTest {
+
+    @Configuration
+    static class Consumer {
+
+        @Bean
+        String checkSibling(EarlierSiblingMarker marker) {
+            marker != null ? 'present' : 'missing'
+        }
+    }
+
+    void "a @ConditionalOnMissingBean selector's exclusionFilter does not remove an earlier explicit sibling import"() {
+        expect:
+        applicationContext.getBean('checkSibling') == 'present'
+    }
+}
+
+// --- Regression coverage for nested selector exclusionFilter propagating to transitive configuration imports ---
+
+class TransitiveExclusionMarker {
+
+    final String origin
+
+    TransitiveExclusionMarker(String origin) {
+        this.origin = origin
+    }
+}
+
+@Configuration
+class ExcludedLeafConfig {
+
+    @Bean
+    TransitiveExclusionMarker leafMarker() { new TransitiveExclusionMarker('leaf') }
+}
+
+class LeafImportingSelector implements ImportSelector {
+
+    @Override
+    String[] selectImports(AnnotationMetadata importingClassMetadata) {
+        [ExcludedLeafConfig.name] as String[]
+    }
+}
+
+@Configuration
+@Import(LeafImportingSelector)
+class BundleImportingLeafSelectorConfig {
+}
+
+class InnerExcludingLeafSelector implements ImportSelector {
+
+    @Override
+    String[] selectImports(AnnotationMetadata importingClassMetadata) {
+        [BundleImportingLeafSelectorConfig.name] as String[]
+    }
+
+    @Override
+    Predicate<String> getExclusionFilter() {
+        { String className -> className == ExcludedLeafConfig.name } as Predicate<String>
+    }
+}
+
+class OuterDelegatingToInnerSelector implements ImportSelector {
+
+    @Override
+    String[] selectImports(AnnotationMetadata importingClassMetadata) {
+        [InnerExcludingLeafSelector.name] as String[]
+    }
+}
+
+@Profile('!never-nested-exclusion')
+@Import(OuterDelegatingToInnerSelector)
+class NestedSelectorExclusionFilterTransitiveSpec extends Specification implements GrailsUnitTest {
+
+    @Configuration
+    static class OwnMarkerConfig {
+
+        @Bean
+        TransitiveExclusionMarker ownMarker() { new TransitiveExclusionMarker('own') }
+
+        @Bean
+        String checkSingleMarker(TransitiveExclusionMarker marker) {
+            marker.origin
+        }
+    }
+
+    void "a nested selector's exclusionFilter still applies to transitive imports of a selected configuration"() {
+        expect:
+        applicationContext.getBean('checkSingleMarker') == 'own'
+        applicationContext.getBeanNamesForType(TransitiveExclusionMarker).length == 1
+    }
+}
+
+@ConditionalOnMissingBean(name = 'unrelatedMissingForNestedExclusion')
+@Import(OuterDelegatingToInnerSelector)
+class ConditionalNestedSelectorExclusionFilterTransitiveSpec extends Specification implements GrailsUnitTest {
+
+    @Configuration
+    static class OwnMarkerConfig {
+
+        @Bean
+        TransitiveExclusionMarker ownMarker() { new TransitiveExclusionMarker('own') }
+
+        @Bean
+        String checkSingleMarker(TransitiveExclusionMarker marker) {
+            marker.origin
+        }
+    }
+
+    void "a nested selector's exclusionFilter under @ConditionalOnMissingBean applies to transitive configuration imports"() {
+        expect:
+        applicationContext.getBean('checkSingleMarker') == 'own'
+        applicationContext.getBeanNamesForType(TransitiveExclusionMarker).length == 1
+    }
+}
+
+// --- Regression coverage for imported nested @Configuration that also implements BeanRegistrar / ImportSelector ---
+
+class DualCallbackMarker {
+
+    final String detail
+
+    DualCallbackMarker(String detail) {
+        this.detail = detail
+    }
+}
+
+@TestImportKey('dual-bean-registrar')
+@Import(NestedConfigImplementingBeanRegistrarSpec.Own)
+class NestedConfigImplementingBeanRegistrarSpec extends Specification implements GrailsUnitTest {
+
+    @Configuration
+    static class Own implements BeanRegistrar, ImportAware {
+
+        private AnnotationMetadata importMetadata
+
+        @Override
+        void setImportMetadata(AnnotationMetadata importMetadata) {
+            this.importMetadata = importMetadata
+        }
+
+        @Override
+        void register(BeanRegistry registry, Environment env) {
+            String key = importMetadata?.getAnnotationAttributes(TestImportKey.name)?.get('value') as String
+            registry.registerBean('dualRegistrarMarker', DualCallbackMarker) { spec ->
+                spec.supplier { new DualCallbackMarker(key) }
+            }
+        }
+
+        @Bean
+        String ownConfigMethod() { 'from-own-bean-method' }
+    }
+
+    @Configuration
+    static class Consumer {
+
+        @Bean
+        String checkDual(DualCallbackMarker marker, String ownConfigMethod) {
+            "${marker.detail}:${ownConfigMethod}"
+        }
+    }
+
+    void "a nested @Configuration that also implements BeanRegistrar and ImportAware executes both its registrar and its @Bean methods"() {
+        expect:
+        applicationContext.getBean('checkDual') == 'dual-bean-registrar:from-own-bean-method'
+    }
+}
+
+class DualSelectorProducedRegistrar implements ImportBeanDefinitionRegistrar {
+
+    @Override
+    void registerBeanDefinitions(AnnotationMetadata metadata, BeanDefinitionRegistry registry) {
+        String key = metadata.getAnnotationAttributes(TestImportKey.name)?.get('value') as String
+        RootBeanDefinition defn = new RootBeanDefinition(DualCallbackMarker)
+        defn.constructorArgumentValues.addGenericArgumentValue(key)
+        registry.registerBeanDefinition('dualSelectorMarker', defn)
+    }
+}
+
+@TestImportKey('dual-import-selector')
+@Import(NestedConfigImplementingImportSelectorSpec.Own)
+class NestedConfigImplementingImportSelectorSpec extends Specification implements GrailsUnitTest {
+
+    @Configuration
+    static class Own implements ImportSelector {
+
+        @Override
+        String[] selectImports(AnnotationMetadata importingClassMetadata) {
+            [DualSelectorProducedRegistrar.name] as String[]
+        }
+
+        @Bean
+        String ownSelectorConfigMethod() { 'from-selector-own-bean' }
+    }
+
+    @Configuration
+    static class Consumer {
+
+        @Bean
+        String checkDualSelector(DualCallbackMarker marker, String ownSelectorConfigMethod) {
+            "${marker.detail}:${ownSelectorConfigMethod}"
+        }
+    }
+
+    void "a nested @Configuration that also implements ImportSelector executes both selectImports and its @Bean methods"() {
+        expect:
+        applicationContext.getBean('checkDualSelector') == 'dual-import-selector:from-selector-own-bean'
+    }
+}
+
+// --- Regression coverage for EnvironmentAware before ImportAware and single ImportAware invocation ---
+
+@TestImportKey('spec-env-aware')
+@Import(EnvironmentAwareBeforeImportAwareSpec.Own)
+class EnvironmentAwareBeforeImportAwareSpec extends Specification implements GrailsUnitTest {
+
+    @Configuration
+    static class Own implements EnvironmentAware, ImportAware {
+
+        private Environment environment
+        final AtomicInteger importMetadataCalls = new AtomicInteger()
+        String observedAtImportMetadata
+
+        @Override
+        void setEnvironment(Environment environment) {
+            this.environment = environment
+        }
+
+        @Override
+        void setImportMetadata(AnnotationMetadata importMetadata) {
+            importMetadataCalls.incrementAndGet()
+            if (environment == null) {
+                throw new NullPointerException('EnvironmentAware must run before ImportAware')
+            }
+            String key = importMetadata.getAnnotationAttributes(TestImportKey.name)?.get('value') as String
+            this.observedAtImportMetadata = "env-ready:${key}"
+        }
+    }
+
+    void "ImportAware receives metadata after EnvironmentAware and only once"() {
+        given:
+        Own own = applicationContext.getBean(Own)
+
+        expect:
+        own.observedAtImportMetadata == 'env-ready:spec-env-aware'
+        own.importMetadataCalls.get() == 1
+    }
+}
+
+@TestImportKey('outer-spec')
+@Import(NestedAlsoImportsAwareConfigSpec.Own)
+class NestedAlsoImportsAwareConfigSpec extends Specification implements GrailsUnitTest {
+
+    @Configuration
+    static class Own implements EnvironmentAware, ImportAware {
+
+        private Environment environment
+        final AtomicInteger importMetadataCalls = new AtomicInteger()
+        String observedKey
+
+        @Override
+        void setEnvironment(Environment environment) {
+            this.environment = environment
+        }
+
+        @Override
+        void setImportMetadata(AnnotationMetadata importMetadata) {
+            importMetadataCalls.incrementAndGet()
+            if (environment == null) {
+                throw new NullPointerException('EnvironmentAware must run before ImportAware')
+            }
+            this.observedKey = importMetadata.getAnnotationAttributes(TestImportKey.name)?.get('value') as String
+        }
+    }
+
+    @Configuration
+    @TestImportKey('nested-importer')
+    @Import(Own)
+    static class SecondNested {
+    }
+
+    void "when both the spec and another nested @Configuration import an ImportAware config, setImportMetadata runs once after EnvironmentAware"() {
+        given:
+        Own own = applicationContext.getBean(Own)
+
+        expect:
+        own.importMetadataCalls.get() == 1
+        own.observedKey == 'nested-importer'
+    }
+}
+
+// --- Regression coverage for transitively selected ImportAware config receiving Wrapper metadata ---
+
+class WrapperSelectingOwnSelector implements ImportSelector {
+
+    @Override
+    String[] selectImports(AnnotationMetadata importingClassMetadata) {
+        [TransitiveWrapperImportAwareSpec.Own.name] as String[]
+    }
+}
+
+@Configuration
+@TestImportKey('wrapper')
+@Import(WrapperSelectingOwnSelector)
+class TransitiveImportAwareWrapper {
+}
+
+@Import(TransitiveImportAwareWrapper)
+class TransitiveWrapperImportAwareSpec extends Specification implements GrailsUnitTest {
+
+    @Configuration
+    static class Own implements ImportAware {
+
+        String capturedKey
+
+        @Override
+        void setImportMetadata(AnnotationMetadata importMetadata) {
+            this.capturedKey = importMetadata.getAnnotationAttributes(TestImportKey.name).get('value') as String
+        }
+    }
+
+    void "a transitively selected ImportAware nested config receives its selecting wrapper's metadata"() {
+        expect:
+        applicationContext.getBean(Own).capturedKey == 'wrapper'
+    }
+}
+
+class ProfileWrapperSelectingOwnSelector implements ImportSelector {
+
+    @Override
+    String[] selectImports(AnnotationMetadata importingClassMetadata) {
+        [ActiveProfileTransitiveWrapperImportAwareSpec.Own.name] as String[]
+    }
+}
+
+@Configuration
+@TestImportKey('profile-wrapper')
+@Import(ProfileWrapperSelectingOwnSelector)
+class ProfileTransitiveImportAwareWrapper {
+}
+
+@Profile('!never-transitive-aware')
+@Import(ProfileTransitiveImportAwareWrapper)
+class ActiveProfileTransitiveWrapperImportAwareSpec extends Specification implements GrailsUnitTest {
+
+    @Configuration
+    static class Own implements ImportAware {
+
+        String capturedKey
+
+        @Override
+        void setImportMetadata(AnnotationMetadata importMetadata) {
+            this.capturedKey = importMetadata.getAnnotationAttributes(TestImportKey.name).get('value') as String
+        }
+    }
+
+    void "under an active @Profile, a transitively selected ImportAware nested config still receives its wrapper's metadata"() {
+        expect:
+        applicationContext.getBean(Own).capturedKey == 'profile-wrapper'
+    }
+}
+
+// --- Regression coverage for last-applicable-importer precedence (Spec over Trait, and fallback to Trait when Spec is skipped) ---
+
+@TestImportKey('trait-key')
+@Import(SpecImportAwareOverridesTraitSpec.Own)
+trait TraitImportingOwnDirectly {
+}
+
+@TestEnableFlag('enabled')
+@TestImportKey('spec-key')
+@Import(SpecImportAwareOverridesTraitSpec.Own)
+class SpecImportAwareOverridesTraitSpec extends Specification
+        implements GrailsUnitTest, TraitImportingOwnDirectly {
+
+    @Configuration
+    static class Own implements ImportAware {
+
+        String capturedEnable
+        String capturedKey
+
+        @Override
+        void setImportMetadata(AnnotationMetadata importMetadata) {
+            this.capturedEnable = importMetadata.getAnnotationAttributes(TestEnableFlag.name).get('value') as String
+            this.capturedKey = importMetadata.getAnnotationAttributes(TestImportKey.name).get('value') as String
+        }
+    }
+
+    void "a specification's later @Import of a nested ImportAware config overrides an earlier trait's import metadata"() {
+        given:
+        Own own = applicationContext.getBean(Own)
+
+        expect:
+        own.capturedEnable == 'enabled'
+        own.capturedKey == 'spec-key'
+    }
+}
+
+@TestImportKey('surviving-trait-key')
+@Import(SkippedSpecImportAwareFallsBackToTraitSpec.Own)
+trait SurvivingTraitImportingOwn {
+}
+
+@ConditionalOnBean(name = 'missingForSkippedSpecImportAware')
+@TestImportKey('skipped-spec-key')
+@Import(SkippedSpecImportAwareFallsBackToTraitSpec.Own)
+class SkippedSpecImportAwareFallsBackToTraitSpec extends Specification
+        implements GrailsUnitTest, SurvivingTraitImportingOwn {
+
+    @Configuration
+    static class Own implements ImportAware {
+
+        String capturedKey
+
+        @Override
+        void setImportMetadata(AnnotationMetadata importMetadata) {
+            this.capturedKey = importMetadata.getAnnotationAttributes(TestImportKey.name).get('value') as String
+        }
+    }
+
+    void "when a specification's later conditional @Import is skipped, a nested ImportAware config receives the surviving trait's metadata"() {
+        expect:
+        applicationContext.getBean(Own).capturedKey == 'surviving-trait-key'
+    }
+}
+
+// --- Regression coverage for full interfaceNames, superClassName, and method metadata on import callbacks ---
+
+@Target(ElementType.METHOD)
+@Retention(RetentionPolicy.RUNTIME)
+@interface CallbackFlagMethod {
+}
+
+interface CustomMarkerInterface {
+}
+
+abstract class BaseMetadataInspectingSpec extends Specification {
+}
+
+class MetadataFallbackMarker {
+
+    final String origin
+
+    MetadataFallbackMarker(String origin) {
+        this.origin = origin
+    }
+}
+
+@Configuration
+class MetadataMissingFallbackConfig {
+
+    @Bean
+    MetadataFallbackMarker fallbackMarker() { new MetadataFallbackMarker('fallback') }
+}
+
+class FullMetadataCheckingSelector implements ImportSelector {
+
+    @Override
+    String[] selectImports(AnnotationMetadata metadata) {
+        boolean hasCustomInterface = metadata.interfaceNames.contains(CustomMarkerInterface.name)
+        boolean hasExpectedSuperclass = metadata.hasSuperClass() && metadata.superClassName == BaseMetadataInspectingSpec.name
+        boolean hasFlagMethod = metadata.hasAnnotatedMethods(CallbackFlagMethod.name) &&
+                !metadata.getAnnotatedMethods(CallbackFlagMethod.name).isEmpty() &&
+                metadata.declaredMethods.any { it.methodName == 'flaggedSpecMethod' }
+        (hasCustomInterface && hasExpectedSuperclass && hasFlagMethod) ?
+                new String[0] : [MetadataMissingFallbackConfig.name] as String[]
+    }
+}
+
+class FullMetadataCheckingDeferredSelector implements DeferredImportSelector {
+
+    @Override
+    String[] selectImports(AnnotationMetadata metadata) {
+        boolean ok = metadata.interfaceNames.contains(CustomMarkerInterface.name) &&
+                metadata.superClassName == BaseMetadataInspectingSpec.name &&
+                metadata.hasAnnotatedMethods(CallbackFlagMethod.name)
+        ok ? new String[0] : [MetadataMissingFallbackConfig.name] as String[]
+    }
+}
+
+class FullMetadataCheckingRegistrar implements ImportBeanDefinitionRegistrar {
+
+    @Override
+    void registerBeanDefinitions(AnnotationMetadata metadata, BeanDefinitionRegistry registry) {
+        String summary = "${metadata.interfaceNames.contains(CustomMarkerInterface.name)}:" +
+                "${metadata.superClassName == BaseMetadataInspectingSpec.name}:" +
+                "${metadata.hasAnnotatedMethods(CallbackFlagMethod.name)}"
+        RootBeanDefinition defn = new RootBeanDefinition(StringBuilder)
+        defn.constructorArgumentValues.addGenericArgumentValue(summary)
+        registry.registerBeanDefinition('registrarObservedMetadata', defn)
+    }
+}
+
+@Configuration
+class FullMetadataCheckingImportAwareConfig implements ImportAware {
+
+    String observedSummary
+
+    @Override
+    void setImportMetadata(AnnotationMetadata metadata) {
+        this.observedSummary = "${metadata.interfaceNames.contains(CustomMarkerInterface.name)}:" +
+                "${metadata.superClassName == BaseMetadataInspectingSpec.name}:" +
+                "${metadata.hasAnnotatedMethods(CallbackFlagMethod.name)}"
+    }
+}
+
+@Import([
+        FullMetadataCheckingSelector,
+        FullMetadataCheckingDeferredSelector,
+        FullMetadataCheckingRegistrar,
+        FullMetadataCheckingImportAwareConfig
+])
+class FullDeclaringMetadataCallbacksSpec extends BaseMetadataInspectingSpec
+        implements GrailsUnitTest, CustomMarkerInterface {
+
+    @CallbackFlagMethod
+    void flaggedSpecMethod() {
+    }
+
+    @Configuration
+    static class OwnConfig {
+
+        @Bean
+        MetadataFallbackMarker ownMarker() { new MetadataFallbackMarker('own') }
+
+        @Bean
+        String checkSingleMarker(MetadataFallbackMarker marker) {
+            marker.origin
+        }
+    }
+
+    void "import selectors, deferred selectors, registrars, and ImportAware configs receive complete interface, superclass, and method metadata"() {
+        expect:
+        applicationContext.getBean('checkSingleMarker') == 'own'
+        applicationContext.getBeanNamesForType(MetadataFallbackMarker).length == 1
+        applicationContext.getBean('registrarObservedMetadata').toString() == 'true:true:true'
+        applicationContext.getBean(FullMetadataCheckingImportAwareConfig).observedSummary == 'true:true:true'
+    }
+}
+
+// --- Regression coverage for confirmed conditional fallback source not failing on beans it already registered ---
+
+class SelfConditionBean {
+}
+
+class SelfConditionFallbackBean {
+}
+
+@Configuration
+class SelfConditionPrimaryConfig {
+
+    @Bean
+    SelfConditionBean selfConditionBean() { new SelfConditionBean() }
+}
+
+@Configuration
+class SelfConditionFallbackConfig {
+
+    @Bean
+    SelfConditionFallbackBean selfConditionFallbackBean() { new SelfConditionFallbackBean() }
+}
+
+class SelfConditionSharedSelector implements ImportSelector {
+
+    @Override
+    String[] selectImports(AnnotationMetadata metadata) {
+        [SelfConditionFallbackConfig.name] as String[]
+    }
+}
+
+@ConditionalOnBean(name = 'missingForSelfConditionFallback')
+@Import(SelfConditionSharedSelector)
+trait SkippedSelfConditionFallbackTrait {
+}
+
+@ConditionalOnMissingBean(SelfConditionBean)
+@Import([SelfConditionPrimaryConfig, SelfConditionSharedSelector])
+class ConfirmedFallbackDoesNotReevaluateSelfRegisteredConditionSpec extends Specification
+        implements GrailsUnitTest, SkippedSelfConditionFallbackTrait {
+
+    void "a conditional spec whose fallback selector runs in a second pass is not skipped due to beans it registered in pass 1"() {
+        expect:
+        applicationContext.getBean(SelfConditionBean) != null
+        applicationContext.getBean(SelfConditionFallbackBean) != null
     }
 }
