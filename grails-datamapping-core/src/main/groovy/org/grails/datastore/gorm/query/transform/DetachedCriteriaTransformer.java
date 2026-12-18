@@ -1535,8 +1535,8 @@ public class DetachedCriteriaTransformer extends ClassCodeVisitorSupport {
     private ClosureExpression projectionsOnParameter(String functionName, String aggregatePropertyName, VariableScope variableScope, Set<String> alsoReserved, Parameter[] userParameters) {
         boolean userDeclares = userParameters != null && userParameters.length > 0;
         // getProjectionList is declared by AbstractDetachedCriteria, so any criteria that builds the subquery fits the parameter
-        Parameter criteria = userDeclares ? userParameters[0]
-                : new Parameter(ClassHelper.makeWithoutCaching("org.grails.datastore.gorm.query.criteria.AbstractDetachedCriteria"), subqueryParameterName(variableScope, alsoReserved));
+        Parameter criteria = userDeclares ? userParameters[0] :
+                new Parameter(ClassHelper.makeWithoutCaching("org.grails.datastore.gorm.query.criteria.AbstractDetachedCriteria"), subqueryParameterName(variableScope, alsoReserved));
         VariableScope scope = new VariableScope(variableScope);
         scope.putDeclaredVariable(criteria);
         MethodCallExpression projectionList = new MethodCallExpression(new VariableExpression(criteria), "getProjectionList",
