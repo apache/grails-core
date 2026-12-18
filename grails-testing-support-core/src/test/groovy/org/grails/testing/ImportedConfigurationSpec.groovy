@@ -34,10 +34,15 @@ import org.springframework.beans.factory.config.ConfigurableListableBeanFactory
 import org.springframework.beans.factory.support.BeanDefinitionRegistry
 import org.springframework.beans.factory.support.RootBeanDefinition
 import org.springframework.boot.autoconfigure.condition.ConditionalOnBean
+import org.springframework.boot.autoconfigure.condition.ConditionalOnMissingBean
 import org.springframework.boot.context.properties.ConfigurationProperties
 import org.springframework.boot.context.properties.EnableConfigurationProperties
 import org.springframework.context.EnvironmentAware
+import org.springframework.context.ResourceLoaderAware
 import org.springframework.context.annotation.Bean
+import org.springframework.context.annotation.Condition
+import org.springframework.context.annotation.ConditionContext
+import org.springframework.context.annotation.Conditional
 import org.springframework.context.annotation.Configuration
 import org.springframework.context.annotation.DeferredImportSelector
 import org.springframework.context.annotation.Import
@@ -49,6 +54,9 @@ import org.springframework.context.support.StaticMessageSource
 import org.springframework.core.annotation.AliasFor
 import org.springframework.core.annotation.Order
 import org.springframework.core.env.Environment
+import org.springframework.core.io.DefaultResourceLoader
+import org.springframework.core.io.ResourceLoader
+import org.springframework.core.type.AnnotatedTypeMetadata
 import org.springframework.core.type.AnnotationMetadata
 import org.springframework.scheduling.annotation.EnableAsync
 import org.springframework.scheduling.config.TaskManagementConfigUtils
@@ -1594,5 +1602,355 @@ class MultiInterfaceCallbackPrecedenceSpec extends Specification implements Grai
         expect:
         applicationContext.getBean('dualSelectorResult').toString() == 'from-selector'
         applicationContext.getBean('dualRegistrarResult').toString() == 'from-bean-registrar'
+    }
+}
+
+class ConditionalMissingBeanSelectorMarker {
+}
+
+class ConditionalMissingBeanSelectorRegistrar implements ImportBeanDefinitionRegistrar {
+
+    private static int count
+
+    @Override
+    void registerBeanDefinitions(AnnotationMetadata metadata, BeanDefinitionRegistry registry) {
+        registry.registerBeanDefinition("condMissingSelMarker${++count}".toString(), new RootBeanDefinition(ConditionalMissingBeanSelectorMarker))
+    }
+}
+
+class ConditionalMissingBeanMarkerSelector implements ImportSelector {
+
+    @Override
+    String[] selectImports(AnnotationMetadata importingClassMetadata) {
+        [ConditionalMissingBeanSelectorRegistrar.name] as String[]
+    }
+}
+
+@ConditionalOnMissingBean(name = 'unrelatedMissingBeanForSelector')
+@Import(ConditionalMissingBeanMarkerSelector)
+trait ActiveConditionalOnMissingBeanSelectorTrait {
+}
+
+@Import(ConditionalMissingBeanMarkerSelector)
+class ActiveConditionalOnMissingBeanSharedSelectorSpec extends Specification
+        implements GrailsUnitTest, ActiveConditionalOnMissingBeanSelectorTrait {
+
+    void "an active @ConditionalOnMissingBean trait and spec sharing an ImportSelector run the selector's registrar once"() {
+        expect:
+        applicationContext.getBeanNamesForType(ConditionalMissingBeanSelectorMarker).length == 1
+    }
+}
+
+class LaterConditionalDirectMarker {
+}
+
+class LaterConditionalCountingImportRegistrar implements ImportBeanDefinitionRegistrar {
+
+    private static int count
+
+    @Override
+    void registerBeanDefinitions(AnnotationMetadata metadata, BeanDefinitionRegistry registry) {
+        registry.registerBeanDefinition("laterCondImportMarker${++count}".toString(), new RootBeanDefinition(LaterConditionalDirectMarker))
+    }
+}
+
+class LaterConditionalBeanMarker {
+}
+
+class LaterConditionalCountingBeanRegistrar implements BeanRegistrar {
+
+    private static int count
+
+    @Override
+    void register(BeanRegistry registry, Environment env) {
+        registry.registerBean("laterCondBeanMarker${++count}".toString(), LaterConditionalBeanMarker)
+    }
+}
+
+@Import([LaterConditionalCountingImportRegistrar, LaterConditionalCountingBeanRegistrar])
+trait UnconditionalDirectRegistrarsTrait {
+}
+
+@ConditionalOnMissingBean(name = 'unrelatedMissingBeanForLaterSpec')
+@Import([LaterConditionalCountingImportRegistrar, LaterConditionalCountingBeanRegistrar])
+class LaterConditionalSourceDeduplicatesClaimedRegistrarsSpec extends Specification
+        implements GrailsUnitTest, UnconditionalDirectRegistrarsTrait {
+
+    @Configuration
+    static class ConsumerConfig {
+        @Bean
+        String checkMarkers(LaterConditionalDirectMarker directMarker, LaterConditionalBeanMarker beanMarker) {
+            "${directMarker != null}:${beanMarker != null}"
+        }
+    }
+
+    void "a later conditional spec does not re-run registrars already claimed by an earlier unconditional trait"() {
+        expect:
+        applicationContext.getBean('checkMarkers') == 'true:true'
+        applicationContext.getBeanNamesForType(LaterConditionalDirectMarker).length == 1
+        applicationContext.getBeanNamesForType(LaterConditionalBeanMarker).length == 1
+    }
+}
+
+class DynamicFlagSetterRegistrar implements ImportBeanDefinitionRegistrar {
+
+    @Override
+    void registerBeanDefinitions(AnnotationMetadata metadata, BeanDefinitionRegistry registry) {
+        registry.registerBeanDefinition('dynamicConditionFlag', new RootBeanDefinition(String))
+    }
+}
+
+class NoDynamicFlagCondition implements Condition {
+
+    @Override
+    boolean matches(ConditionContext context, AnnotatedTypeMetadata metadata) {
+        !context.registry.containsBeanDefinition('dynamicConditionFlag')
+    }
+}
+
+class DynamicConditionImportMarker {
+}
+
+class DynamicConditionImportRegistrar implements ImportBeanDefinitionRegistrar {
+
+    @Override
+    void registerBeanDefinitions(AnnotationMetadata metadata, BeanDefinitionRegistry registry) {
+        registry.registerBeanDefinition('dynamicCondImportMarker', new RootBeanDefinition(DynamicConditionImportMarker))
+    }
+}
+
+class DynamicConditionBeanMarker {
+}
+
+class DynamicConditionBeanRegistrar implements BeanRegistrar {
+
+    @Override
+    void register(BeanRegistry registry, Environment env) {
+        registry.registerBean('dynamicCondBeanMarker', DynamicConditionBeanMarker)
+    }
+}
+
+class DynamicConditionSelectorMarker {
+}
+
+class DynamicConditionSelectorRegistrar implements ImportBeanDefinitionRegistrar {
+
+    @Override
+    void registerBeanDefinitions(AnnotationMetadata metadata, BeanDefinitionRegistry registry) {
+        registry.registerBeanDefinition('dynamicCondSelectorMarker', new RootBeanDefinition(DynamicConditionSelectorMarker))
+    }
+}
+
+class DynamicConditionSelector implements ImportSelector {
+
+    @Override
+    String[] selectImports(AnnotationMetadata importingClassMetadata) {
+        [DynamicConditionSelectorRegistrar.name] as String[]
+    }
+}
+
+@Import(DynamicFlagSetterRegistrar)
+trait DynamicFlagSetterTrait {
+}
+
+@Conditional(NoDynamicFlagCondition)
+@Import([DynamicConditionImportRegistrar, DynamicConditionBeanRegistrar, DynamicConditionSelector])
+trait DynamicConditionFlippedTrait {
+}
+
+@Import([DynamicConditionImportRegistrar, DynamicConditionBeanRegistrar, DynamicConditionSelector])
+class OrdinaryConditionChangingAtRegisterBeanSpec extends Specification
+        implements GrailsUnitTest, DynamicFlagSetterTrait, DynamicConditionFlippedTrait {
+
+    void "an ordinary Condition that matches at parse time and fails at registration does not suppress the spec's imports"() {
+        expect:
+        applicationContext.getBean(DynamicConditionImportMarker) != null
+        applicationContext.getBean(DynamicConditionBeanMarker) != null
+        applicationContext.getBean(DynamicConditionSelectorMarker) != null
+    }
+}
+
+class DefaultResourceLoaderBeanRegistrar implements BeanRegistrar, ResourceLoaderAware {
+
+    private ResourceLoader loader = new DefaultResourceLoader()
+
+    @Override
+    void setResourceLoader(ResourceLoader resourceLoader) {
+        this.loader = resourceLoader
+    }
+
+    @Override
+    void register(BeanRegistry registry, Environment env) {
+        String description = loader.getResource('classpath:nonexistent').description
+        registry.registerBean('defaultLoaderBeanRegistrarResult', StringBuilder) { spec ->
+            spec.supplier { new StringBuilder(description) }
+        }
+    }
+}
+
+@ConditionalOnBean(NeverPresentBean)
+@Import(DefaultResourceLoaderBeanRegistrar)
+trait InactiveBeanRegistrarResourceLoaderTrait {
+}
+
+@Import(DefaultResourceLoaderBeanRegistrar)
+class OverlappingBeanRegistrarKeepsDefaultResourceLoaderSpec extends Specification
+        implements GrailsUnitTest, InactiveBeanRegistrarResourceLoaderTrait {
+
+    void "an overlapping BeanRegistrar delegate does not overwrite a default ResourceLoader with null"() {
+        expect:
+        applicationContext.getBean('defaultLoaderBeanRegistrarResult').toString().contains('nonexistent')
+    }
+}
+
+class LoadMemberImportedSelector implements ImportSelector {
+
+    @Override
+    String[] selectImports(AnnotationMetadata importingClassMetadata) {
+        importingClassMetadata.memberClassNames.findAll { String name -> name.endsWith('$Imported') } as String[]
+    }
+}
+
+@Import(LoadMemberImportedSelector)
+class SelectorReadsMemberClassNamesSpec extends Specification implements GrailsUnitTest {
+
+    static class Imported {
+        @Bean
+        StringBuilder memberImportedNamed() { new StringBuilder('from-member') }
+    }
+
+    @Configuration
+    static class ConsumerConfig {
+        @Bean
+        String consumeMember(StringBuilder memberImportedNamed) {
+            memberImportedNamed.toString()
+        }
+    }
+
+    void "an ImportSelector receives the declaring spec's real memberClassNames"() {
+        expect:
+        applicationContext.getBean('consumeMember') == 'from-member'
+    }
+}
+
+@Configuration
+class MultiHopFromImportConfig {
+
+    @Bean
+    StringBuffer multiHopNamed() { new StringBuffer('from-import') }
+}
+
+class MultiHopAddConfigRegistrar implements ImportBeanDefinitionRegistrar {
+
+    @Override
+    void registerBeanDefinitions(AnnotationMetadata metadata, BeanDefinitionRegistry registry) {
+        registry.registerBeanDefinition('multiHopFromImportConfig', new RootBeanDefinition(MultiHopFromImportConfig))
+    }
+}
+
+@Configuration
+@Import(MultiHopAddConfigRegistrar)
+class MultiHopWrapperConfig {
+}
+
+class MultiHopAddWrapperRegistrar implements ImportBeanDefinitionRegistrar {
+
+    @Override
+    void registerBeanDefinitions(AnnotationMetadata metadata, BeanDefinitionRegistry registry) {
+        registry.registerBeanDefinition('multiHopWrapperConfig', new RootBeanDefinition(MultiHopWrapperConfig))
+    }
+}
+
+@Import(MultiHopAddWrapperRegistrar)
+class MultiHopImportedRegistrarBeforeNestedConfigSpec extends Specification implements GrailsUnitTest {
+
+    @Configuration
+    static class NestedOwnConfig {
+        @Bean
+        StringBuilder multiHopNamed() { new StringBuilder('from-nested') }
+
+        @Bean
+        String processMultiHop(StringBuilder multiHopNamed) {
+            multiHopNamed.toString()
+        }
+    }
+
+    void "a multi-hop registrar chain from @Import completes before the test's own nested configuration"() {
+        expect:
+        applicationContext.getBean('multiHopNamed') instanceof StringBuilder
+        applicationContext.getBean('processMultiHop') == 'from-nested'
+    }
+}
+
+@Configuration
+class ConflictingFromImportConfig {
+
+    @Bean
+    StringBuffer ownOverlapNamed() { new StringBuffer('from-import') }
+}
+
+class SelectNestedOwnConfigSelector implements ImportSelector {
+
+    @Override
+    String[] selectImports(AnnotationMetadata importingClassMetadata) {
+        [NestedConfigReachedViaSelectorSpec.OwnConfig.name] as String[]
+    }
+}
+
+@Import([SelectNestedOwnConfigSelector, ConflictingFromImportConfig])
+class NestedConfigReachedViaSelectorSpec extends Specification implements GrailsUnitTest {
+
+    @Configuration
+    static class OwnConfig {
+        @Bean
+        StringBuilder ownOverlapNamed() { new StringBuilder('from-nested') }
+
+        @Bean
+        String processOwn(StringBuilder ownOverlapNamed) {
+            ownOverlapNamed.toString()
+        }
+    }
+
+    void "a nested @Configuration also returned by an ImportSelector retains its override precedence over imported configs"() {
+        expect:
+        applicationContext.getBean('ownOverlapNamed') instanceof StringBuilder
+        applicationContext.getBean('processOwn') == 'from-nested'
+        applicationContext.getBeanNamesForType(OwnConfig).length == 1
+    }
+}
+
+@Configuration
+class ConflictingAwareFromImportConfig {
+
+    @Bean
+    StringBuffer ownAwareNamed() { new StringBuffer('from-import') }
+}
+
+@Import([NestedImportAwareConfigPrecedenceSpec.OwnAwareConfig, ConflictingAwareFromImportConfig])
+class NestedImportAwareConfigPrecedenceSpec extends Specification implements GrailsUnitTest {
+
+    @Configuration
+    static class OwnAwareConfig implements ImportAware {
+        AnnotationMetadata capturedMetadata
+
+        @Override
+        void setImportMetadata(AnnotationMetadata importMetadata) {
+            this.capturedMetadata = importMetadata
+        }
+
+        @Bean
+        StringBuilder ownAwareNamed() { new StringBuilder('from-nested-aware') }
+
+        @Bean
+        String processOwnAware(StringBuilder ownAwareNamed) {
+            "${ownAwareNamed}:${capturedMetadata?.className}"
+        }
+    }
+
+    void "a directly imported ImportAware nested @Configuration keeps nested override precedence, receives metadata, and has one instance"() {
+        expect:
+        applicationContext.getBean('ownAwareNamed') instanceof StringBuilder
+        applicationContext.getBean('processOwnAware') == "from-nested-aware:${NestedImportAwareConfigPrecedenceSpec.name}"
+        applicationContext.getBeanNamesForType(OwnAwareConfig).length == 1
     }
 }
