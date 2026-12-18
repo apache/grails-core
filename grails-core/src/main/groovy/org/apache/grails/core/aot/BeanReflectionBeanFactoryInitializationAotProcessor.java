@@ -210,12 +210,30 @@ public class BeanReflectionBeanFactoryInitializationAotProcessor implements Bean
         try {
             ReflectionUtils.doWithMethods(beanClass, method -> registerMethod(reflection, method),
                     BeanReflectionBeanFactoryInitializationAotProcessor::isInjectionPoint);
+        }
+        catch (LinkageError | RuntimeException ex) {
+            if (!isLinkageFailure(ex)) {
+                throw ex;
+            }
+        }
+        try {
             ReflectionUtils.doWithFields(beanClass, field -> registerField(reflection, field),
                     BeanReflectionBeanFactoryInitializationAotProcessor::isInjectionPoint);
         }
-        catch (LinkageError ex) {
-            // a member naming a class that is absent here cannot be injected here either
+        catch (LinkageError | RuntimeException ex) {
+            if (!isLinkageFailure(ex)) {
+                throw ex;
+            }
         }
+    }
+
+    private static boolean isLinkageFailure(Throwable ex) {
+        for (Throwable current = ex; current != null; current = current.getCause()) {
+            if (current instanceof LinkageError || current instanceof TypeNotPresentException) {
+                return true;
+            }
+        }
+        return false;
     }
 
     @Nullable

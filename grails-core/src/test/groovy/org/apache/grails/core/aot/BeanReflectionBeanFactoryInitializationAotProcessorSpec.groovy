@@ -18,7 +18,12 @@
  */
 package org.apache.grails.core.aot
 
+import java.nio.file.Files
+import java.nio.file.Path
 import java.util.function.Function
+
+import org.codehaus.groovy.control.CompilationUnit
+import org.codehaus.groovy.control.CompilerConfiguration
 
 import org.springframework.aot.generate.DefaultGenerationContext
 import org.springframework.aot.generate.InMemoryGeneratedFiles
@@ -266,6 +271,73 @@ class BeanReflectionBeanFactoryInitializationAotProcessorSpec extends Specificat
     void 'a context with no beans contributes nothing'() {
         expect:
             new BeanReflectionBeanFactoryInitializationAotProcessor().processAheadOfTime(context.beanFactory) == null
+    }
+
+    void 'an optional target subtype with a missing method signature dependency does not break AOT reflection hints'() {
+        given:
+            Path classesDir = Files.createTempDirectory('aot-optional-linkage')
+            CompilerConfiguration compilerConfig = new CompilerConfiguration()
+            compilerConfig.targetDirectory = classesDir.toFile()
+            CompilationUnit unit = new CompilationUnit(compilerConfig, null, new GroovyClassLoader(getClass().classLoader))
+            unit.addSource('OptionalLinkage.groovy', '''
+                package example.optional
+
+                import org.grails.compiler.beans.AutowireByName
+                import org.grails.compiler.beans.AutowireByNameRegistrar
+                import org.springframework.context.annotation.Bean
+                import org.springframework.context.annotation.Configuration
+                import org.springframework.context.annotation.Import
+
+                class Unavailable {
+                }
+
+                interface ServiceApi {
+                }
+
+                class OptionalService implements ServiceApi {
+                    Unavailable read() { null }
+                }
+
+                class RealService implements ServiceApi {
+                    String collaborator
+                    void setCollaborator(String collaborator) { this.collaborator = collaborator }
+                }
+
+                @Configuration(proxyBeanMethods = false)
+                @Import(AutowireByNameRegistrar)
+                class OptionalLinkageConfig {
+                    @Bean
+                    @AutowireByName(targetTypeNames = ['example.optional.OptionalService', 'example.optional.RealService'])
+                    ServiceApi service() {
+                        new RealService()
+                    }
+                }
+            ''')
+            unit.compile()
+            Files.delete(classesDir.resolve('example/optional/Unavailable.class'))
+            URLClassLoader runtimeLoader = new URLClassLoader([classesDir.toUri().toURL()] as URL[], getClass().classLoader)
+            Class<?> configClass = runtimeLoader.loadClass('example.optional.OptionalLinkageConfig')
+            Class<?> realServiceClass = runtimeLoader.loadClass('example.optional.RealService')
+            AnnotationConfigApplicationContext aotContext = new AnnotationConfigApplicationContext()
+            aotContext.classLoader = runtimeLoader
+            aotContext.register(configClass)
+            aotContext.refresh()
+
+        when:
+            def contribution = new BeanReflectionBeanFactoryInitializationAotProcessor()
+                    .processAheadOfTime(aotContext.beanFactory)
+            def generation = new DefaultGenerationContext(
+                    new NameGenerator(ClassName.get('example.optional', 'Test')), new InMemoryGeneratedFiles())
+            contribution.applyTo(generation, Mock(BeanFactoryInitializationCode))
+            RuntimeHints hints = generation.runtimeHints
+
+        then:
+            RuntimeHintsPredicates.reflection().onMethodInvocation(realServiceClass, 'setCollaborator').test(hints)
+
+        cleanup:
+            aotContext?.close()
+            runtimeLoader?.close()
+            classesDir?.toFile()?.deleteDir()
     }
 
     static class FixtureRegistrar implements BeanRegistrar {
