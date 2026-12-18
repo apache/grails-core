@@ -560,4 +560,120 @@ class AliasNonVarRootBook {
         eqPropertyCalls.isEmpty()
         eqCalls.any { constantArg(it, 0) == 'otherProperty' }
     }
+
+    void "#row"() {
+        given:
+        String source = """
+import grails.gorm.annotation.Entity
+import org.grails.datastore.gorm.query.transform.ApplyDetachedCriteriaTransform
+
+@ApplyDetachedCriteriaTransform
+@Entity
+class AliasPathTableBook {
+    String title
+
+    static run(holder) {
+        AliasPathTableBook.where {
+            def t = AliasPathTableBook
+            ${body}
+        }
+    }
+}
+"""
+
+        when:
+        ClassNode classNode = compileToClassNode(source, 'AliasPathTableBook')
+        List<String> written = methodCallsIn(classNode.methods.find { it.name == 'run' }.code)
+                .findAll { it.methodAsString ==~ /(eq|ne|gt|ge|lt|le)Property/ }
+                .collect { it.methodAsString + ':' + constantArg(it, 0) + ',' + constantArg(it, 1) }
+
+        then: 'the comparisons written between properties are the ones that follow the association to its identifier inside exists'
+        written == expected
+
+        where:
+        row                                         | body                                                                                 || expected
+        'the identifier inside exists'              | "exists(AliasPathTableBook.where { title == t.club.id }.property('title'))"          || ['eqProperty:title,t.club.id']
+        'the sides swapped inside exists'           | "exists(AliasPathTableBook.where { t.club.id == title }.property('title'))"          || ['eqProperty:title,t.club.id']
+        'an operator swapped inside exists'         | "exists(AliasPathTableBook.where { t.club.id > title }.property('title'))"           || ['ltProperty:title,t.club.id']
+        'another property on the left inside exists' | "exists(AliasPathTableBook.where { t.club.name == title }.property('title'))"       || []
+        'another property inside exists'            | "exists(AliasPathTableBook.where { title == t.club.name }.property('title'))"        || []
+        'the identifier outside exists'             | "title == t.club.id"                                                                 || []
+        'the identifier inside notExists'           | "notExists(AliasPathTableBook.where { title == t.club.id }.property('title'))"       || []
+        'a path of a variable that is not an alias' | "exists(AliasPathTableBook.where { title == holder.club.id }.property('title'))"     || []
+        'a property of a variable that is no alias' | "exists(AliasPathTableBook.where { holder.id == title }.property('title'))"          || []
+        'a one-level path of a variable that is no alias' | "exists(AliasPathTableBook.where { title == holder.title }.property('title'))"  || []
+        'a one-level alias property inside exists'  | "exists(AliasPathTableBook.where { t.title == holder.title }.property('title'))"      || []
+        'the identifier of another alias property'  | "def c = club; exists(AliasPathTableBook.where { title == c.club.id }.property('title'))" || []
+    }
+
+    void "a comparison of the identifier of an association of an alias that the query cannot write is refused: #row"() {
+        given:
+        String source = """
+import grails.gorm.annotation.Entity
+import org.grails.datastore.gorm.query.transform.ApplyDetachedCriteriaTransform
+
+@ApplyDetachedCriteriaTransform
+@Entity
+class AliasRefusedBook {
+    String title
+
+    static run(holder) {
+        AliasRefusedBook.where {
+            def t = AliasRefusedBook
+            exists(AliasRefusedBook.where { ${condition} }.property('title'))
+        }
+    }
+}
+"""
+
+        when:
+        compileToClassNode(source, 'AliasRefusedBook')
+
+        then:
+        MultipleCompilationErrorsException e = thrown()
+        e.message.contains('Cannot write the comparison')
+
+        where:
+        row                                | condition
+        'a captured variable'              | 't.club.id == holder'
+        'a captured variable on the left'  | 'holder == t.club.id'
+        'a literal'                        | 't.club.id == 1'
+        'a literal on the left'            | '1 == t.club.id'
+        'a path of a variable that is no alias' | 't.club.id == holder.title'
+    }
+
+    void "a parameter named like an alias of another method is not that alias"() {
+        given:
+        String source = '''
+import grails.gorm.annotation.Entity
+import org.grails.datastore.gorm.query.transform.ApplyDetachedCriteriaTransform
+
+@ApplyDetachedCriteriaTransform
+@Entity
+class AliasParameterBook {
+    String title
+
+    static declares() {
+        AliasParameterBook.where {
+            def t = AliasParameterBook
+            exists(AliasParameterBook.where { title == t.club.id }.property('title'))
+        }
+    }
+
+    static takes(t) {
+        AliasParameterBook.where {
+            exists(AliasParameterBook.where { title == t.club.id }.property('title'))
+        }
+    }
+}
+'''
+
+        when:
+        ClassNode classNode = compileToClassNode(source, 'AliasParameterBook')
+
+        then: 'the alias is written in the method that declares it, and the parameter of the other method is a value'
+        methodCallsNamed(classNode, 'eqProperty', 'declares').any { constantArg(it, 0) == 'title' && constantArg(it, 1) == 't.club.id' }
+        methodCallsNamed(classNode, 'eqProperty', 'takes').isEmpty()
+        methodCallsNamed(classNode, 'eq', 'takes').any { constantArg(it, 0) == 'title' }
+    }
 }

@@ -913,19 +913,6 @@ public class DetachedCriteriaTransformer extends ClassCodeVisitorSupport {
     private static final Map<String, String> SWAPPED_COMPARISON_OPERATORS = Map.of(
             "==", "==", "!=", "!=", "<", ">", ">", "<", "<=", ">=", ">=", "<=");
 
-    /**
-     * Whether the expression is a path of more than one name from an alias of a class, such as {@code t.club.id} for
-     * {@code def t = Team}. An alias of a property, {@code def c = club}, is not one: a comparison with it is written
-     * on the association, as it always was.
-     */
-    private boolean isNestedAliasPath(Expression expression) {
-        if (!(expression instanceof PropertyExpression) || !(((PropertyExpression) expression).getObjectExpression() instanceof PropertyExpression)) {
-            return false;
-        }
-        String root = aliasRootName(expression);
-        return root != null && aliases.get(root) instanceof ClassNode;
-    }
-
     /** Whether the expression is one property of an alias of a class, such as {@code c.id} for {@code def c = Club}. */
     private boolean isAliasProperty(Expression expression) {
         if (!(expression instanceof PropertyExpression) || !(((PropertyExpression) expression).getObjectExpression() instanceof VariableExpression)) {
@@ -945,7 +932,10 @@ public class DetachedCriteriaTransformer extends ClassCodeVisitorSupport {
         return accessed == null || accessed instanceof DynamicVariable;
     }
 
-    /** Whether the expression is a path from an alias through an association, such as {@code t.club.id}. */
+    /**
+     * Whether the expression is a path of more than one name from the alias of a class, such as {@code t.club.id} for {@code def t = Team}.
+     * An alias of a property, {@code def c = club}, is not one: a comparison with it is written on the association, as it always was.
+     */
     private boolean isAliasPath(Expression expression) {
         return expression instanceof PropertyExpression && ((PropertyExpression) expression).getObjectExpression() instanceof PropertyExpression &&
                 aliasRootName(expression) != null;
@@ -958,7 +948,7 @@ public class DetachedCriteriaTransformer extends ClassCodeVisitorSupport {
         if (newCode.getStatements().size() == statementsBefore && SWAPPED_COMPARISON_OPERATORS.containsKey(be.getOperation().getRootText()) &&
                 (isAliasPath(be.getLeftExpression()) || isAliasPath(be.getRightExpression())) &&
                 !aliasExpressions.contains(be.getLeftExpression()) && !aliasExpressions.contains(be.getRightExpression())) {
-            sourceUnit.getErrorCollector().addError(new LocatedMessage("Cannot write the comparison [" + be.getText() + "] in a where query: it compares a path of an alias with an expression this query form does not support. A path of an alias can be compared with a property of the queried class or of another alias, as in id == t.club.id or name == t.club.name; write any other condition in a subquery", be.getOperation(), sourceUnit));
+            sourceUnit.getErrorCollector().addError(new LocatedMessage("Cannot write the comparison [" + be.getText() + "] in a where query: it compares a path of an alias with an expression this query form does not support. The identifier of an association of an alias can be compared with a property of the queried class or of another alias, as in id == t.club.id; write any other condition in a subquery", be.getOperation(), sourceUnit));
         }
     }
 
@@ -970,7 +960,7 @@ public class DetachedCriteriaTransformer extends ClassCodeVisitorSupport {
         Expression leftExpression = be.getLeftExpression();
         Expression rightExpression = be.getRightExpression();
         String swappedOperator = SWAPPED_COMPARISON_OPERATORS.get(operator);
-        if (swappedOperator != null && existsDepth > 0 && (isNestedAliasPath(leftExpression) && (isAliasProperty(rightExpression) || isPropertyOfQueriedClass(rightExpression, propertyNames, variableScope)) ||
+        if (swappedOperator != null && existsDepth > 0 && (isAliasPath(leftExpression) && (isAliasProperty(rightExpression) || isPropertyOfQueriedClass(rightExpression, propertyNames, variableScope)) ||
                 isAliasProperty(leftExpression) && isPropertyOfQueriedClass(rightExpression, propertyNames, variableScope))) {
             // t.club.id == c.id or t.club.id == id: a nested path of an alias is handled on the right of the comparison, so
             // the sides change places, and the operator with them
