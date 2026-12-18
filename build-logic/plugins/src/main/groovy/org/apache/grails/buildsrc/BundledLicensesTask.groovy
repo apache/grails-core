@@ -51,8 +51,9 @@ import org.gradle.api.tasks.TaskAction
  *
  * <p>The components are the modules of the bundled classpath, and their licenses come from a CycloneDX SBOM. The
  * build fails when the SBOM does not list a bundled component or gives it no license, when such a component carries
- * no license file of its own and no license text is given for it, when a license text is blank, and when a license
- * text is given that no such component needs, so the LICENSE keeps describing what the distribution bundles. Only a
+ * no license file of its own and no license text is given for it at its version, when a license text is blank, and
+ * when a license text is given that no such component needs, so the LICENSE keeps describing what the distribution
+ * bundles, and the license text of a component is looked at again when its version changes. Only a
  * file named {@code LICENSE}, {@code LICENSE.txt} or {@code LICENSE.md}, at the root of a jar or in {@code META-INF},
  * counts as a license file of the jar's own, and only when it holds more than white space. Other files whose names
  * contain LICENSE, such as {@code META-INF/THIRD-PARTY-LICENSES.txt} or the files under {@code META-INF/licenses/}, do
@@ -100,7 +101,8 @@ abstract class BundledLicensesTask extends DefaultTask {
 
     /**
      * License texts of bundled components whose jars carry no license file of their own, keyed by the
-     * {@code group:name} of a component, or by a group for all its components.
+     * {@code group:name:version} of a component, or by {@code group:version} for all the components of a group at
+     * that version: the version for which the text was checked, so that a component at another version has no text.
      */
     @Input
     abstract MapProperty<String, String> getLicenseTexts()
@@ -138,12 +140,14 @@ abstract class BundledLicensesTask extends DefaultTask {
         final texts = licenseTexts.get()
         final textsUsed = new LinkedHashMap<String, List<BundledComponent>>()
         otherLicensed.findAll { !it.carriesLicenseFile }.each { component ->
-            final key = [component.module, component.group].find { texts.containsKey(it) }
+            final key = [component.coordinates, "$component.group:$component.version".toString()].find {
+                texts.containsKey(it)
+            }
             if (key) {
                 textsUsed.computeIfAbsent(key) { [] } << component
             } else {
                 errors << ("$component is licensed under ${component.license}, but its jar carries no license file " +
-                        "of its own and no license text is given for ${component.module}.").toString()
+                        "of its own and no license text is given for ${component.coordinates}.").toString()
             }
         }
         texts.findAll { !it.value?.trim() }.keySet().each {
@@ -151,8 +155,8 @@ abstract class BundledLicensesTask extends DefaultTask {
         }
         (texts.keySet() - textsUsed.keySet()).each {
             errors << ("A license text is given for $it, but no bundled component of it needs one: it is not " +
-                    'bundled, it is licensed under the Apache License, or its jar carries a license file of its ' +
-                    'own.').toString()
+                    'bundled at that version, it is licensed under the Apache License, or its jar carries a license ' +
+                    'file of its own.').toString()
         }
 
         if (errors) {
@@ -237,10 +241,6 @@ abstract class BundledLicensesTask extends DefaultTask {
         String version
         String license
         boolean carriesLicenseFile
-
-        String getModule() {
-            "$group:$name"
-        }
 
         String getCoordinates() {
             "$group:$name:$version"

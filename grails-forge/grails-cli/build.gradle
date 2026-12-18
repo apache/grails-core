@@ -112,20 +112,21 @@ jarTask.configure { Jar it ->
 }
 
 // The LICENSE of the shadow jar, and of the distribution, lists the bundled components that are not licensed under the
-// Apache License, followed by the license texts that their jars do not carry
+// Apache License, followed by the license texts that their jars do not carry. Each text is given for the version for
+// which it was checked, so the build fails when one of these components is upgraded until its text is checked again
 TaskProvider<BundledLicensesTask> bundledLicensesTask = tasks.register('bundledLicenses', BundledLicensesTask)
 bundledLicensesTask.configure { BundledLicensesTask task ->
     task.sbom = tasks.named('cyclonedxBom', CycloneDxTask).flatMap { it.jsonOutput }
     task.bundle(configurations.bundledComponents.incoming.artifacts)
     [
-            'jline:jline'                             : 'jline-2.txt',
-            'org.jline:jline'                         : 'jline-3.txt',
-            'net.sf.jopt-simple:jopt-simple'          : 'jopt-simple.txt',
-            'org.eclipse.sisu:org.eclipse.sisu.inject': 'sisu-inject.txt',
-            'org.ow2.asm:asm'                         : 'asm.txt',
-            'org.reactivestreams:reactive-streams'    : 'reactive-streams.txt',
-    ].each { module, licenseFile ->
-        task.licenseTexts.put(module, providers.fileContents(layout.projectDirectory.file("licenses/$licenseFile")).asText)
+            'jline:jline:2.14.6'                            : 'jline-2.txt',
+            'org.jline:jline:3.23.0'                        : 'jline-3.txt',
+            'net.sf.jopt-simple:jopt-simple:5.0.4'          : 'jopt-simple.txt',
+            'org.eclipse.sisu:org.eclipse.sisu.inject:1.0.0': 'sisu-inject.txt',
+            'org.ow2.asm:asm:9.11.1'                        : 'asm.txt',
+            'org.reactivestreams:reactive-streams:1.0.4'    : 'reactive-streams.txt',
+    ].each { key, licenseFile ->
+        task.licenseTexts.put(key, providers.fileContents(layout.projectDirectory.file("licenses/$licenseFile")).asText)
     }
     task.outputFile = layout.buildDirectory.file('bundled-licenses/LICENSE')
 }

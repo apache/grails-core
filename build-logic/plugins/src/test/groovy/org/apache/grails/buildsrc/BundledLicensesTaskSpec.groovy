@@ -54,7 +54,7 @@ class BundledLicensesTaskSpec extends Specification {
                 'org.example:mit-with-license-file:1.0',
                 'org.example:bsd-without-license-file:1.0',
         ], [
-                'org.example:bsd-without-license-file': 'Copyright (c) 2026 Example\n\nThe BSD text.\n',
+                'org.example:bsd-without-license-file:1.0': 'Copyright (c) 2026 Example\n\nThe BSD text.\n',
         ], true)
 
         when: 'the licenses of the bundled components are written'
@@ -81,14 +81,14 @@ class BundledLicensesTaskSpec extends Specification {
             |""".stripMargin()
     }
 
-    void 'a license text given for a group is added once for the components of the group whose jars carry none'() {
+    void 'a license text given for a group and version is added once for its components whose jars carry none'() {
         given: 'a project that bundles three components of one group, one of them with a license file'
         writeBuild([
                 'org.bsd:first:1.0',
                 'org.bsd:second:1.0',
                 'org.bsd:with-license-file:1.0',
         ], [
-                'org.bsd': 'The BSD text of the group.',
+                'org.bsd:1.0': 'The BSD text of the group.',
         ])
 
         when: 'the licenses of the bundled components are written'
@@ -131,15 +131,36 @@ class BundledLicensesTaskSpec extends Specification {
 
         where:
         problem                                                        | dependencies                                   | licenseTexts                                                                     || message
-        'a component without a license file has no license text'      | ['org.example:bsd-without-license-file:1.0']   | [:]                                                                              || 'org.example:bsd-without-license-file 1.0 is licensed under BSD-3-Clause, but its jar carries no license file of its own and no license text is given for org.example:bsd-without-license-file.'
-        'the license file of a component is blank'                    | ['org.example:mit-with-empty-license-file:1.0'] | [:]                                                                             || 'org.example:mit-with-empty-license-file 1.0 is licensed under MIT, but its jar carries no license file of its own and no license text is given for org.example:mit-with-empty-license-file.'
-        'a jar carries only the license of what it bundles'           | ['org.example:mit-with-bundled-license-only:1.0'] | [:]                                                                           || 'org.example:mit-with-bundled-license-only 1.0 is licensed under MIT, but its jar carries no license file of its own and no license text is given for org.example:mit-with-bundled-license-only.'
-        'a jar carries only a file of third-party licenses'           | ['org.example:mit-with-third-party-licenses-only:1.0'] | [:]                                                                      || 'org.example:mit-with-third-party-licenses-only 1.0 is licensed under MIT, but its jar carries no license file of its own and no license text is given for org.example:mit-with-third-party-licenses-only.'
-        'a license text is blank'                                      | ['org.example:bsd-without-license-file:1.0']   | ['org.example:bsd-without-license-file': ' \n ']                                 || 'The license text given for org.example:bsd-without-license-file is blank.'
+        'a component without a license file has no license text'      | ['org.example:bsd-without-license-file:1.0']   | [:]                                                                              || 'org.example:bsd-without-license-file 1.0 is licensed under BSD-3-Clause, but its jar carries no license file of its own and no license text is given for org.example:bsd-without-license-file:1.0.'
+        'the license file of a component is blank'                    | ['org.example:mit-with-empty-license-file:1.0'] | [:]                                                                             || 'org.example:mit-with-empty-license-file 1.0 is licensed under MIT, but its jar carries no license file of its own and no license text is given for org.example:mit-with-empty-license-file:1.0.'
+        'a jar carries only the license of what it bundles'           | ['org.example:mit-with-bundled-license-only:1.0'] | [:]                                                                           || 'org.example:mit-with-bundled-license-only 1.0 is licensed under MIT, but its jar carries no license file of its own and no license text is given for org.example:mit-with-bundled-license-only:1.0.'
+        'a jar carries only a file of third-party licenses'           | ['org.example:mit-with-third-party-licenses-only:1.0'] | [:]                                                                      || 'org.example:mit-with-third-party-licenses-only 1.0 is licensed under MIT, but its jar carries no license file of its own and no license text is given for org.example:mit-with-third-party-licenses-only:1.0.'
+        'a license text is blank'                                      | ['org.example:bsd-without-license-file:1.0']   | ['org.example:bsd-without-license-file:1.0': ' \n ']                             || 'The license text given for org.example:bsd-without-license-file:1.0 is blank.'
         'the SBOM gives a bundled component no license'                | ['org.example:unlicensed:1.0']                 | [:]                                                                              || 'The SBOM gives org.example:unlicensed 1.0 no license.'
-        'a license text is given for a component with a license file'  | ['org.example:mit-with-license-file:1.0']      | ['org.example:mit-with-license-file': 'MIT']                                    || 'A license text is given for org.example:mit-with-license-file, but no bundled component of it needs one'
-        'a license text is given for a component under the Apache License' | ['org.example:apache-licensed:1.0']        | ['org.example:apache-licensed': 'Apache']                                       || 'A license text is given for org.example:apache-licensed, but no bundled component of it needs one'
-        'a license text is given for a component that is not bundled' | ['org.example:apache-licensed:1.0']            | ['org.example:bsd-without-license-file': 'BSD']                                 || 'A license text is given for org.example:bsd-without-license-file, but no bundled component of it needs one'
+        'a license text is given for a component with a license file'  | ['org.example:mit-with-license-file:1.0']      | ['org.example:mit-with-license-file:1.0': 'MIT']                                || 'A license text is given for org.example:mit-with-license-file:1.0, but no bundled component of it needs one'
+        'a license text is given for a component under the Apache License' | ['org.example:apache-licensed:1.0']        | ['org.example:apache-licensed:1.0': 'Apache']                                   || 'A license text is given for org.example:apache-licensed:1.0, but no bundled component of it needs one'
+        'a license text is given for a component that is not bundled' | ['org.example:apache-licensed:1.0']            | ['org.example:bsd-without-license-file:1.0': 'BSD']                             || 'A license text is given for org.example:bsd-without-license-file:1.0, but no bundled component of it needs one'
+    }
+
+    void 'the build fails when a component is bundled at another version than its license text is given for'() {
+        given: 'a component without a license file at 2.0, and its license text given for 1.0'
+        publishModule('org.example', 'bsd-without-license-file', 'BSD-3-Clause', null, null, '2.0')
+        publishModule('org.bsd', 'first', 'BSD-3-Clause', null, null, '2.0')
+        writeBuild([dependency], [(key): 'The BSD text of version 1.0.'])
+
+        when: 'the licenses of the bundled components are written'
+        final result = buildAndFail('bundledLicenses')
+
+        then: 'the failure asks for a text at the new version, and names the text of the old one as not needed'
+        result.output.contains("$component 2.0 is licensed under BSD-3-Clause, but its jar carries no license file " +
+                "of its own and no license text is given for $component:2.0.")
+        result.output.contains("A license text is given for $key, but no bundled component of it needs one: it is " +
+                'not bundled at that version')
+
+        where:
+        dependency                                 | key                                        || component
+        'org.example:bsd-without-license-file:2.0' | 'org.example:bsd-without-license-file:1.0' || 'org.example:bsd-without-license-file'
+        'org.bsd:first:2.0'                        | 'org.bsd:1.0'                              || 'org.bsd:first'
     }
 
     void 'the build fails when a component is bundled that the SBOM does not list'() {
@@ -238,8 +259,8 @@ class BundledLicensesTaskSpec extends Specification {
     }
 
     private void publishModule(String group, String name, String licenseName, String licenseFile = null,
-                               String licenseFileText = "The license of $name") {
-        final moduleDir = new File(projectDir, "repo/${group.replace('.', '/')}/$name/1.0")
+                               String licenseFileText = "The license of $name", String version = '1.0') {
+        final moduleDir = new File(projectDir, "repo/${group.replace('.', '/')}/$name/$version")
         moduleDir.mkdirs()
         final licenses = licenseName ? """
                 <licenses>
@@ -247,15 +268,15 @@ class BundledLicensesTaskSpec extends Specification {
                         <name>$licenseName</name>
                     </license>
                 </licenses>""" : ''
-        new File(moduleDir, "${name}-1.0.pom").text = """\
+        new File(moduleDir, "${name}-${version}.pom").text = """\
             <project xmlns="http://maven.apache.org/POM/4.0.0">
                 <modelVersion>4.0.0</modelVersion>
                 <groupId>$group</groupId>
                 <artifactId>$name</artifactId>
-                <version>1.0</version>$licenses
+                <version>$version</version>$licenses
             </project>
         """.stripIndent()
-        new JarOutputStream(new FileOutputStream(new File(moduleDir, "${name}-1.0.jar"))).withCloseable { jar ->
+        new JarOutputStream(new FileOutputStream(new File(moduleDir, "${name}-${version}.jar"))).withCloseable { jar ->
             if (licenseFile) {
                 jar.putNextEntry(new JarEntry(licenseFile))
                 jar.write(licenseFileText.bytes)
