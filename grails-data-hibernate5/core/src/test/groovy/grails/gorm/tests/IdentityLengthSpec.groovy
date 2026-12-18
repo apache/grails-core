@@ -31,7 +31,8 @@ class IdentityLengthSpec extends GrailsDataTckSpec<GrailsDataHibernate5TckManage
     void setupSpec() {
         manager.domainClasses.addAll([BuilderIdLength, ClosureIdLength, BuilderIdLengthWildcard, ClosureIdLengthWildcard,
                                       IdLengthThenColumn, IdLengthReferenced, IdLengthReferrer, IdLengthExplicitColumn,
-                                      IdLengthLaterWildcard, IdLengthRenamed, IdLengthInvalid, IdLengthSharedMaxSize])
+                                      IdLengthLaterWildcard, IdLengthRenamed, IdLengthInvalid, IdLengthSharedMaxSize,
+                                      IdLengthSqlType, IdLengthSqlTypeReferrer, IdLengthFraction, IdLengthUuidInList, IdLengthEmptyInList])
     }
 
     private Map columnType(String table, String column) {
@@ -87,6 +88,23 @@ class IdentityLengthSpec extends GrailsDataTckSpec<GrailsDataHibernate5TckManage
     void 'a maxSize constraint declared for the id sizes the column, not the id length'() {
         expect:
         columnType('ID_LENGTH_SHARED_MAX_SIZE', 'ID').length == 40
+    }
+
+    void 'an id with its own SQL type keeps that type and the foreign key to it is as wide as the key'() {
+        expect:
+        columnType('ID_LENGTH_SQL_TYPE', 'ID').length == 40
+        columnType('ID_LENGTH_SQL_TYPE_REFERRER', 'PARENT_ID').length == 255
+    }
+
+    void 'a length that is a fraction of a whole number gives the id the default size'() {
+        expect:
+        columnType('ID_LENGTH_FRACTION', 'ID').length == 255
+    }
+
+    void 'a list of values that cannot size the column leaves the id length in force'() {
+        expect:
+        columnType('ID_LENGTH_UUID_IN_LIST', 'ID').length == 40
+        columnType('ID_LENGTH_EMPTY_IN_LIST', 'ID').length == 20
     }
 
     void 'a foreign key to an entity whose id has a length gets that length'() {
@@ -228,5 +246,62 @@ class IdLengthSharedMaxSize {
 
     static constraints = {
         id maxSize: 40
+    }
+}
+
+@Entity
+class IdLengthSqlType {
+    String id
+
+    static mapping = MappingBuilder.orm {
+        property('id') {
+            column {
+                sqlType 'varchar(40)'
+            }
+        }
+        id generator: 'assigned', length: 20
+    }
+}
+
+@Entity
+class IdLengthSqlTypeReferrer {
+    IdLengthSqlType parent
+}
+
+@Entity
+class IdLengthFraction {
+    String id
+
+    static mapping = MappingBuilder.orm {
+        id generator: 'assigned', length: new BigDecimal('0.99999999999999999999')
+    }
+}
+
+@Entity
+class IdLengthUuidInList {
+    UUID id
+
+    static mapping = MappingBuilder.orm {
+        property('id') {
+            type 'uuid-char'
+        }
+        id generator: 'assigned', length: 40
+    }
+
+    static constraints = {
+        id inList: [UUID.fromString('123e4567-e89b-12d3-a456-426614174000')]
+    }
+}
+
+@Entity
+class IdLengthEmptyInList {
+    String id
+
+    static mapping = MappingBuilder.orm {
+        id generator: 'assigned', length: 20
+    }
+
+    static constraints = {
+        id inList: []
     }
 }

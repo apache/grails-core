@@ -209,8 +209,10 @@ class Mapping extends Entity<PropertyConfig> {
             Object length = config?.remove('length')
             Identity.configureExisting((Identity) identity, config)
             if (length instanceof Number) {
+                // a whole number from 1 to Integer.MAX_VALUE: a fraction, NaN or a value that does not fit an int is no length
                 double size = ((Number) length).doubleValue()
-                identityLength = size >= 1 && size <= Integer.MAX_VALUE ? Integer.valueOf(((Number) length).intValue()) : null
+                int whole = ((Number) length).intValue()
+                identityLength = size == whole && whole >= 1 ? Integer.valueOf(whole) : null
             }
         }
         return this

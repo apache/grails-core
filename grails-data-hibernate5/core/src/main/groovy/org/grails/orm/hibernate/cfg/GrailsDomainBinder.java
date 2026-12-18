@@ -2698,23 +2698,25 @@ public class GrailsDomainBinder implements MetadataContributor {
     @SuppressWarnings("unchecked")
     /**
      * Sizes the identifier column from the length that {@code id length:} gave it, only when no column declaration,
-     * constraint or list of values gives that column a length, so what the application declares for the identifier wins.
+     * constraint or list of values (a length or an SQL type) gives that column a size, so what the application declares for the identifier wins.
      */
-    private void bindIdentityLength(PersistentProperty identifier, SimpleValue id, Mapping mapping) {
-        Integer length = mapping != null ? mapping.identityLength : null;
+    private void bindIdentityLength(PersistentProperty identifier, SimpleValue id) {
+        Object ownerMapping = identifier.getOwner().getMapping().getMappedForm();
+        Integer length = ownerMapping instanceof Mapping ? ((Mapping) ownerMapping).identityLength : null;
         if (length == null || id.getColumnSpan() != 1) {
             return;
         }
         PropertyConfig config = getPropertyConfig(identifier);
         if (config != null) {
             for (ColumnConfig columnConfig : config.getColumns()) {
-                if (columnConfig.getLength() != -1) {
+                if (columnConfig.getLength() != -1 || columnConfig.getSqlType() != null) {
                     return;
                 }
             }
         }
         org.grails.datastore.mapping.config.Property mappedForm = identifier.getMapping().getMappedForm();
-        if (mappedForm.getMaxSize() != null || mappedForm.getInList() != null) {
+        if (mappedForm.getMaxSize() != null
+                || (String.class.equals(identifier.getType()) && mappedForm.getInList() != null && !mappedForm.getInList().isEmpty())) {
             return;
         }
         ((Column) id.getColumnIterator().next()).setLength(length);
@@ -2770,7 +2772,7 @@ public class GrailsDomainBinder implements MetadataContributor {
 
         // bind value
         bindSimpleValue(identifier, null, id, EMPTY_PATH, mappings, sessionFactoryBeanName);
-        bindIdentityLength(identifier, id, mapping);
+        bindIdentityLength(identifier, id);
 
         // create property
         Property prop = new Property();
