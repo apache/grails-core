@@ -54,12 +54,15 @@ import org.grails.datastore.gorm.finders.MethodExpression.NotInList;
 import org.grails.datastore.gorm.finders.MethodExpression.Rlike;
 import org.grails.datastore.gorm.query.criteria.AbstractDetachedCriteria;
 import org.grails.datastore.mapping.core.Datastore;
+import org.grails.datastore.mapping.core.Session;
 import org.grails.datastore.mapping.model.MappingContext;
 import org.grails.datastore.mapping.model.PersistentEntity;
 import org.grails.datastore.mapping.model.types.Basic;
 import org.grails.datastore.mapping.query.Query;
 import org.grails.datastore.mapping.query.api.BuildableCriteria;
+import org.grails.datastore.mapping.query.api.QueryAliasAwareSession;
 import org.grails.datastore.mapping.query.api.QueryArgumentsAware;
+import org.grails.datastore.mapping.query.api.QueryableCriteria;
 import org.grails.datastore.mapping.reflect.ClassUtils;
 import org.grails.datastore.mapping.reflect.NameUtils;
 
@@ -586,6 +589,80 @@ public abstract class DynamicFinder extends AbstractFinder implements QueryBuild
      * @param query The query
      * @param detachedCriteria The detached criteria
      */
+    /**
+     * Creates the query of a finder called on a where query: with the root alias the where query declares, when the session can
+     * give a query one, so that a comparison with that alias in an exists, notExists, in or notIn subquery of the where query finds it.
+     */
+    static Query createQuery(Session session, Class<?> clazz, DynamicFinderInvocation invocation) {
+        DetachedCriteria detachedCriteria = invocation.getDetachedCriteria();
+        String alias = detachedCriteria != null ? detachedCriteria.getAlias() : null;
+        if (alias != null && session instanceof QueryAliasAwareSession && refersToAlias(detachedCriteria.getCriteria(), alias + '.')) {
+            return ((QueryAliasAwareSession) session).createQuery(clazz, alias);
+        }
+        return session.createQuery(clazz);
+    }
+
+    /**
+     * Whether a criterion of the criteria, or of one of its exists, notExists, in or notIn subqueries, names a property
+     * through the alias of the queried class. The subquery of an aggregate or of a comparison with a subquery is not
+     * searched: it builds no SQL root of its own, so with the alias as the root of the query its correlation becomes a
+     * comparison of the row with itself, and a finder on such a query is left as 7.0.x had it.
+     * <p>
+     * Only a query that compares through the alias takes it as its root: a root alias replaces the implicit
+     * <code>this</code> that a restriction of the criteria may name, so a query that nothing correlates to keeps it.
+     */
+    private static boolean refersToAlias(List<? extends Query.Criterion> criteria, String prefix) {
+        for (Query.Criterion criterion : criteria) {
+            if (criterion instanceof Query.PropertyNameCriterion) {
+                Query.PropertyNameCriterion named = (Query.PropertyNameCriterion) criterion;
+                if (named.getProperty() != null && named.getProperty().startsWith(prefix)) {
+                    return true;
+                }
+                if (criterion instanceof Query.PropertyComparisonCriterion) {
+                    String other = ((Query.PropertyComparisonCriterion) criterion).getOtherProperty();
+                    if (other != null && other.startsWith(prefix)) {
+                        return true;
+                    }
+                }
+            }
+            List<? extends Query.Criterion> nested = Collections.emptyList();
+            if (criterion instanceof Query.Junction) {
+                nested = ((Query.Junction) criterion).getCriteria();
+            }
+            else if (criterion instanceof QueryableCriteria) {
+                nested = ownCriteria((QueryableCriteria<?>) criterion, prefix);
+            }
+            else if (criterion instanceof Query.Exists) {
+                nested = ownCriteria(((Query.Exists) criterion).getSubquery(), prefix);
+            }
+            else if (criterion instanceof Query.NotExists) {
+                nested = ownCriteria(((Query.NotExists) criterion).getSubquery(), prefix);
+            }
+            else if (criterion instanceof Query.NotIn) {
+                nested = ownCriteria(((Query.NotIn) criterion).getSubquery(), prefix);
+            }
+            else if (criterion instanceof Query.In && ((Query.In) criterion).getSubquery() != null) {
+                nested = ownCriteria(((Query.In) criterion).getSubquery(), prefix);
+            }
+            if (refersToAlias(nested, prefix)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /**
+     * The criteria of a subquery that can name the alias of the enclosing query: none when the subquery declares that alias for
+     * its own root, because a name through it then belongs to the subquery and not to the query that encloses it.
+     */
+    private static List<? extends Query.Criterion> ownCriteria(QueryableCriteria<?> subquery, String prefix) {
+        String own = subquery.getAlias();
+        if (own != null && prefix.equals(own + '.')) {
+            return Collections.emptyList();
+        }
+        return subquery.getCriteria();
+    }
+
     public static void applyDetachedCriteria(Query query, AbstractDetachedCriteria detachedCriteria) {
         if (detachedCriteria != null) {
             Map<String, FetchType> fetchStrategies = detachedCriteria.getFetchStrategies();

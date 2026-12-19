@@ -25,6 +25,7 @@ import java.util.Arrays;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.IdentityHashMap;
 import java.util.Iterator;
 import java.util.List;
 import java.util.Map;
@@ -34,6 +35,7 @@ import org.codehaus.groovy.ast.ASTNode;
 import org.codehaus.groovy.ast.ClassCodeVisitorSupport;
 import org.codehaus.groovy.ast.ClassHelper;
 import org.codehaus.groovy.ast.ClassNode;
+import org.codehaus.groovy.ast.DynamicVariable;
 import org.codehaus.groovy.ast.FieldNode;
 import org.codehaus.groovy.ast.GenericsType;
 import org.codehaus.groovy.ast.MethodNode;
@@ -164,6 +166,12 @@ public class DetachedCriteriaTransformer extends ClassCodeVisitorSupport {
     protected Map<String, Object> aliases = new HashMap<>();
     protected Map<String, ClassNode> staticDetachedCriteriaVariables = new HashMap<>();
     protected Set<Expression> aliasExpressions = new HashSet<>();
+    /** The variable each alias of a class was declared as, so that a path from it is told from a variable that has the same name. */
+    private final Map<String, Variable> aliasVariables = new HashMap<>();
+    /** How many {@code exists(...)} calls the visit is inside of: a path of an alias of the enclosing query is written there only. */
+    private int existsDepth;
+
+    private final Set<MethodCallExpression> existsSubqueries = Collections.newSetFromMap(new IdentityHashMap<>());
     protected ClassNode currentClassNode;
 
     public DetachedCriteriaTransformer(SourceUnit sourceUnit) {
@@ -425,6 +433,35 @@ public class DetachedCriteriaTransformer extends ClassCodeVisitorSupport {
 
     @Override
     public void visitMethodCallExpression(MethodCallExpression call) {
+        int enclosingExistsDepth = existsDepth;
+        if (call.isImplicitThis() && "exists".equals(call.getMethodAsString())) {
+            existsDepth++;
+            markExistsSubquery(call.getArguments());
+        }
+        else if (existsDepth > 0 && !call.isImplicitThis() && !existsSubqueries.contains(call) &&
+                isCandidateMethodCallForTransform(call.getObjectExpression(), call.getMethod(), call.getArguments())) {
+            // a path of an alias is written only in the subquery that exists itself takes: any other query nested in it, as the
+            // argument of inList, notIn, notExists, gtAll or an operator, reads it as 7.0.x did
+            existsDepth = 0;
+        }
+        try {
+            visitMethodCallExpressionOf(call);
+        } finally {
+            existsDepth = enclosingExistsDepth;
+        }
+    }
+
+    private void markExistsSubquery(Expression arguments) {
+        if (arguments instanceof ArgumentListExpression && !((ArgumentListExpression) arguments).getExpressions().isEmpty()) {
+            Expression current = ((ArgumentListExpression) arguments).getExpression(0);
+            while (current instanceof MethodCallExpression) {
+                existsSubqueries.add((MethodCallExpression) current);
+                current = ((MethodCallExpression) current).getObjectExpression();
+            }
+        }
+    }
+
+    private void visitMethodCallExpressionOf(MethodCallExpression call) {
         Expression objectExpression = call.getObjectExpression();
         Expression method = call.getMethod();
         Expression arguments = call.getArguments();
@@ -657,6 +694,7 @@ public class DetachedCriteriaTransformer extends ClassCodeVisitorSupport {
                         ArgumentListExpression arguments = new ArgumentListExpression();
                         String aliasName = leftExpression.getText();
                         aliases.put(aliasName, currentClassNode);
+                        aliasVariables.put(aliasName, (VariableExpression) leftExpression);
                         arguments.addExpression(new ConstantExpression(aliasName));
                         MethodCallExpression setAliasMethodCall = new MethodCallExpression(new VariableExpression("this"), "setAlias", arguments);
                         newCode.addStatement(new ExpressionStatement(setAliasMethodCall));
@@ -889,13 +927,71 @@ public class DetachedCriteriaTransformer extends ClassCodeVisitorSupport {
         }
     }
 
+    /** The operators of a comparison, with the operator the same comparison has when its two sides change places. */
+    private static final Map<String, String> SWAPPED_COMPARISON_OPERATORS = Map.of(
+            "==", "==", "!=", "!=", "<", ">", ">", "<", "<=", ">=", ">=", "<=");
+
+    /** Whether the expression is one property of an alias of a class, such as {@code c.id} for {@code def c = Club}. */
+    private boolean isAliasProperty(Expression expression) {
+        if (!(expression instanceof PropertyExpression) || !(((PropertyExpression) expression).getObjectExpression() instanceof VariableExpression)) {
+            return false;
+        }
+        return aliases.get(((VariableExpression) ((PropertyExpression) expression).getObjectExpression()).getName()) instanceof ClassNode;
+    }
+
+    /** Whether the expression is the name of a property of the class the query is on, such as {@code id}. */
+    private static boolean isPropertyOfQueriedClass(Expression expression, List<String> propertyNames, VariableScope variableScope) {
+        if (!(expression instanceof VariableExpression) || !propertyNames.contains(((VariableExpression) expression).getName()) ||
+                variableScope.isReferencedLocalVariable(((VariableExpression) expression).getName())) {
+            return false;
+        }
+        // a variable the closure declares, or one of its parameters, is not the property that has the same name
+        Variable accessed = ((VariableExpression) expression).getAccessedVariable();
+        return accessed == null || accessed instanceof DynamicVariable;
+    }
+
+    /**
+     * Whether the expression is a path of more than one name from the alias of a class, such as {@code t.club.id} for {@code def t = Team}.
+     * An alias of a property, {@code def c = club}, is not one: a comparison with it is written on the association, as it always was.
+     */
+    private boolean isAliasPath(Expression expression) {
+        return expression instanceof PropertyExpression && ((PropertyExpression) expression).getObjectExpression() instanceof PropertyExpression &&
+                aliasRootName(expression) != null;
+    }
+
     private void addBinaryExpressionToNewBody(List<String> propertyNames, BlockStatement newCode, BinaryExpression be, boolean addAll, VariableScope variableScope) {
+        int statementsBefore = newCode.getStatements().size();
+        addBinaryExpressionToNewBodyUnchecked(propertyNames, newCode, be, addAll, variableScope);
+        // a comparison that names an alias must produce a criterion: one the transform cannot write is refused, not dropped from the query
+        if (newCode.getStatements().size() == statementsBefore && SWAPPED_COMPARISON_OPERATORS.containsKey(be.getOperation().getRootText()) &&
+                (isAliasPath(be.getLeftExpression()) || isAliasPath(be.getRightExpression())) &&
+                !aliasExpressions.contains(be.getLeftExpression()) && !aliasExpressions.contains(be.getRightExpression())) {
+            sourceUnit.getErrorCollector().addError(new LocatedMessage("Cannot write the comparison [" + be.getText() + "] in a where query: it compares a path of an alias with an expression this query form does not support. The identifier of an association of an alias can be compared with a property of the queried class or of another alias, as in id == t.club.id; write any other condition in a subquery", be.getOperation(), sourceUnit));
+        }
+    }
+
+    private void addBinaryExpressionToNewBodyUnchecked(List<String> propertyNames, BlockStatement newCode, BinaryExpression be, boolean addAll, VariableScope variableScope) {
         Token operation = be.getOperation();
 
         String operator = operation.getRootText();
 
         Expression leftExpression = be.getLeftExpression();
         Expression rightExpression = be.getRightExpression();
+        String swappedOperator = SWAPPED_COMPARISON_OPERATORS.get(operator);
+        if (swappedOperator != null && existsDepth > 0 && (isAliasPath(leftExpression) && (isAliasProperty(rightExpression) || isPropertyOfQueriedClass(rightExpression, propertyNames, variableScope)) ||
+                isAliasProperty(leftExpression) && isPropertyOfQueriedClass(rightExpression, propertyNames, variableScope))) {
+            // t.club.id == c.id or t.club.id == id: a nested path of an alias is handled on the right of the comparison, so
+            // the sides change places, and the operator with them
+            BinaryExpression swapped = new BinaryExpression(rightExpression, Token.newSymbol(swappedOperator, operation.getStartLine(), operation.getStartColumn()), leftExpression);
+            swapped.setSourcePosition(be);
+            addBinaryExpressionToNewBody(propertyNames, newCode, swapped, addAll, variableScope);
+            return;
+        }
+        if (leftExpression instanceof VariableExpression && swappedOperator != null && isAliasPath(rightExpression) &&
+                propertyNames.contains(((VariableExpression) leftExpression).getName()) && !isPropertyOfQueriedClass(leftExpression, propertyNames, variableScope)) {
+            // a local variable, def id = 2L, named like a property is not that property: the comparison is refused by the caller
+            return;
+        }
         if (leftExpression instanceof VariableExpression) {
             VariableExpression leftVariable = (VariableExpression) leftExpression;
             String propertyName = leftVariable.getText();
@@ -1165,8 +1261,9 @@ public class DetachedCriteriaTransformer extends ClassCodeVisitorSupport {
             } else if ((aliased instanceof ClassNode) && (oppositeSide instanceof PropertyExpression)) {
                 String rootReference = pe.getText();
                 PropertyExpression oppositeProperty = (PropertyExpression) oppositeSide;
-                String targetObject = oppositeProperty.getObjectExpression().getText();
-                if (aliases.containsKey(targetObject)) {
+                // the alias is the root of the chain: t for t.id and for t.club.id alike
+                String targetObject = aliasRootName(oppositeProperty);
+                if (targetObject != null && aliases.containsKey(targetObject)) {
                     String methodToCall = PROPERTY_COMPARISON_OPERATOR_TO_CRITERIA_METHOD_MAP.get(operator);
                     ArgumentListExpression args = new ArgumentListExpression();
                     args.addExpression(new ConstantExpression(rootReference));
@@ -1350,15 +1447,15 @@ public class DetachedCriteriaTransformer extends ClassCodeVisitorSupport {
             }
         } else if (rightExpression instanceof PropertyExpression) {
             PropertyExpression pe = (PropertyExpression) rightExpression;
-            String property = pe.getObjectExpression().getText();
-            if ((leftExpression instanceof PropertyExpression) && aliases.containsKey(property)) {
+            String property = aliasRootName(pe);
+            if ((leftExpression instanceof PropertyExpression) && property != null && aliases.containsKey(property)) {
                 aliasExpressions.add(pe);
                 arguments = new ArgumentListExpression();
                 arguments.addExpression(new ConstantExpression(((PropertyExpression) leftExpression).getPropertyAsString()));
                 arguments.addExpression(new ConstantExpression(pe.getText()));
                 methodToCall = PROPERTY_COMPARISON_OPERATOR_TO_CRITERIA_METHOD_MAP.get(operator);
             }
-            else if ((leftExpression instanceof VariableExpression) && aliases.containsKey(property)) {
+            else if ((leftExpression instanceof VariableExpression) && property != null && aliases.containsKey(property)) {
                 aliasExpressions.add(pe);
                 arguments = new ArgumentListExpression();
                 arguments.addExpression(new ConstantExpression(((VariableExpression) leftExpression).getName()));
@@ -1376,6 +1473,48 @@ public class DetachedCriteriaTransformer extends ClassCodeVisitorSupport {
                     .addExpression(rightExpression);
         }
         newCode.addStatement(new ExpressionStatement(new MethodCallExpression(new VariableExpression("this"), methodToCall, arguments)));
+    }
+
+    /**
+     * The name of the alias a property expression refers to, the root of the chain: the alias itself
+     * for {@code alias.property} and for {@code alias.association.property} alike, or {@code null} when
+     * the chain does not start at a variable.
+     */
+    private String aliasRootName(Expression expression) {
+        Expression current = expression;
+        boolean nested = false;
+        while (current instanceof PropertyExpression) {
+            current = ((PropertyExpression) current).getObjectExpression();
+            nested |= current instanceof PropertyExpression;
+        }
+        if (!(current instanceof VariableExpression)) {
+            return null;
+        }
+        VariableExpression root = (VariableExpression) current;
+        // alias.property is read as it always was; a path through an association is only for the alias this very variable declares, inside
+        // exists(...), and only for the identifier of the association, which the enclosing query reads without a join
+        // an alias spelled like the root that the subquery generates for itself, Team_alias in a Team subquery, would be read by
+        // Hibernate as that root
+        return !nested || existsDepth > 0 && refersToAlias(root) && "id".equals(((PropertyExpression) expression).getPropertyAsString()) &&
+                !isGeneratedRootAlias(root.getName()) ? root.getName() : null;
+    }
+
+    private boolean isGeneratedRootAlias(String name) {
+        return currentClassNode != null && name.equals(currentClassNode.getNameWithoutPackage() + "_alias");
+    }
+
+    private boolean refersToAlias(VariableExpression reference) {
+        Variable declared = aliasVariables.get(reference.getName());
+        return declared != null && resolvedVariable(reference) == resolvedVariable(declared);
+    }
+
+    private static Variable resolvedVariable(Variable variable) {
+        Variable current = variable;
+        while (current instanceof VariableExpression && ((VariableExpression) current).getAccessedVariable() != null &&
+                ((VariableExpression) current).getAccessedVariable() != current) {
+            current = ((VariableExpression) current).getAccessedVariable();
+        }
+        return current;
     }
 
     private void addProjectionToCurrentBody(BlockStatement currentBody, String functionName, String aggregatePropertyName, VariableScope variableScope) {

@@ -49,6 +49,7 @@ public abstract class AbstractHibernateCriterionAdapter {
     protected static final Map<Class<?>, CriterionAdaptor<?>> criterionAdaptors = new HashMap<>();
     protected static boolean initialized;
     protected static final String ALIAS = "_alias";
+    private static final String IMPLICIT_ROOT_PREFIX = "this.";
 
     public AbstractHibernateCriterionAdapter() {
         initialize();
@@ -511,6 +512,11 @@ public abstract class AbstractHibernateCriterionAdapter {
     protected String calculatePropertyName(String property, String alias) {
         if (alias != null) {
             return alias + '.' + property;
+        }
+        // the implicit root of a query is named this, and a root that has an alias of its own, as the query of a finder called on
+        // a where query that declares one, knows no this: the property reads the same without it, on either root
+        if (property != null && property.startsWith(IMPLICIT_ROOT_PREFIX)) {
+            return property.substring(IMPLICIT_ROOT_PREFIX.length());
         }
         return property;
     }
