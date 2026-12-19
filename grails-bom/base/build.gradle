@@ -50,30 +50,9 @@ ext {
     ]
 }
 
-// Platforms that override versions spring-boot-dependencies also manages. Maven, and the Spring dependency
-// management plugin that Grails applications apply by default, keep the first import that manages an artifact,
-// so these are imported before spring-boot-dependencies, as log4j2-bom is. Gradle picks the highest version
-// whatever the order.
-Set<String> springBootOverridePlatforms = ['jackson-bom', 'netty-bom', 'glassfish-jaxb-bom'] as Set
-
 dependencies {
     api platform(gradleBomPlatformDependencies['log4j2-bom'])
-    for (String key : springBootOverridePlatforms) {
-        api platform(bomPlatformDependencies[key])
-    }
-    api platform(gradleBomPlatformDependencies['spring-boot-bom']), {
-        exclude group: 'org.apache.groovy'
-        exclude group: 'org.spockframework'
-        exclude group: 'com.fasterxml.jackson'
-        exclude group: 'org.liquibase'
-        exclude group: 'org.hibernate'
-        exclude group: 'org.hibernate.orm'
-        exclude group: 'jakarta.servlet'
-        exclude group: 'jakarta.validation'
-    }
-
     for (def entry : bomPlatformDependencies.entrySet()) {
-        if (entry.key in springBootOverridePlatforms) continue
         if (entry.key == 'groovy-bom') {
             // groovy-bom 4.0.x constrains javaparser-core to 3.28. We declare javaparser-core
             // directly in gradleBomDependencies so excluding it here lets per-BOM overrides
@@ -84,6 +63,17 @@ dependencies {
         } else {
             api platform(entry.value)
         }
+    }
+    api platform(gradleBomPlatformDependencies['spring-boot-bom']), {
+        // Imported after log4j2-bom and bomPlatformDependencies, whose versions win over it - see dependencies.gradle
+        exclude group: 'org.apache.groovy'
+        exclude group: 'org.spockframework'
+        exclude group: 'com.fasterxml.jackson'
+        exclude group: 'org.liquibase'
+        exclude group: 'org.hibernate'
+        exclude group: 'org.hibernate.orm'
+        exclude group: 'jakarta.servlet'
+        exclude group: 'jakarta.validation'
     }
 
     constraints {
