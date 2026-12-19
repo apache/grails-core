@@ -20,6 +20,7 @@ package org.grails.datastore.gorm.services.implementers
 
 import groovy.transform.CompileStatic
 import groovy.transform.Memoized
+import jakarta.persistence.criteria.JoinType
 import org.codehaus.groovy.ast.AnnotationNode
 import org.codehaus.groovy.ast.ClassHelper
 import org.codehaus.groovy.ast.ClassNode
@@ -160,9 +161,12 @@ class FindAllByImplementer extends AbstractArrayOrIterableResultImplementer impl
             boolean builtInExpressions = matchSpec.methodCallExpressions.every {
                 it.expressionType.enclosingClass == MethodExpression
             }
+            boolean dynamicOptions = remainingParameters == 1 && parameterIndex > 0 &&
+                    parameters[parameterIndex].type == ClassHelper.OBJECT_TYPE
             // Only single registered expressions receive optional predicate arguments at runtime.
             if ((builtInExpressions || matchSpec.methodCallExpressions.size() > 1) && (remainingParameters > 1 ||
-                    (remainingParameters == 1 && !isSubclassOfOrImplementsInterface(parameters[parameterIndex].type, Map.name)))) {
+                    (remainingParameters == 1 && !dynamicOptions &&
+                            !isSubclassOfOrImplementsInterface(parameters[parameterIndex].type, Map.name)))) {
                 error(abstractMethodNode.declaringClass.module.context, abstractMethodNode, "Cannot implement dynamic finder [$methodName] for domain class [$domainClassNode.name]. Only one optional query-options Map is allowed after the predicate arguments.")
                 return
             }
@@ -195,6 +199,9 @@ class FindAllByImplementer extends AbstractArrayOrIterableResultImplementer impl
         if (propertyType != null && ClassHelper.getWrapper(propertyType) == ClassHelper.getWrapper(parameter.type)) {
             return true
         }
+        if (methodExpression.propertyName == GormProperties.IDENTITY && MethodExpression.Between.isAssignableFrom(expressionType)) {
+            return propertyType != null && isSubclassOfOrImplementsInterface(parameter.type, propertyType.name)
+        }
         return isValidParameter(domainClassNode, parameter, methodExpression.propertyName)
     }
 
@@ -202,7 +209,7 @@ class FindAllByImplementer extends AbstractArrayOrIterableResultImplementer impl
         ArgumentListExpression argList = args(parameters)
         AnnotationNode joinAnn = findAnnotation(abstractMethodNode, Join)
         if (joinAnn != null) {
-            Expression joinType = joinAnn.getMember('type') ?: constX('join')
+            Expression joinType = joinAnn.getMember('type')
             if (joinType instanceof ListExpression) {
                 List<Expression> joinTypes = ((ListExpression) joinType).expressions
                 if (joinTypes.size() > 1) {
@@ -210,8 +217,10 @@ class FindAllByImplementer extends AbstractArrayOrIterableResultImplementer impl
                             'Only one join type is allowed for a dynamic finder @Join annotation.')
                     return argList
                 }
-                joinType = joinTypes ? joinTypes[0] : constX('join')
+                joinType = joinTypes ? joinTypes[0] : null
             }
+            boolean explicitJoinType = joinType != null
+            joinType = joinType ?: constX('join')
             def joinMap = mapX((joinAnn.getMember('value').text): joinType)
             MatchSpec matchSpec = null
             for (String prefix in getHandledPrefixes()) {
@@ -226,6 +235,11 @@ class FindAllByImplementer extends AbstractArrayOrIterableResultImplementer impl
                 Expression fetchValue = callX(options, 'get', args(constX('fetch')))
                 Expression fetch = ternaryX(isInstanceOfX(fetchValue, ClassHelper.MAP_TYPE),
                         castX(ClassHelper.MAP_TYPE, fetchValue), mapX([:]))
+                if (!explicitJoinType) {
+                    Expression callerJoinType = callX(fetch, 'get', args(joinAnn.getMember('value')))
+                    joinMap = mapX((joinAnn.getMember('value').text): ternaryX(
+                            isInstanceOfX(callerJoinType, ClassHelper.make(JoinType)), callerJoinType, joinType))
+                }
                 argList.expressions.set(parameters.length - 1,
                         callX(options, 'plus', args(mapX(fetch: callX(fetch, 'plus', args(joinMap))))))
             }
