@@ -18,8 +18,6 @@
  */
 package org.grails.datastore.gorm.finders
 
-import groovy.transform.PackageScope
-
 import org.grails.datastore.mapping.model.MappingContext
 import org.grails.datastore.mapping.model.PersistentEntity
 import org.grails.datastore.mapping.model.PersistentProperty
@@ -648,6 +646,8 @@ class DeclaredProperties {
 }
 
 class InjectedProperties {
-    @PackageScope
-    Long id
+    @groovy.transform.Generated
+    Long getId() {
+        return null
+    }
 }
