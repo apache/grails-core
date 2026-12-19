@@ -143,7 +143,8 @@ public abstract class AbstractHibernateQuery extends Query {
     /**
      * The association paths on the path of a sort up to a right join that a fetch mode replaced, whose join the sort
      * registered, with the <code>grails.gorm.leftJoinAssociationSort</code> setting. Their joins are inner joins, also
-     * when a left join is requested for them, see {@link #getRequestedJoinType(CriteriaAndAlias)}.
+     * when a left join is requested for them, and when a fetch mode replaced that request, see
+     * {@link #getRequestedJoinType(CriteriaAndAlias)}.
      */
     private final Set<String> rightJoinSortPaths = new HashSet<>();
     /**
@@ -643,7 +644,7 @@ public abstract class AbstractHibernateQuery extends Query {
      * as it did when the join was made at once. A right join of a collection is made as an inner join:
      * it would return a row without an instance for each element that no instance has. With the setting, a join
      * that a sort makes of an association before a right join that a fetch mode replaced is an inner join, also
-     * when a left join is requested for the association.
+     * when a left join is requested for the association, and when a fetch mode replaced that request.
      * <p>
      * A left join of a collection is kept from fetching the collection when criteria use it, since
      * its rows lack the elements that the criteria leave out, and when only a sort or a projection
@@ -695,11 +696,12 @@ public abstract class AbstractHibernateQuery extends Query {
     private JoinType getRequestedJoinType(CriteriaAndAlias join) {
         // a path that the query is restricted to with a subquery is joined, and fetched, with a left join
         JoinType joinType = subqueryJoinedPaths.contains(join.associationPath) ? JoinType.LEFT : joinTypes.get(join.associationPath);
-        if (joinType == JoinType.LEFT && rightJoinSortPaths.contains(join.associationPath)) {
-            // a sort joins the associations before a right join that a fetch mode replaced with an inner join
-            return JoinType.INNER;
+        if (joinType == null && join.usedByCriteria) {
+            joinType = supersededJoinTypes.get(join.associationPath);
         }
-        return joinType == null && join.usedByCriteria ? supersededJoinTypes.get(join.associationPath) : joinType;
+        // a sort joins the associations before a right join that a fetch mode replaced with an inner join, also when a
+        // fetch mode replaced the left join that the query requested for them
+        return joinType == JoinType.LEFT && rightJoinSortPaths.contains(join.associationPath) ? JoinType.INNER : joinType;
     }
 
     /**
