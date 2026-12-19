@@ -68,7 +68,7 @@ aws cloudformation deploy \
     CorsAllowedOrigin=https://start.grails.org
 ```
 
-Repeat the environment deployment for `snapshot`, `next`, `next-snapshot`, `prev`, `prev-snapshot`, `older`, `apple`, `pear`, `banana`, `cherry`, and `grape`, supplying each `*.grails.org` hostname and a unique priority. Because Elastic Beanstalk does not allow editing shared ALB listener rules after environment creation, attach transition fruit aliases (`orange`, `peach`, `mango`, `lemon`, `lime`, `plum`) to already-created environments using `aliases.yaml` (stack `grails-forge-aliases`, forwarding each alias hostname to its environment's existing target group). `CorsAllowedOrigin` is the browser UI origin and is intentionally independent of the API slot hostname.
+Repeat the environment deployment for `snapshot`, `next`, `next-snapshot`, `prev`, `prev-snapshot`, `older`, `apple`, `pear`, `banana`, `cherry`, and `grape`, supplying each `*.grails.org` hostname and a unique priority. Because Elastic Beanstalk does not allow editing shared ALB listener rules after environment creation, attach transition fruit aliases (`orange`, `peach`, `mango`, `lemon`, `lime`, `plum`) to already-created environments using `aliases.yaml` (stack `grails-forge-aliases`, forwarding each alias hostname to its environment's existing target group; update the corresponding target group ARN parameter if an underlying environment is ever replaced). `CorsAllowedOrigin` is the browser UI origin and is intentionally independent of the API slot hostname.
 
 Do not create a GitHub OAuth app secret or pass OAuth client credentials to these stacks. The start.grails.org UI removed Push to GitHub, and the unused server-side create/OAuth integration is not deployed. Analytics is also omitted.
 
@@ -81,4 +81,4 @@ aws cloudformation list-exports \
   --output text
 ```
 
-GitHub Actions assumes the shared stack's `DeployRoleArn`. Upload a normal JAR deployment ZIP to the exported artifact bucket, create an Elastic Beanstalk application version, then update one exported environment name. The trust policy allows `apache/grails-core` maintenance branches matching `refs/heads/*.x` and tags matching `refs/tags/v*`. The deploy policy is restricted to the application, its versions, and the twelve declared slot environment names.
+GitHub Actions assumes the shared stack's `DeployRoleArn`. Upload a normal JAR deployment ZIP to the exported artifact bucket, create an Elastic Beanstalk application version, then update one exported environment name. The trust policy allows `apache/grails-core` maintenance branches matching `refs/heads/*.x` and tags matching `refs/tags/v*`. The inline deploy policy enumerates the application, its versions, and all twelve declared slot environment names (alongside the attached AWS-managed Elastic Beanstalk policies in `shared.yaml`).

@@ -17,7 +17,7 @@
 # for a release slot, or the maintenance branch for a snapshot slot. Choose the
 # slot. The deployed version, region, stack name, and JDK come from that ref.
 # GitHub lists these choices from the default branch; merge this file up before
-# the new apple, pear, banana, cherry, and grape options appear in the Actions UI.
+# the auto, latest, and eleven fruit slot options appear in the Actions UI.
 #
 # A tag keeps the workflow file it was cut with. When that file lacks newer slot
 # options or can no longer start (for example because it pins an action that has
@@ -32,22 +32,24 @@ on:
   workflow_dispatch:
     inputs:
       slot:
-        description: 'Deployment slot'
+        description: 'Deployment slot (auto matches existing major.minor, fills an empty slot, or replaces the oldest fruit slot)'
         required: true
+        default: auto
         type: choice
         options:
+          - auto
           - latest
-          - snapshot
-          - next
-          - next-snapshot
-          - prev
-          - prev-snapshot
-          - older
           - apple
           - pear
           - banana
           - cherry
           - grape
+          - orange
+          - peach
+          - mango
+          - lemon
+          - lime
+          - plum
       ref:
         description: 'Tag or branch to build instead of the one the workflow is dispatched from (optional)'
         required: false
@@ -80,70 +82,26 @@ jobs:
           # Empty when the ref input is not given; the dispatched ref is then checked out.
           ref: ${{ inputs.ref }}
 
-      - name: "Read Java version"
-        id: jdk
+      - name: "Read project metadata"
+        id: meta
         shell: bash
         run: |
           set -euo pipefail
           java_version="$(sed -n 's/^javaVersion=//p' gradle.properties | tr -d '\r' | awk 'NR==1')"
+          project_version="$(sed -n 's/^projectVersion=//p' gradle.properties | tr -d '\r' | awk 'NR==1')"
           if [[ -z "${java_version}" ]]; then
             echo "gradle.properties must define javaVersion." >&2
             exit 1
           fi
-          printf 'version=%s\n' "${java_version}" >> "${GITHUB_OUTPUT}"
-
-      - name: "Setup Corretto"
-        uses: actions/setup-java@v6.0.1
-        with:
-          distribution: corretto
-          java-version: ${{ steps.jdk.outputs.version }}
-
-      - name: "🗄️ Decide the Gradle cache mode"
-        id: gradle-cache-policy
-        uses: ./.github/actions/gradle-cache-policy
-      - name: "Setup Gradle"
-        uses: gradle/actions/setup-gradle@9c971963bec38e04b3d30dcc455b5382be2fdbfb # v6.3.0
-        with:
-          # Decided by the step above; see .github/actions/gradle-cache-policy.
-          cache-read-only: ${{ steps.gradle-cache-policy.outputs.read-only }}
-          develocity-access-key: ${{ secrets.GRAILS_DEVELOCITY_ACCESS_KEY }}
-
-      - name: "Map deployment slot"
-        id: target
-        shell: bash
-        run: |
-          set -euo pipefail
-          case "${SLOT}" in
-            latest) hostname='latest.grails.org' ;;
-            snapshot) hostname='snapshot.grails.org' ;;
-            next) hostname='next.grails.org' ;;
-            next-snapshot) hostname='next-snapshot.grails.org' ;;
-            prev) hostname='prev.grails.org' ;;
-            prev-snapshot) hostname='prev-snapshot.grails.org' ;;
-            older) hostname='older.grails.org' ;;
-            apple) hostname='apple.grails.org' ;;
-            pear) hostname='pear.grails.org' ;;
-            banana) hostname='banana.grails.org' ;;
-            cherry) hostname='cherry.grails.org' ;;
-            grape) hostname='grape.grails.org' ;;
-            *)
-              echo "Unsupported deployment slot" >&2
-              exit 1
-              ;;
-          esac
-          source_sha="$(git rev-parse HEAD)"
-          version_label="${SLOT}-${source_sha:0:12}-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
-          printf 'hostname=%s\n' "${hostname}" >> "${GITHUB_OUTPUT}"
-          printf 'version-label=%s\n' "${version_label}" >> "${GITHUB_OUTPUT}"
-          printf 's3-key=artifacts/%s/%s.zip\n' "${SLOT}" "${version_label}" >> "${GITHUB_OUTPUT}"
-
-      - name: "Package Forge for Elastic Beanstalk"
-        working-directory: grails-forge
-        shell: bash
-        run: ./gradlew grails-forge-web-netty:awsElasticBeanstalk
+          if [[ -z "${project_version}" ]]; then
+            echo "gradle.properties must define projectVersion." >&2
+            exit 1
+          fi
+          printf 'java-version=%s\n' "${java_version}" >> "${GITHUB_OUTPUT}"
+          printf 'project-version=%s\n' "${project_version}" >> "${GITHUB_OUTPUT}"
 
       - name: "Configure AWS credentials through OIDC"
-        uses: aws-actions/configure-aws-credentials@e6de054238d6b7531b4efff3b6587d9aade6a06c # v6.2.3
+        uses: aws-actions/configure-aws-credentials@dc15517bef6b1d2dbba9c6871a971c61ecfbc08e # v6.3.2
         with:
           role-to-assume: ${{ env.DEPLOY_ROLE_ARN }}
           aws-region: us-east-1
@@ -170,7 +128,222 @@ jobs:
           printf 'artifact-bucket=%s\n' "${artifact_bucket}" >> "${GITHUB_OUTPUT}"
           printf 'application-name=%s\n' "${application_name}" >> "${GITHUB_OUTPUT}"
           printf 'load-balancer-dns-name=%s\n' "${load_balancer_dns_name}" >> "${GITHUB_OUTPUT}"
-          printf 'environment-name=%s-%s\n' "${application_name}" "${SLOT}" >> "${GITHUB_OUTPUT}"
+
+      - name: "Resolve deployment slot"
+        id: target
+        shell: bash
+        env:
+          APPLICATION_NAME: ${{ steps.shared.outputs.application-name }}
+          ALB_DNS_NAME: ${{ steps.shared.outputs.load-balancer-dns-name }}
+          PROJECT_VERSION: ${{ steps.meta.outputs.project-version }}
+        run: |
+          set -euo pipefail
+          env_slot_for() {
+            case "$1" in
+              latest) echo 'latest' ;;
+              apple)  echo 'apple' ;;
+              pear)   echo 'pear' ;;
+              banana) echo 'banana' ;;
+              cherry) echo 'cherry' ;;
+              grape)  echo 'grape' ;;
+              orange) echo 'snapshot' ;;
+              peach)  echo 'next' ;;
+              mango)  echo 'next-snapshot' ;;
+              lemon)  echo 'prev' ;;
+              lime)   echo 'prev-snapshot' ;;
+              plum)   echo 'older' ;;
+              *)
+                echo "Unsupported deployment slot: $1" >&2
+                return 1
+                ;;
+            esac
+          }
+
+          resolved_slot="${SLOT}"
+          resolution_reason="explicitly selected"
+
+          if [[ "${SLOT}" == 'auto' ]]; then
+            all_slots=(latest apple pear banana cherry grape orange peach mango lemon lime plum)
+            env_names=()
+            for s in "${all_slots[@]}"; do
+              env_names+=("${APPLICATION_NAME}-$(env_slot_for "${s}")")
+            done
+            eb_json="$(aws elasticbeanstalk describe-environments --environment-names "${env_names[@]}" --output json)"
+
+            slot_versions_json="$(python3 - "${PROJECT_VERSION}" "${APPLICATION_NAME}" "${ALB_DNS_NAME}" "${eb_json}" <<'PY'
+          import json
+          import re
+          import subprocess
+          import sys
+
+          project_version, app_name, alb_dns, eb_json = sys.argv[1:5]
+          eb_envs = {
+              e["EnvironmentName"]: e
+              for e in json.loads(eb_json).get("Environments", [])
+          }
+
+          slot_to_env = [
+              ("latest", "latest"),
+              ("apple", "apple"),
+              ("pear", "pear"),
+              ("banana", "banana"),
+              ("cherry", "cherry"),
+              ("grape", "grape"),
+              ("orange", "snapshot"),
+              ("peach", "next"),
+              ("mango", "next-snapshot"),
+              ("lemon", "prev"),
+              ("lime", "prev-snapshot"),
+              ("plum", "older"),
+          ]
+
+          def parse_ver(ver):
+              m = re.match(r"^(\d+)\.(\d+)\.(\d+)(?:-(.+))?$", ver.strip())
+              if not m:
+                  raise ValueError(f"Unparseable Grails version: {ver!r}")
+              major, minor, patch = int(m.group(1)), int(m.group(2)), int(m.group(3))
+              pre = m.group(4) or ""
+              kind = "snapshot" if pre.upper().endswith("SNAPSHOT") else "release"
+              # Sort key oldest-first: (major, minor, patch, is_final, prerelease)
+              is_final = 1 if not pre else 0
+              return {
+                  "minor": f"{major}.{minor}",
+                  "kind": kind,
+                  "sort_key": (major, minor, patch, is_final, pre),
+              }
+
+          target = parse_ver(project_version)
+          inventory = {}
+          empty_fruits = []
+
+          for slot, env_suffix in slot_to_env:
+              env_name = f"{app_name}-{env_suffix}"
+              env_info = eb_envs.get(env_name)
+              if not env_info:
+                  sys.exit(f"Missing Elastic Beanstalk environment: {env_name}")
+              ver_label = (env_info.get("VersionLabel") or "").strip()
+              if not ver_label or ver_label in ("None", "Sample Application"):
+                  if slot != "latest":
+                      empty_fruits.append(slot)
+                  inventory[slot] = None
+                  continue
+
+              host = f"{slot}.grails.org"
+              proc = subprocess.run(
+                  [
+                      "curl", "--fail", "--silent", "--show-error",
+                      "--connect-timeout", "10", "--max-time", "20",
+                      "--retry", "3", "--retry-all-errors", "--retry-delay", "5",
+                      "--connect-to", f"{host}:443:{alb_dns}:443",
+                      f"https://{host}/versions",
+                  ],
+                  capture_output=True,
+                  text=True,
+              )
+              if proc.returncode != 0:
+                  sys.exit(f"Failed to query {host}/versions (EB env {env_name}): {proc.stderr.strip()}")
+              try:
+                  body = json.loads(proc.stdout)
+                  live_ver = (body.get("versions") or {}).get("grails.version", "").strip()
+              except Exception as exc:
+                  sys.exit(f"Invalid JSON from {host}/versions: {exc}")
+              if not live_ver:
+                  sys.exit(f"Missing versions['grails.version'] from {host}/versions")
+              inventory[slot] = {"version": live_ver, **parse_ver(live_ver)}
+
+          # 1. Patch release on the minor line currently hosted on latest
+          latest_info = inventory.get("latest")
+          if target["kind"] == "release" and latest_info and latest_info["minor"] == target["minor"]:
+              print(json.dumps({
+                  "slot": "latest",
+                  "reason": f"matches latest minor {target['minor']} (replacing {latest_info['version']})",
+              }))
+              sys.exit(0)
+
+          # 2. Existing fruit slot with matching major.minor and kind (release vs snapshot)
+          fruit_slots = [s for s, _ in slot_to_env if s != "latest"]
+          matches = [
+              s for s in fruit_slots
+              if inventory[s] and inventory[s]["minor"] == target["minor"] and inventory[s]["kind"] == target["kind"]
+          ]
+          if len(matches) > 1:
+              details = ", ".join(f"{s}={inventory[s]['version']}" for s in matches)
+              sys.exit(
+                  f"Multiple fruit slots already host {target['minor']} {target['kind']} ({details}); "
+                  "pick an explicit slot to resolve the duplicate."
+              )
+          if len(matches) == 1:
+              chosen = matches[0]
+              print(json.dumps({
+                  "slot": chosen,
+                  "reason": f"matches existing {target['minor']} {target['kind']} (replacing {inventory[chosen]['version']})",
+              }))
+              sys.exit(0)
+
+          # 3. First empty fruit slot
+          if empty_fruits:
+              chosen = empty_fruits[0]
+              print(json.dumps({
+                  "slot": chosen,
+                  "reason": f"first empty fruit slot for new {target['minor']} {target['kind']}",
+              }))
+              sys.exit(0)
+
+          # 4. Evict oldest fruit slot of the same kind (or oldest overall if none of same kind)
+          same_kind = [s for s in fruit_slots if inventory[s] and inventory[s]["kind"] == target["kind"]]
+          pool = same_kind or [s for s in fruit_slots if inventory[s]]
+          chosen = min(pool, key=lambda s: inventory[s]["sort_key"])
+          print(json.dumps({
+              "slot": chosen,
+              "reason": f"evicting oldest {inventory[chosen]['kind']} slot ({inventory[chosen]['version']})",
+          }))
+          PY
+          )"
+            resolved_slot="$(jq -er '.slot' <<<"${slot_versions_json}")"
+            resolution_reason="$(jq -er '.reason' <<<"${slot_versions_json}")"
+          fi
+
+          env_slot="$(env_slot_for "${resolved_slot}")"
+          hostname="${resolved_slot}.grails.org"
+          environment_name="${APPLICATION_NAME}-${env_slot}"
+          source_sha="$(git rev-parse HEAD)"
+          version_label="${resolved_slot}-${source_sha:0:12}-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+
+          echo "Resolved Forge slot: ${resolved_slot} (${hostname}, EB environment ${environment_name}) for ${PROJECT_VERSION} — ${resolution_reason}"
+          {
+            echo "### Forge AWS Deployment Target"
+            echo "- **Version:** \`${PROJECT_VERSION}\`"
+            echo "- **Slot:** \`${resolved_slot}\` (\`https://${hostname}\`)"
+            echo "- **EB Environment:** \`${environment_name}\`"
+            echo "- **Selection:** ${resolution_reason}"
+          } >> "${GITHUB_STEP_SUMMARY}"
+
+          printf 'slot=%s\n' "${resolved_slot}" >> "${GITHUB_OUTPUT}"
+          printf 'hostname=%s\n' "${hostname}" >> "${GITHUB_OUTPUT}"
+          printf 'environment-name=%s\n' "${environment_name}" >> "${GITHUB_OUTPUT}"
+          printf 'version-label=%s\n' "${version_label}" >> "${GITHUB_OUTPUT}"
+          printf 's3-key=artifacts/%s/%s.zip\n' "${resolved_slot}" "${version_label}" >> "${GITHUB_OUTPUT}"
+
+      - name: "Setup Corretto"
+        uses: actions/setup-java@v6.3.0
+        with:
+          distribution: corretto
+          java-version: ${{ steps.meta.outputs.java-version }}
+
+      - name: "🗄️ Decide the Gradle cache mode"
+        id: gradle-cache-policy
+        uses: ./.github/actions/gradle-cache-policy
+      - name: "Setup Gradle"
+        uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
+        with:
+          # Decided by the step above; see .github/actions/gradle-cache-policy.
+          cache-read-only: ${{ steps.gradle-cache-policy.outputs.read-only }}
+          develocity-access-key: ${{ secrets.GRAILS_DEVELOCITY_ACCESS_KEY }}
+
+      - name: "Package Forge for Elastic Beanstalk"
+        working-directory: grails-forge
+        shell: bash
+        run: ./gradlew grails-forge-web-netty:awsElasticBeanstalk
 
       - name: "Upload and deploy"
         shell: bash
@@ -178,8 +351,9 @@ jobs:
           APPLICATION_NAME: ${{ steps.shared.outputs.application-name }}
           ARTIFACT_BUCKET: ${{ steps.shared.outputs.artifact-bucket }}
           ALB_DNS_NAME: ${{ steps.shared.outputs.load-balancer-dns-name }}
-          ENVIRONMENT_NAME: ${{ steps.shared.outputs.environment-name }}
+          ENVIRONMENT_NAME: ${{ steps.target.outputs.environment-name }}
           HOSTNAME: ${{ steps.target.outputs.hostname }}
+          PROJECT_VERSION: ${{ steps.meta.outputs.project-version }}
           S3_KEY: ${{ steps.target.outputs.s3-key }}
           VERSION_LABEL: ${{ steps.target.outputs.version-label }}
         run: |
@@ -245,8 +419,21 @@ jobs:
           update_started=true
           wait_for_ready_green 'Deployment' "${VERSION_LABEL}"
 
-          curl --fail --silent --show-error --location \
-            --retry 12 --retry-all-errors --retry-delay 10 \
-            --connect-timeout 10 --max-time 30 \
-            --connect-to "${HOSTNAME}:443:${ALB_DNS_NAME}:443" \
-            --output /dev/null "https://${HOSTNAME}/versions"
+          verified=false
+          for attempt in {1..12}; do
+            versions_json="$(curl --fail --silent --show-error --location \
+              --connect-timeout 10 --max-time 30 \
+              --connect-to "${HOSTNAME}:443:${ALB_DNS_NAME}:443" \
+              "https://${HOSTNAME}/versions" 2>/dev/null || true)"
+            deployed_version="$(jq -er '.versions["grails.version"] // empty' <<<"${versions_json}" 2>/dev/null || true)"
+            echo "Smoke test attempt=${attempt} https://${HOSTNAME}/versions -> ${deployed_version:-<invalid>}"
+            if [[ "${deployed_version}" == "${PROJECT_VERSION}" ]]; then
+              verified=true
+              break
+            fi
+            sleep 10
+          done
+          if [[ "${verified}" != true ]]; then
+            echo "Smoke test failed: https://${HOSTNAME}/versions did not report expected grails.version=${PROJECT_VERSION}." >&2
+            exit 1
+          fi
