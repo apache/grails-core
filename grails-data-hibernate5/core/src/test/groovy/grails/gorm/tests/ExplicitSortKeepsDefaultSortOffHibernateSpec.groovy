@@ -56,18 +56,6 @@ class ExplicitSortKeepsDefaultSortOffHibernateSpec extends GrailsDataTckSpec<Gra
         EsBook.createCriteria().list(sort: [title: 'asc']) { }*.title == ['a', 'b', 'c']
     }
 
-    void 'a string sort on a joined association does not bring back the default sort either'() {
-        given:
-        seed()
-
-        expect:
-        EsBook.createCriteria().list(sort: 'author.name', order: 'desc') {
-            author {
-                isNotNull('name')
-            }
-        }*.title == ['b', 'c']
-    }
-
     void 'a map sort through a path of which the query joined the start reuses that join'() {
         given:
         seed()

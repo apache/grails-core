@@ -32,13 +32,13 @@ import spock.lang.Specification
  * A sort that goes through a criteria builder constructed with a class and a session factory returns what the
  * criteria builder of the class returns for the same sort and the same block. Each row runs one query through both
  * builders: the builder of the class is the oracle, and the row's expected column is checked against it by hand.
- * A row with a value in the gap column is a case that a builder of its own does not do yet, pinned to what it does. A join type of the `fetch` argument is not applied on a builder of its own: the sort joins the association with an inner join. A sort through a criteria alias, `t.club.name`, throws.
+ * The builder of its own looks up the datastore of the class when a sort needs the mapping. A row with a value in the gap column is a case that it does not do like the builder of the class, pinned to what it does.
  */
 class StandaloneSortParityHibernateSpec extends Specification {
 
     @Shared @AutoCleanup HibernateDatastore datastore = new HibernateDatastore(
             DatastoreUtils.createPropertyResolver((Settings.SETTING_DB_CREATE): 'create-drop'),
-            SpClub, SpTeam, SpPlayer)
+            SpClub, SpTeam, SpPlayer, SpSquad, SpMember, SpTrophy)
 
     void setupSpec() {
         SpTeam.withNewTransaction {
@@ -50,6 +50,12 @@ class StandaloneSortParityHibernateSpec extends Specification {
             new SpPlayer(name: 'p1', team: a).save(failOnError: true)
             new SpPlayer(name: 'p2', team: b).save(failOnError: true)
             new SpPlayer(name: 'p3', team: c).save(failOnError: true, flush: true)
+            SpSquad squad = new SpSquad(name: 'S')
+            squad.addToRegulars(new SpMember(name: 'r1'))
+            squad.addToRegulars(new SpMember(name: 'r2'))
+            squad.addToTrophies(new SpTrophy(title: 't1'))
+            squad.addToTrophies(new SpTrophy(title: 't2'))
+            squad.save(failOnError: true, flush: true)
         }
     }
 
@@ -85,8 +91,8 @@ class StandaloneSortParityHibernateSpec extends Specification {
         'association property'         | SpTeam   | { b -> b.list(sort: 'club.name') { } }                                                                         || '[B, A]'          | null
         'association property, desc'   | SpTeam   | { b -> b.list(sort: 'club.name', order: 'desc') { } }                                                          || '[A, B]'          | null
         'no case folding'              | SpTeam   | { b -> b.list(sort: 'club.name', ignoreCase: false) { } }                                                      || '[B, A]'          | null
-        'explicit left join'           | SpTeam   | { b -> b.list(sort: 'club.name', fetch: [club: JoinType.LEFT]) { } }                                           || '[C, B, A]'       | '[B, A]'
-        'explicit left join, desc'     | SpTeam   | { b -> b.list(sort: 'club.name', order: 'desc', fetch: [club: JoinType.LEFT]) { } }                            || '[A, B, C]'       | '[A, B]'
+        'explicit left join'           | SpTeam   | { b -> b.list(sort: 'club.name', fetch: [club: JoinType.LEFT]) { } }                                           || '[C, B, A]'       | null
+        'explicit left join, desc'     | SpTeam   | { b -> b.list(sort: 'club.name', order: 'desc', fetch: [club: JoinType.LEFT]) { } }                            || '[A, B, C]'       | null
         'block without a condition, explicit left join' | SpTeam | { b -> b.list(sort: 'club.name', fetch: [club: JoinType.LEFT]) { club { } } }                                    || '[C, B, A]'       | '[B, A]'
         'explicit inner join'          | SpTeam   | { b -> b.list(sort: 'club.name', fetch: [club: JoinType.INNER]) { } }                                          || '[B, A]'          | null
         'join fetch mode'              | SpTeam   | { b -> b.list(sort: 'club.name', fetch: [club: 'join']) { } }                                                  || '[B, A]'          | null
@@ -94,19 +100,35 @@ class StandaloneSortParityHibernateSpec extends Specification {
         'block, explicit left join'    | SpTeam   | { b -> b.list(sort: 'club.name', fetch: [club: JoinType.LEFT]) { club { isNotNull('name') } } }                || '[B, A]'          | null
         'paged first'                  | SpTeam   | { b -> b.list(sort: 'club.name', max: 1) { } }                                                                 || '[B]'             | null
         'paged second'                 | SpTeam   | { b -> b.list(sort: 'club.name', max: 1, offset: 1) { } }                                                      || '[A]'             | null
-        'paged with left join'         | SpTeam   | { b -> b.list(sort: 'club.name', max: 2, fetch: [club: JoinType.LEFT]) { } }                                   || '[C, B]'          | '[B, A]'
+        'paged with left join'         | SpTeam   | { b -> b.list(sort: 'club.name', max: 2, fetch: [club: JoinType.LEFT]) { } }                                   || '[C, B]'          | null
         'paged total'                  | SpTeam   | { b -> def r = b.list(sort: 'club.name', max: 10) { }; "${r*.name} ${r.totalCount}".toString() }               || '[B, A] 2'        | null
-        'paged total with left join'   | SpTeam   | { b -> def r = b.list(sort: 'club.name', max: 2, fetch: [club: JoinType.LEFT]) { }; "${r*.name} ${r.totalCount}".toString() } || '[C, B] 3' | '[B, A] 2'
+        'paged total with left join'   | SpTeam   | { b -> def r = b.list(sort: 'club.name', max: 2, fetch: [club: JoinType.LEFT]) { }; "${r*.name} ${r.totalCount}".toString() } || '[C, B] 3' | null
         'two associations'             | SpPlayer | { b -> b.list(sort: 'team.club.name') { } }                                                                    || '[p2, p1]'        | null
-        'two associations, left join'  | SpPlayer | { b -> b.list(sort: 'team.club.name', fetch: ['team.club': JoinType.LEFT]) { } }                             || '[p3, p2, p1]'    | '[p2, p1]'
+        'two associations, left join'  | SpPlayer | { b -> b.list(sort: 'team.club.name', fetch: ['team.club': JoinType.LEFT]) { } }                             || '[p3, p2, p1]'    | null
         'two associations, paged'      | SpPlayer | { b -> b.list(sort: 'team.club.name', max: 1) { } }                                                            || '[p2]'            | null
         'collection'                   | SpTeam   | { b -> b.list(sort: 'players.name') { } }                                                                      || '[A, B, C]'       | null
         'collection, paged'            | SpTeam   | { b -> b.list(sort: 'players.name', max: 2) { } }                                                              || '[A, B]'          | null
         'alias, own property'          | SpPlayer | { b -> b.list(sort: 't.name') { createAlias('team', 't') } }                                                   || '[p1, p2, p3]'    | null
-        'alias, then association'      | SpPlayer | { b -> b.list(sort: 't.club.name') { createAlias('team', 't') } }                                              || '[p2, p1]'        | 'throws QueryException'
+        'alias, then association'      | SpPlayer | { b -> b.list(sort: 't.club.name') { createAlias('team', 't') } }                                              || '[p2, p1]'        | null
+    }
+    void "a fetched collection of a builder of its own comes back with its elements once: #form"() {
+        expect: 'a squad of two regulars and two trophies, read through a sort by another collection and a fetched join'
+        SpSquad.withNewSession {
+            (ownBuilder ? standalone(SpSquad) : SpSquad.createCriteria())
+                    .list(sort: 'trophies.title', fetch: [regulars: 'join']) { }*.regulars*.size().unique() == [2]
+        }
+
+        where:
+        form                     | ownBuilder
+        'the builder of a class' | false
+        'a session factory only' | true
     }
 }
 
 @Entity class SpClub { String name }
 @Entity class SpTeam { String name; SpClub club; static hasMany = [players: SpPlayer]; static constraints = { club nullable: true } }
 @Entity class SpPlayer { String name; SpTeam team }
+
+@Entity class SpMember { String name; SpSquad squad }
+@Entity class SpTrophy { String title; SpSquad squad }
+@Entity class SpSquad { String name; Collection regulars; Collection trophies; static hasMany = [regulars: SpMember, trophies: SpTrophy] }
