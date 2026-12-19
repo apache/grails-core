@@ -21,6 +21,8 @@ package org.grails.forge.feature.lang
 
 import org.grails.forge.ApplicationContextSpec
 import org.grails.forge.application.ApplicationType
+import org.grails.forge.feature.Category
+import org.grails.forge.feature.FeatureRegistry
 import org.grails.forge.fixture.CommandOutputFixture
 import org.grails.forge.options.DevelopmentReloading
 import org.grails.forge.options.JdkVersion
@@ -43,6 +45,7 @@ class GrailsApplicationSpec extends ApplicationContextSpec implements CommandOut
         def applicationGroovyFile = output.get("grails-app/init/example/grails/Application.${Language.GROOVY.extension}".toString())
         applicationGroovyFile.contains("@CompileStatic")
         !applicationGroovyFile.contains("@PluginSource")
+        !applicationGroovyFile.contains('ComponentScan')
 
         where:
         applicationType << [ApplicationType.WEB, ApplicationType.REST_API]
@@ -58,9 +61,42 @@ class GrailsApplicationSpec extends ApplicationContextSpec implements CommandOut
         output.containsKey("grails-app/init/example/grails/Application.${Language.GROOVY.extension}".toString())
         def applicationGroovyFile = output.get("grails-app/init/example/grails/Application.${Language.GROOVY.extension}".toString())
         applicationGroovyFile.contains("@PluginSource")
+        !applicationGroovyFile.contains('ComponentScan')
 
         where:
         applicationType << [ApplicationType.PLUGIN, ApplicationType.WEB_PLUGIN]
+    }
+
+    void 'component-scan is available for #applicationType and adds the Spring annotation when selected'() {
+        given:
+        def feature = beanContext.getBean(FeatureRegistry).availableFor(applicationType).find { it.name == 'component-scan' }
+
+        when:
+        def output = generate(applicationType, ['component-scan'])
+        String source = output['grails-app/init/example/grails/Application.groovy']
+
+        then:
+        feature.title == 'Spring Component Scanning'
+        feature.category == Category.SPRING
+        feature.description.contains('@ComponentScan')
+        source.readLines().count('import org.springframework.context.annotation.ComponentScan') == 1
+        source.readLines().count('@ComponentScan') == 1
+        source.contains('@CompileStatic')
+        source.contains('@PluginSource') == (applicationType in [ApplicationType.PLUGIN, ApplicationType.WEB_PLUGIN])
+
+        where:
+        applicationType << ApplicationType.values()
+    }
+
+    void 'component-scan preserves the Spring Security configuration'() {
+        when:
+        def output = generate(['component-scan', 'spring-boot-starter-security'])
+        String source = output['grails-app/init/example/grails/Application.groovy']
+
+        then:
+        source.contains('@ComponentScan')
+        source.contains('@EnableWebSecurity')
+        source.contains("bean('filterChain', SecurityFilterChain)")
     }
 
     void "REST-API application should have ApplicationController"() {
