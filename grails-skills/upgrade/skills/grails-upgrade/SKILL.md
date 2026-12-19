@@ -1921,6 +1921,10 @@ Since 8.0.0, work started during a request, such as `task { }`, a subscriber of 
 - The Mail plugin renders a view in such work as outside a request once the request has completed: in the default locale unless the mail sets one, and a relative view path fails with `IllegalArgumentException`, which the default event bus only logs, so a mail that a subscriber sends is lost. In 8.0.0 and 8.0.1 such a mail failed with Tomcat and Jetty. Undertow clears the attributes of a request when it completes it, so there a relative view path failed too, but the mail was rendered in the locale of the request's `Accept-Language` header. Where a mail sent from a task, a subscriber or an `@Async` method relies on the locale or the controller of the request, take the locale while the request is live and pass it with `locale(...)`, and use an absolute view path.
 - No setting restores the earlier result.
 
+## Null entries in bounded caches
+
+Check callers that catch `NullPointerException` from `putIfAbsent(key, null)` on a bounded cache. With null values allowed, this operation now caches null. Check the wrapper returned by `get(key)` to distinguish a miss from a cached null.
+
 ## Subqueries in MongoDB where queries
 
 - `where { age > avg(age) }` and the other aggregate subqueries returned no rows on MongoDB, because the subquery was compared as an object. MongoDB runs the subquery first now: `==`, `!=`, `>`, `>=`, `<`, `<=` against `avg`, `max`, `min` and `sum`, and `inList` / `notIn` against a subquery that selects a property. A `!=` against an empty subquery returned every row, and `notIn` threw; both give the SQL result now. Search the application for `where` queries with an aggregate on the right of a comparison and review what each returns.
