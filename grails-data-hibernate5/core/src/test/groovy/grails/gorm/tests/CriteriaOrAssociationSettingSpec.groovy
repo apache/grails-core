@@ -466,6 +466,103 @@ class CriteriaOrAssociationSettingSpec extends Specification {
         setting << [false, true]
     }
 
+    private static final Map<String, Closure> GRID_BRANCHES = [
+        'unnamed block'        : { club { eq('name', 'Arsenal') } },
+        'named null test'      : { club('c') { isNull('name') } },
+        'named block'          : { club('c') { ne('name', 'nobody') } },
+        'negated named block'  : { not { club('c') { eq('name', 'Arsenal') } } },
+        'negated unnamed block': { not { club { eq('name', 'Arsenal') } } },
+        'plain restriction'    : { eq('name', 'Empty') },
+    ]
+
+    private static final Map<String, Closure> GRID_CONTEXTS = [
+        'alone'             : { Closure query -> query },
+        'beside another or' : { Closure query ->
+            return { Object criteria ->
+                Object builder = delegate
+                or { club { eq('name', 'Arsenal') }; eq('name', 'Empty') }
+                Closure copy = (Closure) query.clone()
+                copy.delegate = builder
+                copy.resolveStrategy = Closure.DELEGATE_FIRST
+                copy.call()
+            }
+        },
+        'in an and'         : { Closure query ->
+            return { Object criteria ->
+                and {
+                    Object builder = delegate
+                    Closure copy = (Closure) query.clone()
+                    copy.delegate = builder
+                    copy.resolveStrategy = Closure.DELEGATE_FIRST
+                    copy.call()
+                    ne('name', 'nobody')
+                }
+            }
+        },
+    ]
+
+    private static Closure orOf(List<String> branchNames) {
+        List<Closure> branches = branchNames.collect { GRID_BRANCHES[it] }
+        return { Object criteria ->
+            or {
+                Object builder = delegate
+                branches.each { Closure branch ->
+                    Closure copy = (Closure) branch.clone()
+                    copy.delegate = builder
+                    copy.resolveStrategy = Closure.DELEGATE_FIRST
+                    copy.call()
+                }
+            }
+        }
+    }
+
+    private static Map<List<String>, List<String>> gridRows(String context, List<String> combination) {
+        Map<List<String>, List<String>> rows = [:]
+        OrTeam.withNewSession {
+            OrTeam.withTransaction {
+                createTeams()
+                combination.permutations().each { List<String> order ->
+                    rows[order] = new DetachedCriteria(OrTeam).build(GRID_CONTEXTS[context].call(orOf(order))).list()*.name.sort()
+                }
+                true
+            }
+        }
+        rows
+    }
+
+    @Unroll
+    void 'every order of the branches of an or finds the same rows, #context, #combination, with the setting #setting'() {
+        given:
+        start(setting)
+
+        when:
+        Map<List<String>, List<String>> rows = gridRows(context, combination)
+
+        then:
+        rows.values().toSet().size() == 1
+
+        where:
+        [context, combination, setting] << [GRID_CONTEXTS.keySet().toList(),
+                                            GRID_BRANCHES.keySet().toList().subsequences().findAll { it.size() == 3 }.toList(),
+                                            [false, true]].combinations()
+    }
+
+    @Unroll
+    void 'a combination with a block that names an alias finds what it found with the setting off, #context, #combination'() {
+        given:
+        start(false)
+        Map<List<String>, List<String>> before = gridRows(context, combination)
+        datastore.close()
+        start(true)
+
+        expect:
+        gridRows(context, combination) == before
+
+        where:
+        [context, combination] << [GRID_CONTEXTS.keySet().toList(),
+                                   GRID_BRANCHES.keySet().toList().subsequences().findAll { it.size() == 3 && it.any { name -> name.contains('named block') || name == 'named null test' } && it.any { name -> name.startsWith('named') || name.startsWith('negated named') } }.toList()].combinations()
+    }
+
     private static final Map<String, List<Closure>> NAMED_AND_UNNAMED_TWINS = [
         'in an or in a not'             : [{ or { club { eq('name', 'Arsenal') }; eq('name', 'Empty') }; not { or { club { eq('name', 'Arsenal') }; eq('name', 'Unattached') } } },
                                            { or { club { eq('name', 'Arsenal') }; eq('name', 'Empty') }; not { or { club('c') { eq('name', 'Arsenal') }; eq('name', 'Unattached') } } }],
