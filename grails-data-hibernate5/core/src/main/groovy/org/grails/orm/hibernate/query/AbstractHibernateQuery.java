@@ -135,6 +135,19 @@ public abstract class AbstractHibernateQuery extends Query {
      */
     private final List<Order> pendingOrders = new ArrayList<>();
     /**
+     * The association paths whose join a sort registered, as no part of the query joined them before. A sort whose
+     * path reaches a right join that a fetch mode replaced joins such an association as without the
+     * <code>grails.gorm.leftJoinAssociationSort</code> setting, also when an earlier sort registered its join.
+     */
+    private final Set<String> sortJoinPaths = new HashSet<>();
+    /**
+     * The association paths on the path of a sort up to a right join that a fetch mode replaced, whose join the sort
+     * registered, with the <code>grails.gorm.leftJoinAssociationSort</code> setting. Their joins are inner joins, also
+     * when a left join is requested for them, and when a fetch mode replaced that request, see
+     * {@link #getRequestedJoinType(CriteriaAndAlias)}.
+     */
+    private final Set<String> rightJoinSortPaths = new HashSet<>();
+    /**
      * The association paths that the query requests an inner or a right join for and that it is
      * restricted to with a subquery, because they end in a collection or pass through one. See
      * {@link #applyDeferredJoins()}.
@@ -629,7 +642,9 @@ public abstract class AbstractHibernateQuery extends Query {
      * <code>grails.gorm.leftJoinAssociationSort</code> setting, and an inner join without it. A join
      * that criteria use keeps a join type that the query requested before a fetch mode replaced it,
      * as it did when the join was made at once. A right join of a collection is made as an inner join:
-     * it would return a row without an instance for each element that no instance has.
+     * it would return a row without an instance for each element that no instance has. With the setting, a join
+     * that a sort makes of an association before a right join that a fetch mode replaced is an inner join, also
+     * when a left join is requested for the association, and when a fetch mode replaced that request.
      * <p>
      * A left join of a collection is kept from fetching the collection when criteria use it, since
      * its rows lack the elements that the criteria leave out, and when only a sort or a projection
@@ -681,7 +696,12 @@ public abstract class AbstractHibernateQuery extends Query {
     private JoinType getRequestedJoinType(CriteriaAndAlias join) {
         // a path that the query is restricted to with a subquery is joined, and fetched, with a left join
         JoinType joinType = subqueryJoinedPaths.contains(join.associationPath) ? JoinType.LEFT : joinTypes.get(join.associationPath);
-        return joinType == null && join.usedByCriteria ? supersededJoinTypes.get(join.associationPath) : joinType;
+        if (joinType == null && join.usedByCriteria) {
+            joinType = supersededJoinTypes.get(join.associationPath);
+        }
+        // a sort joins the associations before a right join that a fetch mode replaced with an inner join, also when a
+        // fetch mode replaced the left join that the query requested for them
+        return joinType == JoinType.LEFT && rightJoinSortPaths.contains(join.associationPath) ? JoinType.INNER : joinType;
     }
 
     /**
@@ -885,7 +905,9 @@ public abstract class AbstractHibernateQuery extends Query {
         int firstAssociation = 0;
 
         CriteriaAndAlias head = createdAssociationPaths.get(tokens[0]);
-        if (head != null) {
+        // the join that an earlier sort registered for the first association of the path is joined from the root
+        // entity, as the sort that registered it did, so that this sort decides that join as well
+        if (head != null && !(head == joinsByPath.get(tokens[0]) && sortJoinPaths.contains(tokens[0]))) {
             currentAlias = head.alias;
             associationPath.append(head.associationPath);
             currentEntity = getAssociatedEntity(head.associationPath);
@@ -918,17 +940,54 @@ public abstract class AbstractHibernateQuery extends Query {
                 // the first association of a path is joined even for its identifier, as it always has been
                 return currentAlias + '.' + token + '.' + tokens[i + 1];
             }
-            boolean joined = joinsByPath.containsKey(path);
+            boolean joined = joinsByPath.containsKey(path) && !sortJoinPaths.contains(path);
+            if (!joinsByPath.containsKey(path)) {
+                sortJoinPaths.add(path);
+            }
             CriteriaAndAlias join = getOrRegisterJoinAt(path, token);
-            if (!joined && !leftJoin && !hasRequestedLeftJoinBelow(path)) {
+            if (!joined && (leftJoin ? reachesReplacedRightJoin(path, association, tokens, i + 1) : !hasRequestedLeftJoinBelow(path))) {
                 // without the leftJoinAssociationSort setting, an association is joined for a sort as it is
-                // for criteria, with an inner join
+                // for criteria, with an inner join; with it, a right join that a fetch mode replaced is still
+                // the join of the sort, so that the sort keeps its null rows, as criteria on the association do,
+                // except for a collection, whose right join returns the instances of an inner join. The
+                // associations before such a right join are joined with an inner join, also when a left join is
+                // requested for them or further along the path, since a left join of a collection there would
+                // either fetch the collection from the rows that the right join keeps or, kept from fetching it,
+                // select its columns for another collection that the query fetches, and an inner join there keeps
+                // the same rows and selects no columns of a collection.
                 join.usedByCriteria = true;
+                if (leftJoin) {
+                    rightJoinSortPaths.add(path);
+                }
             }
             currentAlias = join.alias;
             currentEntity = association.getAssociatedEntity();
         }
         return currentAlias + '.' + tokens[tokens.length - 1];
+    }
+
+    /**
+     * Whether a sort joins the association at the given path, or an association after it on the path of the
+     * sort, with a right join that a fetch mode replaced: whether one of them is an association to a single
+     * instance that the query requested a right join for and then a fetch mode.
+     *
+     * @param associationPath The path of the association from the root entity
+     * @param association The association
+     * @param tokens The path of the sort
+     * @param next The index in the path of the sort of the token after the association
+     */
+    private boolean reachesReplacedRightJoin(String associationPath, PersistentProperty association, String[] tokens, int next) {
+        String path = associationPath;
+        PersistentProperty property = association;
+        for (int i = next; property instanceof Association && !(property instanceof Embedded); i++) {
+            if (!(property instanceof ToMany) && supersededJoinTypes.get(path) == JoinType.RIGHT) {
+                return true;
+            }
+            PersistentEntity associated = ((Association<?>) property).getAssociatedEntity();
+            property = associated != null && i < tokens.length - 1 ? associated.getPropertyByName(tokens[i]) : null;
+            path = path + '.' + tokens[i];
+        }
+        return false;
     }
 
     /**
