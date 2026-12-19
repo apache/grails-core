@@ -108,6 +108,21 @@ class RequestedJoinMappedIdentifierSpec extends Specification {
         'deleteAll' | false         || [other: 'keep']
         'deleteAll' | true          || [other: 'keep']
     }
+
+    @Rollback
+    void 'dynamic finders preserve an ordinary id property alongside a mapped identifier'() {
+        given:
+        RequestedJoinMappedIdentifierRecord.withSession { Session session ->
+            session.persist(new RequestedJoinMappedIdentifierRecord(code: 'B', id: 'D'))
+            session.persist(new RequestedJoinMappedIdentifierRecord(code: 'D', id: 'B'))
+            session.flush()
+            session.clear()
+        }
+
+        expect:
+        RequestedJoinMappedIdentifierRecord.findAllByIdInRange('A'..'C')*.code == ['D']
+        RequestedJoinMappedIdentifierRecord.findAllByIdNot('B')*.code == ['B']
+    }
 }
 
 @Entity
