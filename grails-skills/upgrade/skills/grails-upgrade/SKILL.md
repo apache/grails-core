@@ -685,6 +685,24 @@ Grails 8 failed at startup when the configuration defined a property under `grai
   - `authenticationEntryPointBeanClass` applies to the entry point that X.509 keeps when the entry point can be built for the login form. The plugin builds it once at startup, as the default definition does: `auth.loginFormUrl` as the constructor argument, then `ajaxLoginFormUrl`, `forceHttps`, `useForward`, `portMapper`, `portResolver` and `redirectStrategy`, then its initialization. A class with no login-URL constructor or without those properties, such as `Http403ForbiddenEntryPoint`, or one whose constructor, setter or initialization throws for the configured values (a blank or relative `auth.loginFormUrl` for the default class), gives the bare 403 built with no arguments, as before, and the application still starts. A warning in the log names the class and the cause.
   - With `interceptUrlMap` or `Requestmap`, add a rule that permits `/login/**`.
 
+## A Scaffolded Controller With a Namespace Prefers the Scaffolded Template of Its Namespace
+
+`grails.scaffolding.enableNamespaceViewDefaults`, added in Grails 7.1.0, is now `true` by default. A scaffolded controller with a namespace that has no view in its namespace renders the scaffolded template of its namespace, when there is one, rather than the view of the same name outside the namespace: for an `EventController` with `static namespace = 'admin'`, `src/main/templates/scaffolding/admin/index.gsp` rather than `grails-app/views/event/index.gsp`, unless `grails-app/views/admin/event/index.gsp` exists. Grails 8 rendered the view outside the namespace by default.
+
+- Search for scaffolded templates in a directory named after a namespace, such as `src/main/templates/scaffolding/admin/` or `META-INF/templates/scaffolding/admin/`. Where a controller of that namespace should keep a view outside the namespace, copy the view into the namespace's views directory (`grails-app/views/admin/event/`) or remove the namespace's template.
+- A view in the namespace still wins, a controller without a namespace is not affected, and one with no template of its namespace still renders the view outside the namespace.
+- `grails.scaffolding.enableNamespaceViewDefaults: false` keeps the Grails 8 resolution and logs a startup warning; Grails 10 removes the setting.
+- A template override plugin's own `ScaffoldingViewResolver` registered as `jspViewResolver` by class in `doWithSpring()` follows the setting too, unless the plugin sets `enableNamespaceViewDefaults` on it; in Grails 8 it ignored the setting:
+
+  ```groovy
+  jspViewResolver(ScaffoldingViewResolver, this.class) { bean ->
+      bean.lazyInit = true
+      bean.parent = 'abstractViewResolver'
+  }
+  ```
+
+  One the plugin builds itself (a `@Bean` method, a `BeanRegistrar` supplier) keeps the value it is built with, `true` unless the plugin sets it, so `false` applies only if the plugin reads the setting and calls `setEnableNamespaceViewDefaults`.
+
 # After the Upgrade
 
 ## Verification Checklist
