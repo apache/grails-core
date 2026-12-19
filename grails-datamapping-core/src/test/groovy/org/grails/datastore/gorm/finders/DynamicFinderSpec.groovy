@@ -76,11 +76,74 @@ class DynamicFinderSpec extends Specification {
         "findBy" | "findByActiveIsNull"          | 0          | 1           | "ActiveIsNull"         | ['active']
         "findBy" | "findByActiveIsNotNull"       | 0          | 1           | "ActiveIsNotNull"      | ['active']
         "findBy" | "findByAuthorNot"             | 1          | 1           | "AuthorNot"            | ['author']
+        "findBy" | "findByAgeNotBetweenAndTitle" | 3          | 2           | "AgeNotBetweenAndTitle" | ['age', 'title']
+        "findBy" | "findByTitleOrAgeNotBetween"  | 3          | 2           | "TitleOrAgeNotBetween"  | ['title', 'age']
+        "findBy" | "findByTitleNotIsNullAndAge"  | 1          | 2           | "TitleNotIsNullAndAge"  | ['title', 'age']
     }
 
     void "buildMatchSpec returns null when there are fewer parameters than the expression requires"() {
         expect:
         DynamicFinder.buildMatchSpec("findBy", "findByTitleBetween", 1) == null
+    }
+
+    void 'compound negated finder #methodName requires the delegated argument count'() {
+        expect:
+        DynamicFinder.buildMatchSpec('findBy', methodName, 2) == null
+        DynamicFinder.buildMatchSpec('findBy', methodName, 3).requiredArguments == 3
+        DynamicFinder.buildMatchSpec('findBy', methodName, 4).requiredArguments == 3
+
+        where:
+        methodName << ['findByAgeNotBetweenAndTitle', 'findByTitleOrAgeNotBetween']
+    }
+
+    void 'finder operator #operator exposes its underlying expression type'() {
+        expect:
+        DynamicFinder.buildMatchSpec('findBy', "findByAge${operator}", 2)
+                .methodCallExpressions[0].expressionType == expressionType
+
+        where:
+        operator     | expressionType
+        'InRange'    | MethodExpression.InRange
+        'NotInRange' | MethodExpression.InRange
+        'InList'     | MethodExpression.InList
+        'NotInList'  | MethodExpression.NotInList
+        'NotBetween' | MethodExpression.Between
+        'NotIsNull'  | MethodExpression.IsNull
+    }
+
+    void 'negated #operator converts its wrapped arguments and keeps the resolved identity name'() {
+        given:
+        PersistentProperty identity = Stub(PersistentProperty) {
+            getName() >> 'code'
+            getType() >> String
+        }
+        PersistentEntity entity = Stub(PersistentEntity) {
+            getIdentity() >> identity
+            getPropertyByName('id') >> null
+            getJavaClass() >> FinderTestEntity
+            getMappingContext() >> Stub(MappingContext) {
+                getConversionService() >> new DefaultConversionService()
+            }
+        }
+        def expression = DynamicFinder.buildMatchSpec('findBy', "findById${operator}", arguments.size())
+                .methodCallExpressions[0]
+        expression.setArguments(arguments as Object[])
+
+        when:
+        expression.convertArguments(entity)
+
+        then:
+        expression.propertyName == 'code'
+        expression.arguments == expected as Object[]
+        def criterion = expression.createCriterion()
+        criterion instanceof Query.Negation
+        criterion.criteria[0].property == 'code'
+
+        where:
+        operator      | arguments   | expected
+        'Not'         | [42]        | ['42']
+        'NotBetween'  | [41, 43]    | ['41', '43']
+        'NotInRange'  | ['A'..'C']  | ['A'..'C']
     }
 
     void "buildMatchSpec returns null when a lone expression's arguments exceed the given parameter count"() {

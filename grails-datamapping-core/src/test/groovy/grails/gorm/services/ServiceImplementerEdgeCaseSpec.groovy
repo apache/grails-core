@@ -306,7 +306,7 @@ class Foo {
         impl.getMethod('findFooTitle').getAnnotation(Implemented).by() == FindOnePropertyProjectionImplementer
     }
 
-    void 'a findById(Serializable) method is implemented via a direct get(id) call in FindOneByImplementer'() {
+    void 'an identity-only #method(Serializable) finder remains implemented by FindOneByImplementer'() {
         when:
         Class service = new GroovyClassLoader().parseClass('''
 import grails.gorm.services.Service
@@ -314,13 +314,13 @@ import grails.gorm.annotation.Entity
 
 @Service(Foo)
 interface FooService {
-    Foo findById(Serializable id)
+    Foo FINDER(Serializable id)
 }
 @Entity
 class Foo {
     String title
 }
-''')
+'''.replace('FINDER', method))
 
         then:
         service.isInterface()
@@ -329,7 +329,10 @@ class Foo {
         Class impl = service.classLoader.loadClass("\$FooServiceImplementation")
 
         then:
-        impl.getMethod('findById', Serializable).getAnnotation(Implemented).by() == FindOneByImplementer
+        impl.getMethod(method, Serializable).getAnnotation(Implemented).by() == FindOneByImplementer
+
+        where:
+        method << ['findById', 'getById', 'findOneById']
     }
 
     void 'a pre-existing concrete write method on an abstract class service is enhanced with a default transaction'() {
