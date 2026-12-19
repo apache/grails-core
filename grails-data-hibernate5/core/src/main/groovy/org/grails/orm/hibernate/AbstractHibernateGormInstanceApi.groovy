@@ -299,8 +299,8 @@ abstract class AbstractHibernateGormInstanceApi<D> extends GormInstanceApi<D> {
             boolean inserted = !alreadyManaged && (transientBefore || (mergedEntry != null && !mergedEntry.existsInDatabase))
             if (!inserted && merged instanceof DirtyCheckable && !merged.is(target)) {
                 DirtyCheckable mergedState = (DirtyCheckable) merged
-                // a managed copy already marked dirty as a whole reports a change and names no property: marking a name on it
-                // would replace that whole-object marker by the one name, so the marker is kept as it is
+                // a managed copy that reports a change and names no property, which is one marked dirty as a whole, would lose that
+                // whole-object marker to the one name marked on it, so the marker is kept as it is; an untracked copy has nothing to mark
                 boolean markedAsWhole = mergedState.hasChanged() && mergedState.listDirtyPropertyNames().isEmpty()
                 if (changedWithoutNames) {
                     mergedState.markDirty()
