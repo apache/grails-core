@@ -28,7 +28,9 @@ import jakarta.persistence.CascadeType
 import jakarta.persistence.EnumType
 import jakarta.persistence.FetchType
 
+import org.grails.datastore.mapping.validation.CascadeValidateType
 import org.springframework.beans.MutablePropertyValues
+import org.springframework.beans.PropertyValue
 import org.springframework.validation.DataBinder
 
 /**
@@ -121,6 +123,31 @@ class Property implements Cloneable {
      * if the property is an association.
      */
     String cascadeValidate
+
+    /**
+     * Sets the cascade validation mode, refusing a name that is not one when the mapping is read.
+     *
+     * @param cascadeValidate default, none, owned or dirty, in any letter case, or null for the default
+     * @throws IllegalArgumentException when the value names no mode
+     */
+    void setCascadeValidate(String cascadeValidate) {
+        if (cascadeValidate != null) {
+            CascadeValidateType.fromMappedName(cascadeValidate)
+        }
+        this.@cascadeValidate = cascadeValidate
+    }
+
+    /**
+     * The fluent form of {@link #setCascadeValidate(String)}, so the builder method checks the value too.
+     *
+     * @param cascadeValidate default, none, owned or dirty, in any letter case, or null for the default
+     * @return This property
+     * @throws IllegalArgumentException when the value names no mode
+     */
+    Property cascadeValidate(String cascadeValidate) {
+        setCascadeValidate(cascadeValidate)
+        return this
+    }
     /**
      * For specifying the cascade type using {@link CascadeType}
      */
@@ -325,7 +352,14 @@ class Property implements Cloneable {
      */
     static <T extends Property> T configureExisting(T property, Map config) {
         DataBinder dataBinder = new DataBinder(property)
-        dataBinder.bind(new MutablePropertyValues(config))
+        MutablePropertyValues values = new MutablePropertyValues(config)
+        // a binder keeps the exception of a setter in its result, so a name that is no mode is refused here, before it binds
+        for (PropertyValue propertyValue : values.propertyValueList) {
+            if ((propertyValue.name == 'cascadeValidate' || propertyValue.name == 'CascadeValidate') && propertyValue.value != null) {
+                CascadeValidateType.fromMappedName(String.valueOf(propertyValue.value))
+            }
+        }
+        dataBinder.bind(values)
 
         return property
     }
