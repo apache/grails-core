@@ -1,0 +1,72 @@
+# Licensed to the Apache Software Foundation (ASF) under one or more
+# contributor license agreements.  See the NOTICE file distributed with
+# this work for additional information regarding copyright ownership.
+# The ASF licenses this file to You under the Apache License, Version 2.0
+# (the "License"); you may not use this file except in compliance with
+# the License.  You may obtain a copy of the License at
+#
+#     https://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+
+name: "Release - Upload a draft to ATR"
+on:
+  workflow_dispatch:
+
+permissions: { }
+
+concurrency:
+  group: atr-upload-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  upload:
+    name: "Upload signed distributions to an ATR draft"
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    environment: release
+    permissions:
+      id-token: write
+    steps:
+      - name: "Verify the distributions from the release tag"
+        id: prepare
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ "$GITHUB_REPOSITORY" != apache/grails-core || "$GITHUB_RUN_ATTEMPT" != 1 ||
+                ! "$GITHUB_REF" =~ ^refs/tags/v([0-9]+\.[0-9]+\.[0-9]+(-(M|RC)[0-9]+)?)$ ]]; then
+            echo "::error::Start a new run on a Grails release tag, e.g. v8.0.1 or v8.1.0-M1."
+            exit 1
+          fi
+          version=${BASH_REMATCH[1]}
+          base="https://github.com/$GITHUB_REPOSITORY/releases/download/v$version"
+          curl -fsSL https://dist.apache.org/repos/dist/release/grails/KEYS | gpg --batch --import
+
+          fetch() (
+            cd "$1"
+            local archive="$2"
+            for file in "$archive" "$archive.asc" "$archive.sha512"; do
+              curl -fLsS -o "$file" "$base/$file"
+            done
+            sha512sum "$archive" | cmp - "$archive.sha512"
+            gpg --batch --verify "$archive.asc" "$archive"
+          )
+
+          mkdir -p dist/sources dist/distribution
+          fetch dist/sources "apache-grails-$version-src.zip"
+          fetch dist/distribution "apache-grails-$version-bin.zip"
+          fetch dist/distribution "apache-grails-wrapper-$version-bin.zip"
+          fetch dist/distribution "apache-grails-$version-docs.zip"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+
+      - name: "Upload to Apache Trusted Releases"
+        uses: apache/tooling-actions/upload-to-atr@v0.0.1
+        with:
+          project: grails
+          version: ${{ steps.prepare.outputs.version }}
+          source-commit: ${{ github.sha }}
+          src: dist

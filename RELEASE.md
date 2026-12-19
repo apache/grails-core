@@ -484,6 +484,48 @@ This rollback will perform the following:
 4. Remove the GitHub Release from GitHub
 5. Remove the Git tag
 
+# Appendix: Optional upload to Apache Trusted Releases
+
+The [ATR upload workflow](.github/workflows/release-atr-upload.yml) lets a release manager evaluate a draft using the
+same signed files as the regular release. It runs only on request. Keep the normal SVN and Nexus staging, verification,
+vote and publication steps above. In particular, conduct **one vote** using the email from the `upload` job in `Release`.
+Do not start a second vote in ATR or publish the draft.
+
+## Before the first upload
+
+1. Review [ATR's GitHub Actions requirements](https://releases.apache.org/docs/github-actions-uploads) with the PMC.
+   Confirm the automated signing approval and the independent rebuild process on release-manager-controlled hardware.
+   The Infra-issued `Apache Grails Automated Release Signing <private@grails.apache.org>` key in `KEYS` already meets
+   the naming requirement. Ensure ATR has imported the committee's current `KEYS`.
+2. A PMC member must check **Allow uploads from GitHub Actions** under the committee's **Permissions**. This affects
+   all its projects. Confirm that the `grails` project's **Repositories** includes `https://github.com/apache/grails-core`.
+3. In the project's **Advanced settings**, restrict GitHub OIDC uploads to `.github/workflows/release-atr-upload.yml`
+   on tags matching `v*`. Set up GitHub rulesets for tag creation and updates before cutting the tag, accounting for the
+   pre-release workflow's tag update. Review [ATR's protection checks](https://releases.apache.org/docs/github-actions-uploads#protecting-the-branch-or-tag)
+   with Infra. The workflow uses GitHub OIDC. No ATR secret is needed.
+
+## Check a staged candidate
+
+1. Wait for the `Release` workflow's `upload` job to finish. The pre-release step moves the tag, so dispatch only after
+   staging. The workflow file must be on the default branch and in the chosen tag. As a PMC member or designated release
+   manager with a linked GitHub account, substitute the actual tag in the command below.
+
+   ```bash
+   gh workflow run release-atr-upload.yml --repo apache/grails-core --ref v8.1.0-M1
+   ```
+
+2. Review the tag and approve **Release - Upload a draft to ATR** in the `release` environment. Leave the main
+   workflow's **VOTE SUCCEEDED** jobs pending. If an upload fails, inspect the draft and start a new dispatch.
+   ATR refuses GitHub re-runs.
+3. Check the revision and source commit in [ATR](https://releases.apache.org/). Compare the twelve files with the
+   verified staging area. Expect the source ZIP under `sources/`, the CLI, wrapper and documentation ZIPs under
+   `distribution/`, and a signature and SHA-512 checksum beside each ZIP. Review the source comparison, including
+   the generated `BUILD_DATE`, `CHECKSUMS`, `GIT_TAGS` and `PUBLISHED_ARTIFACTS` files.
+4. Record the results and remove the evaluation draft in ATR, including on rollback. The abort workflow cleans up only
+   the regular release. A future switch to ATR for voting would require a separate decision. [Starting and resolving
+   votes, recording final distributions and sending announcements](https://releases.apache.org/docs/github-actions-uploads#after-the-vote)
+   remain release manager actions.
+
 # Appendix: GPG Configuration
 If you wish to verify any artifact manually, you must trust the key used to build Grails. To do so, it's best to download the KEYS file that was published to the official location:
 
