@@ -35,6 +35,7 @@ import org.springframework.beans.factory.BeanRegistry
 import org.springframework.beans.factory.annotation.AnnotatedGenericBeanDefinition
 import org.springframework.beans.factory.config.BeanPostProcessor
 import org.springframework.beans.factory.config.ConfigurableListableBeanFactory
+import org.springframework.beans.factory.support.AbstractBeanDefinitionReader
 import org.springframework.beans.factory.support.BeanDefinitionRegistry
 import org.springframework.beans.factory.support.GenericBeanDefinition
 import org.springframework.beans.factory.support.RootBeanDefinition
@@ -55,6 +56,7 @@ import org.springframework.context.annotation.DependsOn
 import org.springframework.context.annotation.Import
 import org.springframework.context.annotation.ImportAware
 import org.springframework.context.annotation.ImportBeanDefinitionRegistrar
+import org.springframework.context.annotation.ImportResource
 import org.springframework.context.annotation.ImportSelector
 import org.springframework.context.annotation.Profile
 import org.springframework.context.annotation.PropertySource
@@ -65,7 +67,10 @@ import org.springframework.core.env.ConfigurableEnvironment
 import org.springframework.core.env.Environment
 import org.springframework.core.env.MapPropertySource
 import org.springframework.core.io.DefaultResourceLoader
+import org.springframework.core.io.Resource
 import org.springframework.core.io.ResourceLoader
+import org.springframework.core.io.support.DefaultPropertySourceFactory
+import org.springframework.core.io.support.EncodedResource
 import org.springframework.core.type.AnnotatedTypeMetadata
 import org.springframework.core.type.AnnotationMetadata
 import org.springframework.scheduling.annotation.EnableAsync
@@ -4093,5 +4098,498 @@ class NonImportConfigurationClassesPreserveSuppliedRegistrationOrderSpec extends
     void "a spec without @Import preserves the supplied getConfigurationClasses() registration order"() {
         expect:
         applicationContext.getBean('checkNonImportObserved') == 'observed-without-import'
+    }
+}
+
+// --- Regression coverage for Thread 1: DeferredImportSelector exclusionFilter on subsequent ordinary imports ---
+
+class DeferredFilterMark {
+
+    final String origin
+
+    DeferredFilterMark(String origin) {
+        this.origin = origin
+    }
+}
+
+@Configuration
+class DeferredFilteredExtraConfig {
+
+    @Bean
+    DeferredFilterMark extraMark() { new DeferredFilterMark('extra') }
+}
+
+class DeferredFilterExcludingExtra implements DeferredImportSelector {
+
+    @Override
+    String[] selectImports(AnnotationMetadata importingClassMetadata) {
+        new String[0]
+    }
+
+    @Override
+    Predicate<String> getExclusionFilter() {
+        { String name -> name == DeferredFilteredExtraConfig.name } as Predicate<String>
+    }
+}
+
+class ImmediateSelectingExtra implements ImportSelector {
+
+    @Override
+    String[] selectImports(AnnotationMetadata importingClassMetadata) {
+        [DeferredFilteredExtraConfig.name] as String[]
+    }
+}
+
+class SharedDeferredFilterRegistrar implements ImportBeanDefinitionRegistrar {
+
+    @Override
+    void registerBeanDefinitions(AnnotationMetadata metadata, BeanDefinitionRegistry registry) {
+    }
+}
+
+@ConditionalOnMissingBean(name = 'absentForDeferredFilter')
+@Import([DeferredFilterExcludingExtra, ImmediateSelectingExtra, SharedDeferredFilterRegistrar])
+trait ActiveTraitWithDeferredExclusionFilter {
+}
+
+@Import(SharedDeferredFilterRegistrar)
+class ActiveConditionalTraitDeferredExclusionFilterAppliesToImmediateSelectorSpec extends Specification
+        implements GrailsUnitTest, ActiveTraitWithDeferredExclusionFilter {
+
+    @Configuration
+    static class Own {
+
+        @Bean
+        DeferredFilterMark ownMark() { new DeferredFilterMark('own') }
+
+        @Bean
+        String checkSingleMark(DeferredFilterMark mark) {
+            mark.origin
+        }
+    }
+
+    void "a deferred selector's exclusion filter on an active conditional trait still filters subsequent ordinary selectors"() {
+        expect:
+        applicationContext.getBean('checkSingleMark') == 'own'
+    }
+}
+
+// --- Regression coverage for Thread 2: Direct and selector-produced DeferredImportSelectors sharing one Group ---
+
+class DirectIndirectGroupMark {
+
+    final String origin
+
+    DirectIndirectGroupMark(String origin) {
+        this.origin = origin
+    }
+}
+
+@Configuration
+class DirectOrder1GroupConfig {
+
+    @Bean
+    DirectIndirectGroupMark firstGroupMark() { new DirectIndirectGroupMark('first') }
+}
+
+@Configuration
+class IndirectOrder2GroupConfig {
+
+    @Bean
+    DirectIndirectGroupMark secondGroupMark() { new DirectIndirectGroupMark('second') }
+}
+
+class DirectIndirectFirstEntryGroup implements DeferredImportSelector.Group {
+
+    private final List<DeferredImportSelector.Group.Entry> entries = []
+
+    @Override
+    void process(AnnotationMetadata metadata, DeferredImportSelector selector) {
+        if (entries.isEmpty()) {
+            for (String name : selector.selectImports(metadata)) {
+                entries.add(new DeferredImportSelector.Group.Entry(metadata, name))
+            }
+        }
+    }
+
+    @Override
+    Iterable<DeferredImportSelector.Group.Entry> selectImports() {
+        entries
+    }
+}
+
+@Order(1)
+class DirectOrder1DeferredSelector implements DeferredImportSelector {
+
+    @Override
+    String[] selectImports(AnnotationMetadata importingClassMetadata) {
+        [DirectOrder1GroupConfig.name] as String[]
+    }
+
+    @Override
+    Class<? extends DeferredImportSelector.Group> getImportGroup() {
+        DirectIndirectFirstEntryGroup
+    }
+}
+
+@Order(2)
+class IndirectOrder2DeferredSelector implements DeferredImportSelector {
+
+    @Override
+    String[] selectImports(AnnotationMetadata importingClassMetadata) {
+        [IndirectOrder2GroupConfig.name] as String[]
+    }
+
+    @Override
+    Class<? extends DeferredImportSelector.Group> getImportGroup() {
+        DirectIndirectFirstEntryGroup
+    }
+}
+
+class IndirectReturningOrder2DeferredSelector implements ImportSelector {
+
+    @Override
+    String[] selectImports(AnnotationMetadata importingClassMetadata) {
+        [IndirectOrder2DeferredSelector.name] as String[]
+    }
+}
+
+class SharedDirectIndirectRegistrar implements ImportBeanDefinitionRegistrar {
+
+    @Override
+    void registerBeanDefinitions(AnnotationMetadata metadata, BeanDefinitionRegistry registry) {
+    }
+}
+
+@ConditionalOnMissingBean(name = 'absentForDirectIndirectGroup')
+@Import([DirectOrder1DeferredSelector, IndirectReturningOrder2DeferredSelector, SharedDirectIndirectRegistrar])
+trait ActiveTraitWithDirectAndIndirectDeferredSelectors {
+}
+
+@Import(SharedDirectIndirectRegistrar)
+class ActiveConditionalTraitDirectAndIndirectDeferredSelectorsShareGroupSpec extends Specification
+        implements GrailsUnitTest, ActiveTraitWithDirectAndIndirectDeferredSelectors {
+
+    @Configuration
+    static class Consumer {
+
+        @Bean
+        String checkSingleGroupMark(DirectIndirectGroupMark mark) {
+            mark.origin
+        }
+    }
+
+    void "direct and selector-produced DeferredImportSelectors on an active conditional trait participate in one Group"() {
+        expect:
+        applicationContext.getBean('checkSingleGroupMark') == 'first'
+    }
+}
+
+// --- Regression coverage for Thread 3: Deferred ImportBeanDefinitionRegistrar runs before BeanRegistrar ---
+
+class OrdinaryPhaseBeanRegistrar implements BeanRegistrar {
+
+    @Override
+    void register(BeanRegistry registry, Environment env) {
+        registry.registerBean('deferredPhaseNamed', StringBuffer) { spec ->
+            spec.supplier { new StringBuffer('from-bean-registrar') }
+        }
+    }
+}
+
+class DeferredSelectedImportBdRegistrar implements ImportBeanDefinitionRegistrar {
+
+    @Override
+    void registerBeanDefinitions(AnnotationMetadata metadata, BeanDefinitionRegistry registry) {
+        RootBeanDefinition defn = new RootBeanDefinition(StringBuilder)
+        defn.constructorArgumentValues.addGenericArgumentValue('from-import-bd-registrar')
+        registry.registerBeanDefinition('deferredPhaseNamed', defn)
+    }
+}
+
+class DelayedImportRegistrarSelector implements DeferredImportSelector {
+
+    @Override
+    String[] selectImports(AnnotationMetadata importingClassMetadata) {
+        [DeferredSelectedImportBdRegistrar.name] as String[]
+    }
+}
+
+class SharedRegistrarPhaseNoop implements ImportBeanDefinitionRegistrar {
+
+    @Override
+    void registerBeanDefinitions(AnnotationMetadata metadata, BeanDefinitionRegistry registry) {
+    }
+}
+
+@ConditionalOnMissingBean(name = 'absentForRegistrarPhase')
+@Import([OrdinaryPhaseBeanRegistrar, DelayedImportRegistrarSelector, SharedRegistrarPhaseNoop])
+trait ActiveTraitWithBeanRegistrarAndDeferredImportRegistrar {
+}
+
+@Import(SharedRegistrarPhaseNoop)
+class ActiveConditionalTraitDeferredRegistrarRunsBeforeBeanRegistrarSpec extends Specification
+        implements GrailsUnitTest, ActiveTraitWithBeanRegistrarAndDeferredImportRegistrar {
+
+    @Configuration
+    static class Consumer {
+
+        @Bean
+        String checkBeanRegistrarWins(StringBuffer deferredPhaseNamed) {
+            deferredPhaseNamed.toString()
+        }
+    }
+
+    void "a DeferredImportSelector's ImportBeanDefinitionRegistrar runs before the same source's BeanRegistrar"() {
+        expect:
+        applicationContext.getBean('checkBeanRegistrarWins') == 'from-bean-registrar'
+    }
+}
+
+// --- Regression coverage for Thread 4: @ImportResource and @PropertySource loaded once on active conditional trait ---
+
+class ResourceCountMark {
+
+    final int index
+
+    ResourceCountMark(int index) {
+        this.index = index
+    }
+}
+
+class CountingBeanDefinitionReader extends AbstractBeanDefinitionReader {
+
+    static final AtomicInteger LOAD_COUNT = new AtomicInteger()
+
+    CountingBeanDefinitionReader(BeanDefinitionRegistry registry) {
+        super(registry)
+    }
+
+    @Override
+    int loadBeanDefinitions(Resource resource) {
+        int count = LOAD_COUNT.incrementAndGet()
+        RootBeanDefinition defn = new RootBeanDefinition(ResourceCountMark)
+        defn.constructorArgumentValues.addGenericArgumentValue(count)
+        registry.registerBeanDefinition("resourceCountMark${count}".toString(), defn)
+        1
+    }
+}
+
+class CountingPropertySourceFactory extends DefaultPropertySourceFactory {
+
+    static final AtomicInteger CALLS = new AtomicInteger()
+
+    @Override
+    org.springframework.core.env.PropertySource<?> createPropertySource(String name, EncodedResource resource) {
+        CALLS.incrementAndGet()
+        super.createPropertySource(name, resource)
+    }
+}
+
+class EmptyDeferredResourceSelector implements DeferredImportSelector {
+
+    @Override
+    String[] selectImports(AnnotationMetadata importingClassMetadata) {
+        new String[0]
+    }
+}
+
+class SharedResourceCountRegistrar implements ImportBeanDefinitionRegistrar {
+
+    @Override
+    void registerBeanDefinitions(AnnotationMetadata metadata, BeanDefinitionRegistry registry) {
+    }
+}
+
+@ConditionalOnMissingBean(name = 'absentForResourceCount')
+@Import([EmptyDeferredResourceSelector, SharedResourceCountRegistrar])
+@ImportResource(locations = 'classpath:org/grails/testing/ps-default.properties', reader = CountingBeanDefinitionReader)
+@PropertySource(value = 'classpath:org/grails/testing/ps-default.properties', factory = CountingPropertySourceFactory)
+trait ActiveTraitWithImportResourceAndPropertySource {
+}
+
+@Import(SharedResourceCountRegistrar)
+class ActiveConditionalTraitImportResourceAndPropertySourceLoadedOnceSpec extends Specification
+        implements GrailsUnitTest, ActiveTraitWithImportResourceAndPropertySource {
+
+    @Configuration
+    static class Consumer {
+
+        @Bean
+        String checkSingleResourceMark(ResourceCountMark mark) {
+            "mark-${mark.index}"
+        }
+    }
+
+    void "an active conditional trait's @ImportResource and @PropertySource are loaded once"() {
+        given:
+        CountingBeanDefinitionReader.LOAD_COUNT.set(0)
+        CountingPropertySourceFactory.CALLS.set(0)
+
+        expect:
+        applicationContext.getBean('checkSingleResourceMark') == 'mark-1'
+        CountingPropertySourceFactory.CALLS.get() == 1
+    }
+}
+
+// --- Regression coverage for Thread 5: Lazy RootBeanDefinition with unresolvable optional method return type ---
+
+class OptionalSignatureBeanFactory {
+
+    static Class<?> compileOptionalSignatureService() {
+        GroovyClassLoader compileLoader = new GroovyClassLoader(OptionalSignatureBeanFactory.classLoader)
+        compileLoader.parseClass('class MissingOptionalDependency {}')
+        byte[] serviceBytes = null
+        GroovyClassLoader captureLoader = new GroovyClassLoader(compileLoader) {
+            @Override
+            protected ClassCollector createCollector(org.codehaus.groovy.control.CompilationUnit unit,
+                                                     org.codehaus.groovy.control.SourceUnit su) {
+                new ClassCollector(new InnerLoader(this), unit, su) {
+                    @Override
+                    protected Class<?> createClass(byte[] code, org.codehaus.groovy.ast.ClassNode classNode) {
+                        if (classNode.name == 'OptionalSignatureService') {
+                            serviceBytes = code
+                        }
+                        super.createClass(code, classNode)
+                    }
+                }
+            }
+        }
+        captureLoader.parseClass('class OptionalSignatureService { MissingOptionalDependency maybe() { null } }')
+        // Define OptionalSignatureService in a loader where MissingOptionalDependency is NOT present
+        GroovyClassLoader runtimeLoader = new GroovyClassLoader(OptionalSignatureBeanFactory.classLoader)
+        runtimeLoader.defineClass('OptionalSignatureService', serviceBytes)
+    }
+}
+
+class LazyOptionalSignatureRegistrar implements ImportBeanDefinitionRegistrar {
+
+    @Override
+    void registerBeanDefinitions(AnnotationMetadata metadata, BeanDefinitionRegistry registry) {
+        Class<?> optionalService = OptionalSignatureBeanFactory.compileOptionalSignatureService()
+        RootBeanDefinition defn = new RootBeanDefinition(optionalService)
+        defn.lazyInit = true
+        registry.registerBeanDefinition('optionalSignatureService', defn)
+    }
+}
+
+class LazyRootBeanDefinitionWithOptionalSignatureNoImportSpec extends Specification implements GrailsUnitTest {
+
+    @Configuration(proxyBeanMethods = false)
+    @Import(LazyOptionalSignatureRegistrar)
+    static class Own {
+
+        @Bean
+        String optionalSignatureCheck() { 'refreshed-ok' }
+    }
+
+    void "a lazy RootBeanDefinition with an optional absent return type does not fail candidate inspection without spec @Import"() {
+        expect:
+        applicationContext.getBean('optionalSignatureCheck') == 'refreshed-ok'
+        applicationContext.containsBeanDefinition('optionalSignatureService')
+    }
+}
+
+@Import(DummyOrderedTestImport)
+class LazyRootBeanDefinitionWithOptionalSignatureWithImportSpec extends Specification implements GrailsUnitTest {
+
+    @Configuration(proxyBeanMethods = false)
+    @Import(LazyOptionalSignatureRegistrar)
+    static class Own {
+
+        @Bean
+        String optionalSignatureCheck() { 'refreshed-with-import-ok' }
+    }
+
+    void "a lazy RootBeanDefinition with an optional absent return type does not fail candidate inspection with spec @Import"() {
+        expect:
+        applicationContext.getBean('optionalSignatureCheck') == 'refreshed-with-import-ok'
+        applicationContext.containsBeanDefinition('optionalSignatureService')
+    }
+}
+
+// --- Regression coverage for Thread 6: Second definition of already-parsed full @Configuration retains CGLIB interception ---
+
+class AlreadyParsedSingletonItem {
+}
+
+@Configuration
+class AlreadyParsedFullConfig {
+
+    @Bean
+    AlreadyParsedSingletonItem alreadyParsedSingletonItem() {
+        new AlreadyParsedSingletonItem()
+    }
+}
+
+class SecondFullConfigDefinitionRegistrar implements ImportBeanDefinitionRegistrar {
+
+    @Override
+    void registerBeanDefinitions(AnnotationMetadata metadata, BeanDefinitionRegistry registry) {
+        registry.registerBeanDefinition('secondFullConfig', new RootBeanDefinition(AlreadyParsedFullConfig))
+    }
+}
+
+@Import(AlreadyParsedFullConfig)
+class SecondDefinitionOfAlreadyParsedFullConfigRetainsSingletonInterceptionSpec extends Specification
+        implements GrailsUnitTest {
+
+    @Configuration
+    @Import(SecondFullConfigDefinitionRegistrar)
+    static class Nested {
+    }
+
+    void "a second RootBeanDefinition of an already-parsed full @Configuration is enhanced and returns the managed singleton"() {
+        given:
+        AlreadyParsedFullConfig second = applicationContext.getBean('secondFullConfig', AlreadyParsedFullConfig)
+        AlreadyParsedSingletonItem managed = applicationContext.getBean('alreadyParsedSingletonItem', AlreadyParsedSingletonItem)
+
+        expect:
+        second.alreadyParsedSingletonItem().is(managed)
+    }
+}
+
+// --- Regression coverage for Thread 7: Repeated @PropertySource name keeps next distinct source highest precedence ---
+
+class RepeatedPsDisabledMarker {
+
+    final String origin
+
+    RepeatedPsDisabledMarker(String origin) {
+        this.origin = origin
+    }
+}
+
+@Configuration
+@PropertySource(name = 'a', value = 'classpath:org/grails/testing/ps-default.properties')
+@PropertySource(name = 'b', value = 'classpath:org/grails/testing/ps-override.properties')
+class RepeatedPsDefaultsConfig {
+}
+
+@Import(RepeatedPsDefaultsConfig)
+class RepeatedPropertySourceNameKeepsNextDistinctSourceHighestPrecedenceSpec extends Specification
+        implements GrailsUnitTest {
+
+    @Configuration
+    @PropertySource(name = 'a', value = 'classpath:org/grails/testing/ps-default.properties')
+    @PropertySource(name = 'c', value = 'classpath:org/grails/testing/ps-default.properties')
+    static class Own {
+
+        @Bean
+        @ConditionalOnProperty(name = 'test.ps.enabled', havingValue = 'false')
+        RepeatedPsDisabledMarker disabledMarker() {
+            new RepeatedPsDisabledMarker('from-c-over-b')
+        }
+
+        @Bean
+        String checkDisabledMarker(RepeatedPsDisabledMarker disabledMarker) {
+            disabledMarker.origin
+        }
+    }
+
+    void "a repeated @PropertySource name does not lower the precedence of the next distinct @PropertySource below earlier phases"() {
+        expect:
+        applicationContext.getBean('checkDisabledMarker') == 'from-c-over-b'
+        applicationContext.environment.getProperty('test.ps.enabled') == 'false'
     }
 }
