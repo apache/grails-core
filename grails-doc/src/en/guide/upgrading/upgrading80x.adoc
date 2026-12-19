@@ -5563,6 +5563,12 @@ A line of a page ends with a line feed. A carriage return by itself ends no line
 
 A test that asserts the line of a GSP error asserts the line of the page instead.
 
+==== OAuth2 authorization URLs and account linking
+
+Update custom Spring Security OAuth2 providers and direct callers together. Replace `getAuthorizationUrl(String providerName)` with `getAuthorizationUrl(String providerName, String state)` and `getAuthUrl(Map params)` with `getAuthUrl(String state, Map params)`. Pass the state from the initiating controller unchanged to the authorization URL builder. The callback checks the value against the initiating session and consumes a match before exchanging the code. A separately generated value will fail this check.
+
+Visiting `/oauth2/ask` now displays a confirmation form. If you override this view, submit a POST to `/oauth2/linkcurrentaccount` with `useToken="true"` on the Grails form. The default failure handler preserves an existing login. There is no switch to accept unverified callbacks or to link an account on GET.
+
 ==== Work That Outlives Its Request Runs Outside a Request Once the Request Has Completed
 
 Since Grails 8.0.0, work started during a request, such as a `task { }`, a subscriber of the default event bus or an `@Async` method, has a web request of its own for that request, which Grails 7 gave only to the tasks of `WebPromises`. Work that outlived the request kept it after the container had recycled the request, so code in it that finds the request through `GrailsWebRequest.lookup()` failed, with Tomcat with `IllegalStateException: The request object has been recycled and is no longer associated with this facade`. Binding a `Map` to a domain class, as `new Book(title: 'Grails')` does, recorded that exception as a binding error.
