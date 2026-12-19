@@ -325,11 +325,13 @@ class GrailsWebDataBinder extends SimpleDataBinder {
             boolean childHasErrors = hasErrorsProperty(object)
             if (nestedContext.deferredCollectionBindings != null) {
                 nestedContext.deferredCollectionBindings.add(new DeferredCollectionBinding(
-                        nestedContext.deferredPropertyName, nestedContext.pathSegment, object, effectiveBindingResult, childHasErrors))
+                        nestedContext.deferredPropertyName, nestedContext.pathSegment, nestedContext.attachmentSegment,
+                        object, effectiveBindingResult, childHasErrors))
             } else {
                 propagateErrorsToParent(
                         nestedContext.parentBindingResult,
                         nestedContext.pathSegment,
+                        nestedContext.attachmentSegment,
                         effectiveBindingResult,
                         childHasErrors)
             }
@@ -380,9 +382,12 @@ class GrailsWebDataBinder extends SimpleDataBinder {
     }
 
     private static void propagateErrorsToParent(BindingResult parentBindingResult, String nestedPathSegment,
+            PropagatedBindingFieldError.PathSegment attachmentSegment,
             BindingResult childBindingResult, boolean childHasErrorsProperty) {
         String parentObjectName = parentBindingResult.objectName
-        String rootProperty = extractRootProperty(nestedPathSegment)
+        String rootProperty = attachmentSegment?.propertyName ?: extractRootProperty(nestedPathSegment)
+        List<PropagatedBindingFieldError.PathSegment> baseSegments = attachmentSegment != null ?
+                Collections.singletonList(attachmentSegment) : null
         Object childTarget = childBindingResult.target
         for (ObjectError error : childBindingResult.allErrors) {
             if (error instanceof FieldError) {
@@ -395,8 +400,11 @@ class GrailsWebDataBinder extends SimpleDataBinder {
                     continue
                 }
                 String errorCode = fieldError.code ?: 'typeMismatch'
-                Class<?> parentFieldType = GrailsWebDataBindingListener.resolveDeclaredFieldType(
-                        parentBindingResult.target?.getClass(), fieldName)
+                Class<?> parentFieldType = baseSegments != null ?
+                        PropagatedBindingFieldError.resolveDeclaredFieldType(
+                                parentBindingResult.target?.getClass(), baseSegments, fieldError.field) :
+                        GrailsWebDataBindingListener.resolveDeclaredFieldType(
+                                parentBindingResult.target?.getClass(), fieldName)
                 Class<?> childFieldType = parentFieldType != null ? parentFieldType :
                         GrailsWebDataBindingListener.resolveDeclaredFieldType(
                                 childTarget?.getClass(), fieldError.field)
@@ -416,9 +424,14 @@ class GrailsWebDataBinder extends SimpleDataBinder {
                             childTarget,
                             fieldError.field,
                             rootProperty,
-                            false))
+                            false,
+                            nestedPathSegment,
+                            baseSegments))
                 } else if (fieldError instanceof PropagatedBindingFieldError) {
                     PropagatedBindingFieldError propagated = (PropagatedBindingFieldError) fieldError
+                    String combinedPrefix = PropagatedBindingFieldError.qualifyPath(nestedPathSegment, propagated.prefixPath)
+                    List<PropagatedBindingFieldError.PathSegment> combinedSegments =
+                            PropagatedBindingFieldError.combineSegments(baseSegments, propagated.pathSegments)
                     parentBindingResult.addError(new PropagatedBindingFieldError(
                             parentObjectName,
                             fieldName,
@@ -430,7 +443,9 @@ class GrailsWebDataBinder extends SimpleDataBinder {
                             propagated.sourceObject,
                             propagated.sourceField,
                             rootProperty,
-                            propagated.importedDuringValidation))
+                            propagated.importedDuringValidation,
+                            combinedPrefix,
+                            combinedSegments))
                 } else {
                     parentBindingResult.addError(new FieldError(
                             parentObjectName,
@@ -465,7 +480,11 @@ class GrailsWebDataBinder extends SimpleDataBinder {
             int actualIndex = currentCollection instanceof Collection ?
                     indexOfInstance((Collection) currentCollection, entry.child) : -1
             String resolvedPath = actualIndex >= 0 ? "${entry.propertyName}[${actualIndex}]" : entry.fallbackPath
-            propagateErrorsToParent(parentBindingResult, resolvedPath, entry.childBindingResult, entry.childHasErrorsProperty)
+            PropagatedBindingFieldError.PathSegment resolvedSegment = actualIndex >= 0 ?
+                    new PropagatedBindingFieldError.PathSegment(entry.propertyName, Integer.valueOf(actualIndex), true) :
+                    entry.fallbackSegment
+            propagateErrorsToParent(parentBindingResult, resolvedPath, resolvedSegment,
+                    entry.childBindingResult, entry.childHasErrorsProperty)
         }
     }
 
@@ -481,14 +500,17 @@ class GrailsWebDataBinder extends SimpleDataBinder {
     private static final class DeferredCollectionBinding {
         final String propertyName
         final String fallbackPath
+        final PropagatedBindingFieldError.PathSegment fallbackSegment
         final Object child
         final BindingResult childBindingResult
         final boolean childHasErrorsProperty
 
-        DeferredCollectionBinding(String propertyName, String fallbackPath, Object child,
+        DeferredCollectionBinding(String propertyName, String fallbackPath,
+                PropagatedBindingFieldError.PathSegment fallbackSegment, Object child,
                 BindingResult childBindingResult, boolean childHasErrorsProperty) {
             this.propertyName = propertyName
             this.fallbackPath = fallbackPath
+            this.fallbackSegment = fallbackSegment
             this.child = child
             this.childBindingResult = childBindingResult
             this.childHasErrorsProperty = childHasErrorsProperty
@@ -498,15 +520,18 @@ class GrailsWebDataBinder extends SimpleDataBinder {
     private static final class NestedBindingContext {
         final BindingResult parentBindingResult
         final String pathSegment
+        final PropagatedBindingFieldError.PathSegment attachmentSegment
         final boolean parentHasAccessibleDestination
         final String deferredPropertyName
         final List<DeferredCollectionBinding> deferredCollectionBindings
 
         NestedBindingContext(BindingResult parentBindingResult, String pathSegment,
+                PropagatedBindingFieldError.PathSegment attachmentSegment,
                 boolean parentHasAccessibleDestination, String deferredPropertyName = null,
                 List<DeferredCollectionBinding> deferredCollectionBindings = null) {
             this.parentBindingResult = parentBindingResult
             this.pathSegment = pathSegment
+            this.attachmentSegment = attachmentSegment
             this.parentHasAccessibleDestination = parentHasAccessibleDestination
             this.deferredPropertyName = deferredPropertyName
             this.deferredCollectionBindings = deferredCollectionBindings
@@ -517,11 +542,12 @@ class GrailsWebDataBinder extends SimpleDataBinder {
         Boolean.TRUE == hasAccessibleErrorDestination.get()
     }
 
-    private <T> T withNestedBindingContext(Object errors, String path, Closure<T> action) {
+    private <T> T withNestedBindingContext(Object errors, String path,
+            PropagatedBindingFieldError.PathSegment attachmentSegment, Closure<T> action) {
         NestedBindingContext previous = pendingNestedBinding.get()
         if (errors instanceof BindingResult) {
             pendingNestedBinding.set(new NestedBindingContext(
-                    (BindingResult) errors, path, isCurrentDestinationAccessible()))
+                    (BindingResult) errors, path, attachmentSegment, isCurrentDestinationAccessible()))
         } else {
             pendingNestedBinding.remove()
         }
@@ -536,12 +562,14 @@ class GrailsWebDataBinder extends SimpleDataBinder {
         }
     }
 
-    private <T> T withDeferredSetBindingContext(Object errors, String propertyName, String fallbackPath, Closure<T> action) {
+    private <T> T withDeferredSetBindingContext(Object errors, String propertyName, String fallbackPath,
+            PropagatedBindingFieldError.PathSegment fallbackSegment, Closure<T> action) {
         NestedBindingContext previous = pendingNestedBinding.get()
         List<DeferredCollectionBinding> deferredList = currentDeferredCollectionBindings.get()
         if (errors instanceof BindingResult) {
             pendingNestedBinding.set(new NestedBindingContext(
-                    (BindingResult) errors, fallbackPath, isCurrentDestinationAccessible(), propertyName, deferredList))
+                    (BindingResult) errors, fallbackPath, fallbackSegment, isCurrentDestinationAccessible(),
+                    propertyName, deferredList))
         } else {
             pendingNestedBinding.remove()
         }
@@ -881,11 +909,11 @@ class GrailsWebDataBinder extends SimpleDataBinder {
                         bindProperty(obj, source, metaProperty, persistedInstance, listener, errors)
                         if (persistedInstance != null) {
                             if (val instanceof Map) {
-                                withNestedBindingContext(errors, propName) {
+                                withNestedBindingContext(errors, propName, new PropagatedBindingFieldError.PathSegment(propName)) {
                                     bindNested(persistedInstance, new SimpleMapDataBindingSource(val), nestedIncludeList, listener)
                                 }
                             } else if (val instanceof DataBindingSource) {
-                                withNestedBindingContext(errors, propName) {
+                                withNestedBindingContext(errors, propName, new PropagatedBindingFieldError.PathSegment(propName)) {
                                     bindNested(persistedInstance, val, nestedIncludeList, listener)
                                 }
                             }
@@ -930,12 +958,14 @@ class GrailsWebDataBinder extends SimpleDataBinder {
                             }
                         }
                         if (instance == null) {
-                            instance = withNestedBindingContext(errors, "${propName}[${idx}]") {
+                            instance = withNestedBindingContext(errors, "${propName}[${idx}]",
+                                    new PropagatedBindingFieldError.PathSegment(propName, Integer.valueOf(idx), true)) {
                                 instantiateAndBindNestedOrUseMapConstructor(
                                         componentType, item, itemBindingSource, nestedIncludeList, listener)
                             }
                         } else {
-                            withNestedBindingContext(errors, "${propName}[${idx}]") {
+                            withNestedBindingContext(errors, "${propName}[${idx}]",
+                                    new PropagatedBindingFieldError.PathSegment(propName, Integer.valueOf(idx), true)) {
                                 bindNested(instance, itemBindingSource, nestedIncludeList, listener)
                             }
                         }
@@ -988,11 +1018,13 @@ class GrailsWebDataBinder extends SimpleDataBinder {
                                                 newBindingSource = new SimpleMapDataBindingSource((Map) item)
                                             }
                                             if (Set.isAssignableFrom(metaProperty.type)) {
-                                                withDeferredSetBindingContext(errors, propName, "${propName}[${idx}]") {
+                                                withDeferredSetBindingContext(errors, propName, "${propName}[${idx}]",
+                                                        new PropagatedBindingFieldError.PathSegment(propName, Integer.valueOf(idx), true)) {
                                                     bindNested(persistentInstance, newBindingSource, nestedIncludeList, listener)
                                                 }
                                             } else {
-                                                withNestedBindingContext(errors, "${propName}[${idx}]") {
+                                                withNestedBindingContext(errors, "${propName}[${idx}]",
+                                                        new PropagatedBindingFieldError.PathSegment(propName, Integer.valueOf(idx), true)) {
                                                     bindNested(persistentInstance, newBindingSource, nestedIncludeList, listener)
                                                 }
                                             }
@@ -1017,12 +1049,14 @@ class GrailsWebDataBinder extends SimpleDataBinder {
                                             (DataBindingSource) item : new SimpleMapDataBindingSource((Map) item)
                                     def instance
                                     if (Set.isAssignableFrom(metaProperty.type)) {
-                                        instance = withDeferredSetBindingContext(errors, propName, "${propName}[${idx}]") {
+                                        instance = withDeferredSetBindingContext(errors, propName, "${propName}[${idx}]",
+                                                new PropagatedBindingFieldError.PathSegment(propName, Integer.valueOf(idx), true)) {
                                             instantiateAndBindNestedOrUseMapConstructor(
                                                     referencedType, item, itemBindingSource, nestedIncludeList, listener)
                                         }
                                     } else {
-                                        instance = withNestedBindingContext(errors, "${propName}[${idx}]") {
+                                        instance = withNestedBindingContext(errors, "${propName}[${idx}]",
+                                                new PropagatedBindingFieldError.PathSegment(propName, Integer.valueOf(idx), true)) {
                                             instantiateAndBindNestedOrUseMapConstructor(
                                                     referencedType, item, itemBindingSource, nestedIncludeList, listener)
                                         }
@@ -1069,12 +1103,14 @@ class GrailsWebDataBinder extends SimpleDataBinder {
                                     DataBindingSource itemBindingSource = item instanceof DataBindingSource ?
                                             (DataBindingSource) item : new SimpleMapDataBindingSource((Map) item)
                                     if (instance == null) {
-                                        instance = withNestedBindingContext(errors, "${propName}[${key}]") {
+                                        instance = withNestedBindingContext(errors, "${propName}[${key}]",
+                                                new PropagatedBindingFieldError.PathSegment(propName, key, true)) {
                                             instantiateAndBindNestedOrUseMapConstructor(
                                                     referencedType, item, itemBindingSource, nestedIncludeList, listener)
                                         }
                                     } else {
-                                        withNestedBindingContext(errors, "${propName}[${key}]") {
+                                        withNestedBindingContext(errors, "${propName}[${key}]",
+                                                new PropagatedBindingFieldError.PathSegment(propName, key, true)) {
                                             bindNested(instance, itemBindingSource, nestedIncludeList, listener)
                                         }
                                     }
@@ -1191,7 +1227,13 @@ class GrailsWebDataBinder extends SimpleDataBinder {
         }
         if (errors instanceof BindingResult) {
             pendingNestedBinding.set(new NestedBindingContext(
-                    (BindingResult) errors, indexedPropertyReferenceDescriptor.toString(), isCurrentDestinationAccessible()))
+                    (BindingResult) errors,
+                    indexedPropertyReferenceDescriptor.toString(),
+                    new PropagatedBindingFieldError.PathSegment(
+                            indexedPropertyReferenceDescriptor.propertyName,
+                            indexedPropertyReferenceDescriptor.index,
+                            true),
+                    isCurrentDestinationAccessible()))
         } else {
             pendingNestedBinding.remove()
         }
@@ -1243,7 +1285,8 @@ class GrailsWebDataBinder extends SimpleDataBinder {
                             }
                         }
                         if (instance != null) {
-                            withDeferredSetBindingContext(errors, propName, indexedPropertyReferenceDescriptor.toString()) {
+                            withDeferredSetBindingContext(errors, propName, indexedPropertyReferenceDescriptor.toString(),
+                                    new PropagatedBindingFieldError.PathSegment(propName, indexedPropertyReferenceDescriptor.index, true)) {
                                 if (val instanceof Map) {
                                     bind(instance, new SimpleMapDataBindingSource(val), listener)
                                 } else if (val instanceof DataBindingSource) {
@@ -1301,7 +1344,8 @@ class GrailsWebDataBinder extends SimpleDataBinder {
         if (needsBinding) {
             if (Set.isAssignableFrom(metaProperty.type) && (val instanceof Map || val instanceof DataBindingSource)) {
                 String propName = indexedPropertyReferenceDescriptor.propertyName
-                withDeferredSetBindingContext(errors, propName, indexedPropertyReferenceDescriptor.toString()) {
+                withDeferredSetBindingContext(errors, propName, indexedPropertyReferenceDescriptor.toString(),
+                        new PropagatedBindingFieldError.PathSegment(propName, indexedPropertyReferenceDescriptor.index, true)) {
                     super.processIndexedProperty(obj, metaProperty, indexedPropertyReferenceDescriptor, val, source, listener, errors)
                 }
             } else {
@@ -1380,7 +1424,10 @@ class GrailsWebDataBinder extends SimpleDataBinder {
         }
         if (errors instanceof BindingResult) {
             pendingNestedBinding.set(new NestedBindingContext(
-                    (BindingResult) errors, metaProperty.name, isCurrentDestinationAccessible()))
+                    (BindingResult) errors,
+                    metaProperty.name,
+                    new PropagatedBindingFieldError.PathSegment(metaProperty.name),
+                    isCurrentDestinationAccessible()))
         } else {
             pendingNestedBinding.remove()
         }

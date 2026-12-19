@@ -107,6 +107,93 @@ class PropagatedBindingFieldErrorSpec extends Specification {
         !aErr.isStillActiveOn(a)
     }
 
+    void 'structured PathSegment handles Map keys with brackets, dots, and literal quotes without ambiguity'() {
+        given:
+        def bracketChild = new ErrorHolder()
+        bracketChild.errors.addError(new FieldError('child', 'amount', 'bad', true, ['typeMismatch'] as String[], null, 'Invalid'))
+        def quotedChild = new ErrorHolder()
+        quotedChild.errors.addError(new FieldError('child', 'amount', 'bad', true, ['typeMismatch'] as String[], null, 'Invalid'))
+        def plainChild = new ErrorHolder()
+        def parent = new ParentHolder(map: [
+                'a]b': bracketChild,
+                'c[d': bracketChild,
+                'e.f': bracketChild,
+                "'a'": quotedChild,
+                'a': plainChild
+        ])
+
+        def closeBracketErr = new PropagatedBindingFieldError(
+                'parent', 'map[a]b].amount', 'bad', true, ['typeMismatch'] as String[], null, 'Invalid',
+                bracketChild, 'amount', 'map', false, 'map[a]b]',
+                [new PropagatedBindingFieldError.PathSegment('map', 'a]b', true)])
+        def openBracketErr = new PropagatedBindingFieldError(
+                'parent', 'map[c[d].amount', 'bad', true, ['typeMismatch'] as String[], null, 'Invalid',
+                bracketChild, 'amount', 'map', false, 'map[c[d]',
+                [new PropagatedBindingFieldError.PathSegment('map', 'c[d', true)])
+        def dotKeyErr = new PropagatedBindingFieldError(
+                'parent', 'map[e.f].amount', 'bad', true, ['typeMismatch'] as String[], null, 'Invalid',
+                bracketChild, 'amount', 'map', false, 'map[e.f]',
+                [new PropagatedBindingFieldError.PathSegment('map', 'e.f', true)])
+        def literalQuotedErr = new PropagatedBindingFieldError(
+                'parent', "map['a'].amount", 'bad', true, ['typeMismatch'] as String[], null, 'Invalid',
+                quotedChild, 'amount', 'map', false, "map['a']",
+                [new PropagatedBindingFieldError.PathSegment('map', "'a'", true)])
+
+        expect:
+        closeBracketErr.isStillActiveOn(parent)
+        openBracketErr.isStillActiveOn(parent)
+        dotKeyErr.isStillActiveOn(parent)
+        literalQuotedErr.isStillActiveOn(parent)
+
+        when: 'the entry under the literal quoted key is removed while unquoted key remains'
+        parent.map.remove("'a'")
+
+        then:
+        !literalQuotedErr.isStillActiveOn(parent)
+    }
+
+    void 'refreshInto replaces old field error when attached child fails on a different field or rejected value'() {
+        given:
+        def child = new ErrorHolder()
+        child.errors.addError(new FieldError('child', 'amount', 'abc', true, ['typeMismatch.child.amount', 'typeMismatch'] as String[], null, 'Invalid'))
+        def parent = new ParentHolder(child: child)
+        def propagated = new PropagatedBindingFieldError(
+                'parent', 'child.amount', 'abc', true, ['typeMismatch.parent.child.amount', 'typeMismatch'] as String[], null, 'Invalid',
+                child, 'amount', 'child', false, 'child',
+                [new PropagatedBindingFieldError.PathSegment('child')])
+
+        when: 'child binding errors switch from amount to count'
+        child.errors = new ValidationErrors(child)
+        child.errors.addError(new FieldError('child', 'count', 'xyz', true, ['typeMismatch.child.count', 'typeMismatch'] as String[], null, 'Bad count'))
+        def refreshed = new ValidationErrors(parent)
+        propagated.refreshInto(parent, refreshed)
+
+        then: 'parent errors drop child.amount and report child.count'
+        refreshed.fieldErrors.size() == 1
+        !refreshed.hasFieldErrors('child.amount')
+        refreshed.hasFieldErrors('child.count')
+        refreshed.getFieldError('child.count').rejectedValue == 'xyz'
+        refreshed.getFieldError('child.count') instanceof PropagatedBindingFieldError
+
+        when: 'child count fails with a new rejected value'
+        def countPropagated = (PropagatedBindingFieldError) refreshed.getFieldError('child.count')
+        child.errors = new ValidationErrors(child)
+        child.errors.addError(new FieldError('child', 'count', '999999999999', true, ['typeMismatch'] as String[], null, 'Overflow'))
+        def refreshedAgain = new ValidationErrors(parent)
+        countPropagated.refreshInto(parent, refreshedAgain)
+
+        then: 'rejected value is updated'
+        refreshedAgain.getFieldError('child.count').rejectedValue == '999999999999'
+
+        when: 'child errors are cleared'
+        child.errors = new ValidationErrors(child)
+        def refreshedClean = new ValidationErrors(parent)
+        ((PropagatedBindingFieldError) refreshedAgain.getFieldError('child.count')).refreshInto(parent, refreshedClean)
+
+        then: 'parent errors become empty'
+        !refreshedClean.hasErrors()
+    }
+
     static class ErrorHolder {
         Errors errors = new ValidationErrors(this)
         ErrorHolder peer

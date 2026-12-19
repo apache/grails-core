@@ -221,8 +221,8 @@ trait Validateable {
             for (originalError in originalErrors.allErrors) {
                 if (originalError instanceof PropagatedBindingFieldError) {
                     PropagatedBindingFieldError propagated = (PropagatedBindingFieldError) originalError
-                    if (!propagated.importedDuringValidation && propagated.isStillActiveOn(this)) {
-                        localErrors.addError(propagated)
+                    if (!propagated.importedDuringValidation) {
+                        propagated.refreshInto(this, localErrors)
                     }
                 } else if (originalError instanceof FieldError) {
                     FieldError originalFieldError = (FieldError) originalError

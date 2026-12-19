@@ -80,10 +80,7 @@ class HibernateRuntimeUtils {
         for (Object o in originalErrors.fieldErrors) {
             FieldError fe = (FieldError) o
             if (fe instanceof PropagatedBindingFieldError) {
-                PropagatedBindingFieldError propagated = (PropagatedBindingFieldError) fe
-                if (!propagated.importedDuringValidation && propagated.isStillActiveOn(target)) {
-                    errors.addError(propagated)
-                }
+                ((PropagatedBindingFieldError) fe).refreshInto(target, errors)
             } else if (fe.isBindingFailure()) {
                 errors.addError(new FieldError(fe.getObjectName(),
                         fe.field,

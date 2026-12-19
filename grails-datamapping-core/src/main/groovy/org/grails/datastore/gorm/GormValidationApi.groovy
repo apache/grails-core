@@ -188,8 +188,8 @@ class GormValidationApi<D> extends AbstractGormApi<D> {
             for (error in errors.allErrors) {
                 if (error instanceof PropagatedBindingFieldError) {
                     PropagatedBindingFieldError propagated = (PropagatedBindingFieldError) error
-                    if (!propagated.importedDuringValidation && propagated.isStillActiveOn(instance)) {
-                        localErrors.addError(propagated)
+                    if (!propagated.importedDuringValidation) {
+                        propagated.refreshInto(instance, localErrors)
                     }
                 } else if (error instanceof FieldError) {
                     if (((FieldError) error).bindingFailure) {

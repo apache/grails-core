@@ -569,6 +569,153 @@ class BindCommandObjectsSpec extends Specification implements ControllerUnitTest
         !order.hasErrors()
         !order.lines[0].hasErrors()
     }
+
+    void 'Map key containing closing bracket preserves nested binding failure across Validateable validation and refresh'() {
+        given:
+        def parent = new ValidateableMapParentCommand()
+
+        when: 'binding a child under a Map key containing a closing bracket'
+        DataBindingUtils.bindObjectToInstance(
+                parent,
+                ["items['a]b']": [amount: 'abc']],
+                ['items.amount'],
+                [],
+                null)
+        boolean validAfterInitialBind = parent.validate()
+
+        then: 'the child stays under key a]b and parent validation fails'
+        parent.items.containsKey('a]b')
+        !validAfterInitialBind
+        parent.errors.hasFieldErrors('items[a]b].amount')
+        parent.items['a]b'].errors.hasFieldErrors('amount')
+
+        when: 'the attached child is separately bound with a failure on a different field'
+        DataBindingUtils.bindObjectToInstance(
+                parent.items['a]b'],
+                [count: 'xyz'],
+                ['count'],
+                [],
+                null)
+        boolean validAfterFieldChange = parent.validate()
+
+        then: 'parent drops items[a]b].amount and fails on items[a]b].count'
+        !validAfterFieldChange
+        !parent.errors.hasFieldErrors('items[a]b].amount')
+        parent.errors.hasFieldErrors('items[a]b].count')
+        parent.errors.getFieldError('items[a]b].count').rejectedValue == 'xyz'
+
+        when: 'the child is rebound with valid values'
+        DataBindingUtils.bindObjectToInstance(
+                parent.items['a]b'],
+                [amount: '1', count: '2'],
+                ['amount', 'count'],
+                [],
+                null)
+        boolean validAfterFix = parent.validate()
+
+        then: 'parent validation succeeds'
+        validAfterFix
+        !parent.hasErrors()
+    }
+
+    void 'changing the failing field on an attached Validateable child keeps Validateable parent invalid with updated field'() {
+        given:
+        def parent = new ValidateableTwoFieldParentCommand(child: new ValidateableTwoFieldChildCommand())
+
+        when: 'parent is bound with an invalid child amount'
+        DataBindingUtils.bindObjectToInstance(parent, [child: [amount: 'abc']], ['child.amount'], [], null)
+        boolean validFirst = parent.validate()
+
+        then: 'parent fails on child.amount'
+        !validFirst
+        parent.errors.hasFieldErrors('child.amount')
+        parent.errors.getFieldError('child.amount').rejectedValue == 'abc'
+
+        when: 'the attached child is bound separately with an invalid count'
+        DataBindingUtils.bindObjectToInstance(parent.child, [count: 'def'], ['count'], [], null)
+        boolean validSecond = parent.validate()
+
+        then: 'parent remains invalid and qualifies the new failing field child.count'
+        !validSecond
+        !parent.errors.hasFieldErrors('child.amount')
+        parent.errors.hasFieldErrors('child.count')
+        parent.errors.getFieldError('child.count').rejectedValue == 'def'
+
+        when: 'the attached child is bound separately with a different invalid count value'
+        DataBindingUtils.bindObjectToInstance(parent.child, [count: 'ghi'], ['count'], [], null)
+        boolean validThird = parent.validate()
+
+        then: 'parent reflects the updated rejected value'
+        !validThird
+        parent.errors.getFieldError('child.count').rejectedValue == 'ghi'
+
+        when: 'the attached child is corrected'
+        DataBindingUtils.bindObjectToInstance(parent.child, [amount: '10', count: '20'], ['amount', 'count'], [], null)
+        boolean validFourth = parent.validate()
+
+        then: 'parent validation passes'
+        validFourth
+        !parent.hasErrors()
+    }
+
+    void 'three-level Validateable parent refreshes when grandchild switches failing field without revalidating intermediate parent'() {
+        given:
+        def grand = new ValidateableGrandParentCommand(
+                parent: new ValidateableTwoFieldParentCommand(child: new ValidateableTwoFieldChildCommand()))
+
+        when: 'grand is bound with an invalid grandchild amount and validated'
+        DataBindingUtils.bindObjectToInstance(
+                grand,
+                [parent: [child: [amount: 'abc']]],
+                ['parent.child.amount'],
+                [],
+                null)
+        boolean validBefore = grand.validate()
+
+        then:
+        !validBefore
+        grand.errors.hasFieldErrors('parent.child.amount')
+
+        when: 'grandchild is rebound with a failing count and grand validates without revalidating parent'
+        DataBindingUtils.bindObjectToInstance(grand.parent.child, [count: 'xyz'], ['count'], [], null)
+        boolean validAfterSwitch = grand.validate()
+
+        then:
+        !validAfterSwitch
+        !grand.errors.hasFieldErrors('parent.child.amount')
+        grand.errors.hasFieldErrors('parent.child.count')
+        grand.errors.getFieldError('parent.child.count').rejectedValue == 'xyz'
+
+        when: 'grandchild is fixed and grand validates again'
+        DataBindingUtils.bindObjectToInstance(grand.parent.child, [amount: '1', count: '2'], ['amount', 'count'], [], null)
+        boolean validAfterFix = grand.validate()
+
+        then:
+        validAfterFix
+        !grand.hasErrors()
+    }
+
+    void 'multi-level non-cascading GORM parent refreshes when leaf child switches failing field without revalidating intermediate parent'() {
+        given:
+        mockDomains(IndexedChildDomain, NonCascadingParentDomain, GrandNonCascadingDomain)
+        def child = new IndexedChildDomain(integerAmount: 7)
+        DataBindingUtils.bindObjectToInstance(child, [integerAmount: 'abc'], ['integerAmount'], [], null)
+        def parent = new NonCascadingParentDomain(child: child)
+        def grand = new GrandNonCascadingDomain(parent: parent)
+
+        expect:
+        !parent.validate()
+        parent.errors.hasFieldErrors('child.integerAmount')
+
+        when: 'child switches to failing counts[0] and grand validates without revalidating parent'
+        DataBindingUtils.bindObjectToInstance(child, ['counts[0]': 'xyz'], ['counts'], [], null)
+        boolean grandValid = grand.validate()
+
+        then:
+        !grandValid
+        !grand.errors.hasFieldErrors('parent.child.integerAmount')
+        grand.errors.hasFieldErrors('parent.child.counts[0]')
+    }
 }
 
 @Artefact('Controller')
@@ -758,6 +905,40 @@ class ValidateableDoubleParentCommand implements Validateable {
         child nullable: true, validator: { ValidateableDoubleChildCommand c ->
             c == null || c.amount == null || c.amount <= 100d
         }
+    }
+}
+
+class ValidateableTwoFieldChildCommand implements Validateable {
+    Integer amount
+    Integer count
+
+    static constraints = {
+        amount nullable: true
+        count nullable: true
+    }
+}
+
+class ValidateableTwoFieldParentCommand implements Validateable {
+    ValidateableTwoFieldChildCommand child
+
+    static constraints = {
+        child nullable: false
+    }
+}
+
+class ValidateableGrandParentCommand implements Validateable {
+    ValidateableTwoFieldParentCommand parent
+
+    static constraints = {
+        parent nullable: false
+    }
+}
+
+class ValidateableMapParentCommand implements Validateable {
+    Map<String, ValidateableTwoFieldChildCommand> items = [:]
+
+    static constraints = {
+        items nullable: true
     }
 }
 
