@@ -417,18 +417,18 @@ class CriteriaOrAssociationSettingSpec extends Specification {
         'a named block in a second or'          : { or { club { eq('name', 'Arsenal') }; eq('name', 'Empty') }; or { club('c') { ne('name', 'nobody') }; eq('name', 'Empty') } },
     ]
 
-    // a block that names the alias and creates the join first keeps it an inner join, as it was, whatever follows it in the or
+    // a block that names an alias keeps the association required of the whole query, as the inner join did, whichever branch of the or makes the join first
     private static final Map<String, Map<Boolean, List<String>>> NAMED_IN_OR_ROWS = [
-        'a named block beside an unnamed one'   : [(false): ['Arsenal'], (true): ['Arsenal', 'Empty']],
-        'a named block in an and in the or'     : [(false): ['Arsenal', 'Squad'], (true): ['Arsenal', 'Empty', 'Squad']],
-        'a negated named block in the or'       : [(false): ['Arsenal', 'Squad'], (true): ['Arsenal', 'Empty', 'Squad']],
+        'a named block beside an unnamed one'   : [(false): ['Arsenal'], (true): ['Arsenal']],
+        'a named block in an and in the or'     : [(false): ['Arsenal', 'Squad'], (true): ['Arsenal', 'Squad']],
+        'a negated named block in the or'       : [(false): ['Arsenal', 'Squad'], (true): ['Arsenal', 'Squad']],
         'a named null test before the unnamed'  : [(false): ['Arsenal'], (true): ['Arsenal']],
         'a named block in two ors'              : [(false): [], (true): []],
-        'a named block in a second or'          : [(false): ['Arsenal'], (true): ['Arsenal', 'Empty']],
+        'a named block in a second or'          : [(false): ['Arsenal'], (true): ['Arsenal']],
     ]
 
     @Unroll
-    void 'a block that names an alias inside an or requires the association of its own branch only, #shape, with the setting #setting'() {
+    void 'a block that names an alias inside an or keeps the association required of the whole query, #shape, with the setting #setting'() {
         given:
         start(setting)
 
@@ -445,6 +445,27 @@ class CriteriaOrAssociationSettingSpec extends Specification {
         [shape, setting] << [NAMED_IN_OR.keySet().toList(), [false, true]].combinations()
     }
 
+    @Unroll
+    void 'a named block finds the same rows whether the unnamed block comes before it or after it in the or, with the setting #setting'() {
+        given:
+        start(setting)
+
+        expect:
+        OrTeam.withNewSession {
+            OrTeam.withTransaction {
+                createTeams()
+                List<String> unnamedFirst = new DetachedCriteria(OrTeam).build { or { club { eq('name', 'Arsenal') }; club('c') { isNull('name') }; eq('name', 'Empty') } }.list()*.name.sort()
+                List<String> namedFirst = new DetachedCriteria(OrTeam).build { or { club('c') { isNull('name') }; club { eq('name', 'Arsenal') }; eq('name', 'Empty') } }.list()*.name.sort()
+                assert unnamedFirst == namedFirst
+                assert unnamedFirst == ['Arsenal']
+                true
+            }
+        }
+
+        where:
+        setting << [false, true]
+    }
+
     private static final Map<String, List<Closure>> NAMED_AND_UNNAMED_TWINS = [
         'in an or in a not'             : [{ or { club { eq('name', 'Arsenal') }; eq('name', 'Empty') }; not { or { club { eq('name', 'Arsenal') }; eq('name', 'Unattached') } } },
                                            { or { club { eq('name', 'Arsenal') }; eq('name', 'Empty') }; not { or { club('c') { eq('name', 'Arsenal') }; eq('name', 'Unattached') } } }],
@@ -456,8 +477,15 @@ class CriteriaOrAssociationSettingSpec extends Specification {
                                            { or { club { eq('name', 'Arsenal') }; or { club('c') { isNull('name') }; eq('name', 'Empty') } } }],
     ]
 
+    private static final Map<String, List<String>> NAMED_AS_BEFORE = [
+        'in an or in a not': [],
+        'in a not in an or': [],
+        'in an and in an or': ['Arsenal'],
+        'in a nested or': ['Arsenal'],
+    ]
+
     @Unroll
-    void 'a block that names an alias and reuses the left join finds what the unnamed block finds, #shape, with the setting #setting'() {
+    void 'a block that names an alias and reuses the left join finds what it found with the setting off, #shape, with the setting #setting'() {
         given:
         start(setting)
 
@@ -465,9 +493,8 @@ class CriteriaOrAssociationSettingSpec extends Specification {
         OrTeam.withNewSession {
             OrTeam.withTransaction {
                 createTeams()
-                List<String> unnamed = new DetachedCriteria(OrTeam).build(NAMED_AND_UNNAMED_TWINS[shape][0]).list()*.name.sort()
                 List<String> named = new DetachedCriteria(OrTeam).build(NAMED_AND_UNNAMED_TWINS[shape][1]).list()*.name.sort()
-                assert named == unnamed
+                assert named == NAMED_AS_BEFORE[shape]
                 true
             }
         }

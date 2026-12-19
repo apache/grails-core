@@ -211,9 +211,11 @@ public abstract class AbstractHibernateCriterionAdapter {
                 Junction conjunction = Restrictions.conjunction();
                 if (requiresAssociated) {
                     Criterion associated = hibernateQuery.requirementOf(alias);
-                    if (!inOr) {
-                        // outside an or, or without criteria, the whole query requires it; a block in an or, named or not,
-                        // requires it of its own branch, so that the other branches still find the instances without it
+                    if (!inOr || existing.getAlias() != null) {
+                        // outside an or, without criteria, or when the block names an alias, the whole query requires it, as
+                        // the inner join that the named block asks for does, whichever branch made the join first; an unnamed
+                        // block in an or requires it of its own branch, so that the other branches still find the instances
+                        // without it
                         hibernateQuery.addToRootCriteria(associated);
                     }
                     else if (hibernateQuery.negationRequirements != null) {
