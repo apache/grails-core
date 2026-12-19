@@ -5529,6 +5529,10 @@ that were added to the descriptor by hand.
 [[grails-8-0-2]]
 === Grails 8.0.2
 
+==== Lazy proxies for database and schema tenants
+
+With Hibernate 7 in `DATABASE` or `SCHEMA` mode, `load(id)` and `proxy(id)` again return a lazy reference. A missing row now yields a proxy and can fail when the proxy is initialized. If you use a null check to detect a missing row, call `get(id)` for an immediate lookup. In `DISCRIMINATOR` mode both methods still query within the current tenant. There is no compatibility setting because this restores the original lazy-loading contract.
+
 ==== Subqueries in MongoDB where queries
 
 MongoDB now runs a subquery used on the right of a comparison or in `inList` / `notIn`, including aggregate subqueries such as `Person.where { age > avg(age) }`. It previously compared the subquery object instead of its result. `deleteAll()` and `updateAll()` now select the same rows as the corresponding read; in particular, `where { age != max(age) }.deleteAll()` previously deleted every row.
