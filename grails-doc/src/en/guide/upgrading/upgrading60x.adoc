@@ -1503,7 +1503,7 @@ With `grails.gorm.leftJoinAssociationInOr: true`:
 * A block still requires an associated entity that matches it: a null test in the block does not match an entity without the association. A block outside an `or` requires the association as before, also when it follows a block inside one, and so does a block without criteria. In a criteria query, a block on an association of the entity's own class, which is left-joined by default, keeps its results.
 * A block in a `not` requires the association too, also when the `not` is a branch of an `or`: the entities without the association are found by the other branches, not by the negation. An `or` inside a `not`, as in `not { or { ... } }`, keeps the entities without the association.
 * A collection that a block in an `or` restricts is not filled from that join, so it holds all of its elements when it is read.
-* The setting changes only the joins that the query leaves to GORM. An association that the query gives an alias, with `createAlias` or as in `def c = child` in a where query, is joined as before, and so is one that the query requests a join type for.
+* The setting changes only the joins that the query leaves to GORM. An association that the query gives an alias, with `createAlias` or as in `def c = child` in a where query, is joined as before, and so is one that the query requests a join type for. A block that names its alias, as in `club('c') { }` of a detached criteria, requires the association of the whole query, also when an unnamed block in an `or` made the join first.
 
 ==== Query arguments reach where queries and dynamic finders with Hibernate 5
 
