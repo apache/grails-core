@@ -17,10 +17,16 @@
 # for a release slot, or the maintenance branch for a snapshot slot. Choose the
 # slot. The deployed version, region, stack name, and JDK come from that ref.
 # GitHub lists these choices from the default branch; merge this file up before
-# the new next-snapshot and older options appear in the Actions UI.
+# the new apple, pear, banana, cherry, and grape options appear in the Actions UI.
+#
+# A tag keeps the workflow file it was cut with. When that file lacks newer slot
+# options or can no longer start (for example because it pins an action that has
+# left the ASF allowlist), dispatch from a branch with the updated workflow and
+# name the tag in the ref input: this file then runs, and checks out and builds
+# the named ref.
 
 name: "Forge - AWS Elastic Beanstalk Deploy"
-run-name: "Forge AWS ${{ inputs.slot }} ${{ github.ref_name }}"
+run-name: "Forge AWS ${{ inputs.slot }} ${{ inputs.ref || github.ref_name }}"
 
 on:
   workflow_dispatch:
@@ -37,6 +43,15 @@ on:
           - prev
           - prev-snapshot
           - older
+          - apple
+          - pear
+          - banana
+          - cherry
+          - grape
+      ref:
+        description: 'Tag or branch to build instead of the one the workflow is dispatched from (optional)'
+        required: false
+        type: string
 
 permissions:
   contents: read
@@ -61,6 +76,9 @@ jobs:
     steps:
       - name: "Checkout"
         uses: actions/checkout@v7.0.1
+        with:
+          # Empty when the ref input is not given; the dispatched ref is then checked out.
+          ref: ${{ inputs.ref }}
 
       - name: "Read Java version"
         id: jdk
@@ -103,6 +121,11 @@ jobs:
             prev) hostname='prev.grails.org' ;;
             prev-snapshot) hostname='prev-snapshot.grails.org' ;;
             older) hostname='older.grails.org' ;;
+            apple) hostname='apple.grails.org' ;;
+            pear) hostname='pear.grails.org' ;;
+            banana) hostname='banana.grails.org' ;;
+            cherry) hostname='cherry.grails.org' ;;
+            grape) hostname='grape.grails.org' ;;
             *)
               echo "Unsupported deployment slot" >&2
               exit 1
