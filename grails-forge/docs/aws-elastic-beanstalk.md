@@ -176,7 +176,7 @@ Repeat for all twelve primary hostnames and any configured `AliasHostName` hostn
 
 ## Cloudflare DNS
 
-Cloudflare is authoritative for the twelve API hostnames. Configure each as a DNS-only (grey-cloud, not proxied) CNAME targeting the shared stack `SharedLoadBalancerDnsName` output. Resolve that value with:
+Cloudflare is authoritative for the eighteen Forge API DNS hostnames (twelve primary slot hostnames plus six transition fruit aliases). Configure each as a DNS-only (grey-cloud, not proxied) CNAME targeting the shared stack `SharedLoadBalancerDnsName` output. Resolve that value with:
 
 ```bash
 aws cloudformation list-exports \

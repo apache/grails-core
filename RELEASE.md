@@ -354,7 +354,7 @@ To check which Grails version each slot currently serves before choosing a targe
 
 ```bash
 for slot in latest apple pear banana cherry grape orange peach mango lemon lime plum; do
-  printf '%-10s %s\n' "$slot" "$(curl -fsSm 10 "https://${slot}.grails.org/versions" 2>/dev/null | jq -er '.versions["grails.version"]' 2>/dev/null || echo 'empty')"
+  printf '%-10s %s\n' "$slot" "$(curl -fsSm 10 "https://${slot}.grails.org/versions" 2>/dev/null | jq -er '.versions["grails.version"]' 2>/dev/null || echo 'unreachable/empty')"
 done
 ```
 

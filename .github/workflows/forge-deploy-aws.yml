@@ -60,8 +60,9 @@ permissions:
   id-token: write
 
 concurrency:
-  group: forge-aws-deploy-${{ inputs.slot }}
+  group: forge-aws-deploy
   cancel-in-progress: false
+  queue: max
 
 jobs:
   deploy:
@@ -87,8 +88,8 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          java_version="$(sed -n 's/^javaVersion=//p' gradle.properties | tr -d '\r' | awk 'NR==1')"
-          project_version="$(sed -n 's/^projectVersion=//p' gradle.properties | tr -d '\r' | awk 'NR==1')"
+          java_version="$(sed -n 's/^javaVersion=//p' gradle.properties | tr -d '\r' | sed 's/^[[:space:]]*//;s/[[:space:]]*$//' | awk 'NR==1')"
+          project_version="$(sed -n 's/^projectVersion=//p' gradle.properties | tr -d '\r' | sed 's/^[[:space:]]*//;s/[[:space:]]*$//' | awk 'NR==1')"
           if [[ -z "${java_version}" ]]; then
             echo "gradle.properties must define javaVersion." >&2
             exit 1
@@ -161,6 +162,7 @@ jobs:
 
           resolved_slot="${SLOT}"
           resolution_reason="explicitly selected"
+          expected_previous_version=""
 
           if [[ "${SLOT}" == 'auto' ]]; then
             all_slots=(latest apple pear banana cherry grape orange peach mango lemon lime plum)
@@ -168,7 +170,7 @@ jobs:
             for s in "${all_slots[@]}"; do
               env_names+=("${APPLICATION_NAME}-$(env_slot_for "${s}")")
             done
-            eb_json="$(aws elasticbeanstalk describe-environments --environment-names "${env_names[@]}" --output json)"
+            eb_json="$(aws elasticbeanstalk describe-environments --no-include-deleted --environment-names "${env_names[@]}" --output json)"
 
             slot_versions_json="$(python3 - "${PROJECT_VERSION}" "${APPLICATION_NAME}" "${ALB_DNS_NAME}" "${eb_json}" <<'PY'
           import json
@@ -197,6 +199,20 @@ jobs:
               ("plum", "older"),
           ]
 
+          def prerelease_key(pre):
+              if not pre:
+                  return ()
+              parts = []
+              for ident in pre.split("."):
+                  chunks = []
+                  for tok in re.findall(r"\d+|\D+", ident):
+                      if tok.isdigit():
+                          chunks.append((0, int(tok), ""))
+                      else:
+                          chunks.append((1, 0, tok.upper()))
+                  parts.append(tuple(chunks))
+              return tuple(parts)
+
           def parse_ver(ver):
               m = re.match(r"^(\d+)\.(\d+)\.(\d+)(?:-(.+))?$", ver.strip())
               if not m:
@@ -204,16 +220,17 @@ jobs:
               major, minor, patch = int(m.group(1)), int(m.group(2)), int(m.group(3))
               pre = m.group(4) or ""
               kind = "snapshot" if pre.upper().endswith("SNAPSHOT") else "release"
-              # Sort key oldest-first: (major, minor, patch, is_final, prerelease)
               is_final = 1 if not pre else 0
               return {
                   "minor": f"{major}.{minor}",
                   "kind": kind,
-                  "sort_key": (major, minor, patch, is_final, pre),
+                  "is_final": is_final,
+                  "sort_key": (major, minor, patch, is_final, prerelease_key(pre)),
               }
 
           target = parse_ver(project_version)
           inventory = {}
+          version_labels = {}
           empty_fruits = []
 
           for slot, env_suffix in slot_to_env:
@@ -221,7 +238,14 @@ jobs:
               env_info = eb_envs.get(env_name)
               if not env_info:
                   sys.exit(f"Missing Elastic Beanstalk environment: {env_name}")
+              status = (env_info.get("Status") or "").strip()
+              if status != "Ready":
+                  sys.exit(
+                      f"Environment {env_name} ({slot}) is in Status={status!r}, not 'Ready'; "
+                      "wait for the active operation to finish before running slot=auto."
+                  )
               ver_label = (env_info.get("VersionLabel") or "").strip()
+              version_labels[slot] = ver_label
               if not ver_label or ver_label in ("None", "Sample Application"):
                   if slot != "latest":
                       empty_fruits.append(slot)
@@ -251,11 +275,17 @@ jobs:
                   sys.exit(f"Missing versions['grails.version'] from {host}/versions")
               inventory[slot] = {"version": live_ver, **parse_ver(live_ver)}
 
-          # 1. Patch release on the minor line currently hosted on latest
+          # 1. GA patch release on the minor line currently hosted on latest (never prereleases or downgrades)
           latest_info = inventory.get("latest")
-          if target["kind"] == "release" and latest_info and latest_info["minor"] == target["minor"]:
+          if target["kind"] == "release" and target["is_final"] == 1 and latest_info and latest_info["minor"] == target["minor"]:
+              if target["sort_key"] < latest_info["sort_key"]:
+                  sys.exit(
+                      f"Refusing to automatically downgrade latest from {latest_info['version']} to {project_version}; "
+                      "select slot=latest explicitly for an intentional rollback."
+                  )
               print(json.dumps({
                   "slot": "latest",
+                  "previous_version": version_labels["latest"],
                   "reason": f"matches latest minor {target['minor']} (replacing {latest_info['version']})",
               }))
               sys.exit(0)
@@ -274,8 +304,14 @@ jobs:
               )
           if len(matches) == 1:
               chosen = matches[0]
+              if target["sort_key"] < inventory[chosen]["sort_key"]:
+                  sys.exit(
+                      f"Refusing to automatically downgrade {chosen} from {inventory[chosen]['version']} to {project_version}; "
+                      f"select slot={chosen} explicitly for an intentional rollback."
+                  )
               print(json.dumps({
                   "slot": chosen,
+                  "previous_version": version_labels[chosen],
                   "reason": f"matches existing {target['minor']} {target['kind']} (replacing {inventory[chosen]['version']})",
               }))
               sys.exit(0)
@@ -285,6 +321,7 @@ jobs:
               chosen = empty_fruits[0]
               print(json.dumps({
                   "slot": chosen,
+                  "previous_version": version_labels[chosen],
                   "reason": f"first empty fruit slot for new {target['minor']} {target['kind']}",
               }))
               sys.exit(0)
@@ -295,12 +332,14 @@ jobs:
           chosen = min(pool, key=lambda s: inventory[s]["sort_key"])
           print(json.dumps({
               "slot": chosen,
+              "previous_version": version_labels[chosen],
               "reason": f"evicting oldest {inventory[chosen]['kind']} slot ({inventory[chosen]['version']})",
           }))
           PY
           )"
             resolved_slot="$(jq -er '.slot' <<<"${slot_versions_json}")"
             resolution_reason="$(jq -er '.reason' <<<"${slot_versions_json}")"
+            expected_previous_version="$(jq -r '.previous_version // empty' <<<"${slot_versions_json}")"
           fi
 
           env_slot="$(env_slot_for "${resolved_slot}")"
@@ -321,6 +360,7 @@ jobs:
           printf 'slot=%s\n' "${resolved_slot}" >> "${GITHUB_OUTPUT}"
           printf 'hostname=%s\n' "${hostname}" >> "${GITHUB_OUTPUT}"
           printf 'environment-name=%s\n' "${environment_name}" >> "${GITHUB_OUTPUT}"
+          printf 'expected-previous-version=%s\n' "${expected_previous_version}" >> "${GITHUB_OUTPUT}"
           printf 'version-label=%s\n' "${version_label}" >> "${GITHUB_OUTPUT}"
           printf 's3-key=artifacts/%s/%s.zip\n' "${resolved_slot}" "${version_label}" >> "${GITHUB_OUTPUT}"
 
@@ -352,6 +392,7 @@ jobs:
           ARTIFACT_BUCKET: ${{ steps.shared.outputs.artifact-bucket }}
           ALB_DNS_NAME: ${{ steps.shared.outputs.load-balancer-dns-name }}
           ENVIRONMENT_NAME: ${{ steps.target.outputs.environment-name }}
+          EXPECTED_PREVIOUS_VERSION: ${{ steps.target.outputs.expected-previous-version }}
           HOSTNAME: ${{ steps.target.outputs.hostname }}
           PROJECT_VERSION: ${{ steps.meta.outputs.project-version }}
           S3_KEY: ${{ steps.target.outputs.s3-key }}
@@ -363,7 +404,15 @@ jobs:
           aws s3 cp "${artifact}" "s3://${ARTIFACT_BUCKET}/${S3_KEY}" --only-show-errors
 
           update_started=false
-          previous_version="$(aws elasticbeanstalk describe-environments --environment-names "${ENVIRONMENT_NAME}" --query 'Environments[0].VersionLabel' --output text)"
+          read -r env_status previous_version < <(aws elasticbeanstalk describe-environments --no-include-deleted --environment-names "${ENVIRONMENT_NAME}" --query 'Environments[0].[Status,VersionLabel]' --output text)
+          if [[ "${env_status}" != 'Ready' ]]; then
+            echo "Environment ${ENVIRONMENT_NAME} is in Status=${env_status}, expected Ready before deploying." >&2
+            exit 1
+          fi
+          if [[ "${SLOT}" == 'auto' && "${previous_version}" != "${EXPECTED_PREVIOUS_VERSION}" ]]; then
+            echo "Environment ${ENVIRONMENT_NAME} changed during build (expected VersionLabel=${EXPECTED_PREVIOUS_VERSION}, found ${previous_version}). Aborting to avoid clobbering concurrent changes." >&2
+            exit 1
+          fi
           rollback_available=true
           if [[ -z "${previous_version}" || "${previous_version}" == 'None' || "${previous_version}" == 'Sample Application' ]]; then
             rollback_available=false
@@ -382,7 +431,7 @@ jobs:
                 echo "${operation} failed according to Elastic Beanstalk events." >&2
                 return 1
               fi
-              read -r status health current_version < <(aws elasticbeanstalk describe-environments --environment-names "${ENVIRONMENT_NAME}" --query 'Environments[0].[Status,Health,VersionLabel]' --output text)
+              read -r status health current_version < <(aws elasticbeanstalk describe-environments --no-include-deleted --environment-names "${ENVIRONMENT_NAME}" --query 'Environments[0].[Status,Health,VersionLabel]' --output text)
               echo "${operation} attempt=${attempt} Status=${status} Health=${health} VersionLabel=${current_version}"
               if [[ "${status}" == 'Ready' && "${health}" == 'Green' && "${current_version}" == "${expected_version}" ]]; then
                 return 0
@@ -401,8 +450,16 @@ jobs:
             local exit_code=$?
             trap - ERR
             if [[ "${update_started}" == true && "${rollback_available}" == true ]]; then
-              echo "Deployment failed. Rolling back ${ENVIRONMENT_NAME}."
-              aws elasticbeanstalk update-environment --environment-name "${ENVIRONMENT_NAME}" --version-label "${previous_version}" >/dev/null || true
+              echo "Deployment failed. Rolling back ${ENVIRONMENT_NAME} to ${previous_version}." >&2
+              if aws elasticbeanstalk update-environment \
+                --environment-name "${ENVIRONMENT_NAME}" \
+                --version-label "${previous_version}" >/dev/null; then
+                if ! wait_for_ready_green 'Rollback' "${previous_version}"; then
+                  echo "ERROR: Rollback of ${ENVIRONMENT_NAME} to ${previous_version} did not reach Ready/Green." >&2
+                fi
+              else
+                echo "ERROR: Failed to initiate rollback of ${ENVIRONMENT_NAME} to ${previous_version}." >&2
+              fi
             fi
             exit "${exit_code}"
           }
@@ -421,19 +478,22 @@ jobs:
 
           verified=false
           for attempt in {1..12}; do
-            versions_json="$(curl --fail --silent --show-error --location \
+            if versions_json="$(curl --fail --silent --show-error --location \
               --connect-timeout 10 --max-time 30 \
               --connect-to "${HOSTNAME}:443:${ALB_DNS_NAME}:443" \
-              "https://${HOSTNAME}/versions" 2>/dev/null || true)"
-            deployed_version="$(jq -er '.versions["grails.version"] // empty' <<<"${versions_json}" 2>/dev/null || true)"
-            echo "Smoke test attempt=${attempt} https://${HOSTNAME}/versions -> ${deployed_version:-<invalid>}"
-            if [[ "${deployed_version}" == "${PROJECT_VERSION}" ]]; then
-              verified=true
-              break
+              "https://${HOSTNAME}/versions" 2>/dev/null)" && \
+              deployed_version="$(jq -er '.versions["grails.version"]' <<<"${versions_json}" 2>/dev/null)"; then
+              echo "Smoke test attempt=${attempt} https://${HOSTNAME}/versions -> ${deployed_version}"
+              if [[ "${deployed_version}" == "${PROJECT_VERSION}" ]]; then
+                verified=true
+                break
+              fi
+            else
+              echo "Smoke test attempt=${attempt} https://${HOSTNAME}/versions -> <unreachable or invalid JSON>"
             fi
             sleep 10
           done
           if [[ "${verified}" != true ]]; then
             echo "Smoke test failed: https://${HOSTNAME}/versions did not report expected grails.version=${PROJECT_VERSION}." >&2
-            exit 1
+            false
           fi
