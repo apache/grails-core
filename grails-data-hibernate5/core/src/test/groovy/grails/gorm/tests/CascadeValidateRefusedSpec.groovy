@@ -108,6 +108,44 @@ class CascadeValidateRefusedSpec extends Specification {
     }
 
     @Unroll
+    void "cascadeValidate #given on the id is #expected through #form"() {
+        expect:
+        outcomeOf(read) == expected
+
+        where:
+        form                          | given | read                                                                  || expected
+        'the Hibernate mapping block' | 'true' | { -> new HibernateMappingBuilder('Foo').evaluate { id cascadeValidate: true } } || 'refused'
+        'MappingBuilder.define'       | 'true' | { -> MappingBuilder.define { id cascadeValidate: true }.build() }     || 'read'
+    }
+
+    @Unroll
+    void "after the mode owned, #form keeps #expected for a cascadeValidate named as #kind"() {
+        expect:
+        resultOf { read.call(value) } == expected
+
+        where:
+        kind               | value                           | form                          | read                                                                                                                           || expected
+        'a GString'        | "${'none'}"                     | 'the Hibernate mapping block' | { v -> new HibernateMappingBuilder('F').evaluate { parts cascadeValidate: 'owned'; parts cascadeValidate: v }.getPropertyConfig('parts') } || 'none'
+        'a GString'        | "${'none'}"                     | 'MappingBuilder.define'       | { v -> MappingBuilder.define { parts cascadeValidate: 'owned'; parts cascadeValidate: v }.build().getPropertyConfig('parts') }      || 'owned'
+        'a GString'        | "${'none'}"                     | 'configureExisting'           | { v -> PropertyConfig.configureExisting(new PropertyConfig(cascadeValidate: 'owned'), [cascadeValidate: v]) }                       || 'owned'
+        'an enum constant' | CascadeValidateType.NONE        | 'the Hibernate mapping block' | { v -> new HibernateMappingBuilder('F').evaluate { parts cascadeValidate: 'owned'; parts cascadeValidate: v }.getPropertyConfig('parts') } || 'none'
+        'an enum constant' | CascadeValidateType.NONE        | 'MappingBuilder.define'       | { v -> MappingBuilder.define { parts cascadeValidate: 'owned'; parts cascadeValidate: v }.build().getPropertyConfig('parts') }      || 'owned'
+        'an enum constant' | CascadeValidateType.NONE        | 'configureExisting'           | { v -> PropertyConfig.configureExisting(new PropertyConfig(cascadeValidate: 'owned'), [cascadeValidate: v]) }                       || 'owned'
+        'null'             | null                            | 'the Hibernate mapping block' | { v -> new HibernateMappingBuilder('F').evaluate { parts cascadeValidate: 'owned'; parts cascadeValidate: v }.getPropertyConfig('parts') } || 'owned'
+        'null'             | null                            | 'MappingBuilder.define'       | { v -> MappingBuilder.define { parts cascadeValidate: 'owned'; parts cascadeValidate: v }.build().getPropertyConfig('parts') }      || null
+        'null'             | null                            | 'configureExisting'           | { v -> PropertyConfig.configureExisting(new PropertyConfig(cascadeValidate: 'owned'), [cascadeValidate: v]) }                       || null
+    }
+
+    private static String outcomeOf(Closure read) {
+        try {
+            read.call()
+            return 'read'
+        } catch (IllegalArgumentException ignored) {
+            return 'refused'
+        }
+    }
+
+    @Unroll
     void "#scope cascadeValidate #given is refused when the datastore starts"() {
         when:
         HibernateDatastore datastore = new HibernateDatastore(DatastoreUtils.createPropertyResolver(settings(name, extra)), *classes)
@@ -123,6 +161,7 @@ class CascadeValidateRefusedSpec extends Specification {
         'an association'  | 'sometimes' | 'cvRefusedName'     | [:]                                                                              | [CvrNameOwner, CvrNamePart]
         'an association through MappingBuilder.define' | 'sometimes' | 'cvRefusedDefine' | [:]                                       | [CvrDefineOwner, CvrDefinePart]
         'the global'      | 'true'      | 'cvRefusedGlobal'   | ['grails.gorm.default.mapping': { '*'(cascadeValidate: true) }]                  | [CvrPlainOwner, CvrPlainPart]
+        'the id of an entity' | 'true'  | 'cvRefusedId'       | [:]                                                                              | [CvrIdEntity]
         'the global'      | 'false'     | 'cvRefusedGlobal2'  | ['grails.gorm.default.mapping': { '*'(cascadeValidate: false) }]                 | [CvrPlainOwner, CvrPlainPart]
     }
 }
@@ -182,4 +221,12 @@ class CvrPlainOwner {
 class CvrPlainPart {
     String label
     static belongsTo = [owner: CvrPlainOwner]
+}
+
+@Entity
+class CvrIdEntity {
+    String name
+    static mapping = {
+        id cascadeValidate: true
+    }
 }
