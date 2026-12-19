@@ -24,6 +24,7 @@ import java.util.concurrent.ConcurrentHashMap
 
 import groovy.transform.CompileDynamic
 import groovy.transform.CompileStatic
+import groovy.transform.PackageScope
 
 import grails.gorm.MultiTenant
 import grails.gorm.multitenancy.CurrentTenantHolder
@@ -35,6 +36,7 @@ import org.grails.datastore.mapping.core.Session
 import org.grails.datastore.mapping.core.SessionCallback
 import org.grails.datastore.mapping.core.VoidSessionCallback
 import org.grails.datastore.mapping.core.connections.ConnectionSource
+import org.grails.datastore.mapping.core.connections.ConnectionSourcesProvider
 import org.grails.datastore.mapping.model.MappingContext
 import org.grails.datastore.mapping.model.PersistentEntity
 import org.grails.datastore.mapping.multitenancy.MultiTenantCapableDatastore
@@ -80,6 +82,41 @@ abstract class AbstractGormApi<D> extends AbstractDatastoreApi {
 
     private List<Method> methods
     private List<Method> extendedMethods
+
+    /**
+     * Runs the callable with the connection this API names as the connection that the check of a {@code unique}
+     * constraint runs on, so that it goes to the connection a save or a validation names and not to the connection
+     * block around it. That holds for every class mapped to the connection, so that a cascaded instance is checked where it
+     * is saved, also on the default connection: a block for another connection that is open for the class of a cascaded
+     * instance does not decide where it is checked, since it is saved by the session of the instance that cascades.
+     *
+     * <p>Only that check follows the connection. A validator or a listener that the save or the validation calls, and that
+     * reaches another class without naming a connection, reaches the connection that the connection block around the call
+     * selected, as it did before.
+     */
+    @PackageScope
+    <T1> T1 inConnection(Closure<T1> callable) {
+        String connection = connectionName()
+        if (connection == null) {
+            return callable.call()
+        }
+        return GormRegistry.withCheckConnection(connection, callable)
+    }
+
+    /**
+     * The connection this API names: its qualifier when that is a connection, else the connection the datastore it is
+     * for was built for, which is how the API of a connection is made, or {@code null} when it names none.
+     */
+    private String connectionName() {
+        Datastore current = getDatastore()
+        if (ConnectionSource.DEFAULT != qualifier && ConnectionSourceNameResolver.isConnectionSourceName(current, qualifier)) {
+            return qualifier
+        }
+        if (current instanceof ConnectionSourcesProvider) {
+            return ((ConnectionSourcesProvider) current).getConnectionSources()?.getDefaultConnectionSource()?.getName()
+        }
+        return null
+    }
 
     AbstractGormApi(Class<D> persistentClass, Datastore datastore) {
         this(persistentClass, datastore, (GormRegistry) null)
