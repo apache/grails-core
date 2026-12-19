@@ -455,6 +455,26 @@ class HibernateMappingBuilderTests {
     }
 
     @Test
+    void testUniqueNullsMapOrClosureConfiguresAPropertyOfThatName() {
+        def builder = new HibernateMappingBuilder("Foo")
+        builder.evaluate {
+            uniqueNulls 'skip'
+            uniqueNulls column: 'null_option'
+        }
+        def mapping = builder.evaluate {
+            uniqueNulls nullable: true
+        }
+
+        assertEquals UniqueNulls.SKIP, mapping.uniqueNulls
+        assertEquals 'null_option', mapping.getPropertyConfig('uniqueNulls').column
+        assertTrue mapping.getPropertyConfig('uniqueNulls').nullable
+
+        mapping = new HibernateMappingBuilder("Foo").evaluate { uniqueNulls { column name: 'null_option' } }
+        assertEquals 'null_option', mapping.getPropertyConfig('uniqueNulls').column
+        assertNull mapping.uniqueNulls
+    }
+
+    @Test
     void testCustomAssociationCachingConfig1() {
         def builder = new HibernateMappingBuilder("Foo")
         def mapping = builder.evaluate {

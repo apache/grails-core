@@ -257,7 +257,9 @@ class UniqueConstraint extends AbstractConstraint {
         if (nullsReading == null) {
             for (prop in group) {
                 if (reflector.getProperty(target, prop.toString()) == null) {
-                    nullsReading = readingOf(constraintClass)
+                    // read from the entity the constraint validates, as for a null constrained value; the class that
+                    // declares the property only scopes the lookup, and a subclass can map another reading
+                    nullsReading = readingOf(constraintOwningClass)
                     break
                 }
             }

@@ -181,6 +181,48 @@ class UniqueNullsSpec extends Specification {
         configured?.close()
     }
 
+    @Unroll
+    void 'a subclass that maps skip under a default of value reads (#url, #verb) of #domain.simpleName with its own reading: conflicts #conflicts'() {
+        given: 'a default of value, and a subclass that inherits the constraint and maps skip'
+        SimpleMapDatastore configured = datastoreWithDefaultMapping('value', NullsRoute, NullsChildRoute)
+        NullsChildRoute.withNewSession {
+            new NullsChildRoute(url: '/x', verb: null).save(validate: false, flush: true)
+            new NullsChildRoute(url: null, verb: 'GET').save(validate: false, flush: true)
+        }
+
+        expect: 'the null in the group and the null constrained value are read alike'
+        domain.withNewSession { !domain.newInstance(url: url, verb: verb).validate() } == conflicts
+
+        cleanup:
+        configured?.close()
+
+        where:
+        domain          | url  | verb  || conflicts
+        NullsChildRoute | '/x' | null  || false
+        NullsChildRoute | null | 'GET' || false
+        NullsRoute      | '/x' | null  || true
+        NullsRoute      | null | 'GET' || true
+    }
+
+    void 'a property named uniqueNulls is constrained as any other property, beside the reading of the default mapping'() {
+        given:
+        SimpleMapDatastore configured = datastoreWithDefaultMapping('skip', NullsNamedProperty)
+        NullsNamedProperty.withNewSession {
+            new NullsNamedProperty(language: 'en', country: null, uniqueNulls: 'yes').save(validate: false, flush: true)
+        }
+
+        expect: 'the default mapping selects skip, so a second (en, null) is no duplicate'
+        NullsNamedProperty.withNewSession { new NullsNamedProperty(language: 'en', country: null).validate() }
+
+        and: 'the constraints of the property apply'
+        NullsNamedProperty.withNewSession {
+            !new NullsNamedProperty(language: 'fr', country: null, uniqueNulls: 'too long').validate(['uniqueNulls'])
+        }
+
+        cleanup:
+        configured?.close()
+    }
+
     void 'a default mapping that names no reading is rejected when the mapping is built'() {
         when:
         datastoreWithDefaultMapping('sometimes', NullsKeyDefault)
@@ -316,6 +358,40 @@ class NullsKeyMapped {
 
     static mapping = {
         uniqueNulls 'value'
+    }
+}
+
+@Entity
+class NullsRoute {
+
+    String url
+    String verb
+
+    static constraints = {
+        url(nullable: true, unique: 'verb')
+        verb(nullable: true)
+    }
+}
+
+@Entity
+class NullsChildRoute extends NullsRoute {
+
+    static mapping = {
+        uniqueNulls 'skip'
+    }
+}
+
+@Entity
+class NullsNamedProperty {
+
+    String language
+    String country
+    String uniqueNulls
+
+    static constraints = {
+        language(unique: 'country')
+        country(nullable: true)
+        uniqueNulls(nullable: true, maxSize: 5)
     }
 }
 

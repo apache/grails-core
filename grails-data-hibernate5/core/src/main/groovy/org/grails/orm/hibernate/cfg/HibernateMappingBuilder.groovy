@@ -26,6 +26,7 @@ import org.hibernate.FetchMode
 import org.slf4j.Logger
 import org.slf4j.LoggerFactory
 
+import org.grails.datastore.mapping.config.UniqueNulls
 import org.grails.datastore.mapping.config.groovy.MappingConfigurationBuilder
 import org.grails.datastore.mapping.model.config.GormProperties
 import org.grails.datastore.mapping.reflect.ClassPropertyFetcher
@@ -254,10 +255,20 @@ class HibernateMappingBuilder implements MappingConfigurationBuilder<Mapping, Pr
     /**
      * Sets how a unique constraint of the entity reads a null in its key when the constraint names no reading
      * <code> { uniqueNulls 'skip' }
+     * A map or a closure is not a reading: it configures a property named uniqueNulls, as for any other property.
      */
     @CompileStatic
-    void uniqueNulls(Object reading) {
-        mapping.setUniqueNulls(reading)
+    void uniqueNulls(CharSequence reading) {
+        mapping.uniqueNulls(reading)
+    }
+
+    /**
+     * Sets how a unique constraint of the entity reads a null in its key when the constraint names no reading
+     * <code> { uniqueNulls UniqueNulls.SKIP }
+     */
+    @CompileStatic
+    void uniqueNulls(UniqueNulls reading) {
+        mapping.uniqueNulls(reading)
     }
 
     /**

@@ -18,6 +18,7 @@
  */
 package org.grails.datastore.mapping.config.groovy
 
+import org.grails.datastore.mapping.config.UniqueNulls
 import org.grails.datastore.mapping.document.config.Attribute
 import org.grails.datastore.mapping.document.config.Collection
 import spock.lang.Specification
@@ -192,6 +193,50 @@ class DefaultMappingConfigurationBuilderSpec extends Specification {
         nameConfig != null
         nameConfig.isIndex()
         nameConfig.indexAttributes == [unique: true]
+    }
+
+    void "uniqueNulls with a name or a UniqueNulls selects the reading of nulls of the entity"() {
+        expect:
+        evaluate { uniqueNulls 'value' }.uniqueNulls == UniqueNulls.VALUE
+        evaluate { uniqueNulls "${'Skip'}" }.uniqueNulls == UniqueNulls.SKIP
+        evaluate { uniqueNulls UniqueNulls.DATABASE }.uniqueNulls == UniqueNulls.DATABASE
+        evaluate { name index: true }.uniqueNulls == null
+    }
+
+    void "uniqueNulls that names no reading fails"() {
+        when:
+        evaluate { uniqueNulls 'sometimes' }
+
+        then:
+        IllegalArgumentException e = thrown()
+        e.message.contains("'sometimes'")
+    }
+
+    void "uniqueNulls with a map configures a property named uniqueNulls in the mapping and in the constraints"() {
+        given:
+        def entity = new Collection()
+        def builder = new DefaultMappingConfigurationBuilder(entity, TestAttribute)
+
+        when: 'the mapping selects a reading and maps the property, and the constraints constrain it'
+        builder.evaluate {
+            uniqueNulls 'skip'
+            uniqueNulls index: true
+        }
+        builder.evaluate {
+            uniqueNulls nullable: true
+        }
+        TestAttribute config = builder.getProperties()['uniqueNulls'] as TestAttribute
+
+        then:
+        entity.uniqueNulls == UniqueNulls.SKIP
+        config.isIndex()
+        config.isNullable()
+    }
+
+    private static Collection evaluate(Closure mapping) {
+        def entity = new Collection()
+        new DefaultMappingConfigurationBuilder(entity, TestAttribute).evaluate(mapping)
+        return entity
     }
 
     @groovy.transform.CompileStatic

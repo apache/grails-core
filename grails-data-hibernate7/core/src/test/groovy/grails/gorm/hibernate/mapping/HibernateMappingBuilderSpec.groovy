@@ -111,6 +111,26 @@ class HibernateMappingBuilderSpec extends Specification {
         e.message.contains("'sometimes'")
     }
 
+    def "uniqueNulls with a map or a closure maps and constrains a property named uniqueNulls"() {
+        when: 'the mapping selects a reading and maps the property, and the constraints constrain it'
+        HibernateMappingBuilder builder = builder()
+        builder.evaluate {
+            uniqueNulls 'skip'
+            uniqueNulls column: 'null_option'
+        }
+        Mapping m = builder.evaluate {
+            uniqueNulls nullable: true
+        }
+
+        then:
+        m.uniqueNulls == UniqueNulls.SKIP
+        m.getPropertyConfig('uniqueNulls').column == 'null_option'
+        m.getPropertyConfig('uniqueNulls').nullable
+
+        and: 'a closure maps the property as well'
+        evaluate { uniqueNulls { column name: 'null_option' } }.getPropertyConfig('uniqueNulls').column == 'null_option'
+    }
+
 
     def "discriminator value only"() {
         when:

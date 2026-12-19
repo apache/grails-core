@@ -26,8 +26,11 @@ import spock.lang.Unroll
 import org.apache.grails.data.testing.tck.base.GrailsDataTckSpec
 import org.apache.grails.data.testing.tck.domains.UniqueNullKeyDatabase
 import org.apache.grails.data.testing.tck.domains.UniqueNullKeyDefault
+import org.apache.grails.data.testing.tck.domains.UniqueNullKeyInherited
+import org.apache.grails.data.testing.tck.domains.UniqueNullKeyInheritedSkip
 import org.apache.grails.data.testing.tck.domains.UniqueNullKeyMapped
 import org.apache.grails.data.testing.tck.domains.UniqueNullKeyMappedSkip
+import org.apache.grails.data.testing.tck.domains.UniqueNullKeyNamedProperty
 import org.apache.grails.data.testing.tck.domains.UniqueNullKeySkip
 import org.apache.grails.data.testing.tck.domains.UniqueNullKeyValue
 import org.apache.grails.data.testing.tck.domains.UniqueNullKeyWildcard
@@ -36,8 +39,9 @@ import org.grails.datastore.mapping.config.UniqueNulls
 /**
  * How the {@code unique} constraint reads a {@code null} in a composite key, per reading: the same rows and the same
  * probes against a language whose constraint asks for each reading, one that asks for none, which reads wildcard, and
- * one whose mapping selects the reading with {@code uniqueNulls}, which a reading of the constraint overrides. A reading
- * that follows the database is checked against the reading the datastore says its database has.
+ * one whose mapping selects the reading with {@code uniqueNulls}, which a reading of the constraint overrides. A
+ * subclass that inherits the constraint reads with its own mapping, and a property named {@code uniqueNulls} is still a
+ * property. A reading that follows the database is checked against the reading the datastore says its database has.
  *
  * The simple in-memory datastore of the TCK does not register the {@code unique} constraint, so this specification
  * does not run there; {@code UniqueConstraintSpec} of {@code grails-datamapping-core-test} covers it.
@@ -48,7 +52,7 @@ class UniqueConstraintNullsSpec extends GrailsDataTckSpec {
 
     void setupSpec() {
         manager.registerDomainClasses(UniqueNullKeyWildcard, UniqueNullKeySkip, UniqueNullKeyValue, UniqueNullKeyDatabase, UniqueNullKeyDefault,
-                UniqueNullKeyMapped, UniqueNullKeyMappedSkip)
+                UniqueNullKeyMapped, UniqueNullKeyMappedSkip, UniqueNullKeyInherited, UniqueNullKeyInheritedSkip, UniqueNullKeyNamedProperty)
     }
 
     @Unroll
@@ -99,6 +103,35 @@ class UniqueConstraintNullsSpec extends GrailsDataTckSpec {
         'overridden' | UniqueNullKeyMappedSkip | null | 'US'    || false
         'overridden' | UniqueNullKeyMappedSkip | null | null    || false
         'overridden' | UniqueNullKeyMappedSkip | 'fr' | null    || false
+    }
+
+    @Unroll
+    void 'an inherited constraint reads a null in either property of the key with the reading of the validated class: (#language, #country) of #domain.simpleName conflicts: #conflicts'() {
+        given: 'rows of the subclass with a null in each property of the key'
+        new UniqueNullKeyInheritedSkip(language: 'en', country: null).save(validate: false, flush: true)
+        new UniqueNullKeyInheritedSkip(language: null, country: 'US').save(validate: false, flush: true)
+
+        expect: 'the subclass maps skip and its superclass value, for the constrained property and the group alike'
+        !domain.newInstance(language: language, country: country).validate() == conflicts
+
+        where:
+        domain                     | language | country || conflicts
+        UniqueNullKeyInheritedSkip | 'en'     | null    || false
+        UniqueNullKeyInheritedSkip | null     | 'US'    || false
+        UniqueNullKeyInherited     | 'en'     | null    || true
+        UniqueNullKeyInherited     | null     | 'US'    || true
+    }
+
+    void 'a property named uniqueNulls is constrained as any other property, beside the reading the mapping names'() {
+        given:
+        new UniqueNullKeyNamedProperty(language: 'en', country: null, uniqueNulls: 'yes').save(flush: true, failOnError: true)
+
+        expect: 'the mapping selects skip, so a second (en, null) is no duplicate'
+        new UniqueNullKeyNamedProperty(language: 'en', country: null).validate()
+
+        and: 'the constraints of the property apply'
+        new UniqueNullKeyNamedProperty(language: 'fr', country: null, uniqueNulls: null).validate()
+        !new UniqueNullKeyNamedProperty(language: 'fr', country: null, uniqueNulls: 'too long').validate(['uniqueNulls'])
     }
 
     @Unroll
