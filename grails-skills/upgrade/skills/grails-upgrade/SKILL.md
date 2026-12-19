@@ -1900,6 +1900,10 @@ Apply this part when the application is on Grails 7 or on Grails 8.0.0 or 8.0.1.
   - To have such a property bound from a nested value, mark it `bindable: true` in the constraints of the nested class, or bind the nested object itself with `bindData` and an `include` list. No setting keeps the result of 8.0.0 and 8.0.1.
   - With `grails.databinding.denyByDefault` set to `true` nothing changes.
 
+## Data Binding of Dynamically Provided Constraint Accessors
+
+- **Data binding reads only the constraint accessors a class has.** Only an application on Grails 8.0.0 or 8.0.1 is affected. To find the properties an object constrains `bindable: false`, Grails 8.0.0 and 8.0.1 also read accessors that only `propertyMissing` or `methodMissing` provides: `constraintsMap`, `constraints` or `getConstraintsMap()` on the bound object, and `metaConstraints`, `property` or `getMetaConstraintValue` on each constrained property. Grails 7 read none of them. As of 8.0.2 they are read only when the class declares or inherits them, or adds them through its metaclass, so a property that only such a dynamically provided accessor marks `bindable: false` is bound again, as in Grails 7. Search the classes bound from request data for `propertyMissing` or `methodMissing` that answer those names. To keep such a property out of a bind, declare the accessor in the class or add it through its metaclass. No setting keeps the 8.0.0 and 8.0.1 result.
+
 ## GSP Error Lines
 
 As of 8.0.2, an error in a GSP names the line of the page it is on. The line was wrong for many pages: line 1 for an error on the last line of a page without a trailing line break and for a tag that is never closed, an earlier line after a `<%-- --%>` or `%{-- --}%` comment, a later line after an expression, a scriptlet or a tag attribute of several lines, the line a scriptlet or an expression of several lines starts on for an error inside it, the line the text in front of an unclosed `${` starts on, and, in a page whose generated class has more than 1,000 lines, a line that is not its own. `${a]}` failed with an `EmptyStackException` and is now a compile error that names its line.
