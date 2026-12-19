@@ -35,14 +35,19 @@ import spock.lang.Issue
 class GroupedTotalCountFallbackSpec extends GrailsDataTckSpec<GrailsDataHibernate5TckManager> {
 
     void setupSpec() {
-        manager.domainClasses.addAll([FallbackOwner, FallbackItem])
+        manager.domainClasses.addAll([FallbackOwner, FallbackItem, FallbackAddress, FallbackCustomer, FallbackShipment])
     }
 
     void setup() {
         FallbackOwner x = new FallbackOwner(city: 'X').save(failOnError: true)
         FallbackOwner y = new FallbackOwner(city: 'Y').save(failOnError: true)
         new FallbackItem(city: 'A', owner: x).save(failOnError: true)
-        new FallbackItem(city: 'B', owner: y).save(failOnError: true)
+        new FallbackItem(city: 'A', owner: y).save(failOnError: true)
+        FallbackAddress home = new FallbackAddress(city: 'A').save(failOnError: true)
+        FallbackAddress cx = new FallbackAddress(city: 'X').save(failOnError: true)
+        FallbackAddress cy = new FallbackAddress(city: 'Y').save(failOnError: true)
+        new FallbackShipment(address: home, customer: new FallbackCustomer(address: cx).save(failOnError: true)).save(failOnError: true)
+        new FallbackShipment(address: home, customer: new FallbackCustomer(address: cy).save(failOnError: true)).save(failOnError: true)
         manager.session.flush()
         manager.session.clear()
     }
@@ -60,8 +65,35 @@ class GroupedTotalCountFallbackSpec extends GrailsDataTckSpec<GrailsDataHibernat
         when:
         PagedResultList page = pageOf(criteria)
 
-        then: 'two owners, two items, two cities: the total is 2, and the count of the root alone would say 1'
+        then: 'the items are in city A twice and the owners in X and Y: the total is 2, and the groups of the root would say 1'
         page.totalCount == 2
+    }
+
+    void "the total of a page grouped on the address of a customer is the groups of that address, not of the address of the root"() {
+        given: 'both shipments have the address A of their own, and customers whose addresses are in X and Y'
+        def criteria = manager.hibernateSession.createCriteria(FallbackShipment)
+        criteria.createCriteria('customer', 'cu').createCriteria('address', 'a')
+        criteria.setProjection(Projections.groupProperty('a.city'))
+
+        when:
+        PagedResultList page = pageOf(criteria)
+
+        then: 'the path of the nested criteria is relative to the customer: attached to the root it would group by A and say 1'
+        page.totalCount == 2
+    }
+
+    void "the total of a page grouped on the address of the root is the groups of that address, with a customer joined"() {
+        given:
+        def criteria = manager.hibernateSession.createCriteria(FallbackShipment)
+        criteria.createAlias('address', 'ra')
+        criteria.createCriteria('customer', 'cu').createCriteria('address', 'a')
+        criteria.setProjection(Projections.groupProperty('ra.city'))
+
+        when:
+        PagedResultList page = pageOf(criteria)
+
+        then: 'one group, A, whatever the customers'
+        page.totalCount == 1
     }
 
     void "the total of a page whose root is an interface of a mapped class does not throw"() {
@@ -72,7 +104,7 @@ class GroupedTotalCountFallbackSpec extends GrailsDataTckSpec<GrailsDataHibernat
         when:
         PagedResultList page = pageOf(criteria)
 
-        then:
+        then: 'the root is not a mapped entity: the count of rows is the total, as on 7.0.x, and the groups would say 1'
         page.totalCount == 2
     }
 }
@@ -90,4 +122,20 @@ class FallbackOwner {
 class FallbackItem implements FallbackLocated {
     String city
     FallbackOwner owner
+}
+
+@Entity
+class FallbackAddress {
+    String city
+}
+
+@Entity
+class FallbackCustomer {
+    FallbackAddress address
+}
+
+@Entity
+class FallbackShipment {
+    FallbackAddress address
+    FallbackCustomer customer
 }

@@ -1694,7 +1694,7 @@ The `totalCount` of a paged criteria result that uses a `groupProperty` projecti
 `Item.createCriteria().list(max: 10) { projections { groupProperty('city') } }`, is now the number of groups, as the page it
 belongs to is. Previously it was the number of rows before grouping, so a page of 3 groups from 6 rows reported a total of 6.
 Code that paged through such a result by `totalCount` now stops after the last group, and code that worked around the
-larger number needs no workaround. Criteria without a grouping projection count rows as before, and so does a grouping that is set on the criteria of an association (a nested `createCriteria`) or a criteria whose root is an interface that one mapped class implements. A criteria whose root is an interface that several unrelated mapped classes implement throws a `NonUniqueResultException` when `totalCount` is read, as it did before.
+larger number needs no workaround. Criteria without a grouping projection count rows as before, and so does a grouping that is set on the criteria of an association (a nested `createCriteria`) or a criteria whose root is an interface that one mapped class implements. A criteria whose root is an interface that several unrelated mapped classes implement keeps the count that 7.0.x gave: Hibernate runs one count for each implementing class, so reading `totalCount` can return the count of one of them, or fail with an exception, as it did before.
 
 ==== JAXB 4.0.10 rejects a DOCTYPE and leaves a number that does not fit its type unset
 

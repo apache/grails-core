@@ -20,8 +20,10 @@ package grails.orm;
 
 import java.sql.ResultSet;
 import java.sql.SQLException;
+import java.util.IdentityHashMap;
 import java.util.Iterator;
 import java.util.List;
+import java.util.Map;
 
 import org.hibernate.Criteria;
 import org.hibernate.HibernateException;
@@ -92,10 +94,12 @@ public class PagedResultList extends grails.gorm.PagedResultList {
                     CriteriaImpl impl = (CriteriaImpl) criteria;
                     Projection projection = impl.getProjection();
                     if (projection != null && projection.isGrouped() && impl.getProjectionCriteria() == impl) {
+                        // the session the application holds may be a decorator or a proxy of Session alone: the native session it wraps is used from here
+                        SessionImplementor implementor = (SessionImplementor) session.unwrap(Session.class);
                         // a grouping of a subcriteria, or a root that is not a mapped entity (an interface of mapped classes), keeps the count of rows
-                        Object persister = ((SessionImplementor) session).getFactory().getMetamodel().entityPersisters().get(impl.getEntityOrClassName());
+                        Object persister = implementor.getFactory().getMetamodel().entityPersisters().get(impl.getEntityOrClassName());
                         if (persister instanceof OuterJoinLoadable) {
-                            return countGroups(session, impl, projection, (OuterJoinLoadable) persister);
+                            return countGroups(implementor, impl, projection, (OuterJoinLoadable) persister);
                         }
                     }
                     Criteria totalCriteria = totalCriteria(session, impl);
@@ -108,6 +112,16 @@ public class PagedResultList extends grails.gorm.PagedResultList {
     }
 
     private Criteria totalCriteria(Session session, CriteriaImpl impl) {
+        Criteria totalCriteria = rootOfTotalCriteria(session, impl);
+        Iterator subcriteriaIterator = impl.iterateSubcriteria();
+        while (subcriteriaIterator.hasNext()) {
+            CriteriaImpl.Subcriteria sub = (CriteriaImpl.Subcriteria) subcriteriaIterator.next();
+            totalCriteria.createAlias(sub.getPath(), sub.getAlias(), sub.getJoinType(), sub.getWithClause());
+        }
+        return totalCriteria;
+    }
+
+    private Criteria rootOfTotalCriteria(Session session, CriteriaImpl impl) {
         // the root alias of the page's criteria, as a property of the grouped or restricted query may name it, as in i.city
         Criteria totalCriteria = session.createCriteria(impl.getEntityOrClassName(), impl.getAlias());
         hibernateTemplate.applySettings(totalCriteria);
@@ -124,25 +138,33 @@ public class PagedResultList extends grails.gorm.PagedResultList {
             CriteriaImpl.CriterionEntry entry = (CriteriaImpl.CriterionEntry) iterator.next();
             totalCriteria.add(entry.getCriterion());
         }
+        return totalCriteria;
+    }
+
+    /**
+     * Joins the associations of the page's criteria to the copy, each to the copy of the criteria it was created on, because the path of a
+     * nested criteria is relative to its parent: attached to the root, <code>address</code> of <code>customer</code> would be the address of the root.
+     */
+    private static void joinAsNested(CriteriaImpl impl, Criteria copyOfRoot) {
+        Map<Criteria, Criteria> copies = new IdentityHashMap<>();
+        copies.put(impl, copyOfRoot);
         Iterator subcriteriaIterator = impl.iterateSubcriteria();
         while (subcriteriaIterator.hasNext()) {
             CriteriaImpl.Subcriteria sub = (CriteriaImpl.Subcriteria) subcriteriaIterator.next();
-            totalCriteria.createAlias(sub.getPath(), sub.getAlias(), sub.getJoinType(), sub.getWithClause());
+            copies.put(sub, copies.get(sub.getParent()).createCriteria(sub.getPath(), sub.getAlias(), sub.getJoinType(), sub.getWithClause()));
         }
-        return totalCriteria;
     }
 
     /**
      * The number of groups of a grouped criteria, counted by the database as the rows of the grouped query, so a group
      * whose values are all null is one group, whatever the number of columns of the grouped properties.
      */
-    private int countGroups(Session session, CriteriaImpl impl, Projection projection, OuterJoinLoadable persister) {
-        CriteriaImpl grouped = (CriteriaImpl) totalCriteria(session, impl);
+    private int countGroups(SessionImplementor implementor, CriteriaImpl impl, Projection projection, OuterJoinLoadable persister) {
+        CriteriaImpl grouped = (CriteriaImpl) rootOfTotalCriteria(implementor, impl);
+        joinAsNested(impl, grouped);
         grouped.setProjection(projection);
         // the query cache keys a result on the grouped query, which holds the groups of an unpaged list, not their number
         grouped.setCacheable(false);
-        // a session that a decorator wraps (SessionDelegatorBaseImpl) is not an EventSource: the loader and the flush use the session it wraps
-        SessionImplementor implementor = (SessionImplementor) session.unwrap(Session.class);
         SessionFactoryImplementor factory = implementor.getFactory();
         String rootName = grouped.getEntityOrClassName();
         CriteriaLoader loader = new GroupCountLoader(persister, factory, grouped, rootName, implementor.getLoadQueryInfluencers());

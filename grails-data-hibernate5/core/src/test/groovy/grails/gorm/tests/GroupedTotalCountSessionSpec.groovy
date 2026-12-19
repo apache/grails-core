@@ -29,6 +29,8 @@ import org.hibernate.SessionFactory
 import org.hibernate.criterion.Projections
 import org.hibernate.engine.spi.SessionDelegatorBaseImpl
 import org.hibernate.engine.spi.SessionImplementor
+import java.lang.reflect.InvocationTargetException
+import java.lang.reflect.Proxy
 import org.springframework.orm.hibernate5.SessionHolder
 import org.springframework.transaction.support.TransactionSynchronizationManager
 import spock.lang.Issue
@@ -90,6 +92,43 @@ class GroupedTotalCountSessionSpec extends Specification {
         }
 
         then: 'a, a, b are two groups; the cast of the decorator to the session that flushes used to throw'
+        total == '2'
+    }
+
+    void 'the total of a grouped page in a transaction whose session is a proxy of Session alone is the number of groups'() {
+        given:
+        String total
+
+        when: 'the session bound to the transaction forwards Session and is not a SessionImplementor'
+        try {
+            SessionItem.withTransaction {
+                SessionFactory factory = datastore.sessionFactory
+                SessionHolder holder = (SessionHolder) TransactionSynchronizationManager.getResource(factory)
+                Session nativeSession = holder.session
+                Session forwarding = (Session) Proxy.newProxyInstance(Session.classLoader, [Session] as Class[], { Object proxy, java.lang.reflect.Method method, Object[] args ->
+                    try {
+                        return method.invoke(nativeSession, args)
+                    } catch (InvocationTargetException e) {
+                        throw e.targetException
+                    }
+                } as java.lang.reflect.InvocationHandler)
+                TransactionSynchronizationManager.unbindResource(factory)
+                TransactionSynchronizationManager.bindResource(factory, new SessionHolder(forwarding))
+                try {
+                    def page = SessionItem.createCriteria().list(max: 1) { projections { groupProperty('city') } }
+                    total = "${page.totalCount}"
+                } catch (Throwable t) {
+                    total = t.class.simpleName
+                } finally {
+                    TransactionSynchronizationManager.unbindResource(factory)
+                    TransactionSynchronizationManager.bindResource(factory, holder)
+                }
+            }
+        } catch (StackOverflowError ignored) {
+            // as with the decorator: the commit of the transaction manager may fail on 7.0.x too; the total was read before it
+        }
+
+        then: 'a, a, b are two groups; the cast of the proxy to SessionImplementor used to throw'
         total == '2'
     }
 
