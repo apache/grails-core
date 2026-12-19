@@ -113,9 +113,11 @@ public class ClosureEventListener implements SaveOrUpdateEventListener,
     private final boolean failOnErrorEnabled;
     private final Map validateParams;
     /**
-     * The name of the connection of the datastore that flushes: the entity is validated at a flush through the validation API of
-     * that connection, as {@code ValidationEventListener} does, and not through the API of the default connection; null validates
-     * through the instance, as before. Set by {@link HibernateEventListener} through reflection, so that this class gains no public member.
+     * The name of the connection of the datastore that flushes, when it is not the default connection: the entity is validated at
+     * a flush through the validation API of that connection, as {@code ValidationEventListener} does, and not through the API of
+     * the default connection. Null, which is the default connection, validates through the instance, as before, so an override of
+     * {@code validate(Map)} still runs. Set by {@link HibernateEventListener} through reflection, so that this class gains no
+     * public member.
      */
     private String connectionName;
 

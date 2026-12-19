@@ -42,6 +42,7 @@ import org.springframework.util.ReflectionUtils;
 import grails.gorm.MultiTenant;
 import org.grails.datastore.gorm.timestamp.DefaultTimestampProvider;
 import org.grails.datastore.gorm.timestamp.TimestampProvider;
+import org.grails.datastore.mapping.core.connections.ConnectionSource;
 import org.grails.datastore.mapping.engine.event.AbstractPersistenceEvent;
 import org.grails.datastore.mapping.engine.event.ValidationEvent;
 import org.grails.datastore.mapping.model.PersistentEntity;
@@ -213,7 +214,11 @@ public class HibernateEventListener extends AbstractHibernateEventListener {
                     shouldTrigger = (persistentEntity != null && isValidSessionFactory);
                     if (shouldTrigger) {
                         eventListener = new ClosureEventListener(persistentEntity, failOnError, failOnErrorPackages);
-                        nameConnection(eventListener, datastore.getConnectionSources().getDefaultConnectionSource().getName());
+                        String connectionName = datastore.getConnectionSources().getDefaultConnectionSource().getName();
+                        if (!ConnectionSource.DEFAULT.equals(connectionName)) {
+                            // the default connection validates through the instance, as it always did, so an override of validate(Map) still runs
+                            nameConnection(eventListener, connectionName);
+                        }
                         ClosureEventListener previous = eventListeners.putIfAbsent(key, eventListener);
                         if (previous != null) {
                             eventListener = previous;
