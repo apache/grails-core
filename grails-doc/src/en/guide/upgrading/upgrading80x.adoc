@@ -5535,6 +5535,10 @@ MongoDB now runs a subquery used on the right of a comparison or in `inList` / `
 
 Comparisons and membership follow SQL null semantics, also under negation: a comparison against an empty subquery matches no rows, and a comparison with a non-null subquery result leaves out documents without a value for the property. Unsupported subquery forms fail with `InvalidDataAccessResourceUsageException`. A subquery uses its own connection; use `withConnection` when it should run on a named connection. See link:../ref/Domain%20Classes/where.html[where] for the supported forms and limitations.
 
+==== Parenthesized HQL projections
+
+With Hibernate 7, `executeQuery` now reads the result type from the first parenthesized query, including after a comment or a `with` clause. For example, `(select b.title from Book b)` returns the titles instead of failing with a result type mismatch. The complete query, including any set operations and limit, still runs. No setting is needed to enable this correction.
+
 ==== A nested object is bound by its own white list in the permissive mode
 
 As of Grails 8.0.2, in the permissive mode, which is the default, an object that is bound as a property of another object is bound by its own generated white list again, as it was in Grails 7. In Grails 8.0.0 and 8.0.1 every key of the nested value was bound, whether the owner was bound with the white list of its class or with an `include` list that names the property, as `item` or `item.*`. This applies to an association bound from a map, with or without an `id`, and to the elements of a collection.
