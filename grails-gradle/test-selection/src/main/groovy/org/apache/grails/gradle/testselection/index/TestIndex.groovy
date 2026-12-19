@@ -1,0 +1,126 @@
+/*
+ *  Licensed to the Apache Software Foundation (ASF) under one
+ *  or more contributor license agreements.  See the NOTICE file
+ *  distributed with this work for additional information
+ *  regarding copyright ownership.  The ASF licenses this file
+ *  to you under the Apache License, Version 2.0 (the
+ *  "License"); you may not use this file except in compliance
+ *  with the License.  You may obtain a copy of the License at
+ *
+ *    https://www.apache.org/licenses/LICENSE-2.0
+ *
+ *  Unless required by applicable law or agreed to in writing,
+ *  software distributed under the License is distributed on an
+ *  "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY
+ *  KIND, either express or implied.  See the License for the
+ *  specific language governing permissions and limitations
+ *  under the License.
+ */
+package org.apache.grails.gradle.testselection.index
+
+import groovy.json.JsonOutput
+import groovy.json.JsonSlurper
+import groovy.transform.CompileStatic
+
+/**
+ * The test index: which test classes exist, which Gradle test tasks run each one, and which classes each test class
+ * executes, inverted so a changed class looks up the tests that exercise it.
+ *
+ * <p>Built by {@link TestIndexBuilder} from the per-test execution data a full run records under JaCoCo, kept from that
+ * run, and read by the test selector of a later build.</p>
+ *
+ * <p><b>Stable format.</b> The JSON {@link #toJson()} writes and {@link #fromJson(String)} / {@link #load(File)} read
+ * is a public contract, for tools that report on an index (the number of tests is the size of {@code tests}, the
+ * number of classes the size of {@code classes}) and for steps that review a selection against it. Its keys are
+ * {@code version} (currently {@value #VERSION}; another version is refused), {@code commit}, {@code built},
+ * {@code tests} (test class to the task paths that ran it) and {@code classes} (class to the tests that executed it).
+ * A version change marks an incompatible change; keys may be added.</p>
+ */
+@CompileStatic
+class TestIndex implements Serializable {
+
+    private static final long serialVersionUID = 1L
+
+    static final int VERSION = 1
+
+    /** The commit the index was built from. */
+    String commit
+    /** When it was built, ISO-8601. */
+    String built
+    /**
+     * Test class FQCN to the Gradle task paths that run it, e.g. {@code :app:integrationTest}. The same name can live in
+     * two source sets of a project (a unit and an integration {@code BookSpec}), so a test keeps every task it ran in.
+     */
+    Map<String, Set<String>> tests = new TreeMap<>()
+    /**
+     * Class FQCN (outer class, inner and closure classes folded in) to the tests that execute it: production classes and
+     * the test support classes the tests share (helpers, abstract bases), never a runnable test itself.
+     */
+    Map<String, Set<String>> classes = new TreeMap<>()
+
+    /** The tests that execute the class, empty when the index has none. */
+    Set<String> testsCovering(String className) {
+        classes.get(className) ?: Collections.<String> emptySet()
+    }
+
+    /** Whether the indexed run ran a test class of this name. */
+    boolean isTest(String name) {
+        tests.containsKey(name)
+    }
+
+    /** The task paths that run the test, empty when the index does not know it. */
+    Set<String> tasksOf(String test) {
+        tests.get(test) ?: Collections.<String> emptySet()
+    }
+
+    /** The tests the index knows for the given task. */
+    Set<String> testsOf(String taskPath) {
+        Set<String> found = new TreeSet<>()
+        tests.each { String test, Set<String> tasks ->
+            if (tasks.contains(taskPath)) {
+                found.add(test)
+            }
+        }
+        found
+    }
+
+    /** All task paths that were indexed. */
+    Set<String> tasks() {
+        Set<String> all = new TreeSet<>()
+        tests.values().each { Set<String> tasks -> all.addAll(tasks) }
+        all
+    }
+
+    String toJson() {
+        JsonOutput.prettyPrint(JsonOutput.toJson([
+                version: VERSION,
+                commit: commit,
+                built: built,
+                tests: tests.collectEntries { String test, Set<String> tasks -> [(test): tasks.sort()] },
+                classes: classes.collectEntries { String name, Set<String> covering -> [(name): covering.sort()] },
+        ]))
+    }
+
+    static TestIndex fromJson(String json) {
+        read(json, 'test index')
+    }
+
+    static TestIndex load(File file) {
+        read(file.getText('UTF-8'), file.toString())
+    }
+
+    private static TestIndex read(String json, String source) {
+        Map<String, Object> map = (Map<String, Object>) new JsonSlurper().parseText(json)
+        if ((map.version as Integer) != VERSION) {
+            throw new IllegalArgumentException("${source} is test index version ${map.version}, expected ${VERSION}")
+        }
+        TestIndex index = new TestIndex(commit: map.commit as String, built: map.built as String)
+        ((map.tests ?: [:]) as Map<String, List<String>>).each { String test, List<String> tasks ->
+            index.tests.put(test, new TreeSet<String>(tasks))
+        }
+        ((map.classes ?: [:]) as Map<String, List<String>>).each { String name, List<String> covering ->
+            index.classes.put(name, new TreeSet<String>(covering))
+        }
+        index
+    }
+}
