@@ -95,6 +95,16 @@ class ConnectionSourceSettings implements Settings {
     boolean leftJoinAssociationSort = false
 
     /**
+     * Whether an association block that is a branch of an or joins the association with a left join, so that
+     * the instances without the association are kept for the other branches. When false, the association is
+     * joined with an inner join, which leaves those instances out. GORM for Hibernate 7 reads a criterion on a
+     * dotted property in an or in the same way.
+     *
+     * @since 7.0.18
+     */
+    boolean leftJoinAssociationInOr = false
+
+    /**
      * Package names that should fail on error
      */
     List<String> failOnErrorPackages = Collections.emptyList()

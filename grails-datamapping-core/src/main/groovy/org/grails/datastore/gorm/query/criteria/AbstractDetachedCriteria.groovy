@@ -1100,6 +1100,12 @@ abstract class AbstractDetachedCriteria<T> implements Criteria, Cloneable {
         DetachedAssociationCriteria associationCriteria = alias ? new DetachedAssociationCriteria(prop.associatedEntity.javaClass, prop, alias)
                 : new DetachedAssociationCriteria(prop.associatedEntity.javaClass, prop)
 
+        // a block takes the join type as its first argument, as it does on a criteria builder (0 inner, 1 left,
+        // 2 right). It is kept on the block, and a datastore that applies it reads it there
+        if (args.size() > 1 && args[0] instanceof Number) {
+            associationCriteria.requestedJoinType = joinTypeOf(((Number) args[0]).intValue())
+        }
+
         associationCriteriaMap[methodName] = associationCriteria
         add(associationCriteria)
 
@@ -1121,6 +1127,14 @@ abstract class AbstractDetachedCriteria<T> implements Criteria, Cloneable {
             } finally {
                 parentCallable.delegate = previous
             }
+        }
+    }
+
+    private static JoinType joinTypeOf(int value) {
+        switch (value) {
+            case 1: return JoinType.LEFT
+            case 2: return JoinType.RIGHT
+            default: return JoinType.INNER
         }
     }
 

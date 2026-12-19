@@ -35,6 +35,7 @@ import jakarta.persistence.criteria.CriteriaBuilder;
 import jakarta.persistence.criteria.Expression;
 import jakarta.persistence.criteria.From;
 import jakarta.persistence.criteria.Join;
+import jakarta.persistence.criteria.JoinType;
 import jakarta.persistence.criteria.ParameterExpression;
 import jakarta.persistence.criteria.Path;
 import jakarta.persistence.criteria.Predicate;
@@ -52,6 +53,7 @@ import org.grails.datastore.mapping.core.exceptions.ConfigurationException;
 import org.grails.datastore.mapping.model.PersistentEntity;
 import org.grails.datastore.mapping.model.PersistentProperty;
 import org.grails.datastore.mapping.model.types.Association;
+import org.grails.datastore.mapping.model.types.Embedded;
 import org.grails.datastore.mapping.query.Projections;
 import org.grails.datastore.mapping.query.Query;
 import org.grails.datastore.mapping.query.api.QueryableCriteria;
@@ -153,6 +155,13 @@ public class PredicateGenerator {
 
     private final HibernateCriteriaBuilder criteriaBuilder;
     private final ConversionService conversionService;
+    /** How many {@code or} junctions with more than one branch the criteria being generated are in. */
+    private int alternativesDepth;
+    /**
+     * What the {@code not} being generated requires outside itself, or {@code null} when there is none inside the
+     * nearest {@code or}.
+     */
+    private List<Predicate> negationRequirements;
 
     public PredicateGenerator(HibernateCriteriaBuilder criteriaBuilder, ConversionService conversionService) {
         this.criteriaBuilder = criteriaBuilder;
@@ -239,18 +248,19 @@ public class PredicateGenerator {
             return handleAssociationCriteria(criteriaQuery, fromsByProvider, c);
         } else if (criterion instanceof HibernateAssociationQuery haq) {
             return handleHibernateAssociationQuery(criteriaQuery, fromsByProvider, haq);
-        } else if (criterion instanceof Query.SubqueryCriterion c) {
-            return handleSubqueryCriterion(criteriaQuery, root, fromsByProvider, entity, c);
         } else if (criterion instanceof Query.IdEquals idEquals) {
             String propertyName = entity.getIdentity().getName();
             Expression<?> propertyPath = fromsByProvider.getFullyQualifiedExpression(propertyName);
             return criteriaBuilder.equal(propertyPath, convertValue(entity, propertyName, idEquals.getValue(), propertyPath));
-        } else if (criterion instanceof Query.PropertyCriterion pc) {
-            return handlePropertyCriterion(criteriaQuery, root, fromsByProvider, entity, pc);
-        } else if (criterion instanceof Query.PropertyComparisonCriterion c) {
-            return handlePropertyComparisonCriterion(fromsByProvider, c);
-        } else if (criterion instanceof Query.PropertyNameCriterion c) {
-            return handlePropertyNameCriterion(fromsByProvider, c);
+        } else if (criterion instanceof Query.PropertyNameCriterion named) {
+            Predicate predicate = handlePropertyNameQueryCriterion(criteriaQuery, root, fromsByProvider, entity, named);
+            if (alternativesDepth > 0) {
+                predicate = requireAssociationsOf(fromsByProvider, entity, named.getProperty(), predicate);
+                if (named instanceof Query.PropertyComparisonCriterion comparison) {
+                    predicate = requireAssociationsOf(fromsByProvider, entity, comparison.getOtherProperty(), predicate);
+                }
+            }
+            return predicate;
         } else if (criterion instanceof Query.Exists c) {
             return handleExists(
                 criteriaQuery, fromsByProvider, c);
@@ -261,6 +271,17 @@ public class PredicateGenerator {
             return null; // Metadata only, handled by JpaQueryContext
         }
         throw new IllegalArgumentException("Unsupported criterion: " + criterion);
+    }
+
+    private Predicate handlePropertyNameQueryCriterion(AbstractQuery<?> criteriaQuery, From<?, ?> root, JpaQueryContext fromsByProvider, GrailsHibernatePersistentEntity entity, Query.PropertyNameCriterion criterion) {
+        if (criterion instanceof Query.SubqueryCriterion c) {
+            return handleSubqueryCriterion(criteriaQuery, root, fromsByProvider, entity, c);
+        } else if (criterion instanceof Query.PropertyCriterion c) {
+            return handlePropertyCriterion(criteriaQuery, root, fromsByProvider, entity, c);
+        } else if (criterion instanceof Query.PropertyComparisonCriterion c) {
+            return handlePropertyComparisonCriterion(fromsByProvider, c);
+        }
+        return handlePropertyNameCriterion(fromsByProvider, criterion);
     }
 
     @SuppressWarnings("unchecked")
@@ -329,15 +350,87 @@ public class PredicateGenerator {
         GrailsHibernatePersistentEntity entity,
         Query.Junction junction) {
         List<Query.Criterion> criteriaList = junction.getCriteria();
-        Predicate[] predicates = getPredicates(criteriaQuery, root_, criteriaList, fromsByProvider, entity);
+        boolean alternatives = junction instanceof Query.Disjunction && criteriaList.size() > 1;
+        // the outermost not below the nearest or: what the criteria inside it require is not negated
+        boolean outermostNegation = junction instanceof Query.Negation && alternativesDepth > 0 && negationRequirements == null;
+        List<Predicate> enclosingRequirements = negationRequirements;
+        List<Predicate> required = new ArrayList<>();
+        if (alternatives) {
+            alternativesDepth++;
+            negationRequirements = null;
+        } else if (outermostNegation) {
+            negationRequirements = required;
+        }
+        Predicate[] predicates;
+        try {
+            predicates = getPredicates(criteriaQuery, root_, criteriaList, fromsByProvider, entity);
+        } finally {
+            if (alternatives) {
+                alternativesDepth--;
+            }
+            negationRequirements = enclosingRequirements;
+        }
         if (junction instanceof Query.Conjunction) {
             return criteriaBuilder.and(predicates);
         } else if (junction instanceof Query.Disjunction) {
             return criteriaBuilder.or(predicates);
         } else if (junction instanceof Query.Negation) {
-            return criteriaBuilder.not(criteriaBuilder.or(predicates));
+            Predicate negation = criteriaBuilder.not(criteriaBuilder.or(predicates));
+            if (required.isEmpty()) {
+                return negation;
+            }
+            required.add(negation);
+            return criteriaBuilder.and(required.toArray(new Predicate[0]));
         }
         throw new IllegalArgumentException("Unsupported junction: " + junction);
+    }
+
+    /**
+     * The predicate of a block or of a dotted property, with the requirement that the associated entity exists when it is
+     * in an {@code or} with more than one branch, whether it is a branch or is nested in one: its association is joined
+     * with a left join so that another branch can match an entity without the association, and a missing association is a
+     * null that a null test would otherwise match. Below a {@code not} the requirement goes outside the {@code not}, so
+     * that the {@code or} returns nothing that none of its branches returns. An entity with a composite id is present when
+     * its first id property is.
+     */
+    private Predicate requireAssociated(JpaQueryContext context, String path, From<?, ?> joined, PersistentEntity associated,
+                                       Predicate predicate) {
+        if (alternativesDepth > 0 && context.isLeftForAlternatives(path) &&
+                joined instanceof Join<?, ?> join && join.getJoinType() == JoinType.LEFT) {
+            PersistentProperty<?> identity = firstIdentifierProperty(associated);
+            if (identity != null) {
+                Predicate exists = criteriaBuilder.isNotNull(joined.get(identity.getName()));
+                if (negationRequirements == null) {
+                    return criteriaBuilder.and(exists, predicate);
+                }
+                negationRequirements.add(exists);
+            }
+        }
+        return predicate;
+    }
+
+    /**
+     * The predicate of a criterion, with the requirement of each association that its dotted property goes through and
+     * that is left-joined for an {@code or}.
+     */
+    private Predicate requireAssociationsOf(JpaQueryContext context, PersistentEntity entity, String property,
+                                           Predicate predicate) {
+        String[] names = (property.startsWith("root.") ? property.substring("root.".length()) : property).split("\\.");
+        PersistentEntity owner = entity;
+        String path = null;
+        Predicate required = predicate;
+        for (int i = 0; i < names.length - 1; i++) {
+            if (!(owner.getPropertyByName(names[i]) instanceof Association<?> association) ||
+                    association instanceof Embedded || association.getAssociatedEntity() == null) {
+                break;
+            }
+            owner = association.getAssociatedEntity();
+            path = path == null ? names[i] : path + "." + names[i];
+            if (context.isLeftForAlternatives(path)) {
+                required = requireAssociated(context, path, context.resolveAssociation(path), owner, required);
+            }
+        }
+        return required;
     }
 
     private Predicate handleAssociationCriteria(
@@ -356,7 +449,11 @@ public class PredicateGenerator {
         if (criteriaList.isEmpty()) {
             return null;
         }
-        return criteriaBuilder.and(getPredicates(criteriaQuery, associationRoot, criteriaList, nestedContext, associatedEntity));
+        Predicate block = criteriaBuilder.and(getPredicates(criteriaQuery, associationRoot, criteriaList, nestedContext, associatedEntity));
+        // a block that names a left join is not covered by the setting: it does not require the association, as it does not without the
+        // setting, also when a block beside it that names no join type does
+        return associationCriteria.getRequestedJoinType() == JoinType.LEFT ? block :
+                requireAssociated(fromsByProvider, associationName, associationRoot, associatedEntity, block);
     }
 
     private Predicate handleHibernateAssociationQuery(
@@ -371,7 +468,8 @@ public class PredicateGenerator {
 
         GrailsHibernatePersistentEntity associatedEntity = associationQuery.getEntity();
         List<Query.Criterion> criteriaList = associationQuery.getAssociationCriteria();
-        return criteriaBuilder.and(getPredicates(criteriaQuery, associationRoot, criteriaList, nestedContext, associatedEntity));
+        Predicate block = criteriaBuilder.and(getPredicates(criteriaQuery, associationRoot, criteriaList, nestedContext, associatedEntity));
+        return criteriaList.isEmpty() ? block : requireAssociated(fromsByProvider, associationName, associationRoot, associatedEntity, block);
     }
 
     @SuppressWarnings("unchecked")
