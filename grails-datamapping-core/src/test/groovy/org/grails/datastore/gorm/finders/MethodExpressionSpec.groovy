@@ -21,6 +21,7 @@ package org.grails.datastore.gorm.finders
 import org.grails.datastore.mapping.model.MappingContext
 import org.grails.datastore.mapping.model.PersistentEntity
 import org.grails.datastore.mapping.model.PersistentProperty
+import org.grails.datastore.mapping.model.annotation.InjectedIdentity
 import org.grails.datastore.mapping.query.Query
 import org.springframework.core.convert.support.DefaultConversionService
 import spock.lang.Specification
@@ -642,12 +643,10 @@ class MethodExpressionSpec extends Specification {
 }
 
 class DeclaredProperties {
-    private Long id
+    String id
 }
 
 class InjectedProperties {
-    @groovy.transform.Generated
-    Long getId() {
-        return null
-    }
+    @InjectedIdentity
+    Long id
 }

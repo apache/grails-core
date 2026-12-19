@@ -23,6 +23,8 @@ import groovy.transform.Generated
 import groovy.transform.ToString
 import spock.lang.Specification
 
+import org.grails.datastore.mapping.model.annotation.InjectedIdentity
+
 /**
  * @author James Kleeh
  */
@@ -32,11 +34,13 @@ class DefaultDomainClassInjectorSpec extends Specification {
         expect:
         Test.getDeclaredField('id').type == Long
         Test.getDeclaredField('version').type == Long
+        Test.getDeclaredField('id').isAnnotationPresent(InjectedIdentity)
     }
 
     void "test a declared id is left alone"() {
         expect: 'the injector only supplies what is missing, which is what lets GORM decide the type first'
         TestWithStringId.getDeclaredField('id').type == String
+        !TestWithStringId.getDeclaredField('id').isAnnotationPresent(InjectedIdentity)
     }
 
     void "test default toString"() {

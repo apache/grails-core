@@ -72,6 +72,7 @@ import org.grails.datastore.gorm.GormEnhancer
 import org.grails.datastore.gorm.GormEntity
 import org.grails.datastore.gorm.GormEntityDirtyCheckable
 import org.grails.datastore.gorm.query.GormQueryOperations
+import org.grails.datastore.mapping.model.annotation.InjectedIdentity
 import org.grails.datastore.mapping.model.config.GormProperties
 import org.grails.datastore.mapping.reflect.AstUtils
 import org.grails.datastore.mapping.reflect.ClassUtils
@@ -505,7 +506,8 @@ class GormEntityTransformation extends AbstractASTTransformation implements Comp
             ClassNode parent = AstUtils.getFurthestUnresolvedParent(classNode)
 
             Class<?> identityType = resolveIdentityType(classNode, sourceUnit, traitProvider)
-            parent.addProperty(GormProperties.IDENTITY, Modifier.PUBLIC, new ClassNode(identityType), null, null, null)
+            PropertyNode identity = parent.addProperty(GormProperties.IDENTITY, Modifier.PUBLIC, new ClassNode(identityType), null, null, null)
+            identity.field.addAnnotation(new AnnotationNode(ClassHelper.make(InjectedIdentity)))
         }
     }
 

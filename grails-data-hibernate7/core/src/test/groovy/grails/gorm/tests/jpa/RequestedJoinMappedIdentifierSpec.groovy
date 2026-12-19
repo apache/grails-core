@@ -51,7 +51,7 @@ class RequestedJoinMappedIdentifierSpec extends Specification {
             'dataSource.url': 'jdbc:h2:mem:requestedJoinMappedIdentifier;LOCK_TIMEOUT=10000',
             'dataSource.dbCreate': 'create-drop',
             'hibernate.hbm2ddl.auto': 'create-drop'
-    ], RequestedJoinMappedIdentifierRecord, RequestedJoinMappedIdentifierCategory)
+    ], RequestedJoinMappedIdentifierRecord, RequestedJoinImplicitIdRecord, RequestedJoinMappedIdentifierCategory)
 
     @Shared
     PlatformTransactionManager transactionManager = hibernateDatastore.getTransactionManager()
@@ -122,6 +122,22 @@ class RequestedJoinMappedIdentifierSpec extends Specification {
         RequestedJoinMappedIdentifierRecord.findAllByIdInRange('A'..'C')*.code == ['D']
         RequestedJoinMappedIdentifierRecord.findAllByIdNot('B')*.code == ['B']
     }
+
+    @Rollback
+    void 'dynamic finders preserve an ordinary id property with implicit Groovy accessors'() {
+        given:
+        RequestedJoinImplicitIdRecord.withSession { Session session ->
+            session.persist(new RequestedJoinImplicitIdRecord(code: 'B', id: 'D'))
+            session.persist(new RequestedJoinImplicitIdRecord(code: 'D', id: 'B'))
+            session.flush()
+            session.clear()
+        }
+
+        expect:
+        RequestedJoinImplicitIdRecord.findAllByIdInList(['B'])*.code == ['D']
+        RequestedJoinImplicitIdRecord.findAllByIdInRange('A'..'C')*.code == ['D']
+        RequestedJoinImplicitIdRecord.findAllByIdNot('B')*.code == ['B']
+    }
 }
 
 @Entity
@@ -145,6 +161,16 @@ class RequestedJoinMappedIdentifierRecord implements HibernateEntity<RequestedJo
 
     @ManyToOne
     RequestedJoinMappedIdentifierCategory category
+}
+
+@Entity
+@Table(name = 'requested_join_implicit_id_record')
+class RequestedJoinImplicitIdRecord implements HibernateEntity<RequestedJoinImplicitIdRecord> {
+    @Id
+    String code
+
+    @Column(name = 'ordinary_id')
+    String id
 }
 
 @Entity
