@@ -61,6 +61,58 @@ class JoinedFinderOptionsSpec extends HibernateGormDatastoreSpec {
         Hibernate.isInitialized(books[0].author)
     }
 
+    void 'default annotation on #serviceType.simpleName preserves caller join type #callerJoinType'() {
+        given:
+        def author = new OptionsFinderAuthor(name: 'Jane Austen').save(failOnError: true)
+        def publisher = new OptionsFinderPublisher(name: 'Publisher').save(failOnError: true)
+        new OptionsFinderBook(title: 'Emma', author: author, publisher: publisher).save(failOnError: true)
+        new OptionsFinderBook(title: 'Anonymous', publisher: publisher).save(flush: true, failOnError: true)
+        sessionFactory.currentSession.clear()
+        def service = datastore.getService(serviceType)
+        Map fetchEntries = [publisher: JoinType.INNER]
+        if (callerJoinType != null) {
+            fetchEntries.author = callerJoinType
+        }
+        Map fetch = Collections.unmodifiableMap(fetchEntries)
+        Map options = Collections.unmodifiableMap([fetch: fetch, sort: 'title'])
+
+        when:
+        def books = service.listByTitleLike('%', options)
+
+        then:
+        books*.title == expectedTitles
+        Hibernate.isInitialized(books.find { it.title == 'Emma' }.author)
+        Hibernate.isInitialized(books[0].publisher)
+
+        when:
+        sessionFactory.currentSession.clear()
+        def anonymous = service.findByTitle('Anonymous', options)
+
+        then:
+        (anonymous != null) == expectedTitles.contains('Anonymous')
+
+        when:
+        sessionFactory.currentSession.clear()
+        def written = service.findByTitle('Emma', options)
+
+        then:
+        written?.title == 'Emma'
+        Hibernate.isInitialized(written.author)
+        options == [fetch: fetchEntries, sort: 'title']
+        fetch == fetchEntries
+
+        where:
+        serviceType                   | callerJoinType | expectedTitles
+        OptionsFinderBookService      | JoinType.INNER | ['Emma']
+        ArrayOptionsFinderBookService | JoinType.INNER | ['Emma']
+        OptionsFinderBookService      | JoinType.LEFT  | ['Anonymous', 'Emma']
+        ArrayOptionsFinderBookService | JoinType.LEFT  | ['Anonymous', 'Emma']
+        OptionsFinderBookService      | 'select'       | ['Anonymous', 'Emma']
+        ArrayOptionsFinderBookService | 'select'       | ['Anonymous', 'Emma']
+        OptionsFinderBookService      | null           | ['Anonymous', 'Emma']
+        ArrayOptionsFinderBookService | null           | ['Anonymous', 'Emma']
+    }
+
     void 'explicit annotation join type excludes missing authors with options #options'() {
         given:
         def author = new OptionsFinderAuthor(name: 'Jane Austen').save(failOnError: true)
@@ -169,6 +221,47 @@ class JoinedFinderOptionsSpec extends HibernateGormDatastoreSpec {
         Hibernate.isInitialized(found.author)
     }
 
+    void 'dynamically typed finder options preserve the requested page'() {
+        given:
+        def publisher = new OptionsFinderPublisher(name: 'Publisher').save(failOnError: true)
+        new OptionsFinderBook(title: 'A', publisher: publisher).save(failOnError: true)
+        new OptionsFinderBook(title: 'M', publisher: publisher).save(failOnError: true)
+        new OptionsFinderBook(title: 'Z', publisher: publisher).save(flush: true, failOnError: true)
+        sessionFactory.currentSession.clear()
+        def service = datastore.getService(DynamicOptionsFinderBookService)
+        Map ascending = Collections.unmodifiableMap([max: 1, sort: 'title'])
+        Map descending = Collections.unmodifiableMap([max: 1, sort: 'title', order: 'desc'])
+
+        expect:
+        service.findAllByTitleLike('%', ascending)*.title == ['A']
+        service.findAllByTitleLike('%', descending)*.title == ['Z']
+        ascending == [max: 1, sort: 'title']
+        descending == [max: 1, sort: 'title', order: 'desc']
+    }
+
+    void 'identity Between finders accept both bounds before joined query options'() {
+        given:
+        def author = new OptionsFinderAuthor(name: 'Jane Austen').save(failOnError: true)
+        def publisher = new OptionsFinderPublisher(name: 'Publisher').save(failOnError: true)
+        def first = new OptionsFinderBook(author: author, publisher: publisher).save(failOnError: true)
+        def second = new OptionsFinderBook(author: author, publisher: publisher).save(failOnError: true)
+        def third = new OptionsFinderBook(author: author, publisher: publisher).save(flush: true, failOnError: true)
+        sessionFactory.currentSession.clear()
+        def service = datastore.getService(OptionsFinderBookService)
+        Map options = Collections.unmodifiableMap([max: 1, sort: 'id', order: 'desc'])
+
+        when:
+        def between = service.findAllByIdBetweenAndTitleIsNull(first.id, third.id, options)
+        def notBetween = service.findAllByIdNotBetweenAndTitleIsNull(second.id, second.id, options)
+
+        then:
+        between*.id == [third.id]
+        notBetween*.id == [third.id]
+        Hibernate.isInitialized(between[0].author)
+        Hibernate.isInitialized(notBetween[0].author)
+        options == [max: 1, sort: 'id', order: 'desc']
+    }
+
     void 'count finders do not apply annotation join filtering'() {
         given:
         def author = new OptionsFinderAuthor(name: 'Jane Austen').save(failOnError: true)
@@ -228,6 +321,12 @@ class OptionsFinderPublisher {
 interface OptionsFinderBookService {
 
     @Join('author')
+    List<OptionsFinderBook> findAllByIdBetweenAndTitleIsNull(Long lower, long upper, Map options)
+
+    @Join('author')
+    List<OptionsFinderBook> findAllByIdNotBetweenAndTitleIsNull(long lower, Long upper, Map options)
+
+    @Join('author')
     OptionsFinderBook findByIdAndTitleNotIsNull(Long id)
 
     @Join('author')
@@ -241,6 +340,12 @@ interface OptionsFinderBookService {
 
     @Join('author')
     OptionsFinderBook findByTitle(String id)
+
+    @Join('author')
+    OptionsFinderBook findByTitle(String title, Map options)
+
+    @Join('author')
+    List<OptionsFinderBook> listByTitleLike(String title, Map options)
 
     @Join(value = 'author', type = JoinType.INNER)
     Long countByTitleLike(String title)
@@ -256,6 +361,12 @@ interface OptionsFinderBookService {
 }
 
 @Service(OptionsFinderBook)
+interface DynamicOptionsFinderBookService {
+
+    List<OptionsFinderBook> findAllByTitleLike(String title, def options)
+}
+
+@Service(OptionsFinderBook)
 interface ArrayOptionsFinderBookService {
 
     @Join(value = 'author', type = [JoinType.INNER])
@@ -266,4 +377,10 @@ interface ArrayOptionsFinderBookService {
 
     @Join(value = 'author', type = [])
     List<OptionsFinderBook> listByTitleLike(String title)
+
+    @Join(value = 'author', type = [])
+    List<OptionsFinderBook> listByTitleLike(String title, Map options)
+
+    @Join(value = 'author', type = [])
+    OptionsFinderBook findByTitle(String title, Map options)
 }
