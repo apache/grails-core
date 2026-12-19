@@ -1,0 +1,110 @@
+/*
+ *  Licensed to the Apache Software Foundation (ASF) under one
+ *  or more contributor license agreements.  See the NOTICE file
+ *  distributed with this work for additional information
+ *  regarding copyright ownership.  The ASF licenses this file
+ *  to you under the Apache License, Version 2.0 (the
+ *  "License"); you may not use this file except in compliance
+ *  with the License.  You may obtain a copy of the License at
+ *
+ *    https://www.apache.org/licenses/LICENSE-2.0
+ *
+ *  Unless required by applicable law or agreed to in writing,
+ *  software distributed under the License is distributed on an
+ *  "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY
+ *  KIND, either express or implied.  See the License for the
+ *  specific language governing permissions and limitations
+ *  under the License.
+ */
+
+package org.grails.datastore.gorm
+
+import grails.persistence.Entity
+import org.apache.grails.data.testing.tck.base.GrailsDataTckSpec
+import spock.lang.Issue
+
+/**
+ * A criteria block on a to-one association that is mapped under another key reads the association there, on the
+ * in-memory store.
+ */
+@Issue('https://github.com/apache/grails-core/issues/17112')
+class MappedKeyAssociationBlockSpec extends GrailsDataTckSpec {
+
+    @Override
+    void setupSpec() {
+        manager.domainClasses.addAll([MappedKeyBlockHolder, MappedKeyBlockOwner])
+    }
+
+    private void seed() {
+        MappedKeyBlockHolder h1 = new MappedKeyBlockHolder(name: 'h1', note: 'text').save(failOnError: true)
+        MappedKeyBlockHolder h2 = new MappedKeyBlockHolder(name: 'h2').save(failOnError: true)
+        new MappedKeyBlockOwner(label: 'o1', holder: h1, plain: h1).save(failOnError: true)
+        new MappedKeyBlockOwner(label: 'o2', holder: h2, plain: h2).save(flush: true, failOnError: true)
+        manager.session.clear()
+    }
+
+    void "a block on an association mapped under another key finds the owner of the holder named h1"() {
+        given:
+        seed()
+
+        expect:
+        MappedKeyBlockOwner.createCriteria().list { holder { eq('name', 'h1') } }*.label == ['o1']
+    }
+
+    void "a block on an association mapped under another key reads it there, for every kind of criterion"() {
+        given:
+        seed()
+
+        expect:
+        MappedKeyBlockOwner.createCriteria().list { holder { ne('name', 'h1') } }*.label == ['o2']
+        MappedKeyBlockOwner.createCriteria().list { holder { like('name', 'h%') } }*.label.sort() == ['o1', 'o2']
+        MappedKeyBlockOwner.createCriteria().list { holder { isNotNull('name') } }*.label.sort() == ['o1', 'o2']
+        MappedKeyBlockOwner.createCriteria().list { holder { isNull('note') } }*.label == ['o2']
+        MappedKeyBlockOwner.createCriteria().list { holder { eq('name', 'nobody') } } == []
+    }
+
+    void "a block on an association that is not remapped still works"() {
+        given:
+        seed()
+
+        expect:
+        MappedKeyBlockOwner.createCriteria().list { plain { eq('name', 'h2') } }*.label == ['o2']
+        MappedKeyBlockOwner.createCriteria().list { plain { ne('name', 'h2') } }*.label == ['o1']
+    }
+
+    void "an owner without a holder is not found by a block on the association"() {
+        given:
+        seed()
+        new MappedKeyBlockOwner(label: 'lonely').save(flush: true, failOnError: true)
+        manager.session.clear()
+
+        expect:
+        MappedKeyBlockOwner.createCriteria().list { holder { like('name', 'h%') } }*.label.sort() == ['o1', 'o2']
+    }
+}
+
+@Entity
+class MappedKeyBlockHolder {
+    String name
+    String note
+
+    static constraints = {
+        note nullable: true
+    }
+}
+
+@Entity
+class MappedKeyBlockOwner {
+    String label
+    MappedKeyBlockHolder holder
+    MappedKeyBlockHolder plain
+
+    static constraints = {
+        holder nullable: true
+        plain nullable: true
+    }
+
+    static mapping = {
+        holder key: 'stored_holder'
+    }
+}

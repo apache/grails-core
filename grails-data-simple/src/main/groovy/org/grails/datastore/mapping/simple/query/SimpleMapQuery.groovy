@@ -291,7 +291,8 @@ class SimpleMapQuery extends Query {
             def propertyName = association.name
             if (association instanceof ToOne) {
 
-                def id = it.value[propertyName]
+                // the association is stored under the key of its mapping, as any other property is
+                def id = it.value[storedKey(association)]
 
                 // If the entity isn't mocked properly this will happen and can cause a NPE.
                 PersistentEntity associatedEntity = association.associatedEntity
@@ -313,6 +314,12 @@ class SimpleMapQuery extends Query {
                 }
             }
         }?.keySet()?.toList()
+    }
+
+    /** The key a property is stored under: the key of its mapping, or its name when the mapping gives none. */
+    private static String storedKey(PersistentProperty property) {
+        KeyValue mapped = (KeyValue) property.getMapping()?.getMappedForm()
+        mapped?.getKey() != null ? mapped.getKey() : property.name
     }
 
     protected queryAssociationList(allEntities, Association association, Closure callable) {
