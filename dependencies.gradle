@@ -75,7 +75,11 @@ ext {
             'bootstrap-icons.version'       : '1.13.2',
             'bootstrap.version'             : '5.3.9',
             'checker-qual.version'          : '3.55.1',
-            'commons-codec.version'         : '1.22.1',
+            // Security: overrides the 1.21.0 Spring Boot 4.1.4 manages and stays at or above what pac4j-oauth
+            // 6.5.x pulls. 1.23.0 fixes CVE-2026-119078 (Blake3 doFinalize documented as stateful, so the
+            // Javadoc key derivation example derives identical keys) and CVE-2026-124077 (GitIdentifiers
+            // accepted NUL bytes in tree entry names, so two trees could get the same identifier).
+            'commons-codec.version'         : '1.23.0',
             'geb-spock.version'             : '8.0.1',
             // Pinned as a drift tripwire even though 25.2 matches Spring Boot 4.1.4: graphql-java-
             // extended-scalars is not managed by Spring Boot. Keeping this pin makes a later Boot
@@ -84,22 +88,32 @@ ext {
             'graphql-java.version'          : '25.2',
             'graphql-java-extended-scalars.version': '24.0',
             'groovy.version'                : '5.1.4',
-            // Security: 33.7.2 addresses CVE-2026-102554 (uncontrolled resource consumption).
-            'guava.version'                 : '33.7.2-jre',
+            // Security: 33.8.0 fixes CVE-2026-118042 (GHSA-v5x9-67m3-7m56), hash flooding of HashBiMap and
+            // LinkedHashMultimap, and retains the 33.7.2 fix for CVE-2026-102554, unbounded allocation when
+            // deserializing CompactHashMap, CompactHashSet and MapMakerInternalMap.
+            'guava.version'                 : '33.8.0-jre',
             // Groovy YAML 5.1.0 requires a minimum of Jackson 2.22.1, so this overrides the 2.21.9
-            // Spring Boot 4.1.4 manages. 2.22.4 is the first 2.22 release with the fixes 2.21.8 also
-            // carries: the StreamReadConstraints length limit for GregorianCalendar/Duration
-            // (CVE-2026-68497), the URI schemes java.nio.file.Path deserialization accepts
-            // (CVE-2026-19032), CVE-2026-89425, CVE-2026-89407, CVE-2026-91777, CVE-2026-91776 and the
-            // type id validation in jackson-databind (CVE-2026-110879). Jackson 2 only releases
-            // jackson-annotations on the minor, hence the separate 2.22 below.
-            'jackson-2-bom.version'         : '2.22.4',
-            'jackson2-annotations.version'  : '2.22',
-            // Overrides Jackson 3.1.9 from Spring Boot 4.1.4, which keeps applications on the 3.2 line
-            // earlier Grails 8.0 releases moved them to. The 3.2.4 BOM aligns the family and fixes
-            // CVE-2026-89425, CVE-2026-89407, CVE-2026-91777, CVE-2026-91776 and CVE-2026-110879,
-            // which 3.1.8 fixes too, and CVE-2026-110729, which affects only jackson-core 3.2.0 to 3.2.3.
-            'jackson-bom.version'           : '3.2.4',
+            // Spring Boot 4.1.4 manages. Jackson closed the 2.22 branch with 2.22.4 when 2.23.0 came
+            // out. 2.23.1 fixes CVE-2026-142546 (databind re-buffers buffered content once per nesting
+            // level), CVE-2026-142547 (hash collisions in the symbol table of long property names),
+            // CVE-2026-142548 (BLOCK_UNSAFE_POLYMORPHIC_BASE_TYPES did not apply to default typing) and
+            // CVE-2026-150521 (polymorphic deduction accepted type ids from the input). It retains the
+            // fixes 2.21.8 also carries: the StreamReadConstraints length limit for
+            // GregorianCalendar/Duration (CVE-2026-68497), the URI schemes java.nio.file.Path
+            // deserialization accepts (CVE-2026-19032), CVE-2026-89425, CVE-2026-89407, CVE-2026-91777,
+            // CVE-2026-91776 and the type id validation in jackson-databind (CVE-2026-110879). Jackson 2
+            // only releases jackson-annotations on the minor, hence the separate 2.23 below.
+            'jackson-2-bom.version'         : '2.23.1',
+            'jackson2-annotations.version'  : '2.23',
+            // Overrides Jackson 3.1.9 from Spring Boot 4.1.4. Grails 8.0.1 moved applications to the
+            // 3.2 line, which Jackson closed with 3.2.4 when 3.3.0 came out, so this follows it to 3.3.
+            // 3.3.1 fixes CVE-2026-142546 (databind re-buffers buffered content once per nesting
+            // level), CVE-2026-142547 (hash collisions in the symbol table of long property names),
+            // CVE-2026-150521 (polymorphic deduction accepted type ids from the input) and
+            // GHSA-268j-6pjg-73vh (polymorphic type validation checked the raw rather than the resolved
+            // content type). The BOM aligns the family and retains the fixes for CVE-2026-89425,
+            // CVE-2026-89407, CVE-2026-91777, CVE-2026-91776, CVE-2026-110879 and CVE-2026-110729.
+            'jackson-bom.version'           : '3.3.1',
             'jquery.version'                : '4.1.0',
             // Security: jedis 7.4.1, which Spring Boot 4.1.4 manages, pulls 20251224. 20260719 and later fix
             // CVE-2026-59171 (GHSA-ghc9-756g-vrcv), unbounded numeric strings in JSONTokener that take
@@ -110,10 +124,14 @@ ext {
             // 1.6.5 completes that fix (CVE-2026-104721). The 1.6.x line keeps SLF4J 2.0.x and JDK 11.
             // Spring Boot 4.1.4 manages SLF4J 2.0.20, so SLF4J is not pinned.
             'logback.version'               : '1.6.5',
-            // Security: overrides the 5.8.1 Spring Boot 4.1 manages. 5.9.2 stopped ProxySettings
-            // .toString() writing the SOCKS5 proxy credentials into the application log
-            // (CVE-2026-18710); 5.12.0 is the current release of that line.
-            'mongodb.version'               : '5.12.0',
+            // Security: overrides the 5.8.1 Spring Boot 4.1 manages. 5.16.0 fixes CVE-2026-141347 (a type name
+            // in a decoded document makes the POJO codec load and populate any class on the classpath). It
+            // retains the 5.15.0 fixes for CVE-2026-129931 (credentials in connection string parse errors) and
+            // CVE-2026-129933 (NUL bytes in SASL PLAIN credentials), the 5.14.0 fix for CVE-2026-118581 (raw
+            // document size prefix not checked against its bytes), the 5.13.0 fix for CVE-2026-129932 (SRV
+            // parent-domain check bypass), the 5.11.1 fix for CVE-2026-88033 (GridFS query-operator injection in
+            // file identifiers) and the 5.9.2 fix for CVE-2026-18710 (SOCKS5 proxy credentials exposed in logs).
+            'mongodb.version'               : '5.16.0',
             'nimbus-jose-jwt.version'       : '10.11',
             // Overrides the 1.62.0 Spring Boot 4.1 manages, on every classpath, so the BOM manages the
             // version Selenium 4.49.0 pulls in transitively - see selenium.version. Can return to Boot's
