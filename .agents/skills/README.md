@@ -22,6 +22,8 @@ The jars use the [SkillsJars](https://www.skillsjars.com/) layout, holding the s
 
 The `gradle-developer`, `groovy-developer`, `hibernate-developer`, `java-developer`, `mono-repo-integration`, `mongodb-developer`, `test-fixer`, and `violation-fixer` skills are intentionally not published because they are for Grails framework development. Contributors already receive them from this repository when working on Grails core.
 
+The `gradle-developer`, `grails-datastore-developer`, `groovy-developer`, `hibernate-developer`, `java-developer`, `mono-repo-integration`, `test-fixer`, and `violation-fixer` skills are intentionally not published because they are for Grails framework development. Contributors already receive them from this repository when working on Grails core.
+
 To publish another skill:
 
 1. Create a Gradle project under `grails-skills/<project>/` whose `build.gradle` matches the existing ones: it applies `org.apache.grails.buildsrc.agent-skills` and sets `pomArtifactId` to the skill's name, plus `pomTitle` and `pomDescription`.
