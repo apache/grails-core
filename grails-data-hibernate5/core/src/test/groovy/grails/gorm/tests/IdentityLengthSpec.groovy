@@ -32,7 +32,8 @@ class IdentityLengthSpec extends GrailsDataTckSpec<GrailsDataHibernate5TckManage
         manager.domainClasses.addAll([BuilderIdLength, ClosureIdLength, BuilderIdLengthWildcard, ClosureIdLengthWildcard,
                                       IdLengthThenColumn, IdLengthReferenced, IdLengthReferrer, IdLengthExplicitColumn,
                                       IdLengthLaterWildcard, IdLengthRenamed, IdLengthInvalid, IdLengthSharedMaxSize,
-                                      IdLengthSqlType, IdLengthSqlTypeReferrer, IdLengthFraction, IdLengthUuidInList, IdLengthEmptyInList])
+                                      IdLengthSqlType, IdLengthSqlTypeReferrer, IdLengthFraction, IdLengthFractionAboveOne, IdLengthFractionAboveTwenty,
+                                      IdLengthWholeDecimal, IdLengthUuidInList, IdLengthEmptyInList])
     }
 
     private Map columnType(String table, String column) {
@@ -99,6 +100,13 @@ class IdentityLengthSpec extends GrailsDataTckSpec<GrailsDataHibernate5TckManage
     void 'a length that is a fraction of a whole number gives the id the default size'() {
         expect:
         columnType('ID_LENGTH_FRACTION', 'ID').length == 255
+        columnType('ID_LENGTH_FRACTION_ABOVE_ONE', 'ID').length == 255
+        columnType('ID_LENGTH_FRACTION_ABOVE_TWENTY', 'ID').length == 255
+    }
+
+    void 'a whole length written as a decimal sizes the id column'() {
+        expect:
+        columnType('ID_LENGTH_WHOLE_DECIMAL', 'ID').length == 20
     }
 
     void 'a list of values that cannot size the column leaves the id length in force'() {
@@ -274,6 +282,33 @@ class IdLengthFraction {
 
     static mapping = MappingBuilder.orm {
         id generator: 'assigned', length: new BigDecimal('0.99999999999999999999')
+    }
+}
+
+@Entity
+class IdLengthFractionAboveOne {
+    String id
+
+    static mapping = MappingBuilder.orm {
+        id generator: 'assigned', length: new BigDecimal('1.00000000000000000001')
+    }
+}
+
+@Entity
+class IdLengthFractionAboveTwenty {
+    String id
+
+    static mapping = MappingBuilder.orm {
+        id generator: 'assigned', length: new BigDecimal('20.00000000000000000001')
+    }
+}
+
+@Entity
+class IdLengthWholeDecimal {
+    String id
+
+    static mapping = MappingBuilder.orm {
+        id generator: 'assigned', length: new BigDecimal('20.000')
     }
 }
 
