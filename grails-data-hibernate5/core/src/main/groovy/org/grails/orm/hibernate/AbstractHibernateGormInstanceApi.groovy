@@ -298,10 +298,14 @@ abstract class AbstractHibernateGormInstanceApi<D> extends GormInstanceApi<D> {
             EntityEntry mergedEntry = ((SessionImplementor) session).persistenceContext.getEntry(merged)
             boolean inserted = !alreadyManaged && (transientBefore || (mergedEntry != null && !mergedEntry.existsInDatabase))
             if (!inserted && merged instanceof DirtyCheckable && !merged.is(target)) {
+                DirtyCheckable mergedState = (DirtyCheckable) merged
+                // a managed copy already marked dirty as a whole reports a change and names no property: marking a name on it
+                // would replace that whole-object marker by the one name, so the marker is kept as it is
+                boolean markedAsWhole = mergedState.hasChanged() && mergedState.listDirtyPropertyNames().isEmpty()
                 if (changedWithoutNames) {
-                    ((DirtyCheckable) merged).markDirty()
-                } else {
-                    changed.each { String name -> ((DirtyCheckable) merged).markDirty(name) }
+                    mergedState.markDirty()
+                } else if (!markedAsWhole) {
+                    changed.each { String name -> mergedState.markDirty(name) }
                 }
             }
             session.lock(merged, LockMode.NONE)
