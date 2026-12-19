@@ -22,6 +22,7 @@ import groovy.transform.CompileStatic
 import org.codehaus.groovy.runtime.InvokerHelper
 
 import grails.gorm.api.GormInstanceOperations
+import org.grails.datastore.gorm.internal.ValidationConnection
 import org.grails.datastore.mapping.core.Datastore
 import org.grails.datastore.mapping.core.Session
 import org.grails.datastore.mapping.core.SessionCallback
@@ -138,9 +139,11 @@ class GormInstanceApi<D> extends AbstractGormApi<D> implements GormInstanceOpera
      * @return Returns the instance
      */
     D insert(D instance, Map params) {
-        execute({ Session session ->
-            doSave(instance, params, session, true)
-        } as SessionCallback)
+        ValidationConnection.call(datastore) {
+            execute({ Session session ->
+                doSave(instance, params, session, true)
+            } as SessionCallback)
+        }
     }
 
     /**
@@ -180,9 +183,11 @@ class GormInstanceApi<D> extends AbstractGormApi<D> implements GormInstanceOpera
      * @return The instance
      */
     D save(D instance, Map params) {
-        execute({ Session session ->
-            doSave(instance, params, session)
-        } as SessionCallback)
+        ValidationConnection.call(datastore) {
+            execute({ Session session ->
+                doSave(instance, params, session)
+            } as SessionCallback)
+        }
     }
 
     /**
