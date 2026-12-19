@@ -55,25 +55,20 @@ final class DatabaseContainers {
                 // (testcontainers/testcontainers-java#9057)
                 return new OracleContainer('gvenzl/oracle-free:slim-faststart').withStartupTimeout(Duration.ofMinutes(3))
             case 'DB2':
-                // Db2 for Linux, UNIX and Windows: IBM publishes the image for amd64 only, so the Db2 rows run on the amd64 CI
-                // runners and are skipped on arm64 machines. It starts in one to three minutes.
+                // IBM publishes this image for amd64 only. Db2 normally starts in one to three minutes.
                 return new Db2Container('icr.io/db2_community/db2:11.5.9.0').acceptLicense().withStartupTimeout(Duration.ofMinutes(10))
             case 'SQL Server':
-                // Microsoft publishes the image for amd64 only, so on an arm64 machine Docker runs it under emulation, which is slow
-                // to start, and fails to start it at all where emulation is not set up: the startup timeout allows for the first,
-                // and cannotRun skips the row on arm64 unless the grails.test.amd64.emulation property says that it works
+                // Microsoft's amd64-only image can take longer to start under emulation.
                 return new MSSQLServerContainer('mcr.microsoft.com/mssql/server:2022-latest').acceptLicense().withStartupTimeout(Duration.ofMinutes(10))
             default:
                 throw new IllegalArgumentException('No container for ' + db)
         }
     }
 
-    /** Set to {@code true} to run the SQL Server and Db2 rows on an arm64 machine where Docker runs amd64 images. */
-    static final String AMD64_EMULATION_PROPERTY = 'grails.test.amd64.emulation'
-
     /**
-     * Whether the row of a database cannot run: it starts a container and no Docker daemon answers the client that starts it,
-     * or its image is published for amd64 only and this machine is arm64 without the opt-in. The H2 row always runs.
+     * H2 runs without Docker. On arm64, set {@code GRAILS_TEST_AMD64_EMULATION=true} to run Db2 and SQL Server
+     * when Docker can emulate amd64. Gradle does not track this variable as a test input, so use {@code --rerun}
+     * or {@code DO_NOT_CACHE_TESTS=1} after changing it.
      */
     static boolean cannotRun(String db) {
         if (db == 'H2') {
@@ -81,7 +76,7 @@ final class DatabaseContainers {
         }
         boolean arm64 = System.getProperty('os.arch') in ['aarch64', 'arm64']
         boolean amd64Only = db in ['DB2', 'SQL Server']
-        return !isDockerAvailable() || (amd64Only && arm64 && System.getProperty(AMD64_EMULATION_PROPERTY) != 'true')
+        return !isDockerAvailable() || (amd64Only && arm64 && System.getenv('GRAILS_TEST_AMD64_EMULATION') != 'true')
     }
 
     /**

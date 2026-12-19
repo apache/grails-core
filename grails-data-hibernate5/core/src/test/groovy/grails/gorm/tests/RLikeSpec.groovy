@@ -25,10 +25,8 @@ import org.testcontainers.containers.JdbcDatabaseContainer
 import spock.lang.IgnoreIf
 
 /**
- * The H2 rows run everywhere; a row that starts a container is skipped when no Docker daemon answers the client that starts
- * it, and the Db2 and SQL Server rows are skipped on arm64 machines, where their amd64-only images need emulation, unless
- * {@code -Dgrails.test.amd64.emulation=true} says it works. A row starts the container
- * of its database and stops it in its own {@code cleanup:} block, after the datastore it used is closed, whether it passes or fails.
+ * {@link DatabaseContainers#cannotRun(String)} skips rows that require unavailable Docker or amd64 emulation.
+ * Each row closes its datastore before stopping its container in {@code cleanup:}, even when an assertion fails.
  */
 class RLikeSpec extends GrailsDataTckSpec<GrailsDataHibernate5TckManager> {
 
@@ -74,13 +72,13 @@ class RLikeSpec extends GrailsDataTckSpec<GrailsDataHibernate5TckManager> {
         assert container == null || !container.isRunning(): "the container of ${db} still runs after its row"
 
         where:
-        db         || expected
-        'H2'       || ['alice']
-        'Postgres' || ['Alice', 'alice']
-        'MySQL'    || ['Alice', 'alice']
-        'MariaDB'  || ['Alice', 'alice']
-        'Oracle'   || ['alice']
-        'DB2'      || ['alice']
+        db           || expected
+        'H2'         || ['alice']
+        'Postgres'   || ['Alice', 'alice']
+        'MySQL'      || ['Alice', 'alice']
+        'MariaDB'    || ['Alice', 'alice']
+        'Oracle'     || ['alice']
+        'DB2'        || ['alice']
         'SQL Server' || []
     }
 

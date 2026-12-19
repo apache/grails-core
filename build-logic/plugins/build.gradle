@@ -59,15 +59,6 @@ dependencies {
     testImplementation "org.springframework.boot:spring-boot-autoconfigure:${gradleBomDependencyVersions['spring-boot.version']}"
 }
 
-// HibernateTestConfigAmd64FlagSpec applies the shared Hibernate test configurations of the framework to a fixture project. They are the
-// scripts of gradle/ themselves, staged here by resource processing so the spec loads them from its classpath.
-tasks.named('processTestResources', Copy) {
-    from(layout.projectDirectory.dir('../../gradle')) {
-        include 'hibernate5-test-config.gradle', 'hibernate7-test-config.gradle'
-        into 'shared-test-configurations'
-    }
-}
-
 tasks.named('test') {
     useJUnitPlatform()
     systemProperty 'grails.test.checkstyleVersion', gradleProperties.checkstyleVersion
@@ -76,9 +67,6 @@ tasks.named('test') {
     // ConfigurationMetadataPluginSpec compiles its fixtures against the versions the framework ships with
     systemProperty('fixture.groovy.version', bomDependencyVersions['groovy.version'])
     systemProperty('fixture.spring-boot.version', gradleBomDependencyVersions['spring-boot.version'])
-    // the version of objenesis that the Hibernate 5 test configuration leaves out, as the Spring Boot BOM does not manage it
-    systemProperty('fixture.objenesis.version', gradleBomDependencyVersions['objenesis.version'])
-    systemProperty('fixture.postgresContainerVersion', gradleProperties.postgresContainerVersion)
     // SharedTestConfigSpec applies these files of the root build to its fixtures
     inputs.files(layout.projectDirectory.files(
             '../../gradle/test-config.gradle', '../../gradle/hibernate7-test-config.gradle', '../../gradle.properties'))
