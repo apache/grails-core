@@ -116,6 +116,26 @@ class CreateAppCommandSpec extends Specification {
         sps.toString() == "Warning |\nFeature mongo does not exist in the profile web! Possible solutions: mongodb\n"
     }
 
+    void "test evaluateFeatures - single-character unknown feature name"() {
+        given:
+        Feature bar = Mock(Feature) {
+            2 * getName() >> "bar"
+        }
+        Profile profile = Mock(Profile) {
+            1 * getName() >> "web"
+            2 * getFeatures() >> [bar]
+            1 * getRequiredFeatures() >> []
+        }
+
+        when:
+        Iterable<Feature> features = new CreateAppCommand().evaluateFeatures(profile, ['x', 'bar'])
+
+        then:
+        features.size() == 1
+        features[0] == bar
+        sps.toString() == "Warning |\nFeature x does not exist in the profile web!\n"
+    }
+
     void "test createRepositoryList renders a local override through Gradle's uri() without extra quoting"() {
         given: 'a local repository override, as used for source-distribution installs'
         System.setProperty('grails.repo.url', '/tmp/local-repo')
