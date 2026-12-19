@@ -76,6 +76,7 @@ import org.springframework.beans.BeanUtils;
 import org.springframework.core.convert.ConversionService;
 
 import org.grails.datastore.gorm.GormEnhancer;
+import org.grails.datastore.mapping.core.Datastore;
 import org.grails.datastore.mapping.core.connections.ConnectionSource;
 import org.grails.datastore.mapping.model.PersistentEntity;
 import org.grails.datastore.mapping.model.PersistentProperty;
@@ -1685,6 +1686,21 @@ public abstract class AbstractHibernateCriteriaBuilder extends GroovyObjectSuppo
     }
 
     /**
+     * The Hibernate datastore that GORM holds for the class of the criteria, or null for a class that GORM does not know
+     * under the default connection, which keeps the behavior of a builder without a datastore.
+     */
+    private AbstractHibernateDatastore findDatastoreOfTargetClass() {
+        try {
+            Datastore found = GormEnhancer.findDatastore(targetClass, ConnectionSource.DEFAULT);
+            return found instanceof AbstractHibernateDatastore ? (AbstractHibernateDatastore) found : null;
+        }
+        catch (IllegalStateException ignored) {
+            // GORM holds no datastore of the class: the builder goes on without one, as it did before
+            return null;
+        }
+    }
+
+    /**
      * Whether the arguments, or else the mapping, sort by a path such as <code>author.name</code> that the criteria do not join yet.
      */
     private boolean isSortedByUnjoinedPath(Map<?, ?> arguments) {
@@ -2092,7 +2108,7 @@ public abstract class AbstractHibernateCriteriaBuilder extends GroovyObjectSuppo
             }
             if (datastore == null && listArguments != null && isSortedByUnjoinedPath(listArguments)) {
                 // a builder made from a session factory alone: such a sort needs the mapping of the class
-                datastore = (AbstractHibernateDatastore) GormEnhancer.findDatastore(targetClass, ConnectionSource.DEFAULT);
+                datastore = findDatastoreOfTargetClass();
             }
             applyRequestedJoinTypes();
             applyRequestedSortJoins(listArguments);
