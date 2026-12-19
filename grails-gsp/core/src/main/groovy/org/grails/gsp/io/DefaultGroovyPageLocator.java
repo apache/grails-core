@@ -388,6 +388,16 @@ public class DefaultGroovyPageLocator implements GroovyPageLocator, ResourceLoad
      * page. Nor does a URI that contains {@code %}, or one that a resource loader would read as a location of its own,
      * such as {@code file:/x} or {@code classpath:x}, rather than as a path in the application.
      *
+     * <p>Where GSPs are loaded from the file system (in development, when {@code grails.gsp.view.dir} is set, or in
+     * a WAR with GSP reloading enabled), the resource loader resolves {@code ..} on the file system, so such a URI
+     * could make any {@code .gsp} file the process can read render, and run. So could {@code %2e%2e}: the loader
+     * decodes percent escapes when it opens a {@code file:} resource, so it reads {@code %2e%2e} as {@code ..} and
+     * {@code %2f} as {@code /}. A URI that is a location, such as one that starts with {@code /WEB-INFfile:} or
+     * {@code /grails-app/views/classpath:}, named a file anywhere on disk or on the class path wherever GSPs are
+     * loaded from, since the application context, which is always among the loaders, reads it as a location once the
+     * view location prefix is removed. A view, template or layout name taken from a request gave that choice to
+     * whoever sent the request.</p>
+     *
      * <p>The URI is checked as given and, where {@link #removesViewLocationPrefixes()}, with its view location
      * prefixes removed, as {@link #resolveSearchPaths(String)} removes them before looking the URI up: every search
      * path is that URI, or that URI under a directory.</p>

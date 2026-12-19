@@ -1,6 +1,6 @@
 ---
 name: grails-upgrade
-description: "Upgrades a Grails application to Grails 7.0 (releases 7.0.0 to 7.0.18). Base version: Grails 6; use it for an application on Grails 6 or on an earlier Grails 7.0 release. An application on Grails 5 or earlier first upgrades to the last Grails 6 release. Covers Java 17, Groovy 4, Spring Boot 3, Spring Framework 6, Jakarta EE packages, Apache coordinates, the Grails BOM, Gradle plugin changes, Micronaut, Spring Security, Quartz, layouts, JSON rendering, data binding, interceptors, multi-tenancy and the encoding of GSP tag attributes."
+description: "Upgrades a Grails application to Grails 7.0 (releases 7.0.0 to 7.0.19). Base version: Grails 6; use it for an application on Grails 6 or on an earlier Grails 7.0 release. An application on Grails 5 or earlier first upgrades to the last Grails 6 release. Covers Java 17, Groovy 4, Spring Boot 3, Spring Framework 6, Jakarta EE packages, Apache coordinates, the Grails BOM, Gradle plugin changes, Micronaut, Spring Security, Quartz, layouts, JSON rendering, data binding, interceptors, multi-tenancy and the encoding of GSP tag attributes."
 license: Apache-2.0
 ---
 
@@ -31,7 +31,7 @@ Activate this skill when:
 The base version of this skill is Grails 6. After this section the skill has one part per release, in ascending order, each under a heading such as "Grails 7.0.0", and a last part, "After the Upgrade". A change sits in the part of the first release that carried it, as in the upgrade guide. A change that adds a configuration setting names the setting and its default.
 
 1. Read the application's current Grails version from `grailsVersion` in `gradle.properties`.
-2. Establish the target version. This skill covers targets up to Grails 7.0.18.
+2. Establish the target version. This skill covers targets up to Grails 7.0.19.
 3. Apply the part of every release after the application's current version, up to and including the target version, in ascending order.
 4. An application on Grails 6 starts at "Grails 7.0.0" and applies every part from there up to and including the target version. An application on Grails 5 or earlier first upgrades to the last Grails 6 release.
 5. Finish with "After the Upgrade".
@@ -611,7 +611,7 @@ grails:
             - Trident
   urlmapping:
     cache:
-      maxsize: 1000 # Attention! framework default: 5000
+      maxsize: 1000 # already framework default
   views:
     default:
       codec: html # redundant because GSP expressions already default to html encoding
@@ -623,8 +623,8 @@ grails:
 ```
 
 - An existing application is not changed by this. The entries matter when comparing the application with a freshly generated one.
-- Most entries restate framework defaults. Removing them does not change behavior.
-- `grails.urlmapping.cache.maxsize` is the exception. Older generated applications set it to `1000`; the framework default is `5000`. Keep the property to keep the older cache size.
+- The entries restate framework defaults or are redundant. Removing them does not change behavior.
+- `grails.urlmapping.cache.maxsize` was generated as `1000`, which is also the framework default.
 - Search `application.yml` for these keys. Keep any that the application sets to a custom value.
 
 ## Micronaut needs grails-micronaut-bom as an enforced platform
@@ -902,6 +902,17 @@ These bugs are fixed, which changes what the browser submits or what the page co
 - `<g:paginate>` and `<g:sortableColumn>` write a `class` that was encoded beforehand once next to the classes they add, such as `step` and `sortable`. They encoded it twice.
 - `<g:select>` writes a space between the `data-*` attributes that `dataAttrs` adds to an option, and between the last of them and `selected` or `disabled`. They ran together, as in `data-name="Foo"data-id="1"`, which browsers read but an XML parser rejects. An option with a single data attribute and neither `selected` nor `disabled` is written as before. Update tests that compare the rendered markup of the other options.
 
+## GSP error lines
+
+As of 7.0.18, an error in a GSP names the line of the page it is on. The line was wrong for many pages: line 1 for an error on the last line of a page without a trailing line break and for a tag that is never closed, an earlier line after a `<%-- --%>` or `%{-- --}%` comment, a later line after an expression, a scriptlet or a tag attribute of several lines, the line a scriptlet or an expression of several lines starts on for an error inside it, the line the text in front of an unclosed `${` starts on, and, in a page whose generated class has more than 1,000 lines, a line that is not its own. `${a]}` failed with an `EmptyStackException` and is now a compile error that names its line.
+
+- This is the line in the message of a `GroovyPagesException` and of a `GrailsTagException` (`on line [12]`, `[/book/show.gsp:12]`), what their `getLineNumber()` returns, and the line of the page that a runtime error in a view is mapped to. What a page renders does not change.
+- Search the tests for assertions on the line of a GSP error, such as `lineNumber` or `on line [`, and assert the line of the page instead.
+- In a `%{ }%` scriptlet, a line break of the page still ends no statement. After a `/` or the word `assert` in its code, also in a string or a quoted name such as `m.'assert'`, an error on a later line of the scriptlet is reported on the line of that `/` or `assert`, up to the end of the scriptlet or a `<br>` in it. After code that ends with a backslash, an error on the next line is reported on the line of the backslash.
+- A page that has carriage returns and no line feeds is one line, so every error in it is on line 1.
+- Precompiled pages carry these lines in their classes, so they differ from those of earlier versions for the same source. They are compiled again when the application is built.
+- No setting restores the previous lines.
+
 ## GORM for Hibernate: setting for a sort by an association
 
 A sort by a property of an association, such as `Book.list(sort: 'author.name')`, joins the association with an inner join, so it leaves out the instances whose association is `null`, and `count` and the `totalCount` of a paged list do not count them. That is unchanged by default. 7.0.18 adds the `grails.gorm.leftJoinAssociationSort` setting, default `false`. Set to `true`, the association is joined with a left join and the sort keeps those instances.
@@ -1022,6 +1033,35 @@ Grails 7.0.18 manages Log4j 2.25.6, which changes the Java serialized form of `L
 - A property the tests get under its full name still decides, whatever is given to Gradle: one set on the test task, as in `systemProperty('grails.testing.cleanup.validate', 'false')`, or given to an IDE's test runner as a JVM option. To keep the earlier result, leave the property out of the Gradle command, or set it to `false` on the test task.
 - With validation on, feature methods annotated with `@DatabaseCleanup` are now accepted. The check rejected all of them before, also when it was turned on under the full name.
 - No setting is needed to keep the earlier result: the two properties already turn the check and the report on and off.
+
+# Grails 7.0.19
+
+## Subqueries in MongoDB where queries
+
+- `where { age > avg(age) }` and the other aggregate subqueries returned no rows on MongoDB, because the subquery was compared as an object. MongoDB runs the subquery first now: `==`, `!=`, `>`, `>=`, `<`, `<=` against `avg`, `max`, `min` and `sum`, and `inList` / `notIn` against a subquery that selects a property. A `!=` against an empty subquery returned every row, and `notIn` threw; both give the SQL result now. Search the application for `where` queries with an aggregate on the right of a comparison and review what each returns.
+- A comparison against a subquery that returns more than one row, and the `exists`, `notExists`, `all`, `some`, `count`, `countDistinct` and `groupProperty` forms, and a subquery that selects more than one value per row, throw an `InvalidDataAccessResourceUsageException` that names the form, and so do `inList` and `notIn` against a subquery for an embedded property, which returned the wrong rows, and a comparison other than `==` of an embedded property with a subquery. `inList` and `notIn` against a subquery leave out a row that has no value for the property, as SQL does, and so does a comparison against a subquery, also under `not`: `where { age != max(age) }` leaves out a row with no `age`, where the literal `where { age != 40 }` lists it. A subquery over a sum compares with the sum MongoDB returns, `0` when no row has a value. A subquery runs on the connection of its own criteria, so for a query on another connection build the subquery with `withConnection`.
+- `deleteAll()` and `updateAll()` of such a query run the subquery too, so they select the rows a `list()` of the same query finds. `where { age != max(age) }.deleteAll()` deleted every row.
+
+## Spring Security Core: a request without a certificate reaches the login form with X.509
+
+- **With `useX509` and the default `x509.continueFilterChainOnUnsuccessfulAuthentication` of `true`, a request that needs authentication and has no usable certificate is answered with a 302 to `/login/auth` (`/login/authAjax` for Ajax), not a 403.** The same holds for a certificate that maps to no user. A certificate that maps to a user, a certificate on a URL that needs a role the user lacks, and `continueFilterChainOnUnsuccessfulAuthentication: false` are unchanged.
+  - Search for tests and clients that expect a 403 for a request without a certificate, and for `useX509` in the configuration.
+  - To keep the 403, define `authenticationEntryPoint(Http403ForbiddenEntryPoint)` in `grails-app/conf/spring/resources.groovy`. Do not set `x509.continueFilterChainOnUnsuccessfulAuthentication` to `false` for it: a certificate that fails authentication then ends in a server error on every URL, public ones included.
+  - `authenticationEntryPointBeanClass` applies to the entry point that X.509 keeps when the entry point can be built for the login form. The plugin builds it once at startup, as the default definition does: `auth.loginFormUrl` as the constructor argument, then `ajaxLoginFormUrl`, `forceHttps`, `useForward`, `portMapper`, `portResolver` and `redirectStrategy`, then its initialization. A class with no login-URL constructor or without those properties, such as `Http403ForbiddenEntryPoint`, or one whose constructor, setter or initialization throws for the configured values (a blank or relative `auth.loginFormUrl` for the default class), gives the bare 403 built with no arguments, as before, and the application still starts. A warning in the log names the class and the cause.
+  - With `interceptUrlMap` or `Requestmap`, add a rule that permits `/login/**`.
+
+## JAXB 4.0.10: DOCTYPE declarations and numbers that do not fit their type
+
+Grails 7.0.19 manages JAXB 4.0.10, which rejects a `<!DOCTYPE>` in a document that it parses itself, and leaves a number that does not fit its type unset without an exception. Grails reads XML requests with `XmlSlurper`, and Hibernate 5 reads its mapping and configuration files with a parser of its own, so neither is affected.
+
+- Search the code for `JAXBContext`, `Unmarshaller`, `JAXB.unmarshal` and `DatatypeConverter`, and the dependencies for libraries that unmarshal XML with JAXB, such as SOAP clients. Without any, nothing changes.
+- A document with a `<!DOCTYPE>` unmarshalled from an `InputStream`, a `Reader`, a `File` or a `StreamSource` now fails with an `UnmarshalException` whose cause reports `DOCTYPE is disallowed`, which `JAXB.unmarshal` wraps in a `DataBindingException`. For documents the application trusts, parse them with a parser of its own, a `DocumentBuilder`, an `XMLStreamReader` or an `XMLReader` in a `SAXSource`, and unmarshal the result. Creating the `JAXBContext` with `org.glassfish.jaxb.disableXmlSecurity` set to `true`, or setting the system property of the same name, also reads them, but turns off all the XML security of JAXB, including the protection from external entities.
+- A decimal with an exponent, such as `1E3`, bound to a `BigDecimal`, and an integer outside the range of an `int`, bound to an `int` or an `Integer`, are left unset and only reported to the `ValidationEventHandler`. JAXB 4.0.9 read `1E3` and wrapped the integer around. A value in an attribute that JAXB cannot convert, for which JAXB 4.0.9 threw an exception out of `unmarshal`, is left unset too: a value that JAXB rejects for a number, such as `abc`, or `1.0` for an `Integer`, and a value that is not a date for a `Calendar` or a duration for a `Duration`. An exception that the setter of a property throws for a value in an attribute, which JAXB 4.0.9 also threw, is reported too, and the property keeps what the setter assigned before it threw, as for an element. JAXB reads some malformed integers, such as `1-2` as `-12` and an empty value as `0`, as 4.0.9 did, so no handler fails on them. The property keeps its value, `null` or `0` unless the class initializes it; an `int` bound to an element is set to `0`; in a list, JAXB adds `null` for such a value in an element, and keeps only the values before it in an `@XmlList` attribute. To fail on such a value, set a handler that returns `false`, which makes `unmarshal` throw an `UnmarshalException`. An application that relied on the exception for an attribute needs such a handler. It also fails on a value that JAXB rejects in an element, which JAXB 4.0.9 already left unset. JAXB does not report a value it leaves unset in the `@XmlValue` property of the class given to `unmarshal(source, Amount.class)` as the declared type, as 4.0.9 did not for `abc`; to fail on it, unmarshal without the declared type, which needs `@XmlRootElement` on the class.
+- `jakarta.xml.bind-api` 4.0.6, which Grails 7.0.19 manages with JAXB 4.0.10, makes `DatatypeConverter` reject an integer, a decimal, a date or a time of more than 10,000 characters, also without any unmarshalling: `parseInteger` and `parseDecimal` throw a `NumberFormatException`, and `parseDateTime`, `parseDate` and `parseTime` an `IllegalArgumentException`. `jakarta.xml.bind-api` 4.0.5 read them. The system property `jakarta.xml.bind.DatatypeConverter.maxLexicalLength` sets the limit, and `0` turns it off. Unmarshalling does not apply it.
+
+## Jackson 2.23: overlong UTF-8 in JSON
+
+- Jackson 2.23.1 fails with a `JsonParseException` on JSON bytes that encode a character in more bytes than UTF-8 allows, such as `C0 AF` for `/`, or a code point above `U+10FFFF`. Jackson 2.22.4 read them. When an `ObjectMapper` reads a string with such bytes into a property of a bean, it wraps the `JsonParseException` in a `JsonMappingException`, as it already did for other invalid UTF-8; `JsonProcessingException` covers both. Only JSON that the application reads with Jackson, with an `ObjectMapper` of its own or through a library, is affected. Grails binds JSON requests with a parser of its own.
 
 # After the Upgrade
 
