@@ -2108,7 +2108,11 @@ public abstract class AbstractHibernateCriteriaBuilder extends GroovyObjectSuppo
             }
             if (datastore == null && listArguments != null && isSortedByUnjoinedPath(listArguments)) {
                 // a builder made from a session factory alone: such a sort needs the mapping of the class
-                datastore = findDatastoreOfTargetClass();
+                AbstractHibernateDatastore found = findDatastoreOfTargetClass();
+                if (found != null) {
+                    // as the builder of the class does, so a class with discriminator multi-tenancy is filtered
+                    setDatastore(found);
+                }
             }
             applyRequestedJoinTypes();
             applyRequestedSortJoins(listArguments);
