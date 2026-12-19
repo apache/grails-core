@@ -1591,6 +1591,14 @@ Apply this part when the application is on Grails 7 or on Grails 8.0.0.
 
 - Collection criteria such as `isNotEmpty`, `isEmpty`, or `sizeEq` resolve properly to the parent collection property even when placed adjacent to an association block of the same name. Applications that reordered criteria or replaced `isEmpty('pets')` with a size projection to work around earlier 8.0 `ClassCastException` issues can retain standard criteria syntax.
 
+## GORM for Neo4j: Criteria on Associations and Relationship Entities
+
+- An association is stored as a relationship, so a criterion on it now tests the relationship. `isNull` on an association matched every instance and `isNotNull` none; now `isNull` matches the instances without the relationship and `isNotNull` those with it, in criteria, dynamic finders (`findAllByParentIsNull`, `findAllByParent(null)`, `countBy`), and `where { association == null }`. On a to-many, `isNull` and `isEmpty` mean no element. Search the application for null tests on associations and review what each returns; to get every instance back, remove the criterion.
+- A null test inside an association block is made on the entity of the block, and a block, a comparison or a collection criterion inside `or` or `not` no longer drops the instances without the association: `not { owner { eq('name', 'Ann') } }` now finds the pets without an owner.
+- `inList` and `eq` on an association compare the identity of the associated entity with its own mapping. A block on a relationship entity is about the relationship, its ends are the nodes the block bound, and `knows { eq('since', 2001L) }` returns the end that has the relationship.
+- `deleteAll()` and `updateAll()` follow the query and `deleteAll()` collects the nodes before it deletes: `Pet.where { owner == null }.deleteAll()` deletes only the pets without an owner, where it deleted all of them.
+- A handler registered in `Neo4jQuery.CRITERION_HANDLERS` implements `handle(CriterionScope, T)` now, not `handle(GraphPersistentEntity, T, CypherBuilder, String)`.
+
 ## GORM for Hibernate 7: Bulk deleteAll and updateAll Reject max and offset
 
 - `deleteAll()` and `updateAll(Map)` on a `where` query or `DetachedCriteria` run one statement with no row limit, so a query with `max` or an `offset` wrote to every matching row. It now throws `InvalidDataAccessResourceUsageException` and writes nothing; an `offset` of 0 skips no rows and is accepted. To keep writing every matching row, call `deleteAll()` or `updateAll(Map)` before `max` or `offset` are applied. To write a limited number of rows, select the ids with the limit (`.max(n).property('id').list()`) and delete or update by id. A unit test on the in-memory datastore (`DataTest`, `DomainUnitTest`) applies `max` and `offset` and passes, so find these calls by searching the code or with a test that runs against Hibernate 7.
