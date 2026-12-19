@@ -1028,6 +1028,10 @@ Grails 7.0.18 manages Log4j 2.25.6, which changes the Java serialized form of `L
 
 # Grails 7.0.19
 
+## HTML encoding for link IDs
+
+Review `g:link` calls with `elementId`. Replace literal character references and concatenated, pre-encoded fragments with plain characters. Direct `encodeAsHTML()` results retain their encoding, and `raw()` still bypasses it. Test the resulting DOM ID, especially for ampersands and quotes.
+
 ## Subqueries in MongoDB where queries
 
 - `where { age > avg(age) }` and the other aggregate subqueries returned no rows on MongoDB, because the subquery was compared as an object. MongoDB runs the subquery first now: `==`, `!=`, `>`, `>=`, `<`, `<=` against `avg`, `max`, `min` and `sum`, and `inList` / `notIn` against a subquery that selects a property. A `!=` against an empty subquery returned every row, and `notIn` threw; both give the SQL result now. Search the application for `where` queries with an aggregate on the right of a comparison and review what each returns.

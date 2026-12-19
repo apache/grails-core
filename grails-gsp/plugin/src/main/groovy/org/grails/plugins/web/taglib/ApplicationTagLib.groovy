@@ -216,7 +216,7 @@ class ApplicationTagLib implements ApplicationContextAware, InitializingBean, Gr
      * @attr absolute If set to "true" will prefix the link target address with the value of the grails.serverURL property from Config, or http://localhost:&lt;port&gt; if no value in Config and not running in production.
      * @attr base Sets the prefix to be added to the link target address, typically an absolute server URL. This overrides the behaviour of the absolute property, if both are specified.
      * @attr event Webflow _eventId parameter
-     * @attr elementId DOM element id
+     * @attr elementId HTML-encoded when written to the id attribute of the anchor
      */
     Closure link = { attrs, body ->
 
@@ -233,7 +233,7 @@ class ApplicationTagLib implements ApplicationContextAware, InitializingBean, Gr
         writer << createLink(attrs).encodeAsHTML()
         writer << '"'
         if (elementId) {
-            writer << " id=\"${elementId}\""
+            writer << " id=\"${elementId.encodeAsHTML()}\""
         }
         def remainingKeys = attrs.keySet() - LinkGenerator.LINK_ATTRIBUTES
         for (key in remainingKeys) {
