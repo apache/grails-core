@@ -116,8 +116,7 @@ jarTask.configure { Jar it ->
 // The LICENSE of the shadow jar, and of the distribution, lists the bundled components that are not licensed under the
 // Apache License, followed by the license texts that their jars do not carry. Each text is given for the version for
 // which it was checked, so the build fails when one of these components is upgraded until its text is checked again
-TaskProvider<BundledLicensesTask> bundledLicensesTask = tasks.register('bundledLicenses', BundledLicensesTask)
-bundledLicensesTask.configure { BundledLicensesTask task ->
+final bundledLicensesTask = tasks.register('bundledLicenses', BundledLicensesTask) { task ->
     task.sbom = tasks.named('cyclonedxBom', CycloneDxTask).flatMap { it.jsonOutput }
     task.bundle(configurations.bundledComponents.incoming.artifacts)
     [
@@ -276,7 +275,7 @@ tasks.named('distTar').configure {
 // there: any of . , ; : ! ? ) ] } " ' ` * and >. Every other character, such as an @ or a letter that is not ASCII, is
 // part of the path, so a reference to a file that the distribution lacks fails, rather than being taken for a shorter
 // path that it has. A reference that ends in / must be a directory, and any other must be a file
-TaskProvider<Task> verifyBundledLicensesTask = tasks.register('verifyBundledLicenses') { Task task ->
+final verifyBundledLicensesTask = tasks.register('verifyBundledLicenses') { task ->
     final shadowJar = shadowJarTask.flatMap { it.archiveFile }
     final distribution = distZipTask.flatMap { (it as Zip).archiveFile }
     final bundledLicenses = bundledLicensesTask.flatMap { it.outputFile }
@@ -347,8 +346,8 @@ TaskProvider<Task> verifyBundledLicensesTask = tasks.register('verifyBundledLice
         }
     }
 }
-tasks.named('check').configure {
-    it.dependsOn(verifyBundledLicensesTask)
+tasks.named('check') {
+    dependsOn(verifyBundledLicensesTask)
 }
 
 sdkman {
