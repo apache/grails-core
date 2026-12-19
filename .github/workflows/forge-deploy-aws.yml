@@ -83,6 +83,16 @@ jobs:
           # Empty when the ref input is not given; the dispatched ref is then checked out.
           ref: ${{ inputs.ref }}
 
+      - name: "Ensure gradle-cache-policy action is available"
+        if: ${{ inputs.ref != '' }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ ! -f .github/actions/gradle-cache-policy/action.yml ]]; then
+            git fetch --no-tags --depth=1 origin "${GITHUB_SHA}"
+            git checkout "${GITHUB_SHA}" -- .github/actions/gradle-cache-policy
+          fi
+
       - name: "Read project metadata"
         id: meta
         shell: bash

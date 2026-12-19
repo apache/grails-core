@@ -28,7 +28,7 @@ Authoritative DNS remains in Cloudflare for these names.
 
 ## Prerequisites and Defaults
 
-Use `us-east-1` for this migration and the default VPC. DNS is currently authoritative in Cloudflare. Use an ACM wildcard or SAN certificate that covers all twelve slot hostnames and is issued in `us-east-1`, the ALB region.
+Use `us-east-1` for this migration and the default VPC. DNS is currently authoritative in Cloudflare. Use an ACM wildcard (`*.grails.org`) or SAN certificate that covers all twelve primary slot hostnames and the six transition alias hostnames (eighteen hostnames total) and is issued in `us-east-1`, the ALB region.
 
 The operator creating or updating infrastructure needs administrator-level credentials appropriate for CloudFormation, IAM, EC2, ACM, Elastic Beanstalk, and S3. This is separate from the restricted GitHub deployment role: routine workflow deployments do not create infrastructure stacks.
 
