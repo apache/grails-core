@@ -18,8 +18,6 @@
  */
 package org.grails.datastore.gorm.finders;
 
-import java.lang.reflect.Field;
-import java.lang.reflect.Modifier;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collection;
@@ -27,11 +25,11 @@ import java.util.Collections;
 import java.util.List;
 
 import groovy.lang.Range;
+import groovy.transform.Generated;
 
 import org.springframework.core.convert.ConversionService;
 import org.springframework.core.convert.TypeDescriptor;
 import org.springframework.util.Assert;
-import org.springframework.util.ReflectionUtils;
 
 import org.grails.datastore.mapping.model.PersistentEntity;
 import org.grails.datastore.mapping.model.PersistentProperty;
@@ -39,6 +37,7 @@ import org.grails.datastore.mapping.model.config.GormProperties;
 import org.grails.datastore.mapping.query.Query;
 import org.grails.datastore.mapping.query.Query.Criterion;
 import org.grails.datastore.mapping.query.Restrictions;
+import org.grails.datastore.mapping.reflect.NameUtils;
 
 /**
  *  Method expression used to evaluate a dynamic finder.
@@ -525,8 +524,14 @@ public abstract class MethodExpression {
     }
 
     private static boolean isInjectedDefaultIdentity(PersistentEntity persistentEntity, String propertyName) {
-        Field field = ReflectionUtils.findField(persistentEntity.getJavaClass(), propertyName);
-        return field != null && !Modifier.isPrivate(field.getModifiers());
+        try {
+            return persistentEntity.getJavaClass()
+                    .getMethod(NameUtils.getGetterName(propertyName))
+                    .isAnnotationPresent(Generated.class);
+        }
+        catch (NoSuchMethodException ignored) {
+            return false;
+        }
     }
 
     private static void convertArgumentsForProp(PersistentProperty<?> prop, Object[] arguments, ConversionService conversionService) {

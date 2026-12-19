@@ -27,9 +27,14 @@ import org.codehaus.groovy.ast.ClassNode
 import org.codehaus.groovy.ast.MethodNode
 import org.codehaus.groovy.ast.Parameter
 import org.codehaus.groovy.ast.expr.ArgumentListExpression
+import org.codehaus.groovy.ast.expr.ClosureExpression
 import org.codehaus.groovy.ast.expr.Expression
 import org.codehaus.groovy.ast.expr.ListExpression
+import org.codehaus.groovy.ast.expr.MapExpression
+import org.codehaus.groovy.ast.expr.MethodCallExpression
+import org.codehaus.groovy.ast.expr.TupleExpression
 import org.codehaus.groovy.ast.stmt.BlockStatement
+import org.codehaus.groovy.ast.stmt.ExpressionStatement
 import org.codehaus.groovy.ast.stmt.Statement
 
 import grails.gorm.services.Join
@@ -45,7 +50,6 @@ import static org.codehaus.groovy.ast.tools.GeneralUtils.args
 import static org.codehaus.groovy.ast.tools.GeneralUtils.callX
 import static org.codehaus.groovy.ast.tools.GeneralUtils.castX
 import static org.codehaus.groovy.ast.tools.GeneralUtils.constX
-import static org.codehaus.groovy.ast.tools.GeneralUtils.elvisX
 import static org.codehaus.groovy.ast.tools.GeneralUtils.isInstanceOfX
 import static org.codehaus.groovy.ast.tools.GeneralUtils.returnS
 import static org.codehaus.groovy.ast.tools.GeneralUtils.ternaryX
@@ -149,7 +153,7 @@ class FindAllByImplementer extends AbstractArrayOrIterableResultImplementer impl
                     for (int argumentIndex = 0; argumentIndex < methodExpression.argumentsRequired; argumentIndex++) {
                         Parameter parameter = parameters[parameterIndex + argumentIndex]
                         if (!isValidFinderParameter(domainClassNode, parameter, methodExpression)) {
-                            org.codehaus.groovy.ast.ClassNode propertyType = org.grails.datastore.gorm.transform.AstPropertyResolveUtils.getPropertyType(domainClassNode, propertyName)
+                            ClassNode propertyType = resolveFinderPropertyType(domainClassNode, propertyName)
                             error(abstractMethodNode.declaringClass.module.context, abstractMethodNode, "Cannot implement dynamic finder [$methodName] for domain class [$domainClassNode.name]. The property [$propertyName] has type [$propertyType.name] which is not compatible with the argument type [$parameter.type.name].")
                         }
                     }
@@ -161,12 +165,10 @@ class FindAllByImplementer extends AbstractArrayOrIterableResultImplementer impl
             boolean builtInExpressions = matchSpec.methodCallExpressions.every {
                 it.expressionType.enclosingClass == MethodExpression
             }
-            boolean dynamicOptions = remainingParameters == 1 && parameterIndex > 0 &&
-                    parameters[parameterIndex].type == ClassHelper.OBJECT_TYPE
+            boolean queryOptions = hasQueryOptionsParameter(parameters, parameterIndex)
             // Only single registered expressions receive optional predicate arguments at runtime.
             if ((builtInExpressions || matchSpec.methodCallExpressions.size() > 1) && (remainingParameters > 1 ||
-                    (remainingParameters == 1 && !dynamicOptions &&
-                            !isSubclassOfOrImplementsInterface(parameters[parameterIndex].type, Map.name)))) {
+                    (remainingParameters == 1 && !queryOptions))) {
                 error(abstractMethodNode.declaringClass.module.context, abstractMethodNode, "Cannot implement dynamic finder [$methodName] for domain class [$domainClassNode.name]. Only one optional query-options Map is allowed after the predicate arguments.")
                 return
             }
@@ -195,7 +197,7 @@ class FindAllByImplementer extends AbstractArrayOrIterableResultImplementer impl
         if (MethodExpression.InRange.isAssignableFrom(expressionType)) {
             return isSubclassOfOrImplementsInterface(parameter.type, Range.name)
         }
-        ClassNode propertyType = org.grails.datastore.gorm.transform.AstPropertyResolveUtils.getPropertyType(domainClassNode, methodExpression.propertyName)
+        ClassNode propertyType = resolveFinderPropertyType(domainClassNode, methodExpression.propertyName)
         if (propertyType != null && ClassHelper.getWrapper(propertyType) == ClassHelper.getWrapper(parameter.type)) {
             return true
         }
@@ -203,6 +205,66 @@ class FindAllByImplementer extends AbstractArrayOrIterableResultImplementer impl
             return propertyType != null && isSubclassOfOrImplementsInterface(parameter.type, propertyType.name)
         }
         return isValidParameter(domainClassNode, parameter, methodExpression.propertyName)
+    }
+
+    private ClassNode resolveFinderPropertyType(ClassNode domainClassNode, String propertyName) {
+        if (propertyName == GormProperties.IDENTITY && !hasDeclaredIdentityProperty(domainClassNode)) {
+            String mappedIdentityName = resolveMappedIdentityName(domainClassNode)
+            if (mappedIdentityName != null && mappedIdentityName != GormProperties.IDENTITY) {
+                return org.grails.datastore.gorm.transform.AstPropertyResolveUtils.getPropertyType(domainClassNode, mappedIdentityName)
+            }
+        }
+        return org.grails.datastore.gorm.transform.AstPropertyResolveUtils.getPropertyType(domainClassNode, propertyName)
+    }
+
+    private boolean hasDeclaredIdentityProperty(ClassNode domainClassNode) {
+        def identityProperty = domainClassNode.getProperty(GormProperties.IDENTITY)
+        return identityProperty != null && (identityProperty.lineNumber > 0 || identityProperty.field?.lineNumber > 0)
+    }
+
+    private String resolveMappedIdentityName(ClassNode domainClassNode) {
+        Expression mappingExpression = domainClassNode.getDeclaredField(GormProperties.MAPPING)?.initialExpression
+        if (!(mappingExpression instanceof ClosureExpression)) {
+            return null
+        }
+        Statement mappingCode = ((ClosureExpression) mappingExpression).code
+        if (!(mappingCode instanceof BlockStatement)) {
+            return null
+        }
+        for (Statement statement in ((BlockStatement) mappingCode).statements) {
+            if (!(statement instanceof ExpressionStatement)) {
+                continue
+            }
+            Expression expression = ((ExpressionStatement) statement).expression
+            if (!(expression instanceof MethodCallExpression)) {
+                continue
+            }
+            MethodCallExpression methodCall = (MethodCallExpression) expression
+            if (methodCall.methodAsString != GormProperties.IDENTITY) {
+                continue
+            }
+            Expression arguments = methodCall.arguments
+            if (arguments instanceof TupleExpression) {
+                for (Expression argument in ((TupleExpression) arguments).expressions) {
+                    if (argument instanceof MapExpression) {
+                        def nameEntry = ((MapExpression) argument).mapEntryExpressions.find {
+                            it.keyExpression.text == 'name'
+                        }
+                        return nameEntry?.valueExpression?.text
+                    }
+                }
+            }
+        }
+        return null
+    }
+
+    private boolean hasQueryOptionsParameter(Parameter[] parameters, int predicateArgumentCount) {
+        if (parameters.length != predicateArgumentCount + 1) {
+            return false
+        }
+        ClassNode optionsType = parameters[predicateArgumentCount].type
+        return isSubclassOfOrImplementsInterface(optionsType, Map.name) ||
+                (predicateArgumentCount > 0 && optionsType == ClassHelper.OBJECT_TYPE)
     }
 
     protected ArgumentListExpression buildArgs(Parameter[] parameters, MethodNode abstractMethodNode, BlockStatement body) {
@@ -229,9 +291,10 @@ class FindAllByImplementer extends AbstractArrayOrIterableResultImplementer impl
                     break
                 }
             }
-            if (matchSpec != null && parameters.length > matchSpec.requiredArguments &&
-                    isSubclassOfOrImplementsInterface(parameters[-1].type, Map.name)) {
-                Expression options = elvisX(varX(parameters[-1]), mapX([:]))
+            if (matchSpec != null && hasQueryOptionsParameter(parameters, matchSpec.requiredArguments)) {
+                Expression optionsValue = varX(parameters[-1])
+                Expression options = ternaryX(isInstanceOfX(optionsValue, ClassHelper.MAP_TYPE),
+                        castX(ClassHelper.MAP_TYPE, optionsValue), mapX([:]))
                 Expression fetchValue = callX(options, 'get', args(constX('fetch')))
                 Expression fetch = ternaryX(isInstanceOfX(fetchValue, ClassHelper.MAP_TYPE),
                         castX(ClassHelper.MAP_TYPE, fetchValue), mapX([:]))

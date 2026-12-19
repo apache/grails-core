@@ -85,6 +85,19 @@ class MappedIdentityFinderSpec extends HibernateGormDatastoreSpec {
         caller << ['service', 'domain']
     }
 
+    void 'Between identity finders validate and execute against the mapped String identifier'() {
+        given:
+        new MappedIdentityFinderRecord(code: 'B', payload: 'content').save(failOnError: true)
+        new MappedIdentityFinderRecord(code: 'C').save(failOnError: true)
+        new MappedIdentityFinderRecord(code: 'D', payload: 'content').save(flush: true, failOnError: true)
+        sessionFactory.currentSession.clear()
+        def service = datastore.getService(MappedIdentityFinderService)
+
+        expect:
+        service.findAllByIdBetween('A', 'C')*.code == ['B', 'C']
+        service.findAllByPayloadIsNotNullAndIdNotBetween('A', 'C', [sort: 'code'])*.code == ['D']
+    }
+
     void 'collection identity finders use the mapped identifier for argument conversion'() {
         given:
         new MappedIdentityFinderRecord(code: 'NAMED-1', payload: 'content').save(flush: true, failOnError: true)
@@ -124,6 +137,8 @@ interface MappedIdentityFinderService {
     MappedIdentityFinderRecord findOneByIdNotAndPayloadIsNotNull(Serializable id)
     List<MappedIdentityFinderRecord> findAllByPayloadIsNotNullAndIdInRange(Range<String> ids)
     List<MappedIdentityFinderRecord> findAllByPayloadIsNotNullAndIdNotInRange(Range<String> ids)
+    List<MappedIdentityFinderRecord> findAllByIdBetween(String lower, String upper)
+    List<MappedIdentityFinderRecord> findAllByPayloadIsNotNullAndIdNotBetween(String lower, String upper, Map options)
     MappedIdentityFinderRecord findByIdAndPayloadIsNotNull(Serializable id)
     MappedIdentityFinderRecord getByIdAndPayloadIsNotNull(Serializable id)
     MappedIdentityFinderRecord findOneByIdAndPayloadIsNotNull(Serializable id)

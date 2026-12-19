@@ -239,6 +239,32 @@ class JoinedFinderOptionsSpec extends HibernateGormDatastoreSpec {
         descending == [max: 1, sort: 'title', order: 'desc']
     }
 
+    void '#serviceType.simpleName merges dynamic options with an explicit annotation join'() {
+        given:
+        def author = new OptionsFinderAuthor(name: 'Jane Austen').save(failOnError: true)
+        new OptionsFinderBook(title: 'Emma', author: author).save(failOnError: true)
+        new OptionsFinderBook(title: 'Anonymous').save(flush: true, failOnError: true)
+        sessionFactory.currentSession.clear()
+        def service = datastore.getService(serviceType)
+        Map fetch = Collections.unmodifiableMap([author: JoinType.LEFT])
+        Map options = Collections.unmodifiableMap([sort: 'title', fetch: fetch])
+
+        expect:
+        service.findAllByTitleLike('%', options)*.title == ['Emma']
+        options == [sort: 'title', fetch: [author: JoinType.LEFT]]
+        fetch == [author: JoinType.LEFT]
+
+        when:
+        sessionFactory.currentSession.clear()
+        def books = service.findAllByTitleLike('%', null)
+
+        then:
+        books*.title == ['Emma']
+
+        where:
+        serviceType << [DynamicJoinedOptionsFinderBookService, ObjectJoinedOptionsFinderBookService]
+    }
+
     void 'identity Between finders accept both bounds before joined query options'() {
         given:
         def author = new OptionsFinderAuthor(name: 'Jane Austen').save(failOnError: true)
@@ -364,6 +390,20 @@ interface OptionsFinderBookService {
 interface DynamicOptionsFinderBookService {
 
     List<OptionsFinderBook> findAllByTitleLike(String title, def options)
+}
+
+@Service(OptionsFinderBook)
+interface DynamicJoinedOptionsFinderBookService {
+
+    @Join(value = 'author', type = JoinType.INNER)
+    List<OptionsFinderBook> findAllByTitleLike(String title, def options)
+}
+
+@Service(OptionsFinderBook)
+interface ObjectJoinedOptionsFinderBookService {
+
+    @Join(value = 'author', type = JoinType.INNER)
+    List<OptionsFinderBook> findAllByTitleLike(String title, Object options)
 }
 
 @Service(OptionsFinderBook)

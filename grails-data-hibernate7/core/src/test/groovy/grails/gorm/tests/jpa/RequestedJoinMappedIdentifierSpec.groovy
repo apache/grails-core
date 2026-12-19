@@ -118,6 +118,7 @@ class RequestedJoinMappedIdentifierSpec extends Specification {
         }
 
         expect:
+        RequestedJoinMappedIdentifierRecord.findAllByIdInList(['B'])*.code == ['D']
         RequestedJoinMappedIdentifierRecord.findAllByIdInRange('A'..'C')*.code == ['D']
         RequestedJoinMappedIdentifierRecord.findAllByIdNot('B')*.code == ['B']
     }
@@ -130,7 +131,15 @@ class RequestedJoinMappedIdentifierRecord implements HibernateEntity<RequestedJo
     String code
 
     @Column(name = 'ordinary_id')
-    String id
+    protected String id
+
+    String getId() {
+        return id
+    }
+
+    void setId(String id) {
+        this.id = id
+    }
 
     String label
 
