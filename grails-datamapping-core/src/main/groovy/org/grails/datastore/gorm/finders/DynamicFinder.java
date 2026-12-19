@@ -630,25 +630,37 @@ public abstract class DynamicFinder extends AbstractFinder implements QueryBuild
                 nested = ((Query.Junction) criterion).getCriteria();
             }
             else if (criterion instanceof QueryableCriteria) {
-                nested = ((QueryableCriteria<?>) criterion).getCriteria();
+                nested = ownCriteria((QueryableCriteria<?>) criterion, prefix);
             }
             else if (criterion instanceof Query.Exists) {
-                nested = ((Query.Exists) criterion).getSubquery().getCriteria();
+                nested = ownCriteria(((Query.Exists) criterion).getSubquery(), prefix);
             }
             else if (criterion instanceof Query.NotExists) {
-                nested = ((Query.NotExists) criterion).getSubquery().getCriteria();
+                nested = ownCriteria(((Query.NotExists) criterion).getSubquery(), prefix);
             }
             else if (criterion instanceof Query.NotIn) {
-                nested = ((Query.NotIn) criterion).getSubquery().getCriteria();
+                nested = ownCriteria(((Query.NotIn) criterion).getSubquery(), prefix);
             }
             else if (criterion instanceof Query.In && ((Query.In) criterion).getSubquery() != null) {
-                nested = ((Query.In) criterion).getSubquery().getCriteria();
+                nested = ownCriteria(((Query.In) criterion).getSubquery(), prefix);
             }
             if (refersToAlias(nested, prefix)) {
                 return true;
             }
         }
         return false;
+    }
+
+    /**
+     * The criteria of a subquery that can name the alias of the enclosing query: none when the subquery declares that alias for
+     * its own root, because a name through it then belongs to the subquery and not to the query that encloses it.
+     */
+    private static List<? extends Query.Criterion> ownCriteria(QueryableCriteria<?> subquery, String prefix) {
+        String own = subquery.getAlias();
+        if (own != null && prefix.equals(own + '.')) {
+            return Collections.emptyList();
+        }
+        return subquery.getCriteria();
     }
 
     public static void applyDetachedCriteria(Query query, AbstractDetachedCriteria detachedCriteria) {
