@@ -32,10 +32,10 @@ import java.util.regex.Pattern;
  * text can be removed: text inside an expression, a tag, a scriptlet or a comment is never touched,
  * whatever it looks like.</p>
  *
- * <p>The line break of a removed line is moved inside the line's last construct, just after its
- * opening delimiter, rather than dropped, to retain source line breaks. Existing scanner limitations
- * around comments can still affect reported line numbers. LF and CRLF are recognized as line endings;
- * a lone CR is not.</p>
+ * <p>The line break of a removed line is moved inside the line's last construct, just before its
+ * closing delimiter, rather than dropped, so that the code of the line and what follows it are on the
+ * lines they are on in the page, which is what an error names. The line break that ends the page starts
+ * no line, so it is dropped. LF and CRLF are recognized as line endings; a lone CR is not.</p>
  */
 final class LogicLineTrimmer {
 
@@ -83,7 +83,7 @@ final class LogicLineTrimmer {
 
     /**
      * Writes the line starting at {@code lineStart} without its blanks if it holds only template
-     * logic, the line break going just after the opening delimiter of its last construct.
+     * logic, the line break going just before the closing delimiter of its last construct.
      *
      * @return where the line ends, after its line break, or {@code lineStart} when it is not a logic line
      */
@@ -111,16 +111,17 @@ final class LogicLineTrimmer {
             }
         }
         result.append(source, copied, lineStart);
+        int lineEnd = position + lineBreak.length();
         Construct last = constructs.get(constructs.size() - 1);
         for (Construct construct : constructs) {
-            if (construct == last) {
-                int opening = construct.start() + construct.openingLength();
-                result.append(source, construct.start(), opening).append(lineBreak).append(source, opening, construct.end());
+            if (construct == last && lineEnd < length) {
+                int closing = construct.end() - construct.closingLength();
+                result.append(source, construct.start(), closing).append(lineBreak).append(source, closing, construct.end());
             } else {
                 result.append(source, construct.start(), construct.end());
             }
         }
-        return position + lineBreak.length();
+        return lineEnd;
     }
 
     private int skipBlanks(int position) {
@@ -141,10 +142,10 @@ final class LogicLineTrimmer {
         if (c == '<' && length - position > 3) {
             if (c1 == '%') {
                 if (c2 == '=' || c2 == '!') {
-                    return new Construct(position, endAfter("%>", position + 3), 3, false);
+                    return new Construct(position, endAfter("%>", position + 3), 2, false);
                 }
                 if (c2 == '@') {
-                    return new Construct(position, endAfter("%>", position + 3), 3, true);
+                    return new Construct(position, endAfter("%>", position + 3), 2, true);
                 }
                 if (c2 == '-' && charAt(position + 3) == '-') {
                     int end = endAfter("--%>", position + 4);
@@ -157,7 +158,7 @@ final class LogicLineTrimmer {
             return tagAt(position);
         }
         if (c == '$' && c1 == '{' && (position == 0 || source.charAt(position - 1) != '\\')) {
-            return new Construct(position, endOfExpression(position + 2), 2, false);
+            return new Construct(position, endOfExpression(position + 2), 1, false);
         }
         if (c == '%' && c1 == '{') {
             if (c2 == '-' && charAt(position + 3) == '-') {
@@ -176,7 +177,7 @@ final class LogicLineTrimmer {
             return new Construct(position, end < length - 1 ? end + 2 : UNCLOSED, 2, false);
         }
         if (c == '@' && c1 == '{') {
-            return new Construct(position, endAfter("}", position + 2), 2, false);
+            return new Construct(position, endAfter("}", position + 2), 1, false);
         }
         return null;
     }
@@ -192,7 +193,7 @@ final class LogicLineTrimmer {
             return null;
         }
         if (!startTag) {
-            return new Construct(position, endAfter(">", colon + 1), 0, false);
+            return new Construct(position, endAfter(">", colon + 1), 1, false);
         }
         int end = colon + 1;
         while (end < length) {
@@ -203,12 +204,12 @@ final class LogicLineTrimmer {
                     break;
                 }
             } else if (c == '>') {
-                return new Construct(position, end + 1, 0, false);
+                return new Construct(position, end + 1, 1, false);
             } else {
                 end++;
             }
         }
-        return new Construct(position, UNCLOSED, 0, false);
+        return new Construct(position, UNCLOSED, 1, false);
     }
 
     private int endOfExpression(int expressionStart) {
@@ -229,6 +230,6 @@ final class LogicLineTrimmer {
      * A construct of the page from {@code start} to {@code end}, {@link #UNCLOSED} when it never
      * ends; a {@code logic} one writes nothing, so a line may be removed for it.
      */
-    private record Construct(int start, int end, int openingLength, boolean logic) {
+    private record Construct(int start, int end, int closingLength, boolean logic) {
     }
 }

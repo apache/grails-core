@@ -36,6 +36,7 @@ Activate this skill when:
 - Porting code that uses RxGORM, `grails-async-rxjava`, `grails-async-rxjava2`, `grails-events-rxjava`, or `grails-events-rxjava2` to RxJava 3.
 - Replacing GPars (`grails-async-gpars`, `grails-events-gpars`, or direct `GParsPool` use) with Groovy's `groovy.concurrent` toolkit.
 - Fixing form input or request bodies decoded in the wrong charset, or moving `grails.filter.encoding` and `grails.filter.forceEncoding` to `spring.servlet.encoding`.
+- Finding upload limits left under `grails.controllers.upload`, which Grails 9 ignores, and moving them to `spring.servlet.multipart`.
 
 ## Which Parts Apply
 
@@ -673,6 +674,27 @@ A domain class carrying Jakarta Bean Validation annotations, such as `@NotNull` 
 - An associated instance is validated with the rules of its own domain class, a subclass of the declared type included, under the path of the association (`lines[0].label`), and in the groups of its owner, converted as `@ConvertGroup` declares, when the association is marked `@Valid`. Each associated instance is validated, whatever it compares equal to. The subclass rule and the equal instances apply to every domain class, annotated or not.
 - Unit tests that mock such a class with `DataTest` or `DomainUnitTest` validate the annotations too, and scaffolding, the fields plugin and the OpenAPI descriptions see the annotated properties as constrained. Review tests and views that relied on an instance with a missing required property being valid.
 
+## Leftover `grails.controllers.upload` Properties Are Ignored
+
+Grails 8 failed at startup when the configuration defined a property under `grails.controllers.upload`, with instructions to move it to `spring.servlet.multipart`. That check is removed: such a property no longer stops the application, and it has no effect. Uploads are limited by `spring.servlet.multipart`, by default 1MB per file and 10MB per request.
+
+- Search `application.yml`, `application.groovy`, system properties and other external configuration for `grails.controllers.upload`, and environment variables for `GRAILS_CONTROLLERS_UPLOAD_`.
+- Move each value to `spring.servlet.multipart`, such as `maxFileSize` and `maxRequestSize`, and remove the old property. Nothing reports one that is left behind; its limit is simply not applied.
+
+## Subqueries in MongoDB where queries
+
+- `where { age > avg(age) }` and the other aggregate subqueries returned no rows on MongoDB, because the subquery was compared as an object. MongoDB runs the subquery first now: `==`, `!=`, `>`, `>=`, `<`, `<=` against `avg`, `max`, `min` and `sum`, and `inList` / `notIn` against a subquery that selects a property. A `!=` against an empty subquery returned every row, and `notIn` threw; both give the SQL result now. Search the application for `where` queries with an aggregate on the right of a comparison and review what each returns.
+- A comparison against a subquery that returns more than one row, and the `exists`, `notExists`, `all`, `some`, `count`, `countDistinct` and `groupProperty` forms, and a subquery that selects more than one value per row, throw an `InvalidDataAccessResourceUsageException` that names the form, and so do `inList` and `notIn` against a subquery for an embedded property, which returned the wrong rows, and a comparison other than `==` of an embedded property with a subquery. `inList` and `notIn` against a subquery leave out a row that has no value for the property, as SQL does, and so does a comparison against a subquery, also under `not`: `where { age != max(age) }` leaves out a row with no `age`, where the literal `where { age != 40 }` lists it. A subquery over a sum compares with the sum MongoDB returns, `0` when no row has a value. A subquery runs on the connection of its own criteria, so for a query on another connection build the subquery with `withConnection`.
+- `deleteAll()` and `updateAll()` of such a query run the subquery too, so they select the rows a `list()` of the same query finds. `where { age != max(age) }.deleteAll()` deleted every row.
+
+## Spring Security Core: a request without a certificate reaches the login form with X.509
+
+- **With `useX509` and the default `x509.continueFilterChainOnUnsuccessfulAuthentication` of `true`, a request that needs authentication and has no usable certificate is answered with a 302 to `/login/auth` (`/login/authAjax` for Ajax), not a 403.** The same holds for a certificate that maps to no user. A certificate that maps to a user, a certificate on a URL that needs a role the user lacks, and `continueFilterChainOnUnsuccessfulAuthentication: false` are unchanged.
+  - Search for tests and clients that expect a 403 for a request without a certificate, and for `useX509` in the configuration.
+  - To keep the 403, define `authenticationEntryPoint(Http403ForbiddenEntryPoint)` in `grails-app/conf/spring/resources.groovy`. Do not set `x509.continueFilterChainOnUnsuccessfulAuthentication` to `false` for it: a certificate that fails authentication then ends in a server error on every URL, public ones included.
+  - `authenticationEntryPointBeanClass` applies to the entry point that X.509 keeps when the entry point can be built for the login form. The plugin builds it once at startup, as the default definition does: `auth.loginFormUrl` as the constructor argument, then `ajaxLoginFormUrl`, `forceHttps`, `useForward`, `portMapper`, `portResolver` and `redirectStrategy`, then its initialization. A class with no login-URL constructor or without those properties, such as `Http403ForbiddenEntryPoint`, or one whose constructor, setter or initialization throws for the configured values (a blank or relative `auth.loginFormUrl` for the default class), gives the bare 403 built with no arguments, as before, and the application still starts. A warning in the log names the class and the cause.
+  - With `interceptUrlMap` or `Requestmap`, add a rule that permits `/login/**`.
+
 # After the Upgrade
 
 ## Verification Checklist
@@ -708,6 +730,7 @@ A domain class carrying Jakarta Bean Validation annotations, such as `@NotNull` 
 - [ ] `@ControllerAdvice` beans meant only for Spring MVC controllers are scoped, and no Grails controller that renders views carries `@ResponseBody` or `@RestController`
 - [ ] No plain superclass of a domain class refers to the generated `id` or `version` in `@CompileStatic` code, `@ToString` or `@EqualsAndHashCode`
 - [ ] No configuration sets `grails.filter.encoding` or `grails.filter.forceEncoding`
+- [ ] No configuration sets a property under `grails.controllers.upload`; its upload limits are set under `spring.servlet.multipart`
 - [ ] Clients that send a charset other than UTF-8 still work now that UTF-8 decoding is forced, or `spring.servlet.encoding.force-request: false` is set
 - [ ] No application filter that reads request parameters is registered at `Ordered.HIGHEST_PRECEDENCE`
 - [ ] No filter is ordered from `GrailsFilters.CHARACTER_ENCODING_FILTER`, which is deprecated
