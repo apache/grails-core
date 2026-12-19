@@ -213,6 +213,12 @@
             "defaultValue": {}
         },
         {
+            "name": "grails.gorm.unique.nulls",
+            "type": "java.lang.String",
+            "description": "How the unique constraint reads a null in a composite key: wildcard (a null group property matches every row, the default), skip (a null is never a duplicate), value (a null matches only another null) or database (the reading of the database's own unique index).",
+            "defaultValue": "wildcard"
+        },
+        {
             "name": "grails.gorm.default.nullable",
             "type": "java.lang.Boolean",
             "description": "Whether an unconstrained persistent property is nullable by default (Grails 8). Set to false to restore the legacy required-by-default behaviour.",
