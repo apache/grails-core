@@ -54,6 +54,16 @@ import org.codehaus.groovy.transform.GroovyASTTransformationClass;
  * itself the construction, so this form takes no body; an interface with neither an implementation
  * nor a body is an error.</dd>
  *
+ * <dt>{@code bean(["name"]) { ... new Type(...) }}</dt>
+ * <dd>A bean whose type is left to the construction its body ends in:
+ * {@code bean("topicService") { new GormService<Topic>(Topic, false) }} declares a
+ * {@code GormService<Topic>}, type arguments included, exactly as
+ * {@code bean("topicService", GormService) { ... }} would. With no name either, the name is derived
+ * from the constructed type, as for {@code bean(Type)}. An anonymous class declares the type it
+ * extends or implements. A body ending in anything else - a factory method call, a variable - or in
+ * a diamond construction, whose type arguments would have to come from the type being inferred, is
+ * a compile error asking for the type to be named.</dd>
+ *
  * <dt>{@code group("name").<conditions> { ... }}</dt>
  * <dd>A nested static {@code @Configuration(proxyBeanMethods = false)} class holding the
  * declarations in its body, with the chained conditions on the class rather than on each bean -
@@ -181,6 +191,14 @@ import org.codehaus.groovy.transform.GroovyASTTransformationClass;
  * <dd>A {@code static} factory method. Required for {@code BeanFactoryPostProcessor} and
  * {@code BeanPostProcessor} beans, which must be creatable without instantiating their declaring
  * class, and rejected at compile time when such a bean is declared without it.</dd>
+ *
+ * <dt>{@code .autowireByName()}</dt>
+ * <dd>Fills the bean's properties by name once it is constructed, as a Grails application fills a
+ * service's: a property {@code bookService}, typed or {@code def}, receives the bean named
+ * {@code bookService}, and one no bean is named after is left as it was. Spring's {@code @Bean} has
+ * had no attribute for this since Spring Framework 7, so the bean definition is given the mode when
+ * the class is processed. Spring resolves a factory method's parameters only when autowiring by
+ * constructor, so such a bean's closure takes no parameters - a compile error.</dd>
  *
  * <dt>{@code .typeArguments(Type, ...)}</dt>
  * <dd>Type arguments for the declared type, where the construction does not already settle them.

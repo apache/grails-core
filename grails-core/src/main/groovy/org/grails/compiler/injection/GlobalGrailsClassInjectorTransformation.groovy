@@ -18,6 +18,7 @@
  */
 package org.grails.compiler.injection
 
+import java.beans.Introspector
 import java.lang.reflect.Modifier
 import java.nio.charset.StandardCharsets
 
@@ -36,11 +37,15 @@ import org.codehaus.groovy.ast.ASTNode
 import org.codehaus.groovy.ast.AnnotationNode
 import org.codehaus.groovy.ast.ClassHelper
 import org.codehaus.groovy.ast.ClassNode
+import org.codehaus.groovy.ast.CodeVisitorSupport
 import org.codehaus.groovy.ast.PropertyNode
+import org.codehaus.groovy.ast.expr.ClassExpression
 import org.codehaus.groovy.ast.expr.ClosureExpression
 import org.codehaus.groovy.ast.expr.ConstantExpression
 import org.codehaus.groovy.ast.expr.Expression
+import org.codehaus.groovy.ast.expr.MapExpression
 import org.codehaus.groovy.ast.expr.MethodCallExpression
+import org.codehaus.groovy.ast.expr.TupleExpression
 import org.codehaus.groovy.ast.stmt.BlockStatement
 import org.codehaus.groovy.ast.stmt.ExpressionStatement
 import org.codehaus.groovy.ast.stmt.Statement
@@ -76,6 +81,9 @@ import org.grails.io.support.UrlResource
  * and injector implementations. When compiling a plugin descriptor, it also creates or updates
  * the {@code META-INF/grails-plugin.xml} descriptor and records transformed plugin resources.</p>
  *
+ * <p>A unit test's {@code beans} block is the one thing it compiles in any source, project source
+ * or not, so a test outside {@code src/test} gets its beans too.</p>
+ *
  * @since 3.0
  */
 @Slf4j
@@ -98,6 +106,7 @@ class GlobalGrailsClassInjectorTransformation implements ASTTransformation, Comp
     private static final String BEANS_PROPERTY = 'beans'
     private static final ClassNode GRAILS_BEANS_ANNOTATION = ClassHelper.make('grails.compiler.beans.GrailsBeans')
     private static final Set<String> BEANS_DSL_ROOT_CALLS = ['bean', 'field', 'method', 'group'].toSet()
+    private static final String BEAN_BUILDER_REFERENCE_CALL = 'ref'
 
     private static final AntPathMatcher ANT_PATH_MATCHER = new AntPathMatcher()
 
@@ -128,6 +137,7 @@ class GlobalGrailsClassInjectorTransformation implements ASTTransformation, Comp
     void visit(ASTNode[] nodes, SourceUnit source) {
         def url = GrailsASTUtils.getSourceUrl(source)
         if (!shouldVisit(url)) {
+            compileUnitTestBeansDsl(source)
             return
         }
 
@@ -257,6 +267,33 @@ class GlobalGrailsClassInjectorTransformation implements ASTTransformation, Comp
     }
 
     /**
+     * Compiles the {@code beans} block of each unit test in a source that is not project source.
+     *
+     * <p>A unit test is not limited to {@code src/test}: a base specification shared through a
+     * test-fixtures source set, a test under {@code src/integration-test} or under any other
+     * source set the build declares is compiled from outside the project-source patterns. Its
+     * {@code beans} block is the test's own convention, independent of the artefact and plugin
+     * processing those patterns gate, so it compiles wherever the test does - as an explicit
+     * {@code @GrailsBeans} would. Nothing else this transformation does is applied here. A unit
+     * test's beans compile onto a nested class of the test and write no generated metadata, so the
+     * compilation's output directory is not resolved either: an isolated build refuses to resolve
+     * one for a source compiled without it, and that would fail a compilation that never needed it.</p>
+     *
+     * @param source the source unit being compiled
+     */
+    private void compileUnitTestBeansDsl(SourceUnit source) {
+        List<ClassNode> classes = source.AST?.classes
+        if (!classes) {
+            return
+        }
+        for (ClassNode classNode : classes.toList()) { // toList(): the nested configuration class is added to the AST
+            if (GrailsBeansASTTransformation.isUnitTest(classNode)) {
+                compileBeansDsl(classNode, source)
+            }
+        }
+    }
+
+    /**
      * Determines whether a class is a concrete Grails plugin descriptor class.
      *
      * @param classNode the class to inspect
@@ -381,12 +418,13 @@ class GlobalGrailsClassInjectorTransformation implements ASTTransformation, Comp
      * claimed. A pre-existing descriptor may already declare an unrelated {@code beans} property -
      * a Map, or a closure of something else entirely - and compiling that would fail it with a DSL
      * error it never asked for, which would be a source-incompatible change for third-party plugins.
-     * Only a closure whose every top-level statement is a {@code bean}/{@code field}/{@code method}
-     * call is taken; anything else is left alone. Writing {@code @GrailsBeans} explicitly opts back
+     * Only a closure whose every top-level statement is a {@code bean}/{@code field}/{@code method}/
+     * {@code group} call is taken; anything else is left alone. Writing {@code @GrailsBeans} explicitly opts back
      * in to the strict errors, which is the right behaviour when the author has said what they mean.</p>
      *
      * <p>A block that is <i>partly</i> DSL-shaped is neither, and is reported rather than dropped -
-     * see {@link #reportStrayBeansStatement}.</p>
+     * see {@link #reportStrayBeansStatement}. So is a unit test's block written in the bean builder
+     * syntax of {@code doWithSpring} - see {@link #reportBeanBuilderStatements}.</p>
      */
     private void compileBeansDsl(ClassNode classNode, SourceUnit source) {
         PropertyNode beansProperty = classNode.getProperty(BEANS_PROPERTY)
@@ -403,7 +441,9 @@ class GlobalGrailsClassInjectorTransformation implements ASTTransformation, Comp
         }
         Statement stray = statements.find { Statement statement -> !isBeansDslStatement(statement) }
         if (stray != null) {
-            reportStrayBeansStatement(statements, stray, source)
+            if (!GrailsBeansASTTransformation.isUnitTest(classNode) || !reportBeanBuilderStatements(statements, source)) {
+                reportStrayBeansStatement(statements, stray, source)
+            }
             return
         }
         // Claimed: a Spock specification's closure is moved back onto the field only now, so an
@@ -437,7 +477,7 @@ class GlobalGrailsClassInjectorTransformation implements ASTTransformation, Comp
     }
 
     /**
-     * Whether one top-level statement is a {@code bean}/{@code field}/{@code method} declaration,
+     * Whether one top-level statement is a {@code bean}/{@code field}/{@code method}/{@code group} declaration,
      * looking through any chained qualifiers to the call at the root of the chain.
      */
     private static boolean isBeansDslStatement(Statement statement) {
@@ -456,8 +496,8 @@ class GlobalGrailsClassInjectorTransformation implements ASTTransformation, Comp
     }
 
     /**
-     * Fails a top-level statement that is not a {@code bean}/{@code field}/{@code method} declaration
-     * when others in the same block are.
+     * Fails a top-level statement that is not a {@code bean}/{@code field}/{@code method}/{@code group}
+     * declaration when others in the same block are.
      *
      * <p>Silence is the wrong answer here. The all-or-nothing claim above exists to leave an
      * unrelated {@code beans} property alone, and a block with no declarations in it at all is
@@ -468,7 +508,7 @@ class GlobalGrailsClassInjectorTransformation implements ASTTransformation, Comp
      * surfaces far away, as beans that are simply absent at runtime.</p>
      *
      * <p>The rule is the same wherever the block is written: a {@code beans} closure containing any
-     * top-level {@code bean}/{@code field}/{@code method} call is the DSL and must be entirely the
+     * top-level {@code bean}/{@code field}/{@code method}/{@code group} call is the DSL and must be entirely the
      * DSL; one containing none is not the DSL and is left alone. A plugin descriptor is not treated
      * more leniently than an application class, for two reasons. No Grails version has ever read a
      * {@code beans} <i>property</i> off a descriptor - the properties plugin loading reads are
@@ -483,12 +523,145 @@ class GlobalGrailsClassInjectorTransformation implements ASTTransformation, Comp
         if (!statements.any { Statement statement -> isBeansDslStatement(statement) }) {
             return
         }
-        GrailsASTUtils.error(source, stray, 'this statement is not a bean(...), field(...) or method(...) ' +
-                "declaration, and every top-level statement in a 'beans' block must be one of those three. " +
+        GrailsASTUtils.error(source, stray, 'this statement is not a bean(...), field(...), method(...) or group(...) ' +
+                "declaration, and every top-level statement in a 'beans' block must be one of those four. " +
                 'To declare a bean conditionally, put the condition on the bean itself - ' +
                 '.annotate(ConditionalOnProperty, ...) or .conditionalOnMissingBean() - rather than wrapping ' +
                 'it in an if; for state or logic shared between beans, use field(...) or method(...). ' +
                 "If this 'beans' property is not the beans DSL at all, rename it.")
+    }
+
+    /**
+     * Fails each top-level statement of a unit test's {@code beans} block that is a bean builder
+     * definition - the syntax of {@code doWithSpring} and {@code resources.groovy} - naming the beans
+     * DSL declaration to write in its place.
+     *
+     * <p>Moving a test from the deprecated {@code doWithSpring} to a {@code beans} block invites
+     * pasting its definitions across unchanged. A block made only of those declares nothing the DSL
+     * reads, so it would be taken for an unrelated property and left alone: the test compiles, and
+     * its beans are missing at runtime. A unit test's {@code beans} block is a convention with no
+     * earlier meaning to keep, so a statement that can only be a bean definition is reported there.
+     * An application class or plugin descriptor is not checked: a {@code beans} property on one may
+     * predate the DSL and be handed to a bean builder by the class itself.</p>
+     *
+     * @return whether any statement was reported
+     */
+    private static boolean reportBeanBuilderStatements(List<Statement> statements, SourceUnit source) {
+        boolean reported = false
+        for (Statement statement : statements) {
+            MethodCallExpression definition = beanBuilderDefinition(statement)
+            if (definition != null) {
+                GrailsASTUtils.error(source, statement, beanBuilderMessage(definition), false)
+                reported = true
+            }
+        }
+        reported
+    }
+
+    /**
+     * The call a statement makes when it can only be a bean builder definition: an unqualified call,
+     * not one of the DSL's own, whose first positional argument is a class literal -
+     * {@code name(Type, args...)} - or whose closure looks up another bean with {@code ref(...)}.
+     *
+     * @return the call, or {@code null} when the statement is anything else
+     */
+    private static @Nullable MethodCallExpression beanBuilderDefinition(Statement statement) {
+        if (!(statement instanceof ExpressionStatement) ||
+                !(((ExpressionStatement) statement).expression instanceof MethodCallExpression)) {
+            return null
+        }
+        MethodCallExpression call = (MethodCallExpression) ((ExpressionStatement) statement).expression
+        if (!call.implicitThis || call.methodAsString == null || call.methodAsString in BEANS_DSL_ROOT_CALLS) {
+            return null
+        }
+        List<Expression> arguments = positionalArguments(call)
+        if (beanType(arguments) != null) {
+            return call
+        }
+        Expression last = arguments ? arguments[-1] : null
+        last instanceof ClosureExpression && looksUpBean((ClosureExpression) last) ? call : null
+    }
+
+    /** The leading named-argument map Groovy gathers for named properties, or {@code null} when absent/empty. */
+    private static @Nullable MapExpression namedArguments(MethodCallExpression call) {
+        if (!(call.arguments instanceof TupleExpression)) {
+            return null
+        }
+        List<Expression> arguments = ((TupleExpression) call.arguments).expressions
+        arguments && arguments[0] instanceof MapExpression && !((MapExpression) arguments[0]).mapEntryExpressions.isEmpty() ?
+                (MapExpression) arguments[0] : null
+    }
+
+    /** A call's arguments, less the map Groovy gathers named arguments into. */
+    private static List<Expression> positionalArguments(MethodCallExpression call) {
+        if (!(call.arguments instanceof TupleExpression)) {
+            return []
+        }
+        List<Expression> arguments = ((TupleExpression) call.arguments).expressions
+        arguments && arguments[0] instanceof MapExpression ? arguments.drop(1) : arguments
+    }
+
+    private static @Nullable ClassNode beanType(List<Expression> arguments) {
+        arguments && arguments[0] instanceof ClassExpression ? arguments[0].type : null
+    }
+
+    private static boolean looksUpBean(ClosureExpression closure) {
+        BeanReferenceFinder finder = new BeanReferenceFinder()
+        closure.code.visit(finder)
+        finder.found
+    }
+
+    /**
+     * The error for one bean builder definition, with the declaration to write in its place: exact
+     * for a type with no constructor arguments or with constant ones, and with a body to fill in otherwise.
+     * The type is left out where the beans DSL infers it: from the name, for {@code bean(Type)}, and from
+     * the construction a body ends in.
+     */
+    private static String beanBuilderMessage(MethodCallExpression definition) {
+        String name = definition.methodAsString
+        MapExpression named = namedArguments(definition)
+        List<Expression> arguments = positionalArguments(definition)
+        ClassNode type = beanType(arguments)
+        String typeName = type == null ? '<type>' : type.nameWithoutPackage.tokenize('$').last()
+        List<Expression> constructorArguments = type == null ? [] : arguments.drop(1)
+        String declaration
+        if (named != null) {
+            declaration = "bean('${name}', ${typeName}) { ... }"
+        } else if (!constructorArguments.isEmpty() &&
+                constructorArguments.every { Expression argument -> argument instanceof ConstantExpression }) {
+            String renderedArguments = constructorArguments.collect { Expression argument ->
+                renderConstant((ConstantExpression) argument)
+            }.join(', ')
+            declaration = "bean('${name}') { new ${typeName}(${renderedArguments}) }"
+        } else if (type != null && constructorArguments.isEmpty()) {
+            declaration = Introspector.decapitalize(typeName) == name ? "bean(${typeName})" : "bean('${name}', ${typeName})"
+        } else {
+            declaration = "bean('${name}', ${typeName}) { ... }"
+        }
+        "${name}(...) is a bean builder definition, the syntax of doWithSpring and resources.groovy, which a " +
+                "unit test's 'beans' block does not read, so the bean would never be registered. Declare it with " +
+                "the beans DSL instead: ${declaration}. A bean's closure returns the bean, and takes each bean " +
+                'it needs as a typed closure parameter in place of ref(...); .autowireByName() fills its properties ' +
+                'by name instead, as a Grails service is wired. ' +
+                "If this 'beans' property is not the beans DSL at all, rename it."
+    }
+
+    private static String renderConstant(ConstantExpression constant) {
+        constant.value instanceof CharSequence ? constant.value.toString().inspect() : constant.text
+    }
+
+    /** Finds an unqualified {@code ref(...)} call, the bean builder's lookup of another bean. */
+    private static final class BeanReferenceFinder extends CodeVisitorSupport {
+
+        boolean found
+
+        @Override
+        void visitMethodCallExpression(MethodCallExpression call) {
+            if (call.implicitThis && call.methodAsString == BEAN_BUILDER_REFERENCE_CALL) {
+                found = true
+            }
+            super.visitMethodCallExpression(call)
+        }
     }
 
     /**

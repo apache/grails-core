@@ -18,6 +18,8 @@
  */
 package org.grails.testing
 
+import org.springframework.core.ResolvableType
+
 import grails.testing.services.ServiceUnitTest
 import spock.lang.Specification
 
@@ -73,5 +75,53 @@ class InheritedBeansBlockSpec extends BeansBlockBaseSpec {
         expect:
         applicationContext.getBean('inheritedGreeting').toString() == 'inherited'
         applicationContext.getBean('sharedGreeting').toString() == 'subclass'
+    }
+}
+
+class ConstructedTypeBeansBlockSpec extends Specification implements GrailsUnitTest {
+
+    def beans = {
+        bean('greetingHelper') { new GreetingHelper(text: 'constructed') }
+
+        bean('helpers') { GreetingHelper greetingHelper -> new ArrayList<GreetingHelper>([greetingHelper]) }
+    }
+
+    void "a bean that names no type is declared as the type its body constructs, type arguments included"() {
+        expect:
+        applicationContext.getBean(GreetingHelper).text == 'constructed'
+
+        and:
+        applicationContext.getBeanProvider(ResolvableType.forClassWithGenerics(ArrayList, GreetingHelper))
+                .getObject()
+                .is(applicationContext.getBean('helpers'))
+        applicationContext.getBean('helpers')*.text == ['constructed']
+    }
+}
+
+class ByNameGreeter {
+    GreetingHelper greetingHelper
+    def greetingSource
+}
+
+class AutowireByNameBeansBlockSpec extends Specification implements GrailsUnitTest {
+
+    def beans = {
+        bean(GreetingHelper)
+        bean('greetingSource') { new StringBuilder('source') }
+
+        bean(ByNameGreeter).autowireByName()
+        bean('unwiredGreeter', ByNameGreeter)
+    }
+
+    void "a bean declared autowireByName() has its properties filled by name, as a service's are"() {
+        given:
+        ByNameGreeter greeter = applicationContext.getBean('byNameGreeter', ByNameGreeter)
+
+        expect:
+        greeter.greetingHelper.is(applicationContext.getBean('greetingHelper'))
+        greeter.greetingSource.toString() == 'source'
+
+        and: 'one declared without it is not'
+        applicationContext.getBean('unwiredGreeter', ByNameGreeter).greetingHelper == null
     }
 }

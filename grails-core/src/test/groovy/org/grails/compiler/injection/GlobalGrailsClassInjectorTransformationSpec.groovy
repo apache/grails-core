@@ -521,6 +521,282 @@ class GlobalGrailsClassInjectorTransformationSpec extends Specification {
             cu.AST.getClass('UnrelatedClosureSpec$BeansConfiguration') == null
     }
 
+    void "a unit test's beans closure compiles outside the project-source directories (#sourceDirectory)"() {
+        given: "an abstract base spec shared through a source set other than src/test"
+            def spec = new File(tempDir, "${sourceDirectory}/BaseBeansSpec.groovy")
+            spec.parentFile.mkdirs()
+            spec.text = '''
+                abstract class BaseBeansSpec extends spock.lang.Specification implements org.grails.testing.GrailsUnitTest {
+                    def beans = {
+                        bean('greeting', String) { 'hello' }
+                    }
+                }
+            '''
+
+        when:
+            def cu = unitTestCompilation(spec)
+            cu.compile(Phases.CANONICALIZATION)
+            ClassNode configuration = cu.AST.getClass('BaseBeansSpec$BeansConfiguration')
+
+        then: "the property is consumed with no @GrailsBeans written"
+            cu.AST.getClass('BaseBeansSpec').getProperty('beans') == null
+
+        and: "the beans are on the nested class the testing support registers"
+            configuration != null
+            configuration.getMethod('greeting', [] as Parameter[]) != null
+
+        where:
+            sourceDirectory << ['src/testFixtures/groovy', 'src/integration-test/groovy', 'src/acceptanceTest/groovy']
+    }
+
+    @RestoreSystemProperties
+    void "a unit test compiled from a source with no file behind it compiles its beans closure"() {
+        given: "a source added as text, as an in-memory compilation does, in an isolated build"
+            System.setProperty(GlobalGrailsClassInjectorTransformation.ISOLATED_BUILD_PROPERTY, 'true')
+            def cu = new CompilationUnit(new CompilerConfiguration())
+            cu.addSource('GrailsUnitTest.groovy', 'package org.grails.testing\ninterface GrailsUnitTest { }\n')
+            cu.addSource('InMemoryBeansSpec.groovy', '''
+                class InMemoryBeansSpec extends spock.lang.Specification implements org.grails.testing.GrailsUnitTest {
+                    def beans = {
+                        bean('greeting', String) { 'hello' }
+                    }
+                }
+            ''')
+
+        when: "it compiles with no output directory"
+            cu.compile(Phases.CANONICALIZATION)
+            ClassNode configuration = cu.AST.getClass('InMemoryBeansSpec$BeansConfiguration')
+
+        then: "the beans are compiled, and no output directory was asked for"
+            noExceptionThrown()
+            configuration != null
+            configuration.getMethod('greeting', [] as Parameter[]) != null
+    }
+
+    void "outside the project-source directories only a unit test's beans closure is compiled"() {
+        given: "an application class and an artefact handler in a test-fixtures source set"
+            def sources = new File(tempDir, 'src/testFixtures/groovy')
+            def application = new File(sources, 'FixtureApplication.groovy')
+            application.parentFile.mkdirs()
+            application.text = '''
+                class FixtureApplication extends grails.boot.config.GrailsAutoConfiguration {
+                    def beans = {
+                        bean('greeting', String) { 'hello' }
+                    }
+                }
+            '''
+            def handler = new File(sources, 'FixtureArtefactHandler.groovy')
+            handler.text = artefactHandlerSource('FixtureArtefactHandler')
+            def targetDir = new File(tempDir, 'build/classes/groovy/testFixtures')
+
+        when:
+            def cu = new CompilationUnit(new CompilerConfiguration(targetDirectory: targetDir))
+            cu.addSource(application)
+            cu.addSource(handler)
+            cu.compile(Phases.CANONICALIZATION)
+
+        then: "the application class's beans property is left as it is, as before"
+            cu.AST.getClass('FixtureApplication').getProperty('beans') != null
+
+        and: "the artefact handler is not registered"
+            !new File(targetDir, 'META-INF/grails.factories').exists()
+    }
+
+    void "a unit test's beans block written in doWithSpring's bean builder syntax fails, showing the beans DSL form"() {
+        given: "the definitions of a doWithSpring closure, pasted into a beans block"
+            def spec = new File(tempDir, 'src/test/groovy/PastedSpec.groovy')
+            spec.parentFile.mkdirs()
+            spec.text = '''
+                class NamespaceCache {
+                    NamespaceCache(String prefix, int ttl) { }
+                }
+                class PlaceService { }
+                class ReportService { }
+                class PatientService {
+                    def patientPermissionService
+                }
+                class PastedSpec extends spock.lang.Specification implements org.grails.testing.GrailsUnitTest {
+                    def beans = {
+                        namespaceCache(NamespaceCache, 'TEST-MONGO-', 3600)
+                        placeService(PlaceService)
+                        reports(ReportService)
+                        patientService(PatientService) {
+                            patientPermissionService = ref('patientPermissionService')
+                        }
+                    }
+                }
+            '''
+
+        when:
+            unitTestCompilation(spec).compile(Phases.CANONICALIZATION)
+
+        then: "each definition is reported, rather than the block registering nothing"
+            MultipleCompilationErrorsException e = thrown(MultipleCompilationErrorsException)
+            e.errorCollector.errorCount == 4
+
+        and: "with the beans DSL declaration to write in its place, the type left out where the DSL infers it"
+            e.message.contains("bean('namespaceCache') { new NamespaceCache('TEST-MONGO-', 3600) }")
+            e.message.contains('Declare it with the beans DSL instead: bean(PlaceService).')
+            e.message.contains("bean('reports', ReportService).")
+            e.message.contains("bean('patientService', PatientService) { ... }")
+            e.message.contains('in place of ref(...)')
+            e.message.contains('.autowireByName() fills its properties by name')
+    }
+
+    void "a bean builder definition with named properties or escaped string constants renders a safe migration hint"() {
+        given:
+            def spec = new File(tempDir, 'src/test/groovy/NamedAndEscapedSpec.groovy')
+            spec.parentFile.mkdirs()
+            spec.text = '''
+                class Office {
+                    String code
+                    Office() { }
+                    Office(String region) { }
+                }
+                class Cache {
+                    Cache(String path) { }
+                }
+                class NamedAndEscapedSpec extends spock.lang.Specification implements org.grails.testing.GrailsUnitTest {
+                    def beans = {
+                        office(Office, code: 'HQ')
+                        regionalOffice(Office, 'west', code: 'W1')
+                        cache(Cache, 'C:\\\\temp')
+                        multiline(Cache, "line1\\nline2")
+                    }
+                }
+            '''
+
+        when:
+            unitTestCompilation(spec).compile(Phases.CANONICALIZATION)
+
+        then: "named properties keep a factory-body placeholder instead of dropping them, and escaped strings round-trip safely"
+            MultipleCompilationErrorsException e = thrown(MultipleCompilationErrorsException)
+            e.errorCollector.errorCount == 4
+            e.message.contains("Declare it with the beans DSL instead: bean('office', Office) { ... }.")
+            e.message.contains("Declare it with the beans DSL instead: bean('regionalOffice', Office) { ... }.")
+            e.message.contains("bean('cache') { new Cache('C:\\\\temp') }")
+            e.message.contains("bean('multiline') { new Cache('line1\\nline2') }")
+    }
+
+    void "a bean builder definition with no type is recognised by the ref(...) in its body"() {
+        given:
+            def spec = new File(tempDir, 'src/test/groovy/RefOnlySpec.groovy')
+            spec.parentFile.mkdirs()
+            spec.text = '''
+                class RefOnlySpec extends spock.lang.Specification implements org.grails.testing.GrailsUnitTest {
+                    def beans = {
+                        abstractService {
+                            dataSource = ref('dataSource')
+                        }
+                    }
+                }
+            '''
+
+        when:
+            unitTestCompilation(spec).compile(Phases.CANONICALIZATION)
+
+        then:
+            MultipleCompilationErrorsException e = thrown(MultipleCompilationErrorsException)
+            e.message.contains('abstractService(...) is a bean builder definition')
+            e.message.contains("bean('abstractService', <type>) { ... }")
+    }
+
+    void "a bean builder definition among beans DSL declarations in a unit test is reported as one"() {
+        given:
+            def spec = new File(tempDir, 'src/test/groovy/HalfConvertedSpec.groovy')
+            spec.parentFile.mkdirs()
+            spec.text = '''
+                class HalfConvertedSpec extends spock.lang.Specification implements org.grails.testing.GrailsUnitTest {
+                    def beans = {
+                        bean('greeting', String) { 'hello' }
+                        farewell(String)
+                    }
+                }
+            '''
+
+        when:
+            unitTestCompilation(spec).compile(Phases.CANONICALIZATION)
+
+        then: "the message names the conversion, not only that the statement is not a declaration"
+            MultipleCompilationErrorsException e = thrown(MultipleCompilationErrorsException)
+            e.message.contains('farewell(...) is a bean builder definition')
+            e.message.contains("bean('farewell', String)")
+    }
+
+    void "a unit test's stray statement that is not a bean builder definition is reported as a stray"() {
+        given:
+            def spec = new File(tempDir, 'src/test/groovy/StraySpec.groovy')
+            spec.parentFile.mkdirs()
+            spec.text = '''
+                class StraySpec extends spock.lang.Specification implements org.grails.testing.GrailsUnitTest {
+                    def beans = {
+                        bean('greeting', String) { 'hello' }
+                        println 'not a declaration'
+                    }
+                }
+            '''
+
+        when:
+            unitTestCompilation(spec).compile(Phases.CANONICALIZATION)
+
+        then:
+            MultipleCompilationErrorsException e = thrown(MultipleCompilationErrorsException)
+            e.message.contains('not a bean(...), field(...), method(...) or group(...) declaration')
+            !e.message.contains('bean builder definition')
+    }
+
+    void "a unit test's unrelated beans closure that calls methods is left alone (#body)"() {
+        given: "calls that are not shaped like a bean builder definition"
+            def spec = new File(tempDir, 'src/test/groovy/UnrelatedCallsSpec.groovy')
+            spec.parentFile.mkdirs()
+            spec.text = """
+                class UnrelatedCallsSpec extends spock.lang.Specification implements org.grails.testing.GrailsUnitTest {
+                    def beans = { ${body} }
+                    void register(Object... values) { }
+                    void configure(Closure body) { }
+                }
+            """
+
+        when:
+            def cu = unitTestCompilation(spec)
+            cu.compile(Phases.CANONICALIZATION)
+
+        then: "nothing is reported or generated"
+            noExceptionThrown()
+            cu.AST.getClass('UnrelatedCallsSpec$BeansConfiguration') == null
+
+        where:
+            body << [
+                    "register('greeting', 3600)",
+                    "configure { 'no reference to another bean' }",
+                    "String.valueOf(3600)",
+                    "println 'not the DSL'"
+            ]
+    }
+
+    void "an application class's beans closure in bean builder syntax is still left alone"() {
+        given: "a beans property on an application class that predates the beans DSL"
+            def sourceFile = new File(tempDir, 'grails-app/init/Application.groovy')
+            def targetDir = new File(tempDir, 'build/classes/groovy/main')
+
+        when:
+            def classNode = compileToFile(
+                    sourceFile,
+                    '''
+                        class Application extends grails.boot.config.GrailsAutoConfiguration {
+                            def beans = {
+                                greeting(String)
+                            }
+                        }
+                    ''',
+                    targetDir
+            )
+
+        then: "it may be handed to a bean builder of its own, so it is not claimed or reported"
+            noExceptionThrown()
+            classNode.getProperty('beans') != null
+    }
+
     /** A compilation of a test source alongside a stand-in for the testing support's trait. */
     private CompilationUnit unitTestCompilation(File spec) {
         def trait = new File(tempDir, 'src/test/groovy/org/grails/testing/GrailsUnitTest.groovy')
@@ -607,8 +883,8 @@ class GlobalGrailsClassInjectorTransformationSpec extends Specification {
 
         then: "the build fails, naming what to do, instead of dropping all three declarations"
             MultipleCompilationErrorsException e = thrown(MultipleCompilationErrorsException)
-            e.message.contains('not a bean(...), field(...) or method(...) declaration')
-            e.message.contains('must be one of those three')
+            e.message.contains('not a bean(...), field(...), method(...) or group(...) declaration')
+            e.message.contains('must be one of those four')
     }
 
     void "an if wrapped around beans is reported, since the beans inside it would register nothing"() {
@@ -659,7 +935,7 @@ class GlobalGrailsClassInjectorTransformationSpec extends Specification {
 
         then: "no leniency for being a descriptor - the severity must not depend on the class name"
             MultipleCompilationErrorsException e = thrown(MultipleCompilationErrorsException)
-            e.message.contains('not a bean(...), field(...) or method(...) declaration')
+            e.message.contains('not a bean(...), field(...), method(...) or group(...) declaration')
 
         and: "and the message names the way out for a beans property that genuinely is not the DSL"
             e.message.contains('rename it')

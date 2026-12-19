@@ -18,26 +18,43 @@
  */
 package org.apache.grails.core.aot
 
+import java.nio.file.Files
+import java.nio.file.Path
+import java.util.function.Function
+
+import org.codehaus.groovy.control.CompilationUnit
+import org.codehaus.groovy.control.CompilerConfiguration
+
 import org.springframework.aot.generate.DefaultGenerationContext
 import org.springframework.aot.generate.InMemoryGeneratedFiles
 import org.springframework.aot.generate.NameGenerator
 import org.springframework.aot.hint.MemberCategory
 import org.springframework.aot.hint.RuntimeHints
+import org.springframework.aot.hint.TypeReference
 import org.springframework.aot.hint.predicate.RuntimeHintsPredicates
 import org.springframework.beans.factory.BeanRegistrar
 import org.springframework.beans.factory.BeanRegistry
 import org.springframework.beans.factory.annotation.Autowired
 import org.springframework.beans.factory.annotation.Value
 import org.springframework.beans.factory.aot.BeanFactoryInitializationCode
+import org.springframework.beans.factory.aot.BeanRegistrationAotProcessor
+import org.springframework.beans.factory.support.AbstractBeanDefinition
 import org.springframework.beans.factory.support.BeanRegistryAdapter
 import org.springframework.beans.factory.support.GenericBeanDefinition
 import org.springframework.beans.factory.support.RootBeanDefinition
+import org.springframework.context.annotation.AnnotationConfigApplicationContext
+import org.springframework.context.annotation.Bean
+import org.springframework.context.annotation.Configuration
+import org.springframework.context.annotation.Import
 import org.springframework.context.support.GenericApplicationContext
 import org.springframework.scheduling.annotation.ProxyAsyncConfiguration
 import org.springframework.core.env.Environment
 import org.springframework.javapoet.ClassName
 import org.springframework.util.StopWatch
 import spock.lang.Specification
+
+import org.grails.compiler.beans.AutowireByName
+import org.grails.compiler.beans.AutowireByNameRegistrar
 
 /**
  * Covers the beans the framework declares being creatable and wirable in an image.
@@ -167,9 +184,228 @@ class BeanReflectionBeanFactoryInitializationAotProcessorSpec extends Specificat
             !registered(hints, InjectedFixture, MemberCategory.INVOKE_DECLARED_CONSTRUCTORS)
     }
 
+    void 'a factory-method product autowired by name gets setter reflection hints for concrete and interface-backed beans'() {
+        given:
+            AnnotationConfigApplicationContext aotContext = new AnnotationConfigApplicationContext()
+            aotContext.register(ByNameFactoryConfiguration)
+            aotContext.refreshForAotProcessing(new RuntimeHints())
+
+        when:
+            def contribution = new BeanReflectionBeanFactoryInitializationAotProcessor()
+                    .processAheadOfTime(aotContext.beanFactory)
+            def generation = new DefaultGenerationContext(
+                    new NameGenerator(ClassName.get('com.example', 'ByNameHints')), new InMemoryGeneratedFiles())
+            contribution.applyTo(generation, Mock(BeanFactoryInitializationCode))
+            def hints = generation.runtimeHints
+
+        then: 'unannotated setters on both concrete and interface-declared @AutowireByName factory products are registered'
+            RuntimeHintsPredicates.reflection().onMethodInvocation(UnannotatedSetterFixture, 'setCollaborator').test(hints)
+            RuntimeHintsPredicates.reflection().onMethodInvocation(DefaultInterfaceFixture, 'setCollaborator').test(hints)
+
+        cleanup:
+            aotContext.close()
+    }
+
+    void 'a plain factory-method definition with AUTOWIRE_BY_NAME gets setter reflection hints'() {
+        given:
+            context.registerBeanDefinition('byNameProduced', new RootBeanDefinition(ByNameFactoryFixture).tap {
+                factoryMethodName = 'create'
+                autowireMode = AbstractBeanDefinition.AUTOWIRE_BY_NAME
+            })
+
+        when:
+            def hints = hints()
+
+        then:
+            RuntimeHintsPredicates.reflection().onMethodInvocation(UnannotatedSetterFixture, 'setCollaborator').test(hints)
+            !registered(hints, UnannotatedSetterFixture, MemberCategory.INVOKE_DECLARED_CONSTRUCTORS)
+    }
+
+    void 'an anonymous by-name class registers both public setters and annotated members via binary-name TypeReference'() {
+        given:
+            InterfaceFixture anonymous = new InterfaceFixture() {
+                String dep
+
+                @Autowired
+                private String secondary
+
+                @Autowired
+                void injectExtra(String extra) {
+                }
+            }
+            Class<?> anonymousClass = anonymous.getClass()
+            RootBeanDefinition definition = new RootBeanDefinition(anonymousClass)
+            definition.autowireMode = AbstractBeanDefinition.AUTOWIRE_BY_NAME
+            definition.instanceSupplier = { anonymous }
+            context.registerBeanDefinition('anonymousByName', definition)
+
+        when:
+            def hints = hints()
+
+        then: 'binary-name TypeReference is used without throwing on null canonicalName'
+            anonymousClass.canonicalName == null
+            RuntimeHintsPredicates.reflection().onType(TypeReference.of(anonymousClass.name))
+                    .withMemberCategories(MemberCategory.INVOKE_PUBLIC_METHODS).test(hints)
+            hints.reflection().getTypeHint(TypeReference.of(anonymousClass.name))?.fields()?.any { it.name == 'secondary' }
+            hints.reflection().getTypeHint(TypeReference.of(anonymousClass.name))?.methods()?.any { it.name == 'injectExtra' }
+    }
+
+    void 'a hidden lambda bean class is skipped without throwing during reflection hint registration'() {
+        given:
+            Function<Object, Object> lambda = Function.identity()
+            Class<?> hiddenClass = lambda.getClass()
+            RootBeanDefinition definition = new RootBeanDefinition(hiddenClass)
+            definition.instanceSupplier = { lambda }
+            definition.setAttribute(BeanRegistrationAotProcessor.IGNORE_REGISTRATION_ATTRIBUTE, Boolean.TRUE)
+            context.registerBeanDefinition('hiddenLambda', definition)
+            context.registerBean('ordinary', DeclaredByClassFixture)
+
+        when:
+            def hints = hints()
+
+        then:
+            hiddenClass.isHidden()
+            registered(hints, DeclaredByClassFixture, MemberCategory.INVOKE_DECLARED_CONSTRUCTORS, MemberCategory.INVOKE_PUBLIC_METHODS)
+    }
+
     void 'a context with no beans contributes nothing'() {
         expect:
             new BeanReflectionBeanFactoryInitializationAotProcessor().processAheadOfTime(context.beanFactory) == null
+    }
+
+    void 'an optional target subtype with a missing method signature dependency does not break AOT reflection hints'() {
+        given:
+            Path classesDir = Files.createTempDirectory('aot-optional-linkage')
+            CompilerConfiguration compilerConfig = new CompilerConfiguration()
+            compilerConfig.targetDirectory = classesDir.toFile()
+            CompilationUnit unit = new CompilationUnit(compilerConfig, null, new GroovyClassLoader(getClass().classLoader))
+            unit.addSource('OptionalLinkage.groovy', '''
+                package example.optional
+
+                import org.grails.compiler.beans.AutowireByName
+                import org.grails.compiler.beans.AutowireByNameRegistrar
+                import org.springframework.context.annotation.Bean
+                import org.springframework.context.annotation.Configuration
+                import org.springframework.context.annotation.Import
+
+                class Unavailable {
+                }
+
+                interface ServiceApi {
+                }
+
+                class OptionalService implements ServiceApi {
+                    Unavailable read() { null }
+                }
+
+                class RealService implements ServiceApi {
+                    String collaborator
+                    void setCollaborator(String collaborator) { this.collaborator = collaborator }
+                }
+
+                @Configuration(proxyBeanMethods = false)
+                @Import(AutowireByNameRegistrar)
+                class OptionalLinkageConfig {
+                    @Bean
+                    @AutowireByName(targetTypeNames = ['example.optional.OptionalService', 'example.optional.RealService'])
+                    ServiceApi service() {
+                        new RealService()
+                    }
+                }
+            ''')
+            unit.compile()
+            Files.delete(classesDir.resolve('example/optional/Unavailable.class'))
+            URLClassLoader runtimeLoader = new URLClassLoader([classesDir.toUri().toURL()] as URL[], getClass().classLoader)
+            Class<?> configClass = runtimeLoader.loadClass('example.optional.OptionalLinkageConfig')
+            Class<?> realServiceClass = runtimeLoader.loadClass('example.optional.RealService')
+            AnnotationConfigApplicationContext aotContext = new AnnotationConfigApplicationContext()
+            aotContext.classLoader = runtimeLoader
+            aotContext.register(configClass)
+            aotContext.refresh()
+
+        when:
+            def contribution = new BeanReflectionBeanFactoryInitializationAotProcessor()
+                    .processAheadOfTime(aotContext.beanFactory)
+            def generation = new DefaultGenerationContext(
+                    new NameGenerator(ClassName.get('example.optional', 'Test')), new InMemoryGeneratedFiles())
+            contribution.applyTo(generation, Mock(BeanFactoryInitializationCode))
+            RuntimeHints hints = generation.runtimeHints
+
+        then:
+            RuntimeHintsPredicates.reflection().onMethodInvocation(realServiceClass, 'setCollaborator').test(hints)
+
+        cleanup:
+            aotContext?.close()
+            runtimeLoader?.close()
+            classesDir?.toFile()?.deleteDir()
+    }
+
+    void 'an optional nested subtype whose enclosing class has an unavailable dependency does not break AOT reflection hints'() {
+        given:
+            Path classesDir = Files.createTempDirectory('aot-enclosing-linkage')
+            CompilerConfiguration compilerConfig = new CompilerConfiguration()
+            compilerConfig.targetDirectory = classesDir.toFile()
+            CompilationUnit unit = new CompilationUnit(compilerConfig, null, new GroovyClassLoader(getClass().classLoader))
+            unit.addSource('EnclosingLinkage.groovy', '''
+                package example.enclosing
+
+                import grails.compiler.beans.GrailsBeans
+                import org.springframework.boot.autoconfigure.AutoConfiguration
+
+                class Unavailable {
+                }
+
+                interface ServiceApi {
+                }
+
+                class Outer extends Unavailable {
+                    static class OptionalService implements ServiceApi {
+                    }
+                }
+
+                class RealService implements ServiceApi {
+                    String collaborator
+                    void setCollaborator(String collaborator) { this.collaborator = collaborator }
+                }
+
+                @GrailsBeans
+                @AutoConfiguration
+                class EnclosingLinkageBeans {
+                    def beans = {
+                        bean('service', ServiceApi).autowireByName() {
+                            if (Boolean.getBoolean('useOptionalEnclosingService')) {
+                                return new Outer.OptionalService()
+                            }
+                            new RealService()
+                        }
+                    }
+                }
+            ''')
+            unit.compile()
+            Files.delete(classesDir.resolve('example/enclosing/Unavailable.class'))
+            URLClassLoader runtimeLoader = new URLClassLoader([classesDir.toUri().toURL()] as URL[], getClass().classLoader)
+            Class<?> configClass = runtimeLoader.loadClass('example.enclosing.EnclosingLinkageBeans')
+            Class<?> realServiceClass = runtimeLoader.loadClass('example.enclosing.RealService')
+            AnnotationConfigApplicationContext aotContext = new AnnotationConfigApplicationContext()
+            aotContext.classLoader = runtimeLoader
+            aotContext.register(configClass)
+            aotContext.refresh()
+
+        when:
+            def contribution = new BeanReflectionBeanFactoryInitializationAotProcessor()
+                    .processAheadOfTime(aotContext.beanFactory)
+            def generation = new DefaultGenerationContext(
+                    new NameGenerator(ClassName.get('example.enclosing', 'Test')), new InMemoryGeneratedFiles())
+            contribution.applyTo(generation, Mock(BeanFactoryInitializationCode))
+            RuntimeHints hints = generation.runtimeHints
+
+        then:
+            RuntimeHintsPredicates.reflection().onMethodInvocation(realServiceClass, 'setCollaborator').test(hints)
+
+        cleanup:
+            aotContext?.close()
+            runtimeLoader?.close()
+            classesDir?.toFile()?.deleteDir()
     }
 
     static class FixtureRegistrar implements BeanRegistrar {
@@ -221,6 +457,51 @@ class BeanReflectionBeanFactoryInitializationAotProcessorSpec extends Specificat
         @Autowired
         protected void setEnvironment(Environment environment) {
             this.environment = environment
+        }
+    }
+
+    @Configuration(proxyBeanMethods = false)
+    @Import(AutowireByNameRegistrar)
+    static class ByNameFactoryConfiguration {
+
+        @Bean
+        @AutowireByName
+        UnannotatedSetterFixture concreteProduct() {
+            new UnannotatedSetterFixture()
+        }
+
+        @Bean
+        @AutowireByName(targetTypes = DefaultInterfaceFixture)
+        InterfaceFixture interfaceProduct() {
+            new DefaultInterfaceFixture()
+        }
+    }
+
+    static class ByNameFactoryFixture {
+
+        static UnannotatedSetterFixture create() {
+            new UnannotatedSetterFixture()
+        }
+    }
+
+    static class UnannotatedSetterFixture {
+
+        String collaborator
+
+        void setCollaborator(String collaborator) {
+            this.collaborator = collaborator
+        }
+    }
+
+    interface InterfaceFixture {
+    }
+
+    static class DefaultInterfaceFixture implements InterfaceFixture {
+
+        String collaborator
+
+        void setCollaborator(String collaborator) {
+            this.collaborator = collaborator
         }
     }
 }

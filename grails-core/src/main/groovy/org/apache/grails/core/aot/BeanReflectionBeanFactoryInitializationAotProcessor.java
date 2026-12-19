@@ -20,6 +20,9 @@ package org.apache.grails.core.aot;
 
 import java.lang.annotation.Annotation;
 import java.lang.reflect.AnnotatedElement;
+import java.lang.reflect.Field;
+import java.lang.reflect.Method;
+import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -34,6 +37,7 @@ import org.jspecify.annotations.Nullable;
 import org.springframework.aot.hint.ExecutableMode;
 import org.springframework.aot.hint.MemberCategory;
 import org.springframework.aot.hint.ReflectionHints;
+import org.springframework.aot.hint.TypeReference;
 import org.springframework.beans.factory.NoSuchBeanDefinitionException;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
@@ -46,6 +50,8 @@ import org.springframework.beans.factory.support.AbstractBeanDefinition;
 import org.springframework.core.annotation.AnnotatedElementUtils;
 import org.springframework.util.ClassUtils;
 import org.springframework.util.ReflectionUtils;
+
+import org.grails.compiler.beans.AutowireByNameBeanRegistrationAotProcessor;
 
 /**
  * Registers what Spring reaches reflectively when it creates and wires the beans the framework declares.
@@ -120,23 +126,36 @@ public class BeanReflectionBeanFactoryInitializationAotProcessor implements Bean
             }
             Class<?> beanClass;
             int access;
+            boolean autowiredByProperty = isAutowiredByProperty(beanDefinition);
             if (beanDefinition.getFactoryMethodName() != null) {
                 beanClass = productOf(beanFactory, name);
-                access = INJECTED;
+                access = autowiredByProperty ? WIRED : INJECTED;
             }
             else {
                 beanClass = beanClassOf(beanDefinition, beanFactory.getBeanClassLoader());
                 access = (beanDefinition.getInstanceSupplier() == null) ? CREATED : WIRED;
             }
-            if (beanClass == null) {
-                continue;
+            if (beanClass != null) {
+                if (beanClass.getName().startsWith(SPRING_PACKAGE) &&
+                        !isLeftOutOfGeneration(beanDefinition) && !autowiredByProperty) {
+                    access = INJECTED;
+                }
+                beanClasses.merge(beanClass, access, Math::max);
             }
-            if (beanClass.getName().startsWith(SPRING_PACKAGE) && !isLeftOutOfGeneration(beanDefinition)) {
-                access = INJECTED;
+            if (autowiredByProperty) {
+                for (Class<?> targetType : AutowireByNameBeanRegistrationAotProcessor.targetTypesOf(
+                        beanFactory, name, beanDefinition)) {
+                    beanClasses.merge(targetType, WIRED, Math::max);
+                }
             }
-            beanClasses.merge(beanClass, access, Math::max);
         }
         return beanClasses;
+    }
+
+    private static boolean isAutowiredByProperty(AbstractBeanDefinition beanDefinition) {
+        int autowireMode = beanDefinition.getAutowireMode();
+        return autowireMode == AbstractBeanDefinition.AUTOWIRE_BY_NAME ||
+                autowireMode == AbstractBeanDefinition.AUTOWIRE_BY_TYPE;
     }
 
     /** A registrar's bean: the generated code does not create it, and the registrar declares it again. */
@@ -177,21 +196,90 @@ public class BeanReflectionBeanFactoryInitializationAotProcessor implements Bean
     }
 
     private static void register(ReflectionHints reflection, Class<?> beanClass, int access) {
+        TypeReference typeReference = typeReferenceOf(beanClass);
+        if (typeReference == null) {
+            return;
+        }
         if (access == CREATED) {
-            reflection.registerType(beanClass, MemberCategory.INVOKE_DECLARED_CONSTRUCTORS,
+            reflection.registerType(typeReference, MemberCategory.INVOKE_DECLARED_CONSTRUCTORS,
                     MemberCategory.INVOKE_PUBLIC_METHODS);
         }
         else if (access == WIRED) {
-            reflection.registerType(beanClass, MemberCategory.INVOKE_PUBLIC_METHODS);
+            reflection.registerType(typeReference, MemberCategory.INVOKE_PUBLIC_METHODS);
         }
         try {
-            ReflectionUtils.doWithMethods(beanClass, method -> reflection.registerMethod(method, ExecutableMode.INVOKE),
-                    BeanReflectionBeanFactoryInitializationAotProcessor::isInjectionPoint);
-            ReflectionUtils.doWithFields(beanClass, reflection::registerField,
+            ReflectionUtils.doWithMethods(beanClass, method -> registerMethod(reflection, method),
                     BeanReflectionBeanFactoryInitializationAotProcessor::isInjectionPoint);
         }
+        catch (LinkageError | RuntimeException ex) {
+            if (!isLinkageFailure(ex)) {
+                throw ex;
+            }
+        }
+        try {
+            ReflectionUtils.doWithFields(beanClass, field -> registerField(reflection, field),
+                    BeanReflectionBeanFactoryInitializationAotProcessor::isInjectionPoint);
+        }
+        catch (LinkageError | RuntimeException ex) {
+            if (!isLinkageFailure(ex)) {
+                throw ex;
+            }
+        }
+    }
+
+    private static boolean isLinkageFailure(Throwable ex) {
+        for (Throwable current = ex; current != null; current = current.getCause()) {
+            if (current instanceof LinkageError || current instanceof TypeNotPresentException) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    @Nullable
+    private static TypeReference typeReferenceOf(Class<?> type) {
+        try {
+            Class<?> component = type;
+            while (component.isArray()) {
+                component = component.getComponentType();
+            }
+            if (component.isHidden()) {
+                return null;
+            }
+            if (type.getCanonicalName() != null) {
+                return TypeReference.of(type);
+            }
+            if (type.isArray()) {
+                return null;
+            }
+            return TypeReference.of(type.getName());
+        }
         catch (LinkageError ex) {
-            // a member naming a class that is absent here cannot be injected here either
+            return null;
+        }
+    }
+
+    private static void registerMethod(ReflectionHints reflection, Method method) {
+        TypeReference declaringType = typeReferenceOf(method.getDeclaringClass());
+        if (declaringType == null) {
+            return;
+        }
+        List<TypeReference> parameterTypes = new ArrayList<>(method.getParameterCount());
+        for (Class<?> parameterType : method.getParameterTypes()) {
+            TypeReference parameterReference = typeReferenceOf(parameterType);
+            if (parameterReference == null) {
+                return;
+            }
+            parameterTypes.add(parameterReference);
+        }
+        reflection.registerType(declaringType,
+                hint -> hint.withMethod(method.getName(), parameterTypes, ExecutableMode.INVOKE));
+    }
+
+    private static void registerField(ReflectionHints reflection, Field field) {
+        TypeReference declaringType = typeReferenceOf(field.getDeclaringClass());
+        if (declaringType != null) {
+            reflection.registerType(declaringType, hint -> hint.withField(field.getName()));
         }
     }
 

@@ -32,6 +32,7 @@ import java.util.Collections;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -136,7 +137,8 @@ import grails.compiler.beans.GrailsBeans;
  * {@code .conditionalOnMissingBeanName(...)} (backs off by this bean's own name, set
  * automatically), {@code .primary()}, {@code .lazy()},
  * {@code .scope("name")}, {@code .staticMethod()} (a static factory method, for
- * {@code BeanFactoryPostProcessor}/{@code BeanPostProcessor} beans), and (repeatably)
+ * {@code BeanFactoryPostProcessor}/{@code BeanPostProcessor} beans), {@code .autowireByName()}
+ * (the bean's properties filled by name after construction, as a Grails service's are), and (repeatably)
  * {@code .annotate(AnnotationType[, attr: value, ...])}. Synthesises a public method, returning
  * the declared type, annotated {@code @org.springframework.context.annotation.Bean("name")} plus
  * whichever qualifiers were chained. Its parameters are always the DSL closure's own, annotations
@@ -148,7 +150,9 @@ import grails.compiler.beans.GrailsBeans;
  * member, and falls back to a synthesized {@code <type>$N} name otherwise (a non-identifier name
  * like {@code "my-service"}, a reserved keyword, or a collision - a bean named {@code toString}
  * never overrides {@code Object.toString()}) - Spring resolves the bean by its {@code @Bean("name")}
- * value either way, never by the method name. One bean name may be declared by several
+ * value either way, never by the method name. The type may be left out - {@code bean("name") { ... }}
+ * or {@code bean { ... }} - when the body ends in a {@code new ...} expression, which then supplies it,
+ * type arguments included; the bean name is derived from it when none is given. One bean name may be declared by several
  * {@code bean(...)} statements when every declaration carries its own discriminating condition
  * (see {@link #validateSharedBeanNames}).</li>
  * <li>{@code field(["name", ] Type)}, optionally chained with {@code .value(...)} (config
@@ -225,11 +229,12 @@ public class GrailsBeansASTTransformation implements ASTTransformation, Compilat
     private static final String TYPE_ARGUMENTS_CALL = "typeArguments";
     private static final String ALIASES_CALL = "aliases";
     private static final String CONDITIONAL_ON_GRAILS_ENV_CALL = "conditionalOnGrailsEnv";
+    private static final String AUTOWIRE_BY_NAME_CALL = "autowireByName";
     private static final Set<String> BEAN_QUALIFIER_CALL_NAMES = Set.of(
             CONDITIONAL_ON_BEAN_CALL, CONDITIONAL_ON_MISSING_BEAN_CALL, CONDITIONAL_ON_MISSING_BEAN_NAME_CALL,
             CONDITIONAL_ON_PROPERTY_CALL, CONDITIONAL_ON_EXPRESSION_CALL, CONDITIONAL_ON_CLASS_CALL,
             PRIMARY_CALL, LAZY_CALL, SCOPE_CALL, STATIC_METHOD_CALL,
-            ANNOTATE_CALL, TYPE_ARGUMENTS_CALL, CONDITIONAL_ON_GRAILS_ENV_CALL, ALIASES_CALL);
+            ANNOTATE_CALL, TYPE_ARGUMENTS_CALL, CONDITIONAL_ON_GRAILS_ENV_CALL, ALIASES_CALL, AUTOWIRE_BY_NAME_CALL);
     // field(...) and method(...) declare plain class members, not beans - bean-specific
     // qualifiers don't apply; .value(...) (@Value config injection) is field-only.
     private static final Set<String> FIELD_QUALIFIER_CALL_NAMES = Set.of(ANNOTATE_CALL, VALUE_CALL, TYPE_ARGUMENTS_CALL);
@@ -914,11 +919,26 @@ public class GrailsBeansASTTransformation implements ASTTransformation, Compilat
         if (namesImplementation(args)) {
             args = withoutImplementation(args);
         }
-        if (args.isEmpty() || args.size() > 2 || !(args.get(args.size() - 1) instanceof ClassExpression)) {
+        String name;
+        if (namesNoType(args, declaringClass)) {
+            List<Expression> outerArgs = flatten(outerCall.getArguments());
+            Expression last = outerArgs.isEmpty() ? null : outerArgs.get(outerArgs.size() - 1);
+            ConstructorCallExpression construction = last instanceof ClosureExpression ?
+                    constructionEndingBody((ClosureExpression) last) : null;
+            if (!args.isEmpty()) {
+                name = resolveStringConstant(args.get(0), declaringClass);
+            }
+            else if (construction != null) {
+                name = decapitalize(simpleName(writtenType(construction)));
+            }
+            else {
+                return null;
+            }
+        }
+        else if (args.isEmpty() || args.size() > 2 || !(args.get(args.size() - 1) instanceof ClassExpression)) {
             return null;
         }
-        String name;
-        if (args.size() == 1) {
+        else if (args.size() == 1) {
             name = decapitalize(simpleName(((ClassExpression) args.get(0)).getType()));
         }
         else {
@@ -1309,6 +1329,19 @@ public class GrailsBeansASTTransformation implements ASTTransformation, Compilat
             baseArgs = baseArgs.subList(0, baseArgs.size() - 1);
         }
 
+        // bean("name") { new Type(...) } and bean { new Type(...) } leave the type to the construction
+        // the body ends in. It is read here and handed on as the type literal the author would
+        // otherwise have written, so that naming, validation and type argument inference below see
+        // exactly what they see for bean("name", Type) { new Type(...) }.
+        if (namesNoType(baseArgs, declaringClass)) {
+            ClassExpression constructedType = typeFromConstruction(baseArgs, factory, baseCall, source, declaringClass);
+            if (constructedType == null) {
+                return;
+            }
+            baseArgs = new ArrayList<>(baseArgs);
+            baseArgs.add(constructedType);
+        }
+
         TypeAndName typeAndName = parseNameAndType(baseArgs, baseCall, source, BEAN_CALL, false, true, declaringClass);
         if (typeAndName == null) {
             return;
@@ -1412,6 +1445,15 @@ public class GrailsBeansASTTransformation implements ASTTransformation, Compilat
         if (!rehomeAnonymousInnerClasses(beanMethod, classNode, Modifier.isStatic(beanMethod.getModifiers()),
                 typeAndName.name, source)) {
             return;
+        }
+
+        List<AnnotationNode> autowireByNameAnnotations = beanMethod.getAnnotations(AUTOWIRE_BY_NAME_TYPE);
+        if (!autowireByNameAnnotations.isEmpty()) {
+            List<ClassNode> targetTypes = constructsBean ?
+                    List.of(constructedType) :
+                    concreteConstructedTypesFromBody(factory, beanType);
+            attachAutowireByNameTargetTypes(autowireByNameAnnotations.get(0), beanType, targetTypes);
+            importAutowireByNameRegistrar(classNode);
         }
 
         classNode.addMethod(beanMethod);
@@ -2225,6 +2267,56 @@ public class GrailsBeansASTTransformation implements ASTTransformation, Compilat
      * returns null rather than guess.
      */
     private ClassNode constructedTypeFromBody(ClosureExpression factory) {
+        ConstructorCallExpression construction = constructionEndingBody(factory);
+        return construction == null ? null : writtenType(construction);
+    }
+
+    /**
+     * Collects every concrete subtype of {@code beanType} constructed anywhere inside a factory
+     * closure body for AOT setter-hint recording. Over-approximating across all control-flow paths
+     * (loops, {@code break}, {@code switch} fallthrough, {@code try}/{@code catch}, and nested
+     * closures) ensures no reachable concrete runtime target can miss its reflection hints.
+     */
+    private List<ClassNode> concreteConstructedTypesFromBody(ClosureExpression factory, ClassNode beanType) {
+        if (factory == null || factory.getCode() == null) {
+            return List.of();
+        }
+        Map<ClassNode, ClassNode> collected = new LinkedHashMap<>();
+        factory.getCode().visit(new CodeVisitorSupport() {
+            @Override
+            public void visitConstructorCallExpression(ConstructorCallExpression call) {
+                if (!call.isSuperCall() && !call.isThisCall()) {
+                    ClassNode type = call.getType();
+                    if (type != null && isSubtypeOf(type, beanType)) {
+                        collected.putIfAbsent(type.redirect(), type);
+                    }
+                }
+                super.visitConstructorCallExpression(call);
+            }
+        });
+        return new ArrayList<>(collected.values());
+    }
+
+    private void attachAutowireByNameTargetTypes(AnnotationNode annotation, ClassNode beanType,
+            List<ClassNode> concreteTypes) {
+        ListExpression targetNames = new ListExpression();
+        Set<ClassNode> seen = new LinkedHashSet<>();
+        for (ClassNode concreteType : concreteTypes) {
+            if (concreteType == null || concreteType.redirect().equals(beanType.redirect()) ||
+                    concreteType.isInterface() || Modifier.isAbstract(concreteType.getModifiers())) {
+                continue;
+            }
+            if (seen.add(concreteType.redirect())) {
+                targetNames.addExpression(new ConstantExpression(concreteType.getName()));
+            }
+        }
+        if (!targetNames.getExpressions().isEmpty()) {
+            annotation.setMember("targetTypeNames", targetNames);
+        }
+    }
+
+    /** The {@code new ...} expression a factory closure's body ends in, or null when it ends in anything else. */
+    private ConstructorCallExpression constructionEndingBody(ClosureExpression factory) {
         if (factory == null || !(factory.getCode() instanceof BlockStatement)) {
             return null;
         }
@@ -2240,7 +2332,69 @@ public class GrailsBeansASTTransformation implements ASTTransformation, Compilat
         else if (last instanceof ExpressionStatement) {
             expression = ((ExpressionStatement) last).getExpression();
         }
-        return expression instanceof ConstructorCallExpression ? expression.getType() : null;
+        return expression instanceof ConstructorCallExpression ? (ConstructorCallExpression) expression : null;
+    }
+
+    /**
+     * The type written after {@code new}: for an anonymous class, the type it extends or implements
+     * rather than the class the compiler generates for it.
+     */
+    private ClassNode writtenType(ConstructorCallExpression construction) {
+        ClassNode constructed = construction.getType();
+        if (!construction.isUsingAnonymousInnerClass()) {
+            return constructed;
+        }
+        ClassNode[] interfaces = constructed.getInterfaces();
+        return interfaces.length > 0 && ClassHelper.isObjectType(constructed.getSuperClass()) ?
+                interfaces[0] : constructed.getUnresolvedSuperClass();
+    }
+
+    /**
+     * Whether a {@code bean(...)} head leaves its type out: nothing at all ({@code bean { ... }}), or
+     * only a name ({@code bean("name") { ... }}). A single argument that is neither a type nor a
+     * String constant is not this form; it is left to {@link #parseNameAndType} to report as the
+     * malformed head it is.
+     */
+    private boolean namesNoType(List<Expression> args, ClassNode declaringClass) {
+        return args.isEmpty() || args.size() == 1 && !(args.get(0) instanceof ClassExpression) &&
+                resolveStringConstant(args.get(0), declaringClass) != null;
+    }
+
+    /**
+     * The type a {@code bean(...)} that names none declares: the one its body ends in constructing,
+     * as written after {@code new}. Its type arguments are not carried here; the declared type gets
+     * them from the same construction, by the inference every other bean gets.
+     *
+     * <p>An anonymous class declares the type it extends or implements, which is the only one its
+     * consumers can name. A diamond ({@code new Type<>()}) is refused: it asks for its type arguments
+     * to be inferred from the type being declared, which is the very thing being inferred from it, so
+     * the only answer is a raw bean type that no injection point naming the arguments would match.</p>
+     */
+    private ClassExpression typeFromConstruction(List<Expression> args, ClosureExpression factory,
+            MethodCallExpression call, SourceUnit source, ClassNode declaringClass) {
+        String head = args.isEmpty() ? BEAN_CALL :
+                BEAN_CALL + "(\"" + resolveStringConstant(args.get(0), declaringClass) + "\")";
+        String named = args.isEmpty() ? BEAN_CALL + "(SomeType)" :
+                BEAN_CALL + "(\"" + resolveStringConstant(args.get(0), declaringClass) + "\", SomeType)";
+        ConstructorCallExpression construction = constructionEndingBody(factory);
+        if (construction == null) {
+            addError(call, source, head + " { ... } names no type, so its body has to end in the construction " +
+                    "it declares, e.g. " + head + " { new SomeType() } - for a body that ends in anything else, " +
+                    "such as a factory method call, name the type: " + named + " { ... }");
+            return null;
+        }
+        ClassNode constructed = writtenType(construction);
+        if (constructed.getGenericsTypes() != null &&
+                constructed.getGenericsTypes().length == 0) {
+            String typeName = constructed.getNameWithoutPackage();
+            addError(construction, source, head + " { ... } takes its type from the construction, but new " +
+                    typeName + "<>() leaves the type arguments to be inferred from that type - write them " +
+                    "out, as in new " + typeName + "<String>(), or name the type: " + named + " { ... }");
+            return null;
+        }
+        ClassExpression type = new ClassExpression(constructed.getPlainNodeReference());
+        type.setSourcePosition(construction);
+        return type;
     }
 
     /**
@@ -2883,6 +3037,9 @@ public class GrailsBeansASTTransformation implements ASTTransformation, Compilat
         if (CONDITIONAL_ON_GRAILS_ENV_CALL.equals(name)) {
             return applyConditionalOnGrailsEnvQualifier(beanMethod, qualifierCall, args, source);
         }
+        if (AUTOWIRE_BY_NAME_CALL.equals(name)) {
+            return applyAutowireByNameQualifier(beanMethod, qualifierCall, args, source);
+        }
         return applyGenericAnnotation(beanMethod, qualifierCall, args, source);
     }
 
@@ -2993,6 +3150,68 @@ public class GrailsBeansASTTransformation implements ASTTransformation, Compilat
     /** {@code @Scope}'s attributes that name the scope; aliases of each other. */
     private static final Set<String> SCOPE_NAME_MEMBERS = Set.of("value", "scopeName");
 
+    private static final ClassNode AUTOWIRE_BY_NAME_TYPE = ClassHelper.make(AutowireByName.class);
+
+    /**
+     * {@code .autowireByName()}: the bean's properties are filled by name once it is constructed, as a
+     * Grails service's are - {@code def bookService} receives the bean named {@code bookService}.
+     *
+     * <p>Spring has one autowire mode per bean, and a {@code @Bean} method's parameters are resolved
+     * only in the constructor mode, so a bean autowired by name gets nothing for its factory method's
+     * parameters: Spring fails to create it. Refusing them here says so where it was written.</p>
+     */
+    private boolean applyAutowireByNameQualifier(MethodNode beanMethod, MethodCallExpression qualifierCall,
+            List<Expression> args, SourceUnit source) {
+        if (!args.isEmpty()) {
+            addError(qualifierCall, source, ".autowireByName() takes no arguments");
+            return false;
+        }
+        Parameter[] parameters = beanMethod.getParameters();
+        if (parameters.length > 0) {
+            addError(qualifierCall, source, ".autowireByName() fills the bean's properties after it is " +
+                    "constructed, and Spring resolves no factory method parameters for a bean autowired by " +
+                    "name, so its closure takes none - make " + parameters[0].getName() + " a property " +
+                    "of the bean, filled by name too, or drop .autowireByName() and pass it in");
+            return false;
+        }
+        return addAnnotationIfAbsent(beanMethod, qualifierCall, new AnnotationNode(AUTOWIRE_BY_NAME_TYPE), source);
+    }
+
+    /**
+     * Imports {@link AutowireByNameRegistrar} on the class a by-name bean's method lands on, adding it
+     * to an {@code @Import} the class already carries, since the annotation is not repeatable.
+     */
+    private void importAutowireByNameRegistrar(ClassNode host) {
+        ClassNode importType = ClassHelper.make(Import.class);
+        ClassNode registrarType = ClassHelper.make(AutowireByNameRegistrar.class);
+        List<AnnotationNode> imports = host.getAnnotations(importType);
+        if (imports.isEmpty()) {
+            AnnotationNode annotation = new AnnotationNode(importType);
+            annotation.setMember("value", new ClassExpression(registrarType));
+            host.addAnnotation(annotation);
+            return;
+        }
+        AnnotationNode annotation = imports.get(0);
+        Expression value = annotation.getMember("value");
+        ListExpression imported;
+        if (value instanceof ListExpression) {
+            imported = (ListExpression) value;
+        }
+        else {
+            imported = new ListExpression();
+            if (value != null) {
+                imported.addExpression(value);
+            }
+            annotation.setMember("value", imported);
+        }
+        for (Expression expression : imported.getExpressions()) {
+            if (expression instanceof ClassExpression && registrarType.equals(expression.getType())) {
+                return;
+            }
+        }
+        imported.addExpression(new ClassExpression(registrarType));
+    }
+
     /**
      * Compiles {@code .conditionalOnGrailsEnv("development"[, ...])} into {@code @ConditionalOnGrailsEnv}.
      *
@@ -3047,6 +3266,13 @@ public class GrailsBeansASTTransformation implements ASTTransformation, Compilat
                 target.getAnnotations(ClassHelper.make(Bean.class)).isEmpty()) {
             addError(qualifierCall, source, ".annotate(Bean, ...) applies to bean(...) declarations - " +
                     "field(...) and method(...) declare plain members, which Spring never reads as beans");
+            return false;
+        }
+
+        if (annotationType.getName().equals(AutowireByName.class.getName())) {
+            addError(qualifierCall, source, "use .autowireByName() instead of .annotate(AutowireByName) - " +
+                    ".autowireByName() verifies the bean closure takes no parameters and registers " +
+                    "AutowireByNameRegistrar");
             return false;
         }
 
