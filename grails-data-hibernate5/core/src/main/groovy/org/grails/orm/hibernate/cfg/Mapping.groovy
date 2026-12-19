@@ -210,13 +210,36 @@ class Mapping extends Entity<PropertyConfig> {
             Identity.configureExisting((Identity) identity, config)
             if (length instanceof Number) {
                 // a whole number from 1 to Integer.MAX_VALUE: a fraction, NaN or a value that does not fit an int is no length
-                double size = ((Number) length).doubleValue()
-                int whole = ((Number) length).intValue()
-                identityLength = size == whole && whole >= 1 ? Integer.valueOf(whole) : null
+                identityLength = wholeLength((Number) length)
             }
         }
         return this
     }
+    /**
+     * The length as an int, or null when it is not a whole number from 1 to {@link Integer#MAX_VALUE}. The value is checked
+     * as the exact decimal it is: a fraction too small for a double to show, such as 1.00000000000000000001, is a fraction.
+     */
+    private static Integer wholeLength(Number length) {
+        BigDecimal exact
+        if (length instanceof BigDecimal) {
+            exact = (BigDecimal) length
+        } else if (length instanceof BigInteger) {
+            exact = new BigDecimal((BigInteger) length)
+        } else {
+            double size = length.doubleValue()
+            if (Double.isNaN(size) || Double.isInfinite(size)) {
+                return null
+            }
+            exact = new BigDecimal(size)
+        }
+        try {
+            int whole = exact.intValueExact()
+            return whole >= 1 ? Integer.valueOf(whole) : null
+        } catch (ArithmeticException ignored) {
+            return null
+        }
+    }
+
     /**
      * Define the identity config
      * @param identityConfig The id config
