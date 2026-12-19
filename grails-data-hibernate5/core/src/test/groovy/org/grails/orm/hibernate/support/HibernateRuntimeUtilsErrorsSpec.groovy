@@ -23,6 +23,7 @@ import org.springframework.validation.ObjectError
 
 import grails.gorm.annotation.Entity
 import grails.gorm.tests.HibernateGormDatastoreSpec
+import org.grails.datastore.mapping.validation.PropagatedBindingFieldError
 import org.grails.datastore.mapping.validation.ValidationErrors
 
 class HibernateRuntimeUtilsErrorsSpec extends HibernateGormDatastoreSpec {
@@ -145,6 +146,36 @@ class HibernateRuntimeUtilsErrorsSpec extends HibernateGormDatastoreSpec {
         !invalid.validate()
         invalid.errors.errorCount == 1
         invalid.errors.getFieldError('name') != null
+    }
+
+    void 'setupErrorsProperty retains active propagated binding failures and drops stale or validation-imported ones'() {
+        given:
+        def child = new RuntimeUtilsErrorsRecord(name: 'Child')
+        child.errors.addError(new FieldError('child', 'name', 'bad', true, ['typeMismatch'] as String[], null, 'Invalid'))
+        def record = new RuntimeUtilsErrorsRecord(name: 'Parent')
+        def activePropagated = new PropagatedBindingFieldError(
+                'record', 'child.name', 'bad', true, ['typeMismatch'] as String[], null, 'Invalid',
+                child, 'name', null, false)
+        def importedPropagated = new PropagatedBindingFieldError(
+                'record', 'other.name', 'bad', false, ['typeMismatch'] as String[], null, 'Invalid',
+                child, 'name', null, true)
+        record.errors.addError(activePropagated)
+        record.errors.addError(importedPropagated)
+
+        when: 'child still has the binding failure'
+        def errorsWhileActive = HibernateRuntimeUtils.setupErrorsProperty(record)
+
+        then: 'only the non-imported active propagated error is retained intact'
+        errorsWhileActive.fieldErrors.size() == 1
+        errorsWhileActive.getFieldError('child.name').is(activePropagated)
+        errorsWhileActive.getFieldError('other.name') == null
+
+        when: 'child errors are cleared and setupErrorsProperty runs again'
+        child.clearErrors()
+        def errorsAfterFix = HibernateRuntimeUtils.setupErrorsProperty(record)
+
+        then: 'the stale propagated error is dropped'
+        !errorsAfterFix.hasErrors()
     }
 }
 

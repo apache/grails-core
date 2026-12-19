@@ -529,7 +529,7 @@ abstract class TraceNativeMetadataTask extends DefaultTask {
             }
             Matcher value = VALUE.matcher(tag)
             Matcher type = TYPE.matcher(tag)
-            // The first word only: the fields plugin renders a decimal property as type="number decimal".
+            // The first word only: before Grails 9 the fields plugin rendered a decimal property as type="number decimal".
             String kind = type.find() ? type.group(1).trim().toLowerCase(Locale.ROOT).split(/\s+/)[0] : 'text'
             if (kind in ['submit', 'button', 'reset', 'image', 'file']) {
                 continue

@@ -22,13 +22,20 @@ import spock.lang.Specification
 
 import org.springframework.context.ApplicationContext
 import org.springframework.context.support.StaticApplicationContext
+import org.springframework.validation.BindingResult
+import org.springframework.validation.Errors
 
 import grails.config.Settings
 import grails.core.DefaultGrailsApplication
 import grails.core.GrailsApplication
 import grails.databinding.CollectionDataBindingSource
 import grails.databinding.DataBinder
+import grails.databinding.DataBindingSource
 import grails.databinding.SimpleMapDataBindingSource
+import grails.databinding.converters.ValueConverter
+import grails.databinding.errors.BindingError
+import grails.databinding.events.DataBindingListener
+import grails.databinding.events.DataBindingListenerAdapter
 import grails.util.Holders
 import grails.web.mime.MimeTypeResolver
 import org.grails.config.PropertySourcesConfig
@@ -356,6 +363,470 @@ class DataBindingUtilsSpec extends Specification {
         secondContext.close()
     }
 
+    void 'test indexed binding error on a target without an errors property returns a BindingResult'() {
+        given:
+        def target = new PlainIndexedCommand()
+
+        when:
+        def bindingResult = DataBindingUtils.bindObjectToInstance(
+                target, ['amounts[0]': 'abc', note: 'saved'], ['amounts', 'note'], [], null)
+
+        then:
+        bindingResult != null
+        bindingResult.hasFieldErrors('amounts[0]')
+        target.note == 'saved'
+    }
+
+    void 'test indexed binding error on a target with an errors property records a field error and continues binding'() {
+        given:
+        def target = new ErrorAwareIndexedCommand()
+
+        when:
+        def bindingResult = DataBindingUtils.bindObjectToInstance(
+                target, ['amounts[0]': 'abc', note: 'saved'], ['amounts', 'note'], [], null)
+
+        then:
+        bindingResult == null
+        target.errors != null
+        target.errors.hasFieldErrors('amounts[0]')
+        target.note == 'saved'
+    }
+
+    void 'test nested plain bean indexed binding error propagates to a validation-aware parent with nested property path'() {
+        given:
+        def parent = new ErrorAwareParentCommand()
+
+        when:
+        def bindingResult = DataBindingUtils.bindObjectToInstance(
+                parent,
+                [child: ['amounts[0]': 'abc', note: 'saved']],
+                ['child.amounts', 'child.note'],
+                [],
+                null)
+
+        then:
+        bindingResult == null
+        parent.child.note == 'saved'
+        parent.errors != null
+        parent.errors.hasErrors()
+        parent.errors.hasFieldErrors('child.amounts[0]')
+    }
+
+    void 'test nested plain bean indexed binding error propagates to a plain parent BindingResult'() {
+        given:
+        def parent = new PlainParentCommand()
+
+        when:
+        def bindingResult = DataBindingUtils.bindObjectToInstance(
+                parent,
+                [child: ['amounts[0]': 'abc', note: 'saved']],
+                ['child.amounts', 'child.note'],
+                [],
+                null)
+
+        then:
+        parent.child.note == 'saved'
+        bindingResult != null
+        bindingResult.hasFieldErrors('child.amounts[0]')
+    }
+
+    void 'test nested plain bean in a collection propagates indexed binding error with indexed path'() {
+        given:
+        def parent = new ErrorAwareParentCommand()
+
+        when:
+        def bindingResult = DataBindingUtils.bindObjectToInstance(
+                parent,
+                ['children[0]': ['amounts[0]': 'abc', note: 'saved']],
+                ['children.amounts', 'children.note'],
+                [],
+                null)
+
+        then:
+        bindingResult == null
+        parent.children[0].note == 'saved'
+        parent.errors != null
+        parent.errors.hasFieldErrors('children[0].amounts[0]')
+    }
+
+    void 'test custom GrailsWebDataBinder five-argument bind override runs for targets with and without errors property'() {
+        given:
+        def fiveArgInvocations = []
+        def customBinder = new GrailsWebDataBinder(null) {
+            @Override
+            void bind(obj, DataBindingSource source, String filter, List whiteList, List blackList) {
+                fiveArgInvocations << obj.getClass().simpleName
+                super.bind(obj, source, filter, whiteList, blackList)
+            }
+        }
+        def context = createContext([(DataBindingUtils.DATA_BINDER_BEAN_NAME): customBinder])
+        def application = Stub(GrailsApplication) {
+            getMainContext() >> context
+            getMappingContext() >> Stub(MappingContext)
+        }
+        Holders.setGrailsApplication(application)
+        def plainTarget = new PlainIndexedCommand()
+        def errorAwareTarget = new ErrorAwareIndexedCommand()
+
+        when:
+        def plainResult = DataBindingUtils.bindObjectToInstance(
+                plainTarget, ['amounts[0]': 'abc', note: 'plain'], ['amounts', 'note'], [], null)
+        def errorAwareResult = DataBindingUtils.bindObjectToInstance(
+                errorAwareTarget, ['amounts[0]': 'abc', note: 'aware'], ['amounts', 'note'], [], null)
+
+        then:
+        fiveArgInvocations == ['PlainIndexedCommand', 'ErrorAwareIndexedCommand']
+        plainResult != null
+        plainResult.hasFieldErrors('amounts[0]')
+        plainTarget.note == 'plain'
+        errorAwareResult == null
+        errorAwareTarget.errors.hasFieldErrors('amounts[0]')
+        errorAwareTarget.note == 'aware'
+
+        cleanup:
+        context.close()
+    }
+
+    void 'test resolving nested error codes for staged collection elements does not duplicate list items'() {
+        given:
+        def parent = new PlainChildListParentCommand()
+
+        when:
+        def bindingResult = DataBindingUtils.bindObjectToInstance(
+                parent,
+                [children: [[amount: 'abc', note: 'saved']]],
+                ['children.amount', 'children.note'],
+                [],
+                null)
+
+        then:
+        parent.children.size() == 1
+        parent.children[0].note == 'saved'
+        parent.children[0].amount == null
+        bindingResult != null
+        bindingResult.hasFieldErrors('children[0].amount')
+    }
+
+    void 'test independent reentrant bind inside a listener does not contaminate outer binding result'() {
+        given:
+        def childResult = null
+        def binder = new GrailsWebDataBinder(null)
+        binder.listeners << new DataBindingListenerAdapter() {
+            @Override
+            boolean supports(Class<?> clazz) {
+                clazz == ErrorAwareParentCommand
+            }
+
+            @Override
+            Boolean beforeBinding(Object target, Object errors) {
+                childResult = DataBindingUtils.bindObjectToInstance(
+                        new PlainChildCommand(), [amount: 'abc'], ['amount'], [], null)
+                true
+            }
+        }
+        def context = createContext([(DataBindingUtils.DATA_BINDER_BEAN_NAME): binder])
+        def application = Stub(GrailsApplication) {
+            getMainContext() >> context
+            getMappingContext() >> Stub(MappingContext)
+        }
+        Holders.setGrailsApplication(application)
+        def parent = new ErrorAwareParentCommand()
+
+        when:
+        def parentResult = DataBindingUtils.bindObjectToInstance(
+                parent, [note: 'saved'], ['note'], [], null)
+
+        then:
+        parent.note == 'saved'
+        parentResult == null
+        parent.errors == null || !parent.errors.hasErrors()
+        childResult != null
+        childResult.hasFieldErrors('amount')
+
+        cleanup:
+        context.close()
+    }
+
+    void 'test independent reentrant two-arg bind inside a property listener or converter does not contaminate outer result'() {
+        given:
+        def binder = new GrailsWebDataBinder(null)
+        def listenerChild = new PlainChildCommand()
+        def converterChild = new PlainChildCommand()
+        binder.listeners << new DataBindingListenerAdapter() {
+            @Override
+            boolean supports(Class<?> clazz) {
+                clazz == ErrorAwareParentCommand
+            }
+
+            @Override
+            Boolean beforeBinding(Object target, String propertyName, Object value, Object errors) {
+                if (propertyName == 'note') {
+                    binder.bind(listenerChild, new SimpleMapDataBindingSource([amount: 'abc']))
+                }
+                true
+            }
+        }
+        binder.registerConverter(new ValueConverter() {
+            @Override
+            boolean canConvert(Object value) {
+                value instanceof String && value == 'trigger-converter'
+            }
+
+            @Override
+            Object convert(Object value) {
+                binder.bind(converterChild, new SimpleMapDataBindingSource([amount: 'xyz']))
+                42.5G
+            }
+
+            @Override
+            Class<?> getTargetType() {
+                BigDecimal
+            }
+        })
+        def context = createContext([(DataBindingUtils.DATA_BINDER_BEAN_NAME): binder])
+        def application = Stub(GrailsApplication) {
+            getMainContext() >> context
+            getMappingContext() >> Stub(MappingContext)
+        }
+        Holders.setGrailsApplication(application)
+        def parent = new ErrorAwareParentCommand()
+
+        when:
+        def parentResult = DataBindingUtils.bindObjectToInstance(
+                parent, [note: 'saved', amount: 'trigger-converter'], ['note', 'amount'], [], null)
+
+        then:
+        parent.note == 'saved'
+        parent.amount == 42.5G
+        parentResult == null
+        parent.errors == null || !parent.errors.hasErrors()
+        listenerChild.amount == null
+        converterChild.amount == null
+
+        cleanup:
+        context.close()
+    }
+
+    void 'test failed indexed conversion does not auto-grow a blank list element'() {
+        given:
+        def parent = new PlainChildListParentCommand()
+
+        when:
+        def bindingResult = DataBindingUtils.bindObjectToInstance(
+                parent,
+                ['children[0]': 'oops', note: 'saved'],
+                ['children', 'note'],
+                [],
+                null)
+
+        then:
+        parent.children.isEmpty()
+        parent.note == 'saved'
+        bindingResult != null
+        bindingResult.hasFieldErrors('children[0]')
+    }
+
+    void 'test custom GrailsWebDataBinder six-argument bind override runs for direct and nested short bind overloads'() {
+        given:
+        def customBinder = new GrailsWebDataBinder(null) {
+            @Override
+            void bind(object, DataBindingSource source, String filter, List whiteList, List blackList, DataBindingListener listener) {
+                List effectiveBlackList = blackList != null ? new ArrayList(blackList) : []
+                if (object instanceof WhitelistedChildCommand) {
+                    effectiveBlackList << 'note'
+                }
+                super.bind(object, source, filter, whiteList, effectiveBlackList, listener)
+            }
+        }
+        def context = createContext([(DataBindingUtils.DATA_BINDER_BEAN_NAME): customBinder])
+        def application = Stub(GrailsApplication) {
+            getMainContext() >> context
+            getMappingContext() >> Stub(MappingContext)
+        }
+        Holders.setGrailsApplication(application)
+        def directChild = new WhitelistedChildCommand(note: 'original')
+        def parent = new WhitelistedChildParentCommand(child: new WhitelistedChildCommand(note: 'original'))
+
+        when:
+        customBinder.bind(directChild, new SimpleMapDataBindingSource([note: 'changed', amount: '10']))
+        DataBindingUtils.bindObjectToInstance(
+                parent,
+                [child: [note: 'changed', amount: '12.5']],
+                ['child.note', 'child.amount'],
+                [],
+                null)
+
+        then:
+        directChild.note == 'original'
+        directChild.amount == 10
+        parent.child.note == 'original'
+        parent.child.amount == 12.5
+
+        cleanup:
+        context.close()
+    }
+
+    void 'test independent short bind inside a six-argument subclass override does not contaminate parent'() {
+        given:
+        def auxBefore = new WhitelistedChildCommand()
+        def auxAfter = new WhitelistedChildCommand()
+        def customBinder = new GrailsWebDataBinder(null) {
+            @Override
+            void bind(object, DataBindingSource source, String filter, List whiteList, List blackList, DataBindingListener listener) {
+                if (object instanceof WhitelistedChildCommand && !object.is(auxBefore) && !object.is(auxAfter)) {
+                    bind(auxBefore, new SimpleMapDataBindingSource([amount: 'bad-before']))
+                    super.bind(object, source, filter, whiteList, blackList, listener)
+                    bind(auxAfter, new SimpleMapDataBindingSource([amount: 'bad-after']))
+                    return
+                }
+                super.bind(object, source, filter, whiteList, blackList, listener)
+            }
+        }
+        def context = createContext([(DataBindingUtils.DATA_BINDER_BEAN_NAME): customBinder])
+        def application = Stub(GrailsApplication) {
+            getMainContext() >> context
+            getMappingContext() >> Stub(MappingContext)
+        }
+        Holders.setGrailsApplication(application)
+        def parent = new ErrorAwareWhitelistedChildParentCommand(child: new WhitelistedChildCommand())
+
+        when:
+        def result = DataBindingUtils.bindObjectToInstance(
+                parent,
+                [child: [amount: '42']],
+                ['child.amount'],
+                [],
+                null)
+
+        then:
+        parent.child.amount == 42
+        result == null
+        parent.errors == null || !parent.errors.hasErrors()
+        auxBefore.amount == null
+        auxAfter.amount == null
+
+        cleanup:
+        context.close()
+    }
+
+    void 'test quoted map key indexed conversion failure is stored under canonical field name'() {
+        given:
+        def command = new ErrorAwareMapCommand()
+
+        when:
+        DataBindingUtils.bindObjectToInstance(command, ["amounts['a']": 'abc'], ['amounts'], [], null)
+
+        then:
+        command.amounts['a'] == 7
+        command.errors != null
+        command.errors.getFieldError('amounts[a]')?.bindingFailure
+        command.errors.getFieldError("amounts['a']")?.bindingFailure
+        command.errors.getFieldError('amounts[a]').field == 'amounts[a]'
+    }
+
+    void 'test indexed conversion failure on an error-aware child propagates to an error-aware parent while keeping child error'() {
+        given:
+        def parent = new ErrorAwareChildParentCommand(child: new ErrorAwareIndexedChildCommand())
+
+        when:
+        DataBindingUtils.bindObjectToInstance(parent, [child: ['counts[0]': 'abc']], ['child.counts'], [], null)
+
+        then:
+        parent.errors != null
+        parent.errors.getFieldError('child.counts[0]')?.bindingFailure
+        parent.child.errors != null
+        parent.child.errors.getFieldError('counts[0]')?.bindingFailure
+    }
+
+    void 'test resolving binding error codes does not auto-grow through a cached nested BeanWrapper'() {
+        given:
+        def binder = new GrailsWebDataBinder(null)
+        binder.listeners << new DataBindingListenerAdapter() {
+            @Override
+            boolean supports(Class<?> clazz) {
+                clazz == CachedAccessorParentCommand
+            }
+
+            @Override
+            Boolean beforeBinding(Object target, Object errors) {
+                if (errors instanceof BindingResult) {
+                    // Prime a cached nested BeanWrapper on child with default autoGrowNestedPaths = true
+                    ((BindingResult) errors).getFieldValue('child.note')
+                }
+                true
+            }
+        }
+        def context = createContext([(DataBindingUtils.DATA_BINDER_BEAN_NAME): binder])
+        def application = Stub(GrailsApplication) {
+            getMainContext() >> context
+            getMappingContext() >> Stub(MappingContext)
+        }
+        Holders.setGrailsApplication(application)
+        def parent = new CachedAccessorParentCommand(child: new DateListChildCommand(note: 'init'))
+
+        when:
+        DataBindingUtils.bindObjectToInstance(parent, [child: ['dates[0]': 'abc']], ['child.dates'], [], null)
+
+        then:
+        parent.child.dates.isEmpty()
+        parent.errors != null
+        parent.errors.hasFieldErrors('child.dates[0]')
+        parent.errors.getFieldError('child.dates[0]').code == 'typeMismatch'
+
+        cleanup:
+        context.close()
+    }
+
+    void 'test direct GrailsWebDataBinder bind on plain bean rethrows indexed conversion failure without accessible error destination'() {
+        given:
+        def binder = new GrailsWebDataBinder(null)
+        def plain = new PlainIndexedCommand()
+
+        when:
+        binder.bind(plain, new SimpleMapDataBindingSource(['amounts[0]': 'abc', note: 'saved']), ['amounts', 'note'])
+
+        then:
+        Exception e = thrown(Exception)
+        e instanceof NumberFormatException || e.cause instanceof NumberFormatException
+    }
+
+    void 'test direct GrailsWebDataBinder bind on error-aware parent with nested plain bean captures and propagates indexed conversion failure'() {
+        given:
+        def binder = new GrailsWebDataBinder(null)
+        def parent = new ErrorAwareParentCommand()
+
+        when:
+        binder.bind(parent, new SimpleMapDataBindingSource([child: ['amounts[0]': 'abc', note: 'saved']]), ['child.amounts', 'child.note'])
+
+        then:
+        noExceptionThrown()
+        parent.child.note == 'saved'
+        parent.errors != null
+        parent.errors.hasFieldErrors('child.amounts[0]')
+    }
+
+    void 'test direct GrailsWebDataBinder bind on plain bean with external listener captures indexed conversion failure'() {
+        given:
+        def binder = new GrailsWebDataBinder(null)
+        def plain = new PlainIndexedCommand()
+        def reportedErrors = []
+        def listener = new DataBindingListenerAdapter() {
+            @Override
+            void bindingError(BindingError error, Object errors) {
+                reportedErrors << error
+            }
+        }
+
+        when:
+        binder.bind(plain, new SimpleMapDataBindingSource(['amounts[0]': 'abc', note: 'saved']), listener)
+
+        then:
+        noExceptionThrown()
+        reportedErrors.size() == 1
+        reportedErrors[0].propertyName == 'amounts[0]'
+        reportedErrors[0].rejectedValue == 'abc'
+    }
+
     private static StaticApplicationContext createContext(Map<String, Object> beans) {
         def context = new StaticApplicationContext()
         context.refresh()
@@ -438,4 +909,95 @@ class UncreatableCommand {
     UncreatableCommand(String name) {
         this.name = name
     }
+}
+
+class PlainIndexedCommand {
+
+    List<BigDecimal> amounts
+    String note
+}
+
+class ErrorAwareIndexedCommand {
+
+    Errors errors
+    List<BigDecimal> amounts
+    String note
+}
+
+class ErrorAwareParentCommand {
+
+    Errors errors
+    String note
+    BigDecimal amount
+    PlainIndexedCommand child
+    List<PlainIndexedCommand> children
+}
+
+class PlainParentCommand {
+
+    PlainIndexedCommand child
+}
+
+class PlainChildCommand {
+
+    BigDecimal amount
+    String note
+}
+
+class PlainChildListParentCommand {
+
+    List<PlainChildCommand> children = []
+    String note
+}
+
+class WhitelistedChildCommand {
+
+    BigDecimal amount
+    String note
+
+    static constraints = {
+        amount bindable: true
+        note bindable: true
+    }
+}
+
+class WhitelistedChildParentCommand {
+
+    WhitelistedChildCommand child
+}
+
+class ErrorAwareWhitelistedChildParentCommand {
+
+    Errors errors
+    WhitelistedChildCommand child
+}
+
+class ErrorAwareMapCommand {
+
+    Errors errors
+    Map<String, Integer> amounts = [a: 7]
+}
+
+class ErrorAwareIndexedChildCommand {
+
+    Errors errors
+    List<Integer> counts = []
+}
+
+class ErrorAwareChildParentCommand {
+
+    Errors errors
+    ErrorAwareIndexedChildCommand child
+}
+
+class DateListChildCommand {
+
+    List<Date> dates = []
+    String note
+}
+
+class CachedAccessorParentCommand {
+
+    Errors errors
+    DateListChildCommand child
 }

@@ -695,6 +695,28 @@ assert person.homeAddress.state = 'Missouri'
 ----
 
 
+==== Number Formats For Data Binding
+
+
+A text is bound to a numeric property with a registered locale-aware converter (`Short`, `Integer`, `Long`, `BigInteger`, `Float`, `Double`, `BigDecimal`, and their primitive equivalents) in one of two forms:
+
+* The plain form that an `<input type="number">` submits in every browser and locale, which HTML calls a link:https://html.spec.whatwg.org/multipage/common-microsyntaxes.html#valid-floating-point-number[valid floating-point number]: ASCII digits, an optional leading `-`, a `.` as decimal separator and an optional exponent, with no grouping, such as `1280.5`, `-0.5` or `1e3`. A `Double`, `Float` or `BigDecimal` property is given the number in that form, a `BigDecimal` exactly; a number beyond the range of a `Double` or `Float`, such as `1E400`, is a type mismatch. An integral property (`Short`, `Integer`, `Long`, `BigInteger`, and their primitive equivalents) reads this form only for digits with an optional leading `-`, such as `1280`; such a number that does not fit the type, such as `3000000000` for an `Integer`, is a type mismatch.
+* Any other text is parsed with the number format of the request locale, so a text field can hold `1,280.5` in English or `1.280,5` in German. (`Byte` and `byte` properties do not have registered locale-aware converters and are converted in plain form by Spring's conversion service.)
+
+In German, then, `1.280` binds as 1280 to an `Integer` property, the number a German text field means by it, and as 1.28 to a `Double` or `BigDecimal` property, the number a number input means by it. An application whose text fields take decimals written with a `.` to group digits, such as `1.280` for 1280, can parse every number with the request locale's number format, as before Grails 9:
+
+[source,yaml]
+.grails-app/conf/application.yml
+----
+# the default value is true
+grails:
+    databinding:
+        parsePlainNumbersFirst: false
+----
+
+With that setting, the `1280.5` a number input submits binds as 12805 in German, and is a type mismatch in French. The setting applies to texts (including quoted numeric strings in JSON bodies and ordinary unquoted element text in XML bodies): a number in a JSON request body that is not quoted is bound as the number it is. Action arguments of a numeric type and the `params` conversion methods, such as `params.int('max')`, do not use the locale.
+
+
 ==== Date Formats For Data Binding
 
 

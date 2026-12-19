@@ -155,9 +155,22 @@ grails.plugin.fields.widgetPrefix = "input-"
 
 === Localized numbers
 
-All numbers are now rendered localized. This means that when using `Locale.ENGLISH` the number 1000.50 is represented
-as `1,000.50` but with `Locale.GERMAN` is represented as `1.000,50`. To use the old behavior (for backwards compatibility)
-without localizing the numbers, configure the following in `Config.groovy`:
+A numeric property with a nonempty `inList` constraint renders as a select unless an input type is supplied.
+Otherwise the default is a `number` input, or a `range` input when it has a `range` constraint (falling back to an
+unlocalized `text` input when a `BigDecimal` or `BigInteger` value exceeds the finite IEEE 754 floating-point range
+that browsers accept in a native `number` input), and its
+value is the plain number, such as `1000.5`, because HTML requires it: browsers display it in the user's locale
+themselves, and submit it in the same plain form, which data binding reads in every locale. The number or range input
+of a `BigDecimal`, `Double` or `Float` property gets `step="any"`, so that it takes fractions, unless the property's
+`scale` constraint sets a compatible step or an explicit `step` attribute is supplied (if the effective HTML step base —
+`min`, or `value` when `min` is absent — is not a multiple of the scale step, it falls back to `step="any"`).
+
+Only an input given another type, such as `type="text"`, gets a localized value: with `Locale.ENGLISH` the number
+1000.50 is rendered as `1,000.5`, and with `Locale.GERMAN` as `1.000,5`, which data binding reads in the request
+locale. A decimal without fraction digits is the exception: 1000.0 is rendered as `1.000` in German, which data
+binding gives a decimal property as 1, the plain number that text also is. Keep the number input for a decimal
+property, or render the plain number in every input by configuring the following in
+`grails-app/conf/application.groovy`:
 [source,groovy]
 ----
 grails.plugin.fields.localizeNumbers = false

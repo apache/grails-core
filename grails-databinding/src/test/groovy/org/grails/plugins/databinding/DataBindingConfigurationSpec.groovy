@@ -19,9 +19,12 @@
 package org.grails.plugins.databinding
 
 import grails.databinding.converters.ValueConverter
+import grails.web.databinding.DataBindingUtils
 import grails.web.databinding.WebDataBinding
+import org.grails.databinding.converters.web.LocaleAwareNumberConverter
 import org.grails.testing.GrailsUnitTest
 import org.springframework.core.annotation.Order
+import org.springframework.validation.Errors
 import spock.lang.PendingFeature
 import spock.lang.Specification
 
@@ -46,6 +49,53 @@ class DataBindingConfigurationSpec extends Specification implements GrailsUnitTe
 
         expect:
         grailsApplication.mainContext.containsBean("grailsWebDataBinder")
+    }
+
+    void "the number converters read the plain form of a number input first by default"() {
+        when:
+        def converters = grailsApplication.mainContext.getBeansOfType(LocaleAwareNumberConverter).values()
+
+        then:
+        converters*.targetType as Set == [Short, short, Integer, int, Long, long, Float, float, Double, double, BigDecimal, BigInteger] as Set
+        converters.every { it.parsePlainNumbersFirst }
+    }
+
+    void "a decimal in the plain form of a number input binds to the number it is in German too"() {
+        given:
+        Locale defaultLocale = Locale.default
+        Locale.default = Locale.GERMANY
+        def amounts = new ParsePlainNumbersFirstConfigurationSpec.Amounts()
+
+        when:
+        amounts.properties = [ratio: '1280.5', total: '1.280,5', count: '1.280']
+
+        then:
+        amounts.ratio == 1280.5d
+        amounts.total == new BigDecimal('1280.5')
+        amounts.count == 1280
+
+        cleanup:
+        Locale.default = defaultLocale
+    }
+
+    void "an overflowing number bound to an indexed #kind property records a field error and still binds subsequent properties"() {
+        given:
+        def target = new IndexedAmounts()
+
+        when:
+        def bindingResult = DataBindingUtils.bindObjectToInstance(target, [(indexedProp): badValue, count: '42'])
+
+        then:
+        bindingResult == null
+        target.count == 42
+        target.errors.hasFieldErrors(indexedProp)
+        !target.errors.hasGlobalErrors()
+
+        where:
+        kind    | indexedProp      | badValue
+        'array' | 'arrayValues[0]' | '3000000000'
+        'list'  | 'listValues[0]'  | '3000000000'
+        'map'   | 'mapValues[a]'   | '3000000000'
     }
 
     void "test custom ValueConverter are ordered if defined with @Order"() {
@@ -74,6 +124,14 @@ class DataBindingConfigurationSpec extends Specification implements GrailsUnitTe
 
     private Month getMonth(Date date) {
         date.toInstant().atZone(ZoneId.systemDefault()).toLocalDate().getMonth()
+    }
+
+    static class IndexedAmounts implements WebDataBinding {
+        Errors errors
+        Integer count
+        Integer[] arrayValues
+        List<Integer> listValues
+        Map<String, Integer> mapValues
     }
 
     @Order(value = 1)

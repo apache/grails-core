@@ -33,6 +33,7 @@ import org.grails.datastore.mapping.model.PersistentEntity
 import org.grails.datastore.mapping.model.config.GormProperties
 import org.grails.datastore.mapping.model.types.Association
 import org.grails.datastore.mapping.model.types.OneToOne
+import org.grails.datastore.mapping.validation.PropagatedBindingFieldError
 import org.grails.datastore.mapping.validation.ValidationErrors
 
 /**
@@ -74,7 +75,9 @@ class HibernateRuntimeUtils {
         Errors originalErrors = isGormValidateable ? ((GormValidateable) target).getErrors() : (Errors) metaClass.getProperty(target, GormProperties.ERRORS)
         for (Object o in originalErrors.fieldErrors) {
             FieldError fe = (FieldError) o
-            if (fe.isBindingFailure()) {
+            if (fe instanceof PropagatedBindingFieldError) {
+                ((PropagatedBindingFieldError) fe).refreshInto(target, errors)
+            } else if (fe.isBindingFailure()) {
                 errors.addError(new FieldError(fe.getObjectName(),
                         fe.field,
                         fe.rejectedValue,

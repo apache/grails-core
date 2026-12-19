@@ -35,6 +35,7 @@ import org.grails.datastore.gorm.support.BeforeValidateHelper
 import org.grails.datastore.gorm.validation.constraints.eval.DefaultConstraintEvaluator
 import org.grails.datastore.gorm.validation.constraints.registry.DefaultConstraintRegistry
 import org.grails.datastore.mapping.keyvalue.mapping.config.KeyValueMappingContext
+import org.grails.datastore.mapping.validation.PropagatedBindingFieldError
 import org.grails.validation.ConstraintEvalUtils
 
 /**
@@ -218,8 +219,19 @@ trait Validateable {
         if (constraints) {
             Errors originalErrors = getErrors()
             for (originalError in originalErrors.allErrors) {
-                if (originalError instanceof FieldError) {
-                    if (originalErrors.getFieldError(((FieldError) originalError).field)?.bindingFailure) {
+                if (originalError instanceof PropagatedBindingFieldError) {
+                    PropagatedBindingFieldError propagated = (PropagatedBindingFieldError) originalError
+                    if (!propagated.importedDuringValidation) {
+                        propagated.refreshInto(this, localErrors)
+                    }
+                } else if (originalError instanceof FieldError) {
+                    FieldError originalFieldError = (FieldError) originalError
+                    FieldError firstFieldError = originalErrors.getFieldError(originalFieldError.field)
+                    boolean firstIsActiveBindingFailure = firstFieldError instanceof PropagatedBindingFieldError
+                            ? (!((PropagatedBindingFieldError) firstFieldError).importedDuringValidation &&
+                                    ((PropagatedBindingFieldError) firstFieldError).isStillActiveOn(this))
+                            : Boolean.TRUE == firstFieldError?.bindingFailure
+                    if (originalFieldError.bindingFailure || firstIsActiveBindingFailure) {
                         localErrors.addError(originalError)
                     }
                 } else {

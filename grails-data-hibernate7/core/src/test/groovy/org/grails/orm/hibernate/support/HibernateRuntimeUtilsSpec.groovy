@@ -21,6 +21,7 @@ package org.grails.orm.hibernate.support
 
 import grails.gorm.tests.HibernateGormDatastoreSpec
 import grails.persistence.Entity
+import org.grails.datastore.mapping.validation.PropagatedBindingFieldError
 import org.grails.datastore.mapping.validation.ValidationErrors
 import org.hibernate.Filter
 import org.hibernate.Session
@@ -147,6 +148,36 @@ class HibernateRuntimeUtilsSpec extends HibernateGormDatastoreSpec {
         errors.getFieldError("other").bindingFailure
         errors.getFieldError("name") == null
         errors.globalErrorCount == 0
+    }
+
+    void 'setupErrorsProperty retains active propagated binding failures and drops stale or validation-imported ones'() {
+        given:
+        def child = new HibernateRuntimeUtilsSpecAccount(login: 'alice')
+        child.errors.addError(new FieldError('account', 'login', 'bad', true, ['typeMismatch'] as String[], null, 'Invalid'))
+        def profile = new HibernateRuntimeUtilsSpecProfile(name: 'Alice', account: child)
+        def activePropagated = new PropagatedBindingFieldError(
+                'profile', 'account.login', 'bad', true, ['typeMismatch'] as String[], null, 'Invalid',
+                child, 'login', 'account', false)
+        def importedPropagated = new PropagatedBindingFieldError(
+                'profile', 'other.login', 'bad', false, ['typeMismatch'] as String[], null, 'Invalid',
+                child, 'login', 'account', true)
+        profile.errors.addError(activePropagated)
+        profile.errors.addError(importedPropagated)
+
+        when: 'child still has the binding failure'
+        def errorsWhileActive = HibernateRuntimeUtils.setupErrorsProperty(profile)
+
+        then: 'only the non-imported active propagated error is retained intact'
+        errorsWhileActive.fieldErrors.size() == 1
+        errorsWhileActive.getFieldError('account.login').is(activePropagated)
+        errorsWhileActive.getFieldError('other.login') == null
+
+        when: 'child errors are cleared and setupErrorsProperty runs again'
+        child.clearErrors()
+        def errorsAfterFix = HibernateRuntimeUtils.setupErrorsProperty(profile)
+
+        then: 'the stale propagated error is dropped'
+        !errorsAfterFix.hasErrors()
     }
 
     // ─── autoAssociateBidirectionalOneToOnes ──────────────────────────────────

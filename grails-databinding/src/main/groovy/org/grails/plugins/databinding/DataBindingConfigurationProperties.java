@@ -41,6 +41,7 @@ public class DataBindingConfigurationProperties {
     private boolean convertEmptyStringsToNull = true;
     private int autoGrowCollectionLimit = 256;
     private boolean dateParsingLenient = false;
+    private boolean parsePlainNumbersFirst = true;
     private List<String> dateFormats = List.of(
             "yyyy-MM-dd HH:mm:ss.S",
             "yyyy-MM-dd'T'HH:mm:ss'Z'",
@@ -83,6 +84,21 @@ public class DataBindingConfigurationProperties {
 
     public void setDateParsingLenient(boolean dateParsingLenient) {
         this.dateParsingLenient = dateParsingLenient;
+    }
+
+    /**
+     * Whether a number in the plain form that an {@code <input type="number">} submits, such as {@code 1280.5}, is
+     * read in that form before the request locale's number format is tried. With {@code false}, every number is
+     * parsed with the request locale's number format, as before Grails 9, so {@code 1280.5} binds as 12805 in German.
+     *
+     * @return whether plain numbers are read first, {@code true} by default
+     */
+    public boolean isParsePlainNumbersFirst() {
+        return parsePlainNumbersFirst;
+    }
+
+    public void setParsePlainNumbersFirst(boolean parsePlainNumbersFirst) {
+        this.parsePlainNumbersFirst = parsePlainNumbersFirst;
     }
 
     public List<String> getDateFormats() {
