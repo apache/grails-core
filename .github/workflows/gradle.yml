@@ -269,8 +269,10 @@ jobs:
       - name: "🔨 Build project with tests"
         if: ${{ needs.policy.outputs.run-tests == 'true' }}
         working-directory: 'grails-forge'
+        # a build does not run the specs of buildSrc, such as those of the license transform of the CLI jar, so they
+        # are run by path
         run: >
-          ./gradlew build
+          ./gradlew build :buildSrc:test
           --continue
           --rerun-tasks
           --stacktrace

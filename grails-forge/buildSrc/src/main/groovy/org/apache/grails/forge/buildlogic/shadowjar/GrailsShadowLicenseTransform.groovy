@@ -155,15 +155,16 @@ class GrailsShadowLicenseTransform implements Transformer {
     }
 
     /**
-     * Normalizes the license text by collapsing whitespace and uppercasing all characters. It also returns a mapping
-     * of the normalized text to the original license text, where each character in the normalized text maps to its
-     * original index in the license text. This allows us to index into the normalized text from sections of the license text
-     * for deduplication purposes.
+     * Normalizes the license text by collapsing whitespace and, by default, uppercasing all characters. It also
+     * returns a mapping of the normalized text to the original license text, where each character in the normalized
+     * text maps to its original index in the license text. This allows us to index into the normalized text from
+     * sections of the license text for deduplication purposes.
      *
      * @param license the original license text
+     * @param uppercase whether to uppercase the characters, or to keep their case and only collapse whitespace
      * @return a tuple containing the normalized license text and a list of index mappings
      */
-    private static Tuple2<String, List<Integer>> normalize(String license) {
+    private static Tuple2<String, List<Integer>> normalize(String license, boolean uppercase = true) {
         def sb = new StringBuilder()
         List<Integer> indexMappings = [] // each char in sb maps to original index
 
@@ -177,7 +178,7 @@ class GrailsShadowLicenseTransform implements Transformer {
                     previousWhitespace = true
                 }
             } else {
-                sb.append(Character.toUpperCase(c))
+                sb.append(uppercase ? Character.toUpperCase(c) : c)
                 indexMappings << i
                 previousWhitespace = false
             }
@@ -283,7 +284,7 @@ class GrailsShadowLicenseTransform implements Transformer {
                 if (license.v1.value == null) {
                     return // skip the license that will be copied by shadow from our existing jars
                 }
-                if (license.v1.value.licenseFile && isPartOfAnotherLicense(license.v1.key)) {
+                if (license.v1.value.licenseFile && isPartOfAnotherLicense(license.v1.value)) {
                     return // the text of a file of a licenses directory that another license already holds, as the LICENSE of a bundled shadow jar does
                 }
 
@@ -304,18 +305,19 @@ class GrailsShadowLicenseTransform implements Transformer {
     }
 
     /**
-     * Whether another license holds the whole text, between spaces or its ends, as normalize() leaves them, so that a
-     * text that a longer one only starts with, as licenses/MIT is of licenses/MIT-0, is not taken for part of it.
+     * Whether another license holds the whole text word for word, between spaces or its ends once white space is
+     * collapsed, and in the same case, since the paths in an archive are case-sensitive. A text that a longer one only
+     * starts with, as licenses/MIT is of licenses/MIT-0, or that another holds only in another case, as
+     * licenses/mit.txt is of licenses/MIT.txt, is not taken for part of it.
      */
-    private boolean isPartOfAnotherLicense(String normalizedLicense) {
-        if (!normalizedLicense) {
+    private boolean isPartOfAnotherLicense(LicenseHolder license) {
+        String text = normalize(license.license, false).v1
+        if (!text) {
             return false
         }
-        List<Pattern> wholeTexts = getVariations(normalizedLicense).collect { String variation ->
-            Pattern.compile('(?<![^ ])' + Pattern.quote(variation) + '(?![^ ])')
-        }
-        licenses.keySet().any { String other ->
-            other != normalizedLicense && wholeTexts.any { Pattern wholeText -> wholeText.matcher(other).find() }
+        Pattern wholeText = Pattern.compile('(?<![^ ])' + Pattern.quote(text) + '(?![^ ])')
+        licenses.values().any { LicenseHolder other ->
+            other != null && !other.is(license) && wholeText.matcher(normalize(other.license, false).v1).find()
         }
     }
 

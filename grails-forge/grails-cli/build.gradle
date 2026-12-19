@@ -314,8 +314,9 @@ TaskProvider<Task> verifyBundledLicensesTask = tasks.register('verifyBundledLice
                 }
             }
             // the text of each license file that the jar keeps is part of its LICENSE as well, but only once: the whole
-            // text, between spaces or the ends of the LICENSE, as the transform compares them, and not a file without text
-            final normalize = { String text -> text.replaceAll(/\s+/, ' ').trim().toUpperCase() }
+            // text, between spaces or the ends of the LICENSE, and in the same case, as the transform compares them, and
+            // not a file without text
+            final normalize = { String text -> text.replaceAll(/\s+/, ' ').trim() }
             final license = normalize(files.LICENSE as String)
             jar.entries().toList().findAll { !it.directory && it.name ==~ /(?i)(META-INF\/)?licenses\/.+/ }.each { entry ->
                 final text = normalize(jar.getInputStream(entry).getText('UTF-8'))
