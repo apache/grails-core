@@ -47,6 +47,7 @@ import org.springframework.mock.web.MockServletContext
 import org.springframework.web.context.request.RequestContextHolder
 import org.springframework.web.context.support.StaticWebApplicationContext
 import org.springframework.web.servlet.View
+import org.springframework.web.servlet.view.AbstractCachingViewResolver.CacheFilter
 import org.springframework.web.servlet.view.InternalResourceView
 import org.springframework.web.servlet.view.RedirectView
 import spock.lang.Specification
@@ -763,6 +764,153 @@ class ScaffoldingViewResolverSpec extends Specification {
         missing == null
         resolved instanceof GroovyPageView
         (resolved as GroovyPageView).url == '/event/summary.gsp'
+    }
+
+    void "views rejected by Spring's cacheFilter do not displace accepted cached views or consume tracker capacity"() {
+        given:
+        int filterCalls = 0
+        CacheFilter filter = { View view, String name, Locale locale ->
+            filterCalls++
+            return name == '/event/index'
+        } as CacheFilter
+        resolver.cacheLimit = 1
+        resolver.allowGrailsViewCaching = false
+        resolver.resolveJspView = false
+        resolver.cacheFilter = filter
+        mockPageLocator.resolveViewFormat(_ as String) >> { String name -> name }
+
+        int indexLookups = 0
+        int summaryLookups = 0
+        def indexPage = Stub(GroovyPageScriptSource) {
+            getURI() >> '/event/index.gsp'
+        }
+        def summaryPage = Stub(GroovyPageScriptSource) {
+            getURI() >> '/event/summary.gsp'
+        }
+        mockPageLocator.findViewByPath('/event/index') >> {
+            indexLookups++
+            return indexPage
+        }
+        mockPageLocator.findViewByPath('/event/summary') >> {
+            summaryLookups++
+            return summaryPage
+        }
+
+        GrailsControllerClass plainController = Stub(GrailsControllerClass) {
+            getClazz() >> TestNonScaffoldController
+            getLogicalPropertyName() >> 'event'
+            getNamespace() >> null
+            getPropertyValue('scaffold') >> null
+        }
+        GrailsWebRequest plainRequest = Stub(GrailsWebRequest, constructorArgs: [
+                new MockHttpServletRequest(), new MockHttpServletResponse(), new MockServletContext()]) {
+            getControllerClass() >> plainController
+            getControllerNamespace() >> null
+            getControllerName() >> 'event'
+            getAttributes() >> Stub(GrailsApplicationAttributes) {
+                getController(_) >> null
+            }
+        }
+        RequestContextHolder.setRequestAttributes(plainRequest)
+
+        when: 'resolving an accepted view, then a rejected view, then the accepted view again'
+        View firstIndex = resolver.resolveViewName('/event/index', Locale.ENGLISH)
+        View summary1 = resolver.resolveViewName('/event/summary', Locale.ENGLISH)
+        View secondIndex = resolver.resolveViewName('/event/index', Locale.ENGLISH)
+
+        then: 'the rejected view did not evict index and the filter was only called once per miss'
+        resolver.cacheFilter.is(filter)
+        firstIndex instanceof GroovyPageView
+        summary1 instanceof GroovyPageView
+        secondIndex.is(firstIndex)
+        indexLookups == 1
+        summaryLookups == 1
+        filterCalls == 2
+
+        when: 'removing the accepted view outside a request'
+        RequestContextHolder.resetRequestAttributes()
+        resolver.removeFromCache('/event/index', Locale.ENGLISH)
+        RequestContextHolder.setRequestAttributes(plainRequest)
+        View thirdIndex = resolver.resolveViewName('/event/index', Locale.ENGLISH)
+
+        then: 'the accepted view was still tracked and evicted cleanly'
+        !thirdIndex.is(firstIndex)
+        indexLookups == 2
+    }
+
+    void "unresolved views rejected by Spring's cacheFilter do not displace admitted unresolved entries"() {
+        given:
+        resolver.cacheLimit = 1
+        resolver.allowGrailsViewCaching = false
+        resolver.resolveJspView = false
+        resolver.cacheUnresolved = true
+        resolver.cacheFilter = { View view, String name, Locale locale ->
+            name == '/event/missing'
+        } as CacheFilter
+        mockPageLocator.resolveViewFormat(_ as String) >> { String name -> name }
+
+        int missingLookups = 0
+        int otherLookups = 0
+        GroovyPageScriptSource missingPage = null
+        mockPageLocator.findViewByPath('/event/missing') >> {
+            missingLookups++
+            return missingPage
+        }
+        mockPageLocator.findViewByPath('/event/other') >> {
+            otherLookups++
+            return null
+        }
+
+        GrailsControllerClass plainController = Stub(GrailsControllerClass) {
+            getClazz() >> TestNonScaffoldController
+            getLogicalPropertyName() >> 'event'
+            getNamespace() >> null
+            getPropertyValue('scaffold') >> null
+        }
+        GrailsWebRequest plainRequest = Stub(GrailsWebRequest, constructorArgs: [
+                new MockHttpServletRequest(), new MockHttpServletResponse(), new MockServletContext()]) {
+            getControllerClass() >> plainController
+            getControllerNamespace() >> null
+            getControllerName() >> 'event'
+            getAttributes() >> Stub(GrailsApplicationAttributes) {
+                getController(_) >> null
+            }
+        }
+        RequestContextHolder.setRequestAttributes(plainRequest)
+
+        when:
+        View firstMissing = resolver.resolveViewName('/event/missing', Locale.ENGLISH)
+        View otherMissing = resolver.resolveViewName('/event/other', Locale.ENGLISH)
+        View secondMissing = resolver.resolveViewName('/event/missing', Locale.ENGLISH)
+
+        then: 'rejected /event/other miss did not displace the admitted /event/missing miss'
+        firstMissing == null
+        otherMissing == null
+        secondMissing == null
+        missingLookups == 1
+        otherLookups == 1
+
+        when: 'the GSP is added and /event/missing is evicted outside a request'
+        missingPage = Stub(GroovyPageScriptSource) {
+            getURI() >> '/event/missing.gsp'
+        }
+        RequestContextHolder.resetRequestAttributes()
+        resolver.removeFromCache('/event/missing', Locale.ENGLISH)
+        RequestContextHolder.setRequestAttributes(plainRequest)
+        View resolved = resolver.resolveViewName('/event/missing', Locale.ENGLISH)
+
+        then:
+        resolved instanceof GroovyPageView
+        (resolved as GroovyPageView).url == '/event/missing.gsp'
+        missingLookups == 2
+    }
+
+    void "setCacheFilter rejects null"() {
+        when:
+        resolver.setCacheFilter(null)
+
+        then:
+        thrown(IllegalArgumentException)
     }
 
     void "with JSTL fallback enabled a namespaced controller still uses its namespace template when no GSP or JSP exists"() {
