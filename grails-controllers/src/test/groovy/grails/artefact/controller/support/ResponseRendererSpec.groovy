@@ -183,6 +183,91 @@ class ResponseRendererSpec extends Specification {
         then:
         response.getHeader('Content-Disposition') == 'inline'
     }
+
+    void 'rendering an object uses text plain for inspect output'() {
+        given:
+        bindRequest()
+        def response = GrailsWebRequest.lookup().currentResponse
+        def renderer = new FileRenderingController()
+
+        when:
+        renderer.render(new InspectableResponseValue('<script>alert(1)</script>'))
+
+        then:
+        response.contentType == 'text/plain;charset=utf-8'
+        response.contentAsString == '<script>alert(1)</script>'
+    }
+
+    void 'rendering an unrecognized map uses text plain for inspect output'() {
+        given:
+        bindRequest()
+        def response = GrailsWebRequest.lookup().currentResponse
+        def renderer = new FileRenderingController()
+
+        when:
+        renderer.render([unsafe: '<script>alert(1)</script>'])
+
+        then:
+        response.contentType == 'text/plain;charset=utf-8'
+        response.contentAsString == "['unsafe':'<script>alert(1)</script>']"
+    }
+
+    void 'rendering an object keeps a content type already set on the response'() {
+        given:
+        bindRequest()
+        def response = GrailsWebRequest.lookup().currentResponse
+        response.contentType = 'text/html;charset=utf-8'
+        def renderer = new FileRenderingController()
+
+        when:
+        renderer.render(new InspectableResponseValue('<script>alert(1)</script>'))
+
+        then:
+        response.contentType == 'text/html;charset=utf-8'
+        response.contentAsString == '<script>alert(1)</script>'
+    }
+
+    void 'an unrecognized map keeps an explicit content type'() {
+        given:
+        bindRequest()
+        def response = GrailsWebRequest.lookup().currentResponse
+        def renderer = new FileRenderingController()
+
+        when:
+        renderer.render(unsafe: '<script>alert(1)</script>', contentType: 'text/html')
+
+        then:
+        response.contentType == 'text/html;charset=utf-8'
+        response.contentAsString == "['unsafe':'<script>alert(1)</script>', 'contentType':'text/html']"
+    }
+
+    void 'inspect output with an explicit encoding retains the response media type'() {
+        given:
+        bindRequest()
+        def response = GrailsWebRequest.lookup().currentResponse
+        response.contentType = 'text/html'
+        def renderer = new FileRenderingController()
+
+        when:
+        renderer.render([foo: 'bar', encoding: 'UTF-8'])
+
+        then:
+        response.contentType == 'text/html;charset=UTF-8'
+    }
+
+    void 'rendering text keeps the html content type'() {
+        given:
+        bindRequest()
+        def response = GrailsWebRequest.lookup().currentResponse
+        def renderer = new FileRenderingController()
+
+        when:
+        renderer.render('<b>hello</b>')
+
+        then:
+        response.contentType == 'text/html;charset=utf-8'
+        response.contentAsString == '<b>hello</b>'
+    }
 }
 
 class TemplateRenderingController implements ResponseRenderer {
@@ -200,4 +285,18 @@ class OtherTemplateRenderingController implements ResponseRenderer {
 }
 
 class FileRenderingController implements ResponseRenderer {
+}
+
+class InspectableResponseValue {
+
+    private final String inspectedValue
+
+    InspectableResponseValue(String inspectedValue) {
+        this.inspectedValue = inspectedValue
+    }
+
+    @Override
+    String toString() {
+        inspectedValue
+    }
 }

@@ -151,7 +151,7 @@ trait ResponseRenderer extends WebAttributes {
         GrailsWebRequest webRequest = (GrailsWebRequest) RequestContextHolder.currentRequestAttributes()
         HttpServletResponse response = webRequest.currentResponse
         webRequest.renderView = false
-        applyContentType(response, null, object)
+        applyContentType(response, null, object, true, DEFAULT_ENCODING, 'text/plain')
 
         try {
             response.writer.write(object.inspect())
@@ -499,7 +499,12 @@ trait ResponseRenderer extends WebAttributes {
                 response.contentType = GrailsWebUtil.getContentType(MimeType.JSON.name, DEFAULT_ENCODING)
                 renderWritable((JSONElement) argMap, response)
             } else {
-                applyContentType(response, argMap, argMap)
+                if (response.contentType != null && argMap.containsKey(ARGUMENT_ENCODING) &&
+                        !argMap.containsKey(ARGUMENT_CONTENT_TYPE)) {
+                    response.characterEncoding = argMap.get(ARGUMENT_ENCODING).toString()
+                } else {
+                    applyContentType(response, argMap, argMap, true, DEFAULT_ENCODING, 'text/plain')
+                }
                 try {
                     response.writer.write(argMap.inspect())
                 }
@@ -591,9 +596,9 @@ trait ResponseRenderer extends WebAttributes {
     }
 
     private boolean applyContentType(HttpServletResponse response, Map argMap, Object renderArgument, boolean useDefault,
-                                     String defaultEncoding) {
+                                     String defaultEncoding, String defaultContentType = TEXT_HTML) {
         boolean contentTypeIsDefault = true
-        String contentType = resolveContentTypeBySourceType(renderArgument, useDefault ? TEXT_HTML : null)
+        String contentType = resolveContentTypeBySourceType(renderArgument, useDefault ? defaultContentType : null)
         String encoding = defaultEncoding
         if (argMap != null) {
             if (argMap.containsKey(ARGUMENT_CONTENT_TYPE)) {
