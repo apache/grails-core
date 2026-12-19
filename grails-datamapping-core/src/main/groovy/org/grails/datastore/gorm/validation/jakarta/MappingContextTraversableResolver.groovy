@@ -27,6 +27,8 @@ import jakarta.validation.ElementKind
 import jakarta.validation.Path
 import jakarta.validation.TraversableResolver
 
+import org.springframework.util.ReflectionUtils
+
 import org.grails.datastore.mapping.model.MappingContext
 import org.grails.datastore.mapping.model.PersistentEntity
 import org.grails.datastore.mapping.model.PersistentProperty
@@ -68,13 +70,11 @@ class MappingContextTraversableResolver implements TraversableResolver {
             // for a class level constraint, so this is only a guard
             return true
         }
-        Object value
-        try {
-            value = ClassPropertyFetcher.getInstancePropertyValue(traversableObject, propertyName)
+        if (elementType == ElementType.METHOD && ReflectionUtils.findField(traversableObject.getClass(), propertyName) == null) {
+            // Let the provider call a computed getter once and report any exception it throws.
+            return true
         }
-        catch (RuntimeException ignored) {
-            return false
-        }
+        Object value = ClassPropertyFetcher.getInstancePropertyValue(traversableObject, propertyName)
         // a null value has nothing to initialize, and has to be reachable for constraints such as @NotNull to see it
         return value == null || proxyHandler.isInitialized(value)
     }

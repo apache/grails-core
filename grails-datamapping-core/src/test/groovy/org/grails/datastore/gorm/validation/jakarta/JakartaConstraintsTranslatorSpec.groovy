@@ -188,14 +188,12 @@ class JakartaConstraintsTranslatorSpec extends Specification {
 
         expect: "the class is described in the sequence the provider gives for no instance, the default group alone"
         translator.defaultGroups == [jakarta.validation.groups.Default] as Set
-        JakartaConstraintsTranslator.defaultGroupsOf(ProvidedProduct) == translator.defaultGroups
         translator.findDefaultGroups(null) == translator.defaultGroups
         translator.findDefaultGroups(new ProvidedProduct(retired: false)) == translator.defaultGroups
         translator.nullabilityConstrainedProperties == ['name'] as Set
 
         and: "a retired product is validated in RetirementChecks as well"
         translator.findDefaultGroups(new ProvidedProduct(retired: true)) == retiredGroups
-        JakartaConstraintsTranslator.defaultGroupsOf(ProvidedProduct, new ProvidedProduct(retired: true)) == retiredGroups
         translator.findNullabilityConstrainedProperties([], [] as Set, retiredGroups) == ['name', 'retiredCode'] as Set
 
         when:
@@ -378,10 +376,19 @@ class JakartaConstraintsTranslatorSpec extends Specification {
     }
 
     void "the flags of a pattern become an embedded flag expression"() {
+        given:
+        def merged = translatorFor(PatternProduct).translate([:], registry)
+
         expect:
-        JakartaConstraintsTranslator.withInlineFlags('[a-z]+', [Pattern.Flag.CASE_INSENSITIVE, Pattern.Flag.COMMENTS] as Pattern.Flag[]) == '(?ix)[a-z]+'
-        JakartaConstraintsTranslator.withInlineFlags('[a-z]+', [Pattern.Flag.CANON_EQ] as Pattern.Flag[]) == '[a-z]+'
-        JakartaConstraintsTranslator.withInlineFlags('[a-z]+', new Pattern.Flag[0]) == '[a-z]+'
+        merged.flagged.matches == '(?ix)[a-z]+'
+        merged.canonical.matches == '[a-z]+'
+        merged.plain.matches == '[a-z]+'
+    }
+
+    private static class PatternProduct {
+        @Pattern(regexp = '[a-z]+', flags = [Pattern.Flag.CASE_INSENSITIVE, Pattern.Flag.COMMENTS]) String flagged
+        @Pattern(regexp = '[a-z]+', flags = Pattern.Flag.CANON_EQ) String canonical
+        @Pattern(regexp = '[a-z]+') String plain
     }
 
     private JakartaConstraintsTranslator translatorFor(Class<?> clazz) {

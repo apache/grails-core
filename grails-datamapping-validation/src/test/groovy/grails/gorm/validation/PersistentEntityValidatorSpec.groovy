@@ -187,6 +187,34 @@ class PersistentEntityValidatorSpec extends Specification {
         !author.dirtyPublisher.validateCalled
     }
 
+    void 'a plain entity reports its persistent and transient errors before cascading to its children'() {
+        given:
+        MappingContext context = new KeyValueMappingContext('test')
+        context.mappingFactory = new GormKeyValueMappingFactory('test')
+        context.syntaxStrategy = new GormMappingConfigurationStrategy(context.mappingFactory)
+        PersistentEntity entity = context.addPersistentEntity(Manuscript)
+        context.addPersistentEntity(Page)
+        context.validatorRegistry = new DefaultValidatorRegistry(context, new ConnectionSourceSettings())
+        def manuscript = new Manuscript(pages: [new Page()])
+        Errors errors = new ValidationErrors(manuscript)
+
+        when:
+        context.getEntityValidator(entity).validate(manuscript, errors)
+
+        then:
+        errors.allErrors*.field == ['title', 'note', 'pages[0].text']
+        errors.fieldError.field == 'title'
+
+        when: 'only the transient property and the child are invalid'
+        manuscript.title = 'A title'
+        errors = new ValidationErrors(manuscript)
+        context.getEntityValidator(entity).validate(manuscript, errors)
+
+        then:
+        errors.allErrors*.field == ['note', 'pages[0].text']
+        errors.fieldError.field == 'note'
+    }
+
     def "the rules beyond the constraints are validated for the object and for each associated object cascaded to, under its path"() {
         given: "validators that record what they are asked to validate beyond the constraints"
         MappingContext mappingContext = new KeyValueMappingContext("test")
@@ -671,6 +699,30 @@ class RecordingValidator extends PersistentEntityValidator {
         validated.add(obj)
         paths.add(errors.nestedPath)
         errors.rejectValue('name', 'beyond')
+    }
+}
+
+@Entity
+class Manuscript {
+    List<Page> pages
+    String title
+    String note
+
+    static hasMany = [pages: Page]
+    static transients = ['note']
+    static constraints = {
+        title(nullable: false)
+        note(nullable: false)
+    }
+}
+
+@Entity
+class Page {
+    String text
+
+    static belongsTo = [manuscript: Manuscript]
+    static constraints = {
+        text(nullable: false)
     }
 }
 

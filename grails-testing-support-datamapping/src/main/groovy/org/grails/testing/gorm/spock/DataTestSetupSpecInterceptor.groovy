@@ -76,6 +76,8 @@ class DataTestSetupSpecInterceptor implements IMethodInterceptor {
                 if (JakartaValidatorRegistry.isAvailable()) {
                     "${VALIDATOR_FACTORY_BEAN_NAME}"(JakartaValidatorRegistry, grailsDomainClassMappingContext, application.mainContext) { bean ->
                         bean.factoryMethod = 'createValidatorFactory'
+                        bean.autowireCandidate = false
+                        bean.lazyInit = true
                     }
                 }
 

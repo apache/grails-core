@@ -27,6 +27,9 @@ import spock.lang.Specification
 
 import jakarta.validation.ElementKind
 import jakarta.validation.Path
+import jakarta.validation.Validation
+import jakarta.validation.ValidationException
+import jakarta.validation.constraints.AssertTrue
 import java.lang.annotation.ElementType
 
 /**
@@ -64,6 +67,44 @@ class MappingContextTraversableResolverSpec extends Specification {
 
         expect: "a null value has to be reachable for @NotNull to report it"
         resolver.isReachable(book, node, Book, path, ElementType.FIELD)
+    }
+
+    void 'Bean Validation reads a computed getter once and reports a failure to read it'() {
+        given:
+        def factory = Validation.buildDefaultValidatorFactory()
+        def resolver = new MappingContextTraversableResolver(new KeyValueMappingContext('test'))
+        def validator = factory.usingContext().traversableResolver(resolver).validator
+        def interval = new Interval(start: 2, end: 1)
+
+        expect:
+        validator.validate(interval)*.propertyPath*.toString() == ['consistent']
+        interval.reads == 1
+
+        when:
+        interval.start = null
+        validator.validate(interval)
+
+        then:
+        thrown(ValidationException)
+        interval.reads == 2
+
+        cleanup:
+        factory?.close()
+    }
+
+    private static class Interval {
+        Integer start
+        Integer end
+        int reads
+
+        @AssertTrue
+        boolean isConsistent() {
+            reads++
+            if (start == null) {
+                throw new IllegalStateException('Missing start')
+            }
+            start <= end
+        }
     }
 
     void "test isReachable for a node without a property name"() {

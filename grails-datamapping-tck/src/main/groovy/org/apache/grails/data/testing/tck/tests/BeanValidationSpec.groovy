@@ -138,6 +138,14 @@ class BeanValidationSpec extends GrailsDataTckSpec {
 
         and: 'deepValidate: false leaves the line out'
         invoice.validate(deepValidate: false)
+
+        when: 'the constraints block of the invoice also fails'
+        invoice.note = null
+
+        then:
+        !invoice.validate()
+        invoice.errors.allErrors*.field == ['note', 'lines[0].sku', 'lines[0].label']
+        invoice.errors.fieldError.field == 'note'
     }
 
     void 'a domain class without annotations cascades to an annotated association'() {
