@@ -563,7 +563,7 @@ jobs:
           echo "::group::Manual Grails Forge deployment"
           echo "Deploy Forge via https://github.com/apache/grails-core/actions/workflows/forge-deploy-aws.yml"
           echo "Use workflow from a compatible maintenance branch (8.0.x for <=8.0.x, 8.1.x+ for >=8.1.x) and set ref=${TAG}."
-          echo "Leave slot=auto (replaces the matching minor slot or picks an empty/oldest fruit slot), or choose slot=latest to promote a new minor line."
+          echo "Leave slot=auto (handles patches, new lines, and GA promotions to latest automatically), or pick an explicit slot."
           echo "::endgroup::"
   docs:
     environment: docs

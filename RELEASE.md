@@ -325,7 +325,13 @@ There is one workflow with three inputs: **Use workflow from** (the ref containi
 
 GitHub registers `workflow_dispatch` inputs from the **default branch**. The `auto` (default), `latest`, and eleven fruit slot choices appear in that UI only after this change is merged up from `7.0.x` through the maintenance branches onto the default line. Because older release tags do not contain the fruit slot options (or may pin outdated actions), dispatch from a branch that has the updated workflow and pass the release tag in the `ref` input. Note that `8.0.x` and earlier package `grails-forge-web-netty`, while `8.1.x` and later package `grails-forge-web`, so dispatch `8.1+` tags from `8.1.x` or later.
 
-Leave `slot` set to **`auto`** for routine patch releases, snapshots, and new minor lines: the workflow inspects the twelve live slots via AWS and `/versions`, automatically reuses the matching `major.minor` slot (including `latest` for patches on the current `latest` minor line), picks the first empty fruit slot for a new line, or evicts the oldest fruit slot of the same kind (`release` vs `snapshot`) when all eleven fruit slots are occupied. Choose `slot: latest` explicitly only when promoting a new minor line to `latest`.
+Leave `slot` set to **`auto`** for routine releases, snapshots, new minor lines, and GA promotions to `latest`: the workflow inspects the twelve live slots via AWS and `/versions`, automatically:
+
+- **Promotes a newer GA minor/major (e.g. `9.0.0`, `10.0.0`) to `latest`**: first backfills the outgoing `latest` EB version (zero rebuild) into the fruit slot that held the new line's milestone/RC (or the first empty fruit slot, or the oldest release fruit slot), verifies it, and then deploys the new GA to `latest`.
+- **Reuses the matching `major.minor` slot** for patches (including `latest` for GA patches on `latest`'s minor) and snapshots, rejecting automatic downgrades.
+- **Picks the first empty fruit slot** for a brand-new minor release or snapshot, or **evicts the oldest fruit slot of the same kind** (`release` vs `snapshot`) when all eleven fruit slots are occupied.
+
+Select an explicit slot only for intentional rollbacks/downgrades, fixing duplicates, or deploying a newer GA without promoting it to `latest`.
 
 There are twelve Forge API slots behind the shared ALB (enough for up to six minor release lines with both a release and a snapshot slot, or five active pairs plus two older release-only slots):
 
@@ -346,7 +352,7 @@ There are twelve Forge API slots behind the shared ALB (enough for up to six min
 
 Only `latest` carries external semantic meaning; Forge UI fetches `/versions` from every slot and sorts options automatically by Grails version and `endOfSupport` date regardless of slot name. Follow these slot-rotation rules when deploying:
 
-- **`latest`**: Always keep this on the current recommended stable GA release tag. When promoting a new minor line to `latest`, deploy the outgoing `latest` release into a general slot first so it does not disappear from Forge UI, deploy the new release to `latest`, and then reuse the promoted line's previous slot so the version is not listed twice.
+- **`latest`**: Always keep this on the current recommended stable GA release tag. With `slot: auto`, deploying a GA release on a newer `major.minor` (such as `9.0.0` or `10.0.0`) automatically preserves the outgoing `latest` release on a fruit slot (preferring the slot that held the new line's milestone/RC) before updating `latest`, preventing dropped or duplicated versions.
 - **Patch releases and snapshots on an existing minor line**: Deploy over whichever slot currently hosts that `major.minor` release (for example `8.0.2` replaces `8.0.1`), and deploy the bumped snapshot over whichever slot currently hosts that `major.minor` snapshot.
 - **New minor lines**: Deploy the new minor release and its snapshot into free slots, or evict the oldest minor line's release and snapshot slots when all twelve are occupied.
 
