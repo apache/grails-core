@@ -20,8 +20,10 @@ package grails.gorm.services
 
 import spock.lang.Issue
 import spock.lang.Specification
+import spock.lang.TempDir
 
 import jakarta.persistence.criteria.JoinType
+import org.codehaus.groovy.control.CompilerConfiguration
 import org.codehaus.groovy.control.MultipleCompilationErrorsException
 
 import grails.gorm.annotation.Entity
@@ -31,6 +33,9 @@ import org.grails.datastore.mapping.simple.SimpleMapDatastore
  * Exercises dynamic finder parameter validation through Data Service compilation.
  */
 class FindAllByImplementerCoverageSpec extends Specification {
+
+    @TempDir
+    File temporaryDirectory
 
     void 'multiple annotation join types are rejected for #signature'() {
         given:
@@ -565,6 +570,88 @@ interface StringIdentityBoundsService {
 
         where:
         operator << ['Between', 'NotBetween']
+    }
+
+    void 'identity bounds use an inherited mapped String identifier for #operator'() {
+        given:
+        def loader = new GroovyClassLoader()
+        String source = """
+import grails.gorm.annotation.Entity
+import grails.gorm.services.Service
+@Entity
+class InheritedIdentityBoundsParent {
+    String code
+    static mapping = {
+        id name: 'code', generator: 'assigned'
+    }
+}
+@Entity
+class InheritedIdentityBoundsRecord extends InheritedIdentityBoundsParent {
+    String title
+}
+@Service(InheritedIdentityBoundsRecord)
+interface InheritedIdentityBoundsService {
+    List<InheritedIdentityBoundsRecord> findAllById${operator}(String lower, %s upper)
+}
+"""
+
+        when:
+        loader.parseClass(String.format(source, 'String'))
+
+        then:
+        noExceptionThrown()
+
+        when:
+        loader.parseClass(String.format(source, 'Long'))
+
+        then:
+        def exception = thrown(MultipleCompilationErrorsException)
+        exception.message.contains('The property [id] has type [java.lang.String]')
+        exception.message.contains('not compatible with the argument type [java.lang.Long]')
+
+        cleanup:
+        loader.close()
+
+        where:
+        operator << ['Between', 'NotBetween']
+    }
+
+    void 'identity bounds use a mapped String identifier from a separately compiled domain'() {
+        given:
+        File classesDirectory = new File(temporaryDirectory, 'classes')
+        classesDirectory.mkdirs()
+        def domainLoader = new GroovyClassLoader(getClass().classLoader,
+                new CompilerConfiguration(targetDirectory: classesDirectory))
+        domainLoader.parseClass('''
+import grails.gorm.annotation.Entity
+@Entity
+class SeparatelyCompiledIdentityBoundsRecord {
+    String code
+    String title
+    static mapping = {
+        id name: 'code', generator: 'assigned'
+    }
+}
+''')
+        domainLoader.close()
+        def serviceLoader = new GroovyClassLoader(getClass().classLoader)
+        serviceLoader.addClasspath(classesDirectory.absolutePath)
+
+        when:
+        serviceLoader.parseClass('''
+import grails.gorm.services.Service
+@Service(SeparatelyCompiledIdentityBoundsRecord)
+interface SeparatelyCompiledIdentityBoundsService {
+    List<SeparatelyCompiledIdentityBoundsRecord> findAllByIdBetween(String lower, String upper)
+    List<SeparatelyCompiledIdentityBoundsRecord> findAllByIdNotBetween(String lower, String upper)
+}
+''')
+
+        then:
+        noExceptionThrown()
+
+        cleanup:
+        serviceLoader.close()
     }
 
     @Issue('https://github.com/apache/grails-core/pull/17365#discussion_r4830780408')

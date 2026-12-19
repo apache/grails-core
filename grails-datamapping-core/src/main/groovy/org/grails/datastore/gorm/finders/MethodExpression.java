@@ -25,7 +25,6 @@ import java.util.Collections;
 import java.util.List;
 
 import groovy.lang.Range;
-import groovy.transform.Generated;
 
 import org.springframework.core.convert.ConversionService;
 import org.springframework.core.convert.TypeDescriptor;
@@ -33,11 +32,11 @@ import org.springframework.util.Assert;
 
 import org.grails.datastore.mapping.model.PersistentEntity;
 import org.grails.datastore.mapping.model.PersistentProperty;
+import org.grails.datastore.mapping.model.annotation.InjectedIdentity;
 import org.grails.datastore.mapping.model.config.GormProperties;
 import org.grails.datastore.mapping.query.Query;
 import org.grails.datastore.mapping.query.Query.Criterion;
 import org.grails.datastore.mapping.query.Restrictions;
-import org.grails.datastore.mapping.reflect.NameUtils;
 
 /**
  *  Method expression used to evaluate a dynamic finder.
@@ -516,22 +515,24 @@ public abstract class MethodExpression {
         }
         PersistentProperty<?> property = persistentEntity.getPropertyByName(propertyName);
         if (identity != null && GormProperties.IDENTITY.equals(propertyName) &&
-                (property == null || isInjectedDefaultIdentity(persistentEntity, propertyName))) {
+                (property == null || isInjectedIdentity(persistentEntity, propertyName))) {
             expression.propertyName = identity.getName();
             return identity;
         }
         return property;
     }
 
-    private static boolean isInjectedDefaultIdentity(PersistentEntity persistentEntity, String propertyName) {
-        try {
-            return persistentEntity.getJavaClass()
-                    .getMethod(NameUtils.getGetterName(propertyName))
-                    .isAnnotationPresent(Generated.class);
+    private static boolean isInjectedIdentity(PersistentEntity persistentEntity, String propertyName) {
+        Class<?> javaClass = persistentEntity.getJavaClass();
+        while (javaClass != null && javaClass != Object.class) {
+            try {
+                return javaClass.getDeclaredField(propertyName).isAnnotationPresent(InjectedIdentity.class);
+            }
+            catch (NoSuchFieldException ignored) {
+                javaClass = javaClass.getSuperclass();
+            }
         }
-        catch (NoSuchMethodException ignored) {
-            return false;
-        }
+        return false;
     }
 
     private static void convertArgumentsForProp(PersistentProperty<?> prop, Object[] arguments, ConversionService conversionService) {

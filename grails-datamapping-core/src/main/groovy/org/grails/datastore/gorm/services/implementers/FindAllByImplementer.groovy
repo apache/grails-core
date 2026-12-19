@@ -43,8 +43,12 @@ import org.grails.datastore.gorm.finders.DynamicFinder
 import org.grails.datastore.gorm.finders.MatchSpec
 import org.grails.datastore.gorm.finders.MethodExpression
 import org.grails.datastore.gorm.services.transform.ServiceTransformation
+import org.grails.datastore.mapping.config.Entity
+import org.grails.datastore.mapping.config.Property
+import org.grails.datastore.mapping.config.groovy.DefaultMappingConfigurationBuilder
 import org.grails.datastore.mapping.core.Ordered
 import org.grails.datastore.mapping.model.config.GormProperties
+import org.grails.datastore.mapping.reflect.ClassPropertyFetcher
 
 import static org.codehaus.groovy.ast.tools.GeneralUtils.args
 import static org.codehaus.groovy.ast.tools.GeneralUtils.callX
@@ -223,7 +227,38 @@ class FindAllByImplementer extends AbstractArrayOrIterableResultImplementer impl
     }
 
     private String resolveMappedIdentityName(ClassNode domainClassNode) {
-        Expression mappingExpression = domainClassNode.getDeclaredField(GormProperties.MAPPING)?.initialExpression
+        String resolvedIdentityName = resolveMappedIdentityNameFromClass(domainClassNode)
+        if (resolvedIdentityName != null) {
+            return resolvedIdentityName
+        }
+        ClassNode currentNode = domainClassNode
+        while (currentNode != null && currentNode != ClassHelper.OBJECT_TYPE) {
+            String identityName = resolveMappedIdentityName(currentNode.getDeclaredField(GormProperties.MAPPING)?.initialExpression)
+            if (identityName != null) {
+                return identityName
+            }
+            currentNode = currentNode.superClass
+        }
+        return null
+    }
+
+    private String resolveMappedIdentityNameFromClass(ClassNode domainClassNode) {
+        if (!domainClassNode.resolved) {
+            return null
+        }
+        Entity<Property> entity = new Entity<Property>()
+        DefaultMappingConfigurationBuilder builder = new DefaultMappingConfigurationBuilder(entity, Property)
+        List<Object> mappings = ClassPropertyFetcher.getStaticPropertyValuesFromInheritanceHierarchy(
+                domainClassNode.typeClass, GormProperties.MAPPING, Object)
+        for (Object mapping in mappings) {
+            if (mapping instanceof Closure) {
+                builder.evaluate((Closure) mapping)
+            }
+        }
+        return builder.properties[GormProperties.IDENTITY]?.name
+    }
+
+    private String resolveMappedIdentityName(Expression mappingExpression) {
         if (!(mappingExpression instanceof ClosureExpression)) {
             return null
         }
