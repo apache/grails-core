@@ -19,6 +19,8 @@
 
 package grails.gorm.validation
 
+import java.util.function.Consumer
+
 import groovy.transform.CompileDynamic
 import groovy.transform.CompileStatic
 
@@ -222,31 +224,28 @@ class PersistentEntityValidator implements CascadingValidator, ConstrainedEntity
         // the constraints are the only rules of a plain entity
     }
 
+    private void validateAssociationsAndBeyond(Object obj, Errors errors, boolean cascade, Object[] hints, Set validatedObjects,
+            int errorCountBeforeConstraints) {
+        validateInSteps(errors, hints, errorCountBeforeConstraints, (Object[] stepHints) -> {
+            if (cascade) {
+                cascadeToAssociations(obj, entity, errors, entityReflector, stepHints, validatedObjects)
+            }
+            validateBeyondConstraints(obj, errors, stepHints)
+        })
+    }
+
     /**
-     * Validates the object beyond its constraints, once they are: cascades validation to its associations when
-     * asked to, with {@link #cascadeToAssociations}, then validates its rules beyond the constraints with
-     * {@link #validateBeyondConstraints}. Called for the object being validated by {@link #validate}, and for each
-     * associated object validation cascades to by the validator of its entity, with the nested path of the errors
-     * set to the association. A subclass validating in steps, such as the groups of a Bean Validation group
-     * sequence, overrides it to cascade and validate step by step, counting the violations of the constraints,
-     * reported just before, as violations of the first step.
+     * Runs one step with all the hints by default. A subclass can split the hints into steps, for example to
+     * stop a group sequence after its first failing group. The object's constraints have already run once.
      *
-     * @param obj The object to validate
-     * @param errors The errors to report the violations to
-     * @param cascade Whether to cascade to the associations of the object
-     * @param hints The validation hints the object is validated with, {@link #NO_VALIDATION_HINTS} for the object
-     * {@link #validate} is called with, see {@link #getAssociationValidationHints}
-     * @param validatedObjects The objects this validation has reached, to pass on to the cascade
-     * @param errorCountBeforeConstraints The number of errors the errors held before the constraints of the object
-     * were validated, the errors above it being the violations of the constraints
+     * @param errors The errors to check after each step
+     * @param hints The validation hints for the object
+     * @param errorCountBeforeConstraints The error count before validating the object's constraints
+     * @param validateStep Cascades if requested, then calls {@link #validateBeyondConstraints} with the step's hints
      * @since 9.0.0
      */
-    protected void validateAssociationsAndBeyond(Object obj, Errors errors, boolean cascade, Object[] hints, Set validatedObjects,
-            int errorCountBeforeConstraints) {
-        if (cascade) {
-            cascadeToAssociations(obj, entity, errors, entityReflector, hints, validatedObjects)
-        }
-        validateBeyondConstraints(obj, errors, hints)
+    protected void validateInSteps(Errors errors, Object[] hints, int errorCountBeforeConstraints, Consumer<Object[]> validateStep) {
+        validateStep.accept(hints)
     }
 
     /**
@@ -260,9 +259,8 @@ class PersistentEntityValidator implements CascadingValidator, ConstrainedEntity
      * @param reflector The reflector of the entity
      * @param hints The validation hints the object is validated with
      * @param validatedObjects The objects this validation has reached
-     * @since 9.0.0
      */
-    protected void cascadeToAssociations(Object obj, PersistentEntity objEntity, Errors errors, EntityReflector reflector, Object[] hints, Set validatedObjects) {
+    private void cascadeToAssociations(Object obj, PersistentEntity objEntity, Errors errors, EntityReflector reflector, Object[] hints, Set validatedObjects) {
         Cascade current = CASCADE.get()
         Association reachedThrough = current?.association
         CASCADE.set(new Cascade(obj, hints, current == null ? hints : current.allHints, reachedThrough, current))
@@ -434,9 +432,9 @@ class PersistentEntityValidator implements CascadingValidator, ConstrainedEntity
      * validated again, whatever hints it is reached with. Any other associated object is validated with the hints
      * the validator of the owning entity gives for the association: its constraints once, with the hints given for
      * all the hints of the owner, and, once for each distinct hints it is reached with, its associations and its
-     * rules beyond the constraints, through {@link #validateAssociationsAndBeyond} of its own validator. Its
-     * {@code beforeValidate} callback is invoked before its constraints are chosen, with
-     * {@link #getValidatedConstrainedProperties}, so they are the ones of the state the callback leaves it in. An
+     * rules beyond the constraints, through {@link #validateInSteps} of its own validator. Its {@code beforeValidate}
+     * callback receives the property names from {@link #getConstrainedProperties()}. Only after it returns does
+     * {@link #getValidatedConstrainedProperties} choose the constraints for the resulting state of the instance. An
      * instance of a subclass entity of the declared type of the association has the rules of that entity, and is
      * validated with its constraints and by its validator, as {@link #validate} validates it.
      *

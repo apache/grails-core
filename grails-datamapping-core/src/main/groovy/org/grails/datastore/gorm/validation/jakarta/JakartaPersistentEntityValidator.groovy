@@ -20,6 +20,7 @@
 package org.grails.datastore.gorm.validation.jakarta
 
 import java.util.concurrent.ConcurrentHashMap
+import java.util.function.Consumer
 import java.util.function.Function
 
 import groovy.transform.CompileStatic
@@ -58,7 +59,7 @@ import org.grails.datastore.mapping.model.types.Association
  * validated in the default group, as it is on its own. An associated object reached through two associations is
  * validated once in each distinct list of groups. A group sequence is validated group by group, each group over
  * the object and the objects it cascades to, and stops at the first group with a violation among them, and a group
- * is validated once, however many times the groups name it, see {@link #validateAssociationsAndBeyond}. The default
+ * is validated once, however many times the groups name it, see {@link #validateInSteps}. The default
  * group of an entity redefining it with Hibernate Validator's
  * {@code @GroupSequenceProvider} stands for the sequence the provider chooses for the instance, so the nullability
  * constraints of the block that give way to its annotations are decided per instance, see
@@ -149,8 +150,7 @@ class JakartaPersistentEntityValidator extends PersistentEntityValidator {
      * as a violation of that group does.
      */
     @Override
-    protected void validateAssociationsAndBeyond(Object obj, Errors errors, boolean cascade, Object[] hints, Set validatedObjects,
-            int errorCountBeforeConstraints) {
+    protected void validateInSteps(Errors errors, Object[] hints, int errorCountBeforeConstraints, Consumer<Object[]> validateStep) {
         List<Class<?>> groups = groupsOf(hints) ?: DEFAULT_GROUP_LIST
         Set<Class<?>> excluded = excludedGroupsOf(hints)
         Set<Class<?>> validatedGroups = new HashSet<>()
@@ -158,7 +158,7 @@ class JakartaPersistentEntityValidator extends PersistentEntityValidator {
         int errorCount = errorCountBeforeConstraints
         List<Class<?>> singleGroups = groups.findAll { Class<?> group -> !JakartaConstraintsTranslator.isGroupSequence(group) }
         if (singleGroups) {
-            validateInGroups(obj, errors, cascade, singleGroups, excluded, validatedObjects)
+            validateStep.accept(hintsOf(singleGroups, excluded))
             for (Class<?> group in singleGroups) {
                 validatedGroups.addAll(JakartaConstraintsTranslator.validatedGroupsOf(group))
             }
@@ -175,7 +175,7 @@ class JakartaPersistentEntityValidator extends PersistentEntityValidator {
                     continue
                 }
                 Set<Class<?>> stepExcluded = excludedFrom(excluded, stepGroups, validatedGroups)
-                validateInGroups(obj, errors, cascade, Collections.<Class<?>> singletonList(group), stepExcluded, validatedObjects)
+                validateStep.accept(hintsOf(Collections.<Class<?>> singletonList(group), stepExcluded))
                 validatedGroups.addAll(stepGroups)
                 if (errors.errorCount > errorCount) {
                     break
@@ -197,14 +197,6 @@ class JakartaPersistentEntityValidator extends PersistentEntityValidator {
             }
         }
         return stepExcluded.size() == excluded.size() ? excluded : stepExcluded
-    }
-
-    private void validateInGroups(Object obj, Errors errors, boolean cascade, List<Class<?>> groups, Set<Class<?>> excluded, Set validatedObjects) {
-        Object[] stepHints = hintsOf(groups, excluded)
-        if (cascade) {
-            cascadeToAssociations(obj, entity, errors, entityReflector, stepHints, validatedObjects)
-        }
-        validateBeyondConstraints(obj, errors, stepHints)
     }
 
     /**
@@ -351,7 +343,7 @@ class JakartaPersistentEntityValidator extends PersistentEntityValidator {
      *
      * @since 9.0.0
      */
-    static final class ExcludedGroups {
+    private static final class ExcludedGroups {
 
         /**
          * The excluded groups

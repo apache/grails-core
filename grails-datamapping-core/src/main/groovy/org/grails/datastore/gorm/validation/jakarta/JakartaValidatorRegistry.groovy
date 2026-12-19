@@ -155,6 +155,8 @@ class JakartaValidatorRegistry extends DefaultValidatorRegistry implements Valid
      * @since 9.0.0
      */
     static boolean isBeanValidated(PersistentEntity entity, jakarta.validation.Validator validator) {
+        // DirtyCheckingTransformer still adds Spring's @Validated for compatibility. It misses inherited and
+        // class-level constraints, so use the provider's metadata when first choosing the entity's validator.
         return validator.getConstraintsForClass(entity.javaClass).isBeanConstrained()
     }
 

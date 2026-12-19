@@ -28,6 +28,8 @@ import jakarta.validation.Constraint
 import jakarta.validation.ConstraintValidator
 import jakarta.validation.ConstraintValidatorContext
 import jakarta.validation.Payload
+import jakarta.validation.Validation
+import jakarta.validation.ValidatorFactory
 import spock.lang.Specification
 
 import org.springframework.beans.factory.annotation.Autowired
@@ -48,7 +50,22 @@ class BeanValidationSpec extends Specification implements DataTest {
     Closure doWithSpring() {
         { ->
             beanValidationCodeService(BeanValidationCodeService)
+            customFactory(Validation) { bean ->
+                bean.factoryMethod = 'buildDefaultValidatorFactory'
+                bean.destroyMethod = 'close'
+            }
+            factoryConsumer(FactoryConsumer) { bean -> bean.lazyInit = true }
         }
+    }
+
+    void 'a test can supply its own ValidatorFactory for injection by type'() {
+        expect:
+        applicationContext.getBean(FactoryConsumer).factory.is(applicationContext.getBean('customFactory'))
+    }
+
+    static class FactoryConsumer {
+        @Autowired
+        ValidatorFactory factory
     }
 
     void 'a custom annotation validator uses a bean from the test application context'() {

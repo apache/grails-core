@@ -23,6 +23,7 @@ import java.lang.annotation.Annotation
 import java.math.RoundingMode
 
 import groovy.transform.CompileStatic
+import groovy.transform.PackageScope
 import groovy.util.logging.Slf4j
 
 import jakarta.validation.GroupSequence
@@ -185,27 +186,14 @@ class JakartaConstraintsTranslator {
     }
 
     /**
-     * The groups the default group of a class stands for, as the provider validates it: the {@link Default} group
-     * and, when a class of the hierarchy redefines the default group with a {@link GroupSequence} or a
-     * {@link GroupSequenceProvider}, the groups of the sequence of the first one from the class up to do so, the one
-     * a provider gives for no instance, see {@link #getDefaultGroups()}.
-     *
-     * @param beanClass The class
-     * @return The groups
-     */
-    static Set<Class<?>> defaultGroupsOf(Class<?> beanClass) {
-        return defaultGroupsOf(beanClass, null)
-    }
-
-    /**
-     * The groups the default group of an instance of a class stands for, as the provider validates it:
-     * {@link #defaultGroupsOf(Class)}, with the sequence of a class redefining the default group with a
-     * {@link GroupSequenceProvider} as the provider chooses it for the instance.
+     * The {@link Default} group and the groups of the first class in the hierarchy to redefine it with a
+     * {@link GroupSequence} or a {@link GroupSequenceProvider}, using the sequence chosen for this instance.
      *
      * @param beanClass The class
      * @param instance The instance, null for none
      * @return The groups
      */
+    @PackageScope
     static Set<Class<?>> defaultGroupsOf(Class<?> beanClass, Object instance) {
         List<Class<?>> hierarchy = hierarchyOf(beanClass)
         return defaultGroupsOf(hierarchy, indexOfRedefiningClass(hierarchy), instance)
@@ -233,6 +221,7 @@ class JakartaConstraintsTranslator {
      * @param property The descriptor of the property, null for a property without constraints
      * @return The cascadable descriptor, null when the property is not cascaded
      */
+    @PackageScope
     static CascadableDescriptor cascadedDescriptorOf(PropertyDescriptor property) {
         if (property == null || property.isCascaded()) {
             return property
@@ -310,6 +299,7 @@ class JakartaConstraintsTranslator {
      * @param group The group, or group sequence
      * @return The validated groups, each once
      */
+    @PackageScope
     static List<Class<?>> validatedGroupsOf(Class<?> group) {
         Set<Class<?>> groups = new LinkedHashSet<>()
         addSequencedGroups([group] as Class<?>[], groups, new HashSet<Class<?>>())
@@ -320,6 +310,7 @@ class JakartaConstraintsTranslator {
      * @param group A group
      * @return Whether the group is a group sequence
      */
+    @PackageScope
     static boolean isGroupSequence(Class<?> group) {
         return group.isInterface() && group.getAnnotation(GroupSequence) != null
     }
@@ -331,6 +322,7 @@ class JakartaConstraintsTranslator {
      * @param sequence The group sequence
      * @return Its groups, each once
      */
+    @PackageScope
     static List<Class<?>> sequenceGroupsOf(Class<?> sequence) {
         List<Class<?>> groups = new ArrayList<>()
         addSequenceGroups(sequence, groups, new HashSet<Class<?>>())
@@ -433,7 +425,6 @@ class JakartaConstraintsTranslator {
      * @param groups The groups, the default group when there are none
      * @param excludedGroups The groups validated with them, as groups they extend, whose constraints are not reported
      * @return The property names
-     * @see JakartaPersistentEntityValidator.ExcludedGroups
      */
     Set<String> findNullabilityConstrainedProperties(Collection<Class<?>> groups, Set<Class<?>> excludedGroups) {
         return findNullabilityConstrainedProperties(groups, excludedGroups, defaultGroups)
@@ -513,7 +504,6 @@ class JakartaConstraintsTranslator {
      * @param constraints The evaluated GORM constraints of the class
      * @param groups The groups the class is validated in, the default group when there are none
      * @param excludedGroups The groups validated with them, as groups they extend, whose constraints are not reported
-     * @see JakartaPersistentEntityValidator.ExcludedGroups
      */
     void delegateNullabilityToBeanValidation(Map<String, ConstrainedProperty> constraints, Collection<Class<?>> groups, Set<Class<?>> excludedGroups) {
         delegateNullabilityToBeanValidation(constraints, groups, excludedGroups, defaultGroups)
@@ -587,7 +577,7 @@ class JakartaConstraintsTranslator {
      * @param registry The registry to build the constraints with
      * @return The copy
      */
-    static DefaultConstrainedProperty copy(ConstrainedProperty source, ConstraintRegistry registry) {
+    private static DefaultConstrainedProperty copy(ConstrainedProperty source, ConstraintRegistry registry) {
         DefaultConstrainedProperty target = new DefaultConstrainedProperty(source.owner, source.propertyName, source.propertyType, registry)
         for (grails.gorm.validation.Constraint constraint in source.appliedConstraints) {
             try {
@@ -620,7 +610,7 @@ class JakartaConstraintsTranslator {
      * @param constrained The constrained property to describe the constraint on
      * @param descriptor The constraint
      */
-    void applyConstraint(DefaultConstrainedProperty constrained, ConstraintDescriptor<?> descriptor) {
+    private void applyConstraint(DefaultConstrainedProperty constrained, ConstraintDescriptor<?> descriptor) {
         Annotation annotation = descriptor.annotation
         switch (annotation) {
             case NotNull:
@@ -770,7 +760,7 @@ class JakartaConstraintsTranslator {
      * @param flags The flags
      * @return The regular expression with the flags embedded
      */
-    static String withInlineFlags(String regexp, Pattern.Flag[] flags) {
+    private static String withInlineFlags(String regexp, Pattern.Flag[] flags) {
         String letters = flags.collect { Pattern.Flag flag -> INLINE_FLAGS.get(flag) }.findAll().join('')
         return letters ? "(?${letters})${regexp}".toString() : regexp
     }

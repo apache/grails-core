@@ -88,7 +88,7 @@ class JakartaValidatorRegistrySpec extends Specification {
         JakartaValidatorRegistry.isAvailable()
     }
 
-    void "returns a jakarta backed entity validator for entities annotated with @Validated"() {
+    void "returns a Jakarta backed entity validator for a constrained entity"() {
         given:
         def entity = mappingContext.getPersistentEntity(ValidatedBook.name)
 
@@ -101,7 +101,7 @@ class JakartaValidatorRegistrySpec extends Specification {
         ((JakartaPersistentEntityValidator) validator).beanValidator instanceof GormValidatorAdapter
     }
 
-    void "falls back to the default constraint based validator for entities without @Validated"() {
+    void "falls back to the default constraint based validator for an unconstrained entity"() {
         given:
         def entity = mappingContext.getPersistentEntity(PlainBook.name)
 
@@ -110,6 +110,7 @@ class JakartaValidatorRegistrySpec extends Specification {
 
         then:
         validator instanceof PersistentEntityValidator
+        !(validator instanceof JakartaPersistentEntityValidator)
     }
 
     void "the validator of an annotated entity exposes the constraints block and the annotations as constraints"() {
