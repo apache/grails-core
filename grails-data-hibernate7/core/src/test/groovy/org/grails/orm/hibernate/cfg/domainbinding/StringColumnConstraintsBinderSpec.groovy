@@ -100,7 +100,6 @@ class StringColumnConstraintsBinderSpec extends Specification {
         column.length == 4 // length of "very long string" - preserving original expectation
     }
 
-
     def "should prioritize maxSize over inList when both are present"() {
         given:
         mappedForm.getMaxSize() >> 1

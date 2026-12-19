@@ -88,6 +88,12 @@ class GenericGroovyTemplateResolver implements TemplateResolver {
      * directory named {@code a\b} is one directory there, not two. An empty or {@code .} segment is not a directory,
      * so a {@code ..} after one climbs out of the directory before it.
      *
+     * <p>In development the base directory is {@code grails-app/views} in the project, and templates are compiled from
+     * their files, so a path that reached above it could make any {@code .gson} or {@code .gml} file the process can
+     * read render, and run. A view name taken from a request gave that choice to whoever sent the request. JSON views
+     * also add the version a request asks for in its {@code Accept-Version} header to the path they look up, so part
+     * of a JSON view's path comes from every request.</p>
+     *
      * @param path the path of a template
      * @return true if the path names no template because it reaches above the directory it is resolved in
      */

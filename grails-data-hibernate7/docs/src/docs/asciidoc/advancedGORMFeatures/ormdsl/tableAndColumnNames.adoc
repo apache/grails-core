@@ -16,12 +16,10 @@ KIND, either express or implied.  See the License for the
 specific language governing permissions and limitations
 under the License.
 ////
-[[ormdsl-tableAndColumnNames]]
-== Table and Column Names
 
 By default GORM derives table and column names from your domain class and property names using an underscore-based naming strategy. You can override these defaults with the ORM DSL `mapping` block.
 
-=== Changing the Table Name
+===== Changing the Table Name
 
 [source,groovy]
 ----
@@ -46,7 +44,7 @@ class Book {
 }
 ----
 
-=== Changing Column Names
+===== Changing Column Names
 
 Use the property name followed by `column` to override the column name for any property:
 
@@ -75,7 +73,7 @@ class Payment {
 }
 ----
 
-=== Column Properties
+===== Column Properties
 
 The `column` block supports the following attributes:
 
@@ -92,7 +90,7 @@ attribute,description,default
 `write`,A SQL expression to use when writing the value,none
 |===
 
-=== Join Table Configuration for Collections
+===== Join Table Configuration for Collections
 
 When a domain class has a `hasMany` relationship without a `belongsTo` on the other side (unidirectional), or for `hasMany` of basic/enum types, GORM uses a join table. You can customise the join table name and its columns:
 

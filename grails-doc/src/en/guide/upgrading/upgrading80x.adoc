@@ -883,8 +883,8 @@ A GORM datastore implementation outside the Grails repository whose transaction 
 * **GORM for MongoDB builds its indexes when the datastore starts, not when it is created.**
 Creating a `MongoDatastore` no longer connects to MongoDB or builds the declared indexes, whichever constructor creates it, including one given an application's own `MongoClient`. In an application Spring starts the datastore before `BootStrap` runs, so nothing changes there; code that creates a `MongoDatastore` itself and expects its indexes once the constructor returns has to call `start()`, although the first GORM query or save on a datastore nothing has started also starts it. See link:{mongodb5Guide}index.html#upgradeNotes[Upgrade Notes] in the GORM for MongoDB guide.
 
-* **GORM for MongoDB rejects Map criterion values that contain `$` keys.**
-`findWhere`, `findAllWhere`, criteria queries, the `where` DSL and dynamic finders now throw `InvalidDataAccessResourceUsageException` when a `Map` passed as a criterion value contains a key starting with `$` at any level, on any property type including enums. MongoDB interprets such a value document as an operator expression rather than as a value. Maps without such keys are still sent as literal subdocument comparisons, so exact matches on `Map` properties, dotted paths and array elements are unchanged, and geospatial criteria are exempt. Code that deliberately passed an operator document through a criteria value should use the native `find(Bson)` API instead.
+* **GORM for MongoDB rejects criterion values that carry MongoDB operator keys.**
+`findWhere`, `findAllWhere`, criteria queries, the `where` DSL and dynamic finders now throw `InvalidDataAccessResourceUsageException` when a `Map` passed as a criterion value contains a key starting with `$` at any level, on any property type including enums. This closes a MongoDB operator injection through nested request parameters such as `?token.$ne=x`. Maps without such keys are still sent as literal subdocument comparisons, so exact matches on `Map` properties, dotted paths and array elements are unchanged, and geospatial criteria are exempt. Code that deliberately passed an operator document through a criteria value should use the native `find(Bson)` API instead. See the security guide section on NoSQL operator injection.
 
 * **GORM for MongoDB no longer ends the index build on a `unique` index over duplicate values.**
 A declared `unique` index that could not be built because documents already shared a value ended the index build with a `DuplicateKeyException`: the indexes declared after it were not built, and with the default synchronous build the application did not start. It is now counted as a failed declaration like any other index the server refuses, logged at `ERROR`, and the build goes on; the application starts without that index. Remove the duplicates and build the index again to create it. See link:{mongodb5Guide}index.html#upgradeNotes[Upgrade Notes] in the GORM for MongoDB guide.
@@ -2270,11 +2270,11 @@ changes still requires an update.
 
 ==== 38. jQuery Webjar Upgraded to 4.0.0
 
-The jQuery webjar managed by the `grails-bom` (`org.webjars.npm:jquery`) moves from 3.7.1 to 4.0.0.
+The jQuery webjar managed by the `grails-bom` (`org.webjars.npm:jquery`) moves from 3.7.1 to 4.0.0, and to 4.1.0 in Grails 8.0.2.
 jQuery 4 is a major release: it drops Internet Explorer and other legacy browsers and removes long-deprecated utilities such as `jQuery.trim`, `jQuery.type`, `jQuery.isArray`, `jQuery.isFunction`, `jQuery.proxy`, and `jQuery.isWindow`.
 See the https://jquery.com/upgrade-guide/4.0/[jQuery 4.0 Upgrade Guide] for the complete list of changes.
 
-Because the version is managed by the BOM, any application that references the jQuery webjar without an explicit version picks up 4.0.0 automatically once it adopts the Grails 8 BOM.
+Because the version is managed by the BOM, any application that references the jQuery webjar without an explicit version picks up jQuery 4 automatically once it adopts the Grails 8 BOM.
 This includes the generated create-app welcome page, whose assets have been verified against 4.0.0.
 
 If your application's own JavaScript relies on the removed APIs, migrate those call sites.
@@ -2912,7 +2912,11 @@ class's ABI, so the difference survived even Gradle's compile-classpath normaliz
 downstream of a jar containing precompiled GSPs missed the build cache.
 
 Grails 8 records a `SOURCE_CHECKSUM` of the page source instead, for pages compiled at build time and at
-runtime alike. Identical sources now compile to identical bytes on every machine.
+runtime alike. A source modification time alone no longer changes the precompiled page's bytes.
+`SOURCE_CHECKSUM` is initialized at class loading time, so a checksum change alone leaves the generated
+class's ABI unchanged. Downstream compilation tasks using ABI-based classpath normalization can therefore
+reuse cached results when the generated API is unchanged. Edits to page directives can still change the
+ABI, and tasks that fingerprint the full classpath can still miss the cache.
 
 Runtime reloading, described in
 <<makingChangesToADeployedApplication,Making Changes to a Deployed Application>>, is unaffected: a page is
@@ -4904,7 +4908,7 @@ See xref:commandLine#gradleConfigurationCache[Using the Gradle Configuration Cac
 
 ==== Grails Data Plugins Leave the Buildscript Classpath
 
-Builds generated by earlier versions of Grails Forge placed the Grails Data plugin on the Gradle `buildscript` classpath, next to the Grails Gradle plugins, and in `buildSrc` when the build used one:
+Builds generated by earlier versions of Grails Forge or of `grails create-app` placed the Grails Data plugin on the Gradle `buildscript` classpath, next to the Grails Gradle plugins, and in `buildSrc` when the build used one:
 
 [source,groovy]
 .build.gradle (before)
@@ -4940,15 +4944,15 @@ The same applies to `grails-data-hibernate7` and to any other Grails module that
 
 ==== Only Tenants.withoutId runs without a tenant with DISCRIMINATOR multi-tenancy
 
-With `DISCRIMINATOR` multi-tenancy, only `Tenants.withoutId` and `@WithoutTenant` run without a tenant. A tenant id of `default` is a tenant id like any other, whether a `TenantResolver` returns it or it is passed to `Tenants.withId`. Queries return the instances of the tenant `default`, and a saved instance gets the tenant id `default`.
+With `DISCRIMINATOR` multi-tenancy, only `Tenants.withoutId` and `@WithoutTenant` run without a tenant. A tenant id of `default` is a tenant id like any other, whether a `TenantResolver` returns it or it is passed to `Tenants.withId`. Queries return the instances of the tenant `default`, and a saved instance gets the tenant id `default`. Before, a resolver that returned `default` turned tenant isolation off, and request input can lead a resolver to that value, for example `SubDomainTenantResolver` for the host `default.example.com`. See the security guide section on tenant isolation.
 
 * Code that relied on a resolver returning `default` to work with every tenant has to run inside `Tenants.withoutId` or in a method annotated with `@WithoutTenant`. Examples are `SubDomainTenantResolver` on `localhost` during development, and `new FixedTenantResolver()`.
 * With GORM for MongoDB, GORM for Neo4j and GORM's in-memory datastore, queries inside `Tenants.withoutId` still return only the instances of the tenant `default`. There, `Tenants.withoutId` only lets a saved instance keep the tenant id that is set on it.
-* With a numeric tenant id, a resolver that returns `default` now fails, as it does with GORM for Hibernate. Inside `Tenants.withoutId`, GORM for MongoDB, GORM for Neo4j and GORM's in-memory datastore still use `0` for a numeric tenant id.
+* With a numeric tenant id, a resolver that returns `default` now fails, as it does with GORM for Hibernate. Before, GORM for MongoDB, GORM for Neo4j and the in-memory datastore read and wrote the tenant `0` for it. Inside `Tenants.withoutId`, GORM for MongoDB, GORM for Neo4j and GORM's in-memory datastore still use `0` for a numeric tenant id.
 * Inside `Tenants.withoutId`, `Tenants.currentId()` returns `default`, and `Tenants.withCurrent` and `@CurrentTenant` keep running without a tenant. `Tenants.isWithoutId(datastore)` tells whether the current code runs without a tenant id for a datastore, and `Tenants.isWithoutId()` does so for the default datastore. Unlike in Grails 7.0.x, `Tenants.isWithoutId()` looks up that datastore, as `Tenants.currentId()` does, so it throws an `IllegalStateException` when GORM isn't initialized or more than one GORM implementation is configured. Use `Tenants.isWithoutId(datastore)` there.
-* GORM for Hibernate also restricts a collection of a multi-tenant entity to the current tenant when it is loaded lazily or fetched by join, also when it is a many-to-many collection or a query fetches it by join through another association, and `load` and `proxy` of a multi-tenant entity run a query, as `get` does. Like `get`, they return `null` when no instance is found, instead of a proxy that fails when it is used. A collection of a multi-tenant entity that is mapped with `fetch: 'join'` is loaded eagerly with a select of its own instead, and loading one lazily without a current tenant, outside `Tenants.withoutId`, throws `TenantNotFoundException`.
+* GORM for Hibernate also restricts a collection of a multi-tenant entity to the current tenant when it is loaded lazily or fetched by join, also when it is a many-to-many collection or a query fetches it by join through another association, and `load` and `proxy` of a multi-tenant entity run a query, as `get` does. Like `get`, they return `null` when no instance is found, instead of a proxy that fails when it is used. A collection of a multi-tenant entity that is mapped with `fetch: 'join'` is loaded eagerly with a select of its own instead, and loading one lazily without a current tenant, outside `Tenants.withoutId`, throws `TenantNotFoundException`. Before, such a collection could hold the instances of other tenants, and `load` and `proxy` could return one.
 * Before a query on an entity that isn't multi-tenant but has a collection of a multi-tenant entity, directly or through its associations, GORM for Hibernate now calls the `TenantResolver` and activates the filter for the current tenant, so that a collection the query fetches by join is restricted. When there is no current tenant, because the resolver throws a `TenantNotFoundException` or returns `null`, such a query runs as before. Any other exception from the resolver fails the query. A query that the resolver runs on an entity that isn't multi-tenant while GORM resolves the tenant does not call the resolver again. A query on a multi-tenant entity does, so a resolver must not run one.
-* A `TenantResolver` that returns `null` now causes a `TenantNotFoundException`, as a resolver that finds no tenant does, in every multi-tenancy mode.
+* A `TenantResolver` that returns `null` now causes a `TenantNotFoundException`, as a resolver that finds no tenant does, in every multi-tenancy mode. Before, GORM for MongoDB, GORM for Neo4j and the in-memory datastore returned the instances of every tenant, and a saved instance kept a tenant id that was set on it.
 * The `DATABASE` and `SCHEMA` modes are otherwise unchanged.
 
 ==== Lookups by id are restricted to the current tenant with DISCRIMINATOR multi-tenancy
@@ -5308,8 +5312,9 @@ This widens what users can do: a user with the role on the left now also has the
 `request.JSON`, `JSON.parse` and the `JSONObject` and `JSONArray` constructors that take a `String` no longer convert an
 unquoted value of more than 1,000 characters to a number. Such a value is kept as a `String`, as a value that isn't a
 number is. Previously it was converted to a number, usually a `BigInteger` or a `BigDecimal`. An application that reads
-numbers that long can convert the `String` with `new BigDecimal(value)` or `new BigInteger(value)`. Numbers of up to
-1,000 characters are converted as before.
+numbers that long can convert the `String` with `new BigDecimal(value)` or `new BigInteger(value)`. The conversion
+takes time that grows with the square of the length, so limit the length of a value from a request before converting
+it. Numbers of up to 1,000 characters are converted as before.
 
 ==== A text of more than 1,000 characters is not bound to a BigDecimal, BigInteger or Number property
 
@@ -5522,3 +5527,73 @@ that were added to the descriptor by hand.
 * A plugin built from clean is unaffected.
 * A build that cleaned the plugin to get all of its artefacts registered no longer needs to.
 * No setting keeps the earlier result, which differed from a clean build of the same sources.
+
+[[grails-8-0-2]]
+=== Grails 8.0.2
+
+==== Subqueries in MongoDB where queries
+
+MongoDB now runs a subquery used on the right of a comparison or in `inList` / `notIn`, including aggregate subqueries such as `Person.where { age > avg(age) }`. It previously compared the subquery object instead of its result. `deleteAll()` and `updateAll()` now select the same rows as the corresponding read; in particular, `where { age != max(age) }.deleteAll()` previously deleted every row.
+
+Comparisons and membership follow SQL null semantics, also under negation: a comparison against an empty subquery matches no rows, and a comparison with a non-null subquery result leaves out documents without a value for the property. Unsupported subquery forms fail with `InvalidDataAccessResourceUsageException`. A subquery uses its own connection; use `withConnection` when it should run on a named connection. See link:../ref/Domain%20Classes/where.html[where] for the supported forms and limitations.
+
+==== A nested object is bound by its own white list in the permissive mode
+
+As of Grails 8.0.2, in the permissive mode, which is the default, an object that is bound as a property of another object is bound by its own generated white list again, as it was in Grails 7. In Grails 8.0.0 and 8.0.1 every key of the nested value was bound, whether the owner was bound with the white list of its class or with an `include` list that names the property, as `item` or `item.*`. This applies to an association bound from a map, with or without an `id`, and to the elements of a collection.
+
+* The properties that the white list of the nested class leaves out, such as the `dateCreated` and `lastUpdated` of a domain class, are no longer bound from the nested value. A client that sends back the JSON it was given, with those keys in it, no longer overwrites them.
+* A key that names a property with a getter and no setter is ignored. In Grails 8.0.0 and 8.0.1 it left a `Cannot set read-only property` binding error on the nested object, so that a later `validate()` or `save()` of the owner could fail.
+* An `include` list entry of `item.*` no longer binds every key of the nested value. It binds what the white list of the nested class allows, as naming `item` does.
+* To have such a property bound from a nested value, mark it `bindable: true` in the constraints of the nested class, or bind the nested object itself with `bindData` and an `include` list.
+* With `grails.databinding.denyByDefault` set to `true` nothing changes: a nested object is bound by its own white list, and a property named in an `include` list has all of its value bound.
+
+==== A GSP error names the line of the page it is on
+
+The line that an error in a GSP names was wrong for many pages. As of Grails 8.0.2 it is the line of the page:
+
+* An expression, a tag or a scriptlet on the last line of a page that does not end with a line break was reported on line 1. It is reported on the last line.
+* What follows a `<%-- --%>` or `%{-- --}%` comment could be reported on an earlier line than it is on, also after a comment of one line, and by more the longer the comments before it are. It is reported where it is.
+* After an expression, a scriptlet or a tag attribute that spans several lines, an error the compiler finds and the line a stack trace is mapped to were later than the line they are on, by the line breaks inside it. They are on their line. An error inside a scriptlet or an expression of several lines, and the line a stack trace inside a scriptlet is mapped to, are the line of the page the code is on, not the line the scriptlet or the expression starts on. This holds for a `%{ }%` scriptlet too, whose line breaks still end no statement, except after a `/` or the word `assert` in its code, also in a string or a quoted name such as `m.'assert'` (a name that only contains assert, such as `assertValid`, does not count): up to the end of the scriptlet, or to a line break of HTML in it such as `<br>`, they are the line that `/` or `assert` is on. An error on the line after one whose code ends with a backslash is reported on the line of the backslash.
+* In a page whose generated class has more than 1,000 lines, an error could be reported on a line that is not its own, and an error near the end of such a page on line 1. They are right for a page of any length.
+* What is only found where the page ends, such as a tag or a block that is never closed, was reported on line 1 for a page that ends with a line break. It is reported on the last line of the page.
+* An expression that is never closed, `${` without its `}`, was reported on the line the text in front of it starts on. It is reported on the line the expression starts on.
+* A bracket that closes nothing in an expression, as in `${a]}`, failed with an `EmptyStackException`. It is a compile error that names its line.
+
+This is the line in the message of a `GroovyPagesException` and of a `GrailsTagException` (`on line [12]`, `[/book/show.gsp:12]`) and what their `getLineNumber()` returns. What a page renders is not changed. A precompiled page carries these lines, as arguments in its class and in the table of lines beside it, so the compiled pages of an application differ from those of earlier versions for the same source; they are compiled again when the application is built.
+
+A line of a page ends with a line feed. A carriage return by itself ends no line of a page, so a page that has carriage returns and no line feeds is one line, and every error in it is on line 1.
+
+A test that asserts the line of a GSP error asserts the line of the page instead.
+
+==== Work That Outlives Its Request Runs Outside a Request Once the Request Has Completed
+
+Since Grails 8.0.0, work started during a request, such as a `task { }`, a subscriber of the default event bus or an `@Async` method, has a web request of its own for that request, which Grails 7 gave only to the tasks of `WebPromises`. Work that outlived the request kept it after the container had recycled the request, so code in it that finds the request through `GrailsWebRequest.lookup()` failed, with Tomcat with `IllegalStateException: The request object has been recycled and is no longer associated with this facade`. Binding a `Map` to a domain class, as `new Book(title: 'Grails')` does, recorded that exception as a binding error.
+
+As of Grails 8.0.2, when the async plugin is active, `GrailsWebRequest.lookup()` returns `null` in such work once the container is done with the request, as in Grails 7, so data binding and other code that finds the request through it behave as they do outside a request. Work that only starts after that runs without a web request.
+
+* Work that runs while the request is live, or while its asynchronous processing is in progress, still has the request.
+* With a promise factory that the application adds, such as RxJava's, a task or a callback of a `WebPromises` promise takes the web request only when it runs, so one that runs once the request has been recycled still fails before its code runs, as in 8.0.0 and 8.0.1.
+* The request and the response themselves, and what the work took from them, can still not be used once the request has completed. Neither can the web request that `RequestContextHolder` holds, which stays bound until the work ends.
+* The Mail plugin finds the request through `lookup()` when it renders a view, so in such work it renders as outside a request once the request has completed, as in Grails 7: in the default locale unless the mail sets one with `locale`, and a relative view path fails with `IllegalArgumentException`, which the default event bus only logs, so a mail that a subscriber sends is lost. In 8.0.0 and 8.0.1 it read the locale and the controller through the web request that `RequestContextHolder` holds, which failed with Tomcat and Jetty. Undertow clears the attributes of a request when it completes it, so there a relative view path failed as it does now, but the mail was rendered in the locale of the request's `Accept-Language` header rather than in the default locale. Where such a mail relies on the locale or the controller of the request, take the locale while the request is live and pass it with `locale(...)`, and use an absolute view path.
+* A workaround that drops the request at the start of such work, such as `RequestContextHolder.resetRequestAttributes()` in a task or a subscriber, is no longer needed for code that finds the request through `lookup()`, such as data binding and the views of the Mail plugin. Keep it for work that keeps its web request as in 8.0.0 and 8.0.1, as Grails cannot tell that the request it was started during has completed:
+** work of standalone `WebPromises` when the async plugin is not active;
+** work started during a request whose asynchronous processing ends with `complete()` rather than with a dispatch: on Jetty, processing started by a controller's `startAsync()` or by the servlet API's `request.startAsync()`, and on Tomcat, processing started by `request.startAsync()` that completes before the dispatch that started it returns;
+** on Jetty, work started during a request that sends an error, or that an exception ends, that no error page answers.
+* No setting keeps the earlier result: the web request that `lookup()` returned could no longer reach its request.
+
+=== Grails 8.0.3
+
+==== Log4j 2.25.6 serializes log events and messages in a new form
+
+Grails 8.0.3 manages Log4j 2.25.6 through Spring Boot 4.1.4 (up from 2.25.5 in Grails 8.0.1 and 8.0.2), which changes the `serialVersionUID` of `ParameterizedMessage`, `ObjectArrayMessage` and `SortedArrayStringMap`, the map that holds the data of a `MapMessage` such as `StringMapMessage` and the context data of a `Log4jLogEvent`. An object serialized by Log4j 2.25.5 or earlier that contains any of these classes cannot be deserialized by 2.25.6, and one serialized by 2.25.6 cannot be deserialized by 2.25.5 or earlier (failing with an `InvalidClassException`). This includes every `Log4jLogEvent`, whatever its message. A `SimpleMessage` or an `ObjectMessage` serialized on its own is read by both versions.
+
+Logging with the default setup of a Grails application is not affected on its own: it logs with Logback, and has only `log4j-api` and `log4j-to-slf4j` from Log4j, which pass log calls to SLF4J and serialize nothing. However, an application is affected if its resolved Log4j version crosses between 2.25.5 (or earlier) and 2.25.6 and it uses Java serialization for affected classes in either of two ways:
+
+* with `log4j-core` on its classpath (for example through `spring-boot-starter-log4j2`), by serializing log events with the deprecated `SerializedLayout` (such as a `SocketAppender` sending events to another JVM) or writing `LogEvent` instances with an `ObjectOutputStream`, or
+* regardless of the logging backend (including with only `log4j-api` on the classpath), by directly serializing affected `log4j-api` types such as `ParameterizedMessage`, `ObjectArrayMessage`, `MapMessage` (including `StringMapMessage`) or `SortedArrayStringMap` with an `ObjectOutputStream` to a file, a database, a cache, a message queue or a socket.
+
+An affected application has to:
+
+* upgrade the applications that serialize affected events or messages together with those that deserialize them, since neither version reads the form of the other,
+* let the applications that deserialize them process the affected events and messages that are still queued, or delete those, before it upgrades, and
+* read stored serialized graphs containing affected classes that it still needs with Log4j 2.25.5 or earlier before it upgrades, for example to write them out with a text or JSON layout.
