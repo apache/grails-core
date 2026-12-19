@@ -119,6 +119,8 @@ class DynamicFinderSpec extends Specification {
         }
         PersistentEntity entity = Stub(PersistentEntity) {
             getIdentity() >> identity
+            getPropertyByName('id') >> null
+            getJavaClass() >> FinderTestEntity
             getMappingContext() >> Stub(MappingContext) {
                 getConversionService() >> new DefaultConversionService()
             }

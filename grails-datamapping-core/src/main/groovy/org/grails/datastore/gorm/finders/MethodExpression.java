@@ -18,6 +18,8 @@
  */
 package org.grails.datastore.gorm.finders;
 
+import java.lang.reflect.Field;
+import java.lang.reflect.Modifier;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collection;
@@ -29,6 +31,7 @@ import groovy.lang.Range;
 import org.springframework.core.convert.ConversionService;
 import org.springframework.core.convert.TypeDescriptor;
 import org.springframework.util.Assert;
+import org.springframework.util.ReflectionUtils;
 
 import org.grails.datastore.mapping.model.PersistentEntity;
 import org.grails.datastore.mapping.model.PersistentProperty;
@@ -501,18 +504,29 @@ public abstract class MethodExpression {
     }
 
     /**
-     * Resolves identity expressions through the mapped identity before looking up regular
-     * properties. A custom-named identity can leave an injected {@code Long id} property in
-     * the entity metadata, which must not determine the finder argument type.
+     * Resolves mapped identity expressions while preserving an independently persisted
+     * {@code id} property. A custom-named identity can leave a synthetic {@code Long id} property
+     * in the entity metadata, which must not determine the finder argument type.
      */
     private static PersistentProperty<?> resolveProperty(PersistentEntity persistentEntity, MethodExpression expression) {
         String propertyName = expression.propertyName;
         PersistentProperty<?> identity = persistentEntity.getIdentity();
-        if (identity != null && (GormProperties.IDENTITY.equals(propertyName) || propertyName.equals(identity.getName()))) {
+        if (identity != null && propertyName.equals(identity.getName())) {
             expression.propertyName = identity.getName();
             return identity;
         }
-        return persistentEntity.getPropertyByName(propertyName);
+        PersistentProperty<?> property = persistentEntity.getPropertyByName(propertyName);
+        if (identity != null && GormProperties.IDENTITY.equals(propertyName) &&
+                (property == null || isInjectedDefaultIdentity(persistentEntity, propertyName))) {
+            expression.propertyName = identity.getName();
+            return identity;
+        }
+        return property;
+    }
+
+    private static boolean isInjectedDefaultIdentity(PersistentEntity persistentEntity, String propertyName) {
+        Field field = ReflectionUtils.findField(persistentEntity.getJavaClass(), propertyName);
+        return field != null && !Modifier.isPrivate(field.getModifiers());
     }
 
     private static void convertArgumentsForProp(PersistentProperty<?> prop, Object[] arguments, ConversionService conversionService) {

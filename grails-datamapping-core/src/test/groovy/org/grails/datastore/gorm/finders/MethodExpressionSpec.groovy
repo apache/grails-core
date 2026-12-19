@@ -18,6 +18,8 @@
  */
 package org.grails.datastore.gorm.finders
 
+import groovy.transform.PackageScope
+
 import org.grails.datastore.mapping.model.MappingContext
 import org.grails.datastore.mapping.model.PersistentEntity
 import org.grails.datastore.mapping.model.PersistentProperty
@@ -516,7 +518,11 @@ class MethodExpressionSpec extends Specification {
         }
         PersistentEntity entity = Stub(PersistentEntity) {
             getIdentity() >> mappedIdentity
-            getPropertyByName('id') >> idProperty
+            getPropertyByName('id') >> Stub(PersistentProperty) {
+                getName() >> 'id'
+                getType() >> Long
+            }
+            getJavaClass() >> InjectedProperties
             getMappingContext() >> mappingContext
         }
         MethodExpression expression = expressionType.getConstructor(String).newInstance('id')
@@ -537,6 +543,38 @@ class MethodExpressionSpec extends Specification {
         MethodExpression.InList    | ['NAMED-1']
         MethodExpression.NotInList | ['NAMED-1']
         MethodExpression.InRange   | 'A'..'C'
+    }
+
+    void 'argument conversion preserves an independently persisted id property for #expressionType.simpleName'() {
+        given:
+        PersistentProperty mappedIdentity = Stub(PersistentProperty) {
+            getName() >> 'code'
+            getType() >> String
+        }
+        PersistentEntity entity = Stub(PersistentEntity) {
+            getIdentity() >> mappedIdentity
+            getPropertyByName('id') >> idProperty
+            getJavaClass() >> DeclaredProperties
+            getMappingContext() >> mappingContext
+        }
+        MethodExpression expression = expressionType.getConstructor(String).newInstance('id')
+        expression.setArguments([argument] as Object[])
+
+        when:
+        expression.convertArguments(entity)
+
+        then:
+        expression.arguments[0] == convertedArgument
+        expression.propertyName == 'id'
+        def criterion = expression.createCriterion()
+        (criterion instanceof Query.Negation ? criterion.criteria[0] : criterion).property == 'id'
+
+        where:
+        expressionType             | argument      || convertedArgument
+        MethodExpression.Equal     | '42'          || 42L
+        MethodExpression.InList    | ['42', '43']  || [42L, 43L]
+        MethodExpression.NotInList | ['42', '43']  || [42L, 43L]
+        MethodExpression.InRange   | '41'..'43'    || '41'..'43'
     }
 
     void "convertArguments is a no-op when the property cannot be resolved at all"() {
@@ -603,4 +641,13 @@ class MethodExpressionSpec extends Specification {
         MethodExpression.IsEmpty            | 0
         MethodExpression.IsNotEmpty         | 0
     }
+}
+
+class DeclaredProperties {
+    private Long id
+}
+
+class InjectedProperties {
+    @PackageScope
+    Long id
 }
