@@ -464,15 +464,25 @@ jobs:
           develocity-access-key: ${{ secrets.GRAILS_DEVELOCITY_ACCESS_KEY }}
 
       - name: "Package Forge for Elastic Beanstalk"
+        id: package
         working-directory: grails-forge
         shell: bash
-        run: ./gradlew grails-forge-web-netty:awsElasticBeanstalk
+        run: |
+          set -euo pipefail
+          if [[ -d grails-forge-web ]]; then
+            module='grails-forge-web'
+          else
+            module='grails-forge-web-netty'
+          fi
+          ./gradlew "${module}:awsElasticBeanstalk"
+          printf 'artifact=grails-forge/%s/build/distributions/%s-aws.zip\n' "${module}" "${module}" >> "${GITHUB_OUTPUT}"
 
       - name: "Upload and deploy"
         shell: bash
         env:
           APPLICATION_NAME: ${{ steps.shared.outputs.application-name }}
           ARTIFACT_BUCKET: ${{ steps.shared.outputs.artifact-bucket }}
+          ARTIFACT_PATH: ${{ steps.package.outputs.artifact }}
           ALB_DNS_NAME: ${{ steps.shared.outputs.load-balancer-dns-name }}
           ENVIRONMENT_NAME: ${{ steps.target.outputs.environment-name }}
           EXPECTED_PREVIOUS_VERSION: ${{ steps.target.outputs.expected-previous-version }}
@@ -486,7 +496,7 @@ jobs:
           VERSION_LABEL: ${{ steps.target.outputs.version-label }}
         run: |
           set -Eeuo pipefail
-          artifact='grails-forge/grails-forge-web-netty/build/distributions/grails-forge-web-netty-aws.zip'
+          artifact="${ARTIFACT_PATH}"
           test -s "${artifact}"
           aws s3 cp "${artifact}" "s3://${ARTIFACT_BUCKET}/${S3_KEY}" --only-show-errors
 
