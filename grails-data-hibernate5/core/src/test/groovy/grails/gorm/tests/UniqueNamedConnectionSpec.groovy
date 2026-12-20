@@ -207,22 +207,6 @@ class UniqueNamedConnectionSpec extends Specification {
         'validated'   | false
     }
 
-    void 'an update that is flushed at the commit of a save on the second connection is checked on the second connection'() {
-        given: 'a book of the second connection, renamed to a value that exists only on the default connection'
-        UncBook.second.withNewTransaction { new UncBook(name: 'toRename').second.save(validate: false, flush: true) }
-
-        when: 'the rename is saved without a flush, so the update is validated when the transaction commits'
-        UncBook.second.withNewTransaction {
-            UncBook book = UncBook.second.findByName('toRename')
-            book.name = 'onDefault'
-            book.second.save()
-        }
-
-        then: 'the update was not cancelled, and the row of the second connection has the new name'
-        UncBook.second.withNewTransaction { UncBook.second.findByName('onDefault') } != null
-        UncBook.second.withNewTransaction { UncBook.second.findByName('toRename') } == null
-    }
-
     void 'a save through the default connection still checks the default connection'() {
         when:
         UncBook onDefault = new UncBook(name: 'onDefault')

@@ -18,7 +18,6 @@
  */
 package org.grails.orm.hibernate.event.listener;
 
-import java.lang.reflect.Field;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentMap;
 
@@ -37,12 +36,10 @@ import org.hibernate.event.spi.PreUpdateEvent;
 import org.hibernate.event.spi.SaveOrUpdateEvent;
 
 import org.springframework.context.ApplicationEvent;
-import org.springframework.util.ReflectionUtils;
 
 import grails.gorm.MultiTenant;
 import org.grails.datastore.gorm.timestamp.DefaultTimestampProvider;
 import org.grails.datastore.gorm.timestamp.TimestampProvider;
-import org.grails.datastore.mapping.core.connections.ConnectionSource;
 import org.grails.datastore.mapping.engine.event.AbstractPersistenceEvent;
 import org.grails.datastore.mapping.engine.event.ValidationEvent;
 import org.grails.datastore.mapping.model.PersistentEntity;
@@ -214,11 +211,6 @@ public class HibernateEventListener extends AbstractHibernateEventListener {
                     shouldTrigger = (persistentEntity != null && isValidSessionFactory);
                     if (shouldTrigger) {
                         eventListener = new ClosureEventListener(persistentEntity, failOnError, failOnErrorPackages);
-                        String connectionName = datastore.getConnectionSources().getDefaultConnectionSource().getName();
-                        if (!ConnectionSource.DEFAULT.equals(connectionName)) {
-                            // the default connection validates through the instance, as it always did, so an override of validate(Map) still runs
-                            nameConnection(eventListener, connectionName);
-                        }
                         ClosureEventListener previous = eventListeners.putIfAbsent(key, eventListener);
                         if (previous != null) {
                             eventListener = previous;
@@ -253,18 +245,5 @@ public class HibernateEventListener extends AbstractHibernateEventListener {
     @Deprecated
     public void setTimestampProvider(TimestampProvider timestampProvider) {
         // no-op
-    }
-
-    /**
-     * Names the connection of this datastore for the validation at a flush. The field is private so that {@code ClosureEventListener}
-     * gains no public constructor or setter on a maintenance branch.
-     */
-    private static void nameConnection(ClosureEventListener listener, String connectionName) {
-        Field field = ReflectionUtils.findField(ClosureEventListener.class, "connectionName");
-        if (field == null) {
-            throw new IllegalStateException("ClosureEventListener has no connectionName field to name the connection of the validation at a flush");
-        }
-        ReflectionUtils.makeAccessible(field);
-        ReflectionUtils.setField(field, listener, connectionName);
     }
 }
