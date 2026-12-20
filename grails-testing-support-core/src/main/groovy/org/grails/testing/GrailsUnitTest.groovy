@@ -201,7 +201,13 @@ trait GrailsUnitTest {
      * this returns (even when a nested class is annotated {@code @Order}), so a {@code @Bean} method
      * of a nested class or the {@code beans} block wins a bean name it shares with an imported
      * configuration's {@code @Bean} method. A {@code DeferredImportSelector} runs last, after
-     * auto-configurations, as in Spring. A {@code ROLE_APPLICATION} bean definition registered
+     * auto-configurations, as in Spring. A {@code @Configuration} class registered dynamically by an
+     * imported {@code ImportBeanDefinitionRegistrar} or {@code BeanRegistrar} is discovered by Spring
+     * in a subsequent configuration-processing round (after the initial round's configuration classes,
+     * as in Spring), while beans contributed by it or by its ordinary imports, selectors and
+     * registrars still replace harness stand-ins such as {@code messageSource} and
+     * {@code grailsLinkGenerator}.
+     * A {@code ROLE_APPLICATION} bean definition registered
      * directly by an imported {@code ImportBeanDefinitionRegistrar} or {@code BeanRegistrar} keeps
      * Spring's override rules over {@code @Bean} methods (whereas a {@code ROLE_SUPPORT} or
      * {@code ROLE_INFRASTRUCTURE} definition can be replaced by a {@code @Bean} method) and can be

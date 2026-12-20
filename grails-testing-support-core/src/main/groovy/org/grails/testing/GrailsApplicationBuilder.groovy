@@ -30,14 +30,13 @@ import org.springframework.asm.ClassVisitor
 import org.springframework.asm.SpringAsmInfo
 import org.springframework.beans.BeansException
 import org.springframework.beans.MutablePropertyValues
-import org.springframework.beans.factory.BeanFactory
 import org.springframework.beans.factory.BeanRegistrar
 import org.springframework.beans.factory.annotation.AnnotatedBeanDefinition
+import org.springframework.beans.factory.annotation.AnnotatedGenericBeanDefinition
 import org.springframework.beans.factory.config.BeanDefinition
 import org.springframework.beans.factory.config.ConfigurableBeanFactory
 import org.springframework.beans.factory.config.ConfigurableListableBeanFactory
 import org.springframework.beans.factory.config.ConstructorArgumentValues
-import org.springframework.beans.factory.support.AbstractBeanDefinition
 import org.springframework.beans.factory.support.BeanDefinitionRegistry
 import org.springframework.beans.factory.support.BeanDefinitionRegistryPostProcessor
 import org.springframework.beans.factory.support.BeanRegistryAdapter
@@ -47,23 +46,25 @@ import org.springframework.boot.autoconfigure.AutoConfiguration
 import org.springframework.boot.context.annotation.ImportCandidates
 import org.springframework.boot.test.context.ConfigDataApplicationContextInitializer
 import org.springframework.context.ConfigurableApplicationContext
-import org.springframework.context.annotation.AnnotatedBeanDefinitionReader
 import org.springframework.context.annotation.AnnotationConfigRegistry
 import org.springframework.context.annotation.AnnotationConfigUtils
 import org.springframework.context.annotation.Configuration
+import org.springframework.context.annotation.ConfigurationClassPostProcessor
 import org.springframework.context.annotation.Import
 import org.springframework.context.annotation.ImportBeanDefinitionRegistrar
-import org.springframework.context.annotation.ImportSelector
 import org.springframework.context.support.ConversionServiceFactoryBean
 import org.springframework.context.support.PropertySourcesPlaceholderConfigurer
 import org.springframework.context.support.StaticMessageSource
+import org.springframework.core.Conventions
 import org.springframework.core.Ordered
 import org.springframework.core.SimpleAliasRegistry
 import org.springframework.core.annotation.MergedAnnotations
 import org.springframework.core.annotation.Order
 import org.springframework.core.env.ConfigurableEnvironment
 import org.springframework.core.env.MapPropertySource
+import org.springframework.core.io.DefaultResourceLoader
 import org.springframework.core.type.AnnotationMetadata
+import org.springframework.core.type.StandardAnnotationMetadata
 import org.springframework.util.ClassUtils
 import org.springframework.web.context.ConfigurableWebApplicationContext
 
@@ -113,9 +114,17 @@ class GrailsApplicationBuilder {
 
     private static final String GRAILS_BEANS_DESCRIPTOR = 'Lgrails/compiler/beans/GrailsBeans;'
     private static final String AUTO_CONFIGURATION_NAME_ATTRIBUTE = 'autoConfigurationName'
-    private static final String TEST_IMPORTS_BEAN_NAME = TestImports.name
-    private static final String TEST_CLASS_NAME_ATTRIBUTE = GrailsApplicationBuilder.name + '.testClassName'
+    private static final String BEFORE_TEST_IMPORTS_BEAN_NAME = BeforeTestImports.name
+    private static final String TEST_IMPORTS_BEAN_NAME = GrailsApplicationBuilder.name + '.testImports'
+    private static final String AFTER_TEST_IMPORTS_BEAN_NAME = AfterTestImports.name
+    private static final String ROUND_START_PREFIX = BeforeTestImports.name + '.round'
+    private static final String ROUND_END_PREFIX = AfterTestImports.name + '.round'
     private static final String BEFORE_TEST_BEANS_ATTRIBUTE = GrailsApplicationBuilder.name + '.beforeTestBeans'
+    private static final String CURRENT_ROUND_ATTRIBUTE = GrailsApplicationBuilder.name + '.currentRound'
+    private static final String CONFIGURATION_CLASS_CANDIDATE_ATTRIBUTE =
+            Conventions.getQualifiedAttributeName(ConfigurationClassPostProcessor, 'candidate')
+    private static final String CONFIGURATION_CLASS_ORDER_ATTRIBUTE =
+            Conventions.getQualifiedAttributeName(ConfigurationClassPostProcessor, 'order')
 
     Closure doWithSpring
     BeanRegistrar beanRegistrar
@@ -219,10 +228,15 @@ class GrailsApplicationBuilder {
         beanFactory.allowCircularReferences = environment.getProperty(Settings.SPRING_MAIN_ALLOW_CIRCULAR_REFERENCES, Boolean, Boolean.TRUE)
 
         def classLoader = this.class.classLoader
+        if (testClass?.classLoader != null && context instanceof DefaultResourceLoader &&
+                isDescendantClassLoader(testClass.classLoader, context.classLoader)) {
+            ((DefaultResourceLoader) context).classLoader = testClass.classLoader
+        }
         if (hasImports(testClass)) {
-            // Read ahead of the test's own configuration classes so a nested @Configuration or beans
-            // block wins a bean name it shares with an imported configuration, even when annotated @Order.
-            registerTestImports(beanFactory, environment, testClass.name)
+            // Register the loaded test class directly as an abstract infrastructure candidate ahead of
+            // the test's own configuration classes so Spring reads @Import via StandardAnnotationMetadata
+            // without exposing the test class as a bean or requiring a .class resource on the classpath.
+            registerTestImports(beanFactory, testClass)
         }
         // The test's own configuration first, as an application's comes before auto-configuration:
         // parsed ahead of them, its beans are what an auto-configuration's @ConditionalOnMissingBean sees.
@@ -264,16 +278,35 @@ class GrailsApplicationBuilder {
         testClass != null && MergedAnnotations.from(testClass, MergedAnnotations.SearchStrategy.TYPE_HIERARCHY).isPresent(Import)
     }
 
-    private static void registerTestImports(
-            BeanDefinitionRegistry registry, ConfigurableEnvironment environment, String testClassName) {
-        new AnnotatedBeanDefinitionReader(registry, environment).registerBean(TestImports, TEST_IMPORTS_BEAN_NAME)
-        BeanDefinition definition = registry.getBeanDefinition(TEST_IMPORTS_BEAN_NAME)
+    private static boolean isDescendantClassLoader(ClassLoader candidate, ClassLoader ancestor) {
+        if (candidate == null || candidate.is(ancestor)) {
+            return false
+        }
+        if (ancestor == null) {
+            return true
+        }
+        for (ClassLoader current = candidate.parent; current != null; current = current.parent) {
+            if (current.is(ancestor)) {
+                return true
+            }
+        }
+        false
+    }
+
+    private static void registerTestImports(BeanDefinitionRegistry registry, Class<?> testClass) {
+        registerAbstractInfrastructureConfiguration(registry, BEFORE_TEST_IMPORTS_BEAN_NAME, BeforeTestImports)
+        registry.registerBeanDefinition(TEST_IMPORTS_BEAN_NAME, new TestImportsBeanDefinition(testClass))
+        registerAbstractInfrastructureConfiguration(registry, AFTER_TEST_IMPORTS_BEAN_NAME, AfterTestImports)
+    }
+
+    private static void registerAbstractInfrastructureConfiguration(
+            BeanDefinitionRegistry registry, String beanName, Class<?> configurationClass) {
+        AnnotatedGenericBeanDefinition definition = new AnnotatedGenericBeanDefinition(configurationClass)
+        definition.setAbstract(true)
         definition.role = BeanDefinition.ROLE_INFRASTRUCTURE
         definition.autowireCandidate = false
-        if (definition instanceof AbstractBeanDefinition) {
-            ((AbstractBeanDefinition) definition).defaultCandidate = false
-        }
-        definition.setAttribute(TEST_CLASS_NAME_ATTRIBUTE, testClassName)
+        definition.defaultCandidate = false
+        registry.registerBeanDefinition(beanName, definition)
     }
 
     private static void removeBeanDefinitionIfPresent(BeanDefinitionRegistry registry, String beanName) {
@@ -464,7 +497,7 @@ class GrailsApplicationBuilder {
     @CompileDynamic
     void registerBeans(GrailsApplication grailsApplication) {
         BeanDefinitionRegistry registry = (BeanDefinitionRegistry) grailsApplication.mainContext
-        removeBeanDefinitionIfPresent(registry, TEST_IMPORTS_BEAN_NAME)
+        removeTestImportMarkerDefinitions(registry)
         // These stand in for framework beans that give way to an application's own configuration (an
         // auto-configuration's @ConditionalOnMissingBean backs off from it) and to a plugin's beans,
         // so what the test's configuration and the included plugins registered under one of their
@@ -602,38 +635,113 @@ class GrailsApplicationBuilder {
         (beanFactory as BeanDefinitionRegistry).registerBeanDefinition(POST_PROCESSOR_BEAN_NAME, beanDef)
     }
 
-    /**
-     * Configuration class registered ahead of the test's own configuration classes so Spring reads
-     * {@code @Import} annotations on the test class, its superclasses and its traits using Spring's
-     * own configuration-class rules.
-     */
-    @Order(Ordered.HIGHEST_PRECEDENCE)
-    @Configuration(proxyBeanMethods = false)
-    @Import([TestImportsSelector, TestImportsRegistrar])
-    static class TestImports {
+    private static void removeTestImportMarkerDefinitions(BeanDefinitionRegistry registry) {
+        removeBeanDefinitionIfPresent(registry, BEFORE_TEST_IMPORTS_BEAN_NAME)
+        removeBeanDefinitionIfPresent(registry, TEST_IMPORTS_BEAN_NAME)
+        removeBeanDefinitionIfPresent(registry, AFTER_TEST_IMPORTS_BEAN_NAME)
+        for (String name : registry.beanDefinitionNames) {
+            if (name.startsWith(ROUND_START_PREFIX) || name.startsWith(ROUND_END_PREFIX)) {
+                registry.removeBeanDefinition(name)
+            }
+        }
     }
 
-    static class TestImportsSelector implements ImportSelector {
+    /**
+     * Distinct {@link StandardAnnotationMetadata} identity per follow-up configuration-processing round
+     * so Spring's {@code ConfigurationClassPostProcessor} parses each round's bracket markers without
+     * hitting its already-parsed class cache or requiring a classpath resource.
+     */
+    private static class RoundMarkerMetadata extends StandardAnnotationMetadata {
 
-        private final ConfigurableListableBeanFactory beanFactory
+        private final String virtualClassName
 
-        TestImportsSelector(BeanFactory beanFactory) {
-            this.beanFactory = (ConfigurableListableBeanFactory) beanFactory
+        @SuppressWarnings('deprecation')
+        RoundMarkerMetadata(Class<?> markerClass, String virtualClassName) {
+            super(markerClass, true)
+            this.virtualClassName = virtualClassName
         }
 
         @Override
-        String[] selectImports(AnnotationMetadata importingClassMetadata) {
-            BeanDefinition definition = beanFactory.getBeanDefinition(TEST_IMPORTS_BEAN_NAME)
-            String testClassName = (String) definition.getAttribute(TEST_CLASS_NAME_ATTRIBUTE)
-            testClassName ? [BeforeTestImports.name, testClassName] as String[] : new String[0]
+        String getClassName() {
+            virtualClassName
+        }
+
+        @Override
+        boolean equals(Object other) {
+            this.is(other) || (other instanceof RoundMarkerMetadata && virtualClassName == ((RoundMarkerMetadata) other).virtualClassName)
+        }
+
+        @Override
+        int hashCode() {
+            virtualClassName.hashCode()
         }
     }
 
     /**
-     * Imported ahead of the test class so the pre-import bean snapshot is captured at definition-loading
-     * time, after configuration-parsing {@code @ComponentScan} passes have completed across all
-     * configurations, and before the test's imported configurations and registrars load their beans.
+     * Abstract infrastructure marker for a follow-up configuration-processing round. Keeps the real
+     * marker {@link Class} as its resolved bean class (so {@code BeanFactory.getType(name)} never
+     * tries to load a synthetic class name) while exposing a distinct virtual class name (or
+     * {@code null} until activated in place) to {@code ConfigurationClassPostProcessor}.
      */
+    private static class RoundMarkerBeanDefinition extends AnnotatedGenericBeanDefinition {
+
+        private final String virtualClassName
+        private boolean active
+
+        RoundMarkerBeanDefinition(Class<?> markerClass, String virtualClassName, boolean active) {
+            super(new RoundMarkerMetadata(markerClass, virtualClassName))
+            this.virtualClassName = virtualClassName
+            this.active = active
+            setAbstract(true)
+            role = BeanDefinition.ROLE_INFRASTRUCTURE
+            autowireCandidate = false
+            defaultCandidate = false
+        }
+
+        void activate() {
+            active = true
+        }
+
+        @Override
+        String getBeanClassName() {
+            active ? virtualClassName : null
+        }
+    }
+
+    /**
+     * Abstract infrastructure definition wrapping the loaded test class directly so Spring parses its
+     * {@code @Import} hierarchy from {@code StandardAnnotationMetadata} (including in-memory classes
+     * with no classpath resource), keeps it invisible to bean-type lookups during its own registrar
+     * callbacks, and preserves {@link Ordered#HIGHEST_PRECEDENCE} ahead of {@code configurationClasses}
+     * without altering the test class's real {@code @Order} metadata.
+     */
+    private static class TestImportsBeanDefinition extends AnnotatedGenericBeanDefinition {
+
+        TestImportsBeanDefinition(Class<?> testClass) {
+            super(testClass)
+            setAbstract(true)
+            role = BeanDefinition.ROLE_INFRASTRUCTURE
+            autowireCandidate = false
+            defaultCandidate = false
+            setAttribute(CONFIGURATION_CLASS_CANDIDATE_ATTRIBUTE, Boolean.TRUE)
+            super.setAttribute(CONFIGURATION_CLASS_ORDER_ATTRIBUTE, Ordered.HIGHEST_PRECEDENCE)
+        }
+
+        @Override
+        void setAttribute(String name, Object value) {
+            if (name == CONFIGURATION_CLASS_ORDER_ATTRIBUTE) {
+                return
+            }
+            super.setAttribute(name, value)
+        }
+    }
+
+    /**
+     * Registered immediately ahead of the test class so the pre-import bean snapshot is captured at
+     * definition-loading time, after configuration-parsing {@code @ComponentScan} passes have completed
+     * across all configurations, and before the test's imported configurations and registrars run.
+     */
+    @Order(Ordered.HIGHEST_PRECEDENCE)
     @Configuration(proxyBeanMethods = false)
     @Import(BeforeTestImportsRegistrar)
     static class BeforeTestImports {
@@ -643,42 +751,75 @@ class GrailsApplicationBuilder {
 
         @Override
         void registerBeanDefinitions(AnnotationMetadata importingClassMetadata, BeanDefinitionRegistry registry) {
-            removeBeanDefinitionIfPresent(registry, BeforeTestImports.name)
-            if (!registry.containsBeanDefinition(TEST_IMPORTS_BEAN_NAME)) {
+            if (!registry.containsBeanDefinition(AFTER_TEST_IMPORTS_BEAN_NAME)) {
                 return
+            }
+            BeanDefinition afterDefinition = registry.getBeanDefinition(AFTER_TEST_IMPORTS_BEAN_NAME)
+            int round = (Integer) (afterDefinition.getAttribute(CURRENT_ROUND_ATTRIBUTE) ?: 1)
+            int nextRound = round + 1
+            String nextStartName = ROUND_START_PREFIX + nextRound
+            if (!registry.containsBeanDefinition(nextStartName)) {
+                registry.registerBeanDefinition(
+                        nextStartName,
+                        new RoundMarkerBeanDefinition(BeforeTestImports, BeforeTestImports.name + '$Round' + nextRound, false)
+                )
             }
             Map<String, BeanDefinition> before = [:]
             for (String name : registry.beanDefinitionNames) {
                 before[name] = registry.getBeanDefinition(name)
             }
-            registry.getBeanDefinition(TEST_IMPORTS_BEAN_NAME).setAttribute(BEFORE_TEST_BEANS_ATTRIBUTE, before)
+            afterDefinition.setAttribute(BEFORE_TEST_BEANS_ATTRIBUTE, before)
         }
     }
 
-    static class TestImportsRegistrar implements ImportBeanDefinitionRegistrar {
+    /**
+     * Registered immediately after the test class and ahead of the test's own configuration classes to
+     * mark bean definitions added or replaced by the test's imports (including configurations discovered
+     * by Spring in subsequent rounds from registrar registrations) with {@link #DECLARED_BY_TEST}.
+     */
+    @Order(Ordered.HIGHEST_PRECEDENCE)
+    @Configuration(proxyBeanMethods = false)
+    @Import(AfterTestImportsRegistrar)
+    static class AfterTestImports {
+    }
+
+    static class AfterTestImportsRegistrar implements ImportBeanDefinitionRegistrar {
 
         @Override
         void registerBeanDefinitions(AnnotationMetadata importingClassMetadata, BeanDefinitionRegistry registry) {
-            if (!registry.containsBeanDefinition(TEST_IMPORTS_BEAN_NAME)) {
+            if (!registry.containsBeanDefinition(AFTER_TEST_IMPORTS_BEAN_NAME)) {
                 return
             }
-            BeanDefinition importsDefinition = registry.getBeanDefinition(TEST_IMPORTS_BEAN_NAME)
-            String testClassName = (String) importsDefinition.getAttribute(TEST_CLASS_NAME_ATTRIBUTE)
+            BeanDefinition afterDefinition = registry.getBeanDefinition(AFTER_TEST_IMPORTS_BEAN_NAME)
             Map<String, BeanDefinition> before =
-                    (Map<String, BeanDefinition>) importsDefinition.getAttribute(BEFORE_TEST_BEANS_ATTRIBUTE)
-            importsDefinition.removeAttribute(BEFORE_TEST_BEANS_ATTRIBUTE)
+                    (Map<String, BeanDefinition>) afterDefinition.getAttribute(BEFORE_TEST_BEANS_ATTRIBUTE)
+            afterDefinition.removeAttribute(BEFORE_TEST_BEANS_ATTRIBUTE)
             if (before == null) {
-                removeBeanDefinitionIfPresent(registry, testClassName)
                 return
             }
+            boolean hasPotentialConfigurationCandidates = false
             for (String name : registry.beanDefinitionNames) {
                 BeanDefinition definition = registry.getBeanDefinition(name)
                 if (!before[name].is(definition)) {
-                    if (definition.factoryMethodName == null && definition.beanClassName == testClassName) {
-                        registry.removeBeanDefinition(name)
-                    } else {
-                        definition.setAttribute(DECLARED_BY_TEST, Boolean.TRUE)
+                    definition.setAttribute(DECLARED_BY_TEST, Boolean.TRUE)
+                    if (definition.factoryMethodName == null && definition.beanClassName != null) {
+                        hasPotentialConfigurationCandidates = true
                     }
+                }
+            }
+            if (hasPotentialConfigurationCandidates) {
+                int round = (Integer) (afterDefinition.getAttribute(CURRENT_ROUND_ATTRIBUTE) ?: 1)
+                int nextRound = round + 1
+                String nextStartName = ROUND_START_PREFIX + nextRound
+                BeanDefinition nextStart = registry.containsBeanDefinition(nextStartName)
+                        ? registry.getBeanDefinition(nextStartName) : null
+                if (nextStart instanceof RoundMarkerBeanDefinition) {
+                    afterDefinition.setAttribute(CURRENT_ROUND_ATTRIBUTE, nextRound)
+                    ((RoundMarkerBeanDefinition) nextStart).activate()
+                    registry.registerBeanDefinition(
+                            ROUND_END_PREFIX + nextRound,
+                            new RoundMarkerBeanDefinition(AfterTestImports, AfterTestImports.name + '$Round' + nextRound, true)
+                    )
                 }
             }
         }

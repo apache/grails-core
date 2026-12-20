@@ -26,10 +26,14 @@ import java.lang.annotation.Target
 import org.springframework.beans.factory.BeanRegistrar
 import org.springframework.beans.factory.BeanRegistry
 import org.springframework.beans.factory.config.BeanDefinition
+import org.springframework.beans.factory.config.ConfigurableBeanFactory
+import org.springframework.beans.factory.config.ConfigurableListableBeanFactory
 import org.springframework.beans.factory.support.BeanDefinitionRegistry
 import org.springframework.beans.factory.support.RootBeanDefinition
 import org.springframework.boot.autoconfigure.condition.ConditionalOnBean
 import org.springframework.boot.autoconfigure.condition.ConditionalOnMissingBean
+import org.springframework.context.ConfigurableApplicationContext
+import org.springframework.context.annotation.AnnotationConfigRegistry
 import org.springframework.context.annotation.Bean
 import org.springframework.context.annotation.ComponentScan
 import org.springframework.context.annotation.Configuration
@@ -52,6 +56,7 @@ import org.springframework.stereotype.Component
 import grails.compiler.beans.GrailsBeans
 import grails.core.support.proxy.DefaultProxyHandler
 import grails.testing.services.ServiceUnitTest
+import grails.util.Holders
 import org.grails.encoder.CodecLookup
 import org.grails.plugins.codecs.CodecsConfiguration
 import org.grails.plugins.codecs.DefaultCodecLookup
@@ -268,12 +273,13 @@ class ImportedConfigurationSpec extends ImportingBaseSpec implements ExtendingIm
         !GrailsApplicationBuilder.isDeclaredByTest(applicationContext.beanFactory, 'grailsApplication')
     }
 
-    void "imported classes are not among the configuration classes, and neither the test class nor TestImports stays registered"() {
+    void "imported classes are not among the configuration classes, and neither the test class nor test-import markers stay registered"() {
         expect:
         configurationClasses*.simpleName == ['NestedConfiguration', 'BeansConfiguration']
         !applicationContext.beanFactory.containsBeanDefinition(ImportedConfigurationSpec.name)
-        !applicationContext.beanFactory.containsBeanDefinition(GrailsApplicationBuilder.TestImports.name)
         !applicationContext.beanFactory.containsBeanDefinition(GrailsApplicationBuilder.BeforeTestImports.name)
+        !applicationContext.beanFactory.containsBeanDefinition(GrailsApplicationBuilder.AfterTestImports.name)
+        !applicationContext.beanFactory.containsBeanDefinition(GrailsApplicationBuilder.name + '.testImports')
     }
 }
 
@@ -785,12 +791,23 @@ class UnorderedSpecOrderMetadataSpec extends Specification implements GrailsUnit
 }
 
 @Order(42)
-@Import(OrderInspectingRegistrar)
+@Import([OrderInspectingRegistrar, UnorderedImportedOverrideCandidate])
 class ExplicitOrderSpecOrderMetadataSpec extends Specification implements GrailsUnitTest {
 
-    void "a spec with an explicit @Order exposes its real order value to import callbacks"() {
+    @Order(1)
+    @Configuration
+    static class OrderedNestedConfiguration {
+
+        @Bean
+        StringBuilder orderedShared() {
+            new StringBuilder('ordered-nested')
+        }
+    }
+
+    void "a spec with an explicit @Order exposes its real order value to import callbacks and still yields to ordered nested configs"() {
         expect:
         applicationContext.getBean('recordedOrderMetadata').toString() == 'present:42'
+        applicationContext.getBean('orderedShared').toString() == 'ordered-nested'
     }
 }
 
@@ -958,5 +975,494 @@ class RegistrarRolePrecedenceSpec extends Specification implements GrailsUnitTes
         applicationContext.getBean('supportRoleBean').toString() == 'from-nested-bean'
         applicationContext.getBean('appRoleBeanRegistrarBean').toString() == 'from-app-bean-registrar'
         applicationContext.getBean('infraRoleBeanRegistrarBean').toString() == 'from-nested-bean'
+    }
+}
+
+class FallbackSpecCollaborator implements SpecCollaborator {
+}
+
+class DirectCollaboratorFallbackRegistrar implements ImportBeanDefinitionRegistrar {
+
+    @Override
+    void registerBeanDefinitions(AnnotationMetadata importingClassMetadata, BeanDefinitionRegistry registry) {
+        if (((ConfigurableListableBeanFactory) registry).getBeanNamesForType(SpecCollaborator).length == 0) {
+            registry.registerBeanDefinition('fallbackCollaborator', new RootBeanDefinition(FallbackSpecCollaborator))
+        }
+    }
+}
+
+@Import(DirectCollaboratorFallbackRegistrar)
+class SpecHiddenFromDirectImportRegistrarsSpec extends Specification implements GrailsUnitTest, SpecCollaborator {
+
+    @Configuration
+    static class ConsumerConfiguration {
+
+        @Bean
+        String consumeCollaborator(SpecCollaborator collaborator) {
+            collaborator.class.simpleName
+        }
+    }
+
+    void "a directly imported ImportBeanDefinitionRegistrar does not see the specification as a SpecCollaborator bean"() {
+        expect:
+        applicationContext.getBean('consumeCollaborator') == FallbackSpecCollaborator.simpleName
+    }
+}
+
+class DirectCollaboratorFallbackBeanRegistrar implements BeanRegistrar {
+
+    @Override
+    void register(BeanRegistry registry, Environment environment) {
+        if (!registry.containsBean(SpecCollaborator)) {
+            registry.registerBean('fallbackBeanRegistrarCollaborator', FallbackSpecCollaborator)
+        }
+    }
+}
+
+@Import(DirectCollaboratorFallbackBeanRegistrar)
+class SpecHiddenFromDirectBeanRegistrarSpec extends Specification implements GrailsUnitTest, SpecCollaborator {
+
+    @Configuration
+    static class ConsumerConfiguration {
+
+        @Bean
+        String consumeCollaborator(SpecCollaborator collaborator) {
+            collaborator.class.simpleName
+        }
+    }
+
+    void "a directly imported BeanRegistrar does not see the specification as a SpecCollaborator bean"() {
+        expect:
+        applicationContext.getBean('consumeCollaborator') == FallbackSpecCollaborator.simpleName
+    }
+}
+
+class InMemoryGroovyClassLoaderImportSpec extends Specification {
+
+    void "an in-memory GroovyClassLoader spec imports configurations from both the parent loader and its own child loader"() {
+        given:
+        ClassLoader parentLoader = SelectedConfiguration.classLoader
+        GroovyClassLoader childLoader = new GroovyClassLoader(parentLoader)
+        Class<?> localMessageSource = childLoader.parseClass('''
+            package org.grails.testing.inmemory
+            import org.springframework.context.support.StaticMessageSource
+            class InMemoryMessageSource extends StaticMessageSource {
+            }
+        ''')
+        Class<?> localConfig = childLoader.parseClass("""
+            package org.grails.testing.inmemory
+            import org.springframework.context.annotation.Bean
+            import org.springframework.context.annotation.Configuration
+            @Configuration
+            class InMemoryImportedConfiguration {
+                @Bean
+                StringBuilder inMemoryGreeting() {
+                    new StringBuilder('from-in-memory')
+                }
+                @Bean
+                ${localMessageSource.name} messageSource() {
+                    new ${localMessageSource.name}()
+                }
+            }
+        """)
+        Class<?> specClass = childLoader.parseClass("""
+            package org.grails.testing.inmemory
+            import org.grails.testing.GrailsUnitTest
+            import org.grails.testing.SelectedConfiguration
+            import org.springframework.context.annotation.Import
+            import spock.lang.Specification
+            @Import([SelectedConfiguration, ${localConfig.name}])
+            class DynamicallyParsedImportSpec extends Specification implements GrailsUnitTest {
+            }
+        """)
+        GrailsApplicationBuilder builder = new GrailsApplicationBuilder(
+                testClass: specClass,
+                configurationClasses: [] as Set<Class<?>>
+        )
+
+        when: 'building while the thread context loader remains the parent loader'
+        assert Thread.currentThread().contextClassLoader != childLoader
+        builder.build()
+        def mainContext = builder.grailsApplication.mainContext
+
+        then:
+        mainContext.getBean('selectedGreeting').toString() == 'selected'
+        mainContext.getBean('inMemoryGreeting').toString() == 'from-in-memory'
+        localMessageSource.isInstance(mainContext.getBean('messageSource'))
+        GrailsApplicationBuilder.isDeclaredByTest(mainContext.beanFactory, 'messageSource')
+
+        cleanup:
+        if (builder.grailsApplication?.mainContext instanceof Closeable) {
+            ((Closeable) builder.grailsApplication.mainContext).close()
+        }
+        Holders.clear()
+        childLoader.close()
+    }
+}
+
+class TransitiveRegistrarMessageSource extends StaticMessageSource {
+}
+
+@Configuration('customTransitiveInner')
+class TransitiveRegistrarInnerConfiguration {
+
+    @Bean
+    TransitiveRegistrarMessageSource messageSource() {
+        new TransitiveRegistrarMessageSource()
+    }
+
+    @Bean
+    StringBuilder grailsLinkGenerator() {
+        new StringBuilder('registrar-link-generator')
+    }
+}
+
+@Configuration
+@Import([TransitiveRegistrarInnerConfiguration, CodecsConfiguration])
+class TransitiveRegistrarWrapperConfiguration {
+}
+
+class WrapperRegisteringRegistrar implements ImportBeanDefinitionRegistrar {
+
+    @Override
+    void registerBeanDefinitions(AnnotationMetadata importingClassMetadata, BeanDefinitionRegistry registry) {
+        registry.registerBeanDefinition('transitiveWrapper', new RootBeanDefinition(TransitiveRegistrarWrapperConfiguration))
+    }
+}
+
+@Import(WrapperRegisteringRegistrar)
+class RegistrarTransitiveImportStandInSpec extends Specification implements GrailsUnitTest {
+
+    void "beans from a configuration transitively imported by a registrar-registered wrapper replace stand-ins without claiming framework beans"() {
+        expect:
+        applicationContext.getBean('messageSource') instanceof TransitiveRegistrarMessageSource
+        GrailsApplicationBuilder.isDeclaredByTest(applicationContext.beanFactory, 'messageSource')
+        applicationContext.getBean('grailsLinkGenerator').toString() == 'registrar-link-generator'
+        GrailsApplicationBuilder.isDeclaredByTest(applicationContext.beanFactory, 'grailsLinkGenerator')
+        applicationContext.getBean('codecLookup').getClass() == DefaultCodecLookup
+        !GrailsApplicationBuilder.isDeclaredByTest(applicationContext.beanFactory, 'codecLookup')
+        !GrailsApplicationBuilder.isDeclaredByTest(applicationContext.beanFactory, 'proxyHandler')
+        !GrailsApplicationBuilder.isDeclaredByTest(applicationContext.beanFactory, 'grailsApplication')
+    }
+}
+
+@Configuration
+class DelayedBatchNamedConfig {
+
+    @Bean
+    StringBuilder delayedBatchNamed() {
+        new StringBuilder('from-delayed')
+    }
+}
+
+class DelayedBatchNamedSelector implements DeferredImportSelector {
+
+    @Override
+    String[] selectImports(AnnotationMetadata importingClassMetadata) {
+        [DelayedBatchNamedConfig.name] as String[]
+    }
+}
+
+class NoopSharedBatchRegistrar implements ImportBeanDefinitionRegistrar {
+
+    @Override
+    void registerBeanDefinitions(AnnotationMetadata metadata, BeanDefinitionRegistry registry) {
+    }
+}
+
+@Configuration
+class LaterOrdinaryBatchConfig {
+
+    @Bean
+    StringBuffer delayedBatchNamed() {
+        new StringBuffer('from-later-ordinary')
+    }
+}
+
+@ConditionalOnMissingBean(name = 'absentForBatchDeferred')
+@Import(NoopSharedBatchRegistrar)
+trait ConditionalSharedBatchRegistrarTrait {
+}
+
+@Import(DelayedBatchNamedSelector)
+abstract class BaseWithDeferredSelectorSpec extends Specification implements GrailsUnitTest {
+}
+
+@Import([NoopSharedBatchRegistrar, LaterOrdinaryBatchConfig])
+class BaseDeferredSelectorWithConditionalTraitOverlapSpec extends BaseWithDeferredSelectorSpec
+        implements ConditionalSharedBatchRegistrarTrait {
+
+    @Configuration
+    static class Consumer {
+
+        @Bean
+        String checkDelayedWins(StringBuilder delayedBatchNamed) {
+            delayedBatchNamed.toString()
+        }
+    }
+
+    void "a base spec's DeferredImportSelector runs after a subclass's ordinary imports across a conditional trait overlap"() {
+        expect:
+        applicationContext.getBean('checkDelayedWins') == 'from-delayed'
+    }
+}
+
+@Configuration
+class CrossBatchOrder1Config {
+
+    @Bean
+    StringBuilder crossBatchGroupedWinner() {
+        new StringBuilder('spec-order-1')
+    }
+}
+
+@Configuration
+class CrossBatchOrder2Config {
+
+    @Bean
+    StringBuilder crossBatchGroupedWinner() {
+        new StringBuilder('base-order-2')
+    }
+
+    @Bean
+    StringBuilder crossBatchBaseOnly() {
+        new StringBuilder('should-be-filtered')
+    }
+}
+
+class SharedCrossBatchGroup implements DeferredImportSelector.Group {
+
+    private final List<DeferredImportSelector.Group.Entry> entries = []
+
+    @Override
+    void process(AnnotationMetadata metadata, DeferredImportSelector selector) {
+        if (entries.isEmpty()) {
+            for (String name : selector.selectImports(metadata)) {
+                entries.add(new DeferredImportSelector.Group.Entry(metadata, name))
+            }
+        }
+    }
+
+    @Override
+    Iterable<DeferredImportSelector.Group.Entry> selectImports() {
+        entries
+    }
+}
+
+@Order(2)
+class BaseOrder2GroupedDeferred implements DeferredImportSelector {
+
+    @Override
+    String[] selectImports(AnnotationMetadata importingClassMetadata) {
+        [CrossBatchOrder2Config.name] as String[]
+    }
+
+    @Override
+    Class<? extends DeferredImportSelector.Group> getImportGroup() {
+        SharedCrossBatchGroup
+    }
+}
+
+@Order(1)
+class SpecOrder1GroupedDeferred implements DeferredImportSelector {
+
+    @Override
+    String[] selectImports(AnnotationMetadata importingClassMetadata) {
+        [CrossBatchOrder1Config.name] as String[]
+    }
+
+    @Override
+    Class<? extends DeferredImportSelector.Group> getImportGroup() {
+        SharedCrossBatchGroup
+    }
+}
+
+@Import(BaseOrder2GroupedDeferred)
+abstract class BaseWithGroupedDeferredSpec extends Specification implements GrailsUnitTest {
+}
+
+@Import([NoopSharedBatchRegistrar, SpecOrder1GroupedDeferred])
+class BaseGroupedDeferredSelectorSharesGroupWithSpecSpec extends BaseWithGroupedDeferredSpec
+        implements ConditionalSharedBatchRegistrarTrait {
+
+    void "ordered DeferredImportSelectors across base and subclass participate in one shared Group cycle"() {
+        expect:
+        applicationContext.getBean('crossBatchGroupedWinner').toString() == 'spec-order-1'
+        !applicationContext.containsBean('crossBatchBaseOnly')
+    }
+}
+
+class DeepChainMessageSource extends StaticMessageSource {
+}
+
+@Configuration
+class DeepChainLeafConfiguration {
+
+    @Bean
+    DeepChainMessageSource messageSource() {
+        new DeepChainMessageSource()
+    }
+}
+
+class DeepChainLeafRegistrar implements ImportBeanDefinitionRegistrar {
+
+    @Override
+    void registerBeanDefinitions(AnnotationMetadata importingClassMetadata, BeanDefinitionRegistry registry) {
+        ConfigurableListableBeanFactory beanFactory = (ConfigurableListableBeanFactory) registry
+        for (String name : registry.beanDefinitionNames) {
+            beanFactory.getType(name)
+        }
+        RootBeanDefinition definition = new RootBeanDefinition(StringBuilder)
+        definition.constructorArgumentValues.addGenericArgumentValue('deep-registrar-link-generator')
+        registry.registerBeanDefinition('grailsLinkGenerator', definition)
+    }
+}
+
+class DeepChainInnerSelector implements ImportSelector {
+
+    @Override
+    String[] selectImports(AnnotationMetadata importingClassMetadata) {
+        [DeepChainLeafConfiguration.name, DeepChainLeafRegistrar.name] as String[]
+    }
+}
+
+@Configuration
+@Import(DeepChainInnerSelector)
+class DeepChainHop2Configuration {
+}
+
+class DeepChainHop2Registrar implements ImportBeanDefinitionRegistrar {
+
+    @Override
+    void registerBeanDefinitions(AnnotationMetadata importingClassMetadata, BeanDefinitionRegistry registry) {
+        registry.registerBeanDefinition('deepChainHop2', new RootBeanDefinition(DeepChainHop2Configuration))
+    }
+}
+
+@Configuration
+@Import(DeepChainHop2Registrar)
+class DeepChainHop1Configuration {
+}
+
+class DeepChainHop1Registrar implements ImportBeanDefinitionRegistrar {
+
+    @Override
+    void registerBeanDefinitions(AnnotationMetadata importingClassMetadata, BeanDefinitionRegistry registry) {
+        registry.registerBeanDefinition('deepChainHop1', new RootBeanDefinition(DeepChainHop1Configuration))
+    }
+}
+
+@Import(DeepChainHop1Registrar)
+class DeepRegistrarSelectorChainStandInSpec extends Specification implements GrailsUnitTest {
+
+    Closure doWithConfig() {
+        { config ->
+            config['spring.main.allow-bean-definition-overriding'] = false
+        }
+    }
+
+    void "beans from multi-hop registrar chains and selector-driven imports replace stand-ins even with bean overriding disabled"() {
+        expect:
+        applicationContext.getBean('messageSource') instanceof DeepChainMessageSource
+        GrailsApplicationBuilder.isDeclaredByTest(applicationContext.beanFactory, 'messageSource')
+        applicationContext.getBean('grailsLinkGenerator').toString() == 'deep-registrar-link-generator'
+        GrailsApplicationBuilder.isDeclaredByTest(applicationContext.beanFactory, 'grailsLinkGenerator')
+        !applicationContext.beanFactory.beanDefinitionNames.any { String name ->
+            name.startsWith(GrailsApplicationBuilder.BeforeTestImports.name) ||
+                    name.startsWith(GrailsApplicationBuilder.AfterTestImports.name) ||
+                    name == GrailsApplicationBuilder.name + '.testImports'
+        }
+    }
+}
+
+@Configuration
+class TransitiveFrameworkInnerConfiguration {
+
+    @Bean
+    StringBuilder frameworkTransitiveBean() {
+        new StringBuilder('from-framework-transitive')
+    }
+}
+
+@Configuration
+class Round2FrameworkRegistrarConfiguration {
+
+    @Bean
+    StringBuilder frameworkRound2Bean() {
+        new StringBuilder('from-framework-round2')
+    }
+}
+
+class SimulatedFrameworkRound2Registrar implements ImportBeanDefinitionRegistrar {
+
+    @Override
+    void registerBeanDefinitions(AnnotationMetadata importingClassMetadata, BeanDefinitionRegistry registry) {
+        registry.registerBeanDefinition('frameworkRound2Config', new RootBeanDefinition(Round2FrameworkRegistrarConfiguration))
+    }
+}
+
+@Configuration
+@Import([TransitiveFrameworkInnerConfiguration, SimulatedFrameworkRound2Registrar])
+class SimulatedFrameworkOuterAutoConfiguration {
+}
+
+@Configuration
+@Import(TransitiveFrameworkInnerConfiguration)
+class RegistrarWrapperImportingFrameworkTransitiveConfiguration {
+
+    @Bean
+    TransitiveRegistrarMessageSource messageSource() {
+        new TransitiveRegistrarMessageSource()
+    }
+}
+
+class FrameworkTransitiveWrapperRegistrar implements ImportBeanDefinitionRegistrar {
+
+    @Override
+    void registerBeanDefinitions(AnnotationMetadata importingClassMetadata, BeanDefinitionRegistry registry) {
+        registry.registerBeanDefinition(
+                'frameworkTransitiveWrapper',
+                new RootBeanDefinition(RegistrarWrapperImportingFrameworkTransitiveConfiguration)
+        )
+    }
+}
+
+@Import(FrameworkTransitiveWrapperRegistrar)
+class RegistrarWrapperImportsFrameworkTransitiveTest implements GrailsUnitTest {
+}
+
+class RegistrarWrapperDoesNotClaimTransitiveFrameworkConfigSpec extends Specification {
+
+    void "a registrar-created configuration that also imports a configuration transitively imported by a framework auto-configuration does not claim its beans"() {
+        given:
+        GrailsApplicationBuilder builder = new GrailsApplicationBuilder() {
+            @Override
+            protected void prepareContext(
+                    ConfigurableApplicationContext applicationContext,
+                    ConfigurableBeanFactory beanFactory) {
+                ((AnnotationConfigRegistry) applicationContext).register(SimulatedFrameworkOuterAutoConfiguration)
+                super.prepareContext(applicationContext, beanFactory)
+            }
+        }
+        builder.testClass = RegistrarWrapperImportsFrameworkTransitiveTest
+        builder.configurationClasses = [] as Set<Class<?>>
+
+        when:
+        builder.build()
+        def mainContext = builder.grailsApplication.mainContext
+
+        then:
+        mainContext.getBean('messageSource') instanceof TransitiveRegistrarMessageSource
+        GrailsApplicationBuilder.isDeclaredByTest(mainContext.beanFactory, 'messageSource')
+        mainContext.getBean('frameworkTransitiveBean').toString() == 'from-framework-transitive'
+        !GrailsApplicationBuilder.isDeclaredByTest(mainContext.beanFactory, 'frameworkTransitiveBean')
+        mainContext.getBean('frameworkRound2Bean').toString() == 'from-framework-round2'
+        !GrailsApplicationBuilder.isDeclaredByTest(mainContext.beanFactory, 'frameworkRound2Bean')
+
+        cleanup:
+        if (builder.grailsApplication?.mainContext instanceof Closeable) {
+            ((Closeable) builder.grailsApplication.mainContext).close()
+        }
+        Holders.clear()
     }
 }

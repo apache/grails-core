@@ -20,9 +20,14 @@ package grails.plugin.json.view
 
 import org.springframework.beans.factory.BeanRegistrar
 import org.springframework.beans.factory.BeanRegistry
+import org.springframework.beans.factory.support.BeanDefinitionRegistry
+import org.springframework.beans.factory.support.RootBeanDefinition
 import org.springframework.context.annotation.Bean
 import org.springframework.context.annotation.Configuration
+import org.springframework.context.annotation.Import
+import org.springframework.context.annotation.ImportBeanDefinitionRegistrar
 import org.springframework.core.env.Environment
+import org.springframework.core.type.AnnotationMetadata
 import org.springframework.web.servlet.i18n.FixedLocaleResolver
 import org.springframework.web.servlet.i18n.SessionLocaleResolver
 
@@ -137,5 +142,47 @@ class OwnJsonViewUrlMappingsHolder extends DefaultUrlMappingsHolder {
 
     OwnJsonViewUrlMappingsHolder() {
         super([])
+    }
+}
+
+@Configuration
+class JsonViewRegistrarInnerLinkGeneratorConfiguration {
+
+    @Bean
+    UrlMappingsHolder grailsUrlMappingsHolder() {
+        new OwnJsonViewUrlMappingsHolder()
+    }
+
+    @Bean
+    LinkGenerator grailsLinkGenerator() {
+        new DefaultLinkGenerator('https://registrar.example')
+    }
+}
+
+@Configuration
+@Import(JsonViewRegistrarInnerLinkGeneratorConfiguration)
+class JsonViewRegistrarWrapperLinkGeneratorConfiguration {
+}
+
+class JsonViewLinkGeneratorWrapperRegistrar implements ImportBeanDefinitionRegistrar {
+
+    @Override
+    void registerBeanDefinitions(AnnotationMetadata importingClassMetadata, BeanDefinitionRegistry registry) {
+        registry.registerBeanDefinition(
+                'jsonViewLinkGeneratorWrapper',
+                new RootBeanDefinition(JsonViewRegistrarWrapperLinkGeneratorConfiguration)
+        )
+    }
+}
+
+@Import(JsonViewLinkGeneratorWrapperRegistrar)
+class JsonViewUnitTestRegistrarCreatedLinkGeneratorSpec extends Specification implements JsonViewUnitTest {
+
+    void 'a URL mappings holder and link generator from a configuration transitively imported by a registrar-registered configuration are kept'() {
+        expect:
+        applicationContext.getBean('grailsUrlMappingsHolder') instanceof OwnJsonViewUrlMappingsHolder
+        applicationContext.getBean('grailsLinkGenerator').serverBaseURL == 'https://registrar.example'
+        render('json { href g.link(controller: "book", action: "show", id: 1, absolute: true) }').json.href ==
+                'https://registrar.example/book/show/1'
     }
 }
