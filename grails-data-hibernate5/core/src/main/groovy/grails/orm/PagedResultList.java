@@ -144,7 +144,7 @@ public class PagedResultList extends grails.gorm.PagedResultList {
     /**
      * Joins the associations of the page's criteria to the copy, each to the copy of the criteria it was created on, because the path of a
      * nested criteria is relative to its parent: attached to the root, <code>address</code> of <code>customer</code> would be the address of the root.
- * The restrictions follow the same rule.
+     * The restrictions follow the same rule.
      */
     private static void joinAsNested(CriteriaImpl impl, Criteria copyOfRoot) {
         Map<Criteria, Criteria> copies = new IdentityHashMap<>();
