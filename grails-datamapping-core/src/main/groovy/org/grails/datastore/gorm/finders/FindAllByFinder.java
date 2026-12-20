@@ -64,7 +64,7 @@ public class FindAllByFinder extends DynamicFinder {
 
     public Query buildQuery(DynamicFinderInvocation invocation, Session session) {
         final Class<?> clazz = invocation.getJavaClass();
-        Query q = createQuery(session, clazz, invocation);
+        Query q = session.createQuery(clazz);
         return buildQuery(invocation, clazz, q);
     }
 

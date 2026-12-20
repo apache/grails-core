@@ -439,9 +439,11 @@ public class DetachedCriteriaTransformer extends ClassCodeVisitorSupport {
             markExistsSubquery(call.getArguments());
         }
         else if (existsDepth > 0 && !call.isImplicitThis() && !existsSubqueries.contains(call) &&
-                isCandidateMethodCallForTransform(call.getObjectExpression(), call.getMethod(), call.getArguments())) {
+                (isCandidateMethodCallForTransform(call.getObjectExpression(), call.getMethod(), call.getArguments()) ||
+                        call.getObjectExpression() instanceof VariableExpression && isCandidateWhereMethod(call.getMethod(), call.getArguments()))) {
             // a path of an alias is written only in the subquery that exists itself takes: any other query nested in it, as the
-            // argument of inList, notIn, notExists, gtAll or an operator, reads it as 7.0.x did
+            // argument of inList, notIn, notExists, gtAll or an operator, reads it as 7.0.x did, whether it is called on a class
+            // or on a variable that holds a DetachedCriteria
             existsDepth = 0;
         }
         try {

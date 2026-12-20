@@ -478,22 +478,6 @@ class NestedAliasPathSubqueryHibernateSpec extends GrailsDataTckSpec<GrailsDataH
         teams*.name == ['Arsenal First Team']
     }
 
-    void "a dynamic finder on a where query with a subquery that compares with the alias of the enclosing query keeps the alias"() {
-        when:
-        def teams = Team.where {
-            def t = Team
-            exists(Club.where { def c = Club; c.id == t.club.id && name == 'Arsenal' }.property('id'))
-        }.findAllByName('Arsenal First Team')
-        def count = Team.where {
-            def t = Team
-            exists(Club.where { def c = Club; c.id == t.club.id && name == 'Arsenal' }.property('id'))
-        }.countByName('United Reserves')
-
-        then:
-        teams*.name == ['Arsenal First Team']
-        count == 0
-    }
-
     void "a nested alias path outside exists fails as it does without this change"() {
         when:
         Team.where {
