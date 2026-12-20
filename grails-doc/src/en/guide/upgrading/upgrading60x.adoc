@@ -1696,7 +1696,7 @@ These calls on Hibernate 5 failed. Each now does what it asks:
 * A default `sort` of a `hasMany` that names a property the associated entity does not have failed with a `NullPointerException` at startup; the error now names the association and the sort.
 * A sort by a property of an association, in a string or a map, on a criteria builder constructed with a session factory, `new HibernateCriteriaBuilder(Book, sessionFactory).list(sort: 'author.name') { }`, threw `IllegalArgumentException: Unexpected: class is not a domain class`. It now looks up the datastore of the class when a sort needs the mapping, and gives what the criteria builder of the class gives for the same call: the `grails.gorm.leftJoinAssociationSort` setting and the join type of the `fetch` argument apply, and a fetched collection comes back with its elements once. A class that GORM does not know still throws.
 
-To keep the earlier result of these calls there is nothing to keep: they threw or failed.
+A standalone query that requests `JoinType.LEFT` on a to-one association that a block or alias already joins, such as `list(sort: 'club.name', fetch: [club: JoinType.LEFT]) { club { } }`, worked before with an inner join and now gives what the criteria builder of the class gives, which includes the roots with a null association. Review such queries; to keep the former inner join, remove the `LEFT` request. A standalone sort through a collection can still leave out the roots with an empty collection when `LEFT` is requested. The other calls above threw or failed before, so there is nothing to keep.
 
 ==== Bulk deleteAll and updateAll reject max and offset
 

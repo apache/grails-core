@@ -1686,13 +1686,22 @@ public abstract class AbstractHibernateCriteriaBuilder extends GroovyObjectSuppo
     }
 
     /**
-     * The Hibernate datastore that GORM holds for the class of the criteria, or null for a class that GORM does not know
-     * under the default connection, which keeps the behavior of a builder without a datastore.
+     * The Hibernate datastore of the connection that owns the session factory of this builder, found through the datastore that
+     * GORM holds for the class of the criteria. It is null for a class that GORM does not know under the default connection,
+     * and for a session factory that none of its connections owns, which keeps the behavior of a builder without a datastore.
      */
     private AbstractHibernateDatastore findDatastoreOfTargetClass() {
         try {
             Datastore found = GormEnhancer.findDatastore(targetClass, ConnectionSource.DEFAULT);
-            return found instanceof AbstractHibernateDatastore ? (AbstractHibernateDatastore) found : null;
+            if (found instanceof AbstractHibernateDatastore) {
+                AbstractHibernateDatastore parent = (AbstractHibernateDatastore) found;
+                for (ConnectionSource<SessionFactory, ?> connection : parent.getConnectionSources().getAllConnectionSources()) {
+                    if (connection.getSource() == sessionFactory) {
+                        return parent.getDatastoreForConnection(connection.getName());
+                    }
+                }
+            }
+            return null;
         }
         catch (IllegalStateException ignored) {
             // GORM holds no datastore of the class: the builder goes on without one, as it did before
