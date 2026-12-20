@@ -42,62 +42,6 @@ class BindingErrorSpec extends Specification {
         listener.bindingErrors[0].rejectedValue == 'nine'
         listener.bindingErrors[0].propertyName == 'height'
     }
-
-    void 'Test conversion error on indexed #kind property reports error and continues binding subsequent properties'() {
-        given:
-        def binder = new SimpleDataBinder()
-        def box = new Box()
-        def listener = new BoxBindingListener()
-
-        when:
-        binder.bind box, new SimpleMapDataBindingSource([(indexedProp): badValue, width: '42']), listener
-
-        then:
-        box.width == 42
-        listener.bindingErrors.size() == 1
-        listener.bindingErrors[0].propertyName == indexedProp
-        listener.bindingErrors[0].rejectedValue == badValue
-
-        where:
-        kind    | indexedProp      | badValue
-        'array' | 'arrayValues[0]' | '3000000000'
-        'list'  | 'listValues[0]'  | '3000000000'
-        'map'   | 'mapValues[a]'   | '3000000000'
-    }
-
-    void 'Test conversion error on quoted map key reports canonical indexed property name'() {
-        given:
-        def binder = new SimpleDataBinder()
-        def box = new Box()
-        def listener = new BoxBindingListener()
-
-        when:
-        binder.bind box, new SimpleMapDataBindingSource(["mapValues['a']": '3000000000', height: '4']), listener
-
-        then:
-        box.height == 4
-        listener.bindingErrors.size() == 1
-        listener.bindingErrors[0].propertyName == 'mapValues[a]'
-        listener.bindingErrors[0].rejectedValue == '3000000000'
-    }
-
-    void 'Test conversion error on indexed #kind property throws when no listener is supplied'() {
-        given:
-        def binder = new SimpleDataBinder()
-        def box = new Box()
-
-        when:
-        binder.bind box, new SimpleMapDataBindingSource([(indexedProp): badValue])
-
-        then:
-        thrown(NumberFormatException)
-
-        where:
-        kind    | indexedProp      | badValue
-        'array' | 'arrayValues[0]' | '3000000000'
-        'list'  | 'listValues[0]'  | '3000000000'
-        'map'   | 'mapValues[a]'   | '3000000000'
-    }
 }
 
 class BoxBindingListener extends DataBindingListenerAdapter {
@@ -112,7 +56,4 @@ class BoxBindingListener extends DataBindingListenerAdapter {
 class Box {
     Integer width
     Integer height
-    Integer[] arrayValues
-    List<Integer> listValues
-    Map<String, Integer> mapValues
 }

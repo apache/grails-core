@@ -43,7 +43,6 @@ import org.grails.datastore.mapping.model.PersistentEntity
 import org.grails.datastore.mapping.model.config.GormProperties
 import org.grails.datastore.mapping.reflect.ClassUtils
 import org.grails.datastore.mapping.transactions.TransactionCapableDatastore
-import org.grails.datastore.mapping.validation.PropagatedBindingFieldError
 import org.grails.datastore.mapping.validation.ValidationErrors
 
 /**
@@ -186,12 +185,7 @@ class GormValidationApi<D> extends AbstractGormApi<D> {
             Errors errors = getErrors(instance)
 
             for (error in errors.allErrors) {
-                if (error instanceof PropagatedBindingFieldError) {
-                    PropagatedBindingFieldError propagated = (PropagatedBindingFieldError) error
-                    if (!propagated.importedDuringValidation) {
-                        propagated.refreshInto(instance, localErrors)
-                    }
-                } else if (error instanceof FieldError) {
+                if (error instanceof FieldError) {
                     if (((FieldError) error).bindingFailure) {
                         localErrors.addError(error)
                     }
@@ -253,32 +247,13 @@ class GormValidationApi<D> extends AbstractGormApi<D> {
 
             if (error instanceof FieldError) {
                 FieldError fieldError = (FieldError) error
-                if (!matchesValidatedField(fieldError.getField(), validatedFields)) continue
+                if (!validatedFields.contains(fieldError.getField())) continue
             }
 
             result.addError(error)
         }
 
         return result
-    }
-
-    private static boolean matchesValidatedField(String fieldName, Set validatedFields) {
-        if (validatedFields.contains(fieldName)) {
-            return true
-        }
-        if (fieldName == null) {
-            return false
-        }
-        int bracketIdx = fieldName.indexOf('[')
-        int dotIdx = fieldName.indexOf('.')
-        int separatorIdx = (bracketIdx >= 0 && dotIdx >= 0) ? Math.min(bracketIdx, dotIdx) : Math.max(bracketIdx, dotIdx)
-        if (separatorIdx > 0 && validatedFields.contains(fieldName.substring(0, separatorIdx))) {
-            return true
-        }
-        if (bracketIdx > 0 && validatedFields.contains(fieldName.substring(0, bracketIdx))) {
-            return true
-        }
-        false
     }
 
     /**

@@ -19,12 +19,10 @@
 package org.grails.plugins.databinding
 
 import grails.databinding.converters.ValueConverter
-import grails.web.databinding.DataBindingUtils
 import grails.web.databinding.WebDataBinding
 import org.grails.databinding.converters.web.LocaleAwareNumberConverter
 import org.grails.testing.GrailsUnitTest
 import org.springframework.core.annotation.Order
-import org.springframework.validation.Errors
 import spock.lang.PendingFeature
 import spock.lang.Specification
 
@@ -78,26 +76,6 @@ class DataBindingConfigurationSpec extends Specification implements GrailsUnitTe
         Locale.default = defaultLocale
     }
 
-    void "an overflowing number bound to an indexed #kind property records a field error and still binds subsequent properties"() {
-        given:
-        def target = new IndexedAmounts()
-
-        when:
-        def bindingResult = DataBindingUtils.bindObjectToInstance(target, [(indexedProp): badValue, count: '42'])
-
-        then:
-        bindingResult == null
-        target.count == 42
-        target.errors.hasFieldErrors(indexedProp)
-        !target.errors.hasGlobalErrors()
-
-        where:
-        kind    | indexedProp      | badValue
-        'array' | 'arrayValues[0]' | '3000000000'
-        'list'  | 'listValues[0]'  | '3000000000'
-        'map'   | 'mapValues[a]'   | '3000000000'
-    }
-
     void "test custom ValueConverter are ordered if defined with @Order"() {
 
         when:
@@ -124,14 +102,6 @@ class DataBindingConfigurationSpec extends Specification implements GrailsUnitTe
 
     private Month getMonth(Date date) {
         date.toInstant().atZone(ZoneId.systemDefault()).toLocalDate().getMonth()
-    }
-
-    static class IndexedAmounts implements WebDataBinding {
-        Errors errors
-        Integer count
-        Integer[] arrayValues
-        List<Integer> listValues
-        Map<String, Integer> mapValues
     }
 
     @Order(value = 1)

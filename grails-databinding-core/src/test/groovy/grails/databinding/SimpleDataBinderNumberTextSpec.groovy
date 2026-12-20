@@ -162,32 +162,6 @@ class SimpleDataBinderNumberTextSpec extends Specification {
         'bigIntegers' | '1' * 1001 | 'A text of 1001 characters is not converted to a BigInteger'
     }
 
-    void "an indexed element of more than 1000 characters reports a binding error when a listener is supplied"() {
-        given:
-        final binder = new SimpleDataBinder()
-        final bindingErrors = []
-        final listener = new DataBindingListenerAdapter() {
-            void bindingError(BindingError error, errors) {
-                bindingErrors << error
-            }
-        }
-        final texts = new NumberTexts()
-
-        when:
-        binder.bind(texts, new SimpleMapDataBindingSource([(property + '[0]'): value]), listener)
-
-        then:
-        bindingErrors*.propertyName == [property + '[0]']
-        bindingErrors[0].cause instanceof NumberFormatException
-        bindingErrors[0].cause.message.contains(message)
-
-        where:
-        property      | value      | message
-        'bigDecimals' | '1' * 1001 | 'A text of 1001 characters is not converted to a BigDecimal'
-        'bigDecimals' | 'abc'      | 'Character a is neither a decimal digit number'
-        'bigIntegers' | '1' * 1001 | 'A text of 1001 characters is not converted to a BigInteger'
-    }
-
     void "a text of up to 1000 characters is converted to a BigDecimal or a BigInteger as before"() {
         given:
         final binder = new SimpleDataBinder()

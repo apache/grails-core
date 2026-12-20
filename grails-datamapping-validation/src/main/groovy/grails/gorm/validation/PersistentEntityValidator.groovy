@@ -19,18 +19,10 @@
 
 package grails.gorm.validation
 
-import java.beans.PropertyDescriptor
-import java.lang.reflect.Field
-
 import groovy.transform.CompileDynamic
 import groovy.transform.CompileStatic
 
-import org.springframework.beans.BeanUtils
-import org.springframework.beans.PropertyAccessorUtils
 import org.springframework.context.MessageSource
-import org.springframework.core.ResolvableType
-import org.springframework.validation.AbstractBindingResult
-import org.springframework.validation.BindingResult
 import org.springframework.validation.Errors
 import org.springframework.validation.FieldError
 
@@ -45,7 +37,6 @@ import org.grails.datastore.mapping.model.types.ToMany
 import org.grails.datastore.mapping.model.types.ToOne
 import org.grails.datastore.mapping.proxy.ProxyHandler
 import org.grails.datastore.mapping.reflect.EntityReflector
-import org.grails.datastore.mapping.validation.PropagatedBindingFieldError
 
 /**
  * A Validator that validates a {@link org.grails.datastore.mapping.model.PersistentEntity} against known constraints
@@ -59,9 +50,6 @@ class PersistentEntityValidator implements CascadingValidator, ConstrainedEntity
     private static final List<String> EMBEDDED_EXCLUDES = Arrays.asList(
                                                             GormProperties.IDENTITY,
                                                             GormProperties.VERSION)
-
-    private static final ThreadLocal<List<PropagatedBindingFieldError.PathSegment>> ACTIVE_CASCADE_SEGMENTS =
-            new ThreadLocal<List<PropagatedBindingFieldError.PathSegment>>()
 
     final PersistentEntity entity
     final EntityReflector entityReflector
@@ -98,39 +86,30 @@ class PersistentEntityValidator implements CascadingValidator, ConstrainedEntity
 
         def validatedObjects = new HashSet()
         validatedObjects.add(obj)
-        List<PropagatedBindingFieldError.PathSegment> previousSegments = ACTIVE_CASCADE_SEGMENTS.get()
-        ACTIVE_CASCADE_SEGMENTS.remove()
-        try {
-            for (PersistentProperty pp in entity.persistentProperties) {
-                def propertyName = pp.name
 
-                ConstrainedProperty constrainedProperty = constrainedProperties.get(propertyName)
+        for (PersistentProperty pp in entity.persistentProperties) {
+            def propertyName = pp.name
 
-                if (constrainedProperty != null) {
-                    validatePropertyWithConstraint(obj, propertyName, entityReflector, errors, constrainedProperty, pp)
-                }
+            ConstrainedProperty constrainedProperty = constrainedProperties.get(propertyName)
 
-                if (pp instanceof Association) {
-                    Association association = (Association) pp
-                    if (cascade) {
-                        cascadeToAssociativeProperty(obj, errors, entityReflector, association, validatedObjects)
-                    }
-                }
-
-                constrainedPropertyNames.remove(propertyName)
+            if (constrainedProperty != null) {
+                validatePropertyWithConstraint(obj, propertyName, entityReflector, errors, constrainedProperty, pp)
             }
 
-            for (String remainingProperty in constrainedPropertyNames) {
-                ConstrainedProperty constrainedProperty = constrainedProperties.get(remainingProperty)
-                if (remainingProperty != null) {
-                    validatePropertyWithConstraint(obj, remainingProperty, entityReflector, errors, constrainedProperty, null)
+            if (pp instanceof Association) {
+                Association association = (Association) pp
+                if (cascade) {
+                    cascadeToAssociativeProperty(obj, errors, entityReflector, association, validatedObjects)
                 }
             }
-        } finally {
-            if (previousSegments != null) {
-                ACTIVE_CASCADE_SEGMENTS.set(previousSegments)
-            } else {
-                ACTIVE_CASCADE_SEGMENTS.remove()
+
+            constrainedPropertyNames.remove(propertyName)
+        }
+
+        for (String remainingProperty in constrainedPropertyNames) {
+            ConstrainedProperty constrainedProperty = constrainedProperties.get(remainingProperty)
+            if (remainingProperty != null) {
+                validatePropertyWithConstraint(obj, remainingProperty, entityReflector, errors, constrainedProperty, null)
             }
         }
 
@@ -159,35 +138,9 @@ class PersistentEntityValidator implements CascadingValidator, ConstrainedEntity
                 else {
                     Errors existingErrors = retrieveErrors(associatedObject)
                     if (existingErrors != null && existingErrors.hasErrors()) {
-                        List<PropagatedBindingFieldError.PathSegment> prefixSegments =
-                                PropagatedBindingFieldError.combineSegments(
-                                        ACTIVE_CASCADE_SEGMENTS.get(),
-                                        Collections.singletonList(new PropagatedBindingFieldError.PathSegment(propertyName)))
-                        String currentNested = errors.nestedPath ? errors.nestedPath : ''
-                        String basePrefix = currentNested + propertyName
-                        String rootProp = prefixSegments.isEmpty() ? propertyName : prefixSegments.get(0).propertyName
-                        for (FieldError error in existingErrors.fieldErrors) {
-                            if (error instanceof PropagatedBindingFieldError) {
-                                if (errors instanceof BindingResult) {
-                                    List<PropagatedBindingFieldError.ActiveBindingFailure> active =
-                                            ((PropagatedBindingFieldError) error).collectActiveBindingFailures(associatedObject)
-                                    for (PropagatedBindingFieldError.ActiveBindingFailure entry : active) {
-                                        String path = "${propertyName}." + entry.relativeField
-                                        List<PropagatedBindingFieldError.PathSegment> combinedSegments =
-                                                PropagatedBindingFieldError.combineSegments(prefixSegments, entry.pathSegments)
-                                        String combinedPrefix = PropagatedBindingFieldError.qualifyPath(basePrefix, entry.prefixPath)
-                                        importChildBindingFailure((BindingResult) errors, path, entry.fieldError,
-                                                entry.sourceObject, rootProp, combinedPrefix, combinedSegments)
-                                    }
-                                }
-                            } else if (error.bindingFailure && errors instanceof BindingResult) {
-                                String path = "${propertyName}." + error.field
-                                importChildBindingFailure((BindingResult) errors, path, error, associatedObject,
-                                        rootProp, basePrefix, prefixSegments)
-                            } else {
-                                String path = "${propertyName}." + error.field
-                                errors.rejectValue(path, error.code, error.arguments, error.defaultMessage)
-                            }
+                        for (error in existingErrors.fieldErrors) {
+                            String path = "${propertyName}." + error.field
+                            errors.rejectValue(path, error.code, error.arguments, error.defaultMessage)
                         }
                     }
                 }
@@ -203,248 +156,7 @@ class PersistentEntityValidator implements CascadingValidator, ConstrainedEntity
 
     @CompileDynamic
     protected Errors retrieveErrors(associatedObject) {
-        if (associatedObject == null || associatedObject.metaClass.hasProperty(associatedObject, 'errors') == null) {
-            return null
-        }
-        Object candidate = associatedObject.errors
-        candidate instanceof Errors ? (Errors) candidate : null
-    }
-
-    private static void importChildBindingFailure(BindingResult bindingResult, String relativePath,
-            FieldError childError, Object associatedObject, String rootProperty,
-            String prefixPath, List<PropagatedBindingFieldError.PathSegment> pathSegments) {
-        String fullPath = bindingResult.nestedPath ? bindingResult.nestedPath + relativePath : relativePath
-        if (hasFieldErrorForField(bindingResult, fullPath)) {
-            return
-        }
-        String errorCode = childError.code ?: 'typeMismatch'
-        Class<?> fallbackFieldType = resolveDeclaredFieldType(associatedObject?.getClass(), childError.field)
-        Class<?> resolvedFieldType = bindingResult instanceof AbstractBindingResult ?
-                PropagatedBindingFieldError.resolveDeclaredFieldType(
-                        ((AbstractBindingResult) bindingResult).target?.getClass(), pathSegments, childError.field) : null
-        Class<?> effectiveFieldType = resolvedFieldType != null ? resolvedFieldType : fallbackFieldType
-        String[] parentCodes = resolveMessageCodesWithoutTraversal(bindingResult, errorCode, relativePath, effectiveFieldType)
-        String[] codes = mergeFieldErrorCodes(parentCodes, childError.codes, errorCode, effectiveFieldType, fullPath)
-        // PropagatedBindingFieldError with importedDuringValidation = true and bindingFailure = false ensures
-        // subsequent validations refresh imported errors if the associated object is corrected or replaced, while
-        // still forwarding cleanly across non-cascading associations without reading or auto-growing rejected paths.
-        bindingResult.addError(new PropagatedBindingFieldError(
-                bindingResult.objectName,
-                fullPath,
-                childError.rejectedValue,
-                false,
-                codes,
-                childError.arguments,
-                childError.defaultMessage,
-                associatedObject,
-                childError.field,
-                rootProperty,
-                true,
-                prefixPath,
-                pathSegments))
-    }
-
-    private static String[] resolveMessageCodesWithoutTraversal(BindingResult bindingResult, String errorCode,
-            String fieldName, Class<?> fieldType) {
-        if (bindingResult instanceof AbstractBindingResult) {
-            AbstractBindingResult abstractResult = (AbstractBindingResult) bindingResult
-            String fullField = abstractResult.nestedPath ? abstractResult.nestedPath + fieldName : fieldName
-            String canonicalField = PropertyAccessorUtils.canonicalPropertyName(fullField)
-            return abstractResult.messageCodesResolver.resolveMessageCodes(
-                    errorCode, abstractResult.objectName, canonicalField, fieldType)
-        }
-        bindingResult.resolveMessageCodes(errorCode, fieldName)
-    }
-
-    private static Class<?> resolveDeclaredFieldType(Class<?> rootType, String propertyPath) {
-        if (rootType == null || !propertyPath) {
-            return null
-        }
-        ResolvableType currentType = ResolvableType.forClass(rootType)
-        int len = propertyPath.length()
-        int pos = 0
-        while (pos < len) {
-            int bracketDepth = 0
-            int segEnd = pos
-            while (segEnd < len) {
-                char c = propertyPath.charAt(segEnd)
-                if (c == '[' as char) {
-                    bracketDepth++
-                } else if (c == ']' as char && bracketDepth > 0) {
-                    bracketDepth--
-                } else if (c == '.' as char && bracketDepth == 0) {
-                    break
-                }
-                segEnd++
-            }
-            String segment = propertyPath.substring(pos, segEnd)
-            pos = segEnd + 1
-            if (segment.isEmpty()) {
-                continue
-            }
-            int firstBracket = segment.indexOf('[')
-            String propName = firstBracket >= 0 ? segment.substring(0, firstBracket) : segment
-            if (!propName.isEmpty()) {
-                currentType = resolvePropertyResolvableType(currentType, propName)
-                if (currentType == null || currentType == ResolvableType.NONE) {
-                    return null
-                }
-            }
-            if (firstBracket >= 0) {
-                int idx = firstBracket
-                while (idx >= 0 && idx < segment.length()) {
-                    int closeBracket = segment.indexOf(']', idx + 1)
-                    if (closeBracket < 0) {
-                        return null
-                    }
-                    currentType = resolveIndexedElementType(currentType)
-                    if (currentType == null || currentType == ResolvableType.NONE) {
-                        return null
-                    }
-                    idx = segment.indexOf('[', closeBracket + 1)
-                }
-            }
-        }
-        currentType.resolve()
-    }
-
-    private static ResolvableType resolvePropertyResolvableType(ResolvableType ownerType, String propName) {
-        Class<?> ownerClass = ownerType.resolve()
-        if (ownerClass == null) {
-            return null
-        }
-        PropertyDescriptor pd = BeanUtils.getPropertyDescriptor(ownerClass, propName)
-        if (pd?.readMethod != null) {
-            return ResolvableType.forType(pd.readMethod.genericReturnType, ownerType)
-        }
-        Class<?> current = ownerClass
-        while (current != null && current != Object) {
-            try {
-                Field field = current.getDeclaredField(propName)
-                return ResolvableType.forField(field, ownerType)
-            } catch (NoSuchFieldException ignored) {
-                current = current.superclass
-            }
-        }
-        null
-    }
-
-    private static ResolvableType resolveIndexedElementType(ResolvableType containerType) {
-        if (containerType.isArray()) {
-            return containerType.componentType
-        }
-        Class<?> raw = containerType.resolve()
-        if (raw == null) {
-            return null
-        }
-        if (Collection.isAssignableFrom(raw)) {
-            return containerType.asCollection().getGeneric(0)
-        }
-        if (Map.isAssignableFrom(raw)) {
-            return containerType.asMap().getGeneric(1)
-        }
-        null
-    }
-
-    private static String[] mergeFieldErrorCodes(String[] parentCodes, String[] childCodes,
-            String errorCode, Class<?> fieldType, String fullPath) {
-        String baseCode = errorCode ?: 'typeMismatch'
-        String typeCode = fieldType != null ? "${baseCode}.${fieldType.name}" : null
-        String leafField = extractLeafField(fullPath)
-        String bareLeafCode = leafField ? "${baseCode}.${leafField}" : null
-        String unindexedLeaf = stripIndexes(leafField)
-        String bareUnindexedLeafCode = (unindexedLeaf && unindexedLeaf != leafField) ? "${baseCode}.${unindexedLeaf}" : null
-
-        List<String> primary = []
-        List<String> leafFallbacks = []
-        List<String> typeFallbacks = []
-
-        Closure<Void> collect = { String[] sourceCodes ->
-            if (sourceCodes == null) {
-                return
-            }
-            for (String code : sourceCodes) {
-                if (!code || code == baseCode) {
-                    continue
-                }
-                if (code == typeCode) {
-                    if (!typeFallbacks.contains(code)) {
-                        typeFallbacks.add(code)
-                    }
-                } else if (code == bareLeafCode || code == bareUnindexedLeafCode) {
-                    if (!leafFallbacks.contains(code)) {
-                        leafFallbacks.add(code)
-                    }
-                } else if (!primary.contains(code)) {
-                    primary.add(code)
-                }
-            }
-        }
-
-        collect.call(parentCodes)
-        collect.call(childCodes)
-
-        List<String> merged = new ArrayList<>(primary.size() + leafFallbacks.size() + typeFallbacks.size() + 1)
-        merged.addAll(primary)
-        for (String code : leafFallbacks) {
-            if (!merged.contains(code)) {
-                merged.add(code)
-            }
-        }
-        for (String code : typeFallbacks) {
-            if (!merged.contains(code)) {
-                merged.add(code)
-            }
-        }
-        merged.add(baseCode)
-        merged as String[]
-    }
-
-    private static String extractLeafField(String fullPath) {
-        if (!fullPath) {
-            return null
-        }
-        int bracketDepth = 0
-        int lastDot = -1
-        for (int i = 0; i < fullPath.length(); i++) {
-            char c = fullPath.charAt(i)
-            if (c == '[' as char) {
-                bracketDepth++
-            } else if (c == ']' as char && bracketDepth > 0) {
-                bracketDepth--
-            } else if (c == '.' as char && bracketDepth == 0) {
-                lastDot = i
-            }
-        }
-        lastDot >= 0 ? fullPath.substring(lastDot + 1) : fullPath
-    }
-
-    private static String stripIndexes(String field) {
-        if (!field || !field.contains('[')) {
-            return field
-        }
-        StringBuilder sb = new StringBuilder(field.length())
-        int depth = 0
-        for (int i = 0; i < field.length(); i++) {
-            char c = field.charAt(i)
-            if (c == '[' as char) {
-                depth++
-            } else if (c == ']' as char && depth > 0) {
-                depth--
-            } else if (depth == 0) {
-                sb.append(c)
-            }
-        }
-        sb.toString()
-    }
-
-    private static boolean hasFieldErrorForField(BindingResult bindingResult, String fullPath) {
-        for (FieldError existing : bindingResult.fieldErrors) {
-            if (existing.field == fullPath) {
-                return true
-            }
-        }
-        false
+        (Errors) associatedObject.errors
     }
 
     /**
@@ -540,42 +252,8 @@ class PersistentEntityValidator implements CascadingValidator, ConstrainedEntity
 
         List<PersistentProperty> associatedPersistentProperties = associatedEntity.getPersistentProperties()
         String nestedPath = errors.getNestedPath()
-        List<PropagatedBindingFieldError.PathSegment> previousSegments = ACTIVE_CASCADE_SEGMENTS.get()
-        PropagatedBindingFieldError.PathSegment currentSegment = new PropagatedBindingFieldError.PathSegment(
-                propertyName, indexOrKey, indexOrKey != null)
-        List<PropagatedBindingFieldError.PathSegment> currentSegments = PropagatedBindingFieldError.combineSegments(
-                previousSegments, Collections.singletonList(currentSegment))
-        ACTIVE_CASCADE_SEGMENTS.set(currentSegments)
         try {
-            String currentPrefix = buildNestedPath(nestedPath, propertyName, indexOrKey)
-            errors.setNestedPath(currentPrefix)
-
-            if (errors instanceof BindingResult) {
-                Errors existingChildErrors = retrieveErrors(associatedObject)
-                if (existingChildErrors != null && existingChildErrors.hasErrors()) {
-                    String rootProp = currentSegments.isEmpty() ? propertyName : currentSegments.get(0).propertyName
-                    for (FieldError childError : existingChildErrors.fieldErrors) {
-                        if (childError instanceof PropagatedBindingFieldError) {
-                            PropagatedBindingFieldError propagated = (PropagatedBindingFieldError) childError
-                            if (!propagated.importedDuringValidation &&
-                                    !(propagated.rootProperty && associatedEntity.getPropertyByName(propagated.rootProperty) instanceof Association)) {
-                                List<PropagatedBindingFieldError.ActiveBindingFailure> active =
-                                        propagated.collectActiveBindingFailures(associatedObject)
-                                for (PropagatedBindingFieldError.ActiveBindingFailure entry : active) {
-                                    List<PropagatedBindingFieldError.PathSegment> combinedSegments =
-                                            PropagatedBindingFieldError.combineSegments(currentSegments, entry.pathSegments)
-                                    String combinedPrefix = PropagatedBindingFieldError.qualifyPath(currentPrefix, entry.prefixPath)
-                                    importChildBindingFailure((BindingResult) errors, entry.relativeField, entry.fieldError,
-                                            entry.sourceObject, rootProp, combinedPrefix, combinedSegments)
-                                }
-                            }
-                        } else if (childError.bindingFailure) {
-                            importChildBindingFailure((BindingResult) errors, childError.field, childError,
-                                    associatedObject, rootProp, currentPrefix, currentSegments)
-                        }
-                    }
-                }
-            }
+            errors.setNestedPath(buildNestedPath(nestedPath, propertyName, indexOrKey))
 
             for (PersistentProperty associatedPersistentProperty : associatedPersistentProperties) {
                 if (association.isEmbedded() && EMBEDDED_EXCLUDES.contains(associatedPersistentProperty.getName())) {
@@ -611,11 +289,6 @@ class PersistentEntityValidator implements CascadingValidator, ConstrainedEntity
         }
         finally {
             errors.setNestedPath(nestedPath)
-            if (previousSegments != null) {
-                ACTIVE_CASCADE_SEGMENTS.set(previousSegments)
-            } else {
-                ACTIVE_CASCADE_SEGMENTS.remove()
-            }
         }
     }
 

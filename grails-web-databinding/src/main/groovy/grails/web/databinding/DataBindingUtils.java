@@ -29,7 +29,6 @@ import java.util.concurrent.ConcurrentHashMap;
 
 import groovy.lang.GroovySystem;
 import groovy.lang.MetaClass;
-import groovy.lang.MetaProperty;
 
 import jakarta.servlet.ServletRequest;
 
@@ -39,7 +38,6 @@ import org.slf4j.LoggerFactory;
 import org.springframework.context.ApplicationContext;
 import org.springframework.validation.BeanPropertyBindingResult;
 import org.springframework.validation.BindingResult;
-import org.springframework.validation.Errors;
 import org.springframework.validation.FieldError;
 import org.springframework.validation.ObjectError;
 
@@ -450,38 +448,19 @@ public class DataBindingUtils {
             include = Collections.singletonList(DefaultASTDatabindingHelper.NO_BINDABLE_PROPERTIES);
         }
         BindingResult bindingResult = null;
-        final MetaClass targetMetaClass = GroovySystem.getMetaClassRegistry().getMetaClass(object.getClass());
-        final MetaProperty errorsProperty = targetMetaClass.hasProperty(object, "errors");
-        final boolean hasErrorsProperty = errorsProperty != null &&
-                (errorsProperty.getType() == Object.class || Errors.class.isAssignableFrom(errorsProperty.getType()));
 
         try {
             final DataBindingSource bindingSource = createDataBindingSource(grailsApplication, object.getClass(), source);
             final DataBinder grailsWebDataBinder = getGrailsWebDataBinder(grailsApplication);
-            if (!hasErrorsProperty && grailsWebDataBinder instanceof GrailsWebDataBinder) {
-                GrailsWebDataBinder webDataBinder = (GrailsWebDataBinder) grailsWebDataBinder;
-                GrailsWebDataBinder.ResultCapture capture = new GrailsWebDataBinder.ResultCapture(object);
-                GrailsWebDataBinder.ResultCapture previousCapture = webDataBinder.beginTopLevelResultCapture(capture);
-                try {
-                    webDataBinder.bind(object, bindingSource, filter, include, exclude);
-                } finally {
-                    webDataBinder.endTopLevelResultCapture(previousCapture);
-                }
-                if (capture.getResult() != null && capture.getResult().hasErrors()) {
-                    bindingResult = capture.getResult();
-                }
-            } else {
-                grailsWebDataBinder.bind(object, bindingSource, filter, include, exclude);
-            }
+            grailsWebDataBinder.bind(object, bindingSource, filter, include, exclude);
             if (clearMissing && explicitInclude && !include.isEmpty()) {
                 BeanPropertyBindingResult clearMissingResult = new BeanPropertyBindingResult(object, object.getClass().getName());
-                if (hasErrorsProperty) {
+                MetaClass targetMetaClass = GroovySystem.getMetaClassRegistry().getMetaClass(object.getClass());
+                if (targetMetaClass.hasProperty(object, "errors") != null) {
                     Object existingErrors = targetMetaClass.getProperty(object, "errors");
                     if (existingErrors instanceof BindingResult) {
                         clearMissingResult.addAllErrors((BindingResult) existingErrors);
                     }
-                } else if (bindingResult != null) {
-                    clearMissingResult.addAllErrors(bindingResult);
                 }
                 MissingPropertyClearer.clearMissingIncludedProperties(
                         object, bindingSource, include, exclude, filter, clearMissingResult);
@@ -529,10 +508,11 @@ public class DataBindingUtils {
             }
             bindingResult = newResult;
         }
-        if (hasErrorsProperty && bindingResult != null) {
+        MetaClass mc = GroovySystem.getMetaClassRegistry().getMetaClass(object.getClass());
+        if (mc.hasProperty(object, "errors") != null && bindingResult != null) {
             ValidationErrors errors = new ValidationErrors(object);
             errors.addAllErrors(bindingResult);
-            targetMetaClass.setProperty(object, "errors", errors);
+            mc.setProperty(object, "errors", errors);
         }
         return bindingResult;
     }

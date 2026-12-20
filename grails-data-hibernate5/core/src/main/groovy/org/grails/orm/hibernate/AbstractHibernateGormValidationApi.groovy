@@ -146,33 +146,13 @@ abstract class AbstractHibernateGormValidationApi<D> extends GormValidationApi<D
 
             if (error instanceof FieldError) {
                 FieldError fieldError = (FieldError) error
-                if (!matchesValidatedField(fieldError.getField(), validatedFields)) continue
+                if (!validatedFields.contains(fieldError.getField())) continue
             }
 
             result.addError(error)
         }
 
         return result
-    }
-
-    @SuppressWarnings('rawtypes')
-    private static boolean matchesValidatedField(String fieldName, Set validatedFields) {
-        if (validatedFields.contains(fieldName)) {
-            return true
-        }
-        if (fieldName == null) {
-            return false
-        }
-        int bracketIdx = fieldName.indexOf('[')
-        int dotIdx = fieldName.indexOf('.')
-        int separatorIdx = (bracketIdx >= 0 && dotIdx >= 0) ? Math.min(bracketIdx, dotIdx) : Math.max(bracketIdx, dotIdx)
-        if (separatorIdx > 0 && validatedFields.contains(fieldName.substring(0, separatorIdx))) {
-            return true
-        }
-        if (bracketIdx > 0 && validatedFields.contains(fieldName.substring(0, bracketIdx))) {
-            return true
-        }
-        false
     }
 
     /**

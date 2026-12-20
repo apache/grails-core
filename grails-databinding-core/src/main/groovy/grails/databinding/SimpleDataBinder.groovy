@@ -292,16 +292,9 @@ class SimpleDataBinder implements DataBinder {
                             def val = source.getPropertyValue(key)
                             def scaleError = BigDecimalScaleCheck.check(val, SCALE_CHECKED_CONTAINERS.get())
                             if (scaleError != null) {
-                                addBindingError(obj, descriptor.toString(), val, scaleError, listener, errors)
+                                addBindingError(obj, propName, val, scaleError, listener, errors)
                             } else {
-                                try {
-                                    processIndexedProperty(obj, metaProperty, descriptor, val, source, listener, errors)
-                                } catch (Exception e) {
-                                    if (!shouldCaptureIndexedBindingError(obj, listener, errors)) {
-                                        throw e
-                                    }
-                                    addBindingError(obj, descriptor.toString(), val, e, listener, errors)
-                                }
+                                processIndexedProperty(obj, metaProperty, descriptor, val, source, listener, errors)
                             }
                         }
                     } else if (propName.startsWith('_') && propName.length() > 1) { // boolean special handling
@@ -842,10 +835,6 @@ class SimpleDataBinder implements DataBinder {
             def error = new SimpleBindingError(obj, propName, propertyValue, e.cause ?: e)
             listener.bindingError(error, errors)
         }
-    }
-
-    protected boolean shouldCaptureIndexedBindingError(Object obj, DataBindingListener listener, Object errors) {
-        listener != null
     }
 
     private void addElementsToCollection(obj, String collectionPropertyName, Collection collection, boolean removeExistingElements = false) {
