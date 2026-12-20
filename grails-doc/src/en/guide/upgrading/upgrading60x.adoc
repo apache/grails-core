@@ -1712,6 +1712,7 @@ To keep writing every matching row, as before, call `deleteAll()` or `updateAll(
 List<Long> ids = Person.where { age > 18 }.max(2).property('id').list()
 Person.where { id in ids }.deleteAll()
 ----
+
 ==== JAXB 4.0.10 rejects a DOCTYPE and leaves a number that does not fit its type unset
 
 Grails 7.0.19 manages JAXB 4.0.10, `org.glassfish.jaxb:jaxb-runtime`, which unmarshals XML differently from 4.0.9 in
