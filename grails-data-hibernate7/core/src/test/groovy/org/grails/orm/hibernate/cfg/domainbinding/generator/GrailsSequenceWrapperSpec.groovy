@@ -23,8 +23,11 @@ import grails.gorm.tests.HibernateGormDatastoreSpec
 import org.grails.orm.hibernate.cfg.PersistentEntityNamingStrategy
 import org.grails.orm.hibernate.cfg.domainbinding.hibernate.GrailsHibernatePersistentEntity
 import org.grails.orm.hibernate.cfg.HibernateSimpleIdentity
+import org.hibernate.MappingException
 import org.hibernate.engine.jdbc.env.spi.JdbcEnvironment
+import org.hibernate.engine.spi.SharedSessionContractImplementor
 import org.hibernate.generator.GeneratorCreationContext
+import org.hibernate.id.IdentifierGenerator
 import spock.lang.Subject
 
 class GrailsSequenceWrapperSpec extends HibernateGormDatastoreSpec {
@@ -48,5 +51,87 @@ class GrailsSequenceWrapperSpec extends HibernateGormDatastoreSpec {
 
         then:
         generator instanceof org.hibernate.generator.Assigned
+    }
+
+    def "should reject a custom generator class that does not implement Generator"() {
+        given:
+        def context = Mock(GeneratorCreationContext) {
+            getServiceRegistry() >> serviceRegistry
+        }
+
+        when:
+        wrapper.getGenerator(
+                String.name,
+                context,
+                Mock(HibernateSimpleIdentity),
+                Mock(GrailsHibernatePersistentEntity),
+                Mock(JdbcEnvironment),
+                Mock(PersistentEntityNamingStrategy))
+
+        then:
+        MappingException e = thrown()
+        e.message == "Custom id generator class [${String.name}] does not implement [org.hibernate.generator.Generator]"
+    }
+
+    def "should reject a custom generator class without a default constructor"() {
+        given:
+        def context = Mock(GeneratorCreationContext) {
+            getServiceRegistry() >> serviceRegistry
+        }
+
+        when:
+        wrapper.getGenerator(
+                CustomGeneratorWithoutDefaultConstructor.name,
+                context,
+                Mock(HibernateSimpleIdentity),
+                Mock(GrailsHibernatePersistentEntity),
+                Mock(JdbcEnvironment),
+                Mock(PersistentEntityNamingStrategy))
+
+        then:
+        MappingException e = thrown()
+        e.message == "Custom id generator class [${CustomGeneratorWithoutDefaultConstructor.name}] has no default constructor"
+    }
+
+    def "should report a custom generator constructor failure"() {
+        given:
+        def context = Mock(GeneratorCreationContext) {
+            getServiceRegistry() >> serviceRegistry
+        }
+
+        when:
+        wrapper.getGenerator(
+                FailingCustomGeneratorConstructor.name,
+                context,
+                Mock(HibernateSimpleIdentity),
+                Mock(GrailsHibernatePersistentEntity),
+                Mock(JdbcEnvironment),
+                Mock(PersistentEntityNamingStrategy))
+
+        then:
+        MappingException e = thrown()
+        e.message == "Could not instantiate custom id generator class [${FailingCustomGeneratorConstructor.name}]"
+        e.cause instanceof java.lang.reflect.InvocationTargetException
+    }
+}
+
+class CustomGeneratorWithoutDefaultConstructor implements IdentifierGenerator {
+    CustomGeneratorWithoutDefaultConstructor(String ignored) {
+    }
+
+    @Override
+    Object generate(SharedSessionContractImplementor session, Object entity) {
+        1L
+    }
+}
+
+class FailingCustomGeneratorConstructor implements IdentifierGenerator {
+    FailingCustomGeneratorConstructor() {
+        throw new IllegalStateException('constructor failed')
+    }
+
+    @Override
+    Object generate(SharedSessionContractImplementor session, Object entity) {
+        1L
     }
 }
