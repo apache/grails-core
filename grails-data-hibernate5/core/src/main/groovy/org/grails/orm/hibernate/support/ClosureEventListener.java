@@ -26,6 +26,7 @@ import java.util.Map;
 import groovy.lang.Closure;
 import groovy.lang.GroovySystem;
 import groovy.lang.MetaClass;
+import groovy.transform.Generated;
 
 import org.hibernate.FlushMode;
 import org.hibernate.HibernateException;
@@ -60,9 +61,10 @@ import org.slf4j.LoggerFactory;
 import org.springframework.util.ReflectionUtils;
 import org.springframework.validation.Errors;
 
-import org.grails.datastore.gorm.GormEnhancer;
 import org.grails.datastore.gorm.GormValidateable;
+import org.grails.datastore.gorm.GormEnhancer;
 import org.grails.datastore.gorm.GormValidationApi;
+import org.grails.datastore.gorm.internal.ValidationConnection;
 import org.grails.datastore.gorm.support.BeforeValidateHelper.BeforeValidateEventTriggerCaller;
 import org.grails.datastore.gorm.support.EventTriggerCaller;
 import org.grails.datastore.mapping.engine.event.AbstractPersistenceEvent;
@@ -114,9 +116,8 @@ public class ClosureEventListener implements SaveOrUpdateEventListener,
     private final Map validateParams;
     /**
      * The name of the connection of the datastore that flushes, when it is not the default connection: the entity is validated at
-     * a flush through the validation API of that connection, as {@code ValidationEventListener} does, and not through the API of
-     * the default connection. Null, which is the default connection, validates through the instance, as before, so an override of
-     * {@code validate(Map)} still runs. Set by {@link HibernateEventListener} through reflection, so that this class gains no
+     * a flush through the instance, as for the default connection, so an override of {@code validate(Map)} runs, with the {@code unique}
+     * constraint checking that connection. Null is the default connection. Set by {@link HibernateEventListener} through reflection, so that this class gains no
      * public member.
      */
     private String connectionName;
@@ -311,11 +312,35 @@ public class ClosureEventListener implements SaveOrUpdateEventListener,
 
     @SuppressWarnings("unchecked")
     private boolean validate(GormValidateable validateable, Object entity) {
-        if (connectionName == null) {
-            return validateable.validate(validateParams);
+        if (connectionName == null || declaresValidate(entity.getClass())) {
+            return validateConnection(validateable);
         }
         GormValidationApi<Object> validationApi = GormEnhancer.findValidationApi((Class<Object>) persistentEntity.getJavaClass(), connectionName);
         return validationApi.validate(entity, validateParams);
+    }
+
+    private boolean validateConnection(GormValidateable validateable) {
+        if (connectionName == null) {
+            return validateable.validate(validateParams);
+        }
+        String previous = ValidationConnection.enter(connectionName);
+        try {
+            return validateable.validate(validateParams);
+        } finally {
+            ValidationConnection.leave(previous);
+        }
+    }
+
+    /**
+     * A {@code validate(Map)} that the domain class declares itself, and so an override that a flush on a named connection has to
+     * run, as it does on the default connection. The one that GORM adds to every domain class is marked {@code @Generated}.
+     */
+    private static boolean declaresValidate(Class<?> entityClass) {
+        try {
+            return !entityClass.getMethod("validate", Map.class).isAnnotationPresent(Generated.class);
+        } catch (NoSuchMethodException e) {
+            return false;
+        }
     }
 
     protected boolean doValidate(Object entity) {

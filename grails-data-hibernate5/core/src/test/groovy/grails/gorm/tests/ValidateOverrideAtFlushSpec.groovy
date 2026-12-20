@@ -30,8 +30,8 @@ import org.grails.orm.hibernate.HibernateDatastore
 import org.hibernate.dialect.H2Dialect
 
 /**
- * A flush on the default connection validates through the instance, so an override of {@code validate(Map)} runs at the flush
- * and can refuse the update, in an application that maps entities to a second data source too.
+ * A flush validates through the instance, on the default connection and on a named one, so an override of {@code validate(Map)}
+ * runs at the flush and can refuse the update, in an application that maps entities to a second data source too.
  */
 @Issue('https://github.com/apache/grails-core/issues/16934')
 class ValidateOverrideAtFlushSpec extends Specification {
@@ -48,6 +48,7 @@ class ValidateOverrideAtFlushSpec extends Specification {
     void setup() {
         VoafOverride.withNewTransaction { VoafOverride.executeUpdate('delete from VoafOverride') }
         VoafPlain.withNewTransaction { VoafPlain.executeUpdate('delete from VoafPlain') }
+        VoafOverride.second.withNewTransaction { VoafOverride.second.executeUpdate('delete from VoafOverride') }
     }
 
     @Unroll
@@ -77,6 +78,35 @@ class ValidateOverrideAtFlushSpec extends Specification {
         'with an explicit save' | true       | 'refused'  || 'original' | ['refused']
         'with an explicit save' | true       | 'allowed'  || 'allowed'  | ['allowed']
         'with an explicit save' | true       | 'original' || 'original' | []
+    }
+
+    @Unroll
+    void 'a managed update to #value on the second connection, #path, runs the override of validate(Map) at the flush and keeps #stored'() {
+        given:
+        Long id = VoafOverride.second.withNewTransaction { new VoafOverride(code: 'original').second.save(validate: false, flush: true).id }
+        VoafOverride.calls.clear()
+
+        when:
+        VoafOverride.second.withNewTransaction {
+            VoafOverride book = VoafOverride.second.get(id)
+            book.code = value
+            if (explicitSave) {
+                book.second.save()
+            }
+        }
+
+        then: 'the stored value is read through a fresh session after the commit'
+        VoafOverride.withNewSession { VoafOverride.second.withNewSession { VoafOverride.second.list()*.code } } == [stored]
+        VoafOverride.calls == calls
+
+        where:
+        path                    | explicitSave | value      || stored     | calls
+        'alone'                 | false        | 'refused'  || 'original' | ['refused']
+        'alone'                 | false        | 'allowed'  || 'allowed'  | ['allowed']
+        'alone'                 | false        | 'original' || 'original' | []
+        'with an explicit save' | true         | 'refused'  || 'original' | ['refused']
+        'with an explicit save' | true         | 'allowed'  || 'allowed'  | ['allowed']
+        'with an explicit save' | true         | 'original' || 'original' | []
     }
 
     void 'the unique constraint of the default connection still refuses a duplicate at a flush'() {

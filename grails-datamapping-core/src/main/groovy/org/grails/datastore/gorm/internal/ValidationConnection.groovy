@@ -51,24 +51,35 @@ final class ValidationConnection {
      */
     static <T> T call(Datastore datastore, Closure<T> callable) {
         String connection = nameOf(datastore)
-        String named = connection == null || ConnectionSource.DEFAULT == connection ? null : connection
-        String previous = CURRENT.get()
-        if (named == previous) {
-            return callable.call()
-        }
-        if (named == null) {
-            CURRENT.remove()
-        } else {
-            CURRENT.set(named)
-        }
+        String previous = enter(ConnectionSource.DEFAULT == connection ? null : connection)
         try {
             return callable.call()
         } finally {
-            if (previous == null) {
-                CURRENT.remove()
-            } else {
-                CURRENT.set(previous)
-            }
+            leave(previous)
+        }
+    }
+
+    /**
+     * Makes the connection the one the validation on this thread names, until {@link #leave} is called with the result, for a
+     * caller that cannot pass a closure. Null, which is the default connection, names none.
+     *
+     * @return the connection that was named before, to hand to {@link #leave}
+     */
+    static String enter(String connection) {
+        String previous = CURRENT.get()
+        if (connection == null) {
+            CURRENT.remove()
+        } else {
+            CURRENT.set(connection)
+        }
+        return previous
+    }
+
+    static void leave(String previous) {
+        if (previous == null) {
+            CURRENT.remove()
+        } else {
+            CURRENT.set(previous)
         }
     }
 
