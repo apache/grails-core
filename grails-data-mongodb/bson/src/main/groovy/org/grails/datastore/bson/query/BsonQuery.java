@@ -742,7 +742,7 @@ public abstract class BsonQuery extends Query {
      * values, is a field of the document, and is left alone.
      */
     private static void rejectPropertyOfAssociation(PersistentEntity entity, String propertyName) {
-        int dot = propertyName.indexOf('.');
+        int dot = propertyName == null ? -1 : propertyName.indexOf('.');
         if (dot > 0) {
             PersistentProperty first = entity.getPropertyByName(propertyName.substring(0, dot));
             if (first instanceof Association && !(first instanceof Embedded) && !(first instanceof EmbeddedCollection)) {
@@ -758,7 +758,7 @@ public abstract class BsonQuery extends Query {
                         if (first instanceof ToOne) {
                             advice = ((ToOne) first).isForeignKeyInChild()
                                 ? "The association is stored on the associated entity, not on this one: query that entity and find this one from it"
-                                : "Query the association itself, as in eq('" + first.getName() + "', value)";
+                                : "To restrict a query by the association, query the association itself, as in eq('" + first.getName() + "', value)";
                         }
                         throw new UnsupportedOperationException("Join queries are not supported by MongoDB: [" + propertyName +
                             "] is a property of the association [" + first.getName() + "]. " + advice);
