@@ -312,18 +312,22 @@ class LocaleAwareNumberConverterSpec extends Specification {
         ].combinations()
     }
 
-    void "blank text '#value' is rejected for primitive #targetType.simpleName"() {
+    void "blank text '#value' is rejected for primitive #targetType.simpleName (parsePlainNumbersFirst=#parsePlain)"() {
         given:
         Locale.default = EN
+        def converter = converterFor(targetType, parsePlain)
 
         when:
-        converterFor(targetType).convert(value)
+        converter.convert(value)
 
         then:
         thrown(NumberFormatException)
 
         where:
-        targetType << [short, int, long, float, double]
-        value = ''
+        [targetType, value, parsePlain] << [
+                [short, int, long, float, double],
+                ['', '   '],
+                [true, false]
+        ].combinations()
     }
 }
