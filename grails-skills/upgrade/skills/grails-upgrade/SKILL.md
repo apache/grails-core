@@ -692,7 +692,7 @@ Grails 8 failed at startup when the configuration defined a property under `grai
 - Search for scaffolded templates in a directory named after a namespace, such as `src/main/templates/scaffolding/admin/` or `META-INF/templates/scaffolding/admin/`. Where a controller of that namespace should keep a view outside the namespace, copy the view into the namespace's views directory (`grails-app/views/admin/event/`) or remove the namespace's template.
 - A view in the namespace still wins, a controller without a namespace is not affected, and one with no template of its namespace still renders the view outside the namespace.
 - `grails.scaffolding.enableNamespaceViewDefaults: false` keeps the Grails 8 resolution and logs a startup warning; Grails 10 removes the setting.
-- A template override plugin's own `ScaffoldingViewResolver` registered as `jspViewResolver` by class in `doWithSpring()` follows the setting too, unless the plugin sets `enableNamespaceViewDefaults` on it; in Grails 8 it ignored the setting:
+- A template override plugin's own `ScaffoldingViewResolver` registered as `jspViewResolver` follows the setting too, unless the plugin sets `enableNamespaceViewDefaults` on it; in Grails 8 it ignored the setting:
 
   ```groovy
   jspViewResolver(ScaffoldingViewResolver, this.class) { bean ->
@@ -700,8 +700,6 @@ Grails 8 failed at startup when the configuration defined a property under `grai
       bean.parent = 'abstractViewResolver'
   }
   ```
-
-  One the plugin builds itself (a `@Bean` method, a `BeanRegistrar` supplier) keeps the value it is built with, `true` unless the plugin sets it, so `false` applies only if the plugin reads the setting and calls `setEnableNamespaceViewDefaults`.
 
 # After the Upgrade
 

@@ -22,8 +22,11 @@ import ch.qos.logback.classic.Level
 import ch.qos.logback.classic.spi.ILoggingEvent
 
 import org.apache.grails.core.testing.support.LogCapture
+import org.apache.grails.web.layout.GrailsLayoutViewResolver
 import org.apache.grails.web.layout.GrailsLayoutViewResolverPostProcessor
+import org.apache.grails.web.layout.GroovyPageLayoutFinder
 
+import org.springframework.beans.factory.BeanCreationException
 import org.springframework.beans.factory.BeanRegistrar
 import org.springframework.beans.factory.BeanRegistry
 import org.springframework.beans.factory.config.BeanDefinition
@@ -61,40 +64,65 @@ class ScaffoldingViewResolverDefinitionPostProcessorSpec extends Specification {
         definition.parentName == 'abstractViewResolver'
         definition.lazyInit
         definition.propertyValues.contains('enableReload')
-        definition.propertyValues.getPropertyValue('enableNamespaceViewDefaults').value == true
+        !definition.propertyValues.contains('enableNamespaceViewDefaults')
     }
 
-    void "namespace view defaults are #description, and explicit false is warned about"() {
+    void "the registered resolver has namespace view defaults #description, and explicit false is warned about"() {
         given:
-        DefaultListableBeanFactory registry = new DefaultListableBeanFactory()
-        StandardEnvironment environment = new StandardEnvironment()
-        if (setting != null) {
-            environment.propertySources.addFirst(
-                    new MapPropertySource('test', ['grails.scaffolding.enableNamespaceViewDefaults': setting]))
-        }
-        postProcessor.environment = environment
+        GenericApplicationContext context = contextWithViewResolverParent(setting)
+        context.addBeanFactoryPostProcessor(new ScaffoldingViewResolverDefinitionPostProcessor())
 
         when:
-        List<ILoggingEvent> warnings = new LogCapture(ScaffoldingViewResolverDefinitionPostProcessor, Level.WARN)
-                .withCloseable { LogCapture log ->
-                    postProcessor.postProcessBeanDefinitionRegistry(registry)
-                    new ArrayList<ILoggingEvent>(log.events)
-                }
+        List<ILoggingEvent> warnings = []
+        ScaffoldingViewResolver resolver = captureResolverWarnings(warnings) {
+            context.refresh()
+            context.getBean('jspViewResolver', ScaffoldingViewResolver)
+        }
 
         then:
-        registry.getBeanDefinition('jspViewResolver')
-                .propertyValues.getPropertyValue('enableNamespaceViewDefaults').value == enabled
+        resolver.enableNamespaceViewDefaults == enabled
         warnings.size() == (enabled ? 0 : 1)
         enabled || warnings[0].formattedMessage.contains(
                 'grails.scaffolding.enableNamespaceViewDefaults is explicitly false. Grails 10 removes this compatibility setting')
 
-        where:
-        setting | enabled
-        null    | true
-        'true'  | true
-        'false' | false
+        cleanup:
+        context.close()
 
-        description = setting == null ? 'on by default' : "${enabled ? 'on' : 'off'} when set to ${setting}"
+        where:
+        setting       | enabled
+        null          | true
+        'true'        | true
+        Boolean.TRUE  | true
+        ''            | true
+        'false'       | false
+        Boolean.FALSE | false
+
+        description = setting == null ? 'on by default' : "${enabled ? 'on' : 'off'} when set to ${setting.inspect()}"
+    }
+
+    void "the inner resolver embedded by GrailsLayoutViewResolverPostProcessor follows the setting and warns on explicit false"() {
+        given:
+        GenericApplicationContext context = contextWithViewResolverParent('false')
+        context.registerBeanDefinition('groovyPageLayoutFinder', new GenericBeanDefinition(beanClass: GroovyPageLayoutFinder))
+        context.addBeanFactoryPostProcessor(new ScaffoldingViewResolverDefinitionPostProcessor())
+        context.addBeanFactoryPostProcessor(new GrailsLayoutViewResolverPostProcessor())
+
+        when:
+        List<ILoggingEvent> warnings = []
+        GrailsLayoutViewResolver layoutResolver = captureResolverWarnings(warnings) {
+            context.refresh()
+            context.getBean('jspViewResolver', GrailsLayoutViewResolver)
+        }
+
+        then:
+        layoutResolver.innerViewResolver instanceof ScaffoldingViewResolver
+        !(layoutResolver.innerViewResolver as ScaffoldingViewResolver).enableNamespaceViewDefaults
+        warnings.size() == 1
+        warnings[0].formattedMessage.contains(
+                'grails.scaffolding.enableNamespaceViewDefaults is explicitly false. Grails 10 removes this compatibility setting')
+
+        cleanup:
+        context.close()
     }
 
     void "an existing jspViewResolver definition wins"() {
@@ -114,26 +142,32 @@ class ScaffoldingViewResolverDefinitionPostProcessorSpec extends Specification {
 
     void "a template override plugin's resolver is #description, and explicit false is warned about"() {
         given: 'a plugin registers its resolver as the constructor documentation shows'
-        DefaultListableBeanFactory registry = registryWithViewResolverParent()
+        GenericApplicationContext context = contextWithViewResolverParent(setting)
         new BeanBuilder().beans {
             jspViewResolver(ScaffoldingViewResolver, TemplateOverridePlugin) { bean ->
                 bean.lazyInit = true
                 bean.parent = 'abstractViewResolver'
             }
-        }.registerBeans(registry)
-        postProcessor.environment = environmentWith(setting)
+        }.registerBeans(context)
+        context.addBeanFactoryPostProcessor(new ScaffoldingViewResolverDefinitionPostProcessor())
 
         when:
-        List<ILoggingEvent> warnings = postProcessWithWarnings(registry)
-        ScaffoldingViewResolver resolver = registry.getBean('jspViewResolver', ScaffoldingViewResolver)
+        List<ILoggingEvent> warnings = []
+        ScaffoldingViewResolver resolver = captureResolverWarnings(warnings) {
+            context.refresh()
+            context.getBean('jspViewResolver', ScaffoldingViewResolver)
+        }
 
         then: 'the plugin keeps its resolver, which follows the setting'
-        registry.getBeanDefinition('jspViewResolver').beanClassName == ScaffoldingViewResolver.name
+        context.getBeanDefinition('jspViewResolver').beanClassName == ScaffoldingViewResolver.name
         resolver.templateOverridePluginDescriptor == TemplateOverridePlugin
         resolver.enableNamespaceViewDefaults == enabled
         warnings.size() == (enabled ? 0 : 1)
         enabled || warnings[0].formattedMessage.contains(
                 'grails.scaffolding.enableNamespaceViewDefaults is explicitly false. Grails 10 removes this compatibility setting')
+
+        cleanup:
+        context.close()
 
         where:
         setting | enabled
@@ -146,178 +180,173 @@ class ScaffoldingViewResolverDefinitionPostProcessorSpec extends Specification {
 
     void "an existing resolver given by #description follows the setting"() {
         given:
-        DefaultListableBeanFactory registry = registryWithViewResolverParent()
-        registry.registerBeanDefinition('scaffoldingResolverTemplate',
-                new GenericBeanDefinition(beanClass: ScaffoldingViewResolver, abstract: true, parentName: 'abstractViewResolver'))
-        registry.registerAlias('scaffoldingResolverTemplate', 'scaffoldingResolverAlias')
-        registry.registerAlias('scaffoldingResolverAlias', 'scaffoldingResolverChainedAlias')
-        registry.registerBeanDefinition('jspViewResolver', definition)
-        postProcessor.environment = environmentWith('false')
-
-        when:
-        List<ILoggingEvent> warnings = postProcessWithWarnings(registry)
-
-        then:
-        !registry.getBean('jspViewResolver', ScaffoldingViewResolver).enableNamespaceViewDefaults
-        warnings.size() == 1
-
-        where:
-        description                       | definition
-        'the name of a subclass'          | new GenericBeanDefinition(beanClassName: TemplateOverrideResolver.name)
-        'a parent definition'             | new GenericBeanDefinition(parentName: 'scaffoldingResolverTemplate')
-        'an aliased parent definition'    | new GenericBeanDefinition(parentName: 'scaffoldingResolverAlias')
-        'a chained alias to its parent'   | new GenericBeanDefinition(parentName: 'scaffoldingResolverChainedAlias')
-    }
-
-    void "an existing resolver registered in a GenericApplicationContext follows the setting through an aliased parent"() {
-        given:
-        GenericApplicationContext context = new GenericApplicationContext()
-        context.registerBeanDefinition('abstractViewResolver', new GenericBeanDefinition(abstract: true))
+        GenericApplicationContext context = contextWithViewResolverParent('false')
         context.registerBeanDefinition('scaffoldingResolverTemplate',
                 new GenericBeanDefinition(beanClass: ScaffoldingViewResolver, abstract: true, parentName: 'abstractViewResolver'))
         context.registerAlias('scaffoldingResolverTemplate', 'scaffoldingResolverAlias')
-        context.registerBeanDefinition('jspViewResolver', new GenericBeanDefinition(parentName: 'scaffoldingResolverAlias'))
-        postProcessor.environment = environmentWith('false')
+        context.registerAlias('scaffoldingResolverAlias', 'scaffoldingResolverChainedAlias')
+        context.registerBeanDefinition('resolverFactory', new GenericBeanDefinition(beanClass: ResolverFactory))
+        context.registerBeanDefinition('jspViewResolver', definition)
+        context.addBeanFactoryPostProcessor(new ScaffoldingViewResolverDefinitionPostProcessor())
 
         when:
-        List<ILoggingEvent> warnings = new LogCapture(ScaffoldingViewResolverDefinitionPostProcessor, Level.WARN)
-                .withCloseable { LogCapture log ->
-                    postProcessor.postProcessBeanDefinitionRegistry(context)
-                    new ArrayList<ILoggingEvent>(log.events)
-                }
-        context.refresh()
+        List<ILoggingEvent> warnings = []
+        ScaffoldingViewResolver resolver = captureResolverWarnings(warnings) {
+            context.refresh()
+            context.getBean('jspViewResolver', ScaffoldingViewResolver)
+        }
 
         then:
-        !context.getBean('jspViewResolver', ScaffoldingViewResolver).enableNamespaceViewDefaults
+        !resolver.enableNamespaceViewDefaults
         warnings.size() == 1
 
         cleanup:
         context.close()
+
+        where:
+        description                     | definition
+        'the name of a subclass'        | new GenericBeanDefinition(beanClassName: TemplateOverrideResolver.name)
+        'a parent definition'           | new GenericBeanDefinition(parentName: 'scaffoldingResolverTemplate')
+        'an aliased parent definition'  | new GenericBeanDefinition(parentName: 'scaffoldingResolverAlias')
+        'a chained alias to its parent' | new GenericBeanDefinition(parentName: 'scaffoldingResolverChainedAlias')
+        'a static factory method'       | new GenericBeanDefinition(beanClass: ResolverFactory, factoryMethodName: 'createDefault')
+        'a factory bean method'         | new GenericBeanDefinition(factoryBeanName: 'resolverFactory', factoryMethodName: 'buildDefault')
     }
 
     void "an existing resolver that sets enableNamespaceViewDefaults #place keeps it"() {
         given:
-        DefaultListableBeanFactory registry = registryWithViewResolverParent()
+        GenericApplicationContext context = contextWithViewResolverParent('false')
         if (parent != null) {
-            registry.registerBeanDefinition('settingParent', parent)
-            registry.registerAlias('settingParent', 'settingParentAlias')
+            context.registerBeanDefinition('settingParent', parent)
+            context.registerAlias('settingParent', 'settingParentAlias')
         }
-        registry.registerBeanDefinition('jspViewResolver', definition)
-        postProcessor.environment = environmentWith('false')
+        context.registerBeanDefinition('resolverFactory', new GenericBeanDefinition(beanClass: ResolverFactory))
+        context.registerBeanDefinition('jspViewResolver', definition)
+        context.addBeanFactoryPostProcessor(new ScaffoldingViewResolverDefinitionPostProcessor())
 
         when:
-        List<ILoggingEvent> warnings = postProcessWithWarnings(registry)
+        List<ILoggingEvent> warnings = []
+        ScaffoldingViewResolver resolver = captureResolverWarnings(warnings) {
+            context.refresh()
+            context.getBean('jspViewResolver', ScaffoldingViewResolver)
+        }
 
         then: 'the application setting does not apply to it, so it is not warned about'
-        registry.getBean('jspViewResolver', ScaffoldingViewResolver).enableNamespaceViewDefaults
-        !(parent != null && registry.getBeanDefinition('jspViewResolver').propertyValues.contains('enableNamespaceViewDefaults'))
+        resolver.enableNamespaceViewDefaults == expected
         warnings.empty
 
+        cleanup:
+        context.close()
+
         where:
-        place                      | parent                                                                                                      | definition
-        'itself'                   | null                                                                                                        | settingNamespaceViewDefaults(new GenericBeanDefinition(beanClass: ScaffoldingViewResolver))
-        'on its parent'            | settingNamespaceViewDefaults(new GenericBeanDefinition(beanClass: ScaffoldingViewResolver, abstract: true)) | new GenericBeanDefinition(parentName: 'settingParent')
-        'on an aliased parent'     | settingNamespaceViewDefaults(new GenericBeanDefinition(beanClass: ScaffoldingViewResolver, abstract: true)) | new GenericBeanDefinition(parentName: 'settingParentAlias')
+        place                   | parent                                                                                                      | definition                                                                                            | expected
+        'itself'                | null                                                                                                        | settingNamespaceViewDefaults(new GenericBeanDefinition(beanClass: ScaffoldingViewResolver))           | true
+        'on its parent'         | settingNamespaceViewDefaults(new GenericBeanDefinition(beanClass: ScaffoldingViewResolver, abstract: true)) | new GenericBeanDefinition(parentName: 'settingParent')                                                | true
+        'on an aliased parent'  | settingNamespaceViewDefaults(new GenericBeanDefinition(beanClass: ScaffoldingViewResolver, abstract: true)) | new GenericBeanDefinition(parentName: 'settingParentAlias')                                           | true
+        'in a factory method'   | null                                                                                                        | new GenericBeanDefinition(beanClass: ResolverFactory, factoryMethodName: 'createWithTrue')            | true
+        'in a factory bean'     | null                                                                                                        | new GenericBeanDefinition(factoryBeanName: 'resolverFactory', factoryMethodName: 'buildWithFalse')    | false
     }
 
     void "a resolver whose class turns namespace view defaults off keeps that #description"() {
         given:
-        DefaultListableBeanFactory registry = registryWithViewResolverParent()
-        registry.registerBeanDefinition('jspViewResolver', new GenericBeanDefinition(beanClass: OffByDefaultResolver))
-        postProcessor.environment = environmentWith(setting)
+        GenericApplicationContext context = contextWithViewResolverParent(setting)
+        context.registerBeanDefinition('jspViewResolver', new GenericBeanDefinition(beanClass: OffByDefaultResolver))
+        context.addBeanFactoryPostProcessor(new ScaffoldingViewResolverDefinitionPostProcessor())
 
         when:
-        List<ILoggingEvent> warnings = postProcessWithWarnings(registry)
+        List<ILoggingEvent> warnings = []
+        ScaffoldingViewResolver resolver = captureResolverWarnings(warnings) {
+            context.refresh()
+            context.getBean('jspViewResolver', ScaffoldingViewResolver)
+        }
 
         then:
-        registry.getBean('jspViewResolver', ScaffoldingViewResolver).enableNamespaceViewDefaults == enabled
-        warnings.size() == (setting == 'false' ? 1 : 0)
+        !resolver.enableNamespaceViewDefaults
+        warnings.empty
+
+        cleanup:
+        context.close()
 
         where:
-        setting | enabled
-        null    | false
-        'true'  | true
-        'false' | false
+        setting << [null, 'true', 'false']
 
-        description = setting == null ? 'when the application does not set it' : "unless the application sets it to ${setting}"
+        description = setting == null ? 'when the application does not set it' : "when the application sets it to ${setting}"
     }
 
     void "a BeanRegistrar's resolver #description"() {
         given: 'a plugin registers its resolver through beanRegistrar(), as Grails applies it'
-        DefaultListableBeanFactory registry = registryWithViewResolverParent()
+        GenericApplicationContext context = contextWithViewResolverParent(setting)
         BeanRegistrar registrar = new TemplateOverrideRegistrar(supplied)
-        new BeanRegistryAdapter(registry, registry, new StandardEnvironment(), registrar.getClass()).register(registrar)
-        postProcessor.environment = environmentWith(setting)
+        new BeanRegistryAdapter(context.defaultListableBeanFactory, context.defaultListableBeanFactory,
+                context.environment, registrar.getClass()).register(registrar)
+        context.addBeanFactoryPostProcessor(new ScaffoldingViewResolverDefinitionPostProcessor())
 
         when:
-        List<ILoggingEvent> warnings = postProcessWithWarnings(registry)
+        List<ILoggingEvent> warnings = []
+        ScaffoldingViewResolver resolver = captureResolverWarnings(warnings) {
+            context.refresh()
+            context.getBean('jspViewResolver', ScaffoldingViewResolver)
+        }
 
         then:
-        registry.getBean('jspViewResolver', ScaffoldingViewResolver).enableNamespaceViewDefaults == enabled
+        resolver.enableNamespaceViewDefaults == enabled
         warnings.size() == warned
 
-        where:
-        description                                                        | supplied  | setting | enabled | warned
-        'built by its supplier keeps what the supplier sets to false'      | false     | null    | false   | 0
-        'built by its supplier keeps what the supplier sets to true'       | true      | 'false' | true    | 0
-        'built by its supplier that sets nothing keeps the field default'  | 'nothing' | 'false' | true    | 0
-        'registered by class follows the setting'                          | null      | 'false' | false   | 1
-    }
-
-    void "an existing definition #description is left as it is"() {
-        given:
-        DefaultListableBeanFactory registry = registryWithViewResolverParent()
-        registry.registerBeanDefinition('jspViewResolver', definition)
-        postProcessor.environment = environmentWith('false')
-
-        when:
-        List<ILoggingEvent> warnings = postProcessWithWarnings(registry)
-
-        then:
-        !registry.getBeanDefinition('jspViewResolver').propertyValues.contains('enableNamespaceViewDefaults')
-        warnings.empty
+        cleanup:
+        context.close()
 
         where:
-        description                               | definition
-        'of a class that is not on the classpath' | new GenericBeanDefinition(beanClassName: 'com.example.MissingViewResolver')
-        'built by a factory method'               | new GenericBeanDefinition(beanClass: ScaffoldingViewResolver, factoryMethodName: 'create')
-        'built by a factory bean'                 | new GenericBeanDefinition(factoryBeanName: 'resolverFactory', factoryMethodName: 'create')
-        'without a class'                         | new GenericBeanDefinition(parentName: 'missingParent')
+        description                                                   | supplied  | setting | enabled | warned
+        'built by its supplier keeps what the supplier sets to false' | false     | null    | false   | 0
+        'built by its supplier keeps what the supplier sets to true'  | true      | 'false' | true    | 0
+        'built by its supplier that sets nothing follows false'       | 'nothing' | 'false' | false   | 1
+        'built by its supplier that sets nothing defaults to true'    | 'nothing' | null    | true    | 0
+        'registered by class follows false'                           | null      | 'false' | false   | 1
     }
 
     void "an unparseable namespace view defaults property does not fail startup when jspViewResolver is #description"() {
         given:
-        DefaultListableBeanFactory registry = registryWithViewResolverParent()
-        registry.registerBeanDefinition('jspViewResolver', definition)
-        postProcessor.environment = environmentWith('not-a-boolean')
+        GenericApplicationContext context = contextWithViewResolverParent('not-a-boolean')
+        context.registerBeanDefinition('jspViewResolver', definition)
+        context.addBeanFactoryPostProcessor(new ScaffoldingViewResolverDefinitionPostProcessor())
 
         when:
-        List<ILoggingEvent> warnings = postProcessWithWarnings(registry)
+        List<ILoggingEvent> warnings = []
+        captureResolverWarnings(warnings) {
+            context.refresh()
+            context.getBean('jspViewResolver')
+        }
 
         then:
         noExceptionThrown()
         warnings.empty
 
+        cleanup:
+        context.close()
+
         where:
-        description                        | definition
-        'an unrelated view resolver'       | new GenericBeanDefinition(beanClass: InternalResourceViewResolver)
-        'built by a factory method'        | new GenericBeanDefinition(beanClass: ScaffoldingViewResolver, factoryMethodName: 'create')
-        'built by a factory bean'          | new GenericBeanDefinition(factoryBeanName: 'resolverFactory', factoryMethodName: 'create')
-        'setting the property itself'      | settingNamespaceViewDefaults(new GenericBeanDefinition(beanClass: ScaffoldingViewResolver))
-        'of a class not on the classpath'  | new GenericBeanDefinition(beanClassName: 'com.example.MissingViewResolver')
+        description                   | definition
+        'an unrelated view resolver'  | new GenericBeanDefinition(beanClass: InternalResourceViewResolver)
+        'setting the property itself' | settingNamespaceViewDefaults(new GenericBeanDefinition(beanClass: ScaffoldingViewResolver))
+        'setting it in constructor'   | new GenericBeanDefinition(beanClass: OffByDefaultResolver)
+        'built with explicit value'   | new GenericBeanDefinition(beanClass: ResolverFactory, factoryMethodName: 'createWithTrue')
     }
 
-    void "an unparseable namespace view defaults property still fails for an eligible ScaffoldingViewResolver"() {
+    void "an unparseable namespace view defaults property fails when initializing an eligible ScaffoldingViewResolver"() {
         given:
-        DefaultListableBeanFactory registry = registryWithViewResolverParent()
-        registry.registerBeanDefinition('jspViewResolver', new GenericBeanDefinition(beanClass: ScaffoldingViewResolver))
-        postProcessor.environment = environmentWith('not-a-boolean')
+        GenericApplicationContext context = contextWithViewResolverParent('not-a-boolean')
+        context.addBeanFactoryPostProcessor(new ScaffoldingViewResolverDefinitionPostProcessor())
+        context.refresh()
 
         when:
-        postProcessor.postProcessBeanDefinitionRegistry(registry)
+        context.getBean('jspViewResolver', ScaffoldingViewResolver)
 
         then:
-        thrown(ConversionFailedException)
+        BeanCreationException e = thrown(BeanCreationException)
+        e.cause instanceof ConversionFailedException
+
+        cleanup:
+        context.close()
     }
 
     void "runs before the SiteMesh 2 layout post-processor and the GSP default post-processor"() {
@@ -326,26 +355,21 @@ class ScaffoldingViewResolverDefinitionPostProcessorSpec extends Specification {
         postProcessor.order < GroovyPagesPostProcessor.ORDER
     }
 
-    private DefaultListableBeanFactory registryWithViewResolverParent() {
-        DefaultListableBeanFactory registry = new DefaultListableBeanFactory()
-        // the GSP plugin's abstract parent of the view resolvers, which sets nothing that matters here
-        registry.registerBeanDefinition('abstractViewResolver', new GenericBeanDefinition(abstract: true))
-        registry
-    }
-
-    private static StandardEnvironment environmentWith(String setting) {
-        StandardEnvironment environment = new StandardEnvironment()
+    private static GenericApplicationContext contextWithViewResolverParent(Object setting) {
+        GenericApplicationContext context = new GenericApplicationContext()
         if (setting != null) {
-            environment.propertySources.addFirst(
+            context.environment.propertySources.addFirst(
                     new MapPropertySource('test', ['grails.scaffolding.enableNamespaceViewDefaults': setting]))
         }
-        environment
+        context.registerBeanDefinition('abstractViewResolver', new GenericBeanDefinition(abstract: true))
+        context
     }
 
-    private List<ILoggingEvent> postProcessWithWarnings(DefaultListableBeanFactory registry) {
-        new LogCapture(ScaffoldingViewResolverDefinitionPostProcessor, Level.WARN).withCloseable { LogCapture log ->
-            postProcessor.postProcessBeanDefinitionRegistry(registry)
-            new ArrayList<ILoggingEvent>(log.events)
+    private static <T> T captureResolverWarnings(List<ILoggingEvent> target, Closure<T> action) {
+        new LogCapture(ScaffoldingViewResolver, Level.WARN).withCloseable { LogCapture log ->
+            T result = action.call()
+            target.addAll(log.events)
+            result
         }
     }
 
@@ -362,6 +386,30 @@ class ScaffoldingViewResolverDefinitionPostProcessorSpec extends Specification {
     static class OffByDefaultResolver extends ScaffoldingViewResolver {
         OffByDefaultResolver() {
             enableNamespaceViewDefaults = false
+        }
+    }
+
+    /** Stands in for a @Bean method or factory bean creating a ScaffoldingViewResolver. */
+    static class ResolverFactory {
+
+        static ScaffoldingViewResolver createDefault() {
+            new ScaffoldingViewResolver(TemplateOverridePlugin)
+        }
+
+        static ScaffoldingViewResolver createWithTrue() {
+            ScaffoldingViewResolver resolver = new ScaffoldingViewResolver(TemplateOverridePlugin)
+            resolver.enableNamespaceViewDefaults = true
+            resolver
+        }
+
+        ScaffoldingViewResolver buildDefault() {
+            new ScaffoldingViewResolver(TemplateOverridePlugin)
+        }
+
+        ScaffoldingViewResolver buildWithFalse() {
+            ScaffoldingViewResolver resolver = new ScaffoldingViewResolver(TemplateOverridePlugin)
+            resolver.enableNamespaceViewDefaults = false
+            resolver
         }
     }
 

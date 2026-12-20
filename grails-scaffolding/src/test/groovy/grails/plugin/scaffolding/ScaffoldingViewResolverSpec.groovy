@@ -38,6 +38,9 @@ import org.grails.web.servlet.mvc.GrailsWebRequest
 import org.grails.web.servlet.view.GroovyPageView
 import org.grails.web.util.GrailsApplicationAttributes
 import org.springframework.aot.AotDetector
+import org.springframework.context.ApplicationContext
+import org.springframework.core.convert.ConversionFailedException
+import org.springframework.core.env.MapPropertySource
 import org.springframework.core.io.ByteArrayResource
 import org.springframework.core.io.Resource
 import org.springframework.core.io.ResourceLoader
@@ -166,6 +169,104 @@ class ScaffoldingViewResolverSpec extends Specification {
     void "test enableNamespaceViewDefaults defaults to true"() {
         expect:
         resolver.enableNamespaceViewDefaults
+    }
+
+    void "when enableNamespaceViewDefaults is left null a namespaced controller still prefers its namespace's scaffolded template"() {
+        given:
+        resolver = new ScaffoldingViewResolver() {
+            @Override
+            protected void initApplicationContext(ApplicationContext applicationContext) {
+                // Skip super.initApplicationContext to leave enableNamespaceViewDefaults null
+            }
+        }
+        resolver.groovyPageLocator = mockPageLocator
+        resolver.templateEngine = mockTemplateEngine
+        resolver.servletContext = context.servletContext
+        resolver.applicationContext = context
+        String namespaced = namespacedControllerWithTemplates()
+        declaredView('/event/list.gsp')
+
+        when:
+        View view = resolver.resolveViewName(LIST_VIEW_NAME, Locale.ENGLISH)
+
+        then:
+        resolver.enableNamespaceViewDefaults == null
+        view instanceof GroovyPageView
+        (view as GroovyPageView).url == namespaced
+    }
+
+    void "initApplicationContext sets enableNamespaceViewDefaults #description and warns only on explicit false"() {
+        given:
+        StaticWebApplicationContext envContext = new StaticWebApplicationContext()
+        envContext.servletContext = context.servletContext
+        if (setting != null) {
+            envContext.environment.propertySources.addFirst(
+                    new MapPropertySource('test', ['grails.scaffolding.enableNamespaceViewDefaults': setting]))
+        }
+        envContext.refresh()
+        ScaffoldingViewResolver configuredResolver = new ScaffoldingViewResolver()
+
+        when:
+        List<ILoggingEvent> warnings = new LogCapture(ScaffoldingViewResolver, Level.WARN).withCloseable { LogCapture log ->
+            configuredResolver.applicationContext = envContext
+            new ArrayList<ILoggingEvent>(log.events)
+        }
+
+        then:
+        configuredResolver.enableNamespaceViewDefaults == enabled
+        warnings.size() == (enabled ? 0 : 1)
+        enabled || warnings[0].formattedMessage.contains(
+                'grails.scaffolding.enableNamespaceViewDefaults is explicitly false. Grails 10 removes this compatibility setting')
+
+        where:
+        setting       | enabled
+        null          | true
+        'true'        | true
+        Boolean.TRUE  | true
+        ''            | true
+        'false'       | false
+        Boolean.FALSE | false
+
+        description = setting == null ? 'on by default' : "${enabled ? 'on' : 'off'} when set to ${setting.inspect()}"
+    }
+
+    void "initApplicationContext handles an application context with a null environment"() {
+        given:
+        ApplicationContext nullEnvContext = Stub(ApplicationContext) {
+            getEnvironment() >> null
+        }
+        ScaffoldingViewResolver configuredResolver = new ScaffoldingViewResolver()
+
+        when:
+        configuredResolver.applicationContext = nullEnvContext
+
+        then:
+        noExceptionThrown()
+        configuredResolver.enableNamespaceViewDefaults == true
+    }
+
+    void "initApplicationContext rejects an unparseable setting unless enableNamespaceViewDefaults was set explicitly"() {
+        given:
+        StaticWebApplicationContext badEnvContext = new StaticWebApplicationContext()
+        badEnvContext.servletContext = context.servletContext
+        badEnvContext.environment.propertySources.addFirst(
+                new MapPropertySource('test', ['grails.scaffolding.enableNamespaceViewDefaults': 'not-a-boolean']))
+        badEnvContext.refresh()
+
+        when: 'enableNamespaceViewDefaults is unset'
+        new ScaffoldingViewResolver().applicationContext = badEnvContext
+
+        then:
+        thrown(ConversionFailedException)
+
+        when: 'enableNamespaceViewDefaults is explicitly set before initialization'
+        ScaffoldingViewResolver explicitResolver = new ScaffoldingViewResolver()
+        explicitResolver.enableNamespaceViewDefaults = true
+        explicitResolver.applicationContext = badEnvContext
+
+        then:
+        noExceptionThrown()
+        explicitResolver.enableNamespaceViewDefaults == true
     }
 
     void "isCache stays false even when setCache or setCacheLimit is called"() {

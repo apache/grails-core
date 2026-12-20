@@ -26,6 +26,7 @@ import org.slf4j.Logger
 import org.slf4j.LoggerFactory
 
 import org.springframework.aot.AotDetector
+import org.springframework.context.ApplicationContext
 import org.springframework.context.ResourceLoaderAware
 import org.springframework.core.NativeDetector
 import org.springframework.core.io.ByteArrayResource
@@ -84,12 +85,9 @@ class ScaffoldingViewResolver extends GroovyPageViewResolver implements Resource
      * }}
      * </pre>
      *
-     * A resolver registered this way, by class, follows the application's
-     * {@code grails.scaffolding.enableNamespaceViewDefaults} when the application sets it, unless
-     * its definition sets {@code enableNamespaceViewDefaults} itself. A resolver the plugin builds
-     * itself, in a {@code @Bean} method or a {@code BeanRegistrar}'s supplier, keeps the value it
-     * is built with; to follow the setting, it reads the setting and passes it to
-     * {@link #setEnableNamespaceViewDefaults(boolean)}.
+     * A resolver registered as a Spring bean follows the application's
+     * {@code grails.scaffolding.enableNamespaceViewDefaults} setting unless it sets
+     * {@code enableNamespaceViewDefaults} itself.
      *
      * @param templateOverridePluginDescriptor
      */
@@ -98,6 +96,8 @@ class ScaffoldingViewResolver extends GroovyPageViewResolver implements Resource
     }
 
     private static final Logger LOG = LoggerFactory.getLogger(ScaffoldingViewResolver)
+
+    private static final String NAMESPACE_VIEW_DEFAULTS = 'grails.scaffolding.enableNamespaceViewDefaults'
 
     private static final Object NULL_SCAFFOLD_VALUE = new Object()
 
@@ -110,11 +110,26 @@ class ScaffoldingViewResolver extends GroovyPageViewResolver implements Resource
     /**
      * Whether a controller with a namespace that has no view in its namespace gets the scaffolded
      * template of its namespace, when there is one, rather than the view of the same name outside
-     * the namespace. On by default since Grails 9.0; {@code grails.scaffolding.enableNamespaceViewDefaults}
-     * set to {@code false} keeps the earlier resolution until Grails 10 removes the setting.
+     * the namespace. {@code null} follows {@code grails.scaffolding.enableNamespaceViewDefaults}
+     * when initialized with an application context (defaulting to {@code true} since Grails 9.0);
+     * setting {@code grails.scaffolding.enableNamespaceViewDefaults} to {@code false} keeps the
+     * earlier resolution until Grails 10 removes the setting.
      */
-    protected boolean enableNamespaceViewDefaults = true
+    protected Boolean enableNamespaceViewDefaults
     private boolean resolveJspViewEnabled = false
+
+    @Override
+    protected void initApplicationContext(ApplicationContext context) {
+        super.initApplicationContext(context)
+        if (enableNamespaceViewDefaults == null) {
+            Boolean configured = context?.environment?.getProperty(NAMESPACE_VIEW_DEFAULTS, Boolean)
+            enableNamespaceViewDefaults = configured != null ? configured : Boolean.TRUE
+            if (!enableNamespaceViewDefaults) {
+                LOG.warn('{} is explicitly false. Grails 10 removes this compatibility setting; remove it and check ' +
+                        'the views of scaffolded controllers with a namespace before upgrading.', NAMESPACE_VIEW_DEFAULTS)
+            }
+        }
+    }
 
     @Override
     void setResolveJspView(boolean resolveJspView) {
@@ -203,7 +218,7 @@ class ScaffoldingViewResolver extends GroovyPageViewResolver implements Resource
         }
 
         if (view != null) {
-            if (!enableNamespaceViewDefaults) {
+            if (Boolean.FALSE == enableNamespaceViewDefaults) {
                 return view
             }
 
