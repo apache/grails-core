@@ -101,6 +101,12 @@ class WhereServiceAggregateSpec extends Specification {
         found(service.aboveAverageOfCriteriaCall()) == [3, 4, 10]
         found(service.aboveAverageOfCriteriaDisjunction()) == [3, 4, 10]
         found(service.aboveAverageOfCriteriaInLoop()) == [3, 4, 10]
+        and: 'the block keeps the rows 2, 3 and 4 (average 3), 2, 3 and 4 (average 3), 1 and 2 (average 1.5), 1, 2, 3 and 4 (average 2.5) and 1, 2, 3 and 4 (average 2.5)'
+        found(service.aboveAverageOfCriteriaConjunction()) == [4, 10]
+        found(service.aboveAverageOfCriteriaBetween()) == [4, 10]
+        found(service.aboveAverageOfCriteriaInList()) == [2, 3, 4, 10]
+        found(service.aboveAverageOfCriteriaNotEqual()) == [3, 4, 10]
+        found(service.aboveAverageOfCriteriaNegation()) == [3, 4, 10]
     }
 
     void "a data service @Where compares with the maximum of the entity like the same where query"() {
@@ -402,6 +408,21 @@ interface WsaReadingService {
 
     @Where({ qty > avg(qty).of { for (n in [10]) { lt('qty', n) } } })
     List<WsaReading> aboveAverageOfCriteriaInLoop()
+
+    @Where({ qty > avg(qty).of { and { gt('qty', 1); lt('qty', 10) } } })
+    List<WsaReading> aboveAverageOfCriteriaConjunction()
+
+    @Where({ qty > avg(qty).of { between('qty', 2, 4) } })
+    List<WsaReading> aboveAverageOfCriteriaBetween()
+
+    @Where({ qty > avg(qty).of { inList('qty', [1, 2]) } })
+    List<WsaReading> aboveAverageOfCriteriaInList()
+
+    @Where({ qty > avg(qty).of { ne('qty', 10) } })
+    List<WsaReading> aboveAverageOfCriteriaNotEqual()
+
+    @Where({ qty > avg(qty).of { not { eq('qty', 10) } } })
+    List<WsaReading> aboveAverageOfCriteriaNegation()
 
     @Where({ qty == max(qty) })
     List<WsaReading> theMaximum()
