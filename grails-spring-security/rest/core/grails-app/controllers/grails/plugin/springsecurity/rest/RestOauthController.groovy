@@ -144,6 +144,11 @@ class RestOauthController {
         baseUrl instanceof Closure ? baseUrl(queryStringSuffix) : baseUrl + queryStringSuffix
     }
 
+    /**
+     * The callback URL receives the user's access token, so only the origins the application lists may receive it.
+     * {@link URI} rejects characters such as a backslash, which browsers read as a path separator, rather than
+     * reporting a host other than the one the browser would contact.
+     */
     private boolean isAllowedCallbackUrl(String url) {
         final uri = parseHttpUrl(url)
         // The token is appended to the callback URL, so a path, query or fragment must follow the host and port.

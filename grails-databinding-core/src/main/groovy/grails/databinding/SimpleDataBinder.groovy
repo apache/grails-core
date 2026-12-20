@@ -98,6 +98,12 @@ class SimpleDataBinder implements DataBinder {
      * {@code Number}. A longer text is not converted: the property gets a binding error, as it does for a text that is
      * not a number. The same holds for a text in an array or a list, such as a repeated form field, and for each
      * comma-separated part of a text that is converted to an array.
+     * <p>
+     * Converting a text to a {@code BigDecimal} or a {@code BigInteger} takes time that grows with the square of its
+     * length: on JDK 17 about 2.5 seconds for 400,000 digits into a {@code BigDecimal}, and 5 seconds into a
+     * {@code BigInteger}. A {@code Number} gets a {@code BigDecimal} from Spring's conversion service, which takes as
+     * long. A form field of that length is far below the 2 MB that Tomcat accepts for a form by default, so without
+     * the limit a request with a long number in a field held the request thread for that long.
      */
     private static final int MAX_NUMBER_TEXT_LENGTH = 1000
 
