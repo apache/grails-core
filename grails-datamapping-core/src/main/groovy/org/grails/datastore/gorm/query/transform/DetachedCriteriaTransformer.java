@@ -20,6 +20,7 @@ package org.grails.datastore.gorm.query.transform;
 
 import java.io.PrintWriter;
 import java.io.StringWriter;
+import java.lang.reflect.Method;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collection;
@@ -31,6 +32,7 @@ import java.util.Iterator;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.stream.Collectors;
 
 import org.codehaus.groovy.ast.ASTNode;
 import org.codehaus.groovy.ast.ClassCodeVisitorSupport;
@@ -80,6 +82,7 @@ import org.codehaus.groovy.transform.trait.Traits;
 import grails.gorm.DetachedCriteria;
 import org.grails.datastore.gorm.transform.AstPropertyResolveUtils;
 import org.grails.datastore.mapping.query.Query;
+import org.grails.datastore.mapping.query.api.Criteria;
 import org.grails.datastore.mapping.query.criteria.FunctionCallingCriterion;
 import org.grails.datastore.mapping.reflect.AstUtils;
 
@@ -1589,9 +1592,14 @@ public class DetachedCriteriaTransformer extends ClassCodeVisitorSupport {
      * of their closure as their receiver, which is the criteria that the closure is built into, also in the block of a
      * disjunction inside it. The delegate is asked from the closure with a call and not read from a variable named
      * delegate, which a variable of the application of that name would take the place of; only a variable named getDelegate
-     * could now. A call the application wrote, a this included, is left as it is.
+     * could now. The same goes for a call the application wrote without a receiver, when it is a method of a criteria, as in
+     * the lt('qty', 10) of an of block: the owner of the data service would take it for a call of its own query. Any other call the
+     * application wrote, a this included, is left as it is.
      */
     private static final class CriteriaCallReceiver extends CodeVisitorSupport {
+        private static final Set<String> CRITERIA_METHODS = Arrays.stream(Criteria.class.getMethods())
+                .map(Method::getName).collect(Collectors.toSet());
+
         private final Set<Expression> generatedReceivers;
 
         private CriteriaCallReceiver(Set<Expression> generatedReceivers) {
@@ -1601,7 +1609,7 @@ public class DetachedCriteriaTransformer extends ClassCodeVisitorSupport {
         @Override
         public void visitMethodCallExpression(MethodCallExpression call) {
             Expression receiver = call.getObjectExpression();
-            if (generatedReceivers.contains(receiver)) {
+            if (generatedReceivers.contains(receiver) || (call.isImplicitThis() && CRITERIA_METHODS.contains(call.getMethodAsString()))) {
                 // getDelegate() is a call on the closure, so a variable of the application named delegate cannot take its place
                 call.setObjectExpression(new MethodCallExpression(new VariableExpression("this"), "getDelegate", new ArgumentListExpression()));
                 call.setImplicitThis(false);

@@ -96,6 +96,13 @@ class WhereServiceAggregateSpec extends Specification {
         found(listOf(aboveAverageBelowThisQuery())) == [3, 4, 10]
     }
 
+    void "a data service @Where keeps a criteria call that the application wrote in the nested block on that block, like the same where query"() {
+        expect: 'the average of 1, 2, 3 and 4 is 2.5, and of 1, 2 and 4 is 2.33'
+        found(service.aboveAverageOfCriteriaCall()) == [3, 4, 10]
+        found(service.aboveAverageOfCriteriaDisjunction()) == [3, 4, 10]
+        found(service.aboveAverageOfCriteriaInLoop()) == [3, 4, 10]
+    }
+
     void "a data service @Where compares with the maximum of the entity like the same where query"() {
         expect:
         found(service.theMaximum()) == [10]
@@ -386,6 +393,15 @@ interface WsaReadingService {
 
     @Where({ qty > avg(qty).of { !(qty == 10) } })
     List<WsaReading> aboveAverageOfAllButTen()
+
+    @Where({ qty > avg(qty).of { lt('qty', 10) } })
+    List<WsaReading> aboveAverageOfCriteriaCall()
+
+    @Where({ qty > avg(qty).of { or { lt('qty', 3); eq('qty', 4) } } })
+    List<WsaReading> aboveAverageOfCriteriaDisjunction()
+
+    @Where({ qty > avg(qty).of { for (n in [10]) { lt('qty', n) } } })
+    List<WsaReading> aboveAverageOfCriteriaInLoop()
 
     @Where({ qty == max(qty) })
     List<WsaReading> theMaximum()
