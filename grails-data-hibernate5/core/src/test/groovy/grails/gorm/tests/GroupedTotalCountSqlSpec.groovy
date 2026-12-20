@@ -31,8 +31,8 @@ import spock.lang.Specification
 import spock.lang.Unroll
 
 /**
- * The total of a page of a criteria grouped by one property is counted by the database as the distinct values of the
- * property, and one grouped by several as the rows of the grouped query, and not by loading the groups to count them.
+ * The total of a page of a criteria grouped by one property or several is counted by the database as the rows of the grouped
+ * query, and not by loading the groups to count them.
  */
 @Issue('https://github.com/apache/grails-core/issues/14431')
 class GroupedTotalCountSqlSpec extends Specification {

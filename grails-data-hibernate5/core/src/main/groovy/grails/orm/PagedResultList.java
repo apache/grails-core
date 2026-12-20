@@ -113,6 +113,11 @@ public class PagedResultList extends grails.gorm.PagedResultList {
 
     private Criteria totalCriteria(Session session, CriteriaImpl impl) {
         Criteria totalCriteria = rootOfTotalCriteria(session, impl);
+        Iterator entryIterator = impl.iterateExpressionEntries();
+        while (entryIterator.hasNext()) {
+            CriteriaImpl.CriterionEntry entry = (CriteriaImpl.CriterionEntry) entryIterator.next();
+            totalCriteria.add(entry.getCriterion());
+        }
         Iterator subcriteriaIterator = impl.iterateSubcriteria();
         while (subcriteriaIterator.hasNext()) {
             CriteriaImpl.Subcriteria sub = (CriteriaImpl.Subcriteria) subcriteriaIterator.next();
@@ -133,17 +138,13 @@ public class PagedResultList extends grails.gorm.PagedResultList {
             totalCriteria.setTimeout(impl.getTimeout());
         }
 
-        Iterator iterator = impl.iterateExpressionEntries();
-        while (iterator.hasNext()) {
-            CriteriaImpl.CriterionEntry entry = (CriteriaImpl.CriterionEntry) iterator.next();
-            totalCriteria.add(entry.getCriterion());
-        }
         return totalCriteria;
     }
 
     /**
      * Joins the associations of the page's criteria to the copy, each to the copy of the criteria it was created on, because the path of a
      * nested criteria is relative to its parent: attached to the root, <code>address</code> of <code>customer</code> would be the address of the root.
+ * The restrictions follow the same rule.
      */
     private static void joinAsNested(CriteriaImpl impl, Criteria copyOfRoot) {
         Map<Criteria, Criteria> copies = new IdentityHashMap<>();
@@ -152,6 +153,12 @@ public class PagedResultList extends grails.gorm.PagedResultList {
         while (subcriteriaIterator.hasNext()) {
             CriteriaImpl.Subcriteria sub = (CriteriaImpl.Subcriteria) subcriteriaIterator.next();
             copies.put(sub, copies.get(sub.getParent()).createCriteria(sub.getPath(), sub.getAlias(), sub.getJoinType(), sub.getWithClause()));
+        }
+        // a restriction belongs to the criteria it was added to: on the root, one of a nested criteria would name a property the root may not have
+        Iterator entryIterator = impl.iterateExpressionEntries();
+        while (entryIterator.hasNext()) {
+            CriteriaImpl.CriterionEntry entry = (CriteriaImpl.CriterionEntry) entryIterator.next();
+            copies.get(entry.getCriteria()).add(entry.getCriterion());
         }
     }
 

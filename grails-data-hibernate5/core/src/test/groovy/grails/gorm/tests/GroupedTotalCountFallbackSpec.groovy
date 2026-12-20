@@ -25,7 +25,9 @@ import org.apache.grails.data.hibernate5.core.GrailsDataHibernate5TckManager
 import org.apache.grails.data.testing.tck.base.GrailsDataTckSpec
 import org.grails.orm.hibernate.GrailsHibernateTemplate
 import org.hibernate.criterion.Projections
+import org.hibernate.criterion.Restrictions
 import spock.lang.Issue
+import spock.lang.Unroll
 
 /**
  * A grouped page whose grouping the count of groups does not cover, a grouping of a subcriteria and a root that is an interface of mapped
@@ -67,6 +69,35 @@ class GroupedTotalCountFallbackSpec extends GrailsDataTckSpec<GrailsDataHibernat
 
         then: 'the items are in city A twice and the owners in X and Y: the total is 2, and the groups of the root would say 1'
         page.totalCount == 2
+    }
+
+    @Unroll
+    void "the total of a page grouped on the root, with a restriction on the owner, counts the groups of the restricted rows: #extras"() {
+        given: 'the items (A, X) and (A, Y) of the setup, and more, as (city of the item, city of the owner)'
+        extras.each { List<String> pair ->
+            new FallbackItem(city: pair[0], owner: FallbackOwner.findByCity(pair[1])).save(failOnError: true)
+        }
+        manager.session.flush()
+        manager.session.clear()
+        Closure restricted = {
+            def criteria = manager.hibernateSession.createCriteria(FallbackItem, 'root')
+            criteria.createCriteria('owner', 'o').add(Restrictions.eq('city', 'X'))
+            criteria.setProjection(Projections.groupProperty('city'))
+            criteria
+        }
+
+        when:
+        PagedResultList page = pageOf(restricted())
+
+        then: 'the restriction is on the owner, as in the list of the groups, and not on the city of the item'
+        restricted().list().size() == groups
+        page.totalCount == groups
+
+        where:
+        extras                                          || groups
+        [['X', 'X'], ['X', 'Y'], ['Y', 'X']]            || 3
+        [['B', 'X']]                                    || 2
+        [['X', 'X'], ['X', 'X'], ['Y', 'X'], ['X', 'Y']] || 3
     }
 
     void "the total of a page grouped on the address of a customer is the groups of that address, not of the address of the root"() {
