@@ -27,6 +27,7 @@ import spock.lang.Unroll
 
 import grails.gorm.DetachedCriteria
 import grails.gorm.annotation.Entity
+import grails.orm.HibernateCriteriaBuilder
 import org.grails.orm.hibernate.HibernateDatastore
 
 /**
@@ -123,6 +124,22 @@ class CriteriaOrCollectionJoinSpec extends Specification {
 
         where:
         form << ['criteria count', 'criteria paged total', 'detached count', 'detached paged total']
+    }
+
+    @Unroll
+    void 'a criteria builder made from a session factory alone takes an association block, with the setting #setting'() {
+        given:
+        start(setting)
+
+        expect:
+        OcSquad.withNewSession {
+            new HibernateCriteriaBuilder(OcSquad, datastore.sessionFactory).list {
+                or { players { eq('kind', 'Regular') }; eq('name', 'Bench') }
+            }*.name.unique().sort()
+        } == ['First', 'Solo']
+
+        where:
+        setting << [true, false]
     }
 
     void 'a collection that the mapping does not order still keeps the instance without elements'() {
