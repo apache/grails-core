@@ -18,6 +18,8 @@
  */
 package grails.plugin.scaffolding
 
+import java.lang.reflect.Field
+import java.lang.reflect.Modifier
 import java.nio.charset.StandardCharsets
 
 import ch.qos.logback.classic.Level
@@ -171,28 +173,82 @@ class ScaffoldingViewResolverSpec extends Specification {
         resolver.enableNamespaceViewDefaults
     }
 
-    void "when enableNamespaceViewDefaults is left null a namespaced controller still prefers its namespace's scaffolded template"() {
+    void "enableNamespaceViewDefaults keeps the protected primitive boolean field descriptor and defaults to true"() {
         given:
-        resolver = new ScaffoldingViewResolver() {
-            @Override
-            protected void initApplicationContext(ApplicationContext applicationContext) {
-                // Skip super.initApplicationContext to leave enableNamespaceViewDefaults null
-            }
+        Field field = ScaffoldingViewResolver.getDeclaredField('enableNamespaceViewDefaults')
+        JavaFieldAccessScaffoldingViewResolver javaResolver = new JavaFieldAccessScaffoldingViewResolver()
+
+        expect:
+        Modifier.isProtected(field.modifiers)
+        field.type == boolean.class
+        javaResolver.initialFieldValue
+        javaResolver.readProtectedField()
+    }
+
+    void "a Java subclass assigning the protected boolean field to false in its constructor keeps false across initialization and view resolution"() {
+        given:
+        StaticWebApplicationContext envContext = new StaticWebApplicationContext()
+        envContext.servletContext = context.servletContext
+        if (setting != null) {
+            envContext.environment.propertySources.addFirst(
+                    new MapPropertySource('test', ['grails.scaffolding.enableNamespaceViewDefaults': setting]))
         }
-        resolver.groovyPageLocator = mockPageLocator
-        resolver.templateEngine = mockTemplateEngine
-        resolver.servletContext = context.servletContext
-        resolver.applicationContext = context
-        String namespaced = namespacedControllerWithTemplates()
+        envContext.refresh()
+
+        JavaFieldAccessScaffoldingViewResolver javaResolver = new JavaFieldAccessScaffoldingViewResolver(false)
+        javaResolver.groovyPageLocator = mockPageLocator
+        javaResolver.templateEngine = mockTemplateEngine
+        resolver = javaResolver
+        namespacedControllerWithTemplates()
         declaredView('/event/list.gsp')
 
         when:
-        View view = resolver.resolveViewName(LIST_VIEW_NAME, Locale.ENGLISH)
+        List<ILoggingEvent> warnings = new LogCapture(ScaffoldingViewResolver, Level.WARN).withCloseable { LogCapture log ->
+            javaResolver.applicationContext = envContext
+            new ArrayList<ILoggingEvent>(log.events)
+        }
+        View view = javaResolver.resolveViewName(LIST_VIEW_NAME, Locale.ENGLISH)
 
         then:
-        resolver.enableNamespaceViewDefaults == null
+        !javaResolver.readProtectedField()
+        !javaResolver.lastObservedDuringLoadView
+        warnings.empty
         view instanceof GroovyPageView
-        (view as GroovyPageView).url == namespaced
+        (view as GroovyPageView).url == '/event/list.gsp'
+
+        where:
+        setting << [null, 'true', 'false', 'not-a-boolean']
+    }
+
+    void "a Java subclass leaving the protected boolean field untouched follows the application setting during initialization and view resolution"() {
+        given:
+        StaticWebApplicationContext envContext = new StaticWebApplicationContext()
+        envContext.servletContext = context.servletContext
+        envContext.environment.propertySources.addFirst(
+                new MapPropertySource('test', ['grails.scaffolding.enableNamespaceViewDefaults': 'false']))
+        envContext.refresh()
+
+        JavaFieldAccessScaffoldingViewResolver javaResolver = new JavaFieldAccessScaffoldingViewResolver()
+        javaResolver.groovyPageLocator = mockPageLocator
+        javaResolver.templateEngine = mockTemplateEngine
+        resolver = javaResolver
+        namespacedControllerWithTemplates()
+        declaredView('/event/list.gsp')
+
+        when:
+        List<ILoggingEvent> warnings = new LogCapture(ScaffoldingViewResolver, Level.WARN).withCloseable { LogCapture log ->
+            javaResolver.applicationContext = envContext
+            new ArrayList<ILoggingEvent>(log.events)
+        }
+        View view = javaResolver.resolveViewName(LIST_VIEW_NAME, Locale.ENGLISH)
+
+        then:
+        javaResolver.initialFieldValue
+        !javaResolver.readProtectedField()
+        !javaResolver.lastObservedDuringLoadView
+        warnings.size() == 1
+        view instanceof GroovyPageView
+        (view as GroovyPageView).url == '/event/list.gsp'
     }
 
     void "initApplicationContext sets enableNamespaceViewDefaults #description and warns only on explicit false"() {

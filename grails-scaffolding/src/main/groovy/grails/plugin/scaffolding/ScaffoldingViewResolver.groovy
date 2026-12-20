@@ -110,20 +110,23 @@ class ScaffoldingViewResolver extends GroovyPageViewResolver implements Resource
     /**
      * Whether a controller with a namespace that has no view in its namespace gets the scaffolded
      * template of its namespace, when there is one, rather than the view of the same name outside
-     * the namespace. {@code null} follows {@code grails.scaffolding.enableNamespaceViewDefaults}
-     * when initialized with an application context (defaulting to {@code true} since Grails 9.0);
-     * setting {@code grails.scaffolding.enableNamespaceViewDefaults} to {@code false} keeps the
-     * earlier resolution until Grails 10 removes the setting.
+     * the namespace. Defaults to {@code true} since Grails 9.0, and reads
+     * {@code grails.scaffolding.enableNamespaceViewDefaults} during
+     * {@link #initApplicationContext(ApplicationContext)} unless explicitly configured via
+     * {@link #setEnableNamespaceViewDefaults(boolean)} or set to {@code false} beforehand; setting
+     * {@code grails.scaffolding.enableNamespaceViewDefaults} to {@code false} keeps the earlier
+     * resolution until Grails 10 removes the setting.
      */
-    protected Boolean enableNamespaceViewDefaults
+    protected boolean enableNamespaceViewDefaults = true
+    private boolean enableNamespaceViewDefaultsConfigured = false
     private boolean resolveJspViewEnabled = false
 
     @Override
     protected void initApplicationContext(ApplicationContext context) {
         super.initApplicationContext(context)
-        if (enableNamespaceViewDefaults == null) {
+        if (!enableNamespaceViewDefaultsConfigured && enableNamespaceViewDefaults) {
             Boolean configured = context?.environment?.getProperty(NAMESPACE_VIEW_DEFAULTS, Boolean)
-            enableNamespaceViewDefaults = configured != null ? configured : Boolean.TRUE
+            enableNamespaceViewDefaults = configured != null ? configured : true
             if (!enableNamespaceViewDefaults) {
                 LOG.warn('{} is explicitly false. Grails 10 removes this compatibility setting; remove it and check ' +
                         'the views of scaffolded controllers with a namespace before upgrading.', NAMESPACE_VIEW_DEFAULTS)
@@ -142,6 +145,7 @@ class ScaffoldingViewResolver extends GroovyPageViewResolver implements Resource
     }
 
     void setEnableNamespaceViewDefaults(boolean enableNamespaceViewDefaults) {
+        this.enableNamespaceViewDefaultsConfigured = true
         this.enableNamespaceViewDefaults = enableNamespaceViewDefaults
     }
 
@@ -218,7 +222,7 @@ class ScaffoldingViewResolver extends GroovyPageViewResolver implements Resource
         }
 
         if (view != null) {
-            if (Boolean.FALSE == enableNamespaceViewDefaults) {
+            if (!enableNamespaceViewDefaults) {
                 return view
             }
 
