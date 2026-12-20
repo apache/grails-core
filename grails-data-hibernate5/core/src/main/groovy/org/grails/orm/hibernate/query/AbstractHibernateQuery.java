@@ -62,6 +62,7 @@ import org.springframework.core.convert.support.DefaultConversionService;
 import org.springframework.dao.InvalidDataAccessApiUsageException;
 import org.springframework.dao.InvalidDataAccessResourceUsageException;
 import org.springframework.util.ReflectionUtils;
+import org.springframework.util.StringUtils;
 
 import org.grails.datastore.gorm.finders.DynamicFinder;
 import org.grails.datastore.gorm.query.criteria.DetachedAssociationCriteria;
@@ -85,6 +86,7 @@ import org.grails.orm.hibernate.cfg.AbstractGrailsDomainBinder;
 import org.grails.orm.hibernate.cfg.GrailsHibernateUtil;
 import org.grails.orm.hibernate.cfg.HibernateMappingContext;
 import org.grails.orm.hibernate.cfg.Mapping;
+import org.grails.orm.hibernate.cfg.PropertyConfig;
 import org.grails.orm.hibernate.proxy.HibernateProxyHandler;
 
 /**
@@ -1482,6 +1484,19 @@ public abstract class AbstractHibernateQuery extends Query {
     boolean isInDisjunction() {
         return disjunctionDepth > 0 && getEntity().getMappingContext() instanceof HibernateMappingContext &&
                 ((HibernateMappingContext) getEntity().getMappingContext()).isLeftJoinAssociationInOr();
+    }
+
+    /**
+     * Whether the mapping of a collection gives it an order, such as {@code players sort: 'kind'}. Hibernate adds that
+     * order to every query that left-joins the collection, a count included, where it is not valid. A block on such a
+     * collection in an or keeps its inner join, as it is without the setting.
+     */
+    static boolean hasMappedOrder(PersistentProperty association) {
+        if (!(association instanceof ToMany) || association.getMapping() == null) {
+            return false;
+        }
+        Object mapped = association.getMapping().getMappedForm();
+        return mapped instanceof PropertyConfig && StringUtils.hasText(((PropertyConfig) mapped).getSort());
     }
 
     boolean isLeftBlockAlias(String alias) {

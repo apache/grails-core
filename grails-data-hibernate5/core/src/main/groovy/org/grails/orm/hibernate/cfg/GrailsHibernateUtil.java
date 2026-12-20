@@ -24,6 +24,7 @@ import java.util.Collections;
 import java.util.HashSet;
 import java.util.Iterator;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -427,19 +428,36 @@ public class GrailsHibernateUtil extends HibernateRuntimeUtils {
                 dot = path.lastIndexOf('.', dot - 1);
             }
         }
+        // the restricted left join that a block in an or makes for a collection reads a fetched collection of the same
+        // table from the rows of a page too, so on a page the other collection is loaded after the query as for a sort
+        Set<String> restrictedJoinPaths = new LinkedHashSet<>();
+        Iterator<CriteriaImpl.Subcriteria> restricted = root.iterateSubcriteria();
+        while (restricted.hasNext()) {
+            CriteriaImpl.Subcriteria subcriteria = restricted.next();
+            Criterion withClause = subcriteria.getWithClause();
+            if (subcriteria.getJoinType() == JoinType.LEFT_OUTER_JOIN && withClause != null && "1=1".equals(withClause.toString())) {
+                String path = getWholePath(root, subcriteria);
+                if (!sortedPaths.contains(path)) {
+                    restrictedJoinPaths.add(path);
+                }
+            }
+        }
+        Set<String> joinedPaths = new LinkedHashSet<>(sortedPaths);
+        joinedPaths.addAll(restrictedJoinPaths);
         SessionFactoryImplementor factory = root.getSession().getFactory();
         EntityPersister persister = factory.getMetamodel().entityPersister(root.getEntityOrClassName());
-        for (String sorted : sortedPaths) {
+        for (String sorted : joinedPaths) {
             if (getCollectionRole(factory, persister, sorted) == null) {
                 continue;
             }
+            boolean sortJoin = !restrictedJoinPaths.contains(sorted);
             CriteriaImpl.Subcriteria join = findCriteria(root, sorted);
             // on a page, Hibernate would fill a collection that it fetches through the left join of the
             // sort from the rows of the page only, so the other collection is loaded after the query
             boolean pagedLeftJoin = join != null && join.getJoinType() == JoinType.LEFT_OUTER_JOIN &&
                     !isFetchRequested(root, sorted) && isPaged(root);
             String fetched;
-            while ((fetched = findOtherFetchedCollection(root, sorted, true)) != null ||
+            while (sortJoin && (fetched = findOtherFetchedCollection(root, sorted, true)) != null ||
                     pagedLeftJoin && (fetched = findOtherFetchedCollection(root, sorted, false)) != null) {
                 for (String path : fetchedPaths) {
                     if ((path.equals(fetched) || path.startsWith(fetched + '.')) && !deferred.contains(path)) {
@@ -452,7 +470,7 @@ public class GrailsHibernateUtil extends HibernateRuntimeUtils {
                     keepCollectionUnfetched(joined);
                 }
             }
-            if (join != null && join.getJoinType() == JoinType.LEFT_OUTER_JOIN && keepsSortedCollectionUnfetched(root, sorted)) {
+            if (sortJoin && join != null && join.getJoinType() == JoinType.LEFT_OUTER_JOIN && keepsSortedCollectionUnfetched(root, sorted)) {
                 keepCollectionUnfetched(join);
             }
         }

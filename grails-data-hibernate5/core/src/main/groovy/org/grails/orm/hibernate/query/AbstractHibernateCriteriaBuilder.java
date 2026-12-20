@@ -2302,7 +2302,10 @@ public abstract class AbstractHibernateCriteriaBuilder extends GroovyObjectSuppo
                 if (attribute.isAssociation()) {
                     Class oldTargetClass = targetClass;
                     targetClass = getClassForAssociationType(attribute);
-                    final boolean inOr = isInDisjunction();
+                    PersistentEntity owner = datastore.getMappingContext().getPersistentEntity(oldTargetClass.getName());
+                    // a collection that the mapping orders keeps its inner join: Hibernate adds the order to a count over a left join
+                    final boolean inOr = isInDisjunction() &&
+                            !(owner != null && AbstractHibernateQuery.hasMappedOrder(owner.getPropertyByName(name)));
                     // a block on an association of the entity's own class is left-joined without the setting too, and asks
                     // for no associated entity: in an or it stays as it is, so the setting takes no row from it
                     final boolean branchOfOr = inOr && !hasMoreThanOneArg && !targetClass.equals(oldTargetClass);

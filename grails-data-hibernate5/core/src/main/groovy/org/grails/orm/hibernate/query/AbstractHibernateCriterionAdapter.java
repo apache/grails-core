@@ -191,7 +191,7 @@ public abstract class AbstractHibernateCriterionAdapter {
                 DetachedAssociationCriteria<?> existing = (DetachedAssociationCriteria<?>) criterion;
                 // a block without criteria is not a branch of an or: it keeps its join
                 final boolean emptyBlock = existing.getCriteria().isEmpty();
-                final boolean inOr = !emptyBlock && hibernateQuery.isInDisjunction();
+                final boolean inOr = !emptyBlock && hibernateQuery.isInDisjunction() && !AbstractHibernateQuery.hasMappedOrder(existing.getAssociation());
                 final boolean branchOfOr = existing.getAlias() == null && inOr;
                 if (existing.getAlias() != null) {
                     alias = hibernateQuery.handleAssociationQuery(existing.getAssociation(), existing.getCriteria(), existing.getAlias());
