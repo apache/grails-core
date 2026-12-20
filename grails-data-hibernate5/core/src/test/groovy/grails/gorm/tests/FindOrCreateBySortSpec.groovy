@@ -46,5 +46,8 @@ class FindOrCreateBySortSpec extends GrailsDataTckSpec<GrailsDataHibernate5TckMa
         'findOrSaveByAgeInList'        | [[30]]    | 'asc'  || 'ann'
         'findOrSaveByAgeInList'        | [[30]]    | 'desc' || 'cat'
         'findOrCreateByAge'            | [30]      | 'asc'  || 'ann'
+        'findOrCreateByAge'            | [30]      | 'desc' || 'cat'
+        'findOrSaveByAge'              | [30]      | 'asc'  || 'ann'
+        'findOrSaveByAge'              | [30]      | 'desc' || 'cat'
     }
 }
