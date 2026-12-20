@@ -53,6 +53,23 @@ class GrailsSequenceWrapperSpec extends HibernateGormDatastoreSpec {
         generator instanceof org.hibernate.generator.Assigned
     }
 
+    def "should resolve a mixed-case built-in generator name"() {
+        given:
+        def context = Mock(GeneratorCreationContext)
+
+        when:
+        def generator = wrapper.getGenerator(
+                "AsSiGnEd",
+                context,
+                Mock(HibernateSimpleIdentity),
+                Mock(GrailsHibernatePersistentEntity),
+                Mock(JdbcEnvironment),
+                Mock(PersistentEntityNamingStrategy))
+
+        then:
+        generator instanceof org.hibernate.generator.Assigned
+    }
+
     def "should reject a custom generator class that does not implement Generator"() {
         given:
         def context = Mock(GeneratorCreationContext) {
