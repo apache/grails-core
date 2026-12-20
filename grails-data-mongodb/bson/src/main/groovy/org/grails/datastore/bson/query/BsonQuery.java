@@ -756,9 +756,12 @@ public abstract class BsonQuery extends Query {
                         // eq on the association finds the instance only when this document stores the key: a to-one association whose key is in this document
                         String advice = "Query the associated entity and find this one from it";
                         if (first instanceof ToOne) {
-                            advice = ((ToOne) first).isForeignKeyInChild()
-                                ? "The association is stored on the associated entity, not on this one: query that entity and find this one from it"
-                                : "To restrict a query by the association, query the association itself, as in eq('" + first.getName() + "', value)";
+                            if (((ToOne) first).isForeignKeyInChild()) {
+                                advice = "The association is stored on the associated entity, not on this one: query that entity and find this one from it";
+                            }
+                            else {
+                                advice = "To restrict a query by the association, query the association itself, as in eq('" + first.getName() + "', value)";
+                            }
                         }
                         throw new UnsupportedOperationException("Join queries are not supported by MongoDB: [" + propertyName +
                             "] is a property of the association [" + first.getName() + "]. " + advice);
