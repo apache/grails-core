@@ -54,7 +54,7 @@ ext {
 // management plugin that Grails applications apply by default, keep the first import that manages an artifact,
 // so these are imported before spring-boot-dependencies, as log4j2-bom is. Gradle picks the highest version
 // whatever the order.
-Set<String> springBootOverridePlatforms = ['jackson-bom', 'netty-bom'] as Set
+Set<String> springBootOverridePlatforms = ['jackson-bom', 'netty-bom', 'glassfish-jaxb-bom'] as Set
 
 dependencies {
     api platform(gradleBomPlatformDependencies['log4j2-bom'])

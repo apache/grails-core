@@ -885,10 +885,11 @@ public abstract class BsonQuery extends Query {
      * Ensures a criterion value cannot be interpreted by MongoDB as a query operator expression.
      * <p>
      * The MongoDB driver encodes any {@link Map} as a BSON subdocument, and MongoDB evaluates a
-     * value document whose keys start with {@code $} as an operator expression rather than as a
-     * value. A map without such keys is a literal subdocument comparison on any property, so it is
-     * passed through; a map carrying a {@code $}-prefixed key is rejected so that a criterion value
-     * is always compared as a value. MongoDB only evaluates operators in the top level of a value document, so the
+     * value document whose keys start with {@code $} as operators. A user supplied map such as the
+     * nested request parameter produced by {@code ?token.$ne=x} would therefore turn an equality
+     * match into {@code {token: {$ne: "x"}}}. A map without such keys is a literal subdocument
+     * comparison on any property, so it is passed through; a map carrying a {@code $}-prefixed key
+     * is rejected. MongoDB only evaluates operators in the top level of a value document, so the
      * walk into nested maps, collections and arrays is belt-and-braces rather than a requirement;
      * it is bounded to {@link #MAX_CRITERION_VALUE_DEPTH} levels, the limit MongoDB itself imposes
      * on document nesting, so that a self-referential value is reported as invalid rather than

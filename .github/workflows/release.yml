@@ -562,8 +562,8 @@ jobs:
         run: |
           echo "::group::Manual Grails Forge deployment"
           echo "Deploy Forge via https://github.com/apache/grails-core/actions/workflows/forge-deploy-aws.yml"
-          echo "Use workflow from the release tag ${TAG}; the deployed version comes from that ref."
-          echo "Choose slot latest, next, prev, or older."
+          echo "Use workflow from the default branch (or any branch with the updated workflow) and set ref=${TAG}."
+          echo "Leave slot=auto (handles patches, new lines, and GA promotions to latest automatically), or pick an explicit slot."
           echo "::endgroup::"
   docs:
     environment: docs
@@ -775,7 +775,7 @@ jobs:
           echo "::group::Deploy the new SNAPSHOT to Forge - MANUAL"
           echo "After the Close Release PR is merged, deploy the new SNAPSHOT to Forge via:"
           echo "https://github.com/apache/grails-core/actions/workflows/forge-deploy-aws.yml"
-          echo "Use workflow from the snapshot branch. Slot: snapshot."
+          echo "Use workflow from the snapshot branch with slot=auto (automatically replaces that minor line's snapshot slot or picks an empty/oldest fruit slot)."
           echo "::endgroup::"
       - name: "🌎 MANUAL - Add version to the Grails Website"
         run: |
