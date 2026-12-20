@@ -195,15 +195,17 @@ trait GrailsUnitTest {
      * one of them, {@code BeansConfiguration}. Override to register other classes instead.</p>
      *
      * <p>The classes named by {@code @Import} on the test, on a test it extends or on a trait either
-     * implements are imported whatever this returns: an override replaces the nested classes only. So
-     * importing a class adds it while keeping the nested ones. They are read before the classes this
-     * returns (even when a nested class is annotated {@code @Order} or an imported class is a
-     * {@code DeferredImportSelector}), so a {@code @Bean} method of a nested class or the {@code beans}
-     * block wins a bean name it shares with an imported configuration's {@code @Bean} method. A
-     * {@code ROLE_APPLICATION} bean definition registered directly by an imported
-     * {@code ImportBeanDefinitionRegistrar} keeps Spring's override rules over {@code @Bean} methods
-     * (whereas a {@code ROLE_SUPPORT} or {@code ROLE_INFRASTRUCTURE} definition can be replaced by a
-     * {@code @Bean} method) and can be overridden with {@link #doWithSpring()} or {@link #beanRegistrar()}.</p>
+     * implements are imported by Spring following its rules for a {@code @Configuration} class,
+     * whatever this returns: an override replaces the nested classes only, so importing a class adds
+     * it while keeping the nested ones. Ordinary imported configurations are read before the classes
+     * this returns (even when a nested class is annotated {@code @Order}), so a {@code @Bean} method
+     * of a nested class or the {@code beans} block wins a bean name it shares with an imported
+     * configuration's {@code @Bean} method. A {@code DeferredImportSelector} runs last, after
+     * auto-configurations, as in Spring. A {@code ROLE_APPLICATION} bean definition registered
+     * directly by an imported {@code ImportBeanDefinitionRegistrar} or {@code BeanRegistrar} keeps
+     * Spring's override rules over {@code @Bean} methods (whereas a {@code ROLE_SUPPORT} or
+     * {@code ROLE_INFRASTRUCTURE} definition can be replaced by a {@code @Bean} method) and can be
+     * overridden with {@link #doWithSpring()} or {@link #beanRegistrar()}.</p>
      *
      * @since 8.0
      */
