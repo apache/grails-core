@@ -989,6 +989,25 @@ class SimpleDataBinderSpec extends Specification {
         'cells[a]' | 'cells[a][other]'
     }
 
+    @Unroll
+    void 'a name with two indexers on #type is ignored as before and does not throw'() {
+        given:
+        def table = new MultipleIndexersTable()
+
+        when:
+        new SimpleDataBinder().bind(table, new SimpleMapDataBindingSource(names))
+
+        then:
+        noExceptionThrown()
+        table."$property" == null || table."$property".isEmpty()
+
+        where:
+        type                    | property | names
+        'List<List<String>>'    | 'grid'   | ['grid[0][1]': 'v']
+        'List<String>'          | 'tags'   | ['tags[0][x]': 'v']
+        'Map<String, String>'   | 'labels' | ['labels[a][b]': 'v']
+    }
+
     void 'an element that the source supplies as something other than a map keeps the names with two indexers as they are'() {
         given:
         def binder = new SimpleDataBinder()
@@ -1155,6 +1174,9 @@ class MultipleIndexersTable {
     List<Map> columns
     Map<String, MultipleIndexersItem> cells
     List<MultipleIndexersItem> items
+    List<List<String>> grid
+    List<String> tags
+    Map<String, String> labels
 }
 
 class MultipleIndexersItem {

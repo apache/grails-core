@@ -262,7 +262,7 @@ class SimpleDataBinder implements DataBinder {
 
     private void bindProperties(obj, DataBindingSource source, String filter, List whiteList, List blackList, DataBindingListener listener, errors) {
 
-        source = groupMultipleIndexers(source, filter)
+        source = groupMultipleIndexers(obj, source, filter)
         def keys = source.getPropertyNames()
         for (String key in keys) {
             if (!filter || key.startsWith(filter + '.')) {
@@ -363,7 +363,7 @@ class SimpleDataBinder implements DataBinder {
      *
      * @return the source itself when no name has more than one indexer, else a copy where those names are grouped
      */
-    private static DataBindingSource groupMultipleIndexers(DataBindingSource source, String filter) {
+    private DataBindingSource groupMultipleIndexers(obj, DataBindingSource source, String filter) {
         Set<String> names = source.getPropertyNames()
         String prefix = filter ? filter + '.' : ''
         // the indexers are counted in the name that is left once the filter is taken off, a filter such as
@@ -377,7 +377,7 @@ class SimpleDataBinder implements DataBinder {
         for (String name in names) {
             def matcher = name.startsWith(prefix) ? (name.substring(prefix.size()) =~ MULTIPLE_INDEXERS_REGEX) : null
             def rest = matcher ? (matcher.group(2) =~ /^\[\s*([^\s\]]*)\s*\](.*)$/) : null
-            if (rest != null && rest.matches()) {
+            if (rest != null && rest.matches() && takesGroupedEntries(obj, matcher.group(1))) {
                 String element = unquotedLastIndex(prefix + matcher.group(1))
                 entriesOf.computeIfAbsent(element) { new LinkedHashMap<String, Object>() }.put(unquoted(rest.group(1)) + rest.group(2), source.getPropertyValue(name))
                 namesOf.computeIfAbsent(element) { new LinkedHashMap<String, Object>() }.put(name, source.getPropertyValue(name))
@@ -404,6 +404,20 @@ class SimpleDataBinder implements DataBinder {
         SimpleMapDataBindingSource result = new SimpleMapDataBindingSource(grouped)
         result.dataSourceAware = source.dataSourceAware
         result
+    }
+
+    /**
+     * Whether the elements of the property that the first indexer belongs to can be built from a map of entries: a property whose
+     * element type is a basic type, or one that this binder cannot resolve, such as a list of lists, keeps the name it had, which the
+     * binder ignored before names with two indexers were grouped.
+     */
+    private boolean takesGroupedEntries(obj, String firstIndexed) {
+        try {
+            Class elementType = getReferencedTypeForCollection(firstIndexed.substring(0, firstIndexed.indexOf('[')), obj)
+            elementType == null || !isBasicType(elementType)
+        } catch (Exception ignored) {
+            false
+        }
     }
 
     private static String unquotedLastIndex(String element) {
