@@ -149,7 +149,7 @@ class DynamicFinderTextAfterOperatorSpec extends GrailsDataTckSpec {
 
     void "findOrCreateBy with a comparison that finds no match cannot create an instance"() {
         when:
-        TestEntity.findOrCreateByAgeGreaterThan(99)
+        TestEntity.findOrCreateByAgeInList([99])
 
         then:
         thrown(MissingMethodException)

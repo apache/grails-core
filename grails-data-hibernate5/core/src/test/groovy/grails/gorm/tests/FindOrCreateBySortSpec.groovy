@@ -41,8 +41,8 @@ class FindOrCreateBySortSpec extends GrailsDataTckSpec<GrailsDataHibernate5TckMa
 
         where:
         finder                         | arguments | order  || expected
-        'findOrCreateByAgeGreaterThan' | [18]      | 'asc'  || 'ann'
-        'findOrCreateByAgeGreaterThan' | [18]      | 'desc' || 'cat'
+        'findOrCreateByAgeInList'      | [[30]]    | 'asc'  || 'ann'
+        'findOrCreateByAgeInList'      | [[30]]    | 'desc' || 'cat'
         'findOrSaveByAgeInList'        | [[30]]    | 'asc'  || 'ann'
         'findOrSaveByAgeInList'        | [[30]]    | 'desc' || 'cat'
         'findOrCreateByAge'            | [30]      | 'asc'  || 'ann'
