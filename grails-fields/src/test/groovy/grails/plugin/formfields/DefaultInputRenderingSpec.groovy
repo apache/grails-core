@@ -428,6 +428,7 @@ class DefaultInputRenderingSpec extends AbstractFormFieldsTagLibSpec  implements
 		BigDecimal | [range: (0.0G..1.0G), scale: 0]           || /step="1"/
 		BigDecimal | [range: (0.0G..1.0G), scale: 2]           || /step="0.01"/
 		BigDecimal | [range: (0.005G..1.0G), scale: 2]         || /step="any"/
+		BigDecimal | [range: (0.0G..1.0G), scale: 400]         || /step="any"/
 	}
 
 	def "input for a BigDecimal property with #constraints constraints has the step #outputPattern"() {
@@ -446,15 +447,29 @@ class DefaultInputRenderingSpec extends AbstractFormFieldsTagLibSpec  implements
 		[scale: 2, min: 0.05G]     | /step="0.01"/
 		[scale: 2, min: 0.005G]    | /step="any"/
 		[scale: 0, min: 0.5G]      | /step="any"/
+		[scale: 323]               | /step="0.${'0' * 322}1"/
+		[scale: 324]               | /step="any"/
+		[scale: 400]               | /step="any"/
 		[:]                        | /step="any"/
 	}
 
-	def "explicit step attribute is preserved even when a scale constraint is present"() {
+	def "explicit step attribute is preserved even when a scale constraint is present (scale=#scale)"() {
 		given:
-		def model = [type: BigDecimal, property: "prop", constraints: buildConstraints([scale: 2]), persistentProperty: basicProperty]
+		def model = [type: BigDecimal, property: "prop", constraints: buildConstraints([scale: scale]), persistentProperty: basicProperty]
 
 		expect:
 		tagLib.renderDefaultInput(null, model, [step: '0.05']) =~ /step="0.05"/
+
+		where:
+		scale << [2, 400]
+	}
+
+	def "text input for a BigDecimal property with an underflowing scale omits step"() {
+		given:
+		def model = [type: BigDecimal, property: "prop", constraints: buildConstraints([scale: 400], BigDecimal, BigDecimalConstraint), persistentProperty: basicProperty]
+
+		expect:
+		!(tagLib.renderDefaultInput(null, model, [type: 'text']) =~ /step=/)
 	}
 
 	def "input for a scaled BigDecimal property with value #value and constraints #constraints has step #outputPattern"() {

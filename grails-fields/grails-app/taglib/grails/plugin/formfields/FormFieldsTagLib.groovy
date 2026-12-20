@@ -832,6 +832,8 @@ class FormFieldsTagLib implements EnvironmentAware {
     }
 
     private static final int MAX_PLAIN_NUMBER_LENGTH = 1000
+    // Largest decimal scale whose 10^-scale step parses as a positive IEEE 754 double in HTML (1e-324 underflows to 0)
+    private static final int MAX_HTML_STEP_SCALE = 323
     // HTML's valid floating-point number: https://html.spec.whatwg.org/multipage/common-microsyntaxes.html#valid-floating-point-number
     private static final Pattern HTML_FLOATING_POINT_NUMBER = Pattern.compile(/-?(?:\d+(?:\.\d+)?|\.\d+)(?:[eE][-+]?\d+)?/)
 
@@ -1050,7 +1052,7 @@ class FormFieldsTagLib implements EnvironmentAware {
             return
         }
         if (constrained?.scale != null && constrained.scale >= 0) {
-            if (isStepCompatibleWithStepBase(constrained.scale, attrs.min, attrs.value)) {
+            if (constrained.scale <= MAX_HTML_STEP_SCALE && isStepCompatibleWithStepBase(constrained.scale, attrs.min, attrs.value)) {
                 attrs.step = constrained.scale == 0 ? '1' : "0.${'0' * (constrained.scale - 1)}1"
             } else if (isNumberInputType(attrs.type)) {
                 attrs.step = 'any'
