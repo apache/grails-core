@@ -23,6 +23,12 @@ public class JSONTokener {
      * The length of the longest unquoted value that {@link #nextValue()} converts to a number. A longer value is
      * kept as a {@code String}, as a value that is not a number is, unless the tokener was constructed to convert
      * values of any length.
+     * <p>
+     * Converting a value to a {@code BigDecimal} takes time that grows with the square of its length, about two
+     * seconds for 400,000 digits, and {@code request.JSON} parses the request body with this class. Without the
+     * limit, a request with a long number in its body held the thread that parsed it for that long. org.json, which
+     * this class was copied from, had the same flaw (CVE-2026-59171) and converts at most 1,000 characters since
+     * release 20260719.
      */
     private static final int MAX_NUMBER_LENGTH = 1000;
 
