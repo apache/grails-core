@@ -33,7 +33,7 @@ import spock.lang.Unroll
 class DottedAssociationPropertySpec extends GrailsDataTckSpec<GrailsDataMongoTckManager> {
 
     void setupSpec() {
-        manager.domainClasses.addAll([DottedMember, DottedTeam, DottedFace, DottedNose])
+        manager.domainClasses.addAll([DottedMember, DottedTeam, DottedFace, DottedNose, DottedOwner, DottedDog])
     }
 
     private void seed() {
@@ -152,6 +152,26 @@ class DottedAssociationPropertySpec extends GrailsDataTckSpec<GrailsDataMongoTck
         !error.message.contains("eq('nose'")
     }
 
+    void 'the advice for a collection does not send the caller to eq on the association'() {
+        given:
+        seed()
+
+        when:
+        entity.createCriteria().list { eq(property, 'red') }
+
+        then:
+        UnsupportedOperationException error = thrown()
+        error.message.contains(property)
+        error.message.contains('associated entity')
+        !error.message.contains("eq('" + property.substring(0, property.indexOf('.')) + "'")
+
+        where:
+        entity       | property
+        DottedMember | 'refs.name'
+        DottedMember | 'teams.name'
+        DottedOwner  | 'dogs.name'
+    }
+
     void 'a name that is not checked behaves as it does on 7.0.x'() {
         given:
         seed()
@@ -181,10 +201,11 @@ class DottedMember {
     DottedTeam ref
     DottedAddress address
 
-    static hasMany = [teams: DottedTeam]
+    static hasMany = [teams: DottedTeam, refs: DottedTeam]
     static embedded = ['address']
     static mapping = {
         ref reference: true
+        refs reference: true
     }
     static constraints = {
         team nullable: true
@@ -197,6 +218,10 @@ class DottedMember {
 class DottedTeam {
 
     String name
+
+    static mapping = {
+        name field: '0'
+    }
 }
 
 class DottedAddress {
@@ -223,4 +248,20 @@ class DottedNose {
     DottedFace face
 
     static belongsTo = [face: DottedFace]
+}
+
+@Entity
+class DottedOwner {
+
+    String name
+
+    static hasMany = [dogs: DottedDog]
+}
+
+@Entity
+class DottedDog {
+
+    String name
+
+    static belongsTo = [owner: DottedOwner]
 }
