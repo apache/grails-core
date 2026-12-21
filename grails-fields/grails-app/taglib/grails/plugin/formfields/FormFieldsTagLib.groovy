@@ -832,8 +832,9 @@ class FormFieldsTagLib implements EnvironmentAware {
     }
 
     private static final int MAX_PLAIN_NUMBER_LENGTH = 1000
-    // Largest decimal scale whose 10^-scale step parses as a positive IEEE 754 double in HTML (1e-324 underflows to 0)
-    private static final int MAX_HTML_STEP_SCALE = 323
+    // Conservative browser compatibility cutoff for generated decimal steps, safely below browser engines'
+    // 18-digit Decimal parser limit (where scale 19 parses as 0 and falls back to default step 1, causing stepMismatch).
+    private static final int MAX_HTML_STEP_SCALE = 15
     // HTML's valid floating-point number: https://html.spec.whatwg.org/multipage/common-microsyntaxes.html#valid-floating-point-number
     private static final Pattern HTML_FLOATING_POINT_NUMBER = Pattern.compile(/-?(?:\d+(?:\.\d+)?|\.\d+)(?:[eE][-+]?\d+)?/)
 
@@ -1052,7 +1053,9 @@ class FormFieldsTagLib implements EnvironmentAware {
             return
         }
         if (constrained?.scale != null && constrained.scale >= 0) {
-            if (constrained.scale <= MAX_HTML_STEP_SCALE && isStepCompatibleWithStepBase(constrained.scale, attrs.min, attrs.value)) {
+            if (constrained.scale <= MAX_HTML_STEP_SCALE
+                    && isStepCompatible(constrained.scale, attrs.min)
+                    && isStepCompatible(constrained.scale, attrs.value)) {
                 attrs.step = constrained.scale == 0 ? '1' : "0.${'0' * (constrained.scale - 1)}1"
             } else if (isNumberInputType(attrs.type)) {
                 attrs.step = 'any'
@@ -1065,19 +1068,13 @@ class FormFieldsTagLib implements EnvironmentAware {
     }
 
     @CompileStatic
-    private static boolean isStepCompatibleWithStepBase(int scale, Object min, Object value) {
-        BigDecimal stepBase = parseStepBase(min)
-        if (stepBase == null) {
-            stepBase = parseStepBase(value)
-        }
-        if (stepBase == null) {
-            return true
-        }
-        stepBase.stripTrailingZeros().scale() <= scale
+    private static boolean isStepCompatible(int scale, Object candidate) {
+        BigDecimal number = parseStepCandidate(candidate)
+        number == null || number.stripTrailingZeros().scale() <= scale
     }
 
     @CompileStatic
-    private static BigDecimal parseStepBase(Object candidate) {
+    private static BigDecimal parseStepCandidate(Object candidate) {
         if (candidate == null) {
             return null
         }

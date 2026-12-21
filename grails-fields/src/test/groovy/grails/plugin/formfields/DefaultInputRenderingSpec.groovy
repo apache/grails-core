@@ -99,6 +99,7 @@ class DefaultInputRenderingSpec extends AbstractFormFieldsTagLibSpec  implements
 		// The tag library outlives a feature: undo what a feature changes on it, the setting and a fixed locale
 		tagLib.localizeNumbers = true
 		tagLib.localeResolver = applicationContext.getBean('localeResolver', LocaleResolver)
+		tagLib.formFieldsTemplateService = null
 	}
 
 	Constrained buildConstraints(Map map, Class propertyType = String, Class owner = Object) {
@@ -428,7 +429,27 @@ class DefaultInputRenderingSpec extends AbstractFormFieldsTagLibSpec  implements
 		BigDecimal | [range: (0.0G..1.0G), scale: 0]           || /step="1"/
 		BigDecimal | [range: (0.0G..1.0G), scale: 2]           || /step="0.01"/
 		BigDecimal | [range: (0.005G..1.0G), scale: 2]         || /step="any"/
+		BigDecimal | [range: (0.0G..1.0G), scale: 15]          || /step="0.${'0' * 14}1"/
+		BigDecimal | [range: (0.0G..1.0G), scale: 16]          || /step="any"/
+		BigDecimal | [range: (0.0G..1.0G), scale: 19]          || /step="any"/
 		BigDecimal | [range: (0.0G..1.0G), scale: 400]         || /step="any"/
+	}
+
+	def "the range input for a scaled BigDecimal property with value #value has the step #outputPattern"() {
+		given:
+		def model = [type: BigDecimal, property: "prop", value: value, constraints: buildConstraints([range: (0.0G..1.0G), scale: 2], BigDecimal, BigDecimalConstraint), persistentProperty: basicProperty]
+
+		when:
+		def output = tagLib.renderDefaultInput(model)
+
+		then:
+		output =~ /input type="range"/
+		output =~ outputPattern
+
+		where:
+		value  || outputPattern
+		0.05G  || /step="0.01"/
+		0.005G || /step="any"/
 	}
 
 	def "input for a BigDecimal property with #constraints constraints has the step #outputPattern"() {
@@ -447,8 +468,10 @@ class DefaultInputRenderingSpec extends AbstractFormFieldsTagLibSpec  implements
 		[scale: 2, min: 0.05G]     | /step="0.01"/
 		[scale: 2, min: 0.005G]    | /step="any"/
 		[scale: 0, min: 0.5G]      | /step="any"/
-		[scale: 323]               | /step="0.${'0' * 322}1"/
-		[scale: 324]               | /step="any"/
+		[scale: 15]                | /step="0.${'0' * 14}1"/
+		[scale: 16]                | /step="any"/
+		[scale: 19]                | /step="any"/
+		[scale: 323]               | /step="any"/
 		[scale: 400]               | /step="any"/
 		[:]                        | /step="any"/
 	}
@@ -461,15 +484,18 @@ class DefaultInputRenderingSpec extends AbstractFormFieldsTagLibSpec  implements
 		tagLib.renderDefaultInput(null, model, [step: '0.05']) =~ /step="0.05"/
 
 		where:
-		scale << [2, 400]
+		scale << [2, 15, 16, 19, 400]
 	}
 
-	def "text input for a BigDecimal property with an underflowing scale omits step"() {
+	def "text input for a BigDecimal property with scale #scale above the HTML step cutoff omits step"() {
 		given:
-		def model = [type: BigDecimal, property: "prop", constraints: buildConstraints([scale: 400], BigDecimal, BigDecimalConstraint), persistentProperty: basicProperty]
+		def model = [type: BigDecimal, property: "prop", constraints: buildConstraints([scale: scale], BigDecimal, BigDecimalConstraint), persistentProperty: basicProperty]
 
 		expect:
 		!(tagLib.renderDefaultInput(null, model, [type: 'text']) =~ /step=/)
+
+		where:
+		scale << [16, 19, 400]
 	}
 
 	def "input for a scaled BigDecimal property with value #value and constraints #constraints has step #outputPattern"() {
@@ -480,20 +506,76 @@ class DefaultInputRenderingSpec extends AbstractFormFieldsTagLibSpec  implements
 		tagLib.renderDefaultInput(model) =~ outputPattern
 
 		where:
-		constraints                    | value  || outputPattern
-		[scale: 2]                     | 0.05G  || /step="0.01"/
-		[scale: 2]                     | 0.005G || /step="any"/
-		[scale: 0]                     | 0.5G   || /step="any"/
-		[scale: 2, min: BigDecimal.ZERO] | 0.005G || /step="0.01"/
-		[scale: 2, min: 0.0G]          | 0.005G || /step="0.01"/
+		constraints                      | value  || outputPattern
+		[scale: 2]                       | 0.05G  || /step="0.01"/
+		[scale: 2]                       | 0.005G || /step="any"/
+		[scale: 0]                       | 0.5G   || /step="any"/
+		[scale: 2, min: BigDecimal.ZERO] | null   || /step="0.01"/
+		[scale: 2, min: BigDecimal.ZERO] | 0.05G  || /step="0.01"/
+		[scale: 2, min: BigDecimal.ZERO] | 0.005G || /step="any"/
+		[scale: 2, min: 0.0G]            | 0.05G  || /step="0.01"/
+		[scale: 2, min: 0.0G]            | 0.005G || /step="any"/
+		[scale: 2, min: 0.05G]           | 0.005G || /step="any"/
+		[scale: 0, min: BigDecimal.ZERO] | 0.5G   || /step="any"/
+		[scale: 15]                      | 0.5G   || /step="0.${'0' * 14}1"/
+		[scale: 16]                      | 0.5G   || /step="any"/
+		[scale: 19]                      | 0.5G   || /step="any"/
 	}
 
-	def "explicit step attribute is preserved even when value is incompatible with scale step"() {
+	def "explicit step attribute is preserved even when value is incompatible with scale step (#constraints)"() {
 		given:
-		def model = [type: BigDecimal, property: "prop", value: 0.005G, constraints: buildConstraints([scale: 2], BigDecimal, BigDecimalConstraint), persistentProperty: basicProperty]
+		def model = [type: BigDecimal, property: "prop", value: 0.005G, constraints: buildConstraints(constraints, BigDecimal, BigDecimalConstraint), persistentProperty: basicProperty]
 
 		expect:
 		tagLib.renderDefaultInput(null, model, [step: '0.05']) =~ /step="0.05"/
+
+		where:
+		constraints << [[scale: 2], [scale: 2, min: BigDecimal.ZERO]]
+	}
+
+	def "f:widget renders step #expectedStep for #property with value #value"() {
+		given:
+		tagLib.formFieldsTemplateService = Stub(FormFieldsTemplateService) {
+			getTemplateFor('widget') >> 'widget'
+			getWidgetPrefix() >> 'widget-'
+		}
+		def command = new ScaledStepCommand((property): value)
+
+		when:
+		def output = applyTemplate("<f:widget bean=\"bean\" property=\"${property}\"/>", [bean: command]).toString()
+
+		then:
+		output =~ /type="${expectedType}"/
+		output =~ /step="${expectedStep}"/
+		inputValue(output) == expectedValue
+
+		where:
+		property            | value  || expectedType | expectedStep              | expectedValue
+		'zeroMinScaled'     | 0.005G || 'number'     | 'any'                     | '0.005'
+		'zeroMinScaled'     | 0.05G  || 'number'     | '0.01'                    | '0.05'
+		'scale15'           | 0.5G   || 'number'     | "0.${'0' * 14}1"          | '0.5'
+		'scale16'           | 0.5G   || 'number'     | 'any'                     | '0.5'
+		'scale19'           | 0.5G   || 'number'     | 'any'                     | '0.5'
+		'rangeZeroMinScaled'| 0.005G || 'range'      | 'any'                     | '0.005'
+		'rangeScale16'      | 0.5G   || 'range'      | 'any'                     | '0.5'
+	}
+
+	def "f:widget preserves explicit step when min is aligned and initial value is misaligned"() {
+		given:
+		tagLib.formFieldsTemplateService = Stub(FormFieldsTemplateService) {
+			getTemplateFor('widget') >> 'widget'
+			getWidgetPrefix() >> 'widget-'
+		}
+		def command = new ScaledStepCommand(zeroMinScaled: 0.005G)
+
+		when:
+		def output = applyTemplate('<f:widget bean="bean" property="zeroMinScaled" step="0.05"/>', [bean: command]).toString()
+
+		then:
+		output =~ /type="number"/
+		output =~ /min="0"/
+		output =~ /step="0.05"/
+		inputValue(output) == '0.005'
 	}
 
 	def "input for a #type.simpleName property with #constraints constraints matches #outputPattern"() {
@@ -1152,6 +1234,24 @@ class NumberInputCommand implements Validateable {
 	static constraints = {
 		level range: 0..5000
 		share range: 0d..5000d
+	}
+}
+
+class ScaledStepCommand implements Validateable {
+	BigDecimal zeroMinScaled
+	BigDecimal scale15
+	BigDecimal scale16
+	BigDecimal scale19
+	BigDecimal rangeZeroMinScaled
+	BigDecimal rangeScale16
+
+	static constraints = {
+		zeroMinScaled min: BigDecimal.ZERO, scale: 2, nullable: true
+		scale15 scale: 15, nullable: true
+		scale16 scale: 16, nullable: true
+		scale19 scale: 19, nullable: true
+		rangeZeroMinScaled range: 0.0G..1.0G, scale: 2, nullable: true
+		rangeScale16 range: 0.0G..1.0G, scale: 16, nullable: true
 	}
 }
 
