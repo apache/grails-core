@@ -1446,13 +1446,16 @@ public abstract class AbstractHibernateQuery extends Query {
 
     /**
      * The join of an association block that is a branch of an or: a left join, so that an entity without the association
-     * is still found by the other branches. A join that already exists for the path is reused, and stays what it was.
+     * is still found by the other branches. A join that already exists for the path is reused; one that
+     * criteria already require stays what it was.
      */
     String handleOrBranchAssociationQuery(Association<?> association) {
         String associationName = calculatePropertyName(association.getName());
-        boolean existed = joinsByPath.containsKey(getAssociationPath(associationName));
+        CriteriaAndAlias earlier = joinsByPath.get(getAssociationPath(associationName));
+        // a join that only a projection made does not require the association yet
+        boolean required = earlier != null && earlier.usedByCriteria;
         CriteriaAndAlias block = getOrCreateAlias(associationName, generateAlias(associationName));
-        if (!existed) {
+        if (!required) {
             leftBlockAliases.put(block.alias, getAssociationPath(associationName));
             PersistentEntity associated = association.getAssociatedEntity();
             PersistentProperty identity = associated != null ? associated.getIdentity() : null;

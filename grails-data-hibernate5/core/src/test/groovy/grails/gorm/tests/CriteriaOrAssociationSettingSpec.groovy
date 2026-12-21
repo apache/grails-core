@@ -254,6 +254,33 @@ class CriteriaOrAssociationSettingSpec extends Specification {
         [shape, setting, arguments] << [['a to-one association', 'a collection'], [false, true], [[:], [fetch: [players: 'join']]]].combinations()
     }
 
+    void 'a join that only a projection made before the or stays a left join, through #request, with the setting #setting'() {
+        given:
+        start(setting)
+        DetachedCriteria<OrTeam> projected = new DetachedCriteria(OrTeam).build { projections { property('club.name') } }
+
+        expect:
+        OrTeam.withNewSession {
+            OrTeam.withTransaction {
+                createTeams()
+                List found = request == 'the closure of list'
+                        ? projected.list { or { club { eq('name', 'Arsenal') }; eq('name', 'Unattached') } }
+                        : projected.build { or { club { eq('name', 'Arsenal') }; eq('name', 'Unattached') } }.list()
+                assert found.collect { String.valueOf(it) }.sort() == expected
+                true
+            }
+        }
+
+        where:
+        request               | setting || expected
+        'the closure of list' | true    || ['Arsenal', 'null']
+        'the closure of list' | false   || ['Arsenal']
+        'the closure of list' | null    || ['Arsenal']
+        'one query'           | true    || ['Arsenal', 'null']
+        'one query'           | false   || ['Arsenal']
+        'one query'           | null    || ['Arsenal']
+    }
+
     @Unroll
     void 'a count and a paged list count the rows that the list returns, with the setting #setting'() {
         given:
