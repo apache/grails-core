@@ -718,6 +718,37 @@ With `grails-testing-support-mongodb`, the integration tests run against a conta
 - A trace that now fails to start shows what the image would fail on, such as a circular dependency between beans. Fix that.
 - To keep the previous result, set `grails.nativeMetadata.jvmArguments = ['-Dspring.aot.enabled=false', '-Dgrails.env=production']`.
 
+## GORM's Version Classes and `HibernateVersionSupport.isAtLeastVersion` Are Removed
+
+`org.grails.datastore.mapping.core.grailsversion.GrailsVersion` and `Snapshot`, and `HibernateVersionSupport.isAtLeastVersion(String)` of GORM for Hibernate 5, are removed. Grails versions are read and compared by `org.apache.grails.version.GrailsVersion` of the new `org.apache.grails:grails-version` library, which the Grails BOM manages and which has no dependencies.
+
+- Search for imports from `org.grails.datastore.mapping.core.grailsversion` and for calls of `isAtLeastVersion(`.
+- `GrailsVersion.isAtLeast(version, required)` becomes `GrailsVersion.BUILD_ORDER.compare(GrailsVersion.parse(version), GrailsVersion.parse(required)) >= 0`. The result is the same for every pair of Grails versions but one kind: the removed class read a version with its qualifier after a `.` with the patch number `0`, so `3.3.10.BUILD-SNAPSHOT` was not at least `3.3.1`, and `grails-version` reads its patch number, `10`. Do not replace it with `meetsMinimum`: that answers `UNKNOWN` for a snapshot and a published version with the same numbers, in both directions, so `!= GrailsVersionCheck.NO` and `== GrailsVersionCheck.YES` each change one of the old results. Use `meetsMinimum` only where the code should leave such a pair undecided. `GrailsVersion.isAtLeastMajorMinor(version, major, minor)` becomes a comparison of `getMajor()` and `getMinor()` of `GrailsVersion.parse(version)`. The running Grails version, which `GrailsVersion.getCurrent()` read, is `grails.util.GrailsUtil.getGrailsVersion()`. Add `implementation 'org.apache.grails:grails-version'` to a build that uses the library directly.
+- `org.apache.grails.version.GrailsVersion` reads `X.Y.Z`, `X.Y.Z-M<n>`, `X.Y.Z-RC<n>` and `X.Y.Z-SNAPSHOT`, with the qualifier after a `-` or a `.`, and `BUILD-SNAPSHOT` as a snapshot. It does not read other formats, such as Hibernate's `5.6.15.Final`.
+- `HibernateVersionSupport.isAtLeastVersion` has no replacement. Compare `org.hibernate.Version.getVersionString()` as the application needs.
+
+## A Plugin's `grailsVersion` Is `A > *` or `A`
+
+A plugin declares the Grails versions it supports with its `grailsVersion` property: `"A > *"` for Grails version `A` or later, or `"A"` for exactly `A`. `A` is a Grails version, with its qualifier after a `-` or a `.`, so `"3.0.0.BUILD-SNAPSHOT > *"` is still valid. Grails only logs the result of the check; the plugin loads either way.
+
+- A snapshot and a published version with the same numbers are now compatible. An application on `9.0.0-SNAPSHOT` no longer warns about a plugin with `'9.0.0 > *'`, nor one on `9.0.0-RC1` about `'9.0.0-SNAPSHOT > *'`. Other versions compare as before: `9.0.0-RC1` still does not meet `'9.0.0 > *'`.
+- Any other form is logged as an invalid specification at the `ERROR` level, naming the plugin, its version and the `grailsVersion`. That covers an upper bound such as `'9.0.1 > 9.0.2'`, which was only ever checked against its lower bound, and a version that is not a Grails version, such as `'3.0 > *'`. An application whose `info.app.grailsVersion` is not a Grails version is logged at the `ERROR` level too.
+- Search the plugin descriptors (`*GrailsPlugin.groovy`) for `grailsVersion`, and change any other form to `"A > *"` or `"A"`. The version ranges of `dependsOn` are unchanged.
+
+## The Documentation Engine Is Published Without a Template
+
+`org.apache.grails:grails-docs-core`, the engine Grails renders its user guide with, carries none of the look of the Grails guide.
+
+- Search build files for `PublishGuideTask` and `CreateReleaseDropDownTask`.
+- `grails.doc.gradle.PublishGuideTask` needs its `template` set to a directory holding the `css`, `fonts`, `img`, `js` and `style` directories, with the page templates `guideItem.html`, `section.html`, `referenceItem.html` and `layout.html` under `style`.
+- `grails.doc.dropdown.CreateReleaseDropDownTask` has no default for `docBaseUrl`; set it. The task does not use `githubSlug`. Its `minimumVersion` is optional: without it every tag that is `v` followed by a version of three numbers, such as `v7.0.0` or `v7.0.0-RC1`, is listed, and other tags, such as `v1.0` or `v1.0.RC1`, are not. A `minimumVersion` that is not a version, such as `5.0`, fails the task.
+
+## The Classes of the Grails Wrapper Are Not a Public API
+
+The `org.apache.grails:grails-wrapper` jar is the executable that `grailsw` and `grailsw.bat` run. Its classes may change in any release without being deprecated first, and they change in this one. Which Grails build the wrapper downloads and runs is unchanged.
+
+- Search builds and tools that put the wrapper jar on a classpath or call its classes, and run the wrapper through `grailsw`, `grailsw.bat` or `java -jar grails-wrapper.jar` instead.
+
 # After the Upgrade
 
 ## Verification Checklist
