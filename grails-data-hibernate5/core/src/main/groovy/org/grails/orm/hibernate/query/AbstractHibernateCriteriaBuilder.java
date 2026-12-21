@@ -26,7 +26,6 @@ import java.util.Collection;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.HashSet;
-import java.util.Iterator;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -159,8 +158,6 @@ public abstract class AbstractHibernateCriteriaBuilder extends GroovyObjectSuppo
     protected Map<String, String> aliasMap = new HashMap<>();
     /** The aliases of association blocks that are branches of an "or", which join the association with a left join. */
     private final Set<String> leftBlockAliases = new HashSet<>();
-    /** The paths of the collections whose join is restricted, so that Hibernate does not fill them from it. */
-    private final Set<String> restrictedCollectionPaths = new HashSet<>();
     /** What the blocks that use those joins require, until the join types that the query requests are known. */
     private final List<AssociationRequirement> associationRequirements = new ArrayList<>();
     /**
@@ -412,34 +409,12 @@ public abstract class AbstractHibernateCriteriaBuilder extends GroovyObjectSuppo
             requirement.apply(supersededJoinTypes);
         }
         associationRequirements.clear();
-        liftRestrictionsOfRequestedJoins();
         for (Map.Entry<String, JoinType> supersededJoinType : supersededJoinTypes.entrySet()) {
             GrailsHibernateUtil.applyJoinTypeToExistingJoin(criteria, supersededJoinType.getKey(), supersededJoinType.getValue());
         }
         for (Map.Entry<String, JoinType> requestedJoinType : requestedJoinTypes.entrySet()) {
             GrailsHibernateUtil.applyJoinType(datastore, targetClass, criteria, requestedJoinType.getKey(), requestedJoinType.getValue());
         }
-    }
-
-    /**
-     * Makes the restricted join of a collection again without its restriction when the query requests a join type for
-     * the collection: Hibernate then fills the collection from the join, as the join type asks.
-     */
-    private void liftRestrictionsOfRequestedJoins() {
-        for (String path : restrictedCollectionPaths) {
-            if (requestedJoinTypes.containsKey(path) || supersededJoinTypes.containsKey(path)) {
-                Iterator<CriteriaImpl.Subcriteria> joins = ((CriteriaImpl) criteria).iterateSubcriteria();
-                while (joins.hasNext()) {
-                    CriteriaImpl.Subcriteria join = joins.next();
-                    if (path.equals(join.getPath())) {
-                        joins.remove();
-                        criteria.createAlias(path, join.getAlias(), join.getJoinType());
-                        break;
-                    }
-                }
-            }
-        }
-        restrictedCollectionPaths.clear();
     }
 
     /**
@@ -2302,8 +2277,8 @@ public abstract class AbstractHibernateCriteriaBuilder extends GroovyObjectSuppo
                 if (attribute.isAssociation()) {
                     Class oldTargetClass = targetClass;
                     targetClass = getClassForAssociationType(attribute);
-                    // a collection that the mapping orders keeps its inner join: Hibernate adds the order to a count over a left join
-                    final boolean inOr = isInDisjunction() && !hasMappedOrder(oldTargetClass, name);
+                    // a block on a collection keeps its inner join, as without the setting: only an association to one entity is a branch of the or
+                    final boolean inOr = isInDisjunction() && !attribute.isCollection();
                     // a block on an association of the entity's own class is left-joined without the setting too, and asks
                     // for no associated entity: in an or it stays as it is, so the setting takes no row from it
                     final boolean branchOfOr = inOr && !hasMoreThanOneArg && !targetClass.equals(oldTargetClass);
@@ -2315,10 +2290,7 @@ public abstract class AbstractHibernateCriteriaBuilder extends GroovyObjectSuppo
                     associationStack.add(name);
                     final String associationPath = getAssociationPath();
                     final boolean aliasExisted = aliasMap.containsKey(associationPath);
-                    // the left join of a collection for a block in an or is restricted, so Hibernate does not fill the
-                    // collection of the instances it returns with only the elements that the block matches
-                    createAliasIfNeccessary(name, associationPath, joinType,
-                            inOr && !hasMoreThanOneArg && attribute.isCollection());
+                    createAliasIfNeccessary(name, associationPath, joinType);
                     final String blockAlias = getLastAlias();
                     if (branchOfOr && !aliasExisted) {
                         leftBlockAliases.add(blockAlias);
@@ -2420,11 +2392,6 @@ public abstract class AbstractHibernateCriteriaBuilder extends GroovyObjectSuppo
         return args.length == 2 && (args[0] instanceof Number) && (args[1] instanceof Closure);
     }
 
-    private boolean hasMappedOrder(Class<?> ownerClass, String propertyName) {
-        PersistentEntity owner = datastore.getMappingContext().getPersistentEntity(ownerClass.getName());
-        return owner != null && AbstractHibernateQuery.hasMappedOrder(owner.getPropertyByName(propertyName));
-    }
-
     private boolean isInDisjunction() {
         if (datastore == null || !(datastore.getMappingContext() instanceof HibernateMappingContext) ||
                 !((HibernateMappingContext) datastore.getMappingContext()).isLeftJoinAssociationInOr()) {
@@ -2500,11 +2467,6 @@ public abstract class AbstractHibernateCriteriaBuilder extends GroovyObjectSuppo
     }
 
     private void createAliasIfNeccessary(String associationName, String associationPath, int joinType) {
-        createAliasIfNeccessary(associationName, associationPath, joinType, false);
-    }
-
-    private void createAliasIfNeccessary(String associationName, String associationPath, int joinType,
-            boolean keepCollectionUnfetched) {
         String newAlias;
         if (aliasMap.containsKey(associationPath)) {
             newAlias = aliasMap.get(associationPath);
@@ -2513,14 +2475,7 @@ public abstract class AbstractHibernateCriteriaBuilder extends GroovyObjectSuppo
             aliasCount++;
             newAlias = associationName + ALIAS + aliasCount;
             aliasMap.put(associationPath, newAlias);
-            if (keepCollectionUnfetched) {
-                restrictedCollectionPaths.add(associationPath);
-                aliasInstanceStack.add(criteria.createAlias(associationPath, newAlias,
-                        org.hibernate.sql.JoinType.LEFT_OUTER_JOIN, Restrictions.sqlRestriction("1=1")));
-            }
-            else {
-                aliasInstanceStack.add(createAlias(associationPath, newAlias, joinType));
-            }
+            aliasInstanceStack.add(createAlias(associationPath, newAlias, joinType));
         }
         aliasStack.add(newAlias);
     }

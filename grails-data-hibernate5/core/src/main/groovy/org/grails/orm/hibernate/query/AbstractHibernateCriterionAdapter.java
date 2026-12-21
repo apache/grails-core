@@ -35,6 +35,7 @@ import org.hibernate.criterion.Subqueries;
 import org.grails.datastore.gorm.query.criteria.DetachedAssociationCriteria;
 import org.grails.datastore.mapping.model.PersistentEntity;
 import org.grails.datastore.mapping.model.types.Association;
+import org.grails.datastore.mapping.model.types.ToMany;
 import org.grails.datastore.mapping.query.AssociationQuery;
 import org.grails.datastore.mapping.query.Query;
 import org.grails.datastore.mapping.query.api.QueryableCriteria;
@@ -191,7 +192,8 @@ public abstract class AbstractHibernateCriterionAdapter {
                 DetachedAssociationCriteria<?> existing = (DetachedAssociationCriteria<?>) criterion;
                 // a block without criteria is not a branch of an or: it keeps its join
                 final boolean emptyBlock = existing.getCriteria().isEmpty();
-                final boolean inOr = !emptyBlock && hibernateQuery.isInDisjunction() && !AbstractHibernateQuery.hasMappedOrder(existing.getAssociation());
+                // a block on a collection keeps its inner join, as without the setting: only an association to one entity is a branch of the or
+                final boolean inOr = !emptyBlock && hibernateQuery.isInDisjunction() && !(existing.getAssociation() instanceof ToMany);
                 final boolean branchOfOr = existing.getAlias() == null && inOr;
                 if (existing.getAlias() != null) {
                     alias = hibernateQuery.handleAssociationQuery(existing.getAssociation(), existing.getCriteria(), existing.getAlias());

@@ -31,10 +31,9 @@ import grails.orm.HibernateCriteriaBuilder
 import org.grails.orm.hibernate.HibernateDatastore
 
 /**
- * With {@code grails.gorm.leftJoinAssociationInOr}, a block on a collection in an {@code or} keeps the instances that
- * have no element. A collection that the query fetches next to it holds all of its elements, also on a page, and a
- * collection that the mapping orders keeps the inner join, so a count over it does not carry an order that is not valid
- * there.
+ * With {@code grails.gorm.leftJoinAssociationInOr}, a block on a collection in an {@code or} keeps its inner join, as
+ * without the setting, so the instances that have no element are left out and a collection that the query fetches next to
+ * it holds all of its elements. A count over a collection that the mapping orders succeeds.
  */
 @Issue('https://github.com/apache/grails-core/issues/16924')
 class CriteriaOrCollectionJoinSpec extends Specification {
@@ -80,27 +79,15 @@ class CriteriaOrCollectionJoinSpec extends Specification {
     ]
 
     @Unroll
-    void 'a collection fetched next to the block of an or holds all of its elements: #type.simpleName, #form'() {
+    void 'a block on a collection in an or keeps its inner join with the setting on and off, and the collection next to it holds all of its elements: #type.simpleName, #form, setting #setting'() {
         given:
-        start(true)
-
-        expect:
-        OcSquad.withNewSession { reservesOf(SQUADS[form].call(type)) } == [First: ['r0', 'r1'], Bench: ['b0', 'b1'], Solo: []]
-
-        where:
-        [type, form] << [[OcSquad, OcBag, OcList], SQUADS.keySet().toList()].combinations()
-    }
-
-    @Unroll
-    void 'without the setting the block of an or leaves out the instance without elements, as before: #type.simpleName, #form'() {
-        given:
-        start(false)
+        start(setting)
 
         expect:
         OcSquad.withNewSession { reservesOf(SQUADS[form].call(type)) } == [First: ['r0', 'r1'], Solo: []]
 
         where:
-        [type, form] << [[OcSquad, OcBag, OcList], SQUADS.keySet().toList()].combinations()
+        [type, form, setting] << [[OcSquad, OcBag, OcList], SQUADS.keySet().toList(), [true, false]].combinations()
     }
 
     @Unroll
@@ -142,14 +129,14 @@ class CriteriaOrCollectionJoinSpec extends Specification {
         setting << [true, false]
     }
 
-    void 'a collection that the mapping does not order still keeps the instance without elements'() {
+    void 'a collection that the mapping does not order keeps its inner join with the setting on'() {
         given:
         start(true)
 
         expect:
         OcSquad.withNewSession {
             OcSquad.createCriteria().list { or { players { eq('kind', 'Regular') }; eq('name', 'Bench') } }*.name.unique().sort()
-        } == ['Bench', 'First', 'Solo']
+        } == ['First', 'Solo']
     }
 }
 

@@ -62,7 +62,6 @@ import org.springframework.core.convert.support.DefaultConversionService;
 import org.springframework.dao.InvalidDataAccessApiUsageException;
 import org.springframework.dao.InvalidDataAccessResourceUsageException;
 import org.springframework.util.ReflectionUtils;
-import org.springframework.util.StringUtils;
 
 import org.grails.datastore.gorm.finders.DynamicFinder;
 import org.grails.datastore.gorm.query.criteria.DetachedAssociationCriteria;
@@ -86,7 +85,6 @@ import org.grails.orm.hibernate.cfg.AbstractGrailsDomainBinder;
 import org.grails.orm.hibernate.cfg.GrailsHibernateUtil;
 import org.grails.orm.hibernate.cfg.HibernateMappingContext;
 import org.grails.orm.hibernate.cfg.Mapping;
-import org.grails.orm.hibernate.cfg.PropertyConfig;
 import org.grails.orm.hibernate.proxy.HibernateProxyHandler;
 
 /**
@@ -658,9 +656,6 @@ public abstract class AbstractHibernateQuery extends Query {
         String associationPath = join.associationPath;
         boolean collection = getAssociation(associationPath) instanceof ToMany;
         JoinType joinType = getRequestedJoinType(join);
-        // Hibernate fills a collection from the rows of a left join: restrict the join that a block in an or made, so
-        // the collection is not filled with only the elements that the block matches
-        boolean orBranchCollection = collection && joinType == null && isLeftBlockAlias(join.alias);
         if (joinType == null) {
             // the join of a block that is a branch of an or is a left join, so an entity without the association is kept
             joinType = join.usedByCriteria && !isLeftBlockAlias(join.alias) ? JoinType.INNER : JoinType.LEFT;
@@ -688,20 +683,14 @@ public abstract class AbstractHibernateQuery extends Query {
             // Hibernate fetches an unrestricted left collection join even with FetchMode.SELECT.
             // Keep this a sort join so limited rows cannot initialize an incomplete collection.
             join.criteria.createAlias(joinPath, join.alias, hibernateJoinType,
-                    pagedIntermediateCollection || orBranchCollection ? Restrictions.sqlRestriction("1=1") : null);
+                    pagedIntermediateCollection ? Restrictions.sqlRestriction("1=1") : null);
             if (hibernateJoinType == org.hibernate.sql.JoinType.LEFT_OUTER_JOIN && collection &&
                     (join.usedByCriteria || GrailsHibernateUtil.keepsSortedCollectionUnfetched(join.criteria, associationPath))) {
                 GrailsHibernateUtil.keepCollectionUnfetched(join.criteria, join.alias);
             }
         }
         else if (join.detachedCriteria != null) {
-            if (orBranchCollection) {
-                join.detachedCriteria.createAlias(joinPath, join.alias, hibernateJoinType,
-                        Restrictions.sqlRestriction("1=1"));
-            }
-            else {
-                join.detachedCriteria.createAlias(joinPath, join.alias, hibernateJoinType);
-            }
+            join.detachedCriteria.createAlias(joinPath, join.alias, hibernateJoinType);
         }
     }
 
@@ -1484,19 +1473,6 @@ public abstract class AbstractHibernateQuery extends Query {
     boolean isInDisjunction() {
         return disjunctionDepth > 0 && getEntity().getMappingContext() instanceof HibernateMappingContext &&
                 ((HibernateMappingContext) getEntity().getMappingContext()).isLeftJoinAssociationInOr();
-    }
-
-    /**
-     * Whether the mapping of a collection gives it an order, such as {@code players sort: 'kind'}. Hibernate adds that
-     * order to every query that left-joins the collection, a count included, where it is not valid. A block on such a
-     * collection in an or keeps its inner join, as it is without the setting.
-     */
-    static boolean hasMappedOrder(PersistentProperty association) {
-        if (!(association instanceof ToMany) || association.getMapping() == null) {
-            return false;
-        }
-        Object mapped = association.getMapping().getMappedForm();
-        return mapped instanceof PropertyConfig && StringUtils.hasText(((PropertyConfig) mapped).getSort());
     }
 
     boolean isLeftBlockAlias(String alias) {

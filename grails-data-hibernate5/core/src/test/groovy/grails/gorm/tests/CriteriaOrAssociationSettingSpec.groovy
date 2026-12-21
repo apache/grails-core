@@ -33,8 +33,8 @@ import org.grails.orm.hibernate.HibernateDatastore
 
 /**
  * With {@code grails.gorm.leftJoinAssociationInOr}, an association block that is a branch of an {@code or} keeps the
- * instances without the association. Without it, the default, the block is an inner join and leaves them out. A
- * collection that such a block restricts holds all of its elements either way.
+ * instances without the association when it is on an association to one entity. Without it, the default, the block is an inner join and leaves them out. A block on a collection
+ * is an inner join either way.
  */
 @Issue('https://github.com/apache/grails-core/issues/16924')
 class CriteriaOrAssociationSettingSpec extends Specification {
@@ -69,8 +69,8 @@ class CriteriaOrAssociationSettingSpec extends Specification {
 
     private static final Map<String, List<List<String>>> ROWS = [
         'a to-one association'    : [['Arsenal'], ['Arsenal', 'Unattached']],
-        'a collection'            : [['Squad'], ['Empty', 'Squad']],
-        'a collection in a table' : [['Squad'], ['Empty', 'Squad']],
+        'a collection'            : [['Squad'], ['Squad']],
+        'a collection in a table' : [['Squad'], ['Squad']],
     ]
 
     private static final Map<String, Closure> NEGATIONS = [
@@ -322,28 +322,6 @@ class CriteriaOrAssociationSettingSpec extends Specification {
                 'a null test'   : ['boss', 'orphan'],
                 'a restriction' : ['orphan', 'worker'],
         ][shape]
-    }
-
-    @Unroll
-    void 'a collection of the own class that a block in an or restricts holds all of its elements, with the setting'() {
-        given:
-        start(true)
-
-        expect:
-        OrEmployee.withNewSession {
-            OrEmployee.withTransaction {
-                OrEmployee boss = new OrEmployee(name: 'boss').save(failOnError: true)
-                ['first', 'second'].each { boss.addToReports(new OrEmployee(name: it)) }
-                boss.save(failOnError: true, flush: true)
-                datastore.currentSession.clear()
-                List<OrEmployee> found = OrEmployee.createCriteria().list {
-                    or { reports { eq('name', 'first') }; eq('name', 'nobody') }
-                }
-                assert found*.name.unique() == ['boss']
-                assert found.first().reports*.name.sort() == ['first', 'second']
-                true
-            }
-        }
     }
 
     @Unroll

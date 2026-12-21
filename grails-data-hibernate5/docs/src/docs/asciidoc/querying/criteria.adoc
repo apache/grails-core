@@ -131,7 +131,7 @@ def results = c.list {
 
 Here we find all accounts that have either performed transactions in the last 10 days OR have been recently created in the last 10 days.
 
-By default, an association block is an inner join, also inside an `or`, so an account without transactions is left out even when it was recently created. Set `grails.gorm.leftJoinAssociationInOr` to `true` to keep it: a block that restricts the association is then a branch of the `or` and does not remove the accounts without the association. A where query with `||` over an association follows the same setting.
+By default, an association block is an inner join, also inside an `or`, so an account without transactions is left out even when it was recently created. Set `grails.gorm.leftJoinAssociationInOr` to `true` to keep an entity that has no association to one entity: a block that restricts that association is then a branch of the `or` and does not remove the entities without it. A where query with `||` over such an association follows the same setting. A block on a collection, such as the transactions of an account, stays an inner join with or without the setting.
 
 [source,yaml]
 ----
@@ -140,7 +140,7 @@ grails:
         leftJoinAssociationInOr: true
 ----
 
-With the setting, a block outside an `or` and a block without criteria still require the association, and so does a block in a `not`, unless an `or` is between the block and the `not`: the instances without the association are found by the other branches of the `or`, not by the block or its negation. A collection that a block in an `or` restricts is not filled from that join, so it holds all of its elements. The setting changes only the joins that the query leaves to GORM. An association that the query gives an alias, with `createAlias` or as in `def c = child` in a where query, is joined as before, and so is one that the query requests a join type for. A block that names its alias, as in `club('c') { }` of a detached criteria, requires the association of the whole query, also when an unnamed block in an `or` made the join first. In a criteria query, a block on an association of the entity's own class is left-joined with or without the setting, and keeps its results. A block on a collection that the mapping orders, as in `players sort: 'kind'`, stays an inner join, because Hibernate adds the mapping order to a `count` over a left join, where it is not valid. On a page, a collection that the query fetches next to such a block is loaded after the query, so it holds all of its elements.
+With the setting, a block outside an `or` and a block without criteria still require the association, and so does a block in a `not`, unless an `or` is between the block and the `not`: the instances without the association are found by the other branches of the `or`, not by the block or its negation. The setting changes only the joins that the query leaves to GORM. An association that the query gives an alias, with `createAlias` or as in `def c = child` in a where query, is joined as before, and so is one that the query requests a join type for. A block that names its alias, as in `club('c') { }` of a detached criteria, requires the association of the whole query, also when an unnamed block in an `or` made the join first. In a criteria query, a block on an association of the entity's own class is left-joined with or without the setting, and keeps its results.
 
 
 ==== Querying with Projections
