@@ -1045,7 +1045,7 @@ Grails 7.0.18 manages Log4j 2.25.6, which changes the Java serialized form of `L
 ## GORM for Hibernate 5: composite id sorts, a sorted hasMany and a criteria builder of its own
 
 - Sorting a domain class with a composite id by a property of the id threw a `NullPointerException` and now sorts (issue #14451). A default `sort` of a `hasMany` that names a property the associated entity lacks failed at startup with a `NullPointerException` and now fails with a message that names the association and the sort. A sort by a property of an association on a criteria builder constructed with a session factory, `new HibernateCriteriaBuilder(Book, sessionFactory).list(sort: 'author.name') { }`, threw `Unexpected: class is not a domain class` and now gives what the criteria builder of the class gives for the same call (the datastore of the class is looked up when a sort needs it, so `grails.gorm.leftJoinAssociationSort` and the join type of the `fetch` argument apply). A class that GORM does not know still throws.
-- Review standalone criteria queries that request `JoinType.LEFT` on a to-one association that a block or alias already joins, such as `list(sort: 'club.name', fetch: [club: JoinType.LEFT]) { club { } }`. They now give what the criteria builder of the class gives and include the roots with a null association. To keep the former inner join, remove the `LEFT` request. A standalone sort through a collection can still leave out the roots with an empty collection when `LEFT` is requested.
+- No call that worked before changes its result, so there is nothing to search for or to keep.
 
 ## GORM for Hibernate: deleteAll and updateAll reject max and offset
 
