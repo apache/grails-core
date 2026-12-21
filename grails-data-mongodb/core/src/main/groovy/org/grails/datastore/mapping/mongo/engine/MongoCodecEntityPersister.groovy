@@ -24,6 +24,7 @@ import jakarta.persistence.CascadeType
 
 import com.mongodb.client.MongoClient
 import com.mongodb.client.MongoCollection
+import com.mongodb.client.model.CountOptions
 import com.mongodb.client.model.FindOneAndUpdateOptions
 import com.mongodb.client.model.ReturnDocument
 import org.bson.Document
@@ -194,7 +195,9 @@ class MongoCodecEntityPersister extends ThirdPartyCacheEntityPersister<Object> {
         boolean isUpdate = !idIsNull && !isInsert
         def mongoCodecSession = mongoSession
         boolean assignedId = isAssignedId(persistentEntity)
-        if (isNotUpdateForAssignedId(persistentEntity, obj, isUpdate, assignedId, si)) {
+        boolean detached = isUpdate && assignedId && !si.isStateless(persistentEntity) && !session.contains(obj) &&
+                wasPersisted(persistentEntity, obj, id)
+        if (isNotUpdateForAssignedId(persistentEntity, obj, isUpdate, assignedId, detached, si)) {
             isUpdate = false
         }
         if (isUpdate && !getSession().isDirty(obj)) {
@@ -212,7 +215,7 @@ class MongoCodecEntityPersister extends ThirdPartyCacheEntityPersister<Object> {
             } else if (idIsNull) {
                 throw new DataIntegrityViolationException("Entity [$obj] has null identifier when identifier strategy is manual assignment. Assign an appropriate identifier before persisting.")
             } else if (isAssigned && !si.isStateless(entity)) {
-                isUpdate = mongoCodecSession.contains(obj)
+                isUpdate = mongoCodecSession.contains(obj) || detached
             }
 
             si.registerPending(obj)
@@ -228,6 +231,10 @@ class MongoCodecEntityPersister extends ThirdPartyCacheEntityPersister<Object> {
                             addCascadeOperation(new PendingOperationAdapter(entity, id, obj) {
                                 @Override
                                 void run() {
+                                    // this runs after the write succeeded: an instance whose insert was rejected was never persisted
+                                    if (isAssigned) {
+                                        mongoDatastore.persistedInstances.add(obj, id)
+                                    }
                                     self.firePostInsertEvent(entity, entityAccess)
                                 }
                             })
@@ -282,8 +289,22 @@ class MongoCodecEntityPersister extends ThirdPartyCacheEntityPersister<Object> {
         return ASSIGNED_IDENTIFIER_MAPPING.equals(mapping?.generator)
     }
 
-    private boolean isNotUpdateForAssignedId(PersistentEntity persistentEntity, Object obj, boolean update, boolean assignedId, SessionImplementor<Object> si) {
-        return assignedId && update && !si.isStateless(persistentEntity) && !session.contains(obj)
+    private boolean isNotUpdateForAssignedId(PersistentEntity persistentEntity, Object obj, boolean update, boolean assignedId, boolean detached, SessionImplementor<Object> si) {
+        return assignedId && update && !si.isStateless(persistentEntity) && !session.contains(obj) && !detached
+    }
+
+    /**
+     * An instance with an assigned id that was loaded from the database, or inserted into it, is detached when the session no
+     * longer holds it, and is updated when it is saved, as long as its row is still there. A new instance was neither, and is
+     * inserted, and so is an instance whose row was removed since, as before the instance was remembered: the row is looked up
+     * once, so that the save does not become an update that matches nothing. The changes an instance tracks cannot tell a
+     * detached instance from a new one, as a save marks a loaded instance dirty as a whole, which a new one looks like too.
+     */
+    private boolean wasPersisted(PersistentEntity pe, Object obj, Serializable id) {
+        mongoDatastore.persistedInstances.contains(obj, id) &&
+                getMongoCollection(pe)
+                        .withCodecRegistry(mongoDatastore.codecRegistry)
+                        .countDocuments(createIdQuery(id), new CountOptions().limit(1)) > 0
     }
 
     protected void processAssociations(MongoCodecSession mongoCodecSession, PersistentEntity entity, EntityAccess entityAccess, obj, ProxyFactory proxyFactory, boolean isUpdate) {
@@ -461,6 +482,7 @@ class MongoCodecEntityPersister extends ThirdPartyCacheEntityPersister<Object> {
                 void run() {
                     def entityAccess = self.createEntityAccess(pe, obj)
                     if (!self.cancelDelete(pe, entityAccess)) {
+                        mongoDatastore.persistedInstances.remove(obj)
                         mongoSession.clear(obj)
                         addCascadeOperation(new PendingOperationAdapter(pe, id, obj) {
                             @Override
