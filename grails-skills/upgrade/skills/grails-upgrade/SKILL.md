@@ -980,13 +980,24 @@ With GORM for Hibernate, a where query, a detached criteria, a dynamic finder or
 - To keep the previous result of a query, remove the join type that it requests, or request `JoinType.LEFT`.
 - Check queries that store a sort with `sort()` before passing a `fetch` argument to `list` or `find`. `Book.where { ... }.sort('author.name').list(fetch: [author: JoinType.LEFT])` now also returns books without an author. Request `JoinType.INNER` to keep leaving them out; nested paths follow the same rule.
 
-## GORM for Hibernate 5: setting for an association block inside `or`
+## GORM for Hibernate 5: query arguments reach where queries and dynamic finders
 
-An association block inside `or { }`, and a where query with `||` over an association, join the association with an inner join, so an entity without the association is left out before the other branch can match it. That is unchanged by default. 7.0.18 adds the `grails.gorm.leftJoinAssociationInOr` setting, default `false`.
+- `readOnly`, `fetchSize`, `timeout` and `flushMode` were ignored by `where` queries, dynamic finders and `findAll(Map, Closure)`. They are applied now, so `Person.where { age > 18 }.list(readOnly: true)` loads read-only entities. Search for these four arguments on those calls. To keep the earlier result, remove the argument from the call.
 
-- Nothing needs to change to keep the previous results of such queries.
-- Search the criteria closures for an association block inside `or`, and where queries for `||` over an association. If the application expects the entities without the association from them, set `grails.gorm.leftJoinAssociationInOr: true` in `application.yml`. With it, a block in a `not` still requires the association unless an `or` is between the block and the `not`, and a criteria block on an association of the entity's own class keeps its results. Only a block on an association to one entity changes: a block on a collection stays an inner join, with or without the setting. An association that a query gives an alias, or requests a join type for, is joined as before: a block that names its alias, as in `club('c') { }` of a detached criteria, requires the association of the whole query, also when an unnamed block in an `or` made the join first.
-- Explicitly setting it to `false` logs a startup warning naming Grails 9, which removes the setting. The planned default in Grails 8.1 is `true`.
+## GORM: a dynamic finder refuses text after its operator
+
+- Text after a recognized comparison operator such as `GreaterThan` or `InList`, as in `findAllByAgeGreaterThanOrderByName(18)`, ran as if the text were absent, unsorted and with no error. It now throws `IllegalArgumentException` naming the `sort` and `order` arguments, for `findBy`, `findAllBy`, `countBy`, `findOrCreateBy` and `findOrSaveBy`. Search for finders with `OrderBy` or other trailing text. For `findBy` and `findAllBy`, move the sort into the arguments, as in `findAllByAgeGreaterThan(18, [sort: 'name'])`; for `countBy`, which does not sort, remove the text. MongoDB ignores `sort` and `order` for `findBy` (#17567); there, `findAllBy...` with `sort`, `order` and `max: 1` applies them, and its first element is the match. `findOrCreateBy` and `findOrSaveBy` create an instance only from equality values, so a comparison or `InList` that finds no match throws `MissingMethodException` on 7.x, and Grails 8 refuses a comparison also when there is a match; with a comparison such as `GreaterThan`, or to choose among several matches, look the instance up with `findAllBy...` and `sort`, `order` and `max: 1`, take its first element, and create or save an instance with concrete values yourself when there is none. That works on 7.x and 8.x, on every datastore. A single `InRange` expression rejects an additional arguments map: for an inclusive range such as `18..30`, use `findAllByAgeBetween(18, 30, [sort: 'name'])` instead. Text after `Equal`, or after a property with no operator, is not checked: it stays part of the property name, and the datastore may then fail to resolve that property or may return no matches. Check equality finders separately.
+- A name that ends with the operator the finder joins its expressions with, such as `findAllByNameAndAgeInListAnd`, ran as if that last operator were absent. It is refused now, whatever the entity has, and no longer matches a finder in a data service interface. Remove the operator. A name that ends with the other operator is the next case.
+- A name whose last expression ends with the other operator, such as `findAllByNameAndAgeOr`, searched a property named `ageOr`, and so did a finder that joins with one operator and has the other inside an expression, such as `findAllByNameAndAgeOrTitle` (`ageOrTitle`). Both are refused now, unless the entity has a property of that name, such as `ageOr` or `bitwiseOr`: then the finder still searches that property, as in `findAllByNameAndBitwiseOr`. A property whose name ends in `And` or `Or` cannot be the last expression of a finder that joins with that same operator: `findAllByNameOrBitwiseOr` is refused as ending with the operator. A final property of a single character after the other operator, as in `findAllByNameAndAgeOrY`, is not detected: the finder is not refused for mixing operators, and the datastore then resolves `ageOrY` as one property, which is absent unless the entity declares it, so it may fail there with an error about that property. Audit mixed operators even when no mixed-operator error appears. Where the entity has no such property, use only `And` or only `Or`, or a `where` query.
+- A finder name without trailing text or a second operator is unchanged, unless a property name itself holds an operator word: in `findAllByStarLikeCount(1)` the `Like` is read as the operator and `Count` as text after it, and the finder is refused. Use a `where` query or `findAllWhere(starLikeCount: 1)`.
+
+## GORM for Hibernate 5: enum columns take the length of maxSize
+
+- Search for string-backed enum properties with `maxSize`, `size` or `inList` constraints and check their explicit column mappings. An enum stored as a string (the default, or `enumType: 'string'`; an `ordinal` or `identity` enum is unchanged) ignored these constraints, so its column was `VARCHAR(255)`. The length now comes from `maxSize` or the upper bound of `size`, and from the longest constant name of an `inList` of enum constants when neither is given; `maxSize` or `size` wins over `inList` when both are declared, and an empty `inList` leaves 255. Whichever constraint sets it, the column is never narrower than the longest constant name of the whole enum, including constants that an `inList` leaves out: with `enum Kind { ONE, THREE }`, both `inList: [Kind.ONE]` and `size: 1..2` give width 5. `maxSize` and `size` do not validate an enum value, but `inList` still rejects an unlisted constant such as `Kind.THREE` when the property is validated. An explicit column `length` or `sqlType` in the mapping is applied last and overrides the length that is inferred, so it must hold the longest name that the application stores. A collection of enums is not affected, and a property of a subclass in the table of its parent is sized like any other. Only a schema that Hibernate creates changes: an application that manages its schema by hand or by migration keeps its columns, and `hbm2ddl.auto: update` does not change an existing one.
+
+## GORM for Hibernate 5: a finder with `lock: false` no longer locks
+
+- A finder with `lock: false` took a write lock, as with `true`. It takes none now, so `[lock: params.boolean('lock')]` locks only when the parameter is true. An application that relied on `lock: false` to lock must pass `lock: true`.
 
 ## Enums, interfaces, traits and nested classes under `grails-app/domain`
 
@@ -1035,6 +1046,15 @@ Grails 7.0.18 manages Log4j 2.25.6, which changes the Java serialized form of `L
 - No setting is needed to keep the earlier result: the two properties already turn the check and the report on and off.
 
 # Grails 7.0.19
+
+## `length` on the id in `MappingBuilder.orm`
+
+With GORM for Hibernate 5, `id generator: 'assigned', length: 20` in `MappingBuilder.orm` was ignored, so the id column was created with the default length of 255. As of 7.0.19 the length sizes the id column, as it does in a `mapping` closure, and the foreign key columns that refer to the entity get it too.
+
+- Search for `MappingBuilder.orm` and `MappingBuilder.define` mappings, including statically imported `orm` and `define` calls, whose `id` has a `length`.
+- Check the effective generated identifier and foreign key column lengths for each affected entity. If a column becomes shorter, compare its new length with the longest identifier the application stores.
+- Compare the schema Grails generates with the production schema before deploying, for each such entity.
+- To keep the previous column, remove `length` from the identifier. No setting does it.
 
 ## Subqueries in MongoDB where queries
 
