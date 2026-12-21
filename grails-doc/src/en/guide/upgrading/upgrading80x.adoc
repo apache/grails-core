@@ -5529,6 +5529,28 @@ that were added to the descriptor by hand.
 [[grails-8-0-2]]
 === Grails 8.0.2
 
+==== Hibernate 7 uses a custom identifier generator named in a domain mapping
+
+With Hibernate 7, an `id` mapping whose `generator` is the fully qualified name of a custom Hibernate `Generator`
+class now constructs, configures and uses that class. In Grails 8.0.0 and 8.0.1 the mapping was accepted, but Hibernate
+used the database's native generator instead. Recognized GORM strategy names such as `auto`, `seqhilo`, `guid`,
+`foreign` and `select` continue to use the native fallback; they are not treated as class names.
+
+Search domain mappings for a class name in `id generator:`. The class must implement Hibernate's `Generator` contract
+and have a no-argument constructor. Mapping `params` are supplied when the generator is configured, and generators that
+produce database objects receive their export and initialization lifecycle callbacks. A custom class that extends
+Hibernate's `IdentityGenerator` also creates an identity column, so an entity can be saved without assigning its id.
+
+This can change the ids and database objects produced by an existing mapping that relied on the unintended native
+fallback. To keep native generation, replace the custom class name with `native` explicitly:
+
+[source,groovy]
+----
+static mapping = {
+    id generator: 'native'
+}
+----
+
 ==== Subqueries in MongoDB where queries
 
 MongoDB now runs a subquery used on the right of a comparison or in `inList` / `notIn`, including aggregate subqueries such as `Person.where { age > avg(age) }`. It previously compared the subquery object instead of its result. `deleteAll()` and `updateAll()` now select the same rows as the corresponding read; in particular, `where { age != max(age) }.deleteAll()` previously deleted every row.
