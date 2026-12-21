@@ -14,9 +14,9 @@
 # limitations under the License.
 
 grails:
-    profile: web-plugin
+    profile: web
     codegen:
-        defaultPackage: databasemigration
+        defaultPackage: testapp
 info:
     app:
         name: '@info.app.name@'

@@ -36,7 +36,6 @@ class DatabaseMigrationGrailsPlugin extends Plugin {
 
     def grailsVersion = '7.0.0-SNAPSHOT > *'
     def pluginExcludes = [
-            '**/testapp/**',
             'grails-app/views/error.gsp'
     ]
 
