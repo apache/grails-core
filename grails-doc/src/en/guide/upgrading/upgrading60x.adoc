@@ -1639,6 +1639,23 @@ A test that asserts the line of a GSP error asserts the line of the page instead
 
 === Grails 7.0.19
 
+==== In-memory datastore: a block on an association that is mapped under another key
+
+With the in-memory datastore of GORM, the one that unit tests use, an association block in a criteria query, such as `Owner.createCriteria().list { holder { eq('name', 'h1') } }`, read the association under its property name, so it found no owner when the mapping stored the association under another key, as in `static mapping = { holder key: 'stored_holder' }` (issue https://github.com/apache/grails-core/issues/17112[#17112]). As of Grails 7.0.19 it reads the association under the key of its mapping, as any other property is read.
+
+The same query before and after, with two owners whose holders are named `h1` and `h2`:
+
+[source,groovy]
+----
+Owner.createCriteria().list { holder { eq('name', 'h1') } }*.label
+// before: [], the association was looked up under `holder`
+// as of 7.0.19: ['o1']
+----
+
+* A unit test that expected that query to return no owners, and passed for that reason, now finds the owners the block matches. Search the tests for association blocks on an association with a `key` in its mapping.
+* An association without a `key` in its mapping, and an owner without a holder, give the same results as before.
+* There is no setting to restore the earlier result: it was an empty list that did not match the stored data.
+
 ==== Subqueries in MongoDB where queries
 
 `Person.where { age > avg(age) }` and the other aggregate subqueries documented for `where` returned no rows on MongoDB, because the subquery was compared as an object instead of being run (issue https://github.com/apache/grails-core/issues/16809[#16809]). MongoDB now runs the subquery first and compares with its result: `==`, `!=`, `>`, `>=`, `<` and `<=` against `avg`, `max`, `min` and `sum`, and `inList` / `notIn` against a subquery that selects a property. A `!=` against a subquery returned every row when the subquery returned none, and `notIn` threw `Queries of type NotIn are not supported`. A comparison against a subquery that returns more than one row, and the `exists`, `notExists`, `all`, `some`, `count`, `countDistinct` and `groupProperty` forms, and a subquery that selects more than one value per row, now throw an `InvalidDataAccessResourceUsageException` that names the form, and so does `inList` or `notIn` against a subquery for an embedded property, which returned the wrong rows, and a comparison other than `==` of an embedded property with a subquery. `inList` and `notIn` against a subquery leave out a row that has no value for the property, as SQL does.
