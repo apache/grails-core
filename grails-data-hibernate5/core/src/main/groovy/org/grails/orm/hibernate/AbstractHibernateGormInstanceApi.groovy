@@ -280,7 +280,8 @@ abstract class AbstractHibernateGormInstanceApi<D> extends GormInstanceApi<D> {
         boolean changedWithoutNames = changed.isEmpty() && target instanceof DirtyCheckable &&
                 ((DirtyCheckable) target).hasChanged()
         hibernateTemplate.execute { Session session ->
-            SessionImplementor implementor = (SessionImplementor) session
+            // the native session behind the one that is bound: a forwarding session need not be a SessionImplementor itself
+            SessionImplementor implementor = session.unwrap(SessionImplementor)
             EntityPersister persister = implementor.getEntityPersister(target.getClass().name, target)
             Serializable targetId = persister.getIdentifier(target, implementor)
             // another instance with the id of one the session already manages, whose insert may still be pending: merge
@@ -295,7 +296,7 @@ abstract class AbstractHibernateGormInstanceApi<D> extends GormInstanceApi<D> {
             Object merged = session.merge(target)
             // an interceptor that says the instance is not transient sends merge down the detached path, which finds
             // no row and inserts one: the entry of the merged instance says that it does not exist in the database yet
-            EntityEntry mergedEntry = ((SessionImplementor) session).persistenceContext.getEntry(merged)
+            EntityEntry mergedEntry = implementor.persistenceContext.getEntry(merged)
             boolean inserted = !alreadyManaged && (transientBefore || (mergedEntry != null && !mergedEntry.existsInDatabase))
             if (!inserted && merged instanceof DirtyCheckable && !merged.is(target)) {
                 DirtyCheckable mergedState = (DirtyCheckable) merged
