@@ -101,6 +101,31 @@ class FetchJoinToOneSpec extends GrailsDataTckSpec<GrailsDataHibernate5TckManage
     }
 
     @Unroll
+    void "a call that locks the rows does not add the mapped fetch join, so the lock stays on the flights alone: #args"() {
+        when: 'a locking query selects only from the table of the entity, as it does without the mapping'
+        List<FjFlight> flights = FjFlight.withTransaction { FjFlight.list(args + [lock: true]) }
+
+        then: 'the association is not fetched with the rows'
+        flights.size() == expected
+        flights.every { !Hibernate.isInitialized(it.destination) }
+
+        where:
+        args                                 | expected
+        [:]                                  | 3
+        [max: 2, sort: 'number']             | 2
+        [max: 2, offset: 1, sort: 'number']  | 2
+    }
+
+    void "findAll with lock keeps the association of the mapping out of the statement"() {
+        when:
+        List<FjFlight> flights = FjFlight.withTransaction { FjFlight.findAll([lock: true]) }
+
+        then:
+        flights.size() == 3
+        flights.every { !Hibernate.isInitialized(it.destination) }
+    }
+
+    @Unroll
     void "a sort by a join-mapped association leaves out a flight without it, with fetch #fetched"() {
         given: 'F4 has no destination'
         moreFlights()

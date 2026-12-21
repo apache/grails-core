@@ -260,7 +260,9 @@ public class GrailsHibernateQueryUtils {
         }
         // after the sort, so that a sort never goes through this left fetch, which would keep rows that the sort's
         // own join leaves out
-        if (useDefaultMapping && entity.getJavaClass().equals(query.getResultType())) {
+        // a locking query is left as it is: its lock covers every table it selects from, and PostgreSQL refuses it on the
+        // nullable side of an outer join
+        if (useDefaultMapping && entity.getJavaClass().equals(query.getResultType()) && !ClassUtils.getBooleanFromMap(DynamicFinder.ARGUMENT_LOCK, argMap)) {
             fetchJoinMappedToOneAssociations(entity, queryRoot, fetchObj instanceof Map ? ((Map) fetchObj).keySet() : Collections.emptySet());
         }
         return deferred;
