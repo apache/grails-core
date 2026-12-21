@@ -126,6 +126,37 @@ class FetchJoinToOneSpec extends GrailsDataTckSpec<GrailsDataHibernate5TckManage
     }
 
     @Unroll
+    void "the rows of a #route with lock #lock and #detail are locked as asked and the mapped fetch join follows the lock"() {
+        when:
+        List<FjFlight> flights = FjFlight.withTransaction { readFlights(route, args + [lock: lock]) }
+
+        then: 'the association of the mapping is fetched with the rows unless the rows are locked'
+        flights.size() == expected
+        flights.every { Hibernate.isInitialized(it.destination) == !lock }
+
+        where:
+        route     | lock  | detail          | args                                 || expected
+        'list'    | false | 'no paging'     | [:]                                  || 3
+        'list'    | false | 'a page'        | [max: 2, sort: 'number']             || 2
+        'findAll' | false | 'no paging'     | [:]                                  || 3
+        'findAll' | true  | 'no paging'     | [:]                                  || 3
+    }
+
+    void "a locking list that names another association to fetch with a join still fetches that one"() {
+        when:
+        List<FjFlight> flights = FjFlight.withTransaction { FjFlight.list([lock: true, fetch: [origin: 'join']]) }
+
+        then: 'the argument of the call is honoured, the mapped association is left out'
+        flights.size() == 3
+        flights.every { Hibernate.isInitialized(it.origin) }
+        flights.every { !Hibernate.isInitialized(it.destination) }
+    }
+
+    private static List readFlights(String route, Map args) {
+        route == 'list' ? FjFlight.list(args) : FjFlight.findAll(args)
+    }
+
+    @Unroll
     void "a sort by a join-mapped association leaves out a flight without it, with fetch #fetched"() {
         given: 'F4 has no destination'
         moreFlights()
