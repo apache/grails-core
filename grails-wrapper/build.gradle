@@ -69,6 +69,27 @@ jarTask.configure { Jar it ->
     }
 }
 
+/**
+ * Hands the wrapper jar to the specs that run the wrapper as its users do, in a JVM of its own.
+ */
+abstract class WrapperJarArgument implements CommandLineArgumentProvider {
+
+    @InputFile
+    @PathSensitive(PathSensitivity.NONE)
+    abstract RegularFileProperty getJar()
+
+    @Override
+    Iterable<String> asArguments() {
+        ["-DgrailsWrapperJar=${jar.get().asFile.absolutePath}".toString()]
+    }
+}
+
+def wrapperJarArgument = objects.newInstance(WrapperJarArgument)
+wrapperJarArgument.jar.set(jarTask.flatMap { it.archiveFile })
+tasks.named('test', Test).configure { Test it ->
+    it.jvmArgumentProviders.add(wrapperJarArgument)
+}
+
 TaskProvider<CreateStartScripts> startScripts = tasks.register('createStartScripts', CreateStartScripts)
 startScripts.configure { CreateStartScripts t ->
     t.outputDir = layout.buildDirectory.dir('generated-scripts').get().asFile
