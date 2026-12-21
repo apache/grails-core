@@ -587,4 +587,25 @@ class NestedAliasPathSubqueryHibernateSpec extends GrailsDataTckSpec<GrailsDataH
         'findAllByName'    | ['Arsenal First Team'] | []
         'findAllByNameLike' | ['%']                | ['United First Team', 'United Reserves']
     }
+
+    void "a dynamic finder on a query with a correlated exists inside #block keeps the correlation and the other criterion: #finder"() {
+        when:
+        def teams = Team.where {
+            def t = Team
+            "$block" {
+                exists(Club.where { t.club.id == id && name == 'Manchester United' }.property('id'))
+                eq('name', other)
+            }
+        }."$finder"(*args)
+
+        then:
+        teams*.name.sort() == expected
+
+        where:
+        block | other                | finder              | args                 || expected
+        'or'  | 'Arsenal First Team' | 'findAllByNameLike' | ['%']                || ['Arsenal First Team', 'United First Team', 'United Reserves']
+        'or'  | 'Arsenal First Team' | 'findAllByName'     | ['Arsenal First Team'] || ['Arsenal First Team']
+        'and' | 'United Reserves'    | 'findAllByNameLike' | ['%']                || ['United Reserves']
+        'and' | 'United Reserves'    | 'findAllByName'     | ['United First Team'] || []
+    }
 }

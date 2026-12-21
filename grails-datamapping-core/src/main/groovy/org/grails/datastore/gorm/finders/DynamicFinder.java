@@ -600,8 +600,15 @@ public abstract class DynamicFinder extends AbstractFinder implements QueryBuild
         if (detachedCriteria == null || detachedCriteria.getAlias() == null || !detachedCriteria.getFetchStrategies().isEmpty()) {
             return false;
         }
-        for (Object criterion : detachedCriteria.getCriteria()) {
+        return holdsExists(detachedCriteria.getCriteria());
+    }
+
+    private static boolean holdsExists(List<?> criteria) {
+        for (Object criterion : criteria) {
             if (criterion instanceof Query.Exists || criterion instanceof Query.NotExists) {
+                return true;
+            }
+            if (criterion instanceof Query.Junction && holdsExists(((Query.Junction) criterion).getCriteria())) {
                 return true;
             }
         }
