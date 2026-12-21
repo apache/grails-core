@@ -525,14 +525,15 @@ class GrailsWebDataBinderSpec extends Specification implements DataTest {
     }
 
     /**
-     * The elements that a name with two indexers can build, by the type that the container declares, and what binds next to it:
-     * a map or an Object takes the entries as a map, a class of the application is bound property by property, a raw container
-     * takes the map, and a String or a List cannot be built from them, so the name is left out as it was before several indexers
-     * were grouped and the other field still binds.
+     * The elements that a name with two indexers can build, by the container and the type that it declares, and what binds next
+     * to it: only a list takes them. A list that is not generic or that holds maps or Objects takes the entries as a map, a list
+     * of a class of the application is bound property by property, and a String or a List cannot be built from them. A map, a
+     * set or an array keeps the names as they were before several indexers were grouped: they are left out, and the other field
+     * still binds.
      */
     private static final Map<String, String> ELEMENT_KINDS = [
-            mapOfMaps: 'map', mapOfObjects: 'map', rawMap: 'map', listOfMaps: 'map', rawList: 'map',
-            mapOfBeans: 'bean', listOfBeans: 'bean',
+            listOfMaps: 'map', rawList: 'map', listOfBeans: 'bean',
+            mapOfMaps: 'left out', mapOfObjects: 'left out', rawMap: 'left out', mapOfBeans: 'left out',
             mapOfLists: 'left out', mapOfStrings: 'left out', listOfLists: 'left out'].asImmutable()
 
     private static List elementTypeRows() {
@@ -587,29 +588,26 @@ class GrailsWebDataBinderSpec extends Specification implements DataTest {
         holder.name == 'changed'
     }
 
-    void 'A name with two indexers whose write the held #kind refuses is an error of the object, and the other field still binds'() {
+    void 'A name with two indexers into a held #kind keeps what it holds, as before several indexers were grouped, and the other field binds'() {
         given:
         def holder = new IndexerHeldHolder(columns: columns, rows: rows, name: 'n')
 
         when:
         binder.bind(holder, new SimpleMapDataBindingSource([(property): 'new', name: 'changed']))
 
-        then: 'what the object holds is as it was, and the field next to it was bound'
+        then: 'what the object holds is as it was, nothing is an error of the object, and the field next to it was bound'
         holder.columns == expectedColumns
         holder.rows == expectedRows
         holder.name == 'changed'
-
-        and: 'the refused write is an error of the object, with the value that was supplied'
-        holder.errors.fieldErrorCount == 1
-        holder.errors.getFieldError(property).rejectedValue == 'new'
+        !holder.errors.hasErrors()
 
         where:
-        kind  | property           | columns                                              | rows                                          || expectedColumns      | expectedRows
-        'map'  | 'columns[0][data]' | [Collections.unmodifiableMap([data: 'old'])]         | null                                          || [[data: 'old']]      | null
-        'list' | 'rows[0][0]'       | null                                                 | [Collections.unmodifiableList(['old'])]       || null                 | [['old']]
+        kind   | property           | columns                                      | rows                                    || expectedColumns | expectedRows
+        'map'  | 'columns[0][data]' | [Collections.unmodifiableMap([data: 'old'])] | null                                    || [[data: 'old']] | null
+        'list' | 'rows[0][0]'       | null                                         | [Collections.unmodifiableList(['old'])] || null            | [['old']]
     }
 
-    void 'A listener registered for Map is asked about a write into a held map that a name with two indexers makes, and can veto it'() {
+    void 'A listener registered for Map is not asked about a name with two indexers into a held map, which keeps what it holds'() {
         given:
         def asked = []
         def listener = new DataBindingListenerAdapter() {
@@ -619,7 +617,7 @@ class GrailsWebDataBinderSpec extends Specification implements DataTest {
 
             Boolean beforeBinding(Object target, String propertyName, Object value, Object errors) {
                 asked << propertyName
-                propertyName != 'data'
+                true
             }
         }
         binder.setDataBindingListeners([listener] as DataBindingListener[])
@@ -628,16 +626,17 @@ class GrailsWebDataBinderSpec extends Specification implements DataTest {
         when:
         binder.bind(holder, new SimpleMapDataBindingSource(['columns[0][data]': 'new', 'columns[0][other]': 'new', name: 'changed']))
 
-        then: 'the key the listener vetoes is as it was, the other key and the field of the object are written'
-        holder.columns == [[data: 'old', other: 'new']]
+        then: 'the held map is as it was, the field of the object is written and the listener was asked about no key of the map'
+        holder.columns == [[data: 'old', other: 'old']]
         holder.name == 'changed'
-        asked == ['data', 'other']
+        !asked.contains('data')
+        !asked.contains('other')
 
         cleanup:
         binder.listeners.remove(listener)
     }
 
-    void 'A listener registered for the class of the object is not asked about a write into a map the object holds'() {
+    void 'A listener registered for the class of the object is asked about the object only when a name with two indexers names a held map'() {
         given:
         def targets = []
         def listener = new DataBindingListenerAdapter() {
@@ -656,8 +655,9 @@ class GrailsWebDataBinderSpec extends Specification implements DataTest {
         when:
         binder.bind(holder, new SimpleMapDataBindingSource(['columns[0][data]': 'new', name: 'changed']))
 
-        then: 'the write was made, and the listener was asked about the object only, never with the map as the target'
-        holder.columns == [[data: 'new']]
+        then: 'the held map is as it was, and the listener was asked about the object only, never with the map as the target'
+        holder.columns == [[data: 'old']]
+        holder.name == 'changed'
         !targets.isEmpty()
         targets.every { it.is(holder) }
 
@@ -666,7 +666,7 @@ class GrailsWebDataBinderSpec extends Specification implements DataTest {
     }
 
     @Issue('https://github.com/apache/grails-core/issues/15064')
-    void 'A supplied object keeps the binding constraints of its own class when its entries are bound'() {
+    void 'A supplied object is not written into by a name with two indexers, which keeps its names as before'() {
         given:
         def entry = new IndexerEntry(name: 'Uno')
         def holder = new IndexerEntries()
@@ -675,10 +675,26 @@ class GrailsWebDataBinderSpec extends Specification implements DataTest {
         binder.bind(holder, new SimpleMapDataBindingSource([
             'entries[0]': entry, 'entries[0][name]': 'Dos', 'entries[0][verified]': true]))
 
-        then: 'the bindable property is bound, and the one the class keeps out of binding is not'
+        then: 'the object that was supplied is kept as it was, with the property that its class keeps out of binding unset'
         holder.entries[0].is(entry)
-        entry.name == 'Dos'
+        entry.name == 'Uno'
         !entry.verified
+    }
+
+    @Issue('https://github.com/apache/grails-core/issues/15064')
+    void 'The quoted and the unquoted spelling of the same list index make one element, and both entries bind'() {
+        given:
+        def holder = new IndexedElementTypes()
+
+        when:
+        binder.bind(holder, new SimpleMapDataBindingSource(["listOfBeans['0'][data]": 'x', 'listOfBeans[0][more]': 'y', other: 'o']))
+
+        then:
+        holder.listOfBeans.size() == 1
+        holder.listOfBeans[0] instanceof IndexedElementBean
+        holder.listOfBeans[0].data == 'x'
+        holder.listOfBeans[0].more == 'y'
+        holder.other == 'o'
     }
 
     void 'Test bindable'() {
