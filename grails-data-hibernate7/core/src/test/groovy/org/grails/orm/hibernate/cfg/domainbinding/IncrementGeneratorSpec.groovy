@@ -36,7 +36,11 @@ import org.hibernate.mapping.Value
 class IncrementGeneratorSpec extends HibernateGormDatastoreSpec {
 
     void setupSpec() {
-        manager.registerDomainClasses(EntityWithIncrement)
+        manager.registerDomainClasses(
+                EntityWithIncrement,
+                IncrementVehicle,
+                IncrementRover,
+                IncrementSpaceship)
     }
 
     @Rollback
@@ -49,6 +53,22 @@ class IncrementGeneratorSpec extends HibernateGormDatastoreSpec {
         entity1.id != null
         entity2.id != null
         entity2.id > entity1.id
+    }
+
+    @Rollback
+    void "increment generator uses every concrete table in a table-per-concrete-class hierarchy"() {
+        given:
+        sessionFactory.currentSession.createNativeMutationQuery('''
+            insert into increment_rover (vehicle_pk, version, name)
+            values (40, 0, 'seed rover')
+        ''').executeUpdate()
+
+        when:
+        IncrementSpaceship spaceship = new IncrementSpaceship(name: 'Heart of Gold').save(flush: true)
+
+        then:
+        spaceship.id == 41L
+        IncrementSpaceship.get(41L).name == 'Heart of Gold'
     }
 
     /**
@@ -145,6 +165,32 @@ class EntityWithIncrement {
     String name
     static mapping = {
         id generator: 'increment'
+    }
+}
+
+@Entity
+abstract class IncrementVehicle {
+    Long id
+    String name
+
+    static mapping = {
+        table 'increment_vehicle'
+        tablePerConcreteClass true
+        id generator: 'INCREMENT', column: 'vehicle_pk'
+    }
+}
+
+@Entity
+class IncrementRover extends IncrementVehicle {
+    static mapping = {
+        table 'increment_rover'
+    }
+}
+
+@Entity
+class IncrementSpaceship extends IncrementVehicle {
+    static mapping = {
+        table 'increment_spaceship'
     }
 }
 
