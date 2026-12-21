@@ -30,6 +30,7 @@ import grails.gorm.services.Service
 import grails.gorm.services.Where
 import grails.gorm.transactions.Transactional
 
+import org.grails.datastore.mapping.query.Restrictions
 import org.grails.orm.hibernate.HibernateDatastore
 
 /**
@@ -200,6 +201,21 @@ class WhereServiceAggregateSpec extends Specification {
         local        | call
         '$subquery'  | { WsaReadingService s -> s.aboveAverageAndBodyLocal() }
         'threshold'  | { WsaReadingService s -> s.aboveAverageAndThreshold() }
+    }
+
+    void "a criterion added with add to the criteria of an of block is applied inside the aggregate: #name"() {
+        expect: 'the average of 1, 2, 3 and 4 is 2.5, so the quantities below it are 1 and 2; the average of all five would be 4'
+        found(query(service)) == [1, 2]
+
+        where:
+        name                         | query
+        'a data service @Where'      | { WsaReadingService s -> s.belowAverageOfCriterionAdded() }
+        'a where query'              | { WsaReadingService s -> new WsaReadingFinder().belowAverageOfCriterionAdded() }
+    }
+
+    void "a criteria call in a closure that an of block passes to another method stays on the criteria"() {
+        expect: 'the average of 1, 2, 3 and 4 is 2.5'
+        found(new WsaDynamicFinder().aboveAverageOfCriteriaCallInHelperClosure()) == [3, 4, 10]
     }
 
     void "an aggregate over an of block that declares a parameter keeps the parameter: #name"() {
@@ -374,6 +390,10 @@ class WsaReadingFinder {
         WsaReading.where { qty > avg(qty).of { qty < $subquery } }.list()
     }
 
+    List<WsaReading> belowAverageOfCriterionAdded() {
+        WsaReading.where { qty < avg(qty).of { add(Restrictions.lt('qty', 10)) } }.list()
+    }
+
     List<WsaReading> aboveAverageOfBelowTenWithIt() {
         WsaReading.where { qty > avg(qty).of { it.lt('qty', 10) } }.list()
     }
@@ -424,6 +444,9 @@ interface WsaReadingService {
     @Where({ qty > avg(qty).of { not { eq('qty', 10) } } })
     List<WsaReading> aboveAverageOfCriteriaNegation()
 
+    @Where({ qty < avg(qty).of { add(Restrictions.lt('qty', 10)) } })
+    List<WsaReading> belowAverageOfCriterionAdded()
+
     @Where({ qty == max(qty) })
     List<WsaReading> theMaximum()
 
@@ -465,4 +488,15 @@ interface WsaReadingService {
         qty > avg(qty)
     })
     List<WsaReading> aboveAverageWithLoopVariable()
+}
+
+/**
+ * Not statically compiled: the receiver of the criteria call in the helper closure is only known at run time.
+ */
+@Transactional
+class WsaDynamicFinder {
+
+    List<WsaReading> aboveAverageOfCriteriaCallInHelperClosure() {
+        WsaReading.where { qty > avg(qty).of { 10.with { n -> lt('qty', n) } } }.list()
+    }
 }

@@ -24,6 +24,7 @@ import grails.gorm.services.Service
 import grails.gorm.services.Where
 import org.apache.grails.data.mongo.core.GrailsDataMongoTckManager
 import org.apache.grails.data.testing.tck.base.GrailsDataTckSpec
+import org.grails.datastore.mapping.query.Restrictions
 
 /**
  * A comparison with an aggregate of the entity in the {@code @Where} of a data service returns what the same {@code where}
@@ -79,6 +80,20 @@ class WhereServiceAggregateMongoSpec extends GrailsDataTckSpec<GrailsDataMongoTc
         WsamReading.list()*.qty == [10]
     }
 
+    void "a data service @Where applies a criterion that the of block adds with add inside the aggregate, and a delete keeps the other rows"() {
+        given:
+        WsamReadingService service = seed()
+
+        expect: 'the average of 1, 2, 3 and 4 is 2.5, and the average of all five would be 4'
+        service.belowAverageOfAdded()*.qty.sort() == [1, 2]
+
+        when:
+        service.deleteBelowAverageOfAdded()
+
+        then:
+        WsamReading.list()*.qty.sort() == [3, 4, 10]
+    }
+
     void "a data service @Where compares with the average of the instances that an of block keeps"() {
         given:
         WsamReadingService service = seed()
@@ -111,4 +126,10 @@ interface WsamReadingService {
 
     @Where({ qty > avg(qty).of { qty < 10 } })
     List<WsamReading> aboveAverageOfBelowTen()
+
+    @Where({ qty < avg(qty).of { add(Restrictions.lt('qty', 10)) } })
+    List<WsamReading> belowAverageOfAdded()
+
+    @Where({ qty < avg(qty).of { add(Restrictions.lt('qty', 10)) } })
+    void deleteBelowAverageOfAdded()
 }

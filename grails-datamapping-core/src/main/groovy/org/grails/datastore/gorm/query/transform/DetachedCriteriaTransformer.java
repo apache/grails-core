@@ -33,6 +33,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.stream.Collectors;
+import java.util.stream.Stream;
 
 import org.codehaus.groovy.ast.ASTNode;
 import org.codehaus.groovy.ast.ClassCodeVisitorSupport;
@@ -61,6 +62,7 @@ import org.codehaus.groovy.ast.expr.NotExpression;
 import org.codehaus.groovy.ast.expr.PropertyExpression;
 import org.codehaus.groovy.ast.expr.RangeExpression;
 import org.codehaus.groovy.ast.expr.StaticMethodCallExpression;
+import org.codehaus.groovy.ast.expr.TupleExpression;
 import org.codehaus.groovy.ast.expr.VariableExpression;
 import org.codehaus.groovy.ast.stmt.BlockStatement;
 import org.codehaus.groovy.ast.stmt.CaseStatement;
@@ -80,6 +82,7 @@ import org.codehaus.groovy.syntax.Types;
 import org.codehaus.groovy.transform.trait.Traits;
 
 import grails.gorm.DetachedCriteria;
+import org.grails.datastore.gorm.query.criteria.AbstractDetachedCriteria;
 import org.grails.datastore.gorm.transform.AstPropertyResolveUtils;
 import org.grails.datastore.mapping.query.Query;
 import org.grails.datastore.mapping.query.api.Criteria;
@@ -1597,10 +1600,15 @@ public class DetachedCriteriaTransformer extends ClassCodeVisitorSupport {
      * application wrote, a this included, is left as it is.
      */
     private static final class CriteriaCallReceiver extends CodeVisitorSupport {
-        private static final Set<String> CRITERIA_METHODS = Arrays.stream(Criteria.class.getMethods())
+        // the methods of a criteria, with those that only the criteria built for a subquery declares, such as add(Criterion)
+        private static final Set<String> CRITERIA_METHODS = Stream.concat(Arrays.stream(Criteria.class.getMethods()),
+                        Arrays.stream(AbstractDetachedCriteria.class.getMethods()))
                 .map(Method::getName).collect(Collectors.toSet());
 
         private final Set<Expression> generatedReceivers;
+
+        /** The closures, around the call being visited, that the application handed to a method that is not of the criteria. */
+        private int foreignClosures;
 
         private CriteriaCallReceiver(Set<Expression> generatedReceivers) {
             this.generatedReceivers = generatedReceivers;
@@ -1609,12 +1617,31 @@ public class DetachedCriteriaTransformer extends ClassCodeVisitorSupport {
         @Override
         public void visitMethodCallExpression(MethodCallExpression call) {
             Expression receiver = call.getObjectExpression();
-            if (generatedReceivers.contains(receiver) || (call.isImplicitThis() && CRITERIA_METHODS.contains(call.getMethodAsString()))) {
+            boolean handsClosuresToAnother = !call.isImplicitThis() && !generatedReceivers.contains(receiver) &&
+                    !(receiver instanceof VariableExpression && ((VariableExpression) receiver).isThisExpression());
+            // a closure that was handed to another method, as in 10.with { lt('qty', it) }, has that method's delegate: a call the
+            // application wrote in it is left to the lookup of the closure, which reaches the criteria through its owners
+            boolean criteriaCall = foreignClosures == 0 && call.isImplicitThis() && CRITERIA_METHODS.contains(call.getMethodAsString());
+            if (generatedReceivers.contains(receiver) || criteriaCall) {
                 // getDelegate() is a call on the closure, so a variable of the application named delegate cannot take its place
                 call.setObjectExpression(new MethodCallExpression(new VariableExpression("this"), "getDelegate", new ArgumentListExpression()));
                 call.setImplicitThis(false);
             }
-            super.visitMethodCallExpression(call);
+            receiver.visit(this);
+            call.getMethod().visit(this);
+            for (Expression argument : ((TupleExpression) call.getArguments()).getExpressions()) {
+                boolean foreign = handsClosuresToAnother && argument instanceof ClosureExpression;
+                if (foreign) {
+                    foreignClosures++;
+                }
+                try {
+                    argument.visit(this);
+                } finally {
+                    if (foreign) {
+                        foreignClosures--;
+                    }
+                }
+            }
         }
     }
 

@@ -27,6 +27,7 @@ import grails.gorm.annotation.Entity
 import grails.gorm.services.Service
 import grails.gorm.services.Where
 
+import org.grails.datastore.mapping.query.Restrictions
 import org.grails.datastore.mapping.simple.SimpleMapDatastore
 
 /**
@@ -66,6 +67,17 @@ class WhereAggregateOfBlockNamesSpec extends Specification {
         'a block with an empty parameter list'              | { WhereAggregateOfBlockNamesSpec s -> WaobReading.where { qty > avg(qty).of { -> qty < 10 } } }
     }
 
+    void "a data service @Where applies a criterion that the block of of adds with add inside the aggregate"() {
+        expect: 'the average of 1, 2, 3 and 4 is 2.5, and the average of all five would be 4'
+        service.belowAverageOfAdded()*.qty.sort() == [1, 2]
+
+        when:
+        service.deleteBelowAverageOfAdded()
+
+        then: 'the rows below 2.5 are deleted and the rest stay'
+        WaobReading.list()*.qty.sort() == [3, 4, 10]
+    }
+
     void "a data service @Where with of runs when the body has a loop variable named like the generated parameter"() {
         expect:
         service.loopVariable()*.qty == [10]
@@ -90,4 +102,10 @@ interface WaobReadingService {
 
     @Where({ qty > avg(qty).of { qty < 10 } })
     List<WaobReading> ofBlock()
+
+    @Where({ qty < avg(qty).of { add(Restrictions.lt('qty', 10)) } })
+    List<WaobReading> belowAverageOfAdded()
+
+    @Where({ qty < avg(qty).of { add(Restrictions.lt('qty', 10)) } })
+    void deleteBelowAverageOfAdded()
 }
