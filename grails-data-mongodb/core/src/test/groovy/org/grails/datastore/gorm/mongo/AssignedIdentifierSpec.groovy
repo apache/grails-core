@@ -33,7 +33,7 @@ import spock.lang.Unroll
  */
 class AssignedIdentifierSpec extends GrailsDataTckSpec<GrailsDataMongoTckManager> {
     void setupSpec() {
-        manager.domainClasses.addAll([River, Lake, Volcano, Delta])
+        manager.domainClasses.addAll([River, Lake, Volcano, Delta, Peak])
     }
 
     void "Test that entities can be saved, retrieved and updated with assigned ids"() {
@@ -365,6 +365,42 @@ class AssignedIdentifierSpec extends GrailsDataTckSpec<GrailsDataMongoTckManager
         how = 'loaded'
     }
 
+    @Issue('https://github.com/apache/grails-core/issues/14511')
+    @Unroll
+    void "Test that a #how instance with a Long assigned id is updated after the session was cleared, and inserted again when its row was removed"() {
+        given:
+        def peak = new Peak(id: 8848L, country: 'Nepal')
+        peak.save flush: true
+        manager.session.clear()
+        if (how == 'loaded') {
+            peak = Peak.get(8848L)
+            manager.session.clear()
+        }
+
+        when: "the detached instance is saved with a change"
+        peak.country = 'China'
+        peak.save flush: true
+        manager.session.clear()
+
+        then: "the row is updated"
+        Peak.count() == 1
+        Peak.get(8848L).country == 'China'
+
+        when: "its row is removed behind its back and it is saved again"
+        new DetachedCriteria(Peak).build { eq 'id', 8848L }.deleteAll()
+        manager.session.clear()
+        peak.country = 'Tibet'
+        peak.save flush: true
+        manager.session.clear()
+
+        then: "the row is stored again"
+        Peak.count() == 1
+        Peak.get(8848L).country == 'Tibet'
+
+        where:
+        how << ['loaded', 'inserted']
+    }
+
     @Issue("GPMONGODB-170")
     void "Test that assigned identifiers work with the constructor"() {
         when: "An entity is saved with an assigned id"
@@ -447,5 +483,16 @@ class Delta {
     static mapping = {
         id generator: 'assigned'
         version false
+    }
+}
+
+@Entity
+class Peak {
+
+    Long id
+    String country
+
+    static mapping = {
+        id generator: 'assigned'
     }
 }
