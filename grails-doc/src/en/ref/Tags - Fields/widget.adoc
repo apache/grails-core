@@ -60,7 +60,7 @@ The `constraints` in the bean alter this in these cases:
 [cols="1,2"]
 |====
 |*`constraint`*|*Affects the rendered widget*
-|`scale`|Sets the `step` attribute on the input field, such as `step="0.01"` for a scale of 2 or `step="1"` for a scale of 0, unless an explicit `step` attribute is supplied. When the effective HTML step base (`min`, or `value` when `min` is absent) is not a multiple of the scale step (for example `scale: 2` with `min: 0.005` or `value: 0.005`), or when the scale step would underflow to zero in HTML floating-point parsing (`scale > 323`), falls back to `step="any"` on `number` and `range` inputs so valid scaled values are not rejected as a step mismatch
+|`scale`|Sets the `step` attribute on the input field, such as `step="0.01"` for a scale of 2 or `step="1"` for a scale of 0, unless an explicit `step` attribute is supplied. When `min` or `value` is not a multiple of the scale step (for example `scale: 2` with `min: 0.005`, `value: 0.005`, or `min: 0` and `value: 0.005`), or when `scale > 15` (a conservative cutoff safely below browsers' 18-digit decimal step parser limit, where higher scales parse as zero and fall back to step 1), falls back to `step="any"` on `number` and `range` inputs so valid scaled values and existing values are not rejected as a step mismatch
 |`min`|Set the `min` attribute on the input field
 |`max`|Set the `max` attribute on the input field
 |====
