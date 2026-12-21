@@ -80,6 +80,48 @@ class SbomPluginSpec extends Specification {
         licenses['apache-licensed']*.license*.id == ['Apache-2.0']
     }
 
+    void 'the license mapping gives JLine the 3-clause BSD license and a license name without an SPDX id its license'() {
+        given: 'a library that depends on JLine 2 and 3 and on the javax annotation API'
+        publishModule('jline', 'jline', '2.14.6', 'The BSD License')
+        publishModule('org.jline', 'jline', '3.23.0', 'The BSD License')
+        publishModule('javax.annotation', 'javax.annotation-api', '1.3.2', 'CDDL + GPLv2 with classpath exception')
+        new File(projectDir, 'settings.gradle').text = "rootProject.name = 'library'"
+        new File(projectDir, 'gradle.properties').text = 'projectVersion=1.0.0'
+        new File(projectDir, 'build.gradle').text = '''
+            plugins {
+                id 'java-library'
+                id 'org.apache.grails.buildsrc.sbom'
+            }
+
+            repositories {
+                maven {
+                    url = uri('repo')
+                }
+            }
+
+            dependencies {
+                implementation 'jline:jline:2.14.6'
+                implementation 'org.jline:jline:3.23.0'
+                implementation 'javax.annotation:javax.annotation-api:1.3.2'
+            }
+        '''
+
+        when: 'the sbom is built'
+        GradleRunner.create()
+                .withProjectDir(projectDir)
+                .withArguments('cyclonedxBom', '--offline', '--stacktrace')
+                .withPluginClasspath()
+                .build()
+        final licenses = licensesByModule(new File(projectDir, 'build/library-1.0.0-sbom.json').text)
+
+        then: 'both JLine versions have the 3-clause BSD license'
+        licenses['jline:jline'] == [[license: [id: 'BSD-3-Clause', url: 'https://opensource.org/license/bsd-3-clause/']]]
+        licenses['org.jline:jline'] == [[license: [id: 'BSD-3-Clause', url: 'https://opensource.org/license/bsd-3-clause/']]]
+
+        and: 'the javax annotation API has the CDDL 1.0, which its jar carries'
+        licenses['javax.annotation:javax.annotation-api'] == [[license: [id: 'CDDL-1.0', url: 'https://opensource.org/license/cddl-1-0/']]]
+    }
+
     private void publishModule(String group, String name, String version, String licenseName) {
         final moduleDir = new File(projectDir, "repo/${group.replace('.', '/')}/$name/$version")
         moduleDir.mkdirs()
@@ -102,5 +144,10 @@ class SbomPluginSpec extends Specification {
     private static Map<String, List<Map>> licensesByName(String sbom) {
         final components = (new JsonSlurper().parseText(sbom) as Map).components as List<Map>
         components.collectEntries { [(it.name): it.licenses] }
+    }
+
+    private static Map<String, List<Map>> licensesByModule(String sbom) {
+        final components = (new JsonSlurper().parseText(sbom) as Map).components as List<Map>
+        components.collectEntries { [("${it.group}:${it.name}" as String): it.licenses] }
     }
 }
