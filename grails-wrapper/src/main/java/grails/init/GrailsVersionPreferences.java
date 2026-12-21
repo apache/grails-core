@@ -20,18 +20,20 @@ import java.io.File;
 import java.io.FileInputStream;
 import java.io.InputStream;
 import java.util.Arrays;
+import java.util.Comparator;
 import java.util.LinkedHashSet;
 import java.util.List;
-import java.util.Objects;
 import java.util.Properties;
-import java.util.regex.Matcher;
-import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 
+import org.apache.grails.version.GrailsReleaseType;
+import org.apache.grails.version.GrailsVersion;
+
 /**
- * Assists in parsing grails versions and sorting them by priority
+ * Reads which Grails version the wrapper should run, and which release types it may update to, from the project
+ * and the environment.
  */
-public class GrailsVersion implements Comparable<GrailsVersion> {
+public final class GrailsVersionPreferences {
 
     /** Environment variable honoured outside a Grails project to pin the wrapper to a specific version. */
     public static final String PREFERRED_GRAILS_VERSION_ENV = "PREFERRED_GRAILS_VERSION";
@@ -42,56 +44,13 @@ public class GrailsVersion implements Comparable<GrailsVersion> {
     /** Property key read from {@code gradle.properties} to pin the wrapper to a specific version inside a project. */
     public static final String GRAILS_VERSION_PROPERTY = "grailsVersion";
 
-    private static final Pattern VERSION_PATTERN = Pattern.compile("^(\\d+)[.](\\d+)[.](\\d+)-?(.*)$");
-
-    private static final Pattern RC = Pattern.compile("^RC(\\d+)$");
-    private static final Pattern MILESTONE = Pattern.compile("^M(\\d+)$");
-    private static final Pattern SNAPSHOT = Pattern.compile("^SNAPSHOT$");
-
-    public final String version;
-    public final int major;
-    public final int minor;
-    public final int patch;
-    public final GrailsReleaseType releaseType;
-    public final Integer candidate;
-
     /**
-     * @param version the grails version number
+     * The order the wrapper ranks versions in: the newest first, by the numbers, then a release before a release
+     * candidate, a milestone and a snapshot of the same numbers, then the higher release candidate or milestone first.
      */
-    public GrailsVersion(String version) {
-        this.version = version;
+    public static final Comparator<GrailsVersion> NEWEST_FIRST = Comparator.reverseOrder();
 
-        Matcher matcher = VERSION_PATTERN.matcher(version);
-        if (!matcher.matches()) {
-            throw new IllegalArgumentException("Invalid Grails Version format: " + version);
-        }
-
-        if (matcher.groupCount() != 4) {
-            throw new IllegalArgumentException("Invalid Grails Version format: " + version);
-        }
-
-        major = Integer.parseInt(matcher.group(1));
-        minor = Integer.parseInt(matcher.group(2));
-        patch = Integer.parseInt(matcher.group(3));
-
-        String candidateString = matcher.group(4);
-
-        Matcher m;
-        if (candidateString.isEmpty()) {
-            releaseType = GrailsReleaseType.RELEASE;
-            candidate = null;
-        } else if ((m = RC.matcher(candidateString)).matches()) {
-            releaseType = GrailsReleaseType.RC;
-            candidate = Integer.parseInt(m.group(1));
-        } else if ((m = MILESTONE.matcher(candidateString)).matches()) {
-            releaseType = GrailsReleaseType.MILESTONE;
-            candidate = Integer.parseInt(m.group(1));
-        } else if (SNAPSHOT.matcher(candidateString).matches()) {
-            releaseType = GrailsReleaseType.SNAPSHOT;
-            candidate = null;
-        } else {
-            throw new IllegalArgumentException("Invalid Candidate Version: " + candidateString);
-        }
+    private GrailsVersionPreferences() {
     }
 
     public static LinkedHashSet<GrailsReleaseType> getAllowedReleaseTypes(GrailsVersion preferredVersion, GrailsWrapper wrapper) {
@@ -99,7 +58,7 @@ public class GrailsVersion implements Comparable<GrailsVersion> {
         if (raw == null || raw.trim().isEmpty()) {
             if (preferredVersion != null) {
                 //inside a grails project pull the equivalent version type or newer
-                return preferredVersion.releaseType.upTo();
+                return new LinkedHashSet<>(preferredVersion.getReleaseType().andMoreStable());
             } else {
                 String grailsVersion = wrapper.getVersion();
                 if (grailsVersion == null) {
@@ -109,9 +68,9 @@ public class GrailsVersion implements Comparable<GrailsVersion> {
                     return new LinkedHashSet<>(List.of(GrailsReleaseType.SNAPSHOT));
                 }
 
-                GrailsVersion myVersion = new GrailsVersion(grailsVersion);
-                if (myVersion.releaseType != GrailsReleaseType.RELEASE) {
-                    return new LinkedHashSet<>(myVersion.releaseType.upTo());
+                GrailsVersion myVersion = GrailsVersion.parseStrict(grailsVersion);
+                if (myVersion.getReleaseType() != GrailsReleaseType.RELEASE) {
+                    return new LinkedHashSet<>(myVersion.getReleaseType().andMoreStable());
                 }
 
                 // Only consider releases of this wrapper
@@ -171,7 +130,7 @@ public class GrailsVersion implements Comparable<GrailsVersion> {
         }
 
         try {
-            return new GrailsVersion(overrideGrailsVersion);
+            return GrailsVersion.parseStrict(overrideGrailsVersion);
         } catch (Exception e) {
             System.out.println("An invalid Grails Version [" + overrideGrailsVersion + "] was specified in " + PREFERRED_GRAILS_VERSION_ENV);
             e.printStackTrace();
@@ -206,7 +165,7 @@ public class GrailsVersion implements Comparable<GrailsVersion> {
         }
 
         try {
-            return new GrailsVersion(grailsVersion);
+            return GrailsVersion.parseStrict(grailsVersion);
         } catch (Exception e) {
             System.out.println("An invalid Grails Version [" + grailsVersion + "] was specified in gradle.properties");
             e.printStackTrace();
@@ -214,64 +173,5 @@ public class GrailsVersion implements Comparable<GrailsVersion> {
         }
 
         return null;
-    }
-
-    @Override
-    public boolean equals(Object o) {
-        if (o == null || getClass() != o.getClass()) {
-            return false;
-        }
-        GrailsVersion that = (GrailsVersion) o;
-        return Objects.equals(releaseType, that.releaseType) &&
-            Objects.equals(major, that.major) &&
-            Objects.equals(minor, that.minor) &&
-            Objects.equals(patch, that.patch) &&
-            Objects.equals(candidate, that.candidate);
-    }
-
-    @Override
-    public int hashCode() {
-        return Objects.hash(major, minor, patch);
-    }
-
-    @Override
-    public int compareTo(GrailsVersion o) {
-        if (o == null) {
-            return 1;
-        }
-
-        if (o.equals(this)) {
-            return 0;
-        }
-
-        int majorCompare = Integer.compare(o.major, this.major);
-        if (majorCompare != 0) {
-            return majorCompare;
-        }
-
-        int minorCompare = Integer.compare(o.minor, this.minor);
-        if (minorCompare != 0) {
-            return minorCompare;
-        }
-
-        int patchCompare = Integer.compare(o.patch, this.patch);
-        if (patchCompare != 0) {
-            return patchCompare;
-        }
-
-        if (releaseType != o.releaseType) {
-            return releaseType.ordinal() - o.releaseType.ordinal();
-        }
-
-        if (candidate == null) {
-            return 0;
-        }
-
-        return Integer.compare(o.candidate, this.candidate);
-    }
-
-    @Override
-    public String toString() {
-        return version;
     }
 }

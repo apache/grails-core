@@ -14,10 +14,15 @@
  *  See the License for the specific language governing permissions and
  *  limitations under the License.
  */
+import com.github.jengelman.gradle.plugins.shadow.tasks.ShadowJar
+import org.cyclonedx.gradle.CyclonedxDirectTask
+import org.gradle.api.publish.maven.tasks.GenerateMavenPom
+import org.gradle.api.publish.tasks.GenerateModuleMetadata
 
 plugins {
     id 'groovy'
     id 'distribution'
+    id 'com.gradleup.shadow'
     id 'org.apache.grails.buildsrc.properties'
     id 'org.apache.grails.buildsrc.dependency-validator'
     id 'org.apache.grails.buildsrc.compile'
@@ -38,11 +43,27 @@ ext {
     sbomProjectType = org.cyclonedx.model.Component.Type.APPLICATION.name()
 }
 
+configurations {
+    // Libraries whose classes are bundled into the wrapper jar, relocated, instead of being dependencies of it
+    bundled {
+        canBeConsumed = false
+        canBeResolved = true
+    }
+}
+
 dependencies {
-    // Intentionally no implementation dependencies to prevent bloat
+    // Intentionally no implementation dependencies to prevent bloat: the wrapper jar runs on its own, so the
+    // published wrapper has no dependencies. grails-version is compiled against and bundled into the jar.
+    compileOnly platform(project(':grails-bom'))
+    compileOnly 'org.apache.grails:grails-version'
+    bundled platform(project(':grails-bom'))
+    bundled 'org.apache.grails:grails-version'
 
     testImplementation platform(project(':grails-bom'))
+    testImplementation 'org.apache.grails:grails-version'
     testImplementation 'org.apache.groovy:groovy'
+    testImplementation 'org.apache.groovy:groovy-json'
+    testImplementation 'org.apache.groovy:groovy-xml'
     testImplementation 'org.spockframework:spock-core'
     testImplementation 'org.apache.groovy:groovy-test-junit5'
     testImplementation 'org.junit.jupiter:junit-jupiter-api'
@@ -58,19 +79,61 @@ apply {
     from rootProject.layout.projectDirectory.file('gradle/docs-config.gradle')
 }
 
-// It's surprisingly hard to generate start scripts and *not* have them nested into a bin / lib directory
-// rather than defining the application and then having to add tasks to rework it, just define a distribution and
-// create the scripts in the right location from the start
-TaskProvider<Jar> jarTask = tasks.named('jar', Jar)
-jarTask.configure { Jar it ->
+// The wrapper jar is the shadow jar: it bundles grails-version, relocated into the wrapper's own package so the
+// classes cannot clash with the grails-version the Grails CLI it starts carries. The plain jar is not built: the jar
+// task builds the shadow jar, which is published in its place and is the jar of the distribution.
+TaskProvider<ShadowJar> jarTask = tasks.named('shadowJar', ShadowJar)
+tasks.named('jar', Jar).configure { Jar it ->
+    it.enabled = false
+    it.dependsOn(jarTask)
+}
+
+// The bundled libraries are part of the wrapper jar, so its SBOM lists them next to the runtime classpath
+TaskProvider<CyclonedxDirectTask> cyclonedxDirectBomTask = tasks.named('cyclonedxDirectBom', CyclonedxDirectTask)
+cyclonedxDirectBomTask.configure { CyclonedxDirectTask it ->
+    it.includeConfigs.set(['runtimeClasspath', 'bundled'])
+}
+
+jarTask.configure { ShadowJar it ->
+    it.archiveClassifier = ''
     it.archiveFileName = "${project.name}.jar" as String
+    it.configurations = [project.configurations.bundled]
+    it.relocate('org.apache.grails.version', 'org.apache.grails.wrapper.internal.version')
+
+    // the files every jar of this build carries are added once, for the wrapper; this project's own SBOM is added below
+    it.exclude('META-INF/LICENSE', 'META-INF/NOTICE', 'META-INF/sbom.json')
+    it.from(cyclonedxDirectBomTask.flatMap { it.jsonOutput }) { CopySpec spec ->
+        spec.into('META-INF')
+        spec.rename { 'sbom.json' }
+    }
+
     it.manifest {
-        attributes 'Main-Class': project.property('startMainClass')
+        attributes(
+                'Main-Class': project.property('startMainClass'),
+                'Sbom-Location': 'META-INF/sbom.json',
+                'Sbom-Format': 'CycloneDX'
+        )
     }
 }
 
+// publish the shadow jar as the wrapper's jar, and not as an additional variant
+['apiElements', 'runtimeElements'].each { String name ->
+    configurations.named(name).configure { Configuration configuration ->
+        configuration.outgoing.artifacts.clear()
+        configuration.outgoing.artifact(jarTask)
+    }
+}
+components.named('java', AdhocComponentWithVariants).configure { AdhocComponentWithVariants component ->
+    component.withVariantsFromConfiguration(configurations.shadowRuntimeElements) { it.skip() }
+}
+
+// It's surprisingly hard to generate start scripts and *not* have them nested into a bin / lib directory
+// rather than defining the application and then having to add tasks to rework it, just define a distribution and
+// create the scripts in the right location from the start
+
 /**
- * Hands the wrapper jar to the specs that run the wrapper as its users do, in a JVM of its own.
+ * Hands the wrapper jar to the specs that run the wrapper as its users do, in a JVM of its own, and the POM and
+ * Gradle module metadata it is published with to the specs of what is published.
  */
 abstract class WrapperJarArgument implements CommandLineArgumentProvider {
 
@@ -78,15 +141,30 @@ abstract class WrapperJarArgument implements CommandLineArgumentProvider {
     @PathSensitive(PathSensitivity.NONE)
     abstract RegularFileProperty getJar()
 
+    @InputFile
+    @PathSensitive(PathSensitivity.NONE)
+    abstract RegularFileProperty getPom()
+
+    @InputFile
+    @PathSensitive(PathSensitivity.NONE)
+    abstract RegularFileProperty getModule()
+
     @Override
     Iterable<String> asArguments() {
-        ["-DgrailsWrapperJar=${jar.get().asFile.absolutePath}".toString()]
+        [
+                "-DgrailsWrapperJar=${jar.get().asFile.absolutePath}".toString(),
+                "-DgrailsWrapperPom=${pom.get().asFile.absolutePath}".toString(),
+                "-DgrailsWrapperModule=${module.get().asFile.absolutePath}".toString(),
+        ]
     }
 }
 
 def wrapperJarArgument = objects.newInstance(WrapperJarArgument)
 wrapperJarArgument.jar.set(jarTask.flatMap { it.archiveFile })
 tasks.named('test', Test).configure { Test it ->
+    // the publication tasks exist once the publish plugin has created the publication
+    wrapperJarArgument.pom.set(layout.file(tasks.named('generatePomFileForMavenPublication', GenerateMavenPom).map { it.destination }))
+    wrapperJarArgument.module.set(tasks.named('generateMetadataFileForMavenPublication', GenerateModuleMetadata).flatMap { it.outputFile })
     it.jvmArgumentProviders.add(wrapperJarArgument)
 }
 
