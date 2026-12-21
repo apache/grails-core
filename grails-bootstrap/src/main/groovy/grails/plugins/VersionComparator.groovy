@@ -30,7 +30,7 @@ import groovy.transform.CompileStatic
  * <p>Versions are compared by their numeric components first (major, minor, patch, ...),
  * padding the shorter side with zeros so that {@code 7.0} and {@code 7.0.0} are equal.
  * When the numeric components are equal the version qualifier is used as a tie-breaker
- * following the same ordering as {@code org.grails.datastore.mapping.core.grailsversion.GrailsVersion}:</p>
+ * following the ordering of the builds of a version:</p>
  *
  * <pre>
  * 7.0.0-M1 &lt; 7.0.0-M2 &lt; 7.0.0-RC1 &lt; 7.0.0-RC2 &lt; 7.0.0-SNAPSHOT &lt; 7.0.0

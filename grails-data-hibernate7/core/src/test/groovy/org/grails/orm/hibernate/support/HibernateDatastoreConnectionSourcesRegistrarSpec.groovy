@@ -22,6 +22,7 @@ import grails.gorm.tests.HibernateGormDatastoreSpec
 import org.grails.datastore.gorm.bootstrap.support.InstanceFactoryBean
 import org.grails.datastore.mapping.config.Settings
 import org.grails.datastore.mapping.core.connections.ConnectionSource
+import org.grails.datastore.mapping.reflect.ClassUtils
 import org.hibernate.SessionFactory
 import org.springframework.beans.factory.support.DefaultListableBeanFactory
 import org.springframework.beans.factory.support.RootBeanDefinition
@@ -111,5 +112,48 @@ class HibernateDatastoreConnectionSourcesRegistrarSpec extends HibernateGormData
         'singleton'  | { DefaultListableBeanFactory beanFactory, DataSource instance ->
             beanFactory.registerSingleton(Settings.SETTING_DATASOURCE, instance)
         }
+    }
+
+    void "inside a Grails application, which grails.util.BuildSettings marks, the registrar registers the data sources"() {
+        given:
+        def registry = new DefaultListableBeanFactory()
+        def registrar = new HibernateDatastoreConnectionSourcesRegistrar([Settings.SETTING_DATASOURCE, 'readOnly'])
+
+        when:
+        registrar.postProcessBeanDefinitionRegistry(registry)
+
+        then: 'the build settings of a Grails application are on the classpath of this module'
+        ClassUtils.isPresent(StandaloneGormClassLoader.BUILD_SETTINGS)
+
+        and: 'GORM creates the data sources'
+        registry.containsBeanDefinition(Settings.SETTING_DATASOURCE)
+        registry.containsBeanDefinition("${Settings.SETTING_DATASOURCE}_readOnly")
+        registry.containsBeanDefinition('sessionFactory_readOnly')
+        registry.containsBeanDefinition('transactionManager_readOnly')
+    }
+
+    void "outside a Grails application the registrar leaves the data sources to the Spring application"() {
+        given: 'GORM in a Spring application without Grails, whose classpath has no grails.util.BuildSettings'
+        StandaloneGormClassLoader classLoader = new StandaloneGormClassLoader()
+        def registry = classLoader.loadClass(DefaultListableBeanFactory.name).getDeclaredConstructor().newInstance()
+        def registrar = classLoader.loadClass(HibernateDatastoreConnectionSourcesRegistrar.name)
+                .getDeclaredConstructor(Iterable).newInstance([Settings.SETTING_DATASOURCE, 'readOnly'])
+
+        when:
+        registrar.postProcessBeanDefinitionRegistry(registry)
+
+        then: 'the build settings are not on the classpath GORM sees'
+        !classLoader.loadClass(ClassUtils.name).isPresent(StandaloneGormClassLoader.BUILD_SETTINGS)
+
+        and: 'the data sources are the beans of the Spring application, so none is registered'
+        !registry.containsBeanDefinition(Settings.SETTING_DATASOURCE)
+        !registry.containsBeanDefinition("${Settings.SETTING_DATASOURCE}_readOnly")
+
+        and: 'the session factory and transaction manager of each other connection still are'
+        registry.containsBeanDefinition('sessionFactory_readOnly')
+        registry.containsBeanDefinition('transactionManager_readOnly')
+
+        cleanup:
+        classLoader?.close()
     }
 }
