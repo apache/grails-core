@@ -7261,6 +7261,142 @@ class GrailsBeansASTTransformationSpec extends Specification {
         beans.getDeclaredMethod('concrete').getAnnotation(AutowireByName).targetTypeNames() == [] as String[]
     }
 
+    def "autowireByName() records statically known concrete implementation targetTypeNames from factory methods, properties, typed locals, and casts"() {
+        given:
+        String source = '''
+            import grails.compiler.beans.GrailsBeans
+            import org.springframework.boot.autoconfigure.AutoConfiguration
+            import static StaticFactoryGreeter.createStatic
+
+            @GrailsBeans
+            @AutoConfiguration
+            class FactoryTargetTypesBeans {
+                def beans = {
+                    field('greeterFactory', GreeterFactory)
+                    method('localHelper', HelperGreeter) { new HelperGreeter() }
+
+                    bean('staticFactory', Greeter).autowireByName() { FactoryGreeter.create() }
+                    bean('staticImportFactory', Greeter).autowireByName() { createStatic() }
+                    bean('helperMethod', Greeter).autowireByName() { localHelper() }
+                    bean('fieldFactory', Greeter).autowireByName() { greeterFactory.build() }
+                    bean('localFactory', Greeter).autowireByName() {
+                        def factory = new GreeterFactory()
+                        factory.build()
+                    }
+                    bean('propertyFactory', Greeter).autowireByName() { GreeterFactory.DEFAULT.build() }
+                    bean('directFieldAccess', Greeter).autowireByName() { new GreeterHolder().@greeter }
+                    bean('inheritedInterfaceFactory', Greeter).autowireByName() { new ChildGreeterFactory().buildFromInterface() }
+                    bean('getterOnlyProperty', Greeter).autowireByName() { selectedGreeter }
+                    bean('implicitNullArgFactory', Greeter).autowireByName() { new GreeterFactory().buildWithOptions() }
+                    bean('elvisAssignedFactory', Greeter).autowireByName() {
+                        def maker
+                        maker ?= new GreeterFactory()
+                        maker.build()
+                    }
+                    bean('arrayFactorySubscript', Greeter).autowireByName() {
+                        GreeterFactory[] factories = [new GreeterFactory()] as GreeterFactory[]
+                        factories[0].build()
+                    }
+                    bean('arrayBeanSubscript', Greeter).autowireByName() {
+                        FieldGreeter[] greeters = [new FieldGreeter()] as FieldGreeter[]
+                        greeters[0]
+                    }
+                    bean('castResult', Greeter).autowireByName() { opaqueFactory() as CastGreeter }
+                    bean('typedLocal', Greeter).autowireByName() {
+                        TypedLocalGreeter g = (TypedLocalGreeter) opaqueFactory()
+                        g
+                    }
+                    bean('opaqueOnly', Greeter).autowireByName() { opaqueFactory() }
+                }
+
+                HelperGreeter getSelectedGreeter() {
+                    new HelperGreeter()
+                }
+
+                static Greeter opaqueFactory() {
+                    new FactoryGreeter()
+                }
+            }
+
+            interface Greeter { String greet() }
+
+            class FactoryGreeter implements Greeter {
+                static FactoryGreeter create() { new FactoryGreeter() }
+                String greet() { 'factory' }
+            }
+
+            class StaticFactoryGreeter implements Greeter {
+                static StaticFactoryGreeter createStatic() { new StaticFactoryGreeter() }
+                String greet() { 'static-import' }
+            }
+
+            class HelperGreeter implements Greeter {
+                String greet() { 'helper' }
+            }
+
+            class BuiltGreeter implements Greeter {
+                String greet() { 'built' }
+            }
+
+            class FieldGreeter implements Greeter {
+                String greet() { 'field' }
+            }
+
+            class InterfaceBuiltGreeter implements Greeter {
+                String greet() { 'interface-built' }
+            }
+
+            class GreeterHolder {
+                FieldGreeter greeter = new FieldGreeter()
+            }
+
+            interface InterfaceGreeterFactory {
+                default InterfaceBuiltGreeter buildFromInterface() { new InterfaceBuiltGreeter() }
+            }
+
+            class ParentGreeterFactory implements InterfaceGreeterFactory {
+            }
+
+            class ChildGreeterFactory extends ParentGreeterFactory {
+            }
+
+            class CastGreeter implements Greeter {
+                String greet() { 'cast' }
+            }
+
+            class TypedLocalGreeter implements Greeter {
+                String greet() { 'typed-local' }
+            }
+
+            class GreeterFactory {
+                static final GreeterFactory DEFAULT = new GreeterFactory()
+                BuiltGreeter build() { new BuiltGreeter() }
+                BuiltGreeter buildWithOptions(Object options) { new BuiltGreeter() }
+            }
+        '''
+
+        when:
+        Class<?> beans = compile(source)
+
+        then:
+        beans.getDeclaredMethod('staticFactory').getAnnotation(AutowireByName).targetTypeNames() == ['FactoryGreeter'] as String[]
+        beans.getDeclaredMethod('staticImportFactory').getAnnotation(AutowireByName).targetTypeNames() == ['StaticFactoryGreeter'] as String[]
+        beans.getDeclaredMethod('helperMethod').getAnnotation(AutowireByName).targetTypeNames() == ['HelperGreeter'] as String[]
+        beans.getDeclaredMethod('fieldFactory').getAnnotation(AutowireByName).targetTypeNames() == ['BuiltGreeter'] as String[]
+        beans.getDeclaredMethod('localFactory').getAnnotation(AutowireByName).targetTypeNames() == ['BuiltGreeter'] as String[]
+        beans.getDeclaredMethod('propertyFactory').getAnnotation(AutowireByName).targetTypeNames() == ['BuiltGreeter'] as String[]
+        beans.getDeclaredMethod('directFieldAccess').getAnnotation(AutowireByName).targetTypeNames() == ['FieldGreeter'] as String[]
+        beans.getDeclaredMethod('inheritedInterfaceFactory').getAnnotation(AutowireByName).targetTypeNames() == ['InterfaceBuiltGreeter'] as String[]
+        beans.getDeclaredMethod('getterOnlyProperty').getAnnotation(AutowireByName).targetTypeNames() == ['HelperGreeter'] as String[]
+        beans.getDeclaredMethod('implicitNullArgFactory').getAnnotation(AutowireByName).targetTypeNames() == ['BuiltGreeter'] as String[]
+        beans.getDeclaredMethod('elvisAssignedFactory').getAnnotation(AutowireByName).targetTypeNames() == ['BuiltGreeter'] as String[]
+        beans.getDeclaredMethod('arrayFactorySubscript').getAnnotation(AutowireByName).targetTypeNames() == ['BuiltGreeter'] as String[]
+        beans.getDeclaredMethod('arrayBeanSubscript').getAnnotation(AutowireByName).targetTypeNames() == ['FieldGreeter'] as String[]
+        beans.getDeclaredMethod('castResult').getAnnotation(AutowireByName).targetTypeNames() == ['CastGreeter'] as String[]
+        beans.getDeclaredMethod('typedLocal').getAnnotation(AutowireByName).targetTypeNames() == ['TypedLocalGreeter'] as String[]
+        beans.getDeclaredMethod('opaqueOnly').getAnnotation(AutowireByName).targetTypeNames() == [] as String[]
+    }
+
     def "annotate(Bean, ...) merges into the synthesized @Bean, reaching its own attributes"() {
         given:
         String source = '''

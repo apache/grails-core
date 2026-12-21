@@ -64,7 +64,9 @@ import org.codehaus.groovy.ast.Parameter;
 import org.codehaus.groovy.ast.PropertyNode;
 import org.codehaus.groovy.ast.Variable;
 import org.codehaus.groovy.ast.expr.ArgumentListExpression;
+import org.codehaus.groovy.ast.expr.AttributeExpression;
 import org.codehaus.groovy.ast.expr.BinaryExpression;
+import org.codehaus.groovy.ast.expr.CastExpression;
 import org.codehaus.groovy.ast.expr.ClassExpression;
 import org.codehaus.groovy.ast.expr.ClosureExpression;
 import org.codehaus.groovy.ast.expr.ConstantExpression;
@@ -76,6 +78,9 @@ import org.codehaus.groovy.ast.expr.MapEntryExpression;
 import org.codehaus.groovy.ast.expr.MapExpression;
 import org.codehaus.groovy.ast.expr.MethodCallExpression;
 import org.codehaus.groovy.ast.expr.PropertyExpression;
+import org.codehaus.groovy.ast.expr.SpreadExpression;
+import org.codehaus.groovy.ast.expr.StaticMethodCallExpression;
+import org.codehaus.groovy.ast.expr.TernaryExpression;
 import org.codehaus.groovy.ast.expr.TupleExpression;
 import org.codehaus.groovy.ast.expr.VariableExpression;
 import org.codehaus.groovy.ast.stmt.BlockStatement;
@@ -1451,7 +1456,7 @@ public class GrailsBeansASTTransformation implements ASTTransformation, Compilat
         if (!autowireByNameAnnotations.isEmpty()) {
             List<ClassNode> targetTypes = constructsBean ?
                     List.of(constructedType) :
-                    concreteConstructedTypesFromBody(factory, beanType);
+                    concreteTargetTypesFromBody(factory, beanType, classNode, declaringClass);
             attachAutowireByNameTargetTypes(autowireByNameAnnotations.get(0), beanType, targetTypes);
             importAutowireByNameRegistrar(classNode);
         }
@@ -2272,29 +2277,385 @@ public class GrailsBeansASTTransformation implements ASTTransformation, Compilat
     }
 
     /**
-     * Collects every concrete subtype of {@code beanType} constructed anywhere inside a factory
-     * closure body for AOT setter-hint recording. Over-approximating across all control-flow paths
-     * (loops, {@code break}, {@code switch} fallthrough, {@code try}/{@code catch}, and nested
-     * closures) ensures no reachable concrete runtime target can miss its reflection hints.
+     * Collects concrete subtypes of {@code beanType} that are statically visible inside a factory
+     * closure body for AOT setter-hint recording: direct constructions, calls to factory methods
+     * whose declared return type is a concrete subtype, typed locals/fields/properties, and explicit
+     * casts/coercions. Over-approximating across all control-flow paths (loops, {@code break},
+     * {@code switch} fallthrough, {@code try}/{@code catch}, and nested closures) covers statically
+     * visible implementation targets; opaque factory methods whose declared return type is only the
+     * interface or supertype still require explicit native reflection hints (for example
+     * {@code @RegisterReflectionForBinding} or a {@code RuntimeHintsRegistrar}).
      */
-    private List<ClassNode> concreteConstructedTypesFromBody(ClosureExpression factory, ClassNode beanType) {
+    private List<ClassNode> concreteTargetTypesFromBody(ClosureExpression factory, ClassNode beanType,
+            ClassNode classNode, ClassNode declaringClass) {
         if (factory == null || factory.getCode() == null) {
             return List.of();
         }
         Map<ClassNode, ClassNode> collected = new LinkedHashMap<>();
+        Map<String, Set<ClassNode>> localTypes = collectLocalVariableTypes(factory.getCode(), classNode, declaringClass);
         factory.getCode().visit(new CodeVisitorSupport() {
+            @Override
+            public void visitBinaryExpression(BinaryExpression expression) {
+                super.visitBinaryExpression(expression);
+                int op = expression.getOperation().getType();
+                if ((op == Types.EQUAL || op == Types.ELVIS_EQUAL) &&
+                        expression.getLeftExpression() instanceof VariableExpression) {
+                    VariableExpression target = (VariableExpression) expression.getLeftExpression();
+                    if (!target.isDynamicTyped()) {
+                        addIfConcreteSubtype(collected, target.getOriginType(), beanType);
+                    }
+                }
+                else if (op == Types.LEFT_SQUARE_BRACKET) {
+                    for (ClassNode elementType : resolveSubscriptTypes(expression, classNode, declaringClass, localTypes)) {
+                        addIfConcreteSubtype(collected, elementType, beanType);
+                    }
+                }
+            }
+
             @Override
             public void visitConstructorCallExpression(ConstructorCallExpression call) {
                 if (!call.isSuperCall() && !call.isThisCall()) {
-                    ClassNode type = call.getType();
-                    if (type != null && isSubtypeOf(type, beanType)) {
-                        collected.putIfAbsent(type.redirect(), type);
-                    }
+                    addIfConcreteSubtype(collected, call.getType(), beanType);
                 }
                 super.visitConstructorCallExpression(call);
             }
+
+            @Override
+            public void visitMethodCallExpression(MethodCallExpression call) {
+                super.visitMethodCallExpression(call);
+                for (ClassNode returnType : resolveMethodCallReturnTypes(call, classNode, declaringClass, localTypes)) {
+                    addIfConcreteSubtype(collected, returnType, beanType);
+                }
+            }
+
+            @Override
+            public void visitStaticMethodCallExpression(StaticMethodCallExpression call) {
+                super.visitStaticMethodCallExpression(call);
+                for (ClassNode returnType : resolveMethodsReturnTypes(
+                        call.getOwnerType(), call.getMethod(), argumentCount(call.getArguments()), true)) {
+                    addIfConcreteSubtype(collected, returnType, beanType);
+                }
+            }
+
+            @Override
+            public void visitCastExpression(CastExpression expression) {
+                addIfConcreteSubtype(collected, expression.getType(), beanType);
+                super.visitCastExpression(expression);
+            }
+
+            @Override
+            public void visitPropertyExpression(PropertyExpression expression) {
+                super.visitPropertyExpression(expression);
+                for (ClassNode propType : resolvePropertyTypes(expression, classNode, declaringClass, localTypes)) {
+                    addIfConcreteSubtype(collected, propType, beanType);
+                }
+            }
+
+            @Override
+            public void visitAttributeExpression(AttributeExpression expression) {
+                super.visitAttributeExpression(expression);
+                for (ClassNode fieldType : resolveAttributeTypes(expression, classNode, declaringClass, localTypes)) {
+                    addIfConcreteSubtype(collected, fieldType, beanType);
+                }
+            }
+
+            @Override
+            public void visitFieldExpression(FieldExpression expression) {
+                if (expression.getField() != null) {
+                    addIfConcreteSubtype(collected, expression.getField().getType(), beanType);
+                }
+                super.visitFieldExpression(expression);
+            }
+
+            @Override
+            public void visitVariableExpression(VariableExpression expression) {
+                for (ClassNode varType : resolveVariableTypes(expression, classNode, declaringClass, localTypes)) {
+                    addIfConcreteSubtype(collected, varType, beanType);
+                }
+                super.visitVariableExpression(expression);
+            }
         });
         return new ArrayList<>(collected.values());
+    }
+
+    private Map<String, Set<ClassNode>> collectLocalVariableTypes(Statement code, ClassNode classNode,
+            ClassNode declaringClass) {
+        Map<String, Set<ClassNode>> localTypes = new LinkedHashMap<>();
+        boolean[] changed = new boolean[] { true };
+        while (changed[0]) {
+            changed[0] = false;
+            code.visit(new CodeVisitorSupport() {
+                @Override
+                public void visitBinaryExpression(BinaryExpression expression) {
+                    super.visitBinaryExpression(expression);
+                    int op = expression.getOperation().getType();
+                    if ((op == Types.EQUAL || op == Types.ELVIS_EQUAL) &&
+                            expression.getLeftExpression() instanceof VariableExpression) {
+                        VariableExpression target = (VariableExpression) expression.getLeftExpression();
+                        Set<ClassNode> bucket = localTypes.computeIfAbsent(target.getName(), k -> new LinkedHashSet<>());
+                        if (!target.isDynamicTyped() && target.getOriginType() != null &&
+                                bucket.add(target.getOriginType().redirect())) {
+                            changed[0] = true;
+                        }
+                        for (ClassNode rhsType : resolveExpressionTypes(
+                                expression.getRightExpression(), classNode, declaringClass, localTypes)) {
+                            if (rhsType != null && bucket.add(rhsType.redirect())) {
+                                changed[0] = true;
+                            }
+                        }
+                    }
+                }
+            });
+        }
+        return localTypes;
+    }
+
+    private void addIfConcreteSubtype(Map<ClassNode, ClassNode> collected, ClassNode candidate, ClassNode beanType) {
+        if (candidate == null || ClassHelper.isPrimitiveType(candidate) || candidate.isArray() ||
+                candidate.isGenericsPlaceHolder()) {
+            return;
+        }
+        ClassNode resolved = candidate.redirect();
+        if (resolved.equals(beanType.redirect()) || resolved.isInterface() ||
+                Modifier.isAbstract(resolved.getModifiers())) {
+            return;
+        }
+        if (isSubtypeOf(candidate, beanType)) {
+            collected.putIfAbsent(resolved, candidate);
+        }
+    }
+
+    private Set<ClassNode> resolveExpressionTypes(Expression expression, ClassNode classNode,
+            ClassNode declaringClass, Map<String, Set<ClassNode>> localTypes) {
+        if (expression == null) {
+            return Set.of();
+        }
+        if (expression instanceof ClassExpression) {
+            return Set.of(((ClassExpression) expression).getType());
+        }
+        if (expression instanceof ConstructorCallExpression) {
+            return Set.of(((ConstructorCallExpression) expression).getType());
+        }
+        if (expression instanceof CastExpression) {
+            return Set.of(((CastExpression) expression).getType());
+        }
+        if (expression instanceof FieldExpression) {
+            FieldNode field = ((FieldExpression) expression).getField();
+            return field != null ? Set.of(field.getType()) : Set.of();
+        }
+        if (expression instanceof VariableExpression) {
+            return resolveVariableTypes((VariableExpression) expression, classNode, declaringClass, localTypes);
+        }
+        if (expression instanceof AttributeExpression) {
+            return resolveAttributeTypes((AttributeExpression) expression, classNode, declaringClass, localTypes);
+        }
+        if (expression instanceof PropertyExpression) {
+            return resolvePropertyTypes((PropertyExpression) expression, classNode, declaringClass, localTypes);
+        }
+        if (expression instanceof MethodCallExpression) {
+            return resolveMethodCallReturnTypes((MethodCallExpression) expression, classNode, declaringClass, localTypes);
+        }
+        if (expression instanceof StaticMethodCallExpression) {
+            StaticMethodCallExpression staticCall = (StaticMethodCallExpression) expression;
+            return resolveMethodsReturnTypes(
+                    staticCall.getOwnerType(), staticCall.getMethod(), argumentCount(staticCall.getArguments()), true);
+        }
+        if (expression instanceof TernaryExpression) {
+            TernaryExpression ternary = (TernaryExpression) expression;
+            Set<ClassNode> types = new LinkedHashSet<>();
+            types.addAll(resolveExpressionTypes(ternary.getTrueExpression(), classNode, declaringClass, localTypes));
+            types.addAll(resolveExpressionTypes(ternary.getFalseExpression(), classNode, declaringClass, localTypes));
+            return types;
+        }
+        if (expression instanceof BinaryExpression &&
+                ((BinaryExpression) expression).getOperation().getType() == Types.LEFT_SQUARE_BRACKET) {
+            return resolveSubscriptTypes((BinaryExpression) expression, classNode, declaringClass, localTypes);
+        }
+        return Set.of();
+    }
+
+    private Set<ClassNode> resolveSubscriptTypes(BinaryExpression expression, ClassNode classNode,
+            ClassNode declaringClass, Map<String, Set<ClassNode>> localTypes) {
+        Set<ClassNode> types = new LinkedHashSet<>();
+        for (ClassNode receiver : resolveExpressionTypes(
+                expression.getLeftExpression(), classNode, declaringClass, localTypes)) {
+            if (receiver != null && receiver.isArray() && receiver.getComponentType() != null) {
+                types.add(receiver.getComponentType());
+            }
+        }
+        return types;
+    }
+
+    private Set<ClassNode> resolveVariableTypes(VariableExpression expression, ClassNode classNode,
+            ClassNode declaringClass, Map<String, Set<ClassNode>> localTypes) {
+        if (isThisExpression(expression)) {
+            return Set.of(classNode);
+        }
+        Set<ClassNode> types = new LinkedHashSet<>();
+        if (!expression.isDynamicTyped() && expression.getOriginType() != null) {
+            types.add(expression.getOriginType());
+        }
+        Variable accessed = expression.getAccessedVariable();
+        if (accessed != null && !(accessed instanceof DynamicVariable) && !accessed.isDynamicTyped() &&
+                accessed.getOriginType() != null) {
+            types.add(accessed.getOriginType());
+        }
+        Set<ClassNode> tracked = localTypes.get(expression.getName());
+        if (tracked != null) {
+            types.addAll(tracked);
+        }
+        if (accessed == null || accessed instanceof DynamicVariable ||
+                (accessed instanceof PropertyNode && accessed.isDynamicTyped())) {
+            addMemberPropertyType(types, classNode, expression.getName(), false);
+            if (!declaringClass.equals(classNode)) {
+                addMemberPropertyType(types, declaringClass, expression.getName(), true);
+            }
+        }
+        return types;
+    }
+
+    private Set<ClassNode> resolveAttributeTypes(AttributeExpression expression, ClassNode classNode,
+            ClassNode declaringClass, Map<String, Set<ClassNode>> localTypes) {
+        String fieldName = expression.getPropertyAsString();
+        if (fieldName == null || fieldName.isEmpty()) {
+            return Set.of();
+        }
+        boolean staticOnly = expression.getObjectExpression() instanceof ClassExpression;
+        Set<ClassNode> receivers = resolveExpressionTypes(
+                expression.getObjectExpression(), classNode, declaringClass, localTypes);
+        Set<ClassNode> types = new LinkedHashSet<>();
+        for (ClassNode receiver : receivers) {
+            if (receiver == null) {
+                continue;
+            }
+            FieldNode field = receiver.redirect().getField(fieldName);
+            if (field != null && (!staticOnly || field.isStatic())) {
+                types.add(field.getType());
+            }
+        }
+        return types;
+    }
+
+    private Set<ClassNode> resolvePropertyTypes(PropertyExpression expression, ClassNode classNode,
+            ClassNode declaringClass, Map<String, Set<ClassNode>> localTypes) {
+        String propName = expression.getPropertyAsString();
+        if (propName == null) {
+            return Set.of();
+        }
+        boolean staticOnly = expression.getObjectExpression() instanceof ClassExpression;
+        Set<ClassNode> receivers = resolveExpressionTypes(
+                expression.getObjectExpression(), classNode, declaringClass, localTypes);
+        Set<ClassNode> types = new LinkedHashSet<>();
+        for (ClassNode receiver : receivers) {
+            addMemberPropertyType(types, receiver, propName, staticOnly);
+        }
+        return types;
+    }
+
+    private void addMemberPropertyType(Set<ClassNode> types, ClassNode owner, String propName, boolean staticOnly) {
+        if (owner == null || propName == null || propName.isEmpty()) {
+            return;
+        }
+        ClassNode resolved = owner.redirect();
+        PropertyNode property = resolved.getProperty(propName);
+        if (property != null && (!staticOnly || property.isStatic())) {
+            types.add(property.getType());
+        }
+        FieldNode field = resolved.getField(propName);
+        if (field != null && (!staticOnly || field.isStatic())) {
+            types.add(field.getType());
+        }
+        String getter = "get" + BeanUtils.capitalize(propName);
+        types.addAll(resolveMethodsReturnTypes(resolved, getter, 0, staticOnly));
+    }
+
+    private Set<ClassNode> resolveMethodCallReturnTypes(MethodCallExpression call, ClassNode classNode,
+            ClassNode declaringClass, Map<String, Set<ClassNode>> localTypes) {
+        String methodName = call.getMethodAsString();
+        if (methodName == null) {
+            return Set.of();
+        }
+        int argCount = argumentCount(call.getArguments());
+        if (isSelfCall(call)) {
+            Set<ClassNode> results = new LinkedHashSet<>(
+                    resolveMethodsReturnTypes(classNode, methodName, argCount, false));
+            if (!declaringClass.equals(classNode)) {
+                results.addAll(resolveMethodsReturnTypes(declaringClass, methodName, argCount, true));
+            }
+            return results;
+        }
+        Expression objectExpression = call.getObjectExpression();
+        if (objectExpression instanceof ClassExpression) {
+            return resolveMethodsReturnTypes(((ClassExpression) objectExpression).getType(), methodName, argCount, true);
+        }
+        Set<ClassNode> results = new LinkedHashSet<>();
+        for (ClassNode receiver : resolveExpressionTypes(objectExpression, classNode, declaringClass, localTypes)) {
+            results.addAll(resolveMethodsReturnTypes(receiver, methodName, argCount, false));
+        }
+        return results;
+    }
+
+    private Set<ClassNode> resolveMethodsReturnTypes(ClassNode receiverType, String methodName,
+            int argCount, boolean staticOnly) {
+        if (receiverType == null || methodName == null) {
+            return Set.of();
+        }
+        ClassNode resolved = receiverType.redirect();
+        List<MethodNode> candidates = new ArrayList<>(resolved.getMethods(methodName));
+        if (!staticOnly) {
+            Set<ClassNode> interfaces = new LinkedHashSet<>();
+            for (ClassNode current = resolved; current != null; current = current.getSuperClass()) {
+                interfaces.addAll(current.getAllInterfaces());
+            }
+            for (ClassNode iface : interfaces) {
+                candidates.addAll(iface.redirect().getDeclaredMethods(methodName));
+            }
+        }
+        Set<ClassNode> results = new LinkedHashSet<>();
+        for (MethodNode method : candidates) {
+            if (staticOnly && !method.isStatic()) {
+                continue;
+            }
+            if (!matchesArity(method.getParameters(), argCount)) {
+                continue;
+            }
+            ClassNode returnType = method.getReturnType();
+            if (returnType != null && !ClassHelper.VOID_TYPE.equals(returnType) &&
+                    !ClassHelper.void_WRAPPER_TYPE.equals(returnType)) {
+                results.add(returnType);
+            }
+        }
+        return results;
+    }
+
+    private int argumentCount(Expression arguments) {
+        List<Expression> list = flatten(arguments);
+        for (Expression expr : list) {
+            if (expr instanceof SpreadExpression) {
+                return -1;
+            }
+        }
+        return list.size();
+    }
+
+    private boolean matchesArity(Parameter[] parameters, int argCount) {
+        if (argCount < 0) {
+            return true;
+        }
+        if (argCount == 0 && parameters.length == 1 && !ClassHelper.isPrimitiveType(parameters[0].getType())) {
+            return true;
+        }
+        int required = 0;
+        for (Parameter parameter : parameters) {
+            if (!parameter.hasInitialExpression()) {
+                required++;
+            }
+        }
+        if (argCount >= required && argCount <= parameters.length) {
+            return true;
+        }
+        return parameters.length > 0 && parameters[parameters.length - 1].getType().isArray() &&
+                argCount >= required - 1;
     }
 
     private void attachAutowireByNameTargetTypes(AnnotationNode annotation, ClassNode beanType,
@@ -2302,11 +2663,16 @@ public class GrailsBeansASTTransformation implements ASTTransformation, Compilat
         ListExpression targetNames = new ListExpression();
         Set<ClassNode> seen = new LinkedHashSet<>();
         for (ClassNode concreteType : concreteTypes) {
-            if (concreteType == null || concreteType.redirect().equals(beanType.redirect()) ||
-                    concreteType.isInterface() || Modifier.isAbstract(concreteType.getModifiers())) {
+            if (concreteType == null || ClassHelper.isPrimitiveType(concreteType) ||
+                    concreteType.isArray() || concreteType.isGenericsPlaceHolder()) {
                 continue;
             }
-            if (seen.add(concreteType.redirect())) {
+            ClassNode resolved = concreteType.redirect();
+            if (resolved.equals(beanType.redirect()) || resolved.isInterface() ||
+                    Modifier.isAbstract(resolved.getModifiers())) {
+                continue;
+            }
+            if (seen.add(resolved)) {
                 targetNames.addExpression(new ConstantExpression(concreteType.getName()));
             }
         }

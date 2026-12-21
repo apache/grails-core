@@ -408,6 +408,81 @@ class BeanReflectionBeanFactoryInitializationAotProcessorSpec extends Specificat
             classesDir?.toFile()?.deleteDir()
     }
 
+    void 'a @GrailsBeans autowireByName() factory-method call returning a concrete implementation registers its setter hint'() {
+        given:
+            String source = '''
+                package example.factoryhint
+
+                import grails.compiler.beans.GrailsBeans
+                import org.springframework.boot.autoconfigure.AutoConfiguration
+
+                class Dependency {
+                }
+
+                interface Api {
+                    boolean isWired()
+                }
+
+                class Impl implements Api {
+                    Dependency dependency
+
+                    static Impl create() {
+                        new Impl()
+                    }
+
+                    void setDependency(Dependency dependency) {
+                        this.dependency = dependency
+                    }
+
+                    @Override
+                    boolean isWired() {
+                        dependency != null
+                    }
+                }
+
+                @GrailsBeans
+                @AutoConfiguration
+                class FactoryHintBeans {
+                    def beans = {
+                        bean(Dependency)
+                        bean('service', Api).autowireByName() { Impl.create() }
+                    }
+                }
+            '''
+            GroovyClassLoader loader = new GroovyClassLoader(getClass().classLoader)
+            loader.parseClass(source)
+            Class<?> configClass = loader.loadClass('example.factoryhint.FactoryHintBeans')
+            Class<?> implClass = loader.loadClass('example.factoryhint.Impl')
+            AnnotationConfigApplicationContext runtimeContext = new AnnotationConfigApplicationContext()
+            runtimeContext.classLoader = loader
+            runtimeContext.register(configClass)
+            runtimeContext.refresh()
+
+            AnnotationConfigApplicationContext aotContext = new AnnotationConfigApplicationContext()
+            aotContext.classLoader = loader
+            aotContext.register(configClass)
+            aotContext.refreshForAotProcessing(new RuntimeHints())
+
+        when:
+            boolean instantiatedBeforeAot = aotContext.beanFactory.containsSingleton('service')
+            def contribution = new BeanReflectionBeanFactoryInitializationAotProcessor()
+                    .processAheadOfTime(aotContext.beanFactory)
+            def generation = new DefaultGenerationContext(
+                    new NameGenerator(ClassName.get('example.factoryhint', 'Hints')), new InMemoryGeneratedFiles())
+            contribution.applyTo(generation, Mock(BeanFactoryInitializationCode))
+            RuntimeHints hints = generation.runtimeHints
+
+        then:
+            !instantiatedBeforeAot
+            runtimeContext.getBean('service').isWired()
+            RuntimeHintsPredicates.reflection().onMethodInvocation(implClass, 'setDependency').test(hints)
+
+        cleanup:
+            runtimeContext?.close()
+            aotContext?.close()
+            loader?.close()
+    }
+
     static class FixtureRegistrar implements BeanRegistrar {
 
         @Override

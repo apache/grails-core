@@ -182,6 +182,78 @@ class AutowireByNameBeanRegistrationAotProcessorSpec extends Specification {
         context.close()
     }
 
+    void 'end-to-end @GrailsBeans autowireByName() registers concrete setter hints for static factory results'() {
+        given:
+        String source = '''
+            package com.example.aotfactory
+
+            import grails.compiler.beans.GrailsBeans
+            import org.springframework.boot.autoconfigure.AutoConfiguration
+
+            @GrailsBeans
+            @AutoConfiguration
+            class FactoryByNameAotBeans {
+                def beans = {
+                    bean(Dependency)
+                    bean('service', Api).autowireByName() { Impl.create() }
+                }
+            }
+
+            class Dependency { }
+
+            interface Api {
+                boolean isWired()
+            }
+
+            class Impl implements Api {
+                Dependency dependency
+
+                static Impl create() {
+                    new Impl()
+                }
+
+                void setDependency(Dependency dependency) {
+                    this.dependency = dependency
+                }
+
+                @Override
+                boolean isWired() {
+                    dependency != null
+                }
+            }
+        '''
+        GroovyClassLoader loader = new GroovyClassLoader(getClass().classLoader)
+        Class<?> configClass = loader.parseClass(source)
+        Class<?> implClass = loader.loadClass('com.example.aotfactory.Impl')
+        AnnotationConfigApplicationContext runtimeContext = new AnnotationConfigApplicationContext()
+        runtimeContext.classLoader = loader
+        runtimeContext.register(configClass)
+        runtimeContext.refresh()
+
+        and:
+        AnnotationConfigApplicationContext aotContext = new AnnotationConfigApplicationContext()
+        aotContext.classLoader = loader
+        aotContext.register(configClass)
+        InMemoryGeneratedFiles files = new InMemoryGeneratedFiles()
+        DefaultGenerationContext generation = new DefaultGenerationContext(
+                new NameGenerator(ClassName.get('com.example.aotfactory', 'FactoryAot')), files)
+
+        when:
+        new ApplicationContextAotGenerator().processAheadOfTime(aotContext, generation)
+        generation.writeGeneratedContent()
+        String generated = files.getGeneratedFiles(org.springframework.aot.generate.GeneratedFiles.Kind.SOURCE)
+                .values().collect { it.inputStream.text }.join('\n')
+
+        then:
+        runtimeContext.getBean('service').isWired()
+        generated.count('beanDefinition.setAutowireMode(1);') == 1
+        RuntimeHintsPredicates.reflection().onMethodInvocation(implClass, 'setDependency').test(generation.runtimeHints)
+
+        cleanup:
+        runtimeContext.close()
+        aotContext.close()
+    }
+
     def "an absent optional targetTypeName does not break by-name wiring or AOT hints for available implementations"() {
         given:
         def context = new AnnotationConfigApplicationContext()
