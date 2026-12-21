@@ -24,109 +24,133 @@ import spock.lang.Unroll
 
 class GroupingRulesSpec extends Specification {
 
-    @Unroll
-    void 'the collection or map rule on #container: #expected'() {
-        expect:
-        GroupingRules.collectionOrMap().accepts(new GroupingDestination(container, null, '0')) == expected
-
-        where:
-        container | expected
-        List      | true
-        Set       | true
-        Collection| true
-        Map       | true
-        TreeMap   | true
-        String[]  | false
-        Integer[] | false
-        Object    | false
-        String    | false
-        null      | false
+    private static GroupingDestination destination(Class container, Class element = null, String index = '0', String entry = 'name') {
+        new GroupingDestination(container, element, index, entry)
     }
 
     @Unroll
-    void 'the valid position rule on #container with the index #index: #expected'() {
+    void 'the list rule on #container: #expected'() {
         expect:
-        GroupingRules.validPosition().accepts(new GroupingDestination(container, null, index)) == expected
+        GroupingRules.list().accepts(destination(container)) == expected
 
         where:
-        container | index                 | expected
-        List      | '0'                   | true
-        List      | '12'                  | true
-        List      | '2147483647'          | true
-        Set       | '3'                   | true
-        List      | ''                    | false
-        List      | 'abc'                 | false
-        List      | '-1'                  | false
-        List      | '+1'                  | false
-        List      | '1.5'                 | false
-        List      | '2147483648'          | false
-        List      | '99999999999999999999'| false
-        Map       | ''                    | true
-        Map       | 'abc'                 | true
-        Map       | '-1'                  | true
-        Map       | '2147483648'          | true
+        container  | expected
+        List       | true
+        ArrayList  | true
+        LinkedList | true
+        Set        | false
+        SortedSet  | false
+        Collection | false
+        Map        | false
+        TreeMap    | false
+        String[]   | false
+        Integer[]  | false
+        Object     | false
+        String     | false
+        null       | false
     }
 
     @Unroll
-    void 'the element rule on #container of #element: #expected'() {
+    void 'the valid position rule with the index #index: #expected'() {
         expect:
-        GroupingRules.elementOfGroupedMap().accepts(new GroupingDestination(container, element, '0')) == expected
+        GroupingRules.validPosition().accepts(destination(List, null, index)) == expected
 
         where:
-        container | element       | expected
-        List      | null          | true
-        Map       | null          | true
-        List      | Map           | true
-        List      | Object        | true
-        List      | LinkedHashMap | true
-        List      | HashMap       | true
-        List      | TreeMap       | false
-        List      | RuleBean      | true
-        Map       | RuleBean      | true
-        Map       | Map           | false
-        Map       | Object        | false
-        List      | List          | false
-        Map       | List          | false
-        List      | BigDecimal    | false
-        List      | String        | false
-        List      | Integer       | false
-        List      | int           | false
-        List      | Date          | false
-        List      | RuleEnum      | false
-        List      | String[]      | false
-        List      | RuleAbstract  | false
-        List      | RuleInterface | false
-        List      | RuleNoDefault | false
+        index                  | expected
+        '0'                    | true
+        '12'                   | true
+        '2147483647'           | true
+        ''                     | false
+        'abc'                  | false
+        '-1'                   | false
+        '+1'                   | false
+        '1.5'                  | false
+        '2147483648'           | false
+        '99999999999999999999' | false
     }
 
-    void 'the standard chain asks the next rule only when the one before accepts'() {
+    @Unroll
+    void 'the element rule on a list of #element: #expected'() {
+        expect:
+        GroupingRules.elementOfGroupedMap().accepts(destination(List, element)) == expected
+
+        where:
+        element           | expected
+        null              | true
+        Map               | true
+        Object            | true
+        LinkedHashMap     | true
+        HashMap           | true
+        TreeMap           | false
+        RuleBean          | true
+        List              | false
+        BigDecimal        | false
+        String            | false
+        Integer           | false
+        int               | false
+        Date              | false
+        RuleEnum          | false
+        String[]          | false
+        RuleAbstract      | false
+        RuleInterface     | false
+        RuleNoDefault     | false
+        RulePrivate       | false
+        RulePackageBean   | false
+    }
+
+    @Unroll
+    void 'the entry rule on #element with the entry #entry: #expected'() {
+        expect:
+        GroupingRules.knownEntry().accepts(destination(List, element, '0', entry)) == expected
+
+        where:
+        element  | entry        | expected
+        RuleBean | 'name'       | true
+        RuleBean | 'name.first' | true
+        RuleBean | 'name[x]'    | true
+        RuleBean | 'bogus'      | false
+        RuleBean | ''           | false
+        RuleBean | '.name'      | false
+        Map      | 'anything'   | true
+        Map      | ''           | false
+        null     | 'anything'   | true
+        null     | ''           | false
+        Object   | 'anything'   | true
+    }
+
+    void 'a rule that follows another one is asked only when the one before accepts'() {
         given:
         List<String> asked = []
         GroupingRule first = { GroupingDestination d -> asked << 'first'; false } as GroupingRule
         GroupingRule second = { GroupingDestination d -> asked << 'second'; true } as GroupingRule
 
         expect:
-        !first.and(second).accepts(new GroupingDestination(List, null, '0'))
+        !first.and(second).accepts(destination(List))
         asked == ['first']
-        second.and(first).accepts(new GroupingDestination(List, null, '0')) == false
+        !second.and(first).accepts(destination(List))
         asked == ['first', 'second', 'first']
+        second.and(second).accepts(destination(List))
     }
 
     @Unroll
-    void 'the standard chain on #container of #element with the index #index: #expected'() {
+    void 'the standard chain on #container of #element with the index #index and the entry #entry: #expected'() {
         expect:
-        GroupingRules.standard().accepts(new GroupingDestination(container, element, index)) == expected
+        GroupingRules.standard().accepts(destination(container, element, index, entry)) == expected
 
         where:
-        container | element  | index        | expected
-        List      | Map      | '0'          | true
-        List      | RuleBean | '0'          | true
-        List      | RuleBean | 'abc'        | false
-        List      | RuleBean | '-1'         | false
-        Map       | RuleBean | 'abc'        | true
-        Map       | Map      | 'a'          | false
-        String[]  | null     | '0'          | false
-        Object    | null     | '0'          | false
+        container | element  | index | entry   | expected
+        List      | Map      | '0'   | 'data'  | true
+        List      | null     | '0'   | 'data'  | true
+        List      | RuleBean | '0'   | 'name'  | true
+        List      | RuleBean | 'abc' | 'name'  | false
+        List      | RuleBean | '-1'  | 'name'  | false
+        List      | RuleBean | '0'   | 'bogus' | false
+        List      | List     | '0'   | 'name'  | false
+        Map       | RuleBean | 'a'   | 'name'  | false
+        Map       | null     | 'a'   | 'name'  | false
+        Set       | RuleBean | '0'   | 'name'  | false
+        String[]  | null     | '0'   | 'name'  | false
+        Object    | null     | '0'   | 'name'  | false
     }
 }
 
@@ -142,4 +166,12 @@ interface RuleInterface { }
 
 class RuleNoDefault {
     RuleNoDefault(String name) { }
+}
+
+class RulePrivate {
+    private RulePrivate() { }
+}
+
+class RulePackageBean {
+    protected RulePackageBean() { }
 }

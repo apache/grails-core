@@ -382,7 +382,7 @@ class SimpleDataBinder implements DataBinder {
         new MultipleIndexerGrouper(GroupingRules.standard(), { MultipleIndexerName name ->
             try {
                 MetaProperty property = GroovySystem.metaClassRegistry.getMetaClass(obj.getClass()).getMetaProperty(name.property)
-                property == null ? null : new GroupingDestination(property.type, getReferencedTypeForCollection(name.property, obj), name.index)
+                property == null ? null : new GroupingDestination(property.type, getReferencedTypeForCollection(name.property, obj), name.index, name.entry)
             } catch (Exception ignored) {
                 null
             }

@@ -27,7 +27,7 @@ class MultipleIndexerGrouperSpec extends Specification {
 
     private static MultipleIndexerGrouper grouper(GroupingRule rule = { GroupingDestination d -> true } as GroupingRule,
             Class container = List) {
-        new MultipleIndexerGrouper(rule, { MultipleIndexerName n -> new GroupingDestination(container, null, n.index) } as Function)
+        new MultipleIndexerGrouper(rule, { MultipleIndexerName n -> new GroupingDestination(container, null, n.index, n.entry) } as Function)
     }
 
     private static Map group(MultipleIndexerGrouper grouper, Map source, String prefix = '') {
@@ -62,9 +62,9 @@ class MultipleIndexerGrouperSpec extends Specification {
         group(grouper(), ['cells[a]': 'text', 'cells[a][data]': 'x']) == ['cells[a]': 'text', 'cells[a][data]': 'x']
     }
 
-    void 'an element that the source supplies as null is replaced by the map'() {
+    void 'an element that the source supplies as null keeps its names'() {
         expect:
-        group(grouper(), ['cells[a]': null, 'cells[a][data]': 'x']) == ['cells[a]': [data: 'x']]
+        group(grouper(), ['cells[a]': null, 'cells[a][data]': 'x']) == ['cells[a]': null, 'cells[a][data]': 'x']
     }
 
     void 'a name that the rule refuses keeps its name and does not stop the others'() {

@@ -23,7 +23,7 @@ import groovy.transform.CompileStatic
 
 /**
  * Not public API. What a name with two indexers would bind into: the type of the property that its first indexer belongs
- * to, the type of the elements it holds when the binder can tell, and the first index.
+ * to, the type of the elements it holds when the binder can tell, the first index, and the entry.
  */
 @CompileStatic
 final class GroupingDestination {
@@ -37,17 +37,17 @@ final class GroupingDestination {
     /** The first index, without spaces or quotes. */
     final String index
 
-    GroupingDestination(Class<?> containerType, Class<?> elementType, String index) {
+    /** What the element is given, such as {@code data}, or {@code data.name}. */
+    final String entry
+
+    GroupingDestination(Class<?> containerType, Class<?> elementType, String index, String entry) {
         this.containerType = containerType
         this.elementType = elementType
         this.index = index
+        this.entry = entry
     }
 
-    boolean isCollection() {
-        containerType != null && Collection.isAssignableFrom(containerType)
-    }
-
-    boolean isMap() {
-        containerType != null && Map.isAssignableFrom(containerType)
+    boolean isList() {
+        containerType != null && List.isAssignableFrom(containerType)
     }
 }

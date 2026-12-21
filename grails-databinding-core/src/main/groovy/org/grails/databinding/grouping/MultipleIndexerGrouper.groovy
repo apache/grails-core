@@ -27,7 +27,7 @@ import groovy.transform.CompileStatic
  * Not public API. Puts the names that have more than one indexer under their first indexer, as a map: {@code columns[0][data]}
  * binds as {@code columns[0]} given {@code [data: ...]}, the way an element that the source supplies as a map binds. An
  * element that the source supplies as a map, under either spelling of its index ({@code cells['a']} or {@code cells[a]}), is
- * extended and not replaced. An element that the source supplies as anything else keeps its names as they are, and so does a
+ * extended and not replaced. An element that the source supplies as anything else, null included, keeps its names as they are, and so does a
  * name that the rule refuses.
  */
 @CompileStatic
@@ -71,7 +71,7 @@ final class MultipleIndexerGrouper {
         }
         entriesOf.each { String element, Map<String, Object> entries ->
             List<String> supplied = new ArrayList<String>(grouped.keySet().findAll { String key -> MultipleIndexerName.unquotedLastIndex(key) == element })
-            if (supplied.any { String key -> grouped.get(key) != null && !(grouped.get(key) instanceof Map) }) {
+            if (supplied.any { String key -> !(grouped.get(key) instanceof Map) }) {
                 grouped.putAll(namesOf.get(element))
                 return
             }

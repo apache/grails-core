@@ -35,25 +35,22 @@ final class GroupingRules {
     private GroupingRules() {
     }
 
-    /** @return the chain: a list, collection or map, a valid position, and an element that the map can be given to */
+    /** @return the chain: a list, a valid position, an element that takes the map, and an entry that the element knows */
     static GroupingRule standard() {
-        collectionOrMap().and(validPosition()).and(elementOfGroupedMap())
-    }
-
-    /** A property that holds a collection or a map. An array, and a property of any other type, keep their names. */
-    static GroupingRule collectionOrMap() {
-        { GroupingDestination destination -> destination.collection || destination.map } as GroupingRule
+        list().and(validPosition()).and(elementOfGroupedMap()).and(knownEntry())
     }
 
     /**
-     * A list, a set or another collection is indexed by a position, which is a whole number from 0 up to what an {@code int}
-     * holds. A map has any text as a key.
+     * A property that holds a list. An array, a set, a map, and a property of any other type keep their names: a list is
+     * indexed by a position, and the binder writes the element into the list at that position.
      */
+    static GroupingRule list() {
+        { GroupingDestination destination -> destination.list } as GroupingRule
+    }
+
+    /** A position is a whole number from 0 up to what an {@code int} holds. */
     static GroupingRule validPosition() {
         { GroupingDestination destination ->
-            if (!destination.collection) {
-                return true
-            }
             try {
                 destination.index ==~ /\d+/ && Integer.parseInt(destination.index) >= 0
             } catch (NumberFormatException ignored) {
@@ -63,22 +60,34 @@ final class GroupingRules {
     }
 
     /**
-     * The element of a collection takes the map of its entries when it is not generic, when its type accepts a map, or when
-     * it is a bean that is built from one. The element of a map takes it when it is a bean, as the value of a map that the
-     * source supplies is built from its entries.
+     * The element of a list takes the map of its entries when the list is not generic, when its type accepts a map, or when
+     * it is a public bean with a public constructor without arguments, which the binder builds and binds the entries into.
      */
     static GroupingRule elementOfGroupedMap() {
         { GroupingDestination destination ->
             Class<?> element = destination.elementType
-            if (element == null) {
-                return true
+            element == null || element.isAssignableFrom(GROUPED_MAP) || isBean(element)
+        } as GroupingRule
+    }
+
+    /**
+     * An entry has a name. When the element is a bean, the name is a property of it: an entry that no property takes would
+     * add an element that nothing is bound into.
+     */
+    static GroupingRule knownEntry() {
+        { GroupingDestination destination ->
+            String name = destination.entry.split(/[.\[]/, 2)[0]
+            if (name.isEmpty()) {
+                return false
             }
-            (destination.collection && element.isAssignableFrom(GROUPED_MAP)) || isBean(element)
+            Class<?> element = destination.elementType
+            element == null || element.isAssignableFrom(GROUPED_MAP) ||
+                    GroovySystem.metaClassRegistry.getMetaClass(element).getMetaProperty(name) != null
         } as GroupingRule
     }
 
     private static boolean isBean(Class<?> type) {
-        if (type.isInterface() || type.isEnum() || type.isArray() || type.isPrimitive() || Modifier.isAbstract(type.modifiers) ||
+        if (!Modifier.isPublic(type.modifiers) || type.isInterface() || type.isEnum() || type.isArray() || type.isPrimitive() || Modifier.isAbstract(type.modifiers) ||
                 Collection.isAssignableFrom(type) || Map.isAssignableFrom(type)) {
             return false
         }
@@ -87,7 +96,7 @@ final class GroupingRules {
             return false
         }
         try {
-            Constructor<?> constructor = type.getDeclaredConstructor()
+            Constructor<?> constructor = type.getConstructor()
             constructor != null
         } catch (NoSuchMethodException ignored) {
             false
