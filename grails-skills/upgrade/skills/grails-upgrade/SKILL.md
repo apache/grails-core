@@ -647,10 +647,10 @@ The cache annotations and `GrailsCacheAdminService` cache with the bean named `g
 
 ## Pages Are Compiled Again Only for Changes They Can See
 
-`compileGroovyPages` and `compileWebappGroovyPages` compare the application's own classes by their ABI, so a change to a method body or a private member no longer compiles every page again, and `generateScaffoldedViews` no longer expands every scaffolded page again. Libraries, Groovy and the page compiler are still compared by content, as is the whole output of the `ast` source set (its classes, and the resources that register its transformations and extension modules), every file of the application's classes directories other than a class, and so are all of the application's classes when it has a `grails-app/conf/application.groovy`.
+`compileGroovyPages` and `compileWebappGroovyPages` compare the application's own classes by their ABI, so a change to a method body or a private member normally leaves the pages up to date. `generateScaffoldedViews` also compares application classes by ABI and tracks namespace declarations separately. Libraries supplied by other projects in the build are compared by ABI unless the build detects compile-time code in a project library or the application's classes, the project's `ast` source set has nonempty output, or an `application.groovy` file exists. An empty `ast` source set alone does not enable full content comparison. External libraries, the whole output of the `ast` source set and files other than classes in the application's classes directories are compared by content. All application classes are compared by content when `grails-app/conf/application.groovy` exists.
 
 - Search the main sources for classes implementing `ASTTransformation` that the pages apply. Move them to `src/ast` or a library to have the pages compiled again when only what they do changes; one in the main sources is compared by its ABI only, and its pages keep the previous result until a change they can see, or a `clean`.
-- A `GroovyPageForkCompileTask` the build registers itself still compares its whole `classpath` by content unless it sets `projectClasses`.
+- A `GroovyPageForkCompileTask` the build registers itself compares its whole `classpath` by content when both `projectClasses` and `projectLibraries` are empty. Setting either collection enables ABI comparison for its entries, subject to the content checks described above.
 
 # Grails 9.0.0
 
