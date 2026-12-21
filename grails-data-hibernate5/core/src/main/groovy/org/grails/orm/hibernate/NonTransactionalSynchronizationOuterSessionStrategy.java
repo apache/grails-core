@@ -60,12 +60,12 @@ class NonTransactionalSynchronizationOuterSessionStrategy extends AbstractOuterS
 
                 @Override
                 public void suspend() {
-                    disconnectIfConnected();
+                    disconnectIfHoldingTransactionConnection();
                 }
 
                 @Override
                 public void beforeCompletion() {
-                    disconnectIfConnected();
+                    disconnectIfHoldingTransactionConnection();
                 }
             });
         }
