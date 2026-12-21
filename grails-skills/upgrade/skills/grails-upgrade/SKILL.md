@@ -1090,6 +1090,11 @@ Grails 7.0.19 manages JAXB 4.0.10, which rejects a `<!DOCTYPE>` in a document th
 
 - Jackson 2.23.1 fails with a `JsonParseException` on JSON bytes that encode a character in more bytes than UTF-8 allows, such as `C0 AF` for `/`, or a code point above `U+10FFFF`. Jackson 2.22.4 read them. When an `ObjectMapper` reads a string with such bytes into a property of a bean, it wraps the `JsonParseException` in a `JsonMappingException`, as it already did for other invalid UTF-8; `JsonProcessingException` covers both. Only JSON that the application reads with Jackson, with an `ObjectMapper` of its own or through a library, is affected. Grails binds JSON requests with a parser of its own.
 
+## Selenium and JUnit versions with the Spring dependency management plugin
+
+- In 7.0.18, an application with the Spring dependency management plugin, which the Grails Gradle plugin applies unless `springDependencyManagement` is `false` in the `grails` block, got Spring Boot 3.5.16's Selenium 4.31.0 and JUnit 5.12.2 (Platform 1.12.2) for the Selenium and JUnit modules that both BOMs manage and the Grails BOM does not list itself, such as `selenium-api`, `selenium-remote-driver`, `selenium-support` and `junit-platform-reporting`, instead of the Grails BOM's 4.38.0 and 5.13.4 (Platform 1.13.4). From 7.0.19 they get the Grails BOM's versions, as a 7.0.18 build without the plugin did; a Maven build that imports the Grails BOM gets them too. From an earlier release, compare the application's own dependencies, as both BOMs managed other versions there.
+- If browser or JUnit Platform tests behave differently after the upgrade, compare `./gradlew dependencies` before and after for the configuration they run with: `--configuration integrationTestRuntimeClasspath` for integration tests, among them the Geb browser tests of a generated application, and `--configuration testRuntimeClasspath` for unit tests.
+
 # After the Upgrade
 
 ## Verification Checklist
