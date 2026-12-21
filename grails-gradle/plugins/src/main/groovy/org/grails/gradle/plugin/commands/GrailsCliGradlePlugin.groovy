@@ -348,6 +348,7 @@ class GrailsCliGradlePlugin implements Plugin<Project> {
                 Integer.valueOf(project.extensions.getByType(JavaPluginExtension).targetCompatibility.majorVersion)
             } as Callable<Integer>))
             task.projectDirectory.convention(project.layout.projectDirectory)
+            task.buildRoot.fileValue(project.rootDir)
             task.standaloneToolsFile.convention(project.layout.projectDirectory.file(GrailsStandaloneToolsTask.LOCATION))
         }
         catalog.configure { GrailsToolCatalogTask task ->

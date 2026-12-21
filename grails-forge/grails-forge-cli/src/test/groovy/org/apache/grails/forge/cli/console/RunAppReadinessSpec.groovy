@@ -19,6 +19,7 @@
 package org.apache.grails.forge.cli.console
 
 import java.util.concurrent.atomic.AtomicInteger
+import com.sun.net.httpserver.HttpServer
 import groovy.json.JsonSlurper
 import org.grails.forge.cli.CommandSpec
 import org.grails.forge.cli.ForgeCli
@@ -131,6 +132,7 @@ class RunAppReadinessSpec extends CommandSpec {
                 try (ServerSocket server = new ServerSocket(Integer.parseInt(port), 50, InetAddress.getLoopbackAddress())) {
                     Files.writeString(home.resolve("server.pid"), ProcessHandle.current().pid() + "\\n");
                     System.out.println("the application says why: database is down");
+                    String notification = System.getenv("GRAILS_CLI_PORT_FILE");
                     while (true) {
                         try (Socket plain = server.accept()) {
                             // every client of the specs sends its request at once, or closes
@@ -157,6 +159,10 @@ class RunAppReadinessSpec extends CommandSpec {
                             // who answers, and the phase: "page" is the server of the progress page, which takes every
                             // request; "filter" is the web server with the application behind it; "none" is no startup progress
                             String[] stage = text("stage.txt", "none").split(" ");
+                            if (!stage[0].equals("page") && notification != null) {
+                                Files.writeString(Path.of(notification), server.getLocalPort() + "\\n");
+                                notification = null;
+                            }
                             String statusPath = text("status-path.txt", "/__grails/startup-progress");
                             String phase = stage.length < 2 ? "" : request[1].equals(statusPath) ? text("phase-at-status-path.txt", stage[1]) : stage[1];
                             String headers = stage.length < 2 ? "" : protocol.getProperty("header.phase") + ": " + phase + "\\r\\n";
@@ -261,6 +267,48 @@ class RunAppReadinessSpec extends CommandSpec {
 
         and: 'nothing was asked but those two paths, and nothing but their heads'
         asked().toSet() == ['HEAD /', "HEAD ${statusPath}".toString()] as Set
+    }
+
+    void "an unrelated HTTP service taking the port while Gradle starts cannot make run-app succeed with #what"() {
+        given: 'the wrapper is alive but has not started the application on the requested port'
+        int port = freePort()
+        File wrapper = new File(dir, 'gradlew')
+        wrapper.text = '#!/bin/sh\n' + report + 'echo $$ > server.pid\nwhile :; do sleep 1; done\n'
+        AtomicInteger requests = new AtomicInteger()
+        RunAppCommand.setReadyTimeUp { requests.get() >= 2 }
+        AtomicInteger exit = new AtomicInteger(-1)
+        Thread command = new Thread({ exit.set(ForgeCli.execute(beanContext, 'run-app', '--detach', '--port', port as String)) })
+        HttpServer other = HttpServer.create()
+        other.createContext('/') { exchange ->
+            requests.incrementAndGet()
+            exchange.sendResponseHeaders(200, -1)
+            exchange.close()
+        }
+
+        when: 'the port becomes occupied only after the initial check'
+        command.start()
+        SpecWaits.eventually { assert new File(dir, 'server.pid').isFile() }
+        other.bind(new InetSocketAddress(InetAddress.loopbackAddress, port), 0)
+        other.start()
+        SpecWaits.join(command, 'the end of run-app waiting for the application')
+
+        then:
+        exit.get() == 1
+        requests.get() >= 2
+        !out.toString().contains('Application answers')
+        errors().first().contains('did not confirm that it bound the port')
+        !new File(dir, '.grails/run/app.json').exists()
+        !new File(dir, '.grails/run').list().any { it.endsWith('.port') }
+        ApplicationPort.isOpen(port)
+
+        cleanup:
+        other?.stop(0)
+        command?.interrupt()
+
+        where:
+        what                 | report
+        'no notification'    | ''
+        'a different port'   | 'echo 1 > "$GRAILS_CLI_PORT_FILE"\n'
     }
 
     void "run-app --detach returns at once for an application whose web server answers, and asks it for nothing else"() {

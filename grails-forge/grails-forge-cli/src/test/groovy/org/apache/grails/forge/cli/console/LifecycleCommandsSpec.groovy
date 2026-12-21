@@ -18,8 +18,10 @@
  */
 package org.apache.grails.forge.cli.console
 
+import java.nio.channels.FileChannel
 import java.nio.file.Files
 import java.nio.file.Path
+import java.nio.file.StandardOpenOption
 import java.nio.file.attribute.PosixFilePermissions
 import java.time.Duration
 import java.util.concurrent.ConcurrentHashMap
@@ -138,6 +140,10 @@ class LifecycleCommandsSpec extends CommandSpec implements CommandFixture {
                     return;
                 }
                 try (ServerSocket server = listen(keyStore, Integer.parseInt(port), address)) {
+                    String notification = System.getenv("GRAILS_CLI_PORT_FILE");
+                    if (notification != null) {
+                        Files.writeString(Path.of(notification), server.getLocalPort() + "\\n");
+                    }
                     Files.writeString(home.resolve("server.pid"), ProcessHandle.current().pid() + "\\n");
                     System.out.println("listening on " + port);
                     if (Files.exists(home.resolve("shutdown-millis.txt"))) {
@@ -209,6 +215,10 @@ class LifecycleCommandsSpec extends CommandSpec implements CommandFixture {
             def marker = new File(projectDir, 'server.pid')
             doLast {
                 def server = new ServerSocket(port as int, 50, InetAddress.getLoopbackAddress())
+                def notification = System.getenv('GRAILS_CLI_PORT_FILE')
+                if (notification) {
+                    new File(notification).text = server.localPort + '\\n'
+                }
                 marker.text = ProcessHandle.current().pid() + '\\n'
                 while (true) {
                     def socket = server.accept()
@@ -577,6 +587,27 @@ class LifecycleCommandsSpec extends CommandSpec implements CommandFixture {
         then:
         twice == 1
         errors() == ['| Error No application that run-app started is running for this project: there is no record of one, .grails/run/app.json. Nothing was stopped']
+    }
+
+    void "a generated application confirms its port through bootRun on each detached launch"() {
+        given:
+        generateProject(ApplicationType.WEB)
+        int port = freePort()
+        File run = new File(dir, '.grails/run')
+
+        expect: 'the same build and port can be reused, but every launch must have its own confirmation'
+        2.times {
+            assert ForgeCli.execute(beanContext, 'run-app', '--detach', '--port', port.toString(), '--ready-timeout', '600') == 0 : out.toString()
+            assert ApplicationPort.isOpen(port)
+            assert !run.list().any { it.endsWith('.port') }
+            assert ForgeCli.execute(beanContext, 'stop-app') == 0 : out.toString()
+            assert !new File(run, 'app.json').exists()
+        }
+
+        cleanup:
+        if (new File(dir, '.grails/run/app.json').exists()) {
+            ForgeCli.execute(beanContext, 'stop-app')
+        }
     }
 
     void "of two run-app --detach of a project at the same moment, for two ports, one starts the application and the other starts nothing"() {
@@ -1748,6 +1779,41 @@ class LifecycleCommandsSpec extends CommandSpec implements CommandFixture {
         then:
         twice == 1
         errors() == ['| Error No application that run-app started is running for this project: there is no record of one, .grails/run/app.json. Nothing was stopped']
+    }
+
+    void "neither the exiting run-app nor stop-app deletes a matching record while a new start holds the lock"() {
+        given:
+        scriptedProject('silent')
+        Thread command = new Thread({ ForgeCli.execute(beanContext, 'run-app') })
+        command.start()
+        File file = new File(dir, '.grails/run/app.json')
+        SpecWaits.eventually {
+            assert file.isFile() && new File(dir, 'server.pid').isFile()
+        }
+        long build = record().pid as long
+        String previous = file.text
+        FileChannel channel = FileChannel.open(file.parentFile.toPath().resolve('app.starting'), StandardOpenOption.WRITE)
+        def lock = channel.lock()
+
+        when: 'the foreground build exits with its record still current'
+        GradleRunner.stop(ProcessHandle.of(build).get(), 10)
+        SpecWaits.join(command, 'the end of the first run-app')
+
+        then: 'cleanup cannot pass the lock, even though the identity matches'
+        file.text == previous
+        ForgeCli.execute(beanContext, 'stop-app') == 1
+        file.text == previous
+
+        when: 'no start holds the lock any more'
+        lock.release()
+
+        then:
+        ForgeCli.execute(beanContext, 'stop-app') == 1
+        !file.exists()
+
+        cleanup:
+        channel?.close()
+        command?.interrupt()
     }
 
     void "a run-app that stayed with its application leaves the record and the stop request of another one alone"() {

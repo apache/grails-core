@@ -78,12 +78,12 @@ class StopAppCommand extends InProjectCommand {
                 err("${NOT_RUNNING} that this command can know of: ${GradleRunner.line(running.reason)}. Nothing was stopped")
                 return 1
             case RunningApplication.State.UNREADABLE:
-                boolean removed = running.forget()
+                boolean removed = running.forget(project)
                 err("${NOT_RUNNING} that this command can know of: ${RECORD} cannot be used, ${GradleRunner.line(running.reason)}. " +
                         "Nothing was stopped${removed ? ', and the record was removed' : ''}")
                 return 1
             case RunningApplication.State.ENDED:
-                boolean forgotten = running.forget()
+                boolean forgotten = running.forget(project)
                 err("${NOT_RUNNING}: ${running.reason}. Nothing was stopped${forgotten ? ', and the record was removed' : ''}")
                 return 1
             case RunningApplication.State.UNCONFIRMED:
@@ -122,7 +122,7 @@ class StopAppCommand extends InProjectCommand {
             }
         }
         running.withdraw(directory)
-        running.forget()
+        running.forget(project)
         return seenAtPort(running, answered, 'The build was stopped')
     }
 
@@ -145,7 +145,7 @@ class StopAppCommand extends InProjectCommand {
             err("Process ${running.pid}, or one it started, has not ended. The record was kept: run stop-app again")
             return 1
         }
-        running.forget()
+        running.forget(project)
         return seenAtPort(running, answered, 'Gradle was stopped')
     }
 

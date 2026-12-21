@@ -89,6 +89,10 @@ class WrapperOfTheSystemSpec extends CommandSpec implements CommandFixture {
                         .start();
                 Files.writeString(home.resolve("below.pid"), below.pid() + "\\n");
                 try (ServerSocket server = new ServerSocket(Integer.parseInt(port), 50, InetAddress.getLoopbackAddress())) {
+                    String notification = System.getenv("GRAILS_CLI_PORT_FILE");
+                    if (notification != null) {
+                        Files.writeString(Path.of(notification), server.getLocalPort() + "\\n");
+                    }
                     Files.writeString(home.resolve("server.pid"), ProcessHandle.current().pid() + "\\n");
                     System.out.println("listening on " + port);
                     while (true) {

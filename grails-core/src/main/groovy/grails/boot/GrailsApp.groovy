@@ -19,6 +19,10 @@
 
 package grails.boot
 
+import java.nio.file.Files
+import java.nio.file.LinkOption
+import java.nio.file.Path
+import java.nio.file.StandardOpenOption
 import java.util.concurrent.ConcurrentLinkedQueue
 
 import groovy.transform.CompileStatic
@@ -30,6 +34,8 @@ import org.codehaus.groovy.control.CompilerConfiguration
 import org.springframework.boot.SpringApplication
 import org.springframework.boot.context.ApplicationPidFileWriter
 import org.springframework.boot.web.server.context.WebServerApplicationContext
+import org.springframework.boot.web.server.context.WebServerInitializedEvent
+import org.springframework.context.ApplicationEvent
 import org.springframework.context.ConfigurableApplicationContext
 import org.springframework.core.env.ConfigurableEnvironment
 import org.springframework.core.io.ResourceLoader
@@ -163,6 +169,19 @@ class GrailsApp extends SpringApplication {
         }
     }
 
+    // The CLI creates a private file for this launch and removes it as soon as it stops waiting.
+    // A restart must not recreate it, nor should a failed notification prevent the server starting.
+    private static void reportPort(String location, int port) {
+        try {
+            Path file = Path.of(location)
+            if (Files.isRegularFile(file, LinkOption.NOFOLLOW_LINKS) && Files.size(file) == 0) {
+                Files.writeString(file, "${port}\n", StandardOpenOption.WRITE, LinkOption.NOFOLLOW_LINKS)
+            }
+        } catch (IOException | IllegalArgumentException e) {
+            log.warn('Could not report the web server port to run-app', e)
+        }
+    }
+
     /**
      * Stashes the application source classes as a well-known singleton so that
      * {@code GrailsEarlyPluginRegistrationPostProcessor} can perform artefact discovery before
@@ -178,6 +197,15 @@ class GrailsApp extends SpringApplication {
     @Override
     protected void postProcessApplicationContext(ConfigurableApplicationContext applicationContext) {
         super.postProcessApplicationContext(applicationContext)
+        String portFile = System.getenv('GRAILS_CLI_PORT_FILE')
+        if (portFile && applicationContext instanceof WebServerApplicationContext) {
+            // Only the server of this application, not a management server in a child context.
+            applicationContext.addApplicationListener { ApplicationEvent event ->
+                if (event instanceof WebServerInitializedEvent && event.applicationContext.is(applicationContext)) {
+                    reportPort(portFile, event.webServer.port)
+                }
+            }
+        }
         ClassLoader loader = getClassLoader() ?: Thread.currentThread().contextClassLoader
         List<Class<?>> sourceClasses = []
         for (Object source in getAllSources()) {

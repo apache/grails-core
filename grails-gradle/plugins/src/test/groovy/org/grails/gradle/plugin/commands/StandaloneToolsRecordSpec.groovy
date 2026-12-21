@@ -167,6 +167,43 @@ class StandaloneToolsRecordSpec extends CommandProjectSpecification {
         settled.task(':grailsStandaloneTools').outcome == TaskOutcome.UP_TO_DATE
     }
 
+    def "the standalone class path of a subproject follows the version in the root properties"() {
+        given:
+        setupCommandProject()
+        new File(projectDir, 'settings.gradle') << "\ninclude 'app'\n"
+        File properties = new File(projectDir, 'gradle.properties')
+        properties << '\ncopyVersion=1.0\n'
+        projectFile('app/build.gradle', '''
+            plugins { id 'org.apache.grails.gradle.grails-app' }
+            grails { bom = null }
+            repositories { maven { url = uri('../maven-repo') } }
+            dependencies { grailsCliStandalone "org.example:copy-cli-standalone:${copyVersion}" }
+        ''')
+        publishStandaloneCompanion()
+        publishStandaloneCompanion('2.0')
+        String task = ':app:grailsStandaloneTools'
+        File record = new File(projectDir, "app/${FILE}")
+        executeTask(task)
+        assert record.text.contains('copy-cli-standalone-1.0.jar')
+
+        when: 'only the root version changes and both jars are still available'
+        properties.text = properties.text.replace('copyVersion=1.0', 'copyVersion=2.0')
+        executeTask(task)
+
+        then:
+        record.text.contains('copy-cli-standalone-2.0.jar')
+        !record.text.contains('copy-cli-standalone-1.0.jar')
+
+        when: 'a newer root build file leaves the class path identical'
+        assert properties.setLastModified(record.lastModified() + 1)
+        BuildResult touched = executeTask(task)
+
+        then: 'the record is still refreshed once, so the command line will accept it'
+        touched.task(task).outcome == TaskOutcome.SUCCESS
+        record.lastModified() >= properties.lastModified()
+        executeTask(task).task(task).outcome == TaskOutcome.UP_TO_DATE
+    }
+
     def "a class path with the output of another project of the build is not written down, and the file says that the build runs the tools"() {
         given:
         setupCommandProject('''
@@ -276,8 +313,8 @@ class StandaloneToolsRecordSpec extends CommandProjectSpecification {
         projectFile("src/standalone/resources/${descriptorPath('example.LocalTool')}", described('example.LocalTool', 'local', 'standalone'))
     }
 
-    private void publishStandaloneCompanion() {
-        publish('org.example', 'copy-cli-standalone', '1.0', [
+    private void publishStandaloneCompanion(String version = '1.0') {
+        publish('org.example', 'copy-cli-standalone', version, [
                 (CLI_FACTORIES): registrations('com.example.CopyTool'),
                 (descriptorPath('com.example.CopyTool')): described('com.example.CopyTool', 'copy', 'standalone'),
         ])

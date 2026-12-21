@@ -67,6 +67,10 @@ class WarmGradleDaemonSpec extends CommandSpec {
                     exchange.close();
                 });
                 server.start();
+                String notification = System.getenv("GRAILS_CLI_PORT_FILE");
+                if (notification != null) {
+                    Files.writeString(Path.of(notification), server.getAddress().getPort() + "\\n");
+                }
                 Path slow = Path.of("shutdown-millis.txt");
                 if (Files.exists(slow)) {
                     // an application that takes a while to shut down when it is asked to, and closes its port last

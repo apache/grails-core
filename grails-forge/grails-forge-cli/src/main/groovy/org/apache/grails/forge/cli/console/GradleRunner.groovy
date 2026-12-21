@@ -198,10 +198,11 @@ final class GradleRunner extends GradleBuild {
      * @param project the project
      * @param arguments the arguments of Gradle, each given to it as the one argument it is
      * @param log the file the output of the build is added to
+     * @param portFile where the application reports the port it bound for this launch
      * @return the process that was started, or {@code null} after the line that says why there is none
      * @throws RefusedArgumentException on Windows, for an argument a batch file does not receive unchanged; nothing was run
      */
-    ProcessHandle start(ConsoleProject project, List<String> arguments, Path log) throws RefusedArgumentException {
+    ProcessHandle start(ConsoleProject project, List<String> arguments, Path log, Path portFile = null) throws RefusedArgumentException {
         Path wrapper = wrapperFor(project, arguments)
         List<String> command = wrapper == null ? null : command(project, wrapper, arguments)
         if (command == null) {
@@ -226,6 +227,9 @@ final class GradleRunner extends GradleBuild {
         if (isNonInteractive()) {
             // it reads the end of its input as every build does, and is told why as every build is
             builder.environment().put(NON_INTERACTIVE, 'true')
+        }
+        if (portFile != null) {
+            builder.environment().put('GRAILS_CLI_PORT_FILE', portFile.toAbsolutePath().toString())
         }
         builder.directory(project.directory.toFile())
         String said = ''

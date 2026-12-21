@@ -179,6 +179,49 @@ class StandaloneToolsSpec extends CommandSpec implements CommandFixture {
         new File(dir, '.grails/run').list().toList() - ['.gitignore'] == []
     }
 
+    void "a root-only version change refreshes the standalone class path of a subproject once"() {
+        given:
+        new File(dir, 'settings.gradle').text = "include 'app'\n"
+        File properties = new File(dir, 'gradle.properties')
+        properties.text = 'toolVersion=1.0\n'
+        File app = new File(dir, 'app')
+        new File(app, 'grails-app').mkdirs()
+        new File(app, 'build.gradle').text = 'dependencies { grailsCliStandalone "org.example:tool:${toolVersion}" }\n'
+        System.setProperty('user.dir', app.path)
+        File old = new File(dir, 'lib/1.0')
+        File current = new File(dir, 'lib/2.0')
+        old.mkdir()
+        current.mkdir()
+        listed([TOOL])
+        written([tool: 'dependencies'], [library.path, current.path])
+        new File(dir, 'standalone.json').bytes = new File(dir, StandaloneToolsFile.LOCATION).bytes
+        written([tool: 'dependencies'], [library.path, old.path])
+        Files.move(new File(dir, '.grails').toPath(), new File(app, '.grails').toPath())
+        new File(dir, 'when-built.sh').text = 'cp "$here/standalone.json" "$here/app/.grails/cache/standalone-tools.json"\n'
+        long beforeBuild = System.currentTimeMillis() - 30_000
+        assert new File(app, 'build.gradle').setLastModified(beforeBuild)
+        assert new File(dir, 'settings.gradle').setLastModified(beforeBuild)
+
+        when:
+        properties.text = 'toolVersion=2.0\n'
+        older('app/' + StandaloneToolsFile.LOCATION, 'gradle.properties')
+        int exit = ForgeCli.execute(beanContext, 'tool')
+
+        then:
+        exit == 0
+        err.toString().contains('gradle.properties at the root of the build is newer')
+        ran.readLines().count(':app:grailsStandaloneTools') == 1
+        line('classpath=') == [classes.path, library.path, current.path].join(File.pathSeparator)
+
+        when:
+        ran.delete()
+        exit = ForgeCli.execute(beanContext, 'tool')
+
+        then:
+        exit == 0
+        !ran.exists()
+    }
+
     void "a standalone tool of the application is started with the classes of src/standalone before what it depends on"() {
         given:
         listed([LOCAL])
