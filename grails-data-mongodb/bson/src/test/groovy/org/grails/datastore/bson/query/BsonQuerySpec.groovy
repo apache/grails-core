@@ -122,7 +122,7 @@ class BsonQuerySpec extends Specification {
             def entity = context.addPersistentEntity(Person)
             def codecRegistry = new TestCodecRegistry(context)
 
-        when: 'A criterion value is a map that carries an operator key'
+        when: 'A criterion value is a map, as produced by a nested request parameter such as ?name.$ne=x'
             def criteria = new DetachedCriteria(Person).build(queryClosure)
             BsonQuery.createBsonQuery(codecRegistry, entity, criteria.criteria)
 
