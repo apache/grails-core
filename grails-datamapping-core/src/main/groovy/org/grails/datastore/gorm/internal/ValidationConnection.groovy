@@ -103,11 +103,17 @@ final class ValidationConnection {
             return callable.call()
         }
         return callNamed(connection) {
+            Boolean outer = PINNED.get()
             PINNED.set(Boolean.TRUE)
             try {
                 return callable.call()
             } finally {
-                PINNED.remove()
+                // a pinned call inside another one leaves the pin of the outer call as it found it
+                if (outer == null) {
+                    PINNED.remove()
+                } else {
+                    PINNED.set(outer)
+                }
             }
         }
     }

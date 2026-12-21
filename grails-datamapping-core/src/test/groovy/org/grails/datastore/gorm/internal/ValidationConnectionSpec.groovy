@@ -92,6 +92,21 @@ class ValidationConnectionSpec extends Specification {
         ValidationConnection.current() == null
     }
 
+    void 'a pinned call inside another one leaves the pin of the outer call in place'() {
+        when:
+        List seen = ValidationConnection.callPinned('second') {
+            ValidationConnection.callPinned('second') { }
+            [ValidationConnection.call(datastoreOf('third')) { ValidationConnection.current() },
+             ValidationConnection.call(datastoreOf(ConnectionSource.DEFAULT)) { ValidationConnection.current() }]
+        }
+
+        then: 'the calls the outer validation makes after the inner one are still pinned'
+        seen == ['second', 'second']
+
+        and: 'nothing stays pinned after the outer call'
+        ValidationConnection.call(datastoreOf('third')) { ValidationConnection.current() } == 'third'
+    }
+
     void 'a pinned call without a connection runs as an ordinary call'() {
         expect:
         ValidationConnection.callPinned(null) {
