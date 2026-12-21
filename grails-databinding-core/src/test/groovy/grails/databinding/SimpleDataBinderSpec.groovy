@@ -1041,6 +1041,51 @@ class SimpleDataBinderSpec extends Specification {
         name << ['items[][other]', 'items[abc][other]', 'items[2147483648][other]', 'items[-1][other]', 'items[1.5][other]', 'items[ ][other]']
     }
 
+    void 'a name with two indexers on a property that the object does not have, or that is untyped, is ignored beside the names that bind'() {
+        given:
+        def table = new MultipleIndexersTable()
+
+        when:
+        new SimpleDataBinder().bind(table, new SimpleMapDataBindingSource(['missing[0][x]': 'v', 'untyped[0][x]': 'v', 'columns[0][data]': 'ok']))
+
+        then:
+        noExceptionThrown()
+        table.untyped == null
+        table.columns == [[data: 'ok']]
+    }
+
+    void 'a filter keeps the grouping to the names that start with it, and the name keeps the filter in front of the first index'() {
+        given:
+        def table = new MultipleIndexersTable()
+
+        when:
+        new SimpleDataBinder().bind(table, new SimpleMapDataBindingSource(['person.columns[0][data]': 'in', 'person.columns[0][name]': 'Id', 'columns[0][data]': 'outside']), 'person', null, null)
+
+        then:
+        table.columns == [[data: 'in', name: 'Id']]
+    }
+
+    @Unroll
+    void 'the include list #whiteList and the exclude list #blackList decide on the property of a name with two indexers, not on its second index'() {
+        given:
+        def table = new MultipleIndexersTable()
+
+        when:
+        new SimpleDataBinder().bind(table, new SimpleMapDataBindingSource(['columns[0][data]': 'ok']), whiteList, blackList)
+
+        then:
+        table.columns == expected
+
+        where:
+        whiteList     | blackList     | expected
+        null          | null          | [[data: 'ok']]
+        ['columns']   | null          | [[data: 'ok']]
+        ['tags']      | null          | null
+        null          | ['columns']   | null
+        null          | ['tags']      | [[data: 'ok']]
+        ['columns']   | ['columns']   | null
+    }
+
     void 'a valid position is grouped beside the positions and the entries that are ignored'() {
         given:
         def table = new MultipleIndexersTable(items: [new MultipleIndexersItem(data: 'e0')])
@@ -1256,6 +1301,7 @@ class MultipleIndexersTable {
     String[] strs
     Integer[] ints
     Map raw
+    def untyped
     SortedSet sorted
     List<MultipleIndexersPrivate> hidden
 }
