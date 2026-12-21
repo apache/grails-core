@@ -28,8 +28,10 @@ import org.grails.datastore.gorm.jdbc.connections.DataSourceSettings
 import org.grails.datastore.mapping.core.DatastoreUtils
 import org.grails.datastore.mapping.core.connections.ConnectionSource
 import org.grails.datastore.mapping.core.connections.ConnectionSourceSettingsBuilder
+import org.grails.datastore.mapping.reflect.ClassUtils
 import org.grails.orm.hibernate.cfg.HibernateMappingContext
 import org.grails.orm.hibernate.cfg.HibernateMappingContextConfiguration
+import org.grails.orm.hibernate.support.StandaloneGormClassLoader
 import org.hibernate.cfg.AvailableSettings
 import org.hibernate.cfg.Environment
 import org.hibernate.SessionFactory
@@ -37,7 +39,9 @@ import org.hibernate.SessionFactoryObserver
 import org.hibernate.dialect.H2Dialect
 import org.hibernate.dialect.Oracle8iDialect
 import org.springframework.context.ApplicationContext
+import org.springframework.context.support.GenericApplicationContext
 import org.springframework.core.env.PropertyResolver
+import org.springframework.jdbc.datasource.DriverManagerDataSource
 import spock.lang.Specification
 import spock.lang.TempDir
 
@@ -322,6 +326,63 @@ class HibernateConnectionSourceFactorySpec extends Specification {
 
     private static List<String> recorded(File file) {
         file.readLines().collect { QueryTailRecord.parse(it) }.findAll { it != null }*.sql
+    }
+
+    void "inside a Grails application, which grails.util.BuildSettings marks, GORM creates the data source from its settings"() {
+        given: 'a Spring application whose context has a dataSource bean'
+        DataSource contextDataSource = new DriverManagerDataSource('jdbc:h2:mem:insideGrailsContext;LOCK_TIMEOUT=10000')
+        GenericApplicationContext context = new GenericApplicationContext()
+        context.beanFactory.registerSingleton('dataSource', contextDataSource)
+        context.refresh()
+        HibernateConnectionSourceFactory factory = new HibernateConnectionSourceFactory()
+        factory.applicationContext = context
+
+        when:
+        def connectionSource = factory.create(ConnectionSource.DEFAULT, DatastoreUtils.createPropertyResolver(
+                'dataSource.url': 'jdbc:h2:mem:insideGrailsSettings;LOCK_TIMEOUT=10000',
+                'dataSource.dialect': H2Dialect.name))
+
+        then: 'the build settings of a Grails application are on the classpath of this module'
+        ClassUtils.isPresent(StandaloneGormClassLoader.BUILD_SETTINGS)
+
+        and: 'the data source is not the bean of the context'
+        connectionSource.dataSource != null
+        !connectionSource.dataSource.is(contextDataSource)
+
+        cleanup:
+        connectionSource?.close()
+        context?.close()
+    }
+
+    void "outside a Grails application the data source is the dataSource bean of the Spring application"() {
+        given: 'GORM in a Spring application without Grails, whose classpath has no grails.util.BuildSettings'
+        StandaloneGormClassLoader classLoader = new StandaloneGormClassLoader()
+        Thread.currentThread().contextClassLoader = classLoader
+        def contextDataSource = classLoader.loadClass(DriverManagerDataSource.name)
+                .getDeclaredConstructor(String).newInstance('jdbc:h2:mem:standaloneGormContext;LOCK_TIMEOUT=10000')
+        def context = classLoader.loadClass(GenericApplicationContext.name).getDeclaredConstructor().newInstance()
+        context.beanFactory.registerSingleton('dataSource', contextDataSource)
+        context.refresh()
+        def factory = classLoader.loadClass(HibernateConnectionSourceFactory.name)
+                .getDeclaredConstructor(Class[]).newInstance([new Class[0]] as Object[])
+        factory.applicationContext = context
+        def settings = classLoader.loadClass(DatastoreUtils.name).createPropertyResolver(
+                'dataSource.url': 'jdbc:h2:mem:standaloneGormSettings;LOCK_TIMEOUT=10000',
+                'dataSource.dialect': H2Dialect.name)
+
+        when:
+        def connectionSource = factory.create(ConnectionSource.DEFAULT, settings)
+
+        then: 'the build settings are not on the classpath GORM sees'
+        !classLoader.loadClass(ClassUtils.name).isPresent(StandaloneGormClassLoader.BUILD_SETTINGS)
+
+        and: 'the data source is the bean of the context'
+        connectionSource.dataSource.is(contextDataSource)
+
+        cleanup:
+        connectionSource?.close()
+        context?.close()
+        classLoader?.close()
     }
 }
 
