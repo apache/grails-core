@@ -19,6 +19,10 @@
 
 package org.grails.testing
 
+import java.lang.annotation.Annotation
+import java.util.function.Predicate
+import java.util.stream.Stream
+
 import groovy.transform.CompileDynamic
 import groovy.transform.CompileStatic
 
@@ -48,24 +52,42 @@ import org.springframework.boot.test.context.ConfigDataApplicationContextInitial
 import org.springframework.context.ConfigurableApplicationContext
 import org.springframework.context.annotation.AnnotationConfigRegistry
 import org.springframework.context.annotation.AnnotationConfigUtils
+import org.springframework.context.annotation.Bean
+import org.springframework.context.annotation.ComponentScan
+import org.springframework.context.annotation.ComponentScans
 import org.springframework.context.annotation.Configuration
 import org.springframework.context.annotation.ConfigurationClassPostProcessor
 import org.springframework.context.annotation.Import
 import org.springframework.context.annotation.ImportBeanDefinitionRegistrar
+import org.springframework.context.annotation.ImportResource
+import org.springframework.context.annotation.PropertySource
+import org.springframework.context.annotation.PropertySources
 import org.springframework.context.support.ConversionServiceFactoryBean
 import org.springframework.context.support.PropertySourcesPlaceholderConfigurer
 import org.springframework.context.support.StaticMessageSource
 import org.springframework.core.Conventions
 import org.springframework.core.Ordered
 import org.springframework.core.SimpleAliasRegistry
+import org.springframework.core.annotation.MergedAnnotation
+import org.springframework.core.annotation.MergedAnnotationSelector
 import org.springframework.core.annotation.MergedAnnotations
 import org.springframework.core.annotation.Order
 import org.springframework.core.env.ConfigurableEnvironment
 import org.springframework.core.env.MapPropertySource
 import org.springframework.core.io.DefaultResourceLoader
+import org.springframework.core.io.DescriptiveResource
+import org.springframework.core.io.Resource
+import org.springframework.core.io.ResourceLoader
 import org.springframework.core.type.AnnotationMetadata
+import org.springframework.core.type.ClassMetadata
+import org.springframework.core.type.MethodMetadata
 import org.springframework.core.type.StandardAnnotationMetadata
+import org.springframework.core.type.classreading.CachingMetadataReaderFactory
+import org.springframework.core.type.classreading.MetadataReader
+import org.springframework.core.type.classreading.MetadataReaderFactory
+import org.springframework.stereotype.Component
 import org.springframework.util.ClassUtils
+import org.springframework.util.MultiValueMap
 import org.springframework.web.context.ConfigurableWebApplicationContext
 
 import grails.boot.config.GrailsApplicationPostProcessor
@@ -121,10 +143,26 @@ class GrailsApplicationBuilder {
     private static final String ROUND_END_PREFIX = AfterTestImports.name + '.round'
     private static final String BEFORE_TEST_BEANS_ATTRIBUTE = GrailsApplicationBuilder.name + '.beforeTestBeans'
     private static final String CURRENT_ROUND_ATTRIBUTE = GrailsApplicationBuilder.name + '.currentRound'
+    private static final String PARSER_CLASS_NAME = 'org.springframework.context.annotation.ConfigurationClassParser'
+    private static final String PARSER_SOURCE_CLASS_NAME = PARSER_CLASS_NAME + '$SourceClass'
+    private static final String ANNOTATION_CONFIG_UTILS_NAME = AnnotationConfigUtils.name
+    private static final String ANNOTATED_TYPE_METADATA_NAME = 'org.springframework.core.type.AnnotatedTypeMetadata'
+    private static final StackWalker STACK_WALKER = StackWalker.getInstance()
+    private static final String[] EMPTY_STRING_ARRAY = new String[0]
+    private static final String CONFIGURATION_CLASS_ATTRIBUTE =
+            Conventions.getQualifiedAttributeName(ConfigurationClassPostProcessor, 'configurationClass')
+    private static final String CONFIGURATION_CLASS_LITE = 'lite'
     private static final String CONFIGURATION_CLASS_CANDIDATE_ATTRIBUTE =
             Conventions.getQualifiedAttributeName(ConfigurationClassPostProcessor, 'candidate')
     private static final String CONFIGURATION_CLASS_ORDER_ATTRIBUTE =
             Conventions.getQualifiedAttributeName(ConfigurationClassPostProcessor, 'order')
+    private static final Set<String> SUPPRESSED_TEST_DISCOVERY_ANNOTATIONS = Set.of(
+            ComponentScan.name,
+            ComponentScans.name,
+            PropertySource.name,
+            PropertySources.name,
+            ImportResource.name
+    )
 
     Closure doWithSpring
     BeanRegistrar beanRegistrar
@@ -234,9 +272,10 @@ class GrailsApplicationBuilder {
         }
         if (hasImports(testClass)) {
             // Register the loaded test class directly as an abstract infrastructure candidate ahead of
-            // the test's own configuration classes so Spring reads @Import via StandardAnnotationMetadata
-            // without exposing the test class as a bean or requiring a .class resource on the classpath.
-            registerTestImports(beanFactory, testClass)
+            // the test's own configuration classes so Spring discovers only its @Import hierarchy
+            // without exposing the test class as a bean, scanning its member configurations or @Bean
+            // methods, or requiring a .class resource on the classpath.
+            registerTestImports(beanFactory, context, testClass)
         }
         // The test's own configuration first, as an application's comes before auto-configuration:
         // parsed ahead of them, its beans are what an auto-configuration's @ConditionalOnMissingBean sees.
@@ -293,10 +332,53 @@ class GrailsApplicationBuilder {
         false
     }
 
-    private static void registerTestImports(BeanDefinitionRegistry registry, Class<?> testClass) {
+    private static void registerTestImports(
+            BeanDefinitionRegistry registry, ResourceLoader resourceLoader, Class<?> testClass) {
+        installTestImportMetadataReaderFactory(registry, resourceLoader, testClass)
         registerAbstractInfrastructureConfiguration(registry, BEFORE_TEST_IMPORTS_BEAN_NAME, BeforeTestImports)
         registry.registerBeanDefinition(TEST_IMPORTS_BEAN_NAME, new TestImportsBeanDefinition(testClass))
         registerAbstractInfrastructureConfiguration(registry, AFTER_TEST_IMPORTS_BEAN_NAME, AfterTestImports)
+    }
+
+    private static void installTestImportMetadataReaderFactory(
+            BeanDefinitionRegistry registry, ResourceLoader resourceLoader, Class<?> testClass) {
+        if (!registry.containsBeanDefinition(AnnotationConfigUtils.CONFIGURATION_ANNOTATION_PROCESSOR_BEAN_NAME)) {
+            return
+        }
+        BeanDefinition processorDef = registry.getBeanDefinition(
+                AnnotationConfigUtils.CONFIGURATION_ANNOTATION_PROCESSOR_BEAN_NAME
+        )
+        Object existing = processorDef.propertyValues.get('metadataReaderFactory')
+        MetadataReaderFactory delegate = existing instanceof MetadataReaderFactory
+                ? (MetadataReaderFactory) existing
+                : new CachingMetadataReaderFactory(resourceLoader)
+        processorDef.propertyValues.add(
+                'metadataReaderFactory',
+                new TestImportMetadataReaderFactory(delegate, testHierarchyByName(testClass), resourceLoader.classLoader)
+        )
+    }
+
+    private static Map<String, Class<?>> testHierarchyByName(Class<?> testClass) {
+        Map<String, Class<?>> hierarchy = new LinkedHashMap<>()
+        for (Class<?> current = testClass;
+             current != null && current != Object && !current.name.startsWith('java.');
+             current = current.superclass) {
+            hierarchy[current.name] = current
+        }
+        hierarchy
+    }
+
+    private static boolean isDirectParserCall(String methodName) {
+        StackWalker.StackFrame caller = STACK_WALKER.walk { Stream<StackWalker.StackFrame> frames ->
+            frames.filter { StackWalker.StackFrame frame ->
+                String className = frame.className
+                !className.startsWith(GrailsApplicationBuilder.name) &&
+                        className != ANNOTATION_CONFIG_UTILS_NAME &&
+                        className != ANNOTATED_TYPE_METADATA_NAME &&
+                        className != PARSER_SOURCE_CLASS_NAME
+            }.findFirst().orElse(null)
+        }
+        caller != null && caller.className == PARSER_CLASS_NAME && caller.methodName == methodName
     }
 
     private static void registerAbstractInfrastructureConfiguration(
@@ -709,16 +791,18 @@ class GrailsApplicationBuilder {
     }
 
     /**
-     * Abstract infrastructure definition wrapping the loaded test class directly so Spring parses its
-     * {@code @Import} hierarchy from {@code StandardAnnotationMetadata} (including in-memory classes
-     * with no classpath resource), keeps it invisible to bean-type lookups during its own registrar
-     * callbacks, and preserves {@link Ordered#HIGHEST_PRECEDENCE} ahead of {@code configurationClasses}
-     * without altering the test class's real {@code @Order} metadata.
+     * Abstract infrastructure definition wrapping the loaded test class directly so Spring parses
+     * only its {@code @Import} hierarchy (including in-memory classes with no classpath resource),
+     * keeps it invisible to bean-type lookups during its own registrar callbacks, skips nested
+     * configuration and {@code @Bean} method discovery on the spec itself, and preserves
+     * {@link Ordered#HIGHEST_PRECEDENCE} ahead of {@code configurationClasses} without altering the
+     * test class's real {@code @Order} metadata.
      */
     private static class TestImportsBeanDefinition extends AnnotatedGenericBeanDefinition {
 
         TestImportsBeanDefinition(Class<?> testClass) {
-            super(testClass)
+            super(new TestImportsConfigMetadata(testClass))
+            setBeanClass(testClass)
             setAbstract(true)
             role = BeanDefinition.ROLE_INFRASTRUCTURE
             autowireCandidate = false
@@ -732,7 +816,463 @@ class GrailsApplicationBuilder {
             if (name == CONFIGURATION_CLASS_ORDER_ATTRIBUTE) {
                 return
             }
+            if (name == CONFIGURATION_CLASS_ATTRIBUTE) {
+                super.setAttribute(name, CONFIGURATION_CLASS_LITE)
+                return
+            }
             super.setAttribute(name, value)
+        }
+    }
+
+    private abstract static class DelegatingAnnotationMetadata implements AnnotationMetadata {
+
+        protected final AnnotationMetadata delegate
+
+        protected DelegatingAnnotationMetadata(AnnotationMetadata delegate) {
+            this.delegate = delegate
+        }
+
+        @Override
+        String getClassName() {
+            delegate.className
+        }
+
+        @Override
+        boolean isInterface() {
+            delegate.isInterface()
+        }
+
+        @Override
+        boolean isAnnotation() {
+            delegate.isAnnotation()
+        }
+
+        @Override
+        boolean isAbstract() {
+            delegate.isAbstract()
+        }
+
+        @Override
+        boolean isConcrete() {
+            delegate.isConcrete()
+        }
+
+        @Override
+        boolean isFinal() {
+            delegate.isFinal()
+        }
+
+        @Override
+        boolean isIndependent() {
+            delegate.isIndependent()
+        }
+
+        @Override
+        boolean hasEnclosingClass() {
+            delegate.hasEnclosingClass()
+        }
+
+        @Override
+        String getEnclosingClassName() {
+            delegate.enclosingClassName
+        }
+
+        @Override
+        boolean hasSuperClass() {
+            delegate.hasSuperClass()
+        }
+
+        @Override
+        String getSuperClassName() {
+            delegate.superClassName
+        }
+
+        @Override
+        String[] getInterfaceNames() {
+            delegate.interfaceNames
+        }
+
+        @Override
+        String[] getMemberClassNames() {
+            delegate.memberClassNames
+        }
+
+        @Override
+        MergedAnnotations getAnnotations() {
+            delegate.annotations
+        }
+
+        @Override
+        boolean isAnnotated(String annotationName) {
+            delegate.isAnnotated(annotationName)
+        }
+
+        @Override
+        Map<String, Object> getAnnotationAttributes(String annotationName) {
+            delegate.getAnnotationAttributes(annotationName)
+        }
+
+        @Override
+        Map<String, Object> getAnnotationAttributes(String annotationName, boolean classValuesAsString) {
+            delegate.getAnnotationAttributes(annotationName, classValuesAsString)
+        }
+
+        @Override
+        MultiValueMap<String, Object> getAllAnnotationAttributes(String annotationName) {
+            delegate.getAllAnnotationAttributes(annotationName)
+        }
+
+        @Override
+        MultiValueMap<String, Object> getAllAnnotationAttributes(String annotationName, boolean classValuesAsString) {
+            delegate.getAllAnnotationAttributes(annotationName, classValuesAsString)
+        }
+
+        @Override
+        Set<String> getAnnotationTypes() {
+            delegate.annotationTypes
+        }
+
+        @Override
+        Set<String> getMetaAnnotationTypes(String annotationName) {
+            delegate.getMetaAnnotationTypes(annotationName)
+        }
+
+        @Override
+        boolean hasAnnotation(String annotationName) {
+            delegate.hasAnnotation(annotationName)
+        }
+
+        @Override
+        boolean hasMetaAnnotation(String metaAnnotationName) {
+            delegate.hasMetaAnnotation(metaAnnotationName)
+        }
+
+        @Override
+        boolean hasAnnotatedMethods(String annotationName) {
+            delegate.hasAnnotatedMethods(annotationName)
+        }
+
+        @Override
+        Set<MethodMetadata> getAnnotatedMethods(String annotationName) {
+            delegate.getAnnotatedMethods(annotationName)
+        }
+
+        @Override
+        Set<MethodMetadata> getDeclaredMethods() {
+            delegate.declaredMethods
+        }
+
+        @Override
+        boolean equals(Object other) {
+            this.is(other) || (other != null && getClass() == other.getClass() &&
+                    className == ((DelegatingAnnotationMetadata) other).className)
+        }
+
+        @Override
+        int hashCode() {
+            className.hashCode()
+        }
+    }
+
+    /**
+     * Non-{@link StandardAnnotationMetadata} wrapper attached to {@link TestImportsBeanDefinition} so
+     * {@code ConfigurationClassParser} resolves the spec via {@link TestImportMetadataReaderFactory}
+     * and skips {@code processMemberClasses} even when the spec carries a {@code @Component} stereotype,
+     * while preserving the real metadata for downstream import callbacks such as
+     * {@code DeferredImportSelector}.
+     */
+    private static class TestImportsConfigMetadata extends DelegatingAnnotationMetadata {
+
+        TestImportsConfigMetadata(Class<?> testClass) {
+            super(AnnotationMetadata.introspect(testClass))
+        }
+
+        @Override
+        boolean isAnnotated(String annotationName) {
+            if (Component.name == annotationName && isDirectParserCall('doProcessConfigurationClass')) {
+                return false
+            }
+            delegate.isAnnotated(annotationName)
+        }
+    }
+
+    /**
+     * Metadata view of a test class or base test class used while Spring processes test
+     * {@code @Import} declarations. Suppresses non-import structural discovery
+     * ({@code @ComponentScan}, {@code @PropertySource}, {@code @ImportResource}, {@code @Bean}
+     * methods, and interface default {@code @Bean} methods) when called directly by
+     * {@code ConfigurationClassParser}, while preserving the complete real importing metadata for
+     * {@code ImportSelector}, {@code ImportBeanDefinitionRegistrar}, {@code BeanRegistrar}, and
+     * {@code ImportAware} callbacks.
+     */
+    private static class TestImportSourceMetadata extends DelegatingAnnotationMetadata {
+
+        private final MergedAnnotations filteredAnnotations
+
+        TestImportSourceMetadata(Class<?> declaringClass) {
+            super(AnnotationMetadata.introspect(declaringClass))
+            this.filteredAnnotations = new FilteredMergedAnnotations(delegate.annotations, SUPPRESSED_TEST_DISCOVERY_ANNOTATIONS)
+        }
+
+        @Override
+        String[] getInterfaceNames() {
+            isDirectParserCall('processInterfaces') ? EMPTY_STRING_ARRAY : delegate.interfaceNames
+        }
+
+        @Override
+        MergedAnnotations getAnnotations() {
+            isDirectParserCall('doProcessConfigurationClass') ? filteredAnnotations : delegate.annotations
+        }
+
+        @Override
+        boolean isAnnotated(String annotationName) {
+            if (SUPPRESSED_TEST_DISCOVERY_ANNOTATIONS.contains(annotationName) &&
+                    isDirectParserCall('doProcessConfigurationClass')) {
+                return false
+            }
+            delegate.isAnnotated(annotationName)
+        }
+
+        @Override
+        boolean hasAnnotation(String annotationName) {
+            if (SUPPRESSED_TEST_DISCOVERY_ANNOTATIONS.contains(annotationName) &&
+                    isDirectParserCall('doProcessConfigurationClass')) {
+                return false
+            }
+            delegate.hasAnnotation(annotationName)
+        }
+
+        @Override
+        boolean hasMetaAnnotation(String metaAnnotationName) {
+            if (SUPPRESSED_TEST_DISCOVERY_ANNOTATIONS.contains(metaAnnotationName) &&
+                    isDirectParserCall('doProcessConfigurationClass')) {
+                return false
+            }
+            delegate.hasMetaAnnotation(metaAnnotationName)
+        }
+
+        @Override
+        Map<String, Object> getAnnotationAttributes(String annotationName) {
+            if (SUPPRESSED_TEST_DISCOVERY_ANNOTATIONS.contains(annotationName) &&
+                    isDirectParserCall('doProcessConfigurationClass')) {
+                return null
+            }
+            delegate.getAnnotationAttributes(annotationName)
+        }
+
+        @Override
+        Map<String, Object> getAnnotationAttributes(String annotationName, boolean classValuesAsString) {
+            if (SUPPRESSED_TEST_DISCOVERY_ANNOTATIONS.contains(annotationName) &&
+                    isDirectParserCall('doProcessConfigurationClass')) {
+                return null
+            }
+            delegate.getAnnotationAttributes(annotationName, classValuesAsString)
+        }
+
+        @Override
+        MultiValueMap<String, Object> getAllAnnotationAttributes(String annotationName) {
+            if (SUPPRESSED_TEST_DISCOVERY_ANNOTATIONS.contains(annotationName) &&
+                    isDirectParserCall('doProcessConfigurationClass')) {
+                return null
+            }
+            delegate.getAllAnnotationAttributes(annotationName)
+        }
+
+        @Override
+        MultiValueMap<String, Object> getAllAnnotationAttributes(String annotationName, boolean classValuesAsString) {
+            if (SUPPRESSED_TEST_DISCOVERY_ANNOTATIONS.contains(annotationName) &&
+                    isDirectParserCall('doProcessConfigurationClass')) {
+                return null
+            }
+            delegate.getAllAnnotationAttributes(annotationName, classValuesAsString)
+        }
+
+        @Override
+        boolean hasAnnotatedMethods(String annotationName) {
+            if (Bean.name == annotationName && isDirectParserCall('retrieveBeanMethodMetadata')) {
+                return false
+            }
+            delegate.hasAnnotatedMethods(annotationName)
+        }
+
+        @Override
+        Set<MethodMetadata> getAnnotatedMethods(String annotationName) {
+            if (Bean.name == annotationName && isDirectParserCall('retrieveBeanMethodMetadata')) {
+                return Collections.emptySet()
+            }
+            delegate.getAnnotatedMethods(annotationName)
+        }
+    }
+
+    private static class FilteredMergedAnnotations implements MergedAnnotations {
+
+        private final MergedAnnotations delegate
+        private final Set<String> excludedTypes
+
+        FilteredMergedAnnotations(MergedAnnotations delegate, Set<String> excludedTypes) {
+            this.delegate = delegate
+            this.excludedTypes = excludedTypes
+        }
+
+        @Override
+        <A extends Annotation> boolean isPresent(Class<A> annotationType) {
+            !excludedTypes.contains(annotationType.name) && delegate.isPresent(annotationType)
+        }
+
+        @Override
+        boolean isPresent(String annotationType) {
+            !excludedTypes.contains(annotationType) && delegate.isPresent(annotationType)
+        }
+
+        @Override
+        <A extends Annotation> boolean isDirectlyPresent(Class<A> annotationType) {
+            !excludedTypes.contains(annotationType.name) && delegate.isDirectlyPresent(annotationType)
+        }
+
+        @Override
+        boolean isDirectlyPresent(String annotationType) {
+            !excludedTypes.contains(annotationType) && delegate.isDirectlyPresent(annotationType)
+        }
+
+        @Override
+        <A extends Annotation> MergedAnnotation<A> get(Class<A> annotationType) {
+            excludedTypes.contains(annotationType.name) ? MergedAnnotation.missing() : delegate.get(annotationType)
+        }
+
+        @Override
+        <A extends Annotation> MergedAnnotation<A> get(
+                Class<A> annotationType, Predicate<? super MergedAnnotation<A>> predicate) {
+            excludedTypes.contains(annotationType.name) ? MergedAnnotation.missing() : delegate.get(annotationType, predicate)
+        }
+
+        @Override
+        <A extends Annotation> MergedAnnotation<A> get(
+                Class<A> annotationType,
+                Predicate<? super MergedAnnotation<A>> predicate,
+                MergedAnnotationSelector<A> selector) {
+            excludedTypes.contains(annotationType.name)
+                    ? MergedAnnotation.missing() : delegate.get(annotationType, predicate, selector)
+        }
+
+        @Override
+        <A extends Annotation> MergedAnnotation<A> get(String annotationType) {
+            excludedTypes.contains(annotationType) ? MergedAnnotation.missing() : delegate.get(annotationType)
+        }
+
+        @Override
+        <A extends Annotation> MergedAnnotation<A> get(
+                String annotationType, Predicate<? super MergedAnnotation<A>> predicate) {
+            excludedTypes.contains(annotationType) ? MergedAnnotation.missing() : delegate.get(annotationType, predicate)
+        }
+
+        @Override
+        <A extends Annotation> MergedAnnotation<A> get(
+                String annotationType,
+                Predicate<? super MergedAnnotation<A>> predicate,
+                MergedAnnotationSelector<A> selector) {
+            excludedTypes.contains(annotationType)
+                    ? MergedAnnotation.missing() : delegate.get(annotationType, predicate, selector)
+        }
+
+        @Override
+        <A extends Annotation> Stream<MergedAnnotation<A>> stream(Class<A> annotationType) {
+            excludedTypes.contains(annotationType.name) ? Stream.empty() : delegate.stream(annotationType)
+        }
+
+        @Override
+        <A extends Annotation> Stream<MergedAnnotation<A>> stream(String annotationType) {
+            excludedTypes.contains(annotationType) ? Stream.empty() : delegate.stream(annotationType)
+        }
+
+        @Override
+        Stream<MergedAnnotation<Annotation>> stream() {
+            delegate.stream().filter { MergedAnnotation<Annotation> annotation ->
+                !excludedTypes.contains(annotation.type.name)
+            }
+        }
+
+        @Override
+        Iterator<MergedAnnotation<Annotation>> iterator() {
+            stream().iterator()
+        }
+    }
+
+    private static class ClassMetadataReader implements MetadataReader {
+
+        private final Resource resource
+        private final AnnotationMetadata annotationMetadata
+
+        ClassMetadataReader(Class<?> targetClass, AnnotationMetadata annotationMetadata) {
+            this.resource = new DescriptiveResource(targetClass.name)
+            this.annotationMetadata = annotationMetadata
+        }
+
+        @Override
+        Resource getResource() {
+            resource
+        }
+
+        @Override
+        ClassMetadata getClassMetadata() {
+            annotationMetadata
+        }
+
+        @Override
+        AnnotationMetadata getAnnotationMetadata() {
+            annotationMetadata
+        }
+    }
+
+    private static class TestImportMetadataReaderFactory implements MetadataReaderFactory {
+
+        private final MetadataReaderFactory delegate
+        private final Map<String, Class<?>> testHierarchyByName
+        private final ClassLoader fallbackClassLoader
+
+        TestImportMetadataReaderFactory(
+                MetadataReaderFactory delegate,
+                Map<String, Class<?>> testHierarchyByName,
+                ClassLoader fallbackClassLoader) {
+            this.delegate = delegate
+            this.testHierarchyByName = testHierarchyByName
+            this.fallbackClassLoader = fallbackClassLoader
+        }
+
+        @Override
+        ResourceLoader getResourceLoader() {
+            delegate.resourceLoader
+        }
+
+        @Override
+        MetadataReader getMetadataReader(String className) throws IOException {
+            Class<?> hierarchyClass = testHierarchyByName[className]
+            if (hierarchyClass != null) {
+                return new ClassMetadataReader(hierarchyClass, new TestImportSourceMetadata(hierarchyClass))
+            }
+            try {
+                return delegate.getMetadataReader(className)
+            }
+            catch (FileNotFoundException ex) {
+                if (fallbackClassLoader != null) {
+                    try {
+                        Class<?> loaded = ClassUtils.forName(className, fallbackClassLoader)
+                        return new ClassMetadataReader(loaded, AnnotationMetadata.introspect(loaded))
+                    }
+                    catch (ClassNotFoundException | LinkageError ignored) {
+                        // Fall through and rethrow the original missing-resource error
+                    }
+                }
+                throw ex
+            }
+        }
+
+        @Override
+        MetadataReader getMetadataReader(Resource resource) throws IOException {
+            MetadataReader reader = delegate.getMetadataReader(resource)
+            Class<?> hierarchyClass = testHierarchyByName[reader.classMetadata.className]
+            hierarchyClass != null
+                    ? new ClassMetadataReader(hierarchyClass, new TestImportSourceMetadata(hierarchyClass))
+                    : reader
         }
     }
 

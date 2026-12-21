@@ -28,6 +28,7 @@ import org.springframework.beans.factory.BeanRegistry
 import org.springframework.beans.factory.config.BeanDefinition
 import org.springframework.beans.factory.config.ConfigurableBeanFactory
 import org.springframework.beans.factory.config.ConfigurableListableBeanFactory
+import org.springframework.beans.factory.support.AbstractBeanDefinitionReader
 import org.springframework.beans.factory.support.BeanDefinitionRegistry
 import org.springframework.beans.factory.support.RootBeanDefinition
 import org.springframework.boot.autoconfigure.condition.ConditionalOnBean
@@ -42,12 +43,19 @@ import org.springframework.context.annotation.FilterType
 import org.springframework.context.annotation.Import
 import org.springframework.context.annotation.ImportAware
 import org.springframework.context.annotation.ImportBeanDefinitionRegistrar
+import org.springframework.context.annotation.ImportResource
 import org.springframework.context.annotation.ImportSelector
 import org.springframework.context.annotation.Profile
+import org.springframework.context.annotation.PropertySource
+import org.springframework.context.annotation.PropertySources
 import org.springframework.context.support.StaticMessageSource
 import org.springframework.core.annotation.AliasFor
 import org.springframework.core.annotation.Order
 import org.springframework.core.env.Environment
+import org.springframework.core.env.MapPropertySource
+import org.springframework.core.io.Resource
+import org.springframework.core.io.support.EncodedResource
+import org.springframework.core.io.support.PropertySourceFactory
 import org.springframework.core.type.AnnotationMetadata
 import org.springframework.scheduling.annotation.EnableAsync
 import org.springframework.scheduling.config.TaskManagementConfigUtils
@@ -1065,13 +1073,51 @@ class InMemoryGroovyClassLoaderImportSpec extends Specification {
                 }
             }
         """)
+        Class<?> localSelectedConfig = childLoader.parseClass('''
+            package org.grails.testing.inmemory
+            import org.springframework.context.annotation.Bean
+            import org.springframework.context.annotation.Configuration
+            @Configuration
+            class InMemorySelectedConfiguration {
+                @Bean
+                StringBuilder inMemorySelectedGreeting() {
+                    new StringBuilder('from-in-memory-selector')
+                }
+            }
+        ''')
+        Class<?> localSelector = childLoader.parseClass("""
+            package org.grails.testing.inmemory
+            import org.springframework.context.annotation.ImportSelector
+            import org.springframework.core.type.AnnotationMetadata
+            class InMemorySelector implements ImportSelector {
+                @Override
+                String[] selectImports(AnnotationMetadata metadata) {
+                    ['${localSelectedConfig.name}'] as String[]
+                }
+            }
+        """)
+        Class<?> localRegistrar = childLoader.parseClass('''
+            package org.grails.testing.inmemory
+            import org.springframework.beans.factory.support.BeanDefinitionRegistry
+            import org.springframework.beans.factory.support.RootBeanDefinition
+            import org.springframework.context.annotation.ImportBeanDefinitionRegistrar
+            import org.springframework.core.type.AnnotationMetadata
+            class InMemoryRegistrar implements ImportBeanDefinitionRegistrar {
+                @Override
+                void registerBeanDefinitions(AnnotationMetadata metadata, BeanDefinitionRegistry registry) {
+                    RootBeanDefinition defn = new RootBeanDefinition(StringBuilder)
+                    defn.constructorArgumentValues.addGenericArgumentValue('from-in-memory-registrar')
+                    registry.registerBeanDefinition('inMemoryRegistrarGreeting', defn)
+                }
+            }
+        ''')
         Class<?> specClass = childLoader.parseClass("""
             package org.grails.testing.inmemory
             import org.grails.testing.GrailsUnitTest
             import org.grails.testing.SelectedConfiguration
             import org.springframework.context.annotation.Import
             import spock.lang.Specification
-            @Import([SelectedConfiguration, ${localConfig.name}])
+            @Import([SelectedConfiguration, ${localConfig.name}, ${localSelector.name}, ${localRegistrar.name}])
             class DynamicallyParsedImportSpec extends Specification implements GrailsUnitTest {
             }
         """)
@@ -1088,6 +1134,8 @@ class InMemoryGroovyClassLoaderImportSpec extends Specification {
         then:
         mainContext.getBean('selectedGreeting').toString() == 'selected'
         mainContext.getBean('inMemoryGreeting').toString() == 'from-in-memory'
+        mainContext.getBean('inMemorySelectedGreeting').toString() == 'from-in-memory-selector'
+        mainContext.getBean('inMemoryRegistrarGreeting').toString() == 'from-in-memory-registrar'
         localMessageSource.isInstance(mainContext.getBean('messageSource'))
         GrailsApplicationBuilder.isDeclaredByTest(mainContext.beanFactory, 'messageSource')
 
@@ -1464,5 +1512,355 @@ class RegistrarWrapperDoesNotClaimTransitiveFrameworkConfigSpec extends Specific
             ((Closeable) builder.grailsApplication.mainContext).close()
         }
         Holders.clear()
+    }
+}
+
+@Import(SelectedConfiguration)
+class SpecLocalBeanMethodIgnoredWithImportSpec extends Specification implements GrailsUnitTest {
+
+    @Bean
+    String localValue() {
+        return 'local'
+    }
+
+    @Bean
+    static String staticLocalValue() {
+        return 'static-local'
+    }
+
+    void "a @Bean method on an importing spec is not discovered or left referencing the removed testImports factory"() {
+        expect:
+        applicationContext.getBean('selectedGreeting').toString() == 'selected'
+        !applicationContext.containsBean('localValue')
+        !applicationContext.containsBean('staticLocalValue')
+        !applicationContext.beanFactory.containsBeanDefinition(GrailsApplicationBuilder.name + '.testImports')
+    }
+}
+
+@Component
+@Import(SelectedConfiguration)
+class ComponentSpecExcludesNestedConfigWithImportSpec extends Specification implements GrailsUnitTest {
+
+    @Configuration
+    static class ExcludedNestedConfiguration {
+
+        @Bean
+        String unused() {
+            return 'unused'
+        }
+    }
+
+    @Override
+    Set<Class<?>> getConfigurationClasses() {
+        [] as Set<Class<?>>
+    }
+
+    void "putting @Component on an importing spec does not bypass getConfigurationClasses() to register nested @Configuration classes"() {
+        expect:
+        applicationContext.getBean('selectedGreeting').toString() == 'selected'
+        !applicationContext.containsBean('unused')
+        !applicationContext.beanFactory.containsBeanDefinition(ComponentSpecExcludesNestedConfigWithImportSpec.name)
+    }
+}
+
+@Component
+@Import(SelectedConfiguration)
+abstract class ComponentBaseSpecWithExcludedNestedConfig extends Specification implements GrailsUnitTest {
+
+    @Bean
+    String baseLocalValue() {
+        return 'base-local'
+    }
+
+    @Configuration
+    static class BaseExcludedNestedConfiguration {
+
+        @Bean
+        String baseUnused() {
+            return 'base-unused'
+        }
+    }
+}
+
+class ComponentSubclassExcludesBaseNestedConfigSpec extends ComponentBaseSpecWithExcludedNestedConfig {
+
+    @Override
+    Set<Class<?>> getConfigurationClasses() {
+        [] as Set<Class<?>>
+    }
+
+    void "a @Component base spec's @Bean methods and excluded nested @Configuration classes are not discovered via @Import"() {
+        expect:
+        applicationContext.getBean('selectedGreeting').toString() == 'selected'
+        !applicationContext.containsBean('baseLocalValue')
+        !applicationContext.containsBean('baseUnused')
+    }
+}
+
+@Configuration
+@Import(SelectedConfiguration)
+class ConfigurationAnnotatedSpecIsolatedWithImportSpec extends Specification implements GrailsUnitTest {
+
+    @Bean
+    String localConfigBean() {
+        return 'local-config-bean'
+    }
+
+    @Configuration
+    static class ExcludedNestedFromConfigurationSpec {
+
+        @Bean
+        String nestedConfigUnused() {
+            return 'nested-config-unused'
+        }
+    }
+
+    @Override
+    Set<Class<?>> getConfigurationClasses() {
+        [] as Set<Class<?>>
+    }
+
+    void "putting @Configuration on an importing spec does not register its @Bean methods or excluded nested configurations"() {
+        expect:
+        applicationContext.getBean('selectedGreeting').toString() == 'selected'
+        !applicationContext.containsBean('localConfigBean')
+        !applicationContext.containsBean('nestedConfigUnused')
+    }
+}
+
+@ComponentScan(
+        basePackageClasses = ScannedMessageSource,
+        useDefaultFilters = false,
+        includeFilters = @ComponentScan.Filter(type = FilterType.ASSIGNABLE_TYPE, classes = ScannedMessageSource)
+)
+@Import(SelectedConfiguration)
+class ComponentScanOnSpecIgnoredWithImportSpec extends Specification implements GrailsUnitTest {
+
+    void "@ComponentScan on an importing spec is not processed when discovering test @Import declarations"() {
+        expect:
+        applicationContext.getBean('selectedGreeting').toString() == 'selected'
+        applicationContext.getBean('messageSource').getClass() == StaticMessageSource
+    }
+}
+
+class MemberInspectingSelector implements ImportSelector {
+
+    @Override
+    String[] selectImports(AnnotationMetadata importingClassMetadata) {
+        importingClassMetadata.memberClassNames.findAll { String name ->
+            name.endsWith('$SelectorPickedConfiguration')
+        } as String[]
+    }
+}
+
+@Component
+@Import(MemberInspectingSelector)
+class ComponentSpecPreservesMemberMetadataForSelectorSpec extends Specification implements GrailsUnitTest {
+
+    @Configuration
+    static class SelectorPickedConfiguration {
+
+        @Bean
+        StringBuilder pickedBySelector() {
+            new StringBuilder('picked-from-member-metadata')
+        }
+    }
+
+    @Configuration
+    static class ExcludedSiblingNestedConfiguration {
+
+        @Bean
+        String excludedSibling() {
+            return 'excluded'
+        }
+    }
+
+    @Override
+    Set<Class<?>> getConfigurationClasses() {
+        [] as Set<Class<?>>
+    }
+
+    void "ImportSelector still sees the spec's real memberClassNames even while Spring skips member configuration discovery"() {
+        expect:
+        applicationContext.getBean('pickedBySelector').toString() == 'picked-from-member-metadata'
+        !applicationContext.containsBean('excludedSibling')
+    }
+}
+
+class DeferredRegistrarMessageSource extends StaticMessageSource {
+}
+
+class DeferredSelectedMessageSourceRegistrar implements ImportBeanDefinitionRegistrar {
+
+    @Override
+    void registerBeanDefinitions(AnnotationMetadata importingClassMetadata, BeanDefinitionRegistry registry) {
+        registry.registerBeanDefinition('messageSource', new RootBeanDefinition(DeferredRegistrarMessageSource))
+    }
+}
+
+class DeferredRegistrarSelector implements DeferredImportSelector {
+
+    @Override
+    String[] selectImports(AnnotationMetadata importingClassMetadata) {
+        [DeferredSelectedMessageSourceRegistrar.name] as String[]
+    }
+}
+
+@Import(DeferredRegistrarSelector)
+class DeferredImportSelectorRegistrarStandInSpec extends Specification implements GrailsUnitTest {
+
+    void "a DeferredImportSelector returning an ImportBeanDefinitionRegistrar runs on the importing configuration and replaces a harness stand-in"() {
+        expect:
+        applicationContext.getBean('messageSource') instanceof DeferredRegistrarMessageSource
+        GrailsApplicationBuilder.isDeclaredByTest(applicationContext.beanFactory, 'messageSource')
+    }
+}
+
+interface SharedDefaultBeanInterface {
+
+    @Bean
+    default String sharedInterfaceBean() {
+        'from-shared-interface'
+    }
+}
+
+@Configuration
+class ImportedConfigImplementingSharedInterface implements SharedDefaultBeanInterface {
+}
+
+@Import(ImportedConfigImplementingSharedInterface)
+class SharedInterfaceWithImportedConfigurationSpec extends Specification
+        implements GrailsUnitTest, SharedDefaultBeanInterface {
+
+    void "an imported configuration implementing an interface shared with the spec still registers its default @Bean method"() {
+        expect:
+        applicationContext.getBean('sharedInterfaceBean') == 'from-shared-interface'
+    }
+}
+
+@Import(SelectedConfiguration)
+class SpecImplementingDefaultBeanInterfaceAloneSpec extends Specification
+        implements GrailsUnitTest, SharedDefaultBeanInterface {
+
+    void "a default @Bean method on an interface implemented only by the importing spec is not registered"() {
+        expect:
+        applicationContext.getBean('selectedGreeting').toString() == 'selected'
+        !applicationContext.containsBean('sharedInterfaceBean')
+    }
+}
+
+@Configuration
+class SelectorVerifiedMetadataConfiguration {
+
+    @Bean
+    StringBuilder selectorVerifiedMetadata() {
+        new StringBuilder('selector-saw-full-metadata')
+    }
+}
+
+class FullMetadataInspectingSelector implements ImportSelector {
+
+    @Override
+    String[] selectImports(AnnotationMetadata importingClassMetadata) {
+        boolean sawComponentScan = importingClassMetadata.isAnnotated(ComponentScan.name) &&
+                importingClassMetadata.getAnnotationAttributes(ComponentScan.name) != null
+        boolean sawBeanMethod = importingClassMetadata.hasAnnotatedMethods(Bean.name) &&
+                importingClassMetadata.getAnnotatedMethods(Bean.name).any { it.methodName == 'localHelperBean' }
+        (sawComponentScan && sawBeanMethod) ? ([SelectorVerifiedMetadataConfiguration.name] as String[]) : ([] as String[])
+    }
+}
+
+class FullMetadataInspectingRegistrar implements ImportBeanDefinitionRegistrar {
+
+    @Override
+    void registerBeanDefinitions(AnnotationMetadata importingClassMetadata, BeanDefinitionRegistry registry) {
+        boolean sawComponentScan = importingClassMetadata.isAnnotated(ComponentScan.name) &&
+                importingClassMetadata.getAnnotationAttributes(ComponentScan.name) != null
+        boolean sawBeanMethod = importingClassMetadata.hasAnnotatedMethods(Bean.name) &&
+                importingClassMetadata.getAnnotatedMethods(Bean.name).any { it.methodName == 'localHelperBean' }
+        RootBeanDefinition definition = new RootBeanDefinition(StringBuilder)
+        definition.constructorArgumentValues.addGenericArgumentValue("scan=${sawComponentScan},bean=${sawBeanMethod}".toString())
+        registry.registerBeanDefinition('inspectedSpecMetadata', definition)
+    }
+}
+
+@ComponentScan(
+        basePackageClasses = ScannedMessageSource,
+        useDefaultFilters = false,
+        includeFilters = @ComponentScan.Filter(type = FilterType.ASSIGNABLE_TYPE, classes = ScannedMessageSource)
+)
+@Import([SelectedConfiguration, FullMetadataInspectingSelector, FullMetadataInspectingRegistrar])
+class CallbacksSeeUnfilteredSpecMetadataSpec extends Specification implements GrailsUnitTest {
+
+    @Bean
+    String localHelperBean() {
+        return 'not-registered'
+    }
+
+    void "import callbacks still see unfiltered @ComponentScan and @Bean metadata while Spring skips discovering them on the spec"() {
+        expect:
+        applicationContext.getBean('selectorVerifiedMetadata').toString() == 'selector-saw-full-metadata'
+        applicationContext.getBean('inspectedSpecMetadata').toString() == 'scan=true,bean=true'
+        !applicationContext.containsBean('localHelperBean')
+        applicationContext.getBean('messageSource').getClass() == StaticMessageSource
+    }
+}
+
+class SpecIgnoredPropertySourceFactory implements PropertySourceFactory {
+
+    @Override
+    org.springframework.core.env.PropertySource<?> createPropertySource(String name, EncodedResource resource) {
+        new MapPropertySource(name ?: 'specIgnoredPs', ['spec.ignored.property': 'loaded'])
+    }
+}
+
+class SpecIgnoredImportResourceReader extends AbstractBeanDefinitionReader {
+
+    SpecIgnoredImportResourceReader(BeanDefinitionRegistry registry) {
+        super(registry)
+    }
+
+    @Override
+    int loadBeanDefinitions(Resource resource) {
+        registry.registerBeanDefinition('fromSpecImportResource', new RootBeanDefinition(StringBuilder))
+        1
+    }
+}
+
+@Configuration
+class SpecPropertyAndResourceMetadataVerifiedConfiguration {
+
+    @Bean
+    StringBuilder verifiedSpecPropertyAndResourceMetadata() {
+        new StringBuilder('verified-property-and-resource-metadata')
+    }
+}
+
+class PropertyAndResourceMetadataInspectingSelector implements ImportSelector {
+
+    @Override
+    String[] selectImports(AnnotationMetadata importingClassMetadata) {
+        boolean sawPropertySources = importingClassMetadata.isAnnotated(PropertySources.name) &&
+                importingClassMetadata.annotations.get(PropertySources).getAnnotationArray('value', PropertySource).length == 2
+        boolean sawImportResource = importingClassMetadata.isAnnotated(ImportResource.name) &&
+                importingClassMetadata.getAnnotationAttributes(ImportResource.name) != null
+        (sawPropertySources && sawImportResource)
+                ? ([SpecPropertyAndResourceMetadataVerifiedConfiguration.name] as String[])
+                : ([] as String[])
+    }
+}
+
+@PropertySource(value = 'classpath:org/grails/testing/GrailsUnitTest.class', factory = SpecIgnoredPropertySourceFactory)
+@PropertySource(value = 'classpath:org/grails/testing/GrailsApplicationBuilder.class', factory = SpecIgnoredPropertySourceFactory)
+@ImportResource(locations = 'classpath:org/grails/testing/GrailsUnitTest.class', reader = SpecIgnoredImportResourceReader)
+@Import([SelectedConfiguration, PropertyAndResourceMetadataInspectingSelector])
+class PropertySourceAndImportResourceOnSpecIgnoredSpec extends Specification implements GrailsUnitTest {
+
+    void "repeatable @PropertySource and @ImportResource on an importing spec are ignored by Spring while remaining visible to import callbacks"() {
+        expect:
+        applicationContext.getBean('selectedGreeting').toString() == 'selected'
+        applicationContext.getBean('verifiedSpecPropertyAndResourceMetadata').toString() == 'verified-property-and-resource-metadata'
+        applicationContext.environment.getProperty('spec.ignored.property') == null
+        !applicationContext.containsBean('fromSpecImportResource')
     }
 }
