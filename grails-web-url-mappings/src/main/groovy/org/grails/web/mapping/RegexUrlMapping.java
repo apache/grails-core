@@ -326,7 +326,8 @@ public class RegexUrlMapping extends AbstractUrlMapping {
                     usedParams.add(propName);
 
                     if (value != null) {
-                        token = token.replaceFirst(DOUBLE_WILDCARD_PATTERN.pattern(), Matcher.quoteReplacement(value.toString()));
+                        String captured = encodePathPart(value.toString(), encoding, paramValues);
+                        token = token.replaceFirst(DOUBLE_WILDCARD_PATTERN.pattern(), Matcher.quoteReplacement(captured));
                         tokenSet = true;
                     }
                     else {
@@ -345,7 +346,7 @@ public class RegexUrlMapping extends AbstractUrlMapping {
                 Object value = paramValues.get(propName);
                 usedParams.add(propName);
                 if (value != null) {
-                    String ext = "." + value;
+                    String ext = "." + encodePathPart(value.toString(), encoding, paramValues);
                     uri.append(token.replace(OPTIONAL_EXTENSION_WILDCARD + '?', ext).replace(OPTIONAL_EXTENSION_WILDCARD, ext));
                 }
                 else {
@@ -381,31 +382,24 @@ public class RegexUrlMapping extends AbstractUrlMapping {
 
                 m.appendTail(buf);
 
-                try {
-                    String v = buf.toString();
-                    if (v.indexOf(SLASH) > -1 && CAPTURED_DOUBLE_WILDCARD.equals(token)) {
-                        // individually URL encode path segments
-                        if (v.startsWith(SLASH)) {
-                            // get rid of leading slash
-                            v = v.substring(SLASH.length());
-                        }
-                        String[] segs = v.split(SLASH);
-                        for (String segment : segs) {
-                            uri.append(SLASH).append(encode(segment, encoding));
-                        }
+                String v = buf.toString();
+                if (v.indexOf(SLASH) > -1 && CAPTURED_DOUBLE_WILDCARD.equals(token)) {
+                    // individually URL encode path segments
+                    if (v.startsWith(SLASH)) {
+                        // get rid of leading slash
+                        v = v.substring(SLASH.length());
                     }
-                    else if (v.length() > 0) {
-                        // original behavior
-                        uri.append(SLASH).append(encode(v, encoding));
-                    }
-                    else {
-                        // Stop processing tokens once we hit an empty one.
-                        break;
+                    String[] segs = v.split(SLASH);
+                    for (String segment : segs) {
+                        uri.append(SLASH).append(encodePathPart(segment, encoding, paramValues));
                     }
                 }
-                catch (UnsupportedEncodingException e) {
-                    throw new ControllerExecutionException("Error creating URL for parameters [" +
-                            paramValues + "], problem encoding URL part [" + buf + "]: " + e.getMessage(), e);
+                else if (v.length() > 0) {
+                    uri.append(SLASH).append(encodePathPart(v, encoding, paramValues));
+                }
+                else {
+                    // Stop processing tokens once we hit an empty one.
+                    break;
                 }
             }
             else {
@@ -418,6 +412,16 @@ public class RegexUrlMapping extends AbstractUrlMapping {
             LOG.debug("Created reverse URL mapping [" + uri.toString() + "] for parameters [" + paramValues + "]");
         }
         return uri.toString();
+    }
+
+    private String encodePathPart(String value, String encoding, Map<?, ?> paramValues) {
+        try {
+            return encode(value, encoding);
+        }
+        catch (UnsupportedEncodingException e) {
+            throw new ControllerExecutionException("Error creating URL for parameters [" +
+                    paramValues + "], problem encoding URL part [" + value + "]: " + e.getMessage(), e);
+        }
     }
 
     protected String encode(String s, String encoding) throws UnsupportedEncodingException {
