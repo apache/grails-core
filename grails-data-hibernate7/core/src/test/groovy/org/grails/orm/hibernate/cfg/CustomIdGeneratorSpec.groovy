@@ -25,17 +25,18 @@ import grails.gorm.hibernate.HibernateEntity
 import grails.gorm.tests.HibernateGormDatastoreSpec
 import grails.gorm.transactions.Rollback
 import org.hibernate.boot.model.relational.Database
-import org.hibernate.boot.model.relational.SqlStringGenerationContext
 import org.hibernate.boot.model.relational.ExportableProducer
+import org.hibernate.boot.model.relational.SqlStringGenerationContext
+import org.hibernate.engine.spi.SharedSessionContractImplementor
 import org.hibernate.generator.GeneratorCreationContext
 import org.hibernate.id.IdentifierGenerator
-import org.hibernate.engine.spi.SharedSessionContractImplementor
+import org.hibernate.id.IdentityGenerator
 
 class CustomIdGeneratorSpec extends HibernateGormDatastoreSpec {
 
     @Override
     void setupSpec() {
-        manager.registerDomainClasses(CustomIdGeneratorSpecEntity)
+        manager.registerDomainClasses(CustomIdGeneratorSpecEntity, CustomIdentityGeneratorSpecEntity)
     }
 
     @Rollback
@@ -46,6 +47,18 @@ class CustomIdGeneratorSpec extends HibernateGormDatastoreSpec {
         then:
         entity.id == 17602L
         CustomIdGeneratorSpecEntity.get(entity.id).name == 'custom'
+        !getPersistentEntity(CustomIdGeneratorSpecEntity).persistentClass.identifier.columns[0].identity
+    }
+
+    @Rollback
+    void "a custom identity generator class creates an identity column and persists an entity"() {
+        when:
+        CustomIdentityGeneratorSpecEntity entity = new CustomIdentityGeneratorSpecEntity(name: 'identity').save(flush: true)
+
+        then:
+        entity.id
+        CustomIdentityGeneratorSpecEntity.get(entity.id).name == 'identity'
+        getPersistentEntity(CustomIdentityGeneratorSpecEntity).persistentClass.identifier.columns[0].identity
     }
 }
 
@@ -89,4 +102,17 @@ class CustomIdGeneratorSpecGenerator implements IdentifierGenerator, ExportableP
         assert initialized
         generatedId
     }
+}
+
+@Entity
+class CustomIdentityGeneratorSpecEntity implements HibernateEntity<CustomIdentityGeneratorSpecEntity> {
+    Long id
+    String name
+
+    static mapping = {
+        id generator: CustomIdentityGeneratorSpecGenerator.name
+    }
+}
+
+class CustomIdentityGeneratorSpecGenerator extends IdentityGenerator {
 }
