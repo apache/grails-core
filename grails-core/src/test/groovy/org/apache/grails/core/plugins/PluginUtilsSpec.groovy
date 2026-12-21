@@ -20,10 +20,13 @@ package org.apache.grails.core.plugins
 
 import java.nio.file.Path
 
+import ch.qos.logback.classic.Level
+import ch.qos.logback.classic.spi.ILoggingEvent
 import spock.lang.Specification
 import spock.lang.TempDir
 import spock.lang.Unroll
 
+import org.apache.grails.core.testing.support.LogCapture
 import org.grails.plugins.DefaultGrailsPlugin
 
 /**
@@ -65,6 +68,138 @@ class PluginUtilsSpec extends Specification {
         '7.0.5-M1'    | '7.0.3 > *'                || true
         '7.0.0-M1'    | '7.0.0-M1'                 || true
         '7.0.0-M2'    | '7.0.0-M1'                 || false
+        // different numbers: the numbers decide
+        '9.0.1-SNAPSHOT' | '9.0.0 > *'             || true
+        '8.1.2'       | '9.0.0 > *'                || false
+        // the same numbers, both published: the stability decides
+        '9.0.0'       | '9.0.0-RC1 > *'            || true
+        '9.0.0-RC1'   | '9.0.0-M2 > *'             || true
+        '9.0.0-RC1'   | '9.0.0 > *'                || false
+        // the same numbers, a snapshot and a published version: unknown, taken as compatible
+        '9.0.0-SNAPSHOT' | '9.0.0-RC1 > *'         || true
+        '9.0.0-SNAPSHOT' | '9.0.0 > *'             || true
+        '9.0.0-RC1'   | '9.0.0-SNAPSHOT > *'       || true
+        '9.0.0-M1'    | '9.0.0-SNAPSHOT > *'       || true
+        '9.0.0-SNAPSHOT' | '9.0.0'                 || true
+        '9.0.0'       | '9.0.0-SNAPSHOT'           || true
+        // equal versions
+        '9.0.0-SNAPSHOT' | '9.0.0-SNAPSHOT'        || true
+        '9.0.0-RC1'   | '9.0.0-RC1'                || true
+        // the forms the Grails wrapper has always read, without a hyphen or with a trailing one, are Grails versions
+        '9.0.0RC1'    | '9.0.0 > *'                || false
+        '9.0.0RC1'    | '9.0.0-RC1'                || true
+        '9.0.0M1'     | '9.0.0-RC1 > *'            || false
+        '9.0.0SNAPSHOT' | '9.0.0 > *'              || true
+        '9.0.0-'      | '9.0.0'                    || true
+        // the qualifier may follow a dot, and BUILD-SNAPSHOT is a snapshot
+        '9.0.0.RC1'   | '9.0.0 > *'                || false
+        '9.0.0.RC1'   | '9.0.0-RC1'                || true
+        '9.0.0'       | '9.0.0.BUILD-SNAPSHOT > *' || true
+        '9.0.0'       | '7.0.0.SNAPSHOT > *'       || true
+        // a version that is not a Grails version is logged as an error and incompatible
+        '9.0'         | '9.0.0'                    || false
+        '9.0'         | '8.0 > *'                  || false
+    }
+
+    @Unroll
+    def "an application Grails version of '#grailsVersion', which is not a Grails version, is logged as an error and incompatible with grailsVersion '#pluginGrailsVersion'"() {
+        given:
+        LogCapture logCapture = new LogCapture(PluginUtils)
+
+        when:
+        boolean compatible = PluginUtils.isPluginVersionCompatible('1.0.0', pluginGrailsVersion, grailsVersion, 'test-plugin')
+
+        then:
+        !compatible
+
+        and:
+        List<ILoggingEvent> errors = logCapture.events.findAll { ILoggingEvent event -> event.level == Level.ERROR }
+        errors*.formattedMessage == ["Plugin [test-plugin:1.0.0]: the application Grails version [${grailsVersion}] is not a Grails version, unable to determine compatibility." as String]
+        logCapture.events.every { ILoggingEvent event -> event.level == Level.ERROR }
+
+        cleanup:
+        logCapture?.close()
+
+        where:
+        grailsVersion | pluginGrailsVersion
+        '1.0'         | '3.3.1 > *'
+        '2.5'         | '3.0.1'
+        '9.0'         | '9.0.0'
+        '9.0.0.Final' | '9.0.0 > *'
+        'Unknown'     | '7.0.0 > *'
+    }
+
+    @Unroll
+    def "a grailsVersion of '#pluginGrailsVersion', which is not 'A > *' or 'A', is logged as an error and incompatible with grails #grailsVersion"() {
+        given:
+        LogCapture logCapture = new LogCapture(PluginUtils)
+
+        when:
+        boolean compatible = PluginUtils.isPluginVersionCompatible('1.0.0', pluginGrailsVersion, grailsVersion, 'test-plugin')
+
+        then:
+        !compatible
+
+        and:
+        List<ILoggingEvent> errors = logCapture.events.findAll { ILoggingEvent event -> event.level == Level.ERROR }
+        errors*.formattedMessage == ["Plugin [test-plugin:1.0.0] grailsVersion [${pluginGrailsVersion}] not formatted as expected, unable to determine compatibility. A plugin declares 'A > *' for Grails version A or later, or 'A' for exactly Grails version A." as String]
+
+        cleanup:
+        logCapture?.close()
+
+        where:
+        grailsVersion    | pluginGrailsVersion
+        // an upper bound
+        '9.0.0'          | '9.0.1 > 9.0.2'
+        '9.0.1'          | '9.0.1 > 9.0.2'
+        '9.0.2'          | '9.0.1 > 9.0.2'
+        '9.0.3RC1'       | '9.0.1 > 9.0.2'
+        '9.0.3-RC1'      | '9.0.1 > 9.0.2'
+        '9.0.3'          | '9.0.1 > 9.0.2'
+        '9.0.0-SNAPSHOT' | '8.0.0 > 9.0.0-RC1'
+        '9.0.0'          | '8.0.0 > 9.0.0-RC1'
+        '9.0.1-SNAPSHOT' | '8.0.0 > 9.0.0-RC1'
+        // a wildcard lower bound
+        '9.0.0'          | '* > 9.0.0'
+        '9.0.0'          | '*'
+        // more than one bound
+        '9.0.1'          | '9.0.0 > 9.0.1 > *'
+        // an empty bound
+        '9.0.0'          | '9.0.0 >'
+        '9.0.0'          | ' > *'
+        '9.0.0'          | ''
+        // a version that is not a Grails version
+        '9.0.0'          | '3.0 > *'
+        '9.0.0'          | '8.0 > *'
+        '9.0.0'          | '9.0.0.Final > *'
+        '9.0.0'          | '9.0'
+        '9.0'            | '8.0 > *'
+    }
+
+    @Unroll
+    def "a snapshot and a published version that cannot be told apart are compatible, logged once, for grailsVersion '#pluginGrailsVersion' and grails #grailsVersion"() {
+        given:
+        LogCapture logCapture = new LogCapture(PluginUtils)
+
+        when:
+        boolean compatible = PluginUtils.isPluginVersionCompatible('1.0.0', pluginGrailsVersion, grailsVersion, 'test-plugin')
+
+        then:
+        compatible
+
+        and:
+        logCapture.events.findAll { ILoggingEvent event -> event.formattedMessage.contains('cannot be told apart') }.size() == 1
+        logCapture.events.every { ILoggingEvent event -> event.level == Level.DEBUG }
+
+        cleanup:
+        logCapture?.close()
+
+        where:
+        grailsVersion    | pluginGrailsVersion
+        '9.0.0-SNAPSHOT' | '9.0.0 > *'
+        '9.0.0-RC1'      | '9.0.0-SNAPSHOT > *'
+        '9.0.0-SNAPSHOT' | '9.0.0'
+        '9.0.0'          | '9.0.0-SNAPSHOT'
     }
 
     def "isPluginVersionCompatible handles null grailsVersion"() {
