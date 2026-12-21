@@ -34,7 +34,9 @@ class RecognizedIdGeneratorSpec extends HibernateGormDatastoreSpec {
                 SeqhiloIdGeneratorSpecEntity,
                 GuidIdGeneratorSpecEntity,
                 ForeignIdGeneratorSpecEntity,
-                SelectIdGeneratorSpecEntity)
+                SelectIdGeneratorSpecEntity,
+                MixedCaseAssignedIdGeneratorSpecEntity,
+                MixedCaseSequenceIdGeneratorSpecEntity)
     }
 
     @Rollback
@@ -54,6 +56,29 @@ class RecognizedIdGeneratorSpec extends HibernateGormDatastoreSpec {
         'guid'        | new GuidIdGeneratorSpecEntity(name: 'guid')
         'foreign'     | new ForeignIdGeneratorSpecEntity(name: 'foreign')
         'select'      | new SelectIdGeneratorSpecEntity(name: 'select')
+    }
+
+    @Rollback
+    void "a mixed-case assigned generator uses the assigned identifier"() {
+        when:
+        MixedCaseAssignedIdGeneratorSpecEntity entity = new MixedCaseAssignedIdGeneratorSpecEntity(
+                id: 17606L,
+                name: 'assigned').save(flush: true)
+
+        then:
+        entity.id == 17606L
+        MixedCaseAssignedIdGeneratorSpecEntity.get(17606L).name == 'assigned'
+    }
+
+    @Rollback
+    void "a mixed-case sequence generator uses its mapped initial value"() {
+        when:
+        MixedCaseSequenceIdGeneratorSpecEntity entity = new MixedCaseSequenceIdGeneratorSpecEntity(
+                name: 'sequence').save(flush: true)
+
+        then:
+        entity.id == 401L
+        MixedCaseSequenceIdGeneratorSpecEntity.get(401L).name == 'sequence'
     }
 }
 
@@ -114,5 +139,25 @@ class SelectIdGeneratorSpecEntity implements HibernateEntity<SelectIdGeneratorSp
 
     static mapping = {
         id generator: 'select'
+    }
+}
+
+@Entity
+class MixedCaseAssignedIdGeneratorSpecEntity implements HibernateEntity<MixedCaseAssignedIdGeneratorSpecEntity> {
+    Long id
+    String name
+
+    static mapping = {
+        id generator: 'Assigned'
+    }
+}
+
+@Entity
+class MixedCaseSequenceIdGeneratorSpecEntity implements HibernateEntity<MixedCaseSequenceIdGeneratorSpecEntity> {
+    Long id
+    String name
+
+    static mapping = {
+        id generator: 'Sequence', params: [initial_value: 401]
     }
 }
