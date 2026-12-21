@@ -58,6 +58,7 @@ With an assigned identifier the instance has its identifier before it is saved, 
 * An instance that was never loaded from the database and never inserted by it is new, and `save` inserts it. A duplicate identifier is rejected by the database with a `MongoBulkWriteException`.
 * An instance that was loaded from the database, or inserted into it, is updated by `save`, also after the session that held it was cleared or closed. A changed detached instance updates its row, and a detached instance saved without a change does not insert it again.
 * An insert that the database rejected does not make the instance a detached one: saving the same instance again, also in a new session, is an insert and is rejected again, and the row that was there is not changed.
+* An instance that was loaded or inserted is inserted again by `save` when its row is no longer there, whoever removed it: `delete` of the same or of another instance, a `where` query's `deleteAll`, the MongoDB driver, or a dropped database. The datastore looks the row up once for such a save.
 * `insert` always inserts. Use it when the instance is new and you want to say so, for example for an instance that was built from the identifier of an existing row.
 
 The datastore remembers the instances it loaded or inserted by identity, not by identifier, and holds them weakly, so an instance is forgotten when the application drops it. To change a row that the application holds only the identifier of, load it with `get(id)` and save the loaded instance.

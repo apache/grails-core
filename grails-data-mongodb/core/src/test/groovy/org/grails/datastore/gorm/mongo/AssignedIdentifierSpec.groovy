@@ -19,18 +19,21 @@
 package org.grails.datastore.gorm.mongo
 
 import com.mongodb.MongoBulkWriteException
+import grails.gorm.DetachedCriteria
 import grails.persistence.Entity
+import org.bson.Document
 import org.grails.datastore.mapping.dirty.checking.DirtyCheckable
 import org.apache.grails.data.mongo.core.GrailsDataMongoTckManager
 import org.apache.grails.data.testing.tck.base.GrailsDataTckSpec
 import spock.lang.Issue
+import spock.lang.Unroll
 
 /**
  * Tests for usage of assigned identifiers
  */
 class AssignedIdentifierSpec extends GrailsDataTckSpec<GrailsDataMongoTckManager> {
     void setupSpec() {
-        manager.domainClasses.addAll([River, Lake, Volcano])
+        manager.domainClasses.addAll([River, Lake, Volcano, Delta])
     }
 
     void "Test that entities can be saved, retrieved and updated with assigned ids"() {
@@ -246,6 +249,91 @@ class AssignedIdentifierSpec extends GrailsDataTckSpec<GrailsDataMongoTckManager
         River.get("Amazon").country == "Brazil"
     }
 
+    @Issue('https://github.com/apache/grails-core/issues/14511')
+    @Unroll
+    void "Test that saving a #how #type.simpleName whose row was removed by #removal inserts it again"() {
+        given: "an instance that is loaded or inserted, and then detached"
+        def instance = type.newInstance(id: 'Teide', country: 'Spain')
+        instance.save flush: true
+        manager.session.clear()
+        if (how == 'loaded') {
+            instance = type.get('Teide')
+            manager.session.clear()
+        }
+
+        when: "its row is removed behind its back"
+        if (removal == 'a criteria') {
+            new DetachedCriteria(type).build { eq 'id', 'Teide' }.deleteAll()
+        } else if (removal == 'the driver') {
+            type.collection.deleteMany(new Document())
+        } else if (removal == 'another instance') {
+            type.get('Teide').delete flush: true
+        } else {
+            instance = type.get('Teide')
+            instance.delete flush: true
+        }
+        manager.session.clear()
+        instance.country = 'Italy'
+        instance.save flush: true
+        manager.session.clear()
+
+        then: "the row is stored again, with the changed value"
+        type.count() == 1
+        type.get('Teide').country == 'Italy'
+
+        where:
+        type  | how        | removal
+        Lake  | 'loaded'   | 'a criteria'
+        Lake  | 'inserted' | 'a criteria'
+        Lake  | 'loaded'   | 'the driver'
+        Lake  | 'inserted' | 'the driver'
+        Lake  | 'loaded'   | 'another instance'
+        Lake  | 'inserted' | 'another instance'
+        Lake  | 'loaded'   | 'the same instance'
+        Delta | 'loaded'   | 'a criteria'
+        Delta | 'inserted' | 'a criteria'
+        Delta | 'loaded'   | 'the driver'
+        Delta | 'inserted' | 'the driver'
+        Delta | 'loaded'   | 'another instance'
+        Delta | 'inserted' | 'another instance'
+        Delta | 'loaded'   | 'the same instance'
+    }
+
+    @Unroll
+    void "Test that saving a detached #type.simpleName whose row is still there updates it, and a new one with the same id is refused"() {
+        given: "a stored row and its detached instance"
+        def stored = type.newInstance(id: 'Teide', country: 'Spain')
+        stored.save flush: true
+        manager.session.clear()
+        def detached = type.get('Teide')
+        manager.session.clear()
+
+        when: "the detached instance is saved with a change"
+        detached.country = 'Italy'
+        detached.save flush: true
+        manager.session.clear()
+
+        then: "the row is updated and not duplicated"
+        type.count() == 1
+        type.get('Teide').country == 'Italy'
+
+        when: "a new instance with the same id is saved, in a session that does not hold the row"
+        manager.session.clear()
+        type.newInstance(id: 'Teide', country: 'France').save flush: true
+
+        then: "it is refused, as before, and the row is kept"
+        thrown(Exception)
+
+        when: "the stored row is read in a session that does not hold the refused instance"
+        manager.session.clear()
+
+        then: "it is the row that was updated"
+        type.get('Teide').country == 'Italy'
+
+        where:
+        type << [Lake, Delta]
+    }
+
     @Issue("GPMONGODB-170")
     void "Test that assigned identifiers work with the constructor"() {
         when: "An entity is saved with an assigned id"
@@ -317,4 +405,16 @@ class Volcano {
         stateless true
     }
 
+}
+
+@Entity
+class Delta {
+
+    String id
+    String country
+
+    static mapping = {
+        id generator: 'assigned'
+        version false
+    }
 }
