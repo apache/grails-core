@@ -5598,9 +5598,12 @@ generator is configured, and generators that produce database objects receive th
 callbacks. A custom class that extends Hibernate's `IdentityGenerator` also creates an identity column, so an entity can
 be saved without assigning its id.
 
-To keep native generation for an affected mapping, use `native` explicitly and remove parameters that belong only to the
-custom or named strategy. For a `tablePerConcreteClass` hierarchy, `native` selects `sequence-identity`; verify the
-effective sequence, retained parameters and existing database objects before migrating. No setting is needed to enable
+For an ordinary root entity, replacing an affected custom class name with explicit `native` keeps the database dialect's
+native generator; remove parameters that belonged only to the custom class. A `tablePerConcreteClass` root is different:
+explicit `native` is rewritten to `sequence-identity`, whereas the affected custom class name previously fell back directly
+to the dialect's native generator. Parameters understood by the sequence generator, such as `sequence_name`, can therefore
+name the sequence used after the replacement. Before changing such a hierarchy, compare the effective generator and its
+parameters and check whether the required sequence or other database objects already exist. No setting is needed to enable
 the corrected behavior, and no setting restores the native fallback while retaining the affected generator name.
 
 [source,groovy]

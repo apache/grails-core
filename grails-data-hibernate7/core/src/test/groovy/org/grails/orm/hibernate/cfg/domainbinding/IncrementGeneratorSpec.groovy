@@ -30,7 +30,8 @@ import org.grails.orm.hibernate.cfg.domainbinding.generator.GrailsIncrementGener
 import org.grails.orm.hibernate.cfg.domainbinding.hibernate.GrailsHibernatePersistentEntity
 import org.hibernate.generator.GeneratorCreationContext
 import org.hibernate.id.IncrementGenerator
-import org.hibernate.mapping.Property
+import org.hibernate.mapping.Column
+import org.hibernate.mapping.Value
 
 class IncrementGeneratorSpec extends HibernateGormDatastoreSpec {
 
@@ -61,57 +62,61 @@ class IncrementGeneratorSpec extends HibernateGormDatastoreSpec {
         persister.identifierGenerator as GrailsIncrementGenerator
     }
 
-    void "resolveColumnName returns propertyName when it contains no dot"() {
+    void "resolveColumnName returns the bound physical identifier column"() {
         given:
         def gen = liveGenerator()
-        def context = Mock(GeneratorCreationContext)
-        context.getProperty() >> Mock(Property) { getName() >> "myId" }
+        def context = Mock(GeneratorCreationContext) {
+            getValue() >> Mock(Value) {
+                getColumns() >> [new Column('book_pk')]
+            }
+        }
 
         expect:
-        gen.resolveColumnName(context, null) == "myId"
+        gen.resolveColumnName(context, null) == 'book_pk'
     }
 
-    void "resolveColumnName falls back to mappedId name when propertyName contains a dot"() {
+    void "resolveColumnName preserves explicit quoting from the bound identifier column"() {
         given:
         def gen = liveGenerator()
-        def context = Mock(GeneratorCreationContext)
-        context.getProperty() >> Mock(Property) { getName() >> "composite.id" }
+        def context = Mock(GeneratorCreationContext) {
+            getValue() >> Mock(Value) {
+                getColumns() >> [new Column('`select`')]
+            }
+        }
+
+        expect:
+        gen.resolveColumnName(context, null) == '`select`'
+    }
+
+    void "resolveColumnName falls back to the mapped identifier column"() {
+        given:
+        def gen = liveGenerator()
+        def context = Mock(GeneratorCreationContext) {
+            getValue() >> Mock(Value) {
+                getColumns() >> []
+            }
+        }
 
         def mappedId = new HibernateSimpleIdentity()
-        mappedId.setName("pk")
+        mappedId.setColumn('book_pk')
 
         expect:
-        gen.resolveColumnName(context, mappedId) == "pk"
+        gen.resolveColumnName(context, mappedId) == 'book_pk'
     }
 
-    void "resolveColumnName defaults to 'id' when both propertyName and mappedId name contain a dot"() {
+    void "resolveColumnName defaults to 'id' without a bound or mapped column"() {
         given:
         def gen = liveGenerator()
         def context = Mock(GeneratorCreationContext)
-        context.getProperty() >> Mock(Property) { getName() >> "a.b" }
-
-        def mappedId = new HibernateSimpleIdentity()
-        mappedId.setName("x.y")
 
         expect:
-        gen.resolveColumnName(context, mappedId) == "id"
-    }
-
-    void "resolveColumnName defaults to 'id' when propertyName has dot and mappedId is null"() {
-        given:
-        def gen = liveGenerator()
-        def context = Mock(GeneratorCreationContext)
-        context.getProperty() >> Mock(Property) { getName() >> "a.b" }
-
-        expect:
-        gen.resolveColumnName(context, null) == "id"
+        gen.resolveColumnName(context, null) == 'id'
     }
 
     void "buildParams includes catalog and schema from mapping table config"() {
         given:
         def gen = liveGenerator()
         def context = Mock(GeneratorCreationContext)
-        context.getProperty() >> Mock(Property) { getName() >> "id" }
 
         def tableConfig = new Table()
         tableConfig.catalog = "myCatalog"

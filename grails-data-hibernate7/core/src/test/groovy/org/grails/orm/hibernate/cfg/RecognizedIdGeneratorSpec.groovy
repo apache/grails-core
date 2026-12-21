@@ -36,7 +36,11 @@ class RecognizedIdGeneratorSpec extends HibernateGormDatastoreSpec {
                 ForeignIdGeneratorSpecEntity,
                 SelectIdGeneratorSpecEntity,
                 MixedCaseAssignedIdGeneratorSpecEntity,
-                MixedCaseSequenceIdGeneratorSpecEntity)
+                MixedCaseSequenceIdGeneratorSpecEntity,
+                UpperIncrementRenamedIdGeneratorSpecEntity,
+                LowerIncrementRenamedIdGeneratorSpecEntity,
+                LowerIncrementDefaultIdGeneratorSpecEntity,
+                LowerIncrementQuotedIdGeneratorSpecEntity)
     }
 
     @Rollback
@@ -79,6 +83,25 @@ class RecognizedIdGeneratorSpec extends HibernateGormDatastoreSpec {
         then:
         entity.id == 401L
         MixedCaseSequenceIdGeneratorSpecEntity.get(401L).name == 'sequence'
+    }
+
+    @Rollback
+    @Unroll
+    void "#generatorName increment generator uses the mapped identifier column"() {
+        when:
+        def first = firstEntity.save(flush: true)
+        def second = secondEntity.save(flush: true)
+
+        then:
+        first.id == 1L
+        second.id == 2L
+
+        where:
+        generatorName | firstEntity                                                     | secondEntity
+        'INCREMENT'   | new UpperIncrementRenamedIdGeneratorSpecEntity(name: 'first')   | new UpperIncrementRenamedIdGeneratorSpecEntity(name: 'second')
+        'increment'   | new LowerIncrementRenamedIdGeneratorSpecEntity(name: 'first')   | new LowerIncrementRenamedIdGeneratorSpecEntity(name: 'second')
+        'increment'   | new LowerIncrementDefaultIdGeneratorSpecEntity(name: 'first')   | new LowerIncrementDefaultIdGeneratorSpecEntity(name: 'second')
+        'increment'   | new LowerIncrementQuotedIdGeneratorSpecEntity(name: 'first')    | new LowerIncrementQuotedIdGeneratorSpecEntity(name: 'second')
     }
 }
 
@@ -159,5 +182,45 @@ class MixedCaseSequenceIdGeneratorSpecEntity implements HibernateEntity<MixedCas
 
     static mapping = {
         id generator: 'Sequence', params: [initial_value: 401]
+    }
+}
+
+@Entity
+class UpperIncrementRenamedIdGeneratorSpecEntity implements HibernateEntity<UpperIncrementRenamedIdGeneratorSpecEntity> {
+    Long id
+    String name
+
+    static mapping = {
+        id generator: 'INCREMENT', column: 'book_pk'
+    }
+}
+
+@Entity
+class LowerIncrementRenamedIdGeneratorSpecEntity implements HibernateEntity<LowerIncrementRenamedIdGeneratorSpecEntity> {
+    Long id
+    String name
+
+    static mapping = {
+        id generator: 'increment', column: 'lower_book_pk'
+    }
+}
+
+@Entity
+class LowerIncrementDefaultIdGeneratorSpecEntity implements HibernateEntity<LowerIncrementDefaultIdGeneratorSpecEntity> {
+    Long id
+    String name
+
+    static mapping = {
+        id generator: 'increment'
+    }
+}
+
+@Entity
+class LowerIncrementQuotedIdGeneratorSpecEntity implements HibernateEntity<LowerIncrementQuotedIdGeneratorSpecEntity> {
+    Long id
+    String name
+
+    static mapping = {
+        id generator: 'increment', column: '`select`'
     }
 }

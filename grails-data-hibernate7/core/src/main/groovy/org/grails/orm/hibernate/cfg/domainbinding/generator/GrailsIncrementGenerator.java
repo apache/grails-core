@@ -27,6 +27,7 @@ import org.hibernate.boot.model.relational.SqlStringGenerationContext;
 import org.hibernate.boot.model.relational.internal.SqlStringGenerationContextImpl;
 import org.hibernate.generator.GeneratorCreationContext;
 import org.hibernate.id.IncrementGenerator;
+import org.hibernate.mapping.Column;
 
 import org.grails.orm.hibernate.cfg.HibernateSimpleIdentity;
 import org.grails.orm.hibernate.cfg.PersistentEntityNamingStrategy;
@@ -77,12 +78,16 @@ public class GrailsIncrementGenerator extends IncrementGenerator {
     }
 
     protected String resolveColumnName(GeneratorCreationContext context, HibernateSimpleIdentity mappedId) {
-        String propertyName = context.getProperty().getName();
-        if (propertyName != null && !propertyName.contains(".")) {
-            return propertyName;
+        if (context.getValue() != null) {
+            Optional<String> boundColumn = context.getValue().getColumns().stream()
+                    .findFirst()
+                    .map(Column::getQuotedName);
+            if (boundColumn.isPresent()) {
+                return boundColumn.get();
+            }
         }
         return Optional.ofNullable(mappedId)
-                .map(HibernateSimpleIdentity::getName)
+                .map(HibernateSimpleIdentity::getColumn)
                 .filter(name -> !name.contains("."))
                 .orElse("id");
     }
