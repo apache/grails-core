@@ -24,6 +24,7 @@ import java.lang.reflect.Field
 import java.lang.reflect.Modifier
 import java.lang.reflect.ParameterizedType
 import java.security.ProtectionDomain
+import java.util.function.Function
 
 import groovy.transform.CompileStatic
 import groovy.transform.TypeCheckingMode
@@ -44,6 +45,10 @@ import org.grails.databinding.converters.StructuredCalendarBindingEditor
 import org.grails.databinding.converters.StructuredDateBindingEditor
 import org.grails.databinding.converters.StructuredSqlDateBindingEditor
 import org.grails.databinding.errors.SimpleBindingError
+import org.grails.databinding.grouping.GroupingDestination
+import org.grails.databinding.grouping.GroupingRules
+import org.grails.databinding.grouping.MultipleIndexerGrouper
+import org.grails.databinding.grouping.MultipleIndexerName
 import org.grails.databinding.xml.GPathResultMap
 
 /**
@@ -108,9 +113,6 @@ class SimpleDataBinder implements DataBinder {
     private static final int MAX_NUMBER_TEXT_LENGTH = 1000
 
     static final INDEXED_PROPERTY_REGEX = /(.*)\[\s*([^\s]*)\s*\]\s*$/
-
-    /** A name with more than one indexer, split after the first one: {@code columns[0]} and {@code [data]}. */
-    static final MULTIPLE_INDEXERS_REGEX = /^([^\[\]]+\[[^\[\]]*\])(\[[^\[\]]*\].*)$/
 
     /**
      * The lists, arrays and maps found to hold no {@code BigDecimal} with a scale beyond
@@ -364,68 +366,27 @@ class SimpleDataBinder implements DataBinder {
      * @return the source itself when no name has more than one indexer, else a copy where those names are grouped
      */
     private DataBindingSource groupMultipleIndexers(obj, DataBindingSource source, String filter) {
-        Set<String> names = source.getPropertyNames()
-        String prefix = filter ? filter + '.' : ''
         // the indexers are counted in the name that is left once the filter is taken off, a filter such as
         // selected[0] has an indexer of its own
-        if (!names.any { String name -> name.startsWith(prefix) && name.substring(prefix.size()) =~ MULTIPLE_INDEXERS_REGEX }) {
+        Map<String, Object> grouped = multipleIndexerGrouper(obj).group(source.getPropertyNames(), filter ? filter + '.' : '',
+                { String name -> source.getPropertyValue(name) } as Function<String, Object>)
+        if (grouped == null) {
             return source
-        }
-        Map<String, Object> grouped = new LinkedHashMap<String, Object>()
-        Map<String, Map<String, Object>> entriesOf = new LinkedHashMap<String, Map<String, Object>>()
-        Map<String, Map<String, Object>> namesOf = new LinkedHashMap<String, Map<String, Object>>()
-        for (String name in names) {
-            def matcher = name.startsWith(prefix) ? (name.substring(prefix.size()) =~ MULTIPLE_INDEXERS_REGEX) : null
-            def rest = matcher ? (matcher.group(2) =~ /^\[\s*([^\s\]]*)\s*\](.*)$/) : null
-            if (rest != null && rest.matches() && takesGroupedEntries(obj, matcher.group(1))) {
-                String element = unquotedLastIndex(prefix + matcher.group(1))
-                entriesOf.computeIfAbsent(element) { new LinkedHashMap<String, Object>() }.put(unquoted(rest.group(1)) + rest.group(2), source.getPropertyValue(name))
-                namesOf.computeIfAbsent(element) { new LinkedHashMap<String, Object>() }.put(name, source.getPropertyValue(name))
-            } else {
-                grouped.put(name, source.getPropertyValue(name))
-            }
-        }
-        entriesOf.each { String element, Map<String, Object> entries ->
-            List<String> supplied = new ArrayList<String>(grouped.keySet().findAll { String key -> unquotedLastIndex(key) == element })
-            if (supplied.any { String key -> grouped.get(key) != null && !(grouped.get(key) instanceof Map) }) {
-                grouped.putAll(namesOf.get(element))
-                return
-            }
-            Map<String, Object> merged = new LinkedHashMap<String, Object>()
-            supplied.each { String key ->
-                Object value = grouped.remove(key)
-                if (value instanceof Map) {
-                    merged.putAll((Map) value)
-                }
-            }
-            merged.putAll(entries)
-            grouped.put(element, merged)
         }
         SimpleMapDataBindingSource result = new SimpleMapDataBindingSource(grouped)
         result.dataSourceAware = source.dataSourceAware
         result
     }
 
-    /**
-     * Whether the elements of the property that the first indexer belongs to can be built from a map of entries: a property whose
-     * element type is a basic type, or one that this binder cannot resolve, such as a list of lists, keeps the name it had, which the
-     * binder ignored before names with two indexers were grouped.
-     */
-    private boolean takesGroupedEntries(obj, String firstIndexed) {
-        try {
-            Class elementType = getReferencedTypeForCollection(firstIndexed.substring(0, firstIndexed.indexOf('[')), obj)
-            elementType == null || !isBasicType(elementType)
-        } catch (Exception ignored) {
-            false
-        }
-    }
-
-    private static String unquotedLastIndex(String element) {
-        element.replaceFirst(/\[\s*(['"]?)([^\]'"\s]*)\1\s*\]$/, '[$2]')
-    }
-
-    private static String unquoted(String text) {
-        text.size() > 2 && ((text.startsWith("'") && text.endsWith("'")) || (text.startsWith('"') && text.endsWith('"'))) ? text[1..-2] : text
+    private MultipleIndexerGrouper multipleIndexerGrouper(obj) {
+        new MultipleIndexerGrouper(GroupingRules.standard(), { MultipleIndexerName name ->
+            try {
+                MetaProperty property = GroovySystem.metaClassRegistry.getMetaClass(obj.getClass()).getMetaProperty(name.property)
+                property == null ? null : new GroupingDestination(property.type, getReferencedTypeForCollection(name.property, obj), name.index)
+            } catch (Exception ignored) {
+                null
+            }
+        } as Function<MultipleIndexerName, GroupingDestination>)
     }
 
     protected SimpleMapDataBindingSource splitIndexedStruct(IndexedPropertyReferenceDescriptor indexedPropertyReferenceDescriptor, DataBindingSource source) {

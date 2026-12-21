@@ -1038,7 +1038,7 @@ Grails 7.0.18 manages Log4j 2.25.6, which changes the Java serialized form of `L
 
 As of 7.0.19, a request parameter or map key with two indexers, such as `columns[0][data]`, is gathered with the names that share its first indexer into a map, and that map is bound as the element at the first indexer, the way an element that the request supplies as a map is bound. Before, the value was ignored without an error.
 
-- A map that the request supplies for the same element, `cells['a']` or `cells[a]`, is extended by the names with a second indexer. An element that the request supplies as anything but a map keeps its names as they were.
+- A map that the request supplies for the same element, `cells['a']` or `cells[a]`, is extended by the names with a second indexer. An element that the request supplies as anything but a map keeps its names as they were. Names are grouped only for a `List`, `Set` or `Map` of maps or of beans with a no-argument constructor, with a position from 0 up to what an `int` holds for a list or a set and any text as a key for a map; a name for an array, a list of lists or of numbers, enums or other value types, a map of maps, lists or values, or a position that is not a whole number, is ignored as before.
 - Search the application for forms and API clients that send names with two indexers: their values were ignored and are now written. No setting restores the previous result, because that result was that the value had no effect. Keep a property out with the include list, the exclude list or `bindable: false`.
 
 ## Spring Security Core: a request without a certificate reaches the login form with X.509

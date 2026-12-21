@@ -990,22 +990,81 @@ class SimpleDataBinderSpec extends Specification {
     }
 
     @Unroll
-    void 'a name with two indexers on #type is ignored as before and does not throw'() {
+    void 'a name with two indexers on #type is ignored as before, does not throw and does not stop the names beside it'() {
         given:
         def table = new MultipleIndexersTable()
 
         when:
-        new SimpleDataBinder().bind(table, new SimpleMapDataBindingSource(names))
+        new SimpleDataBinder().bind(table, new SimpleMapDataBindingSource(names + ['columns[0][data]': 'ok']))
 
         then:
         noExceptionThrown()
         table."$property" == null || table."$property".isEmpty()
+        table.columns == [[data: 'ok']]
 
         where:
-        type                    | property | names
-        'List<List<String>>'    | 'grid'   | ['grid[0][1]': 'v']
-        'List<String>'          | 'tags'   | ['tags[0][x]': 'v']
-        'Map<String, String>'   | 'labels' | ['labels[a][b]': 'v']
+        type                    | property      | names
+        'List<List<String>>'    | 'grid'        | ['grid[0][1]': 'v']
+        'List<List>'            | 'rows'        | ['rows[0][1]': 'v']
+        'List<String>'          | 'tags'        | ['tags[0][x]': 'v']
+        'Map<String, String>'   | 'labels'      | ['labels[a][b]': 'v']
+        'Map<String, Map>'      | 'mapOfMaps'   | ['mapOfMaps[a][data]': 'x']
+        'Map<String, Map>'      | 'mapOfMaps'   | ["mapOfMaps['a'][data]": 'x']
+        'Map<String, Object>'   | 'mapOfObjects'| ['mapOfObjects[a][data]': 'x']
+        'Map<String, List>'     | 'mapOfLists'  | ['mapOfLists[a][data]': 'x']
+        'List<BigDecimal>'      | 'amounts'     | ['amounts[0][x]': '1']
+        'List of an enum'       | 'days'        | ['days[0][x]': 'ADMIN']
+    }
+
+    @Unroll
+    void 'a name with two indexers on an array leaves the elements it holds as they are: #property'() {
+        given:
+        def table = new MultipleIndexersTable(strs: ['a', 'b'] as String[], ints: [1, 2] as Integer[])
+
+        when:
+        new SimpleDataBinder().bind(table, new SimpleMapDataBindingSource([(name): '9', 'columns[0][data]': 'ok']))
+
+        then:
+        noExceptionThrown()
+        table."$property" as List == expected
+        table.columns == [[data: 'ok']]
+
+        where:
+        property | name         | expected
+        'strs'   | 'strs[0][1]' | ['a', 'b']
+        'ints'   | 'ints[0][1]' | [1, 2]
+    }
+
+    @Unroll
+    void 'a position that is not a whole number from 0 is ignored and leaves the elements as they are: #name'() {
+        given:
+        def table = new MultipleIndexersTable(items: [new MultipleIndexersItem(data: 'e0'), new MultipleIndexersItem(data: 'e1')])
+
+        when:
+        new SimpleDataBinder().bind(table, new SimpleMapDataBindingSource([(name): 'new', 'columns[0][data]': 'ok']))
+
+        then:
+        noExceptionThrown()
+        table.items*.data == ['e0', 'e1']
+        table.items*.other == [null, null]
+        table.columns == [[data: 'ok']]
+
+        where:
+        name << ['items[][other]', 'items[abc][other]', 'items[2147483648][other]', 'items[-1][other]', 'items[1.5][other]', 'items[ ][other]']
+    }
+
+    void 'a valid position and a text key are grouped beside the positions that are ignored'() {
+        given:
+        def table = new MultipleIndexersTable(items: [new MultipleIndexersItem(data: 'e0')])
+
+        when:
+        new SimpleDataBinder().bind(table, new SimpleMapDataBindingSource(['items[0][other]': 'x', 'items[abc][other]': 'y', "cells['k'][data]": 'z', 'cells[-1][data]': 'w']))
+
+        then:
+        table.items*.other == ['x']
+        table.cells.keySet() == ['k', '-1'] as Set
+        table.cells['k'].data == 'z'
+        table.cells['-1'].data == 'w'
     }
 
     void 'an element that the source supplies as something other than a map keeps the names with two indexers as they are'() {
@@ -1177,6 +1236,14 @@ class MultipleIndexersTable {
     List<List<String>> grid
     List<String> tags
     Map<String, String> labels
+    List<List> rows
+    Map<String, Map> mapOfMaps
+    Map<String, Object> mapOfObjects
+    Map<String, List> mapOfLists
+    List<BigDecimal> amounts
+    List<Role> days
+    String[] strs
+    Integer[] ints
 }
 
 class MultipleIndexersItem {
