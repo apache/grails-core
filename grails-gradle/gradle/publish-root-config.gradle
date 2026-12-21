@@ -29,6 +29,7 @@ def publishedProjects = [
         'grails-gradle-model',
         'grails-gradle-plugins',
         'grails-gradle-tasks',
+        'grails-version',
 ]
 
 subprojects {

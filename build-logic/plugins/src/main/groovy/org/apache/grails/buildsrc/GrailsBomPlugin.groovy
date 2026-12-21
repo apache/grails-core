@@ -46,6 +46,7 @@ class GrailsBomPlugin implements Plugin<Project> {
             'grails-gradle-model'  : 'org.apache.grails.gradle',
             'grails-gradle-common' : 'org.apache.grails.gradle',
             'grails-gradle-tasks'  : 'org.apache.grails',
+            'grails-version'       : 'org.apache.grails',
     ]
 
     @Override
