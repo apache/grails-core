@@ -61,7 +61,7 @@ public class CountByFinder extends DynamicFinder implements QueryBuildingFinder 
 
     public Query buildQuery(DynamicFinderInvocation invocation, Session session) {
         final Class<?> clazz = invocation.getJavaClass();
-        Query q = session.createQuery(clazz);
+        Query q = createQuery(session, invocation);
         return buildQuery(invocation, clazz, q);
     }
 

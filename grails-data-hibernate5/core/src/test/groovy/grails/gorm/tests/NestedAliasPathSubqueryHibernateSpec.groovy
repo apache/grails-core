@@ -511,4 +511,80 @@ class NestedAliasPathSubqueryHibernateSpec extends GrailsDataTckSpec<GrailsDataH
         then:
         thrown(MissingPropertyException)
     }
+
+    void "an aggregate block inside exists does not read the alias of the enclosing query, so an unsupported correlation still throws"() {
+        when:
+        Team.where {
+            def t = Team
+            exists(Team.where {
+                id == max(id).of { club.id == t.club.id } && name == 'Arsenal First Team'
+            }.property('id'))
+        }.list()
+
+        then: 'as on 7.0.x: neither United team can match the Arsenal condition, and the correlation is not silently dropped'
+        thrown(MissingPropertyException)
+    }
+
+    void "a local variable named like a class alias that another method declares is not read as that alias"() {
+        given:
+        otherMethodAliasesClub()
+        Map Club_alias = [id: -1L]
+
+        when:
+        def teams = Team.where {
+            exists(Club.where { Club_alias.id != id && name == 'Manchester United' }.property('id'))
+        }.list()
+
+        then: 'every club id differs from -1, as on 7.0.x'
+        teams*.name.sort() == ['Arsenal First Team', 'United First Team', 'United Reserves']
+    }
+
+    private static otherMethodAliasesClub() {
+        Club.where { def Club_alias = Club; name == 'Arsenal' }
+    }
+
+    void "an alias spelled like the root that an intervening query generates is not read as the alias of the outer query"() {
+        when:
+        Team.where {
+            def Team_alias = Team
+            exists(Team.where {
+                name == 'United First Team' &&
+                    exists(Club.where { id == Team_alias.club.id && name == 'Manchester United' }.property('id'))
+            }.property('id'))
+        }.list()
+
+        then: 'the ambiguous reference is refused, as on 7.0.x, and does not return the Arsenal team'
+        thrown(MissingPropertyException)
+    }
+
+    void "the same query with another name for the outer alias returns the teams of the club"() {
+        when:
+        def teams = Team.where {
+            def outerTeam = Team
+            exists(Team.where {
+                name == 'United First Team' &&
+                    exists(Club.where { id == outerTeam.club.id && name == 'Manchester United' }.property('id'))
+            }.property('id'))
+        }.list()
+
+        then: 'the correlation holds: only the teams of the club the innermost query names are returned'
+        teams*.name.sort() == ['United First Team', 'United Reserves']
+    }
+
+    void "a dynamic finder on a query with a correlated exists keeps the correlation: #finder"() {
+        when:
+        def teams = Team.where {
+            def t = Team
+            exists(Club.where { t.club.id == id && name == 'Manchester United' }.property('id'))
+        }."$finder"(*args)
+
+        then:
+        teams*.name.sort() == expected
+
+        where:
+        finder             | args                  | expected
+        'findAllByName'    | ['United Reserves']   | ['United Reserves']
+        'findAllByName'    | ['Arsenal First Team'] | []
+        'findAllByNameLike' | ['%']                | ['United First Team', 'United Reserves']
+    }
 }

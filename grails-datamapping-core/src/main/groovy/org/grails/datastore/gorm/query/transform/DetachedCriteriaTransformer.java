@@ -173,6 +173,8 @@ public class DetachedCriteriaTransformer extends ClassCodeVisitorSupport {
 
     private final Set<MethodCallExpression> existsSubqueries = Collections.newSetFromMap(new IdentityHashMap<>());
     protected ClassNode currentClassNode;
+    /** The classes of the where calls the visit is inside of, the innermost last: each query generates a root alias of its own. */
+    private final List<ClassNode> enclosingQueryClasses = new ArrayList<>();
 
     public DetachedCriteriaTransformer(SourceUnit sourceUnit) {
         this.sourceUnit = sourceUnit;
@@ -434,6 +436,14 @@ public class DetachedCriteriaTransformer extends ClassCodeVisitorSupport {
     @Override
     public void visitMethodCallExpression(MethodCallExpression call) {
         int enclosingExistsDepth = existsDepth;
+        ClassNode lexicalQuery = null;
+        if (isCandidateMethodCallForTransform(call.getObjectExpression(), call.getMethod(), call.getArguments())) {
+            ClassExpression target = getTargetClassExpresssion(call.getObjectExpression());
+            lexicalQuery = target != null ? target.getType() : null;
+        }
+        if (lexicalQuery != null) {
+            enclosingQueryClasses.add(lexicalQuery);
+        }
         if (call.isImplicitThis() && "exists".equals(call.getMethodAsString())) {
             existsDepth++;
             markExistsSubquery(call.getArguments());
@@ -448,6 +458,9 @@ public class DetachedCriteriaTransformer extends ClassCodeVisitorSupport {
             visitMethodCallExpressionOf(call);
         } finally {
             existsDepth = enclosingExistsDepth;
+            if (lexicalQuery != null) {
+                enclosingQueryClasses.remove(enclosingQueryClasses.size() - 1);
+            }
         }
     }
 
@@ -936,7 +949,9 @@ public class DetachedCriteriaTransformer extends ClassCodeVisitorSupport {
         if (!(expression instanceof PropertyExpression) || !(((PropertyExpression) expression).getObjectExpression() instanceof VariableExpression)) {
             return false;
         }
-        return aliases.get(((VariableExpression) ((PropertyExpression) expression).getObjectExpression()).getName()) instanceof ClassNode;
+        VariableExpression reference = (VariableExpression) ((PropertyExpression) expression).getObjectExpression();
+        // the variable that declares the alias, not another one that has the same name, as a local of another method
+        return aliases.get(reference.getName()) instanceof ClassNode && refersToAlias(reference);
     }
 
     /** Whether the expression is the name of a property of the class the query is on, such as {@code id}. */
@@ -1316,7 +1331,14 @@ public class DetachedCriteriaTransformer extends ClassCodeVisitorSupport {
                 ArgumentListExpression arguments = (ArgumentListExpression) aggregateMethodCall.getArguments();
                 if (arguments.getExpressions().size() == 1 && arguments.getExpression(0) instanceof ClosureExpression) {
                     ClosureExpression ce = (ClosureExpression) arguments.getExpression(0);
-                    transformClosureExpression(this.currentClassNode, ce);
+                    // the block is a subquery of its own: it does not read the aliases of the exists that encloses the comparison
+                    int enclosingExistsDepth = existsDepth;
+                    existsDepth = 0;
+                    try {
+                        transformClosureExpression(this.currentClassNode, ce);
+                    } finally {
+                        existsDepth = enclosingExistsDepth;
+                    }
                     aggregateMethodCall = (MethodCallExpression) aggregateMethodCall.getObjectExpression();
 
                     aggregateFunctionName = AGGREGATE_FUNCTIONS.get(aggregateMethodCall.getMethodAsString());
@@ -1500,6 +1522,12 @@ public class DetachedCriteriaTransformer extends ClassCodeVisitorSupport {
     }
 
     private boolean isGeneratedRootAlias(String name) {
+        // any query around the reference generates its own root, so an intervening query shadows the alias of an outer one
+        for (ClassNode queryClass : enclosingQueryClasses) {
+            if (name.equals(queryClass.getNameWithoutPackage() + "_alias")) {
+                return true;
+            }
+        }
         return currentClassNode != null && name.equals(currentClassNode.getNameWithoutPackage() + "_alias");
     }
 

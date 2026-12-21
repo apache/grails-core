@@ -54,11 +54,13 @@ import org.grails.datastore.gorm.finders.MethodExpression.NotInList;
 import org.grails.datastore.gorm.finders.MethodExpression.Rlike;
 import org.grails.datastore.gorm.query.criteria.AbstractDetachedCriteria;
 import org.grails.datastore.mapping.core.Datastore;
+import org.grails.datastore.mapping.core.Session;
 import org.grails.datastore.mapping.model.MappingContext;
 import org.grails.datastore.mapping.model.PersistentEntity;
 import org.grails.datastore.mapping.model.types.Basic;
 import org.grails.datastore.mapping.query.Query;
 import org.grails.datastore.mapping.query.api.BuildableCriteria;
+import org.grails.datastore.mapping.query.api.QueryAliasAwareSession;
 import org.grails.datastore.mapping.query.api.QueryArgumentsAware;
 import org.grails.datastore.mapping.reflect.ClassUtils;
 import org.grails.datastore.mapping.reflect.NameUtils;
@@ -586,6 +588,20 @@ public abstract class DynamicFinder extends AbstractFinder implements QueryBuild
      * @param query The query
      * @param detachedCriteria The detached criteria
      */
+    /**
+     * Creates the query of a finder, with the alias of the detached criteria that the finder is called on, so that a subquery
+     * of that criteria which names the alias, such as {@code t.club.id}, finds it.
+     */
+    static Query createQuery(Session session, DynamicFinderInvocation invocation) {
+        final Class<?> clazz = invocation.getJavaClass();
+        DetachedCriteria detachedCriteria = invocation.getDetachedCriteria();
+        String alias = detachedCriteria != null ? detachedCriteria.getAlias() : null;
+        if (alias != null && session instanceof QueryAliasAwareSession) {
+            return ((QueryAliasAwareSession) session).createQuery(clazz, alias);
+        }
+        return session.createQuery(clazz);
+    }
+
     public static void applyDetachedCriteria(Query query, AbstractDetachedCriteria detachedCriteria) {
         if (detachedCriteria != null) {
             Map<String, FetchType> fetchStrategies = detachedCriteria.getFetchStrategies();
