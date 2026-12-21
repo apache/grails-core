@@ -1447,7 +1447,7 @@ final class FeatureAddition {
         }
         Map<String, Object> before = new LinkedHashMap<>()
         Map<String, Object> after = new LinkedHashMap<>()
-        if (!flattened('', generated, before) || !flattened('', withFeature, after)) {
+        if (!flattened('', generated, before, true) || !flattened('', withFeature, after, true)) {
             return null
         }
         // a setting the feature takes out has no place that can be told: only what it changes and what it adds is put in
@@ -1622,15 +1622,17 @@ final class FeatureAddition {
         return true
     }
 
-    // every value of a document that is no map, by the keys that lead to it with dots between them; false for a key that is no text
-    private static boolean flattened(String prefix, Map<?, ?> map, Map<String, Object> into) {
+    // Spring's YamlProcessor puts non-string keys in brackets (errors[404]). Only the generator's
+    // documents need text keys, since stepsOf uses them to copy settings into a new document.
+    private static boolean flattened(String prefix, Map<?, ?> map, Map<String, Object> into, boolean textKeysOnly = false) {
         for (Map.Entry<?, ?> each : map.entrySet()) {
-            if (!(each.key instanceof String)) {
+            if (textKeysOnly && !(each.key instanceof String)) {
                 return false
             }
-            String key = prefix.isEmpty() ? (String) each.key : prefix + '.' + each.key
+            String part = each.key instanceof String ? (String) each.key : "[${each.key}]"
+            String key = prefix.isEmpty() || (!textKeysOnly && part.startsWith('[')) ? prefix + part : prefix + '.' + part
             if (each.value instanceof Map && !((Map) each.value).isEmpty()) {
-                if (!flattened(key, (Map<?, ?>) each.value, into)) {
+                if (!flattened(key, (Map<?, ?>) each.value, into, textKeysOnly)) {
                     return false
                 }
             } else {
@@ -1859,7 +1861,7 @@ final class FeatureAddition {
     }
 
     // the settings of each document of a YAML file, by the keys that lead to them with dots between them; an empty document has none.
-    // Null for a file that is no YAML that reads, or that has a document that is no mapping of text keys
+    // Null for a file that is no YAML that reads, or that has a document that is no mapping
     private static List<Map<String, Object>> documentsOf(byte[] content) {
         List<Map<String, Object>> documents = []
         try {

@@ -64,7 +64,7 @@ import org.apache.grails.gradle.model.cli.ToolDescriptor
  *
  * <p>The Grails Gradle plugin has the task run after {@code standaloneClasses} and after the task that
  * writes the catalog: every build that compiles the project leaves the file current. The command line
- * takes the file for out of date when it is older than a build file of the project, or, for a tool of
+ * takes the file for out of date when it is older than a build file of the project or the root build, or, for a tool of
  * the project itself, older than a source of {@code src/standalone}; the task holds itself to that
  * rule, and writes a file that is older than one of those again although what it says is the same.</p>
  *
@@ -117,6 +117,10 @@ abstract class GrailsStandaloneToolsTask extends DefaultTask {
     /** The directory of the project, whose build files the file is compared with. */
     @Internal
     abstract DirectoryProperty getProjectDirectory()
+
+    /** The root of the Gradle build, whose properties can select the versions of the tools. */
+    @Internal
+    abstract DirectoryProperty getBuildRoot()
 
     /** Where the file is written: {@link #LOCATION}, where the command line reads it. */
     @OutputFile
@@ -219,12 +223,15 @@ abstract class GrailsStandaloneToolsTask extends DefaultTask {
             } catch (IOException ignored) {
                 return true
             }
-            if (standalone.projectDirectory.isPresent()) {
-                File project = standalone.projectDirectory.get().asFile
+            for (File project : [standalone.projectDirectory.asFile.orNull, standalone.buildRoot.asFile.orNull].toSet()) {
+                if (project == null) {
+                    continue
+                }
                 for (String name : ToolCatalogFreshness.BUILD_FILES) {
-                    FileTime modified = ToolCatalogFreshness.modifiedBehind(new File(project, name).toPath())
+                    File input = new File(project, name)
+                    FileTime modified = ToolCatalogFreshness.modifiedBehind(input.toPath())
                     if (modified != null && modified > written) {
-                        task.logger.info('{} is newer than {}, which is written again', name, LOCATION)
+                        task.logger.info('{} is newer than {}, which is written again', input, LOCATION)
                         return false
                     }
                 }

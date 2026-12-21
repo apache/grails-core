@@ -210,6 +210,13 @@ final class StandaloneToolsFile {
         if (build != null) {
             return outOfDate("${build} is newer than ${LOCATION}")
         }
+        Path root = project.getBuildRoot()
+        if (root != null && root != directory) {
+            String changedAtRoot = ToolCatalogFile.buildFileChangedSince(root, written)
+            if (changedAtRoot != null) {
+                return outOfDate("${changedAtRoot} at the root of the build is newer than ${LOCATION}")
+            }
+        }
         byte[] bytes = Files.readAllBytes(file)
         if (bytes.length > MAX_BYTES) {
             return refused("${LOCATION} has more than the ${MAX_BYTES} bytes it can have")

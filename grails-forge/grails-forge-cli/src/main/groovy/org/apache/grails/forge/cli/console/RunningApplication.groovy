@@ -29,6 +29,7 @@ import java.nio.file.Path
 import java.nio.file.StandardCopyOption
 import java.nio.file.StandardOpenOption
 import java.time.Instant
+import java.util.concurrent.ConcurrentHashMap
 import groovy.transform.CompileStatic
 
 /**
@@ -98,6 +99,9 @@ final class RunningApplication {
      * that was written last.
      */
     public static final String STARTING = 'app.starting'
+
+    // Closing a second channel to a locked file can release the first channel's lock on Unix.
+    private static final Set<Path> LOCKED = ConcurrentHashMap.newKeySet()
 
     private static final int FORMAT = 1
     private static final int MAX_RECORD = 64 * 1024
@@ -273,6 +277,22 @@ final class RunningApplication {
      * @throws IOException with one line, when what has the name is not a file, or it cannot be locked
      */
     static Starting starting(Path run) throws IOException {
+        Path key = run.toRealPath()
+        if (!LOCKED.add(key)) {
+            return null
+        }
+        Starting acquired = null
+        try {
+            acquired = lockStart(key)
+            return acquired
+        } finally {
+            if (acquired == null) {
+                LOCKED.remove(key)
+            }
+        }
+    }
+
+    private static Starting lockStart(Path run) throws IOException {
         Path file = run.resolve(STARTING)
         // for its owner alone, as everything else in the directory; another run-app may create it at the same moment
         if (!Files.exists(file, LinkOption.NOFOLLOW_LINKS)) {
@@ -302,7 +322,7 @@ final class RunningApplication {
             channel.close()
             return null
         }
-        return new Starting(channel, lock)
+        return new Starting(run, channel, lock)
     }
 
     /**
@@ -311,11 +331,13 @@ final class RunningApplication {
     @CompileStatic
     static final class Starting implements Closeable {
 
+        private final Path run
         private final FileChannel channel
         private final FileLock lock
         private boolean closed
 
-        private Starting(FileChannel channel, FileLock lock) {
+        private Starting(Path run, FileChannel channel, FileLock lock) {
+            this.run = run
             this.channel = channel
             this.lock = lock
         }
@@ -339,6 +361,8 @@ final class RunningApplication {
                     channel.close()
                 } catch (IOException ignored) {
                     // the lock goes with the program at the latest
+                } finally {
+                    LOCKED.remove(run)
                 }
             }
         }
@@ -349,16 +373,11 @@ final class RunningApplication {
      * is removed only while it still names that one: another {@code run-app} can have written its
      * own since it was read.
      *
+     * @param project the project, to check an unreadable record again under the lock
      * @return whether the record that was found is not there any more
      */
-    boolean forget() {
-        if (record == null) {
-            return true
-        }
-        if (state != State.UNREADABLE && !names(record, pid, started)) {
-            return !Files.exists(record, LinkOption.NOFOLLOW_LINKS)
-        }
-        return remove(record)
+    boolean forget(ConsoleProject project) {
+        return record == null || removeRecord(record.parent, pid, started, state == State.UNREADABLE ? project : null)
     }
 
     /**
@@ -370,8 +389,33 @@ final class RunningApplication {
      * @param started the instant it began, in milliseconds
      */
     static void forget(Path run, long pid, long started) {
-        if (names(run.resolve(RECORD), pid, started)) {
-            remove(run.resolve(RECORD))
+        removeRecord(run, pid, started, null)
+    }
+
+    // A start already in progress owns the record. It will check the old one and replace it if stale.
+    private static boolean removeRecord(Path run, long pid, long started, ConsoleProject unreadable) {
+        Starting guard
+        try {
+            guard = starting(run)
+        } catch (IOException ignored) {
+            return false
+        }
+        if (guard == null) {
+            return false
+        }
+        try {
+            Path file = run.resolve(RECORD)
+            if (unreadable != null) {
+                try {
+                    read(file, unreadable)
+                    return false // a readable record replaced the broken one
+                } catch (IOException ignored) {
+                    return remove(file)
+                }
+            }
+            return names(file, pid, started) ? remove(file) : !Files.exists(file, LinkOption.NOFOLLOW_LINKS)
+        } finally {
+            guard.close()
         }
     }
 

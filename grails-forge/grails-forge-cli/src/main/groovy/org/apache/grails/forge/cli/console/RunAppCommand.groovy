@@ -580,8 +580,10 @@ class RunAppCommand extends GradleEnvironmentCommand implements OptionRelation.D
             return 1
         }
         Path log
+        Path portFile
         try {
             log = RunDirectory.create(directory, RunningApplication.LOG)
+            portFile = RunDirectory.create(directory, "app-${UUID.randomUUID()}.port")
         } catch (IOException e) {
             err("The application was not started: ${GradleRunner.line(e.getMessage())}")
             return 1
@@ -602,15 +604,17 @@ class RunAppCommand extends GradleEnvironmentCommand implements OptionRelation.D
                 long[] record = recorded.get()
                 RunningApplication.forget(directory, record[0], record[1])
             }
+            discardPortFile(portFile)
         } as Runnable, 'grails-run-app-wait')
         try {
             Runtime.getRuntime().addShutdownHook(whenEnded)
         } catch (IllegalStateException ignored) {
+            discardPortFile(portFile)
             err('The application was not started: the command is being ended')
             return 1
         }
         try {
-            ProcessHandle started = runner.start(project, arguments, log)
+            ProcessHandle started = runner.start(project, arguments, log, portFile)
             build.set(started)
             if (started == null) {
                 said(log)
@@ -641,7 +645,7 @@ class RunAppCommand extends GradleEnvironmentCommand implements OptionRelation.D
                 return 1
             }
             out("| Running application... Its output is in ${LOG}")
-            String ended = waitFor(started, answersOn, address, ending)
+            String ended = waitFor(started, answersOn, address, ending, portFile)
             if (ending.get()) {
                 // the hook says it, ends the build and removes the record
                 return 1
@@ -663,6 +667,7 @@ class RunAppCommand extends GradleEnvironmentCommand implements OptionRelation.D
         } finally {
             // once it answers, or has been ended, the build is no longer the hook's
             build.set(null)
+            discardPortFile(portFile)
             try {
                 Runtime.getRuntime().removeShutdownHook(whenEnded)
             } catch (IllegalStateException ignored) {
@@ -671,21 +676,38 @@ class RunAppCommand extends GradleEnvironmentCommand implements OptionRelation.D
         }
     }
 
+    private static void discardPortFile(Path file) {
+        try {
+            Files.deleteIfExists(file)
+        } catch (IOException ignored) {
+            // No other launch uses this file.
+        }
+    }
+
+    // The application can be a child of an existing Gradle daemon. Only its web server can say
+    // which port it bound; an HTTP listener and a live Gradle process alone do not establish that.
+    private static boolean confirmed(Path file, int port) {
+        try {
+            String expected = "${port}\n"
+            return Files.isRegularFile(file, LinkOption.NOFOLLOW_LINKS) && Files.size(file) == expected.length() &&
+                    Files.readString(file, StandardCharsets.US_ASCII) == expected
+        } catch (IOException ignored) {
+            return false
+        }
+    }
+
     // null when the application answers; otherwise why it does not, after what was started has ended
-    private String waitFor(ProcessHandle started, int answersOn, String address, AtomicBoolean ending) {
+    private String waitFor(ProcessHandle started, int answersOn, String address, AtomicBoolean ending, Path portFile) {
         long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(readyTimeout)
         ApplicationPort.Start start = ApplicationPort.start(answersOn, address)
         while (!ending.get()) {
             if (!started.isAlive()) {
                 return "Gradle ended before the application answered on port ${answersOn}"
             }
-            // an answer counts while what was started is still there: a port that another program took is not the application's
+            // Keep asking during startup: the progress page can report a failure before the web server binds.
             ApplicationPort.Started answer = start.ask()
-            if (answer == ApplicationPort.Started.READY) {
-                if (started.isAlive()) {
-                    return null
-                }
-                continue
+            if (answer == ApplicationPort.Started.READY && confirmed(portFile, answersOn) && started.isAlive()) {
+                return null
             }
             if (answer == ApplicationPort.Started.FAILED && started.isAlive()) {
                 // said by the application itself, whose process need not end for it: one that is restarted on a change stays
@@ -695,7 +717,9 @@ class RunAppCommand extends GradleEnvironmentCommand implements OptionRelation.D
             if (timeUp(deadline)) {
                 boolean accepts = ApplicationPort.isOpen(answersOn, address)
                 GradleRunner.stop(started, STOP_SECONDS)
-                String seen = !accepts ? '' : start.isReported() ?
+                String seen = answer == ApplicationPort.Started.READY ?
+                        ': HTTP answered there, but the application did not confirm that it bound the port' :
+                        !accepts ? '' : start.isReported() ?
                         ': its startup progress answers there still, and the web server of the application has not taken the port' :
                         ': the port takes connections, and no answer to an HTTP request came from it'
                 return "The application did not answer on port ${answersOn} of this computer within ${readyTimeout} seconds" + seen +
