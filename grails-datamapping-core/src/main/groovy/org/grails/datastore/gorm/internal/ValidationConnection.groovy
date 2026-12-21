@@ -33,6 +33,8 @@ final class ValidationConnection {
 
     private static final ThreadLocal<String> CURRENT = new ThreadLocal<>()
 
+    private static final ThreadLocal<Boolean> PINNED = new ThreadLocal<>()
+
     private ValidationConnection() {
     }
 
@@ -50,7 +52,19 @@ final class ValidationConnection {
      * default connection and not on the one the outer save named.
      */
     static <T> T call(Datastore datastore, Closure<T> callable) {
-        String connection = nameOf(datastore)
+        return callNamed(nameOf(datastore), callable)
+    }
+
+    /**
+     * Runs the callable with the named connection as that of the validation, as {@link #call} does for the connection of a
+     * datastore. Used where only the name is known, such as the connection of the session of a persistence event.
+     */
+    static <T> T callNamed(String connection, Closure<T> callable) {
+        if (PINNED.get() != null) {
+            // the validation that the check at a flush or a commit starts keeps the connection it was started on: the validate API
+            // of the default connection it reaches, also through an override of validate(Map), does not name another one
+            return callable.call()
+        }
         String named = connection == null || ConnectionSource.DEFAULT == connection ? null : connection
         String previous = CURRENT.get()
         if (named == previous) {
@@ -77,5 +91,24 @@ final class ValidationConnection {
             return ((ConnectionSourcesProvider) datastore).getConnectionSources()?.getDefaultConnectionSource()?.getName()
         }
         return null
+    }
+
+    /**
+     * Runs the callable, a validation of an instance that Hibernate starts at a flush or at a commit, on the named connection
+     * and keeps that connection for every {@link #call} the validation makes, whichever connection the validate API that
+     * the instance reaches belongs to.
+     */
+    static <T> T callPinned(String connection, Closure<T> callable) {
+        if (connection == null) {
+            return callable.call()
+        }
+        return callNamed(connection) {
+            PINNED.set(Boolean.TRUE)
+            try {
+                return callable.call()
+            } finally {
+                PINNED.remove()
+            }
+        }
     }
 }

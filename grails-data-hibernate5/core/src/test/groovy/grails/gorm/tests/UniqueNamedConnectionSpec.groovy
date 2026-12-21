@@ -219,11 +219,11 @@ class UniqueNamedConnectionSpec extends Specification {
     }
 
     @Unroll
-    void 'a rename on the second connection to a value that exists only on the default connection is persisted when it is flushed with the save: #mode'() {
+    void 'a rename on the second connection to a value that exists only on the default connection is persisted, flushed with the save or checked when the transaction commits: #mode'() {
         given: 'the value is taken on the default connection and the renamed row is on the second connection only'
         UncBook.second.withNewTransaction { new UncBook(name: 'toRename').second.save(validate: false, flush: true) }
 
-        when: 'the row is loaded through the second connection, renamed and saved with a flush, and the transaction commits'
+        when: 'the row is loaded through the second connection, renamed and saved with or without a flush, and the transaction commits'
         withSessions {
             UncBook.second.withNewTransaction {
                 UncBook book = UncBook.second.findByName('toRename')
@@ -232,12 +232,13 @@ class UniqueNamedConnectionSpec extends Specification {
             }
         }
 
-        then: 'the check of the save is made on the second connection, so the rename is not refused'
+        then: 'the check of the save and the check at the commit are made on the second connection, so the rename is not refused, and a new session reads it'
         UncBook.second.withNewSession { UncBook.second.list()*.name.sort() } == ['onDefault', 'onSecond']
 
         where:
-        mode      | flush
-        'flushed' | true
+        mode       | flush
+        'flushed'  | true
+        'deferred' | false
     }
 
     @Unroll
