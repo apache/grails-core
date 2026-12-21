@@ -46,6 +46,7 @@ ext {
     bomVersionProperties = customBomVersions
     // TODO: It should be possible to pull these build names using includedBuild, but I haven't found a way to do so
     gradleBuildProjects = [
+            'grails-docs-core':'org.apache.grails',
             'grails-gradle-plugins':'org.apache.grails',
             'grails-gradle-model':'org.apache.grails.gradle',
             'grails-gradle-common':'org.apache.grails.gradle',

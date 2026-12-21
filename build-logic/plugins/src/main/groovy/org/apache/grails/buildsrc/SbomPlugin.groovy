@@ -157,6 +157,10 @@ class SbomPlugin implements Plugin<Project> {
     // Require a whitelist of any case of category X licenses to prevent accidental inclusion in a distributed artifact
     // this list will need to be updated anytime we change versions so we can revise the licenses
     private static Map<String, LinkedHashMap<String, String>> LICENSE_EXCEPTIONS = [
+            'grails-docs-core'                  : [
+                    // JRuby, which AsciidoctorJ runs on, uses CRaC; BSD-2-Clause is a category A license of the ASF
+                    'pkg:maven/org.crac/crac@1.5.0?type=jar': 'BSD-2-Clause',
+            ],
             'grails-data-hibernate5-core'       : [
                     'pkg:maven/org.hibernate.common/hibernate-commons-annotations@5.1.2.Final?type=jar': 'LGPL-2.1-or-later', // hibernate 5 is LGPL, we are migrating to ASF license in hibernate 7
                     'pkg:maven/org.hibernate/hibernate-core-jakarta@5.6.15.Final?type=jar'             : 'LGPL-2.1-or-later', // hibernate 5 is LGPL, we are migrating to ASF license in hibernate 7

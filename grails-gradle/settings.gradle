@@ -70,6 +70,9 @@ buildCache {
 
 rootProject.name = 'grails-gradle'
 
+include 'grails-docs-core'
+project(':grails-docs-core').projectDir = file('docs-core')
+
 include 'grails-gradle-common'
 project(':grails-gradle-common').projectDir = file('common')
 
