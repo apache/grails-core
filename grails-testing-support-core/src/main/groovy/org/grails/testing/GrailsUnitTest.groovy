@@ -200,8 +200,10 @@ trait GrailsUnitTest {
      * it while keeping the nested ones. Ordinary imported configurations are read before the classes
      * this returns (even when a nested class is annotated {@code @Order}), so a {@code @Bean} method
      * of a nested class or the {@code beans} block wins a bean name it shares with an imported
-     * configuration's {@code @Bean} method. A {@code DeferredImportSelector} runs last, after
-     * auto-configurations, as in Spring. A {@code @Configuration} class registered dynamically by an
+     * configuration's {@code @Bean} method. Ordinary {@code @Configuration} classes returned by a
+     * {@code DeferredImportSelector} load last, after auto-configurations, as in Spring (while an
+     * {@code ImportBeanDefinitionRegistrar} or {@code BeanRegistrar} it returns is attached by Spring
+     * to the importing configuration). A {@code @Configuration} class registered dynamically by an
      * imported {@code ImportBeanDefinitionRegistrar} or {@code BeanRegistrar} is discovered by Spring
      * in a subsequent configuration-processing round (after the initial round's configuration classes,
      * as in Spring), while beans contributed by it or by its ordinary imports, selectors and
