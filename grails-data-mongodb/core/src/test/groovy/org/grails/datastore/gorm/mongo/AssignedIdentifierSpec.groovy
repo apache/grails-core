@@ -334,6 +334,37 @@ class AssignedIdentifierSpec extends GrailsDataTckSpec<GrailsDataMongoTckManager
         type << [Lake, Delta]
     }
 
+    @Issue('https://github.com/apache/grails-core/issues/14511')
+    @Unroll
+    void "Test that a detached #how #type.simpleName whose id was changed to the id of another row is refused and the other row is kept"() {
+        given: "two stored rows and a detached instance of the first"
+        type.newInstance(id: 'Teide', country: 'Spain').save flush: true
+        type.newInstance(id: 'Etna', country: 'Italy').save flush: true
+        manager.session.clear()
+        def detached = type.get('Teide')
+        manager.session.clear()
+
+        when: "its id is changed to the id of the second row and it is saved"
+        detached.id = 'Etna'
+        detached.country = 'Changed'
+        detached.save flush: true
+
+        then: "the database refuses it, as it does for any new instance with that id"
+        thrown(Exception)
+
+        when: "the rows are read in a session that does not hold the refused instance"
+        manager.session.clear()
+
+        then: "both rows are as they were stored"
+        type.count() == 2
+        type.get('Etna').country == 'Italy'
+        type.get('Teide').country == 'Spain'
+
+        where:
+        type << [Lake, Delta]
+        how = 'loaded'
+    }
+
     @Issue("GPMONGODB-170")
     void "Test that assigned identifiers work with the constructor"() {
         when: "An entity is saved with an assigned id"

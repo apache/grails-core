@@ -254,7 +254,7 @@ class MongoCodecEntityPersister extends ThirdPartyCacheEntityPersister<Object> {
                                 void run() {
                                     // this runs after the write succeeded: an instance whose insert was rejected was never persisted
                                     if (isAssigned) {
-                                        mongoDatastore.persistedInstances.add(obj)
+                                        mongoDatastore.persistedInstances.add(obj, id)
                                     }
                                     self.firePostInsertEvent(entity, entityAccess)
                                 }
@@ -322,7 +322,7 @@ class MongoCodecEntityPersister extends ThirdPartyCacheEntityPersister<Object> {
      * detached instance from a new one, as a save marks a loaded instance dirty as a whole, which a new one looks like too.
      */
     private boolean wasPersisted(PersistentEntity pe, Object obj, Serializable id) {
-        mongoDatastore.persistedInstances.contains(obj) &&
+        mongoDatastore.persistedInstances.contains(obj, id) &&
                 getMongoCollection(pe)
                         .withCodecRegistry(mongoDatastore.codecRegistry)
                         .countDocuments(createIdQuery(coerceIdToStoredType(id, pe)), new CountOptions().limit(1)) > 0

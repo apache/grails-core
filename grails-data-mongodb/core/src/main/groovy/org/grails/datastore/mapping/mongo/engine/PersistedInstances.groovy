@@ -38,13 +38,17 @@ import groovy.transform.Internal
 @CompileStatic
 final class PersistedInstances {
 
-    private final Map<InstanceKey, Boolean> keys = new ConcurrentHashMap<>()
+    private final Map<InstanceKey, Object> keys = new ConcurrentHashMap<>()
     private final ReferenceQueue<Object> queue = new ReferenceQueue<>()
 
-    void add(Object instance) {
-        if (instance != null) {
+    /**
+     * Remembers the instance together with the identifier that it has now: the mark is of that row, so an instance whose
+     * identifier was changed afterwards is not taken for a detached instance of the row that its new identifier names.
+     */
+    void add(Object instance, Object id) {
+        if (instance != null && id != null) {
             expunge()
-            keys.put(new InstanceKey(instance, queue), Boolean.TRUE)
+            keys.put(new InstanceKey(instance, queue), id)
         }
     }
 
@@ -54,8 +58,8 @@ final class PersistedInstances {
         }
     }
 
-    boolean contains(Object instance) {
-        instance != null && keys.containsKey(new InstanceKey(instance, null))
+    boolean contains(Object instance, Object id) {
+        instance != null && id != null && id == keys.get(new InstanceKey(instance, null))
     }
 
     private void expunge() {

@@ -158,7 +158,7 @@ class PersistentEntityCodec extends BsonPersistentEntityCodec {
                 MongoConstants.ASSIGNED_IDENTIFIER_MAPPING == entity.identity?.mapping?.mappedForm?.generator
         Closure callback = { Session session ->
             if (assigned) {
-                ((MongoDatastore) session.datastore).persistedInstances.add(access.entity)
+                ((MongoDatastore) session.datastore).persistedInstances.add(access.entity, access.identifier)
             }
             decodeAssociations(session, access)
         }
