@@ -21,6 +21,7 @@ package org.grails.orm.hibernate.cfg.domainbinding.generator;
 import java.io.Serial;
 import java.util.Optional;
 import java.util.Properties;
+import java.util.stream.Collectors;
 
 import org.hibernate.boot.model.naming.Identifier;
 import org.hibernate.boot.model.relational.SqlStringGenerationContext;
@@ -64,7 +65,7 @@ public class GrailsIncrementGenerator extends IncrementGenerator {
         Properties params = new Properties();
         Optional.ofNullable(mappedId).map(HibernateSimpleIdentity::getProperties).ifPresent(params::putAll);
 
-        params.put(TABLES, domainClass.getTableName(namingStrategy));
+        params.put(TABLES, resolveTableNames(context, domainClass, namingStrategy));
         params.put(COLUMN, resolveColumnName(context, mappedId));
 
         Optional.ofNullable(domainClass.getHibernateMappedForm())
@@ -75,6 +76,19 @@ public class GrailsIncrementGenerator extends IncrementGenerator {
                 });
 
         return params;
+    }
+
+    protected String resolveTableNames(
+            GeneratorCreationContext context,
+            GrailsHibernatePersistentEntity domainClass,
+            PersistentEntityNamingStrategy namingStrategy) {
+        if (context.getRootClass() != null) {
+            var dialect = context.getDatabase().getJdbcEnvironment().getDialect();
+            return context.getRootClass().getIdentityTables().stream()
+                    .map(table -> table.getQuotedName(dialect))
+                    .collect(Collectors.joining(", "));
+        }
+        return domainClass.getTableName(namingStrategy);
     }
 
     protected String resolveColumnName(GeneratorCreationContext context, HibernateSimpleIdentity mappedId) {
