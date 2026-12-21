@@ -583,25 +583,37 @@ public abstract class DynamicFinder extends AbstractFinder implements QueryBuild
     }
 
     /**
+     * Creates the query of a finder. A where query that correlates an exists subquery to the alias of its class, such as
+     * {@code t.club.id}, needs that alias on the query the finder builds; any other query keeps the unaliased root, so a
+     * this-qualified restriction or a join of the root keeps its meaning.
+     */
+    static Query createQuery(Session session, DynamicFinderInvocation invocation) {
+        final Class<?> clazz = invocation.getJavaClass();
+        DetachedCriteria detachedCriteria = invocation.getDetachedCriteria();
+        if (session instanceof QueryAliasAwareSession && correlatesExistsToAlias(detachedCriteria)) {
+            return ((QueryAliasAwareSession) session).createQuery(clazz, detachedCriteria.getAlias());
+        }
+        return session.createQuery(clazz);
+    }
+
+    private static boolean correlatesExistsToAlias(DetachedCriteria detachedCriteria) {
+        if (detachedCriteria == null || detachedCriteria.getAlias() == null || !detachedCriteria.getFetchStrategies().isEmpty()) {
+            return false;
+        }
+        for (Object criterion : detachedCriteria.getCriteria()) {
+            if (criterion instanceof Query.Exists || criterion instanceof Query.NotExists) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /**
      * Applies the given detached criteria to the given query
      *
      * @param query The query
      * @param detachedCriteria The detached criteria
      */
-    /**
-     * Creates the query of a finder, with the alias of the detached criteria that the finder is called on, so that a subquery
-     * of that criteria which names the alias, such as {@code t.club.id}, finds it.
-     */
-    static Query createQuery(Session session, DynamicFinderInvocation invocation) {
-        final Class<?> clazz = invocation.getJavaClass();
-        DetachedCriteria detachedCriteria = invocation.getDetachedCriteria();
-        String alias = detachedCriteria != null ? detachedCriteria.getAlias() : null;
-        if (alias != null && session instanceof QueryAliasAwareSession) {
-            return ((QueryAliasAwareSession) session).createQuery(clazz, alias);
-        }
-        return session.createQuery(clazz);
-    }
-
     public static void applyDetachedCriteria(Query query, AbstractDetachedCriteria detachedCriteria) {
         if (detachedCriteria != null) {
             Map<String, FetchType> fetchStrategies = detachedCriteria.getFetchStrategies();
