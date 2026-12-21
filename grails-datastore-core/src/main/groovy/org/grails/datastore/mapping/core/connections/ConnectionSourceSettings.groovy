@@ -88,7 +88,7 @@ class ConnectionSourceSettings implements Settings {
      * the instances without the association are kept for the other branches. When false, the association is
      * joined with an inner join, which leaves those instances out.
      *
-     * @since 7.0.18
+     * @since 7.0.19
      */
     boolean leftJoinAssociationInOr = false
 
