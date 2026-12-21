@@ -16,8 +16,6 @@ KIND, either express or implied.  See the License for the
 specific language governing permissions and limitations
 under the License.
 ////
-[[domainClasses]]
-== Domain Classes
 
 Domain classes are the heart of a GORM application. They represent the data model and are mapped to database tables automatically by convention.
 
@@ -78,7 +76,7 @@ And auto-timestamped properties if declared:
 
 Refer to the following sections for details on domain class features:
 
-* xref:domainClasses-setsListsAndMaps[Sets, Lists and Maps]
-* xref:domainClasses-gormAssociation[GORM Associations]
-* xref:domainClasses-gormComposition[GORM Composition]
-* xref:domainClasses-inheritanceInGORM[Inheritance in GORM]
+* xref:sets[Sets, Lists and Maps]
+* xref:gormAssociation[GORM Associations]
+* xref:gormComposition[GORM Composition]
+* xref:inheritanceInGORM[Inheritance in GORM]

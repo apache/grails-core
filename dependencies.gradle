@@ -39,7 +39,7 @@ ext {
             'jna.version'                   : '5.19.1',
             'maven-model.version'           : '3.9.16',
             'objenesis.version'             : '3.6',
-            'spring-boot.version'           : '4.2.0',
+            'spring-boot.version'           : '4.2.1',
     ]
 
     // Note: the name of the dependency must be the prefix of the property name so properties in the pom are resolved correctly
@@ -81,25 +81,25 @@ ext {
             // Boot and must be upgraded in lockstep with graphql-java. Keeping this pin makes
             // the dependency validator flag any Spring Boot graphql-java bump so we re-check
             // extended-scalars compatibility. See https://github.com/apache/grails-core/issues/15674
-            'graphql-java.version'          : '26.1',
+            'graphql-java.version'          : '26.2',
             'graphql-java-extended-scalars.version': '24.0',
             'groovy.version'                : '6.0.1',
             // Security: 33.7.2 addresses CVE-2026-102554 (uncontrolled resource consumption).
             'guava.version'                 : '33.7.2-jre',
-            // Groovy YAML 6.0.1 depends on Jackson 2.23.0, which wins over the 2.21.8 Spring Boot 4.2
+            // Groovy YAML 6.0.1 depends on Jackson 2.23.0, which wins over the 2.21.9 Spring Boot 4.2
             // manages, so the BOM must manage at least that. Jackson 2 only releases
             // jackson-annotations on the minor, hence the separate 2.23 below. 2.23.0 also carries the
             // 2.22.4 fix for CVE-2026-110879 (type id validation in jackson-databind).
             'jackson-2-bom.version'         : '2.23.0',
             'jackson2-annotations.version'  : '2.23',
-            // Overrides the 3.1.8 Spring Boot 4.2 manages. Pinned first as a security override of
+            // Overrides the 3.1.9 Spring Boot 4.2 manages. Pinned first as a security override of
             // 3.1.6 (CVE-2026-89425, CVE-2026-89407, CVE-2026-91777 and CVE-2026-91776), which 3.1.7
             // and later also fix; kept so that moving to Spring Boot 4.2 does not take Jackson 3 from
             // the 3.2 line Grails 8 and 9.0 manage back to 3.1. 3.2.4 also fixes CVE-2026-110879, and
             // CVE-2026-110729, which affects only jackson-core 3.2.0 to 3.2.3.
             'jackson-bom.version'           : '3.2.4',
             'jquery.version'                : '4.1.0',
-            // Security: jedis 8.0.2, which Spring Boot 4.2.0 manages, pulls 20260719, the first release that
+            // Security: jedis 8.0.2, which Spring Boot 4.2.1 manages, pulls 20260719, the first release that
             // fixes CVE-2026-59171 (GHSA-ghc9-756g-vrcv), unbounded numeric strings in JSONTokener that take
             // super-linear time to convert. grails-bom manages the newer 20260814, as on Grails 7 and 8.
             'json.version'                  : '20260814',
@@ -193,7 +193,7 @@ ext {
             'groovy-xml'               : "org.apache.groovy:groovy-xml:${bomDependencyVersions['groovy.version']}",
             'groovy-yaml'              : "org.apache.groovy:groovy-yaml:${bomDependencyVersions['groovy.version']}",
             'guava'                       : "com.google.guava:guava:${bomDependencyVersions['guava.version']}",
-            // Overrides the 2.21.8 spring-boot-dependencies imports through
+            // Overrides the 2.21.9 spring-boot-dependencies imports through
             // com.fasterxml.jackson:jackson-bom - see jackson-2-bom.version. groovy-yaml 6.0.1
             // also pulls jackson-dataformat-yaml, so the BOM must manage it at >= the resolved version.
             'jackson2-annotations'     : "com.fasterxml.jackson.core:jackson-annotations:${bomDependencyVersions['jackson2-annotations.version']}",
@@ -201,7 +201,7 @@ ext {
             'jackson-2-bom-databind'   : "com.fasterxml.jackson.core:jackson-databind:${bomDependencyVersions['jackson-2-bom.version']}",
             'jackson-2-bom-dataformat-yaml': "com.fasterxml.jackson.dataformat:jackson-dataformat-yaml:${bomDependencyVersions['jackson-2-bom.version']}",
             'jackson-2-bom-datatype-jsr310': "com.fasterxml.jackson.datatype:jackson-datatype-jsr310:${bomDependencyVersions['jackson-2-bom.version']}",
-            // Override of the 3.1.8 spring-boot-dependencies imports through
+            // Override of the 3.1.9 spring-boot-dependencies imports through
             // tools.jackson:jackson-bom - see jackson-bom.version
             'jackson-bom-core'         : "tools.jackson.core:jackson-core:${bomDependencyVersions['jackson-bom.version']}",
             'jackson-bom-databind'     : "tools.jackson.core:jackson-databind:${bomDependencyVersions['jackson-bom.version']}",
@@ -286,7 +286,7 @@ ext {
     if (project.name in ['grails-bom', 'grails-hibernate5-bom'] || project.name.startsWith('grails-data-hibernate5')) {
         customBomVersions = [
                 'liquibase-hibernate.version': '4.27.0',
-                'liquibase.version'          : '4.27.0', // liquibase-hibernate5 stops at 4.27.0, and Spring Boot's Liquibase 5.0.4 is a new major.
+                'liquibase.version'          : '4.27.0', // liquibase-hibernate5 stops at 4.27.0, and Spring Boot's Liquibase 5.0.5 is a new major.
                 'hibernate.version'          : '5.6.15.Final',
         ]
         combinedVersions += customBomVersions
@@ -347,7 +347,7 @@ ext {
                 'hibernate-tools.version'       : '7.3.13.Final',
                 'jandex.version'                : '3.6.0',
                 'liquibase-test-harness.version': '1.0.11',
-                'liquibase.version'             : '4.27.0', // liquibase-hibernate5 stops at 4.27.0, and Spring Boot's Liquibase 5.0.4 is a new major.
+                'liquibase.version'             : '4.27.0', // liquibase-hibernate5 stops at 4.27.0, and Spring Boot's Liquibase 5.0.5 is a new major.
                 'mockito-inline.version'        : '5.2.0',
         ]
         combinedVersions += customBomVersions
