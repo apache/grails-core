@@ -49,27 +49,16 @@ final class MultipleIndexerGrouper {
             return null
         }
         Map<String, Object> grouped = [:]
-        Map<String, Map<String, Object>> entriesOf = [:]
-        Map<String, Map<String, Object>> namesOf = [:]
+        Map<String, GroupedElement> elements = [:]
         for (String name in names) {
             MultipleIndexerName parsed = MultipleIndexerName.parse(name, prefix)
             if (parsed && accepted(parsed)) {
-                (entriesOf[parsed.element] ?= [:])[parsed.entry] = valueOf(name)
-                (namesOf[parsed.element] ?= [:])[name] = valueOf(name)
+                (elements[parsed.element] ?= new GroupedElement(parsed.element)).add(parsed, name, valueOf(name))
             } else {
                 grouped[name] = valueOf(name)
             }
         }
-        entriesOf.each { String element, Map<String, Object> entries ->
-            List<String> supplied = grouped.keySet().findAll { MultipleIndexerName.unquotedLastIndex(it) == element }.toList()
-            if (supplied.any { !(grouped[it] instanceof Map) }) {
-                grouped << namesOf[element]
-            } else {
-                Map<String, Object> merged = [:]
-                supplied.each { merged << (grouped.remove(it) as Map) }
-                grouped[element] = merged << entries
-            }
-        }
+        elements.values().each { it.putInto(grouped) }
         grouped
     }
 
